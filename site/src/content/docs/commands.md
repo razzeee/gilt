@@ -179,10 +179,36 @@ Exit code 0 means Windows loaded `program.dll`, both errors left the
 output unchanged and the next valid call returned 1. The cross-build
 report records `execution: not-run`.
 
-On Linux x86-64, `--target all --emit sharedlib` builds both libraries.
+## Load an Apple silicon dylib
+
+Use the same `flag.gilt`, baseline and C client as above. The production
+compiler accepts the same functions as the Windows DLL build. Install
+Clang 15 or newer and `ld64.lld` on the build host. The linker adds an
+ad hoc signature. Cross-compiling this subset needs no macOS SDK.
+
+```sh
+gilt build flag.gilt --baseline flag.json --target macos-arm64 \
+  --emit sharedlib --backend llvm --out mac
+```
+
+Copy `mac` and `win/client.c` to an Apple silicon Mac with the Command
+Line Tools installed. Run these commands with `client.c` beside `mac`:
+
+```sh
+codesign --verify --strict mac/libprogram.dylib
+nm -gU mac/libprogram.dylib
+xcrun clang -arch arm64 -Imac client.c -Lmac -lprogram -Wl,-rpath,@loader_path/mac -o client
+./client
+```
+
+Only `_gilt_abi_version` and `_gilt_v1_flag` should appear. Exit code 0
+confirms ABI version 1 and recovery after both rejected calls.
+
+On Linux x86-64, `--target all --emit sharedlib` builds three libraries.
 The direct backend writes `libprogram.so` and `program.h` at the output
 root. LLVM writes the DLL, import library and header under `windows-x86_64/`.
-If either build fails, the compiler publishes neither library.
+LLVM writes the dylib and header under `macos-arm64/`. If any build fails,
+the compiler publishes none of the libraries.
 
 ## Build scalar functions with LLVM
 
