@@ -33,6 +33,19 @@ single-file programs without Cargo. Use the Cargo build for the project
 commands on this page. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+On Linux x86-64, an installed stage can rebuild all seven compiler tools
+without GCC, an assembler, a linker, Rust or Python:
+
+```sh
+first/gilt rebuild direct-stage --backend direct
+direct-stage/gilt prove examples/unions.gilt
+```
+
+The rebuild runs the new scanner, enumerates the scanner rules and compares
+the generated tables and C seed byte for byte with the installed copies.
+It still needs Z3 for the scanner proof. Omit `--backend direct` to keep
+the independent GCC rebuild.
+
 ## Choose a build target
 
 Both compilers default to a native executable for the host. In the gilt
@@ -480,8 +493,10 @@ cmp bootstrap/compiler.in compiler.c
 to the exact bytes of the reviewed C seed. This checks one translation.
 The standalone command retains runtime checks and skips source proofs.
 It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
-`arg_is`, `write`, `print` and `emit(value)`. The source and generated
-ELF must each fit in 64 KiB. Omit `--backend direct` to use GCC.
+`arg_is`, `write`, `print` and `emit(value)`. The source must fit in
+64 KiB including line endings. The emitter can store up to two 64 KiB
+blocks of code and headers. Each instruction and its literal data must fit
+in the current block. Omit `--backend direct` to use GCC.
 
 ## Check the final Linux x86-64 executable
 

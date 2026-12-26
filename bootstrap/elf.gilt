@@ -48,6 +48,8 @@ program {
     }
     let image[65536];
     let branch[65536];
+    let prefix[65536];
+    let saved = 0;
     let label[65536];
     let read_slot = 30;
     let load_slot = 31;
@@ -99,7 +101,7 @@ program {
 
     let header = 64;
     let start = header + 56;
-    let data_start = 4259840;
+    let data_start = 4325376;
     let data_end = data_start;
     if operation == runtime { start = start+56; }
     let pc = start;
@@ -524,7 +526,7 @@ program {
                 image[pc] = 233; branch[pc+1] = first_label+operand; pc = pc+5;
             }
             if op == bind {
-                label[first_label+operand] = pc;
+                label[first_label+operand] = saved+pc;
             }
             if op == argument {
                 image[pc] = 83; pc = pc+1;
@@ -572,19 +574,35 @@ program {
                 }
                 image[pc] = 80; pc = pc+1;
             }
+            if operation == runtime {
+                if pc > 61439 {
+                    if saved == 0 {
+                        assert(pc < 65537);
+                        let pos = start;
+                        while pos < pc {
+                            prefix[pos] = branch[pos]*256 + image[pos];
+                            image[pos] = 0;
+                            branch[pos] = 0;
+                            pos = pos+1;
+                        }
+                        saved = pc-start;
+                        pc = start;
+                    }
+                }
+            }
         }
         if operation == runtime {
             image[pc] = 49; image[pc+1] = 237; pc = pc+2;
             image[pc] = 233; branch[pc+1] = finish; pc = pc+5;
             if uses_lines {
-                label[read_line] = pc;
+                label[read_line] = saved+pc;
                 image[pc] = 86; pc = pc+1;
                 image[pc] = 72; image[pc+1] = 141; image[pc+2] = 116; image[pc+3] = 36; image[pc+4] = 16; pc = pc+5;
                 image[pc] = 69; image[pc+1] = 49; image[pc+2] = 237; pc = pc+3;
-                label[scan_byte] = pc;
+                label[scan_byte] = saved+pc;
                 image[pc] = 76; image[pc+1] = 57; image[pc+2] = 197; pc = pc+3;
                 image[pc] = 15; image[pc+1] = below; branch[pc+2] = consume; pc = pc+6;
-                label[refill] = pc;
+                label[refill] = saved+pc;
                 image[pc] = 49; image[pc+1] = 192; pc = pc+2;
                 image[pc] = 76; image[pc+1] = 137; image[pc+2] = 255; pc = pc+3;
                 image[pc] = 186; image[pc+3] = 1; pc = pc+5;
@@ -596,7 +614,7 @@ program {
                 image[pc] = 15; image[pc+1] = equal; branch[pc+2] = last_line; pc = pc+6;
                 image[pc] = 73; image[pc+1] = 137; image[pc+2] = 192; pc = pc+3;
                 image[pc] = 49; image[pc+1] = 237; pc = pc+2;
-                label[consume] = pc;
+                label[consume] = saved+pc;
                 image[pc] = 138; image[pc+1] = 4; image[pc+2] = 46; pc = pc+3;
                 image[pc] = 72; image[pc+1] = 255; image[pc+2] = 197; pc = pc+3;
                 image[pc] = compare_al; image[pc+1] = 10; pc = pc+2;
@@ -611,18 +629,18 @@ program {
                 image[pc] = 72; image[pc+1] = 57; image[pc+2] = 248; pc = pc+3;
                 image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
                 image[pc] = 88; pc = pc+1;
-                label[append] = pc;
+                label[append] = saved+pc;
                 image[pc] = 67; image[pc+1] = 136; image[pc+2] = 4; image[pc+3] = 44; pc = pc+4;
                 image[pc] = 73; image[pc+1] = 255; image[pc+2] = 197; pc = pc+3;
                 image[pc] = 233; branch[pc+1] = scan_byte; pc = pc+5;
-                label[complete] = pc;
+                label[complete] = saved+pc;
                 image[pc] = 72; image[pc+1] = 133; image[pc+2] = 237; pc = pc+3;
                 image[pc] = 94; image[pc+1] = ret; pc = pc+2;
-                label[last_line] = pc;
+                label[last_line] = saved+pc;
                 image[pc] = 77; image[pc+1] = 133; image[pc+2] = 237; pc = pc+3;
                 image[pc] = 94; image[pc+1] = ret; pc = pc+2;
             }
-            label[output] = pc;
+            label[output] = saved+pc;
             image[pc] = 86; pc = pc+1;
             image[pc] = 72; image[pc+1] = 131; image[pc+2] = 236; image[pc+3] = buffer; pc = pc+4;
             image[pc] = 72; image[pc+1] = 141; image[pc+2] = 116; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
@@ -633,7 +651,7 @@ program {
             image[pc] = 15; image[pc+1] = equal; branch[pc+2] = newline; pc = pc+6;
             image[pc] = 136; image[pc+1] = 6; pc = pc+2;
             image[pc] = 233; branch[pc+1] = send; pc = pc+5;
-            label[newline] = pc;
+            label[newline] = saved+pc;
         } else {
             if operation == functions {
                 label[cases+arg(2)] = pc;
@@ -652,9 +670,9 @@ program {
         image[pc] = 72; image[pc+1] = 131; image[pc+2] = 198; image[pc+3] = buffer-1; pc = pc+4;
     }
     image[pc] = 198; image[pc+1] = 6; image[pc+2] = 10; pc = pc+3;
-    label[convert] = pc;
+    label[convert] = saved+pc;
     image[pc] = 185; image[pc+1] = 10; pc = pc+5;
-    label[decimal] = pc;
+    label[decimal] = saved+pc;
     image[pc] = 49; image[pc+1] = 210; pc = pc+2;
     if width == 64 { image[pc] = 72; pc = pc+1; }
     image[pc] = 247; image[pc+1] = 241; pc = pc+2;
@@ -674,7 +692,7 @@ program {
         image[pc] = 198; image[pc+1] = 70; image[pc+2] = 1; image[pc+3] = space; pc = pc+4;
         label[scalar_output] = pc;
     }
-    label[send] = pc;
+    label[send] = saved+pc;
     image[pc] = 72; image[pc+1] = 141; image[pc+2] = 84; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
     image[pc] = 72; image[pc+1] = 41; image[pc+2] = 242; pc = pc+3;
     image[pc] = 191; image[pc+1] = 1; pc = pc+5;
@@ -697,7 +715,7 @@ program {
     } else {
         image[pc] = 15; image[pc+1] = equal; branch[pc+2] = entry; pc = pc+6;
     }
-    label[invalid] = pc;
+    label[invalid] = saved+pc;
     image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
     if trap != invalid {
         if operation > constant_u8 {
@@ -706,14 +724,14 @@ program {
             image[pc] = mov_ebp; image[pc+1] = 3; pc = pc+5;
         }
     }
-    label[finish] = pc;
+    label[finish] = saved+pc;
     image[pc] = 137; image[pc+1] = 239; pc = pc+2;
     image[pc] = mov_eax; image[pc+1] = 60;
     if darwin != 0 { image[pc+1] = 1; image[pc+4] = 2; }
     pc = pc+5;
     image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
 
-    label[number] = pc;
+    label[number] = saved+pc;
     image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
     if operation != runtime {
         image[pc] = compare_al; image[pc+1] = space; pc = pc+2;
@@ -725,7 +743,7 @@ program {
         image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = digit; pc = pc+6;
         image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
     }
-    label[digit] = pc;
+    label[digit] = saved+pc;
     image[pc] = 44; image[pc+1] = zero; pc = pc+2;
     image[pc] = compare_al; image[pc+1] = 9; pc = pc+2;
     image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
@@ -750,10 +768,10 @@ program {
         image[pc] = compare_al; image[pc+1] = space; pc = pc+2;
     }
     image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = digit; pc = pc+6;
-    label[return_number] = pc;
+    label[return_number] = saved+pc;
     image[pc] = ret; pc = pc+1;
 
-    label[read_char] = pc;
+    label[read_char] = saved+pc;
     if operation == runtime {
         image[pc] = 15; image[pc+1] = 182; image[pc+2] = 7; pc = pc+3;
         image[pc] = 72; image[pc+1] = 255; image[pc+2] = 199; pc = pc+3;
@@ -794,8 +812,17 @@ program {
     image[52] = header; image[54] = 56; image[56] = 1;
     image[header] = 1; image[header+4] = 5;
     image[header+18] = 64;
-    image[header+32] = pc%256; image[header+33] = pc/256;
-    image[header+40] = pc%256; image[header+41] = pc/256;
+    assert(pc < 65537);
+    let size = saved+pc;
+    assert(size < data_start-4194304);
+    let remaining = size;
+    let field = header+32;
+    while remaining > 0 {
+        image[field] = remaining%256;
+        image[field+8] = remaining%256;
+        field = field+1;
+        remaining = remaining/256;
+    }
     image[header+49] = 16;
     if data_end > data_start {
         let data_header = header+56;
@@ -811,9 +838,20 @@ program {
     }
     let i = 0;
     if darwin != 0 { i = start; }
-    while i < pc {
-        if branch[i] != 0 {
-            let target = label[branch[i]];
+    while i < size {
+        let at = i;
+        if i > start+saved-1 { at = i-saved; }
+        let octet = image[at];
+        let fixup = branch[at];
+        if i > start-1 {
+            if i < start+saved {
+                octet = prefix[i]%256;
+                fixup = prefix[i]/256;
+            }
+        }
+        if fixup != 0 {
+            assert(i+3 < size);
+            let target = label[fixup];
             assert(target > 0);
             let displacement = 4294967296 + target - (i+4);
             let end = i+4;
@@ -823,7 +861,7 @@ program {
                 i = i+1;
             }
         } else {
-            emit(image[i]);
+            emit(octet);
             i = i+1;
         }
     }

@@ -21,6 +21,11 @@ contracts. A separate reviewed source also pins tests. `samples` runs
 examples only. The standalone formatter refuses files with comments.
 Use the Cargo build for project commands and `runtime --verify`.
 
+On Linux x86-64, `first/gilt rebuild second --backend direct` builds the
+complete standalone stage without external native build tools, Rust or
+Python. It compares the regenerated C seed and scanner tables with the
+installed copies and uses Z3 to prove the scanner rules.
+
 ## Project commands
 
 Check the installed compiler with `gilt --version`. Start a project with

@@ -71,6 +71,36 @@ class SelfHost(unittest.TestCase):
         self.assertEqual(run(other, "4", env=env, check=True).stdout, "E1\n")
         self.assertEqual(run(other, "5", env=env).returncode, 2)
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_stage(self):
+        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout".split():
+            (self.work / tool).symlink_to(shutil.which(tool))
+        env = {"PATH": str(self.work), "TMPDIR": str(self.work),
+               "GILT_Z3": os.environ.get("GILT_Z3") or shutil.which("z3")}
+        built = run(self.tool, "rebuild", self.out, "--backend", "direct", env=env, check=True)
+        self.assertIn("backend: direct", built.stderr)
+        for name in "scan rules tables compiler pure lower elf".split():
+            binary = (self.out / name).read_bytes()
+            self.assertEqual(binary[:4], b"\x7fELF")
+            self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
+        for name in "scan byte_classes operator_pairs precedence".split():
+            table = f"{name}.in"
+            self.assertEqual((self.out / table).read_bytes(), (ROOT / "bootstrap" / table).read_bytes())
+        app = self.work / "next"
+        run(self.out / "gilt", "runtime", self.out / "pure.gilt", "--backend", "direct",
+            "--out", app, env=env, check=True)
+        self.assertEqual((app / "program").read_bytes(), (self.out / "pure").read_bytes())
+        for body, error in [(" " * 65536, "invalid or unsupported runtime program"),
+                            ("x=x+1;" * 4200, "cannot emit runtime program")]:
+            self.source.write_text("program { let x=0;" + body + "}")
+            rejected = self.work / "rejected"
+            result = run(self.out / "gilt", "runtime", self.source, "--backend", "direct",
+                         "--out", rejected, env=env)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(error, result.stderr)
+            self.assertFalse(rejected.exists())
+
     def test_scanner_rules_without_compiler(self):
         stage = self.tool.parent
         events = self.work / "events"
