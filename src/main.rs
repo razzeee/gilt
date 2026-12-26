@@ -90,6 +90,12 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
 fn show_diagnostic(file: &str, source: &str, d: &gilt::Diagnostic, level: &str) {
     let file = file.replace(char::is_control, "?");
     println!("{level}[{}]: {}", d.code, d.message);
+    if let Some(inputs) = &d.counterexample {
+        println!(
+            "  counterexample: {}",
+            serde_json::to_string(inputs).unwrap()
+        );
+    }
     if d.start == 0 && d.end == 0 && d.code != "syntax" {
         println!(" --> {file}");
     } else {
@@ -99,20 +105,28 @@ fn show_diagnostic(file: &str, source: &str, d: &gilt::Diagnostic, level: &str) 
         let prefix = before.rsplit('\n').next().unwrap();
         let suffix = source[start..].split(['\r', '\n']).next().unwrap();
         let end = source.floor_char_boundary(d.end.clamp(start, start + suffix.len()));
-        let width = source[start..end].chars().count().max(1);
-        let padding = prefix.replace(|c| c != '\t', " ");
+        let column = prefix.chars().count() + 1;
+        let left = prefix
+            .char_indices()
+            .rev()
+            .nth(48)
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let right = suffix
+            .char_indices()
+            .nth(96)
+            .map_or(suffix.len(), |(i, _)| i);
+        let width = source[start..end.min(start + right)].chars().count().max(1);
+        let leading = if left > 0 { "..." } else { "" };
+        let trailing = if right < suffix.len() { "..." } else { "" };
+        let prefix = &prefix[left..];
+        let suffix = &suffix[..right];
+        let padding = format!("{leading}{prefix}").replace(|c| c != '\t', " ");
         let gutter = " ".repeat(line.to_string().len());
-        println!(" --> {file}:{line}:{}", prefix.chars().count() + 1);
+        println!(" --> {file}:{line}:{column}");
         let excerpt =
             format!("{prefix}{suffix}").replace(|c: char| c != '\t' && c.is_control(), "?");
-        println!("{line} | {excerpt}");
+        println!("{line} | {leading}{excerpt}{trailing}");
         println!("{gutter} | {padding}{}", "^".repeat(width));
-    }
-    if let Some(inputs) = &d.counterexample {
-        println!(
-            "  counterexample: {}",
-            serde_json::to_string(inputs).unwrap()
-        );
     }
     if let Some(b) = &d.branch {
         println!(

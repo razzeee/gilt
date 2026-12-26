@@ -260,6 +260,52 @@ fn cli_explains_the_failing_value_and_ships_agent_guidance() {
 }
 
 #[test]
+fn long_lines_keep_the_counterexample_and_original_location() {
+    let path = std::env::temp_dir().join(format!("long-{}.gilt", std::process::id()));
+    let source = format!(
+        "fn check(x: u8) -> bool {}ensures result; {{ {}x != 255 }}",
+        " ".repeat(2000),
+        " ".repeat(2000)
+    );
+    std::fs::write(&path, &source).unwrap();
+    for (valid, expected) in [(false, 1), (true, 0)] {
+        if valid {
+            std::fs::write(&path, source.replace("x != 255", "x <= 255")).unwrap();
+        }
+        for json in [false, true] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
+            command.arg("prove").arg(&path);
+            if json {
+                command.arg("--json");
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(expected));
+            let text = String::from_utf8(output.stdout).unwrap();
+            if json {
+                let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+                if valid {
+                    assert_eq!(report["status"], "passed");
+                } else {
+                    let error = &report["diagnostics"][0];
+                    assert_eq!(error["counterexample"]["x"], 255);
+                    assert_eq!(error["start"], source.find("result").unwrap());
+                }
+            } else if valid {
+                assert!(text.contains("passed"));
+            } else {
+                assert!(text.len() < 1300);
+                assert!(text.contains(&format!(":1:{}", source.find("result").unwrap() + 1)));
+                assert!(
+                    text.find("counterexample: {\"x\":255}").unwrap()
+                        < text.find("1 | ...").unwrap()
+                );
+            }
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn cli_is_fail_closed_and_emits_machine_readable_results() {
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .args(["check", "examples/broken.proof", "--json"])

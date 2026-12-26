@@ -28,3 +28,9 @@ compatibility.
 - Keep raw trial responses and local experiment files out of commits. Preserve
   frozen study protocols. Publish cross-language comparisons in
   `razzeee/language-benchmarks`.
+- After each change, run Split's basic benchmark before starting the next
+  change. Put the current release build of `gilt` on `PATH`. In the
+  `razzeee/language-benchmarks` checkout, run
+  `python3 bench.py "$(mktemp -d)/policy.json" --tasks publish --languages gilt blood rust c --rounds 3`.
+  Check output parity and report missing tools or failures. Skip agent and
+  token trials unless explicitly requested.

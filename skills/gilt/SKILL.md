@@ -256,7 +256,9 @@ You can open another slice of the same buffer if their ranges are disjoint.
 
 ## Repair a failure
 
-Read the exit status and diagnostic code. Use the UTF-8 byte range in the
+Read the exit status and diagnostic code. Human diagnostics show the
+counterexample before the source excerpt and shorten long lines. Use
+`--json` for the full diagnostic and the UTF-8 byte range in the
 original gilt source. Web proof diagnostics can refer to generated
 functions. Reproduce the counterexample, trace the failing expression and
 add a regression test when possible. For example, `x + 1` can overflow at
