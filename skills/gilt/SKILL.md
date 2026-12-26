@@ -322,9 +322,12 @@ Runtime checks remain.
   return `if` expressions with one byte comparison per condition. The
   build stops if Clang is missing.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
-  one native `u8` to `u8` function without `requires` that returns its
-  argument or a byte literal. The build needs Z3 and writes an ELF
-  executable without native build tools.
+  nonrecursive functions with `u8` and `bool` parameters and results.
+  Use parameters, literals and nested calls, with simple comparisons in
+  `requires`. Entry numbers start at zero in declaration order. The build
+  needs Z3 and writes an ELF executable without native build tools.
+  The standalone direct backend accepts one `u8 -> u8` function without
+  `requires` that returns its argument or a byte literal.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8` or
   `bool -> bool` function returning the argument or a literal of the same

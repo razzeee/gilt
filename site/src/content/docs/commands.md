@@ -114,22 +114,40 @@ return an `if` expression that compares two byte expressions with `==`,
 
 ## Build a byte function without native build tools
 
-On Linux x86-64, the production compiler can write an ELF executable
-directly. It still needs Z3. The direct backend accepts one function
-with a single `u8` parameter, a `u8` return type and no `requires` clause.
-The body can return the parameter or a byte literal. Use the default C
-backend for other native programs.
+On Linux x86-64, both compilers can write an ELF executable directly.
+Both need Z3. With the production compiler, functions can take several `u8` and `bool`
+parameters and return a byte or boolean. Use parameters, literals and
+nested calls in the body and simple comparisons in `requires`. The compiler
+checks each caller against the callee's preconditions.
 
 ```sh
-echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
+cat > echo.gilt <<'EOF'
+fn second(x: u8, y: u8) -> u8 requires y > 0; ensures result == y; { y }
+fn echo(x: u8) -> u8 ensures result == x; { x }
+fn fixed(x: u8) -> u8 ensures result == 42; { second(x, echo(42)) }
+EOF
 gilt baseline echo.gilt --out echo.json
 gilt build echo.gilt --baseline echo.json --backend direct --out echo-app
-printf '0 255\n' | echo-app/program
+printf '0 3 255\n1 17\n2 0\n' | echo-app/program
 ```
 
-The runner prints `255` for entry zero. An input of `0 256` exits with
-status 4. The build report records the source proof and leaves executable
-validation marked `not-run`.
+The runner numbers functions in declaration order, starting at zero.
+Pass the entry number followed by arguments in parameter order. This
+example prints `255`, `17` and `42` on separate lines. `0 3 0` violates
+the precondition of `second` and exits with
+status 4. The production build report records the source proof and leaves
+executable validation marked `not-run`.
+
+The standalone direct backend accepts one `u8 -> u8` function without
+`requires` that returns its argument or a byte literal. Use a separate
+reviewed source file to build without Node. Only the rebuild needs GCC.
+
+```sh
+echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt
+cp reviewed.gilt single.gilt
+second/gilt build single.gilt --baseline reviewed.gilt --backend direct --out standalone-app
+printf '0 255\n' | standalone-app/program
+```
 
 ## Link a byte function from C
 
