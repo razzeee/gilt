@@ -75,6 +75,114 @@ fn host_executable_is_the_default() {
 }
 
 #[test]
+#[ignore = "requires Z3, GCC and Node"]
+fn repeated_targets_publish_one_artifact_each_with_web_views() {
+    let temp = tempfile::tempdir().unwrap();
+    let view = temp.path().join("bindings");
+    fs::write(&view, "view toggle = can_transfer hidden;").unwrap();
+    for (name, flags, expected) in [
+        (
+            "release",
+            &["--target", "web", "--target", "wasm", "--target", "both"][..],
+            vec!["native", "web", "wasm"],
+        ),
+        (
+            "modules",
+            &["--target", "all", "--emit", "module"],
+            vec!["web", "wasm"],
+        ),
+    ] {
+        let out = temp.path().join(name);
+        let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .args([
+                "build",
+                "examples/transfer.proof",
+                "--baseline",
+                "examples/transfer.contracts.json",
+            ])
+            .args(flags)
+            .arg("--view")
+            .arg(&view)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{build:?}");
+        let report: Value = serde_json::from_slice(&build.stdout).unwrap();
+        assert_eq!(report["targets"], serde_json::json!(expected));
+        let artifacts = report["artifacts"].as_array().unwrap();
+        assert_eq!(artifacts.len(), expected.len());
+        for target in expected {
+            assert!(artifacts.iter().any(|a| a["target"] == target));
+        }
+        assert_eq!(out.join("program").exists(), name == "release");
+        let result = Command::new("node").current_dir(out).args(["--input-type=module", "-e", "
+            import {toggle} from './program.mjs';
+            import {readFileSync} from 'node:fs';
+            const node = {};
+            toggle(node,42n,0n,7n,true);
+            if (node.hidden !== true || !WebAssembly.validate(readFileSync('program.wasm'))) process.exit(1);
+        "]).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires Z3 and GCC"]
+fn all_preserves_existing_outputs_and_discards_staged_files_on_wasm_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        dir.join("app.gilt"),
+        "fn small(x:u8)->u8 requires x < 10; ensures result == x; { x }",
+    )
+    .unwrap();
+    assert!(
+        run(&["baseline", "app.gilt", "--out", "base"])
+            .status
+            .success()
+    );
+    let flags = [
+        "build",
+        "app.gilt",
+        "--baseline",
+        "base",
+        "--target",
+        "all",
+        "--out",
+        "app",
+    ];
+    let out = dir.join("app");
+    std::os::unix::fs::symlink("missing", &out).unwrap();
+    let conflict = run(&flags);
+    assert!(!conflict.status.success());
+    assert!(
+        String::from_utf8_lossy(&conflict.stderr).contains("new directory"),
+        "{conflict:?}"
+    );
+    assert_eq!(fs::read_link(&out).unwrap(), Path::new("missing"));
+    fs::remove_file(&out).unwrap();
+    let failed = run(&flags);
+    assert!(!failed.status.success());
+    let error = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        error.contains("targets: native,web,wasm")
+            && error.contains("wasm requires total functions"),
+        "{error}"
+    );
+    assert!(!out.exists());
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+}
+
+#[test]
 fn target_listing_and_build_distinguish_missing_tools_from_unsupported_outputs() {
     let temp = tempfile::tempdir().unwrap();
     let build = |args: &[&str]| {

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
-fn build(dir: &Path, source: &str) -> std::process::Output {
+fn build(dir: &Path, source: &str, options: &[&str]) -> std::process::Output {
     fs::write(dir.join("policy.gilt"), source).unwrap();
     let gilt = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
@@ -14,22 +14,38 @@ fn build(dir: &Path, source: &str) -> std::process::Output {
         .unwrap();
     assert!(baseline.status.success(), "{baseline:?}");
     gilt()
-        .args([
-            "build",
-            "policy.gilt",
-            "--baseline",
-            "trusted.json",
-            "--target",
-            "linux-arm64",
-            "--backend",
-            "direct",
-            "--emit",
-            "exe",
-            "--out",
-            "app",
-        ])
+        .args(["build", "policy.gilt", "--baseline", "trusted.json"])
+        .args(options)
+        .args(["--out", "app"])
         .output()
         .unwrap()
+}
+
+#[test]
+#[ignore = "requires Z3 and GCC"]
+fn all_publishes_separate_host_and_arm64_executables() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = build(
+        temp.path(),
+        "fn id(x: u8) -> u8 ensures result == x; { x }",
+        &["--target", "all"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["targets"],
+        json!(["native", "web", "wasm", "linux-arm64"])
+    );
+    let dir = temp.path().join("app");
+    for artifact in report["artifacts"].as_array().unwrap() {
+        let file = dir.join(artifact["path"].as_str().unwrap());
+        assert_eq!(
+            artifact["sha256"],
+            gilt::baseline::hash(fs::read(file).unwrap())
+        );
+    }
+    assert!(dir.join("program").is_file());
+    assert!(dir.join("linux-arm64/program").is_file());
 }
 
 #[test]
@@ -39,6 +55,7 @@ fn arm64_rejects_preconditions_before_publishing() {
     let output = build(
         temp.path(),
         "fn dec(x: u8) -> u8 requires x > 0; ensures result == x - 1; { x - 1 }",
+        &["--target", "web", "--target", "linux-arm64"],
     );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no preconditions"));
@@ -64,7 +81,18 @@ fn check_stream(source: &str, oracle: fn(u8) -> u8) {
     let runner = std::env::var_os("GILT_QEMU_AARCH64");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let build = build(dir, source);
+    let build = build(
+        dir,
+        source,
+        &[
+            "--target",
+            "linux-arm64",
+            "--backend",
+            "direct",
+            "--emit",
+            "exe",
+        ],
+    );
     assert!(build.status.success(), "{build:?}");
     let report: Value = serde_json::from_slice(&build.stdout).unwrap();
     let artifact = &report["artifacts"][0];

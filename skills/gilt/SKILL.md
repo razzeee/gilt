@@ -306,7 +306,10 @@ Runtime checks remain.
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.
   `--target web` and `--target wasm` default to `--emit module`.
-  Omit `--emit` for `--target both`.
+  Repeat `--target` to select several targets. `--target all` includes
+  every supported target for the requested output kind, even when a tool
+  is missing. Omit `--emit` to mix executables and modules. The build
+  publishes the directory only after every selected target succeeds.
 - The production compiler writes a Linux ARM64 executable directly with
   `--target linux-arm64 --emit exe`. Use one `u8` to `u8` function with
   byte literals, the argument and arithmetic only. Omit `requires`.

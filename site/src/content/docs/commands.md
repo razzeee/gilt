@@ -55,14 +55,26 @@ for Z3. The standalone compiler also needs Node for JSON baselines.
 
 Use `--target web` or `--target wasm` for a module. Both default to
 `--emit module`. Omit `--emit` when using `--target both` to get a native
-executable and a JavaScript module.
+executable and a JavaScript module. You can also repeat `--target`:
+
+```sh
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --target web --target wasm --out transfer-modules
+```
+
+This publishes `program.mjs` and `program.wasm` together. The compiler
+lists the selected targets on standard error and builds each one once.
+`--target all --emit module` selects every supported module target.
+Omit `--emit` with `--target all` to include executables too. A missing
+tool or a failed target leaves the output directory unpublished.
 
 ## Run a Linux ARM64 executable
 
 The production compiler can write an ARM64 ELF executable without a cross
 toolchain. It needs Z3 to prove the source. Use one function that takes and
 returns a `u8`. Its body can use the argument, byte literals and arithmetic
-operators. Preconditions are unsupported.
+operators. Preconditions are unsupported. When you select several targets,
+the ARM64 executable goes in `linux-arm64/program` under the output directory.
 
 ```sh
 echo 'fn invert(x: u8) -> u8 ensures result == 255 - x; { 255 - x }' > invert.gilt
