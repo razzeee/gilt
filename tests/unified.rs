@@ -83,8 +83,15 @@ fn repeated_targets_publish_one_artifact_each_with_web_views() {
     for (name, flags, expected) in [
         (
             "release",
-            &["--target", "web", "--target", "all", "--target", "both"][..],
+            &[
+                "--target", "web", "--target", "wasm", "--target", "native", "--target", "web",
+            ][..],
             vec!["native", "web", "wasm"],
+        ),
+        (
+            "dual",
+            &["--target", "native", "--target", "web"],
+            vec!["native", "web"],
         ),
         (
             "modules",
@@ -110,18 +117,24 @@ fn repeated_targets_publish_one_artifact_each_with_web_views() {
         assert!(build.status.success(), "{build:?}");
         let report: Value = serde_json::from_slice(&build.stdout).unwrap();
         assert_eq!(report["targets"], serde_json::json!(expected));
+        assert_eq!(report["target"], expected.join(","));
+        assert_eq!(out.join("program").exists(), expected.contains(&"native"));
+        assert_eq!(
+            out.join("program.wasm").exists(),
+            expected.contains(&"wasm")
+        );
         let artifacts = report["artifacts"].as_array().unwrap();
         assert_eq!(artifacts.len(), expected.len());
         for target in expected {
             assert!(artifacts.iter().any(|a| a["target"] == target));
         }
-        assert_eq!(out.join("program").exists(), name == "release");
         let result = Command::new("node").current_dir(out).args(["--input-type=module", "-e", "
             import {toggle} from './program.mjs';
-            import {readFileSync} from 'node:fs';
+            import {existsSync, readFileSync} from 'node:fs';
             const node = {};
             toggle(node,42n,0n,7n,true);
-            if (node.hidden !== true || !WebAssembly.validate(readFileSync('program.wasm'))) process.exit(1);
+            if (node.hidden !== true) process.exit(1);
+            if (existsSync('program.wasm') && !WebAssembly.validate(readFileSync('program.wasm'))) process.exit(1);
         "]).output().unwrap();
         assert!(result.status.success(), "{result:?}");
     }
@@ -202,7 +215,14 @@ fn target_listing_and_build_distinguish_missing_tools_from_unsupported_outputs()
     assert!(rows.contains("web exe unsupported"));
     assert!(rows.contains("wasm module"));
     assert!(rows.contains("missing-z3"));
-    for (target, diagnostic) in [("native", "missing gcc"), ("web", "unsupported")] {
+    let obsolete = build(&["absent.gilt", "--target", "both"]);
+    assert_eq!(obsolete.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&obsolete.stderr).contains("--target native --target web"));
+    for (target, diagnostic) in [
+        ("native", "missing gcc"),
+        ("web", "unsupported"),
+        ("both", "--target native --target web"),
+    ] {
         let run = build(&[
             "absent.gilt",
             "--baseline",
@@ -232,7 +252,9 @@ fn build(file: &str, baseline: &str, out: &Path) -> std::process::Output {
             "--baseline",
             baseline,
             "--target",
-            "both",
+            "native",
+            "--target",
+            "web",
             "--out",
         ])
         .arg(out)

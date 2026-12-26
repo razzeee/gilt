@@ -54,8 +54,9 @@ produce that output for the target. Check the separate verification line
 for Z3. The standalone compiler also needs Node for JSON baselines.
 
 Use `--target web` or `--target wasm` for a module. Both default to
-`--emit module`. Omit `--emit` when using `--target both` to get a native
-executable and a JavaScript module. You can also repeat `--target`:
+`--emit module`. To build a native executable and a JavaScript module,
+use `--target native --target web` and omit `--emit`. You can also
+select two modules:
 
 ```sh
 gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
@@ -68,6 +69,27 @@ lists the selected targets on standard error and builds each one once.
 Omit `--emit` with `--target all` to include executables too. A missing
 tool or a failed target leaves the output directory unpublished.
 
+## Run a Linux ARM64 executable
+
+The production compiler can write an ARM64 ELF executable without a cross
+toolchain. It needs Z3 to prove the source. Use one function that takes and
+returns a `u8`. Its body can use the argument, byte literals and arithmetic
+operators. Preconditions are unsupported. When you select several targets,
+the ARM64 executable goes in `linux-arm64/program` under the output directory.
+
+```sh
+echo 'fn invert(x: u8) -> u8 ensures result == 255 - x; { 255 - x }' > invert.gilt
+gilt baseline invert.gilt --out invert.json
+gilt build invert.gilt --baseline invert.json --target linux-arm64 --out arm-app
+printf '0 42\n' | qemu-aarch64-static arm-app/program
+```
+
+The first number selects the function. The second supplies its argument.
+QEMU emulates ARM64 and should print `213`. On Linux ARM64 hardware, omit
+`qemu-aarch64-static` to run the executable natively. The build records
+`execution: not-run` in `build.json`. Keep the execution mode and result
+with the artifact digest when reporting the run.
+
 ## Build a byte function with LLVM
 
 The production compiler defaults to C for native builds. With Clang 15
@@ -76,16 +98,19 @@ at `-O2`. If Clang is missing, the build fails. Use `--backend c` to
 select C explicitly.
 
 ```sh
-echo 'fn half(x: u8) -> u8 ensures result == x / 2; { x / 2 }' > half.gilt
-gilt baseline half.gilt --out half.json
-gilt build half.gilt --baseline half.json --backend llvm --out half-app
-printf '0 255\n' | half-app/program
+echo 'fn invert(x: u8) -> u8 ensures result <= 255; { if x == 0 { 0 } else { 255 / x } }' > invert.gilt
+gilt baseline invert.gilt --out invert.json
+gilt build invert.gilt --baseline invert.json --backend llvm --out invert-app
+printf '0 0\n0 2\n' | invert-app/program
 ```
 
-The runner prints `127` for this input. The source proof covers the
+The runner prints `0` and `127` on separate lines. Only the selected branch
+runs, so the first input skips the division. The source proof covers the
 contract for every byte. LLVM builds accept one `u8 -> u8` function
 without `requires`. Its body can use the argument, byte constants and
-checked `+`, `-`, `*`, `/` and `%`.
+checked `+`, `-`, `*`, `/` and `%`. The function or either branch can
+return an `if` expression that compares two byte expressions with `==`,
+`!=`, `<`, `<=`, `>` or `>=`. Compound conditions are unsupported.
 
 ## Build a byte function without native build tools
 
@@ -124,6 +149,38 @@ The JSON report identifies the source and executable by digest. Only
 `failed` and the input. An unknown instruction reports `unsupported`.
 Exhausting the step limit reports `incomplete`. This command neither
 runs the file nor repeats the source proof. It leaves `build.json` intact.
+
+## Link a byte function from C
+
+On Linux x86-64, `--emit object` selects the production compiler's direct
+backend. It requires Z3 and accepts one `u8 -> u8` function without
+`requires`. The body must return the argument or a byte literal.
+
+```sh
+echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
+gilt baseline echo.gilt --out echo.json
+gilt build echo.gilt --baseline echo.json --emit object --out echo-lib
+cat > client.c <<'EOF'
+#include "program.h"
+int main(void) {
+    uint8_t result;
+    return gilt_v1_echo(255, &result) != 0 || result != 255;
+}
+EOF
+cc -Iecho-lib client.c echo-lib/program.o -o client
+./client
+```
+
+The relocatable ELF object exports one global function, `gilt_v1_`
+followed by the source name. ABI version 1 uses the System V AMD64
+calling convention. The generated `program.h` declares an `int32_t`
+status, a `uint8_t` input and a `uint8_t *` output. The caller owns the
+output byte and must supply writable storage. A null pointer returns 1
+without writing. Success writes one byte and returns 0. The function
+never retains the pointer.
+
+The client exits with status 0 if the call succeeds and returns 255.
+The source proof covers all byte inputs. It does not validate the object.
 
 ## Select a test
 
