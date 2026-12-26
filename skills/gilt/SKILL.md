@@ -348,7 +348,9 @@ Runtime checks remain.
   For one function without `requires`, use one or more parameters and
   a result of type `bool`, `u8` or `u64`. This supports comparisons,
   `!`, `if`, short-circuit `&&` and `||`, and checked `+`, `-`, `*`, `/`
-  and `%` at either integer width.
+  and `%` at either integer width. A single function without `requires`
+  can also make a tail call with `decreases`. Each step evaluates all
+  arguments before replacing any parameter and reuses the same stack space.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
   private directory and `GILT_PROFILE` to an existing profile directory.
   Check `native.functions_reused` and `native.functions_compiled` under
@@ -373,6 +375,12 @@ Runtime checks remain.
   and link `libprogram.a` after the client objects.
   Use `--emit sharedlib` for `libprogram.so` and `program.h`. Check that
   `gilt_abi_version()` returns 1 before calling the `gilt_v1_` functions.
+- Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
+  production compiler for the same byte and boolean functions on Linux
+  ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that
+  return the argument or a literal, optionally with `requires x > 0;` for
+  argument `x`. Use `uint64_t` for the input and output storage. Run the
+  client on Linux ARM64 or under emulation before claiming execution.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
