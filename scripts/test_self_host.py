@@ -79,6 +79,67 @@ class SelfHost(unittest.TestCase):
                 *options, "--out", out, check=True)
             self.assertEqual(run(out / "program", input="0 42\n", check=True).stdout, "42\n")
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_byte_executable_without_build_tools(self):
+        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
+            (self.work / tool).symlink_to(shutil.which(tool))
+        env = dict(os.environ, PATH=str(self.work),
+                   GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
+        command = [self.tool, "build", self.source, "--baseline", self.trusted,
+                   "--backend", "direct", "--out", self.out]
+        inputs = "".join(f"0 {x}\n" for x in range(256))
+        for body, expected in [("x", range(256)), ("213", [213] * 256)]:
+            source = f"fn echo(x:u8)->u8 ensures result=={body}; {{{body}}}"
+            self.trusted.write_text(source)
+            self.source.write_text(source)
+            built = run(*command, env=env, check=True)
+            self.assertIn("backend: direct", built.stderr)
+            program = self.out / "program"
+            self.assertEqual(run(program, input=inputs, env=env, check=True).stdout,
+                             "".join(f"{x}\n" for x in expected))
+            self.assertEqual(run(program, input="0 256", env=env).returncode, 4)
+            shutil.rmtree(self.out)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_build_rejects_unproved_or_unsupported_programs(self):
+        reviewed = "fn echo(x:u8)->u8 ensures result==x; {x}"
+        self.trusted.write_text(reviewed)
+        command = [self.tool, "build", self.source, "--baseline", self.trusted,
+                   "--backend", "direct", "--out", self.out]
+        self.source.write_text(reviewed.replace("{x}", "{17}"))
+        failed = run(*command)
+        self.assertIn("proof failed", failed.stderr)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed.replace("{x}", "{x+0}"))
+        failed = run(*command)
+        self.assertIn("direct: unsupported expression at bytes 38..41", failed.stderr)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.out.exists())
+        failed = run(*command, "--target", "native", "--target", "web")
+        self.assertIn("unsupported backend direct", failed.stderr)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_compilers_emit_identical_executables(self):
+        reference = self.reference()
+        for body in ("x", "0", "255"):
+            self.trusted.write_text(f"fn echo(x:u8)->u8 ensures result=={body}; {{{body}}}")
+            self.source.write_bytes(self.trusted.read_bytes())
+            baseline = self.work / f"{body}.json"
+            run(reference, "baseline", self.trusted, "--out", baseline, check=True)
+            images = []
+            for tool in (reference, self.tool):
+                out = self.work / f"{body}-{len(images)}"
+                run(tool, "build", self.source, "--baseline", baseline, "--backend", "direct",
+                    "--out", out, check=True)
+                images.append((out / "program").read_bytes())
+            self.assertEqual(*images)
+
     def test_target_listing_and_build_diagnostics(self):
         env = dict(os.environ, CC="missing-cc", GILT_Z3="missing-z3")
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout

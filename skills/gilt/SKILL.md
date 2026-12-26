@@ -325,7 +325,7 @@ Runtime checks remain.
   checked `+`, `-`, `*`, `/` and `%`. The function and its branches can
   return `if` expressions with one byte comparison per condition. The
   build stops if Clang is missing.
-- On Linux x86-64, the production compiler accepts `--backend direct` for
+- On Linux x86-64, both compilers accept `--backend direct` for
   one native `u8` to `u8` function without `requires` that returns its
   argument or a byte literal. The build needs Z3 and writes an ELF
   executable without native build tools.
