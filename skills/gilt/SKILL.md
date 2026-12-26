@@ -322,9 +322,10 @@ Runtime checks remain.
   return `if` expressions with one byte comparison per condition. The
   build stops if Clang is missing.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
-  one native `u8` to `u8` function without `requires` that returns its
-  argument or a byte literal. The build needs Z3 and writes an ELF
-  executable without native build tools.
+  nonrecursive functions with `u8` and `bool` parameters and results.
+  Use parameters, literals and nested calls, with simple comparisons in
+  `requires`. Entry numbers start at zero in declaration order. The build
+  needs Z3 and writes an ELF executable without native build tools.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
