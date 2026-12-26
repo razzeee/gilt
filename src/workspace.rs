@@ -16,7 +16,7 @@ struct Module {
     imports: Vec<usize>,
 }
 
-fn signatures(source: &str, imports: impl Iterator<Item = String>) -> Result<String, String> {
+fn signatures<'a>(source: &str, imports: impl Iterator<Item = &'a str>) -> Result<String, String> {
     let mut program = syntax::parse(source).map_err(|d| d.message)?;
     let mut public = String::new();
     for f in &program.functions {
@@ -40,7 +40,7 @@ fn signatures(source: &str, imports: impl Iterator<Item = String>) -> Result<Str
         ));
     }
     for header in imports {
-        let p = syntax::parse(&header).map_err(|d| d.message)?;
+        let p = syntax::parse(header).map_err(|d| d.message)?;
         program.functions.extend(p.functions);
     }
     engine::validate(&mut program).map_err(|d| d.message)?;
@@ -63,7 +63,7 @@ pub fn serve(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
             callers[dep].push(i);
         }
     }
-    let mut headers = vec![None; modules.len()];
+    let mut headers: Vec<Option<String>> = vec![None; modules.len()];
     let mut dirty: BTreeSet<_> = (0..modules.len()).collect();
     let mut errors = std::collections::BTreeMap::new();
     let mut input = io::stdin().lock().lines();
@@ -77,7 +77,10 @@ pub fn serve(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
                 fs::read_to_string(root.join(&m.file))
                     .map_err(|e| e.to_string())
                     .and_then(|src| {
-                        signatures(&src, m.imports.iter().map(|&j| headers[j].clone().unwrap()))
+                        signatures(
+                            &src,
+                            m.imports.iter().map(|&j| headers[j].as_deref().unwrap()),
+                        )
                     })
             };
             checked += 1;

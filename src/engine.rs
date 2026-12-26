@@ -57,10 +57,18 @@ fn merge(a: Type, b: Type) -> Option<Type> {
     }
 }
 
+struct Signature {
+    index: usize,
+    params: Vec<Type>,
+    returns: Type,
+}
+
+type Signatures = BTreeMap<String, Signature>;
+
 fn infer(
     expr: &mut Expr,
     env: &BTreeMap<String, Type>,
-    program: &Program,
+    program: &Signatures,
     spec: bool,
     expected: Option<Type>,
 ) -> Result<Type, Diagnostic> {
@@ -185,17 +193,13 @@ fn infer(
             .ok_or_else(mismatch)?
         }
         Kind::Call(name, args) => {
-            let function = program
-                .functions
-                .iter()
-                .find(|f| f.name == *name)
-                .ok_or_else(|| {
-                    Diagnostic::new("name", format!("unknown function `{name}`"), start, end)
-                })?;
+            let function = program.get(name).ok_or_else(|| {
+                Diagnostic::new("name", format!("unknown function `{name}`"), start, end)
+            })?;
             if args.len() != function.params.len() {
                 return Err(mismatch());
             }
-            for (arg, (_, expected)) in args.iter_mut().zip(&function.params) {
+            for (arg, expected) in args.iter_mut().zip(&function.params) {
                 if merge(infer(arg, env, program, spec, Some(*expected))?, *expected).is_none() {
                     return Err(mismatch());
                 }
@@ -214,7 +218,7 @@ fn infer(
 fn resolve(
     expr: &mut Expr,
     expected: Type,
-    program: &Program,
+    program: &Signatures,
     spec: bool,
 ) -> Result<(), Diagnostic> {
     let inferred = expr.ty.unwrap();
@@ -266,8 +270,7 @@ fn resolve(
             resolve(b, ty, program, spec)?;
         }
         Kind::Call(name, args) => {
-            let function = program.functions.iter().find(|f| f.name == *name).unwrap();
-            for (arg, (_, expected)) in args.iter_mut().zip(&function.params) {
+            for (arg, expected) in args.iter_mut().zip(&program[name].params) {
                 resolve(arg, *expected, program, spec)?;
             }
         }
@@ -279,7 +282,7 @@ fn resolve(
 fn typed(
     expr: &mut Expr,
     env: &BTreeMap<String, Type>,
-    program: &Program,
+    program: &Signatures,
     spec: bool,
     expected: Type,
 ) -> Result<(), Diagnostic> {
@@ -330,10 +333,11 @@ pub fn dependencies(function: &Function) -> BTreeSet<String> {
     result
 }
 
-fn acyclic(program: &Program) -> Result<(), Diagnostic> {
+fn acyclic(program: &Program, signatures: &Signatures) -> Result<(), Diagnostic> {
     fn visit(
         index: usize,
         program: &Program,
+        signatures: &Signatures,
         states: &mut [u8],
         heights: &mut [usize],
         depth: usize,
@@ -350,19 +354,10 @@ fn acyclic(program: &Program) -> Result<(), Diagnostic> {
             return Ok(heights[index]);
         }
         states[index] = 1;
-        let mut dependencies = BTreeSet::new();
-        calls(&function.body, &mut dependencies);
-        for expr in function.requires.iter().chain(&function.ensures) {
-            calls(expr, &mut dependencies);
-        }
-        for name in dependencies {
-            let next = program
-                .functions
-                .iter()
-                .position(|f| f.name == name)
-                .unwrap();
-            heights[index] =
-                heights[index].max(1 + visit(next, program, states, heights, depth + 1)?);
+        for name in dependencies(function) {
+            let next = signatures[&name].index;
+            heights[index] = heights[index]
+                .max(1 + visit(next, program, signatures, states, heights, depth + 1)?);
         }
         if depth + heights[index] > 64 {
             return Err(error(
@@ -377,19 +372,28 @@ fn acyclic(program: &Program) -> Result<(), Diagnostic> {
     let mut states = vec![0; program.functions.len()];
     let mut heights = vec![0; program.functions.len()];
     for index in 0..program.functions.len() {
-        visit(index, program, &mut states, &mut heights, 0)?;
+        visit(index, program, signatures, &mut states, &mut heights, 0)?;
     }
     Ok(())
 }
 
 pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
     let _validate = crate::profile::span("typecheck");
-    let signatures = program.clone();
-    let mut names = BTreeSet::new();
-    for function in &mut program.functions {
-        if !names.insert(function.name.clone()) {
+    let mut signatures = Signatures::new();
+    for (index, function) in program.functions.iter().enumerate() {
+        let signature = Signature {
+            index,
+            params: function.params.iter().map(|(_, ty)| *ty).collect(),
+            returns: function.returns,
+        };
+        if signatures
+            .insert(function.name.clone(), signature)
+            .is_some()
+        {
             return Err(error(&function.body, "name", "duplicate function name"));
         }
+    }
+    for function in &mut program.functions {
         let mut env = BTreeMap::new();
         for (name, ty) in &function.params {
             if env.insert(name.clone(), *ty).is_some() {
@@ -424,7 +428,7 @@ pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
             Type::Bool,
         )?;
     }
-    acyclic(program)
+    acyclic(program, &signatures)
 }
 
 pub fn eval(expr: &Expr, env: &Env, program: &Program, spec: bool) -> Result<Value, Diagnostic> {

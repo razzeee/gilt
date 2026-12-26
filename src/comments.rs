@@ -19,7 +19,7 @@ pub fn collect(source: &str) -> Result<Comments, Diagnostic> {
     let mut end = 0;
     for range in ranges {
         while tokens[index].start < range.start {
-            match tokens[index].text.as_str() {
+            match tokens[index].text {
                 "{" => depth += 1,
                 "}" => depth = depth.saturating_sub(1),
                 _ => {}

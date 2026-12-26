@@ -1,0 +1,38 @@
+program {
+    let base = 0;
+    lines(1) {
+        let i = 0;
+        while i < length {
+            let start = i;
+            let c = byte(i);
+            i = i + 1;
+            if c == 47 && i < length && byte(i) == 47 {
+                i = length;
+            } else {
+                if c != 9 && c != 12 && c != 13 && c != 32 {
+                    if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+                        while i < length && (byte(i) == 95 || (byte(i) >= 65 && byte(i) <= 90) || (byte(i) >= 97 && byte(i) <= 122) || (byte(i) >= 48 && byte(i) <= 57)) {
+                            i = i + 1;
+                        }
+                    } else {
+                        if c >= 48 && c <= 57 {
+                            while i < length && byte(i) >= 48 && byte(i) <= 57 {
+                                i = i + 1;
+                            }
+                        } else {
+                            if i < length && ((byte(i) == 61 && (c == 33 || (c >= 60 && c <= 62))) || (byte(i) == 62 && (c == 45 || c == 61)) || (byte(i) == c && (c == 38 || c == 124))) {
+                                i = i + 1;
+                            } else {
+                                assert(c == 33 || c == 37 || (c >= 40 && c <= 45) || c == 47 || c == 58 || c == 59 || c == 60 || c == 62 || c == 123 || c == 125);
+                            }
+                        }
+                    }
+                    write(base + start);
+                    write(" ");
+                    print(base + i);
+                }
+            }
+        }
+        base = base + length + 1;
+    }
+}

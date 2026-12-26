@@ -215,7 +215,7 @@ pub fn emit(program: &Program) -> String {
 
 pub fn views(program: &Program, source: &str) -> Result<String, String> {
     let tokens = syntax::tokenize(source, false, true).map_err(|d| d.message)?;
-    let mut it = tokens.iter().map(|t| t.text.as_str()).peekable();
+    let mut it = tokens.iter().map(|t| t.text).peekable();
     let mut names: std::collections::BTreeSet<_> =
         program.functions.iter().map(|f| f.name.as_str()).collect();
     let mut output = String::new();

@@ -69,8 +69,8 @@ struct View {
     shared: bool,
 }
 
-struct Parser {
-    tokens: Vec<Token>,
+struct Parser<'a> {
+    tokens: Vec<Token<'a>>,
     i: usize,
     vars: BTreeMap<String, usize>,
     bytes: BTreeSet<String>,
@@ -146,13 +146,13 @@ fn parse(source: &str) -> Parsed<Block> {
     Ok(body)
 }
 
-impl Parser {
+impl Parser<'_> {
     fn error(&self, msg: &str) -> Diagnostic {
         let t = &self.tokens[self.i];
         Diagnostic::new("runtime", msg, t.start, t.start + t.text.len())
     }
     fn peek(&self) -> &str {
-        &self.tokens[self.i].text
+        self.tokens[self.i].text
     }
     fn eat(&mut self, s: &str) -> bool {
         if self.peek() != s {

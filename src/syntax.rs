@@ -139,15 +139,92 @@ pub struct Program {
     pub tests: Vec<Test>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct Token {
-    pub(crate) text: String,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Token<'a> {
+    pub(crate) text: &'a str,
     pub(crate) start: usize,
-    end: usize,
+}
+
+impl Token<'_> {
+    fn end(&self) -> usize {
+        self.start + self.text.len()
+    }
 }
 
 pub fn parse(source: &str) -> Result<Program, Diagnostic> {
     parse_mode(source, false)
+}
+
+#[test]
+#[ignore = "requires GCC"]
+fn bootstrap_scanner_matches_source_spans() {
+    use std::{fmt::Write, fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let c = root.join("scan.c");
+    let exe = root.join("scan");
+    let input = root.join("source");
+    fs::write(
+        &c,
+        crate::runtime::emit(include_str!("../bootstrap/scan.gilt")).unwrap(),
+    )
+    .unwrap();
+    crate::native::compile_runtime(&c, &exe, &root.join("log")).unwrap();
+    let boundary = format!(
+        "{}// {}\r\n_0\n{}",
+        "a".repeat(65535),
+        "λ".repeat(8000),
+        "9".repeat(65537)
+    );
+    for source in [
+        "",
+        &boundary,
+        include_str!("../examples/broken.proof"),
+        include_str!("../examples/counter.proof"),
+        include_str!("../examples/recovery.proof"),
+        include_str!("../examples/transfer.proof"),
+        include_str!("../examples/unions.gilt"),
+        include_str!("../tests/fixtures/tagged.gilt"),
+        include_str!("../bootstrap/identifier.proof"),
+        include_str!("../bootstrap/operator.gilt"),
+        include_str!("../bootstrap/precedence.gilt"),
+        include_str!("../bootstrap/punctuation.gilt"),
+        include_str!("../bootstrap/lexer.proof"),
+        "// λ\r\n\t_01!=12//x\n\n a=>b+-4\x0c",
+    ] {
+        fs::write(&input, source).unwrap();
+        let run = Command::new(&exe).arg(&input).output().unwrap();
+        assert!(run.status.success());
+        let mut spans = String::new();
+        for token in tokenize(source, false, false).unwrap() {
+            if !token.text.is_empty() {
+                writeln!(spans, "{} {}", token.start, token.end()).unwrap();
+            }
+        }
+        assert_eq!(run.stdout, spans.as_bytes());
+    }
+    for bad in [
+        "=",
+        "x & y",
+        "a.b",
+        "x\x0b",
+        "é",
+        "// λ\n\0",
+        "===",
+        "|| |",
+        "->\n[0]",
+    ] {
+        fs::write(&input, bad).unwrap();
+        assert!(tokenize(bad, false, false).is_err());
+        assert!(
+            !Command::new(&exe)
+                .arg(&input)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
 }
 
 /// Small TypeScript-shaped dialect, not a parser for arbitrary TypeScript.
@@ -180,7 +257,11 @@ fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
     .program()
 }
 
-pub(crate) fn tokenize(source: &str, web: bool, runtime: bool) -> Result<Vec<Token>, Diagnostic> {
+pub(crate) fn tokenize(
+    source: &str,
+    web: bool,
+    runtime: bool,
+) -> Result<Vec<Token<'_>>, Diagnostic> {
     scan(source, web, runtime, |_| {})
 }
 
@@ -189,7 +270,7 @@ pub(crate) fn scan(
     web: bool,
     runtime: bool,
     mut comment: impl FnMut(std::ops::Range<usize>),
-) -> Result<Vec<Token>, Diagnostic> {
+) -> Result<Vec<Token<'_>>, Diagnostic> {
     let mut tokens = Vec::new();
     let punctuation = PUNCTUATION
         | if web { WEB_PUNCTUATION } else { 0 }
@@ -262,42 +343,40 @@ pub(crate) fn scan(
             ));
         }
         tokens.push(Token {
-            text: source[start..i].into(),
+            text: &source[start..i],
             start,
-            end: i,
         });
     }
     tokens.push(Token {
-        text: String::new(),
+        text: "",
         start: source.len(),
-        end: source.len(),
     });
     Ok(tokens)
 }
 
-struct Parser {
-    tokens: Vec<Token>,
+struct Parser<'a> {
+    tokens: Vec<Token<'a>>,
     index: usize,
     depth: usize,
     web: bool,
 }
 
-impl Parser {
-    fn token(&self) -> &Token {
+impl<'a> Parser<'a> {
+    fn token(&self) -> &Token<'a> {
         &self.tokens[self.index]
     }
     fn at(&self, text: &str) -> bool {
         self.token().text == text
     }
-    fn take(&mut self) -> Token {
-        let token = self.token().clone();
+    fn take(&mut self) -> Token<'a> {
+        let token = *self.token();
         if self.index + 1 < self.tokens.len() {
             self.index += 1;
         }
         token
     }
     fn error(&self, message: impl Into<String>) -> Diagnostic {
-        Diagnostic::new("syntax", message, self.token().start, self.token().end)
+        Diagnostic::new("syntax", message, self.token().start, self.token().end())
     }
     fn expect(&mut self, text: &str) -> Result<(), Diagnostic> {
         if !self.at(text) {
@@ -307,18 +386,18 @@ impl Parser {
         Ok(())
     }
     fn name(&mut self) -> Result<String, Diagnostic> {
-        let text = &self.token().text;
+        let text = self.token().text;
         if text.is_empty()
             || !text.as_bytes()[0].is_ascii_alphabetic() && !text.starts_with('_')
             || [
                 "fn", "test", "requires", "ensures", "if", "else", "true", "false", "result", "u8",
                 "bool", "u64",
             ]
-            .contains(&text.as_str())
+            .contains(&text)
         {
             return Err(self.error("expected a non-reserved identifier"));
         }
-        Ok(self.take().text)
+        Ok(self.take().text.into())
     }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
         if !self.web && (self.at("Option") || self.at("Result")) {
@@ -337,7 +416,7 @@ impl Parser {
         self.scalar().map(Type::from)
     }
     fn scalar(&mut self) -> Result<Scalar, Diagnostic> {
-        let ty = match self.token().text.as_str() {
+        let ty = match self.token().text {
             "boolean" if self.web => Scalar::Bool,
             "u8" => Scalar::U8,
             "u64" => Scalar::U64,
@@ -356,12 +435,12 @@ impl Parser {
         }
         let mut depth = 0;
         for (i, t) in self.tokens.iter().enumerate().skip(self.index) {
-            match t.text.as_str() {
+            match t.text {
                 "(" => depth += 1,
                 ")" => {
                     depth -= 1;
                     if depth == 0 {
-                        let mut following = self.tokens[i + 1..].iter().map(|t| t.text.as_str());
+                        let mut following = self.tokens[i + 1..].iter().map(|t| t.text);
                         return following.next() == Some("{")
                             && match following.next() {
                                 Some("None") => following.next() == Some("=>"),
@@ -384,7 +463,7 @@ impl Parser {
         self.expect("{")?;
         let mut arms: [Option<Arm>; 2] = [None, None];
         while !self.at("}") {
-            let case = Case::named(&self.token().text)
+            let case = Case::named(self.token().text)
                 .ok_or_else(|| self.error("expected `None`, `Some`, `Ok` or `Err`"))?;
             if arms[case.tag()].is_some() {
                 return Err(self.error("duplicate or incompatible match arm"));
@@ -471,7 +550,7 @@ impl Parser {
                     ensures.push(expr);
                 }
             }
-            let header_end = self.tokens[self.index - 1].end;
+            let header_end = self.tokens[self.index - 1].end();
             self.expect(if self.web { "return" } else { "{" })?;
             let body = self.expr(0)?;
             if self.web {
@@ -482,7 +561,7 @@ impl Parser {
                 name,
                 name_start,
                 header_end,
-                span: start..self.tokens[self.index - 1].end,
+                span: start..self.tokens[self.index - 1].end(),
                 params,
                 returns,
                 requires,
@@ -503,7 +582,7 @@ impl Parser {
     }
     fn expr_inner(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         let token = self.take();
-        let kind = match token.text.as_str() {
+        let kind = match token.text {
             "true" => Kind::Bool(true),
             "false" => Kind::Bool(false),
             "!" => Kind::Not(Box::new(self.expr(7)?)),
@@ -532,7 +611,12 @@ impl Parser {
                 })
                 .parse()
                 .map_err(|_| {
-                    Diagnostic::new("syntax", "invalid integer literal", token.start, token.end)
+                    Diagnostic::new(
+                        "syntax",
+                        "invalid integer literal",
+                        token.start,
+                        token.end(),
+                    )
                 })?,
             ),
             text if text
@@ -561,19 +645,19 @@ impl Parser {
                     "syntax",
                     "expected expression",
                     token.start,
-                    token.end,
+                    token.end(),
                 ));
             }
         };
         let mut lhs = Expr {
             kind,
             start: token.start,
-            end: self.tokens[self.index.saturating_sub(1)].end,
+            end: self.tokens[self.index.saturating_sub(1)].end(),
             ty: None,
         };
         let mut chain = 0;
         loop {
-            let precedence = PRECEDENCE(match self.token().text.as_str() {
+            let precedence = PRECEDENCE(match self.token().text {
                 "==" | "!=" if self.web => break,
                 "===" if self.web => "==",
                 "!==" if self.web => "!=",
@@ -587,10 +671,10 @@ impl Parser {
                 return Err(self.error("expression chain exceeds 128"));
             }
             let op = self.take().text;
-            let op = match op.as_str() {
+            let op = match op {
                 "===" => "==".into(),
                 "!==" => "!=".into(),
-                _ => op,
+                _ => op.into(),
             };
             let rhs = self.expr(precedence + 1)?;
             lhs = Expr {
