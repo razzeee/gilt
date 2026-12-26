@@ -2,6 +2,38 @@ use super::*;
 use std::fmt::Write;
 
 #[test]
+#[ignore = "requires Z3; set GILT_TEST_CVC5 to compare cvc5 models"]
+fn replay_solver_models_at_integer_boundaries() {
+    for (source, expected) in [
+        (include_str!("../../examples/broken.proof"), 255),
+        (
+            "fn identity(x:u64)->u64 ensures result==x; {if x==18446744073709551615 {0} else {x}}",
+            u64::MAX,
+        ),
+    ] {
+        let mut program = crate::syntax::parse(source).unwrap();
+        engine::validate(&mut program).unwrap();
+        let f = &program.functions[0];
+        let (_, violation, _) = queries(&program, f, ProofMode::Inline).unwrap();
+        let (inputs, query) = model(&solver_path(), &violation, f).unwrap();
+        let check = |inputs: Env| {
+            assert_eq!(inputs["x"], Value::Number(expected.into()));
+            assert!(engine::replay(f, &inputs, &program).is_some());
+        };
+        check(inputs);
+        if let Ok(path) = std::env::var("GILT_TEST_CVC5") {
+            let output = process(
+                &path,
+                &["--lang=smt2", "--produce-models", "--tlimit-per=5000"],
+                &query.replace("(set-option :timeout 5000)\n", ""),
+            )
+            .unwrap();
+            check(decode_model(&output, f).unwrap());
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires Z3"]
 fn symbolic_paths_include_every_concrete_byte_state() {
     let mut program =

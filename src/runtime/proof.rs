@@ -37,7 +37,7 @@ fn diagnostic(at: usize, msg: &str) -> Diagnostic {
     Diagnostic::new("runtime-proof", msg, at, at + 1)
 }
 
-pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
+fn obligations(program: &Block) -> Parsed<Proof> {
     let mut p = Proof {
         query: "(set-logic ALL)\n(set-option :timeout 3000)\n".into(),
         ..Proof::default()
@@ -51,6 +51,44 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
     if p.goals.is_empty() {
         return Err(diagnostic(0, "no proof obligations; add an assertion"));
     }
+    Ok(p)
+}
+
+#[test]
+#[ignore = "requires Z3; set GILT_TEST_CVC5 to compare quantified queries"]
+fn quantified_fill_detects_a_skipped_slot() {
+    let source = "program {
+        let a[4]; let i=0;
+        while i<4 invariant i<=4; invariant forall j < i: a[j]==1;
+            decreases 4-i; {a[i]=1; i=i+1;}
+        assert(a[3]==1);
+    }";
+    for (index, valid) in [("i", true), ("0", false)] {
+        let program = super::parse(&source.replace("a[i]", &format!("a[{index}]"))).unwrap();
+        let p = obligations(&program).unwrap();
+        let z3 = symbolic::process(&symbolic::solver_path(), &["-in", "-smt2"], &p.query).unwrap();
+        assert_eq!(z3.lines().count(), p.goals.len());
+        assert!(z3.lines().all(|a| matches!(a, "sat" | "unsat")));
+        assert_eq!(z3.lines().all(|a| a == "unsat"), valid);
+        if let Ok(path) = std::env::var("GILT_TEST_CVC5") {
+            let other = symbolic::process(
+                &path,
+                &[
+                    "--lang=smt2",
+                    "--incremental",
+                    "--arrays-exp",
+                    "--tlimit-per=3000",
+                ],
+                &p.query.replace("(set-option :timeout 3000)\n", ""),
+            )
+            .unwrap();
+            assert!(other.lines().eq(z3.lines()), "{other:?} vs {z3:?}");
+        }
+    }
+}
+
+pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
+    let p = obligations(program)?;
     let output = symbolic::process(&symbolic::solver_path(), &["-in", "-smt2"], &p.query)
         .map_err(|e| diagnostic(0, &e))?;
     let mut answers = output.lines();

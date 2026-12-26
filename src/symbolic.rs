@@ -473,16 +473,20 @@ fn model(solver: &str, query: &str, function: &Function) -> Result<(Env, String)
         .collect::<Vec<_>>();
     let query = format!("{query}(get-value ({}))\n", names.join(" "));
     let output = process(solver, &["-in", "-smt2"], &query)?;
+    Ok((decode_model(&output, function)?, query))
+}
+
+fn decode_model(output: &str, function: &Function) -> Result<Env, String> {
     let tokens: Vec<_> = output
         .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
         .filter(|s| !s.is_empty())
         .collect();
-    if tokens.first() != Some(&"sat") || tokens.len() != 1 + 2 * names.len() {
+    if tokens.first() != Some(&"sat") || tokens.len() != 1 + 2 * function.params.len() {
         return Err("invalid counterexample model".into());
     }
     let mut env = Env::new();
     for (i, (name, ty)) in function.params.iter().enumerate() {
-        if tokens[1 + 2 * i] != names[i] {
+        if tokens[1 + 2 * i] != format!("p{i}") {
             return Err("unexpected model variable".into());
         }
         let raw = tokens[2 + 2 * i];
@@ -522,7 +526,7 @@ fn model(solver: &str, query: &str, function: &Function) -> Result<(Env, String)
         };
         env.insert(name.clone(), value);
     }
-    Ok((env, query))
+    Ok(env)
 }
 
 fn queries(
