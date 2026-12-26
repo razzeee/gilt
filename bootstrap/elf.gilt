@@ -13,6 +13,12 @@ program {
     let remainder = 17;
     let width = 8;
     let buffer = 16;
+    let tagged = operation == 100;
+    if tagged {
+        operation = functions;
+        width = 64;
+        buffer = 32;
+    }
     if operation == stream {
         width = arg(2);
         if width == 64 { buffer = 32; } else { assert(width == 8); }
@@ -94,6 +100,13 @@ program {
         let invoke = 56;
         let return_value = 57;
         let require = 58;
+        let duplicate = 101;
+        let store_payload = 102;
+        let load_payload = 103;
+        let invoke_tagged = 104;
+        let return_tagged = 105;
+        let frame_size = 0;
+        let locals = 0;
         let print_result = 31;
         let function = 32;
         let cases = function + arg(2);
@@ -110,7 +123,7 @@ program {
             let operand = arg(cursor+1);
             cursor = cursor+2;
             assert(op > stream);
-            if op > require {
+            if op > return_tagged {
                 assert(operation == stream);
                 assert(op > store_slot-1);
                 assert(op < check_decrease+1);
@@ -118,21 +131,35 @@ program {
                 if op > bind {
                     assert(operation == functions);
                     assert(op > dispatch-1);
+                    if op > require {
+                        assert(tagged);
+                        assert(op > duplicate-1);
+                    }
                 } else {
                     if op > remainder { assert(op > read_slot-1); }
                 }
             }
             if op == dispatch {
                 label[cases+operand] = pc;
+                if tagged { image[pc] = 72; pc = pc+1; }
                 image[pc] = 129; image[pc+1] = 251; image[pc+2] = operand; pc = pc+6;
                 image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = cases+operand+1; pc = pc+6;
                 image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
             }
             if op == read_argument {
                 image[pc] = call; branch[pc+1] = number; pc = pc+5;
-                if operand == 1 {
-                    image[pc] = 131; image[pc+1] = 251; image[pc+2] = 1; pc = pc+3;
-                    image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                if tagged {
+                    if operand < 64 {
+                        let bound = operand;
+                        if operand == 8 { bound = 255; }
+                        image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = bound; pc = pc+7;
+                        image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                    }
+                } else {
+                    if operand == 1 {
+                        image[pc] = 131; image[pc+1] = 251; image[pc+2] = 1; pc = pc+3;
+                        image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                    }
                 }
                 image[pc] = 83; pc = pc+1;
             }
@@ -142,6 +169,34 @@ program {
                 label[function+operand] = pc;
                 image[pc] = 85; pc = pc+1;
                 image[pc] = 72; image[pc+1] = 137; image[pc+2] = 229; pc = pc+3;
+                if tagged {
+                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236;
+                    frame_size = pc+3; pc = pc+7;
+                    locals = 0;
+                }
+            }
+            if op == duplicate {
+                image[pc] = 255; image[pc+1] = 52; image[pc+2] = 36; pc = pc+3;
+            }
+            if op == store_payload {
+                if operand+1 > locals {
+                    locals = operand+1;
+                    image[frame_size] = (locals*8)%256;
+                    image[frame_size+1] = (locals*8)/256;
+                }
+                image[pc] = 143; image[pc+1] = 133; pc = pc+2;
+            }
+            if op == load_payload {
+                image[pc] = 255; image[pc+1] = 181; pc = pc+2;
+            }
+            if (op == store_payload) + (op == load_payload) {
+                let displacement_local = 4294967296 - (operand+1)*8;
+                let local_end = pc+4;
+                while pc < local_end {
+                    image[pc] = displacement_local%256;
+                    displacement_local = displacement_local/256;
+                    pc = pc+1;
+                }
             }
             if op == load_argument {
                 let offset = 16 + operand*8;
@@ -152,16 +207,30 @@ program {
             if op == push_constant {
                 image[pc] = 104; image[pc+1] = operand; pc = pc+5;
             }
-            if op == invoke {
+            if (op == invoke) + (op == invoke_tagged) {
                 image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
+                if op == invoke_tagged {
+                    image[pc] = 65; image[pc+1] = 80; pc = pc+2;
+                }
                 image[pc] = 80; pc = pc+1;
             }
-            if op == return_value {
-                image[pc] = 88; image[pc+1] = 93; pc = pc+2;
+            if (op == return_value) + (op == return_tagged) {
+                image[pc] = 88; pc = pc+1;
+                if tagged {
+                    if op == return_tagged {
+                        image[pc] = 65; image[pc+1] = 88; pc = pc+2;
+                    } else {
+                        image[pc] = 65; image[pc+1] = 184; image[pc+2] = 2; pc = pc+6;
+                    }
+                    image[pc] = 201; pc = pc+1;
+                } else {
+                    image[pc] = 93; pc = pc+1;
+                }
                 image[pc] = 194; image[pc+1] = (8*operand)%256; image[pc+2] = (8*operand)/256; pc = pc+3;
             }
             if op == require {
                 image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                if tagged { image[pc] = 72; pc = pc+1; }
                 image[pc] = 57; image[pc+1] = 200; pc = pc+2;
                 image[pc] = 15; image[pc+1] = reject[operand]; branch[pc+2] = invalid; pc = pc+6;
             }
@@ -293,6 +362,16 @@ program {
     if width == 64 { image[pc] = 72; pc = pc+1; }
     image[pc] = 133; image[pc+1] = 192; pc = pc+2;
     image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = decimal; pc = pc+6;
+    if tagged {
+        let scalar_output = 12;
+        image[pc] = 65; image[pc+1] = 131; image[pc+2] = 248; image[pc+3] = 2; pc = pc+4;
+        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = scalar_output; pc = pc+6;
+        image[pc] = 72; image[pc+1] = 131; image[pc+2] = 238; image[pc+3] = 2; pc = pc+4;
+        image[pc] = 65; image[pc+1] = 128; image[pc+2] = 192; image[pc+3] = zero; pc = pc+4;
+        image[pc] = 68; image[pc+1] = 136; image[pc+2] = 6; pc = pc+3;
+        image[pc] = 198; image[pc+1] = 70; image[pc+2] = 1; image[pc+3] = space; pc = pc+4;
+        label[scalar_output] = pc;
+    }
     image[pc] = 72; image[pc+1] = 141; image[pc+2] = 84; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
     image[pc] = 72; image[pc+1] = 41; image[pc+2] = 242; pc = pc+3;
     image[pc] = 191; image[pc+1] = 1; pc = pc+5;

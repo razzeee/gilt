@@ -346,6 +346,12 @@ Runtime checks remain.
   and `%` at either integer width. A single function without `requires`
   can also make a tail call with `decreases`. Each step evaluates all
   arguments before replacing any parameter and reuses the same stack space.
+  Functions can also take and return `Option` and `Result` with `bool`,
+  `u8` or `u64` payloads. Nested `match` arms can use outer bindings.
+  Pass each tagged value as `tag payload`. Use `0 0` for `None`, tag 1
+  for `Some`, tag 0 for `Ok` and tag 1 for `Err`. Invalid tags and
+  payloads outside the selected case's range cause exit status 4.
+  Programs with tagged signatures bypass the native function cache.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
   private directory and `GILT_PROFILE` to an existing profile directory.
   Check `native.functions_reused` and `native.functions_compiled` under
