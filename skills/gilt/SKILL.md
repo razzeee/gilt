@@ -341,6 +341,8 @@ Runtime checks remain.
   private directory and `GILT_PROFILE` to an existing profile directory.
   Check `native.functions_reused` and `native.functions_compiled` under
   `measurements.counters` in the profile. Each build reruns proof.
+  Set `GILT_NATIVE_CACHE_BYTES` to limit retained entries. The default is
+  64 MiB. Check `native.cache_retained_bytes` after eviction.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux

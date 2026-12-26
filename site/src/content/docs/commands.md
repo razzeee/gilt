@@ -203,14 +203,17 @@ private cache directory. Each build still proves the source against
 
 ```sh
 export GILT_NATIVE_CACHE="$(mktemp -d)"
+export GILT_NATIVE_CACHE_BYTES=1048576
 export GILT_PROFILE="$(mktemp -d)"
 gilt build echo.gilt --baseline echo.json --backend direct --out first-app
 sed 's/echo(42)/42/' echo.gilt > edited.gilt
 gilt build edited.gilt --baseline echo.json --backend direct --out edited-app
-grep 'native.functions_' "$GILT_PROFILE"/*.json
+grep -E 'native\.(functions_|cache_retained_bytes)' "$GILT_PROFILE"/*.json
 ```
 
 The second profile reports two functions reused and one compiled.
+`native.cache_retained_bytes` shows how many bytes remain after eviction.
+This example limits the cache to 1 MiB. The default is 64 MiB.
 Only use cache files you trust. Unset `GILT_NATIVE_CACHE` for a clean build.
 
 The standalone direct backend accepts one `u8 -> u8` function without
