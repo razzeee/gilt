@@ -1,4 +1,4 @@
-use super::{dll, dylib, object};
+use super::{dll, dylib, evidence, object};
 use gilt::{profile, syntax::Program};
 use std::{fs, path::Path, process::Command};
 
@@ -6,6 +6,68 @@ pub(super) const TOOLS: [(&str, [&str; 2]); 2] = [
     ("windows-x86_64", dll::TOOLS),
     ("macos-arm64", dylib::TOOLS),
 ];
+
+pub(super) struct Stage<'a> {
+    dir: &'a Path,
+    prefix: String,
+    target: &'static str,
+    pub tmp: tempfile::TempDir,
+}
+
+impl<'a> Stage<'a> {
+    pub fn new(
+        program: &Program,
+        dir: &'a Path,
+        multiple: bool,
+        target: &'static str,
+        triple: &str,
+        export: &str,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let prefix = if multiple {
+            format!("{target}/")
+        } else {
+            String::new()
+        };
+        let output = dir.join(&prefix);
+        if multiple {
+            fs::create_dir(&output)?;
+        }
+        let tmp = compile(program, &output, target, triple, export)?;
+        Ok(Self {
+            dir,
+            prefix,
+            target,
+            tmp,
+        })
+    }
+
+    pub fn publish(self, abi: &str, binaries: &[&str]) -> std::io::Result<Vec<serde_json::Value>> {
+        let mut artifacts = Vec::new();
+        for &name in binaries {
+            let path = format!("{}{name}", self.prefix);
+            fs::rename(self.tmp.path().join(name), self.dir.join(&path))?;
+            profile::count(
+                "native.binary_bytes",
+                fs::metadata(self.dir.join(&path))?.len() as usize,
+            );
+            artifacts.push(evidence::artifact(
+                self.dir,
+                &path,
+                self.target,
+                "llvm",
+                abi,
+            )?);
+        }
+        artifacts.push(evidence::artifact(
+            self.dir,
+            &format!("{}program.h", self.prefix),
+            self.target,
+            "llvm",
+            abi,
+        )?);
+        Ok(artifacts)
+    }
+}
 
 pub(super) fn run(dir: &Path, target: &str, tool: &str, args: &[&str]) -> Result<(), String> {
     let result = Command::new(tool)
@@ -23,7 +85,7 @@ pub(super) fn run(dir: &Path, target: &str, tool: &str, args: &[&str]) -> Result
     Ok(())
 }
 
-pub(super) fn compile(
+fn compile(
     program: &Program,
     output: &Path,
     target: &str,

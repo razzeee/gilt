@@ -1,6 +1,6 @@
-use super::{evidence, sharedlib};
-use gilt::{profile, syntax::Program};
-use std::{fs, path::Path};
+use super::sharedlib;
+use gilt::syntax::Program;
+use std::path::Path;
 
 pub(super) const TOOLS: [&str; 2] = ["clang", "lld-link"];
 
@@ -8,16 +8,12 @@ pub(super) fn build(
     program: &Program,
     dir: &Path,
     multiple: bool,
-) -> Result<[serde_json::Value; 3], Box<dyn std::error::Error>> {
+) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
     let target = "windows-x86_64";
-    let prefix = if multiple { "windows-x86_64/" } else { "" };
-    let output = dir.join(prefix);
-    if multiple {
-        fs::create_dir(&output)?;
-    }
-    let tmp = sharedlib::compile(
+    let stage = sharedlib::Stage::new(
         program,
-        &output,
+        dir,
+        multiple,
         target,
         "x86_64-pc-windows-msvc",
         "dllexport ",
@@ -32,26 +28,6 @@ pub(super) fn build(
         "/implib:program.lib",
         "program.obj",
     ];
-    sharedlib::run(tmp.path(), target, TOOLS[1], &link)?;
-    for file in ["program.dll", "program.lib"] {
-        fs::rename(tmp.path().join(file), output.join(file))?;
-        profile::count(
-            "native.binary_bytes",
-            fs::metadata(output.join(file))?.len() as usize,
-        );
-    }
-    let artifact = |name| {
-        evidence::artifact(
-            dir,
-            &format!("{prefix}{name}"),
-            target,
-            "llvm",
-            "x86_64-windows-gilt-v1",
-        )
-    };
-    Ok([
-        artifact("program.dll")?,
-        artifact("program.lib")?,
-        artifact("program.h")?,
-    ])
+    sharedlib::run(stage.tmp.path(), target, TOOLS[1], &link)?;
+    Ok(stage.publish("x86_64-windows-gilt-v1", &["program.dll", "program.lib"])?)
 }

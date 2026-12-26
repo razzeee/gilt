@@ -19,7 +19,12 @@ fn cross_build_produces_an_unexecuted_arm64_mach_o() {
         "fn invert(x: u8) -> u8 ensures result == 255 - x; { 255 - x }",
     )
     .unwrap();
-    run(&["baseline", "invert.gilt", "--out", "trusted.json"]);
+    fs::write(
+        temp.path().join("reviewed.gilt"),
+        "fn invert(x:u8)->u8 ensures result == 255 - x; { 255 - x }",
+    )
+    .unwrap();
+    run(&["baseline", "reviewed.gilt", "--out", "trusted.json"]);
     let output = run(&[
         "build",
         "invert.gilt",

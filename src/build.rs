@@ -14,6 +14,23 @@ mod sharedlib;
 mod staticlib;
 mod windows;
 
+fn byte_entry<'a>(
+    program: &'a syntax::Program,
+    target: &str,
+) -> Result<(&'a syntax::Function, gilt::ir::ByteFunction<'a>), String> {
+    let [function] = program.functions.as_slice() else {
+        return Err(format!("{target} requires one byte function"));
+    };
+    let byte = gilt::ir::ByteFunction::lower(function)
+        .filter(|_| function.requires.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "{target} requires a unary u8 function with only arithmetic and no preconditions"
+            )
+        })?;
+    Ok((function, byte))
+}
+
 pub fn runtime(
     source: &str,
     c: &str,
@@ -125,29 +142,28 @@ fn list_targets() {
         }
     }
     println!("native module unsupported");
-    println!("linux-arm64 exe direct available");
-    println!("linux-arm64 object direct available");
-    println!("linux-arm64 sharedlib direct available");
-    println!("linux-arm64 module unsupported");
-    println!("macos-arm64 exe direct available");
-    println!("macos-arm64 module unsupported");
-    println!("macos-x86_64 exe direct available");
-    println!("macos-x86_64 module unsupported");
-    println!("windows-x86_64 exe direct available");
+    for platform in PLATFORMS {
+        println!("{platform} exe direct available");
+        if platform == "linux-arm64" {
+            println!("{platform} object direct available");
+            println!("{platform} sharedlib direct available");
+        }
+        println!("{platform} module unsupported");
+    }
     for (target, tools) in sharedlib::TOOLS {
         let missing = tools
             .into_iter()
             .filter(|tool| !available(tool))
             .collect::<Vec<_>>();
-        if missing.is_empty() {
-            println!("{target} sharedlib llvm available {}", tools.join(" "));
-        } else {
-            println!("{target} sharedlib llvm missing {}", missing.join(" "));
+        let host = host(std::env::consts::OS, std::env::consts::ARCH);
+        for alias in std::iter::once(target).chain((target == host).then_some("native")) {
+            if missing.is_empty() {
+                println!("{alias} sharedlib llvm available {}", tools.join(" "));
+            } else {
+                println!("{alias} sharedlib llvm missing {}", missing.join(" "));
+            }
         }
     }
-    println!("windows-x86_64 module unsupported");
-    println!("windows-arm64 exe direct available");
-    println!("windows-arm64 module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
     println!("wasm module wasm available");
@@ -155,6 +171,13 @@ fn list_targets() {
 }
 
 const DIRECT: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+const PLATFORMS: [&str; 5] = [
+    "linux-arm64",
+    "macos-arm64",
+    "macos-x86_64",
+    "windows-x86_64",
+    "windows-arm64",
+];
 
 struct Build<'a> {
     file: &'a str,
@@ -248,11 +271,10 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
     }
     let shared = emit == Some("sharedlib");
     let library = emit.filter(|kind| matches!(*kind, "object" | "staticlib" | "sharedlib"));
-    let arm_library = library.filter(|kind| *kind != "staticlib");
     let local_x86 = host == "linux-x86_64";
     let resolve = !local_x86 && (library.is_some() || backend == Some("direct"));
     let prefer_native = !resolve && (requested.contains(&"native") || requested.contains(&"all"));
-    let mut supported = [
+    let mut supported = vec![
         (
             "native",
             library.filter(|_| local_x86).unwrap_or("exe"),
@@ -260,20 +282,17 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
         ),
         ("web", "module", false),
         ("wasm", "module", false),
-        ("linux-arm64", arm_library.unwrap_or("exe"), false),
-        (
-            "macos-arm64",
-            if shared { "sharedlib" } else { "exe" },
-            false,
-        ),
-        ("macos-x86_64", "exe", false),
-        (
-            "windows-x86_64",
-            if shared { "sharedlib" } else { "exe" },
-            false,
-        ),
-        ("windows-arm64", "exe", false),
     ];
+    let llvm_shared =
+        |platform: &str| shared && sharedlib::TOOLS.iter().any(|(t, _)| *t == platform);
+    supported.extend(PLATFORMS.map(|platform| {
+        let kind = match platform {
+            "linux-arm64" => library.filter(|kind| *kind != "staticlib").unwrap_or("exe"),
+            _ if llvm_shared(platform) => "sharedlib",
+            _ => "exe",
+        };
+        (platform, kind, false)
+    }));
     for target in requested {
         let mut matched = false;
         for &mut (name, kind, ref mut selected) in &mut supported {
@@ -301,12 +320,8 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
         .into_iter()
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
-    let uses_llvm = shared
-        && sharedlib::TOOLS
-            .iter()
-            .any(|(target, _)| targets.contains(target));
-    let llvm_library =
-        uses_llvm && !targets.contains(&"native") && !targets.contains(&"linux-arm64");
+    let uses_llvm = targets.iter().any(|target| llvm_shared(target));
+    let llvm_library = targets.iter().all(|target| llvm_shared(target));
     if let Some(kind) = library
         && !uses_llvm
         && backend.is_some_and(|name| name != "direct")
@@ -322,7 +337,7 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
             "native" if library.is_none() => {
                 matches!(name, "c" | "llvm") || (local_x86 && name == "direct")
             }
-            _ if shared && sharedlib::TOOLS.iter().any(|(t, _)| t == target) => name == "llvm",
+            _ if llvm_shared(target) => name == "llvm",
             _ => name == "direct",
         })
     {
@@ -449,20 +464,8 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         if targets.contains(&"wasm") {
             return Err("wasm requires scalar gilt source".into());
         }
-        if targets.contains(&"linux-arm64") {
-            return Err("linux-arm64 requires scalar gilt source".into());
-        }
-        if targets.contains(&"macos-arm64") {
-            return Err("macos-arm64 requires scalar gilt source".into());
-        }
-        if targets.contains(&"macos-x86_64") {
-            return Err("macos-x86_64 requires scalar gilt source".into());
-        }
-        if targets.contains(&"windows-x86_64") {
-            return Err("windows-x86_64 requires scalar gilt source".into());
-        }
-        if targets.contains(&"windows-arm64") {
-            return Err("windows-arm64 requires scalar gilt source".into());
+        if let Some(target) = PLATFORMS.iter().find(|t| targets.contains(t)) {
+            return Err(format!("{target} requires scalar gilt source").into());
         }
         let _frontend = profile::span("web.frontend");
         compiled = web::compile(&source).map_err(|e| e.message)?;

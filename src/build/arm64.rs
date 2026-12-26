@@ -1,5 +1,5 @@
 use gilt::{
-    ir::{Arithmetic, ByteExpr, ByteFunction, ByteOp},
+    ir::{Arithmetic, ByteExpr, ByteOp},
     profile,
     syntax::Program,
 };
@@ -13,16 +13,7 @@ pub(super) fn emit(
     path: &Path,
     target: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let [function] = program.functions.as_slice() else {
-        return Err(format!("{target} requires one byte function").into());
-    };
-    let function = ByteFunction::lower(function)
-        .filter(|_| function.requires.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "{target} requires a unary u8 function with only arithmetic and no preconditions"
-            )
-        })?;
+    let (_, function) = super::byte_entry(program, target)?;
     let darwin = target == "macos-arm64";
     let code = runner(&function.body, darwin).map_err(|e| format!("{target} {e}"))?;
     let bytes = if darwin {

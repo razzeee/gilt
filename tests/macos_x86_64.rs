@@ -19,7 +19,12 @@ fn intel_mach_o_is_recorded_as_unexecuted() {
         "fn invert(x: u8) -> u8 ensures result + x == 255; { 255 - x }",
     )
     .unwrap();
-    run(&["baseline", "invert.gilt", "--out", "trusted.json"]);
+    fs::write(
+        temp.path().join("reviewed.gilt"),
+        include_str!("invert-reviewed.gilt"),
+    )
+    .unwrap();
+    run(&["baseline", "reviewed.gilt", "--out", "trusted.json"]);
     let output = run(&[
         "build",
         "invert.gilt",
