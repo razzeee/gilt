@@ -576,23 +576,32 @@ pub fn verify(program: &Program, report: &mut Report) {
             total_inputs: total,
             admitted_inputs: 0,
         };
+        let mut env = Env::new();
+        for (name, ty) in &function.params {
+            let initial = if *ty == Type::U8 {
+                Value::Number(BigInt::zero())
+            } else {
+                Value::Bool(false)
+            };
+            env.insert(name.clone(), initial);
+        }
         for index in 0..total {
-            let mut remaining = index;
-            let mut env = Env::new();
-            for (name, ty) in &function.params {
-                let radix = if *ty == Type::U8 { 256 } else { 2 };
-                let digit = remaining % radix;
-                remaining /= radix;
-                env.insert(
-                    name.clone(),
-                    if *ty == Type::U8 {
+            if index != 0 {
+                let mut remaining = index;
+                for (name, ty) in &function.params {
+                    let radix = if *ty == Type::U8 { 256 } else { 2 };
+                    let digit = remaining % radix;
+                    *env.get_mut(name).unwrap() = if *ty == Type::U8 {
                         Value::Number(digit.into())
                     } else {
                         Value::Bool(digit != 0)
-                    },
-                );
+                    };
+                    if digit != 0 {
+                        break;
+                    }
+                    remaining /= radix;
+                }
             }
-            let inputs = env.clone();
             let outcome = admitted(function, &env, program).and_then(|allowed| {
                 if allowed {
                     result.admitted_inputs += 1;
@@ -604,7 +613,8 @@ pub fn verify(program: &Program, report: &mut Report) {
                 if diagnostic.code == "execution-limit" {
                     result.status = "inconclusive";
                 } else {
-                    diagnostic.counterexample = Some(inputs);
+                    env.remove("result");
+                    diagnostic.counterexample = Some(env);
                     result.status = "failed";
                 }
                 report.fail(diagnostic);

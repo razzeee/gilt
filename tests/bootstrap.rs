@@ -112,6 +112,39 @@ fn four_steps_are_necessary_and_sufficient() {
 }
 
 #[test]
+fn operator_pairs_match_the_grammar() {
+    let operator: fn((u8, u8)) -> bool = include!("../bootstrap/operator_pairs.in");
+    for a in 0..=u8::MAX {
+        for b in 0..=u8::MAX {
+            let pair = [a, b];
+            assert_eq!(
+                operator((a, b)),
+                matches!(&pair, b"->" | b"==" | b"!=" | b"<=" | b">=" | b"&&" | b"||"),
+                "{pair:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn operator_range_mutation_has_a_counterexample() {
+    let source = include_str!("../bootstrap/operator.gilt");
+    let solver = symbolic::solver_path();
+    assert_eq!(
+        symbolic::prove(source, None, &solver).report.status,
+        "passed"
+    );
+    let bad = symbolic::prove(&source.replace("first >= 60", "first >= 59"), None, &solver);
+    assert!(
+        bad.report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "postcondition" && d.counterexample.is_some())
+    );
+}
+
+#[test]
 fn compiled_byte_classes_match_rust() {
     let classes: [u8; 256] = include!("../bootstrap/byte_classes.in");
     for b in 0..=u8::MAX {

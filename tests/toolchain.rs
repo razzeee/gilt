@@ -26,6 +26,19 @@ fn exhausts_the_complete_domain_including_boundaries() {
 }
 
 #[test]
+fn enumeration_carries_across_mixed_radices_and_excludes_result() {
+    let report = check(
+        "fn f(a:bool, x:u8, b:bool) -> bool requires a || b; ensures !result; { !a && x == 0 && b }",
+        false,
+    );
+    assert_eq!(report.functions[0].admitted_inputs, 257);
+    assert_eq!(
+        json!(report.diagnostics[0].counterexample),
+        json!({"a":false,"x":0,"b":true})
+    );
+}
+
+#[test]
 fn reports_a_concrete_overflow_counterexample() {
     let report = check(include_str!("../examples/broken.proof"), false);
     assert_eq!(report.status, "failed");

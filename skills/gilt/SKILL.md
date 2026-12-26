@@ -133,6 +133,9 @@ You can open another slice of the same buffer if their ranges are disjoint.
   and runs examples. Use `gilt prove` for larger domains. `gilt samples`
   runs examples alone. A passing safety check can still lack a functional
   guarantee. Check that the postconditions describe the requested behavior.
+  Derive boundary examples independently of the implementation. For a sequence
+  on a ring, test both directions at exactly half a cycle. A proof can pass
+  when the implementation and its contract share the same off-by-one error.
 - For native validation, `gilt native-check FILE --out NEW_DIRECTORY`
   compares GCC output with the interpreter for supported finite inputs.
 - For total scalar functions without `requires`, `--target wasm` emits
