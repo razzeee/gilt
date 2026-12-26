@@ -161,4 +161,40 @@ fn independent_edit_reuses_relocatable_functions_after_proof() {
     compiler.set(&other);
     assert_eq!(cold, build(reviewed, "other-compiler", Some(0)));
     assert_eq!(cold, build(reviewed, "other-warm", Some(4)));
+
+    let profiles = dir.join("required-profiles");
+    fs::create_dir(&profiles).unwrap();
+    let out = dir.join("required");
+    let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .env("GILT_NATIVE_CACHE", dir.join("cache"))
+        .env("GILT_NATIVE_CACHE_BYTES", budget.get().to_string())
+        .env("GILT_PROFILE", &profiles)
+        .arg("build")
+        .arg(&source)
+        .arg("--baseline")
+        .arg(&baseline)
+        .args([
+            "--backend",
+            "direct",
+            "--require-translation-validation",
+            "--out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(!out.exists());
+    let profile = fs::read_dir(profiles).unwrap().next().unwrap().unwrap();
+    let profile: Value = serde_json::from_slice(&fs::read(profile.path()).unwrap()).unwrap();
+    let counters = &profile["measurements"]["counters"];
+    assert_eq!(counters["native.functions_reused"], 4);
+    assert_eq!(counters["native.functions_compiled"], 0);
+    assert!(counters["proof.solver_queries"].as_u64().unwrap() > 0);
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["source_proof"]["status"], "passed");
+    assert_eq!(report["executables_validated"], false);
+    let artifact = &report["artifacts"][0];
+    assert_eq!(artifact["translation_validation"], "unsupported");
+    assert_eq!(artifact["path"], "program");
+    assert_eq!(artifact["sha256"], gilt::baseline::hash(cold.3.unwrap()));
 }
