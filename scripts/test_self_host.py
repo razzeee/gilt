@@ -37,6 +37,38 @@ class SelfHost(unittest.TestCase):
         run(first / "gilt", "rebuild", second, cwd=cls.root, check=True)
         cls.tool = second / "gilt"
 
+    def test_scanner_rules_without_compiler(self):
+        stage = self.tool.parent
+        events = self.work / "events"
+
+        def evaluate(source):
+            self.source.write_text(source)
+            env = {"PATH": str(self.work)}
+            events.write_text(run(stage / "scan", self.source, "0", "0", env=env, check=True).stdout)
+            return run(stage / "rules", self.source, events, env=env)
+
+        files = ["lexer.proof", "identifier.proof", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
+        result = evaluate("\n".join((stage / name).read_text() for name in files))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = [bytes([i]) for i in range(256)]
+        starts = {x for x in values if x.isalpha() or x == b"_"}
+        continues = starts | {x for x in values if x.isdigit()}
+        expected = [x in b" \t\n\f\r" for x in values] + [x.isdigit() for x in values]
+        expected.extend(x in group for group in (starts, continues) for x in values)
+        expected.extend(0 if x not in starts else 1 + (y in continues) for y in values for x in values)
+        operators = set(b"-> => == != <= >= && ||".split())
+        expected.extend(x + y in operators for y in values for x in values)
+        levels = [b"||", b"&&", b"== !=", b"< <= > >=", b"+ -", b"* / %"]
+        precedence = {op.ljust(2, b"\0"): n for n, group in enumerate(levels, 1) for op in group.split()}
+        expected.extend(precedence.get(x + y, 0) for y in values for x in values)
+        expected.extend(1 if x in b"(){}:,;+-*/%<>!" else 2 if x == b"?" else 4 if x in b"[]=" else 0
+                        for x in values)
+        self.assertEqual(len(expected), 197888)
+        self.assertEqual(list(map(int, result.stdout.splitlines())), expected)
+        faulty = evaluate("fn high(x:u8)->bool ensures result == (x >= 128); { x > 128 }")
+        self.assertEqual(faulty.returncode, 2)
+        self.assertEqual(faulty.stdout, "0\n" * 128 + "failed 28 48 128 256 0\n")
+
     def test_backend_coverage(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         self.trusted.write_bytes(self.source.read_bytes())
