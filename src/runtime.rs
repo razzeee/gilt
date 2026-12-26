@@ -58,6 +58,7 @@ enum Step {
     Slice(Box<Slice>, Block),
     Assert(Expr),
     Output(Option<Expr>),
+    EmitByte(Expr),
     File,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
@@ -666,6 +667,14 @@ Walk tree=walk({i}ULL);
             (
                 "if(fputs(file,sink)<0) fail(\"write failed\");".into(),
                 Step::File,
+            )
+        } else if self.peek() == "emit" && self.tokens[self.i + 1].text == "(" {
+            self.i += 2;
+            let e = self.expr(1)?;
+            self.expect(")")?;
+            (
+                format!("if(fputc(checked({e},256),sink)==EOF) fail(\"write failed\");"),
+                Step::EmitByte(e),
             )
         } else if self.eat("emit") {
             if !self.lines {

@@ -11,6 +11,7 @@ program {
     let kw_byte = 1652126821;
     let kw_print = 482955849332;
     let kw_write = 513020621925;
+    let kw_emit = 1701669236;
     let kw_assert = 107148485161588;
     let kw_arg = 6386279;
     let kw_arg_is = 107143988472179;
@@ -76,7 +77,7 @@ program {
                                 cursor = cursor + 1;
                             }
                             tag = identifier;
-                            if cursor - start <= 7 && (word == kw_program || word == kw_let || word == kw_if || word == kw_else || word == kw_while || word == kw_lines || word == kw_length || word == kw_byte || word == kw_print || word == kw_write || word == kw_assert || word == kw_arg || word == kw_arg_is) {
+                            if cursor - start <= 7 && (word == kw_program || word == kw_let || word == kw_if || word == kw_else || word == kw_while || word == kw_lines || word == kw_length || word == kw_byte || word == kw_print || word == kw_write || word == kw_emit || word == kw_assert || word == kw_arg || word == kw_arg_is) {
                                 tag = word;
                             }
                         } else {
@@ -220,7 +221,7 @@ program {
                         value[close[last]] = op;
                         pos = last + 1;
                     } else {
-                        if op == kw_print || op == kw_write || op == kw_assert {
+                        if op == kw_print || op == kw_write || op == kw_assert || op == kw_emit {
                             assert(kind[pos + 1] == 40);
                             first = pos + 2;
                             last = close[pos + 1];
@@ -238,6 +239,7 @@ program {
                                 } else {
                                     newline = op == kw_print;
                                     if kind[first] == string {
+                                        assert(op != kw_emit);
                                         assert(last == first + 1);
                                         let j = begin[first] + 1;
                                         write("if(fputs((char[]){");
@@ -249,8 +251,12 @@ program {
                                         print("0},sink)<0)exit(2);");
                                         first = last;
                                     } else {
-                                        output = 1;
-                                        write("if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(");
+                                        if op == kw_emit {
+                                            write("if(fputc(checked(");
+                                        } else {
+                                            output = 1;
+                                            write("if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(");
+                                        }
                                     }
                                 }
                             }
@@ -475,6 +481,7 @@ program {
                     if rust { print(" {"); } else { print("){"); }
                 } else {
                     if check { write("))exit(2)"); }
+                    if op == kw_emit { write(",256),sink)==EOF)exit(2)"); }
                     if output {
                         if rust {
                             if fields == 3 { write(")?"); fields = 0; } else { write(","); }

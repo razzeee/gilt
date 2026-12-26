@@ -17,6 +17,11 @@ A shared slice permits reads through
 the view and prevents writes through the owner. An exclusive slice also
 prevents reads through the owner. Each borrow ends at its closing brace.
 
+`emit(65);` writes a single byte, `A`, without a newline. Values above 255
+fail the runtime range check. `--verify` requires the value to fit for every
+input that reaches the statement. In a line reader, `emit;` still copies the
+entire input line.
+
 Run `gilt runtime examples/split_buffer.gilt --verify --out split` and
 `./split/program 3`. The [example](../examples/split_buffer.gilt) prints `23`.
 The proof checks that the two writes reach adjacent bytes for every split

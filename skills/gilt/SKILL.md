@@ -191,7 +191,8 @@ Use `arg(1)` for an unsigned command argument, `arg_is(1, "text")` for
 literal comparison and `lines(1) { ... }` to read the file named by
 argument 1. Inside the reader, `length` excludes the final LF, `byte(i)`
 reads one byte, `find(i, "text")` returns an offset or `length`, and
-`emit;` copies the original line. `write(value);` and `print(value);`
+`emit;` copies the original line. `emit(value);` writes one raw byte and
+requires a value from 0 through 255. `write(value);` and `print(value);`
 accept numbers or printable ASCII literals without escapes. Only `print`
 adds a newline. Test actual stdout and error exits independently.
 

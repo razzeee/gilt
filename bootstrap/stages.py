@@ -135,7 +135,7 @@ def check(compilers, work):
         "let x=1; x[0]=1;", "let x[2]; x=1;", "print(1+);", "if 1 {",
         "print(length);", "print(byte(0));", 'write("open);', "let x=2",
         "if 1 { let v=1; } print(v);", "while 0 {} else {}", "slice s=b[0,1] {}",
-        "lines(1) {lines(2){}}", "print(1); } program {",
+        "lines(1) {lines(2){}}", "print(1); } program {", 'emit("a");',
     ]
     for body in invalid:
         source.write_text("program {" + body + "}")
@@ -152,21 +152,23 @@ def check(compilers, work):
         print(17-5-3); print(1+2*3); print(9/2%3);
         print(0 && 1/0); print(1 || 18446744073709551615+1);
         write("ok"); print(18446744073709551615);
+        emit(0); emit(65); emit(255);
         if n==4 {print(a[n]);}
         if n==5 {print(18446744073709551615+1);}
         if n==6 {print(0-1);}
         if n==7 {print(18446744073709551615*2);}
         if n==8 {print(1/0);}
         if n==9 {print(1%0);}
+        if n==10 {emit(256);}
     }""")
     for i, compiler in enumerate(compilers):
         executable = work / f"case{i}"
         build(compiler, source, executable)
-        for n in range(11):
+        for n in range(12):
             run = subprocess.run([executable, str(n)], capture_output=True, timeout=5)
             expected = 3 * n + 1 if n < 4 else 0
             text = f"{expected}\n9\n7\n1\n0\n1\nok18446744073709551615\n"
-            if run.returncode != (2 if 4 <= n <= 9 else 0) or run.stdout != text.encode():
+            if run.returncode != (2 if 4 <= n <= 10 else 0) or run.stdout != text.encode() + b"\0A\xff":
                 raise ValueError(f"{compiler.name}: wrong execution for n={n}: {run}")
 
 

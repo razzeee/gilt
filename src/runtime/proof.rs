@@ -430,6 +430,14 @@ impl Proof {
                 Step::Output(Some(e)) => {
                     self.eval(s, e)?;
                 }
+                Step::EmitByte(e) => {
+                    let value = self.eval(s, e)?;
+                    self.check(
+                        s,
+                        &format!("(and (<= 0 {value}) (< {value} 256))"),
+                        "byte value in range",
+                    );
+                }
                 Step::Output(None) => (),
                 Step::File => {
                     return Err(diagnostic(

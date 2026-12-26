@@ -39,6 +39,19 @@ fn execute(tmp: &tempfile::TempDir, input: &[u8], pattern: &str) -> Output {
 }
 
 #[test]
+#[ignore = "requires GCC and Z3"]
+fn emit_checks_each_byte_before_output() {
+    let ok = "emit(0); emit(65); emit(255);";
+    assert_eq!(run(ok).stdout, b"\0A\xff");
+    assert!(gilt::runtime::verify(&format!("program {{ {ok} }}")).is_ok());
+    let bad = "emit(65); emit(255+1);";
+    let output = run(bad);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"A");
+    assert!(gilt::runtime::verify(&format!("program {{ {bad} }}")).is_err());
+}
+
+#[test]
 fn matching_preserves_lines_and_numbers() {
     let fast = compile("matching(1,2) { print(line_number); emit; }");
     let slow = compile("lines(1) { if matches(2) { print(line_number); emit; } }");
