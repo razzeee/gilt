@@ -511,6 +511,60 @@ class SelfHost(unittest.TestCase):
             self.skipTest("build the reference with cargo build --locked --bin gilt")
         return binary.resolve()
 
+    def test_cli_build_contract(self):
+        reference = self.reference()
+        self.trusted.write_text("fn id(x:u8)->u8 ensures result==x; {x}")
+        baseline = self.work / "reviewed.json"
+        run(reference, "baseline", self.trusted, "--out", baseline, check=True)
+        runtime = self.work / "runtime.gilt"
+        runtime.write_text("program { assert(0); }")
+        build = ("build", self.source, "--baseline", baseline)
+        native = ("--target", "native")
+        for tool in (reference, self.tool):
+            self.source.write_text("fn id(x:u8)->u8 ensures result==x; {x+0}")
+            for args, diagnostic in [
+                (("runtime", runtime, "--out", "--verify"), "expected a value for"),
+                (("runtime", runtime, "--out", ""), "expected a value for"),
+                (("runtime", runtime, "--backend", "--out", self.out), "--backend"),
+                ((*build, "--out"), "--out"),
+                ((*build, "--out", "--target"), "--out"),
+                ((*build, "--target", "both", "--out", self.out), "--target native --target web"),
+                ((*build, *native, "--emit", "module", "--out", self.out), "unsupported target"),
+            ]:
+                with self.subTest(tool=tool, args=args):
+                    before = set(self.work.iterdir())
+                    result = run(tool, *args, cwd=self.work)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertEqual(set(self.work.iterdir()), before)
+
+            selections = [(), native, (*native, *native)]
+            if platform.system() == "Linux" and platform.machine() == "x86_64":
+                alias = ("--target", "linux-x86_64")
+                if tool == reference:
+                    selections.extend([alias, (*native, *alias)])
+                else:
+                    rejected = run(tool, *build, *alias, "--out", self.out)
+                    self.assertEqual(rejected.returncode, 2)
+                    self.assertIn("unsupported target", rejected.stderr)
+                    self.assertFalse(self.out.exists())
+            for flags in selections:
+                with self.subTest(tool=tool, flags=flags):
+                    run(tool, *build, *flags, "--out", self.out, check=True)
+                    report = json.loads((self.out / "build.json").read_bytes())
+                    self.assertEqual(report["source_proof"]["status"], "passed")
+                    artifact, = report["artifacts"]
+                    self.assertEqual(artifact["path"], "program")
+                    program = self.out / "program"
+                    self.assertEqual(run(program, input="0 255\n", check=True).stdout, "255\n")
+                    shutil.rmtree(self.out)
+
+            self.source.write_text("fn id(x:u8)->u8 ensures result==x; {0}")
+            result = run(tool, *build, "--out", self.out)
+            self.assertEqual(result.returncode, 1 if tool == reference else 2, result)
+            self.assertIn("failed", result.stdout + result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_compiler_compatibility(self):
         reference = self.reference()
         for name in ("counter.proof", "transfer.proof", "recovery.proof",
