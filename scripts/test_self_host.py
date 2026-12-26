@@ -74,12 +74,13 @@ class SelfHost(unittest.TestCase):
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_direct_stage(self):
-        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout".split():
+        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc".split():
             (self.work / tool).symlink_to(shutil.which(tool))
         env = {"PATH": str(self.work), "TMPDIR": str(self.work),
                "GILT_Z3": os.environ.get("GILT_Z3") or shutil.which("z3")}
         built = run(self.tool, "rebuild", self.out, "--backend", "direct", env=env, check=True)
         self.assertIn("backend: direct", built.stderr)
+        self.assertIn("passed: 16 solver checks", built.stdout)
         for name in "scan rules tables compiler pure lower elf".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
