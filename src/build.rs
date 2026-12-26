@@ -1,6 +1,8 @@
 use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path};
 
+mod evidence;
+
 pub fn runtime(
     source: &str,
     c: &str,
@@ -26,8 +28,12 @@ pub fn runtime(
     } else {
         "runtime-checks-only"
     };
-    let report = serde_json::json!({"target":"native","source_sha256":baseline::hash(source),"evidence_kind":kind,"source_proof":proof,"executables_validated":false});
-    fs::write(dir.join("build.json"), serde_json::to_vec_pretty(&report)?)?;
+    let mut report = serde_json::json!({
+        "target": "native", "source_sha256": baseline::hash(source),
+        "baseline_sha256": proof.as_ref().and_then(|p| p.get("baseline_sha256")),
+        "evidence_kind": kind, "source_proof": proof, "executables_validated": false
+    });
+    evidence::write(&dir, &mut report, vec![evidence::native(&dir)?])?;
     fs::rename(dir, out)?;
     println!("{report}");
     Ok(())
@@ -103,10 +109,12 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         .unwrap_or(Path::new("."));
     let temp = tempfile::tempdir_in(parent)?;
     let dir = temp.path().canonicalize()?;
+    let mut artifacts = Vec::new();
     if target == "wasm" {
         let bytes = crate::wasm::emit(&program)?;
         profile::count("web.wasm_bytes", bytes.len());
         fs::write(dir.join("program.wasm"), bytes)?;
+        artifacts.push(evidence::wasm(&dir)?);
     } else if target != "native" {
         let mut js = javascript.unwrap_or_else(|| web::emit(&program));
         if let Some(view) = &view {
@@ -114,6 +122,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         }
         profile::count("web.javascript_bytes", js.len());
         fs::write(dir.join("program.mjs"), js)?;
+        artifacts.push(evidence::web(&dir)?);
     }
     if matches!(target.as_str(), "native" | "both") {
         let c = native::emit(&program)?;
@@ -125,6 +134,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         native::compile(&path, &binary, &log)
             .map_err(|e| format!("{e}: {}", fs::read_to_string(&log).unwrap_or_default()))?;
         profile::count("native.binary_bytes", fs::metadata(binary)?.len() as usize);
+        artifacts.push(evidence::native(&dir)?);
     }
     let entries = program
         .functions
@@ -139,7 +149,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if let Some(view) = view {
         report["view_sha256"] = serde_json::json!(baseline::hash(view));
     }
-    fs::write(dir.join("build.json"), serde_json::to_vec_pretty(&report)?)?;
+    evidence::write(&dir, &mut report, artifacts)?;
     fs::create_dir(out)?;
     if let Err(e) = fs::rename(&dir, out) {
         let _ = fs::remove_dir(out);

@@ -314,6 +314,11 @@ Runtime checks remain.
   Compare both artifacts
   with the interpreter on boundary cases. A faulty emitter can introduce
   the same mistake into JavaScript code and its runtime check.
+- In `build.json`, compare `compiler_sha256` with the gilt executable and
+  each `artifacts` entry's `sha256` with the file at its relative `path`.
+  Each entry names the target, backend and ABI. A null `baseline_sha256`
+  means the build used no reviewed baseline. A passing `source_proof` leaves
+  `execution` and `translation_validation` at `not-run`.
 - `gilt audit FILE` gives advisory examples of behavior permitted by simple
   `u8` contracts. Review intent before suggesting any contract change.
 - For `.vts`, run `gilt-web build FILE TRUSTED.json NEW_OUTPUT.mjs`.
