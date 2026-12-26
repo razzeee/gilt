@@ -114,8 +114,8 @@ return an `if` expression that compares two byte expressions with `==`,
 
 ## Build a byte function without native build tools
 
-On Linux x86-64, the production compiler can write an ELF executable
-directly. It still needs Z3. The direct backend accepts one function
+On Linux x86-64, both compilers can write an ELF executable
+directly. Both still need Z3. The direct backend accepts one function
 with a single `u8` parameter, a `u8` return type and no `requires` clause.
 The body can return the parameter or a byte literal. Use the default C
 backend for other native programs.
@@ -128,8 +128,17 @@ printf '0 255\n' | echo-app/program
 ```
 
 The runner prints `255` for entry zero. An input of `0 256` exits with
-status 4. The build report records the source proof and leaves executable
-validation marked `not-run`.
+status 4. The production build report records the source proof and leaves
+executable validation marked `not-run`.
+
+With a rebuilt standalone compiler, use a separate reviewed source file
+to build without Node. GCC is only needed to rebuild the compiler.
+
+```sh
+echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt
+second/gilt build echo.gilt --baseline reviewed.gilt --backend direct --out standalone-app
+printf '0 255\n' | standalone-app/program
+```
 
 ## Link a byte function from C
 
