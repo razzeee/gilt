@@ -63,12 +63,18 @@ enum Step {
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
 }
 
+struct View {
+    owner: String,
+    start: usize,
+    shared: bool,
+}
+
 struct Parser {
     tokens: Vec<Token>,
     i: usize,
     vars: BTreeMap<String, usize>,
     bytes: BTreeSet<String>,
-    views: BTreeMap<String, (String, usize)>,
+    views: BTreeMap<String, View>,
     lines: bool,
     uses_files: bool,
     walking: bool,
@@ -408,6 +414,11 @@ Walk tree=walk({i}ULL);
             ));
         }
         let code = if self.eat("let") || self.eat("bytes") || self.eat("slice") {
+            let shared =
+                op == "slice" && self.peek() == "shared" && self.tokens[self.i + 1].text != "=";
+            if shared {
+                self.i += 1;
+            }
             let name = self.peek().to_owned();
             if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 || self.vars.contains_key(&name)
@@ -469,16 +480,24 @@ Walk tree=walk({i}ULL);
                     return Err(self.error("slice must be nonempty and inside the buffer"));
                 }
                 let (start, count) = (start as usize, count as usize);
-                for (view, (buffer, offset)) in &self.views {
-                    if buffer == &owner
-                        && start < offset + self.vars[view]
-                        && *offset < start + count
+                for (view, active) in &self.views {
+                    if active.owner == owner
+                        && !(shared && active.shared)
+                        && start < active.start + self.vars[view]
+                        && active.start < start + count
                     {
                         return Err(self.error(&format!("slice overlaps active slice `{view}`")));
                     }
                 }
                 self.vars.insert(name.clone(), count);
-                self.views.insert(name.clone(), (owner, start));
+                self.views.insert(
+                    name.clone(),
+                    View {
+                        owner,
+                        start,
+                        shared,
+                    },
+                );
                 let body = self.block()?;
                 self.views.remove(&name);
                 self.vars.remove(&name);
@@ -585,6 +604,16 @@ Walk tree=walk({i}ULL);
             }
             (s, step)
         } else {
+            if self.views.get(&op).is_some_and(|view| view.shared) {
+                return Err(self.error("cannot write through a shared slice"));
+            }
+            if self
+                .views
+                .values()
+                .any(|view| view.owner == op && view.shared)
+            {
+                return Err(self.error("cannot write to a buffer while a shared slice is active"));
+            }
             let dst = self.variable()?;
             if matches!(&dst,Expr::Var(n)|Expr::Index(n,..) if self.captured.contains(n)) {
                 return Err(self.error("parallel files cannot write outer variables"));
@@ -604,7 +633,11 @@ Walk tree=walk({i}ULL);
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
-        if self.views.values().any(|(owner, _)| owner == &name) {
+        if self
+            .views
+            .values()
+            .any(|view| view.owner == name && !view.shared)
+        {
             return Err(
                 self.error("buffer is exclusively borrowed; use the slice until its block ends")
             );
@@ -620,11 +653,11 @@ Walk tree=walk({i}ULL);
         self.expect("[")?;
         let index = self.expr(1)?;
         self.expect("]")?;
-        if let Some((owner, start)) = self.views.get(&name) {
+        if let Some(view) = self.views.get(&name) {
             return Ok(Expr::Index(
-                owner.clone(),
-                Box::new(Expr::Offset(Box::new(index), *start, len)),
-                self.vars[owner],
+                view.owner.clone(),
+                Box::new(Expr::Offset(Box::new(index), view.start, len)),
+                self.vars[&view.owner],
             ));
         }
         Ok(Expr::Index(name, Box::new(index), len))

@@ -274,13 +274,52 @@ fn disjoint_slices_agree_with_byte_sets() {
         .collect();
     for &(i, n) in &ranges {
         for &(j, m) in &ranges {
-            let source = format!(
-                "program {{ bytes b[8]; slice a = b[{i},{n}] {{ slice c = b[{j},{m}] {{ a[0] = 1; c[0] = 2; }} }} }}"
-            );
             let overlap = (i..i + n).any(|byte| (j..j + m).contains(&byte));
-            assert_eq!(gilt::runtime::emit(&source).is_ok(), !overlap, "{source}");
+            for (a, c) in [
+                ("", ""),
+                ("shared ", ""),
+                ("", "shared "),
+                ("shared ", "shared "),
+            ] {
+                let source = format!(
+                    "program {{ bytes b[8]; slice {a}a = b[{i},{n}] {{ slice {c}c = b[{j},{m}] {{ print(a[0]); print(c[0]); }} }} }}"
+                );
+                let permitted = !overlap || (!a.is_empty() && !c.is_empty());
+                assert_eq!(gilt::runtime::emit(&source).is_ok(), permitted, "{source}");
+            }
         }
     }
+}
+
+#[test]
+#[ignore = "requires Z3 and GCC"]
+fn shared_views_allow_overlapping_reads_and_restore_writes() {
+    let body = "bytes b[8]; b[3] = 42; slice shared a = b[1,4] {
+        slice shared c = b[3,3] {
+            assert(a[2] == c[0]); assert(b[3] == 42);
+            slice tail = b[6,2] { tail[0] = c[0]; }
+        }
+        print(a[2]);
+    }
+    slice shared = b[0,4] { shared[3] = 7; }
+    print(b[3]); print(b[6]);";
+    let source = format!("program {{ {body} }}");
+    gilt::runtime::verify(&source).unwrap();
+    assert_eq!(run(body).stdout, b"42\n7\n42\n");
+    for write in ["a[0] = 2;", "c[0] = 2;", "b[7] = 2;"] {
+        let bad = source.replace("assert(b[3] == 42);", write);
+        assert!(
+            gilt::runtime::emit(&bad)
+                .unwrap_err()
+                .message
+                .contains("shared slice")
+        );
+        assert!(gilt::runtime::verify(&bad).is_err());
+    }
+    let past = body.replace("print(a[2]);", "print(a[4]);");
+    assert!(gilt::runtime::verify(&format!("program {{ {past} }}")).is_err());
+    assert!(!run(&past).status.success());
+    assert!(gilt::runtime::emit(&source.replace("print(b[6]);", "print(c[0]);")).is_err());
 }
 
 #[test]
@@ -335,6 +374,34 @@ fn lines_cross_buffers_and_restart_at_the_next_file() {
     assert!(out.status.success());
     input.extend_from_slice(b"65527\n");
     assert_eq!(out.stdout, input);
+}
+
+#[test]
+fn dense_literal_candidates_preserve_the_first_complete_match() {
+    let mut body = String::new();
+    let mut needles = Vec::new();
+    for n in [2, 3, 31, 32, 33, 64, 255, 256, 257] {
+        let mut needle = "a".repeat(n);
+        needle.replace_range(n / 2..n / 2 + 1, "b");
+        body.push_str(&format!("print(find(1,\"{needle}\"));"));
+        needles.push(needle);
+    }
+    let mut input = String::new();
+    let mut expected = String::new();
+    for offset in [1, 2, 33, 127, 254, 255, 256, 257, 288, 513, 65535] {
+        for needle in &needles {
+            let line = format!("{}{needle}", "a".repeat(offset));
+            for candidate in &needles {
+                let first = line[1..].find(candidate).map_or(line.len(), |i| i + 1);
+                expected.push_str(&format!("{first}\n"));
+            }
+            input.push_str(&line);
+            input.push('\n');
+        }
+    }
+    let out = run_input(&format!("lines(1) {{ {body} }}"), input.as_bytes());
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
 
 #[test]

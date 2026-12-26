@@ -1,0 +1,31 @@
+program {
+    let limit = arg(1) % 257;
+    let start = arg(2) % 257;
+    let stop = arg(3) % 257;
+    let fill = arg(4) % 256;
+    let probe = arg(5) % 256;
+    bytes input[256];
+    let i = 0;
+    while i < limit
+        invariant i <= limit;
+        decreases limit - i;
+    {
+        if i == stop { input[i] = 120; } else { input[i] = fill; }
+        i = i + 1;
+    }
+    if start <= limit {
+        slice shared b = input[0,256] {
+            i = start;
+            while i < limit && ((b[i] >= 9 && b[i] <= 13 && b[i] != 11) || b[i] == 32)
+                invariant start <= i && i <= limit;
+                invariant probe < start || probe >= i || b[probe] == 9 || b[probe] == 10 || b[probe] == 12 || b[probe] == 13 || b[probe] == 32;
+                decreases limit - i;
+            {
+                i = i + 1;
+            }
+            assert(i == limit || (b[i] != 9 && b[i] != 10 && b[i] != 12 && b[i] != 13 && b[i] != 32));
+            assert(probe < start || probe >= i || b[probe] == 9 || b[probe] == 10 || b[probe] == 12 || b[probe] == 13 || b[probe] == 32);
+            print(i);
+        }
+    }
+}

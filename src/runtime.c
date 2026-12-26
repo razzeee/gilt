@@ -347,11 +347,28 @@ static int matching(int fd,U index,U *number) {
 #ifdef __SSE2__
 __attribute__((target("avx2")))
 static U find_avx2(U i,const char *s,size_t n) {
+    size_t probe=n-1;
+    if(n>2 && length-i>=n+31) {
+        Block32 a,b;
+        memcpy(&a,line+i,32);
+        memcpy(&b,line+i+probe,32);
+        unsigned hits=__builtin_ia32_pmovmskb256((Block32)((a==s[0])&(b==s[probe])));
+        if(hits&(hits-1)) {
+            U pos=i+__builtin_ctz(hits);
+            probe=1;
+            while(probe<n && line[pos+probe]==s[probe]) ++probe;
+            if(probe==n) return pos;
+            i=pos+1;
+        } else if(n>32) {
+            char *p=memmem(line+i,length-i,s,n);
+            return p?(U)(p-line):length;
+        } else if(!hits) i+=32;
+    }
     while(length-i>=n+31) {
         Block32 a,b;
         memcpy(&a,line+i,32);
-        memcpy(&b,line+i+n-1,32);
-        unsigned mask=__builtin_ia32_pmovmskb256((Block32)((a==s[0])&(b==s[n-1])));
+        memcpy(&b,line+i+probe,32);
+        unsigned mask=__builtin_ia32_pmovmskb256((Block32)((a==s[0])&(b==s[probe])));
         while(mask) {
             U pos=i+__builtin_ctz(mask);
             if(!memcmp(line+pos,s,n)) return pos;
@@ -367,12 +384,14 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
     if(i>=length) return length;
     size_t n=strlen(s);
     if(!n) return i;
+#ifdef __SSE2__
+    if(n>1 && n<=256 && length-i>=256 && __builtin_cpu_supports("avx2")) return find_avx2(i,s,n);
+#endif
     if(n>32 || n==1) {
         char *p=memmem(line+i,length-i,s,n);
         return p ? (U)(p-line) : length;
     }
 #ifdef __SSE2__
-    if(length-i>=256 && __builtin_cpu_supports("avx2")) return find_avx2(i,s,n);
     __m128i first=_mm_set1_epi8(s[0]), last=_mm_set1_epi8(s[n-1]);
     while(length-i>=n+15) {
         __m128i a=_mm_loadu_si128((const __m128i *)(line+i));

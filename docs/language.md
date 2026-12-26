@@ -8,8 +8,10 @@ parameters and results, executable tests, and contracts. A bounded checked-C
 backend now supports exhaustive native validation for finite entry domains; see
 `native-validation.md`. Pure functions have no I/O or mutable ownership.
 The [native program dialect](../skills/gilt/SKILL.md#native-programs-with-runtime-checks)
-supports file I/O and scoped mutable byte slices. Its compiler rejects overlapping
-literal ranges and prevents direct use of the owner while a slice is active.
+supports file I/O and scoped byte slices with literal bounds. Two slices may
+overlap only if both use `slice shared`. A shared slice permits reads through
+the view and prevents writes through the owner. An exclusive slice also
+prevents reads through the owner. Each borrow ends at its closing brace.
 A separate Rust journal demo is
 documented in `durable-storage.md`.
 

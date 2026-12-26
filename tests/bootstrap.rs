@@ -82,15 +82,26 @@ fn four_steps_are_necessary_and_sufficient() {
             .enumerate()
             .take(steps)
             .rev()
-            .fold(steps.to_string(), |rest, (i, b)| {
-                format!("if {i} < len && whitespace({b}) {{ {rest} }} else {{ {i} }}")
-            });
+            .fold(
+                if steps == 0 {
+                    "len".into()
+                } else {
+                    steps.to_string()
+                },
+                |rest, (i, b)| {
+                    format!("if {i} < len && whitespace({b}) {{ {rest} }} else {{ {i} }}")
+                },
+            );
         format!("{}\nfn skip(a:u8,b:u8,c:u8,d:u8,len:u8) -> u8 requires len <= 4;
             ensures result <= len;
+            ensures result <= 0 || whitespace(a);
+            ensures result <= 1 || whitespace(b);
+            ensures result <= 2 || whitespace(c);
+            ensures result <= 3 || whitespace(d);
             ensures !(result < len && whitespace(if result == 0 {{ a }} else {{ if result == 1 {{ b }} else {{ if result == 2 {{ c }} else {{ d }} }} }}));
             {{ {body} }}", include_str!("../bootstrap/lexer.proof"))
     };
-    for steps in [3, 4] {
+    for steps in [0, 3, 4] {
         let source = window(steps);
         let run = symbolic::prove(&source, None, &symbolic::solver_path());
         assert_eq!(
@@ -114,12 +125,55 @@ fn four_steps_are_necessary_and_sufficient() {
                     .map(|((n, _), v)| (n.clone(), engine::Value::Number(v.into())))
                     .collect();
                 let result = engine::execute(f, &mut env, &p);
-                if expected > steps {
+                if (steps == 0 && expected != len) || (steps > 0 && expected > steps) {
                     assert_eq!(result.unwrap_err().code, "postcondition");
                 } else {
                     assert_eq!(result.unwrap(), engine::Value::Number(expected.into()));
                 }
             }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Z3 and GCC"]
+fn shared_cursor_stops_at_the_first_non_whitespace_byte() {
+    let source = include_str!("../bootstrap/skip.gilt");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("scanner");
+    let build = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .args(["runtime", "bootstrap/skip.gilt", "--verify", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    for (from, to) in [
+        ("i = start;", "i = limit;"),
+        ("i < limit &&", "i <= limit &&"),
+        ("i = i + 1;", "i = i;"),
+        ("b[i] != 11", "b[i] != 10"),
+    ] {
+        let error = gilt::runtime::verify(&source.replace(from, to)).unwrap_err();
+        assert!(error.message.contains("cannot prove"), "{from}: {error:?}");
+    }
+    for (len, start, stop) in [
+        (0, 0, 0),
+        (4, 0, 4),
+        (5, 1, 3),
+        (256, 0, 256),
+        (256, 4, 255),
+        (256, 256, 256),
+    ] {
+        for byte in [0u8, 9, 10, 11, 12, 13, 32, 255] {
+            let expected = (start..len)
+                .find(|&i| i == stop || !byte.is_ascii_whitespace())
+                .unwrap_or(len);
+            let result = std::process::Command::new(out.join("program"))
+                .args([len, start, stop, usize::from(byte), 255].map(|n| n.to_string()))
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+            assert_eq!(result.stdout, format!("{expected}\n").as_bytes());
         }
     }
 }
