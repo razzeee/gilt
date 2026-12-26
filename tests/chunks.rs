@@ -165,7 +165,33 @@ fn cached_proofs_invalidate_transitive_changes_and_always_execute_tests() {
             .iter()
             .all(|f| f.counterexample_replayed)
     );
-    assert_eq!(broken.report.cache_hits, 0);
+    assert_eq!(broken.report.cache_hits, 2);
+    for name in ["f", "g"] {
+        let admission = format!("{name}.reachable.smt2");
+        let violation = format!("{name}.violation.smt2");
+        assert_eq!(initial.queries[&admission], broken.queries[&admission]);
+        assert_ne!(initial.queries[&violation], broken.queries[&violation]);
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn admission_depends_on_concrete_precondition_helpers() {
+    let source = "fn allowed(x:u8) -> bool { x == 1 } fn value(x:u8) -> u8 requires allowed(x); ensures result == x; { x }";
+    let mut verifier = Verifier::new(&symbolic::solver_path());
+    let base = verifier.prove(source, None);
+    assert_eq!(base.report.status, "passed");
+    let edited = verifier.prove(&source.replace("{ x }", "{ x + 0 }"), None);
+    assert_eq!(edited.report.status, "passed");
+    assert_eq!(edited.report.cache_hits, 3);
+    assert_eq!(edited.report.solver_queries, 1);
+    let empty = verifier.prove(&source.replace("x == 1", "x < 0"), None);
+    assert_eq!(empty.report.status, "failed");
+    assert_eq!(empty.report.functions[1].non_vacuity, "unsat");
+    assert_ne!(
+        base.queries["value.reachable.smt2"],
+        empty.queries["value.reachable.smt2"]
+    );
 }
 
 #[test]

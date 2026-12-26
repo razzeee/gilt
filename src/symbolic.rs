@@ -10,7 +10,9 @@ use num_traits::Zero;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env,
+    fmt::Write as _,
+    fs,
     io::{Read, Write},
     path::Path,
     process::{Command, Stdio},
@@ -21,6 +23,9 @@ use wait_timeout::ChildExt;
 
 const MAX_NODES: usize = 50_000;
 const MAX_OUTPUT: u64 = 4_194_304;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Debug)]
 struct Term {
@@ -161,8 +166,7 @@ impl Encoder<'_> {
                     .functions
                     .iter()
                     .find(|f| f.name == *name)
-                    .unwrap()
-                    .clone();
+                    .unwrap();
                 let mut arguments = BTreeMap::new();
                 let mut safety = Vec::new();
                 for (arg, (name, ty)) in args.iter().zip(&function.params) {
@@ -317,6 +321,10 @@ pub fn solver_path() -> String {
 }
 
 pub(crate) fn process(solver: &str, args: &[&str], input: &str) -> Result<String, String> {
+    process_parts(solver, args, &[input])
+}
+
+fn process_parts(solver: &str, args: &[&str], input: &[&str]) -> Result<String, String> {
     let spawn = profile::span("proof.spawn");
     let mut child = Command::new(solver)
         .args(args)
@@ -326,12 +334,13 @@ pub(crate) fn process(solver: &str, args: &[&str], input: &str) -> Result<String
         .spawn()
         .map_err(|e| format!("cannot start Z3 `{solver}`: {e}"))?;
     drop(spawn);
-    profile::count("proof.sent_bytes", input.len());
+    profile::count(
+        "proof.sent_bytes",
+        input.iter().map(|part| part.len()).sum(),
+    );
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let input = input.to_owned();
-    let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
         stdout
@@ -346,15 +355,20 @@ pub(crate) fn process(solver: &str, args: &[&str], input: &str) -> Result<String
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let timed_out = match child.wait_timeout(Duration::from_secs(10)) {
-        Ok(Some(_)) => false,
-        Ok(None) | Err(_) => {
+    let (timed_out, written) = thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            input
+                .iter()
+                .try_for_each(|part| stdin.write_all(part.as_bytes()))
+        });
+        let timed_out = !matches!(child.wait_timeout(Duration::from_secs(10)), Ok(Some(_)));
+        if timed_out {
             let _ = child.kill();
-            true
         }
-    };
+        (timed_out, writer.join())
+    });
     let status = child.wait().map_err(|e| e.to_string())?;
-    let written = writer.join().map_err(|_| "solver writer thread failed")?;
+    let written = written.map_err(|_| "solver writer thread failed")?;
     let stdout = reader
         .join()
         .map_err(|_| "solver reader thread failed")?
@@ -478,6 +492,7 @@ fn queries(
         None
     };
     let pre = encoder.contracts(&function.requires, &env)?;
+    let admission_end = encoder.definitions.len();
     let body = encoder.term(&function.body, &env, false)?;
     env.insert("result".into(), body.value);
     let post = encoder.contracts(&function.ensures, &env)?;
@@ -499,26 +514,33 @@ fn queries(
         "; {}: {}\n(set-logic ALL)\n(set-option :timeout 5000)\n{declarations}{}\n(assert {})\n",
         baseline::SEMANTICS,
         function.name,
-        encoder.definitions.join("\n"),
+        encoder.definitions[..admission_end].join("\n"),
         and(domains)
     );
-    if mode == ProofMode::Modular {
-        prefix.push_str(&format!(
-            "; modular: facts from independently verified callees\n(assert {})\n",
-            and(encoder.assumptions)
-        ));
-    }
+    let shared = prefix.len();
     let reachability = concrete_reachability.unwrap_or_else(|| {
         format!(
             "{prefix}(assert (and {} {}))\n(check-sat)\n",
             pre.safe, pre.value
         )
     });
-    let failure = format!(
-        "{prefix}(assert (or (not {}) (and {} (not (and {} {} {})))))\n(check-sat)\n",
+    for definition in &encoder.definitions[admission_end..] {
+        prefix.push_str(definition);
+        prefix.push('\n');
+    }
+    if mode == ProofMode::Modular {
+        prefix.push_str(&format!(
+            "; modular: facts from independently verified callees\n(assert {})\n",
+            and(encoder.assumptions)
+        ));
+    }
+    writeln!(
+        prefix,
+        "(assert (or (not {}) (and {} (not (and {} {} {})))))\n(check-sat)",
         pre.safe, pre.value, body.safe, post.safe, post.value
-    );
-    Ok((reachability, failure, prefix.len()))
+    )
+    .unwrap();
+    Ok((reachability, prefix, shared))
 }
 
 /// Session-local cache: no externally supplied proof results are accepted.
@@ -630,10 +652,10 @@ fn solve_pair(
     let violation = failure
         .strip_prefix(prefix)
         .ok_or("inconsistent inline proof prefix")?;
-    let input = format!("{prefix}(push 1)\n{admission}(pop 1)\n{violation}");
+    let input = [prefix, "(push 1)\n", admission, "(pop 1)\n", violation];
     report.solver_queries += 2;
     let _solve = profile::span("proof.solve");
-    let output = process(solver, &["-in", "-smt2"], &input)?;
+    let output = process_parts(solver, &["-in", "-smt2"], &input)?;
     let mut lines = output.lines();
     let answer = |line: Option<&str>| match line {
         Some(s @ ("sat" | "unsat" | "unknown")) => Ok(s.to_owned()),
@@ -774,20 +796,18 @@ fn prove_cached(
         }
         let outcome = (|| -> Result<(), String> {
             let (reach, failure, shared) = queries(&program, function, mode)?;
+            let answers = solve_pair(solver, &reach, &failure, shared, cache, &mut run.report);
             run.queries
-                .insert(format!("{}.reachable.smt2", function.name), reach.clone());
-            run.queries
-                .insert(format!("{}.violation.smt2", function.name), failure.clone());
-            (result.non_vacuity, result.counterexample_query) =
-                solve_pair(solver, &reach, &failure, shared, cache, &mut run.report)?;
+                .insert(format!("{}.reachable.smt2", function.name), reach);
+            let violation = format!("{}.violation.smt2", function.name);
+            run.queries.insert(violation.clone(), failure);
+            (result.non_vacuity, result.counterexample_query) = answers?;
             if result.counterexample_query == "sat" {
                 let concrete_failure = if mode == ProofMode::Modular {
                     let (_, concrete, _) = queries(&program, function, ProofMode::Inline)?;
-                    run.queries.insert(
-                        format!("{}.concrete-violation.smt2", function.name),
-                        concrete.clone(),
-                    );
-                    let answer = cached_solve(solver, &concrete, cache, &mut run.report)?;
+                    let key = format!("{}.concrete-violation.smt2", function.name);
+                    run.queries.insert(key.clone(), concrete);
+                    let answer = cached_solve(solver, &run.queries[&key], cache, &mut run.report)?;
                     result.concrete_counterexample_query = Some(answer.clone());
                     if answer == "unsat" {
                         run.fail(Diagnostic::new("contract-insufficient", format!("`{}` is correct under concrete expansion, but cannot be proved using only its callees' published guarantees; strengthen those contracts explicitly", function.name), function.body.start, function.body.end));
@@ -799,16 +819,16 @@ fn prove_cached(
                                 .into(),
                         );
                     }
-                    concrete
+                    key
                 } else {
-                    failure.clone()
+                    violation
                 };
                 if !function.params.is_empty() {
                     run.report.solver_queries += 1;
                 }
                 let (inputs, query) = {
                     let _model = profile::span("proof.model");
-                    model(solver, &concrete_failure, function)?
+                    model(solver, &run.queries[&concrete_failure], function)?
                 };
                 run.queries
                     .insert(format!("{}.counterexample.smt2", function.name), query);
