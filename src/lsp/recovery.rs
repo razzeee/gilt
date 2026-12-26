@@ -90,6 +90,17 @@ impl Index {
 }
 
 #[test]
+fn union_signatures_and_matches_preserve_symbols() {
+    let mut index = Index::new().unwrap();
+    let source = include_str!("../../examples/unions.gilt");
+    index.update("file", None, source);
+    let symbols = index.symbols("file", source).unwrap();
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[0]["name"], "successor");
+    assert_eq!(symbols[1]["name"], "quotient");
+}
+
+#[test]
 fn incomplete_contract_preserves_neighbors_across_edits() {
     let mut index = Index::new().unwrap();
     let source = include_str!("../../examples/transfer.proof");
