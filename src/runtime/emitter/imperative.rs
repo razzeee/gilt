@@ -19,6 +19,13 @@ const READ_ELEMENT: u64 = 208;
 const WRITE_ELEMENT: u64 = 209;
 const BYTES: u64 = 210;
 const EMIT: u64 = 211;
+const OPEN: u64 = 212;
+const NEXT: u64 = 213;
+const CLOSE: u64 = 214;
+const LENGTH: u64 = 215;
+const BYTE: u64 = 216;
+const TEXT: u64 = 217;
+const ARG_IS: u64 = 218;
 
 pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     let block = parse(source).map_err(|d| d.message)?;
@@ -40,9 +47,26 @@ struct Program {
 }
 
 impl Program {
+    fn literal(&mut self, op: u64, text: &str, suffix: Option<u8>) {
+        let len = text.len() + usize::from(suffix.is_some());
+        self.words.extend([op, len as u64]);
+        self.words.extend(text.bytes().chain(suffix).map(u64::from));
+        if len % 2 == 1 {
+            self.words.push(0);
+        }
+    }
+
     fn block(&mut self, block: &Block) -> Result<(), String> {
         for (at, step) in &block.steps {
             match step {
+                Step::Lines(index, body) => {
+                    self.words.extend([CONSTANT, *index, OPEN, 0]);
+                    let start = self.words.len() as u64;
+                    let end = start + 1;
+                    self.words.extend([LABEL, start, NEXT, end]);
+                    self.block(body)?;
+                    self.words.extend([JUMP, start, LABEL, end, CLOSE, 0]);
+                }
                 Step::Array(name, len, byte) => {
                     self.arrays
                         .insert(name.clone(), self.words.len() as u64 + 1);
@@ -60,9 +84,12 @@ impl Program {
                     let slot = *self.slots.entry(name.clone()).or_insert(next);
                     self.words.extend([STORE, slot]);
                 }
+                Step::Text(text, output) => {
+                    self.literal(TEXT, text, matches!(output, Output::Print).then_some(b'\n'));
+                }
                 Step::Assert(value)
                 | Step::EmitByte(value)
-                | Step::Output(Some(value), Output::Write | Output::Print) => {
+                | Step::Output(value, Output::Write | Output::Print) => {
                     self.expr(value, *at)?;
                     let op = match step {
                         Step::Assert(_) => ASSERT,
@@ -106,6 +133,15 @@ impl Program {
     fn expr(&mut self, expr: &Expr, at: usize) -> Result<(), String> {
         let unsupported = || format!("direct: unsupported runtime expression at byte {at}");
         match expr {
+            Expr::Length => self.words.extend([LENGTH, 0]),
+            Expr::Call(op, index, Some(text)) if op == "arg_is" => {
+                self.expr(index, at)?;
+                self.literal(ARG_IS, text, Some(0));
+            }
+            Expr::Call(op, index, _) if op == "byte" => {
+                self.expr(index, at)?;
+                self.words.extend([BYTE, 0]);
+            }
             Expr::Number(n) => self.words.extend([CONSTANT, *n]),
             Expr::Var(name) => self.words.extend([LOAD, self.slots[name]]),
             Expr::Index(name, index, _) => {

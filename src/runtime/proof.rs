@@ -427,7 +427,7 @@ impl Proof {
                     self.check(s, &holds, "assertion");
                     self.assume(s, &holds);
                 }
-                Step::Output(Some(e), _) => {
+                Step::Output(e, _) => {
                     self.eval(s, e)?;
                 }
                 Step::EmitByte(e) => {
@@ -438,8 +438,8 @@ impl Proof {
                         "byte value in range",
                     );
                 }
-                Step::Output(None, _) => (),
-                Step::File => {
+                Step::Text(..) => (),
+                Step::File | Step::Lines(..) => {
                     return Err(diagnostic(
                         *at,
                         "file input is outside the verified numeric subset",

@@ -3,6 +3,140 @@
 use std::{fs, process::Command};
 
 #[test]
+fn scanner_reports_byte_spans_and_stops_at_the_first_error() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("scan.gilt"),
+        include_str!("../bootstrap/scan.gilt"),
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .env("PATH", dir)
+        .args([
+            "runtime",
+            "scan.gilt",
+            "--backend",
+            "direct",
+            "--out",
+            "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let app = dir.join("app/program");
+    let elf = fs::read(&app).unwrap();
+    assert_eq!(&elf[..4], b"\x7fELF");
+    for i in 0..u16::from_le_bytes([elf[56], elf[57]]) as usize {
+        let start = 64 + i * 56;
+        assert_eq!(&elf[start..start + 4], &1u32.to_le_bytes());
+    }
+    for (name, input, web, runtime, events) in [
+        ("empty", "", "0", "0", ""),
+        (
+            "a b",
+            "a1\r\n\n// hi\n x<=23",
+            "0",
+            "0",
+            "0 2 0 5 10 1 12 13 0 13 15 0 15 17 0",
+        ),
+        ("web", "1n\n42 + 3n", "1", "0", "0 2 0 3 5 2"),
+        ("literal", "x\n\"oops\nnext", "0", "1", "0 1 0 2 7 3"),
+        ("unicode", "\nλ\nabc", "0", "0", "1 3 4"),
+    ] {
+        fs::write(dir.join(name), input).unwrap();
+        let run = Command::new(&app)
+            .current_dir(dir)
+            .args([name, web, runtime])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let expected: String = events
+            .split_whitespace()
+            .map(|n| format!("{n}\n"))
+            .collect();
+        assert_eq!(run.stdout, expected.as_bytes(), "{name}");
+    }
+    let verified = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args([
+            "runtime",
+            "scan.gilt",
+            "--backend",
+            "direct",
+            "--verify",
+            "--out",
+            "verified",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(verified.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&verified.stdout)
+            .contains("file input is outside the verified numeric subset"),
+        "{verified:?}"
+    );
+    assert!(!dir.join("verified").exists());
+}
+
+#[test]
+fn selected_input_keeps_bytes_across_refills_and_checks_indices() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("read.gilt"),
+        r#"program {
+        assert(arg_is(1, "read"));
+        lines(2) {
+            write("size=");
+            print(length);
+            if length { emit(byte(arg(3))); }
+            print("!");
+        }
+    }"#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args([
+            "runtime",
+            "read.gilt",
+            "--backend",
+            "direct",
+            "--out",
+            "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let mut bytes = vec![0; 65536];
+    bytes.extend([255, 10, 10]);
+    fs::write(dir.join("input"), bytes).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(dir.join("app/program"))
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["read", "input", "65536"]);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"size=65537\n\xff!\nsize=0\n!\n");
+    for args in [
+        &["read"][..],
+        &["read", "missing"],
+        &["read", "."],
+        &["rea", "input", "0"],
+        &["reads", "input", "0"],
+        &["read", "input", "65537"],
+        &["read", "input", "4294967296"],
+    ] {
+        assert_eq!(run(args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
 fn fixed_arrays_reverse_the_filled_prefix() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -248,6 +382,7 @@ fn numeric_loops_keep_runtime_checks_after_verification() {
             i = i + 1;
         }
         assert(i == n);
+        write(\"i=\");
         write(i);
         print(arg(2));
         if arg(2) { print(i); } else { print(42); }
@@ -280,9 +415,9 @@ fn numeric_loops_keep_runtime_checks_after_verification() {
                 .unwrap()
         };
         for (x, y, expected) in [
-            ("0", "0", "00\n42\n"),
-            ("017", "4294967296", "74294967296\n7\n"),
-            ("9", "18446744073709551615", "918446744073709551615\n9\n"),
+            ("0", "0", "i=00\n42\n"),
+            ("017", "4294967296", "i=74294967296\n7\n"),
+            ("9", "18446744073709551615", "i=918446744073709551615\n9\n"),
         ] {
             let result = run(&[x, y]);
             assert!(result.status.success(), "{result:?}");

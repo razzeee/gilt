@@ -412,8 +412,7 @@ verified/program 7
 Both print `7`. Only the second build uses Z3 to prove the loop and
 assertion. Both executables exit with status 2 on missing or invalid
 arguments, checked arithmetic errors and failed assertions. Numeric
-`write` omits the newline. Use the default C backend for strings and file
-operations.
+`write` omits the newline. Both `write` and `print` accept text literals.
 
 The direct backend also supports zeroed fixed arrays and byte buffers.
 `emit(value)` writes one byte without a newline.
@@ -436,6 +435,34 @@ pair/program 255 | od -An -tu1
 The output shows `0 255`. An index outside the array, a byte assignment
 above 255 or an `emit` argument above 255 causes exit status 2. Passing
 `256` here fails before the program writes either byte.
+
+### Read a file without GCC
+
+On Linux x86-64, use `lines(2)` to open the path in the second argument.
+This program prints the first byte of each nonempty line as a decimal number.
+
+```sh
+cat > first.gilt <<'EOF'
+program {
+    assert(arg_is(1, "first"));
+    lines(2) {
+        if length {
+            write("byte=");
+            print(byte(0));
+        }
+    }
+}
+EOF
+gilt runtime first.gilt --backend direct --out first
+printf 'A\n\nB' > input.txt
+first/program first input.txt
+```
+
+The output is `byte=65` followed by `byte=66`. `length` excludes the LF
+and counts bytes, including any CR. The final line can end at EOF.
+An unreadable file or an index at or beyond `length` causes exit status 2.
+`--verify` rejects file input and `arg_is`. Use the C backend for `find`,
+`emit;` and regular expressions.
 
 ## Check the final Linux x86-64 executable
 

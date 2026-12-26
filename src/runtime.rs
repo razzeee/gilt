@@ -14,7 +14,7 @@ enum Expr {
     Var(String),
     Index(String, Box<Expr>, usize),
     Offset(Box<Expr>, String),
-    Call(String, Box<Expr>, String),
+    Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
     Json(String),
@@ -27,7 +27,8 @@ impl Display for Expr {
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, len) => write!(f, "v_{n}[checked({i},{len})]"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
-            Self::Call(op, a, extra) => write!(f, "{op}({a}{extra})"),
+            Self::Call(op, a, None) => write!(f, "{op}({a})"),
+            Self::Call(op, a, Some(text)) => write!(f, "{op}({a},{})", c_string(text)),
             Self::Length => f.write_str("length"),
             Self::Json(field) => write!(f, "((U)doc.{field})"),
             Self::Binary(op, lhs, rhs) => match op.as_str() {
@@ -59,8 +60,10 @@ enum Step {
     Assign(Expr, Expr, bool),
     Slice(Box<Slice>, Block),
     Assert(Expr),
-    Output(Option<Expr>, Output),
+    Output(Expr, Output),
+    Text(String, Output),
     EmitByte(Expr),
+    Lines(u64, Block),
     File,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
@@ -70,6 +73,14 @@ enum Output {
     Print,
     Write,
     Hex,
+}
+
+fn c_string(text: &str) -> String {
+    let bytes = text
+        .bytes()
+        .map(|b| format!("\\x{b:02x}"))
+        .collect::<String>();
+    format!("\"{bytes}\"")
 }
 
 struct Slice {
@@ -264,14 +275,9 @@ impl Parser<'_> {
         if !self.peek().starts_with('"') {
             return Err(self.error("expected a string"));
         }
-        let s = self
-            .peek()
-            .trim_matches('"')
-            .bytes()
-            .map(|b| format!("\\x{b:02x}"))
-            .collect::<String>();
+        let s = self.peek().trim_matches('"').to_owned();
         self.i += 1;
-        Ok(format!("\"{s}\""))
+        Ok(s)
     }
     fn enter(&mut self) -> Parsed<()> {
         if self.depth >= 64 {
@@ -470,11 +476,11 @@ Walk tree=walk({i}ULL);
                 return Err(self.error("cannot nest file readers"));
             }
             self.expect("(")?;
-            let input = if self.walking {
-                "file".to_string()
-            } else {
-                format!("args[checked({}ULL,nargs)]", self.number()?)
-            };
+            let index = (!self.walking).then(|| self.number()).transpose()?;
+            let input = index.map_or_else(
+                || "file".to_string(),
+                |i| format!("args[checked({i}ULL,nargs)]"),
+            );
             let next = if op == "matching" {
                 if !self.walking {
                     self.expect(",")?;
@@ -494,7 +500,10 @@ Walk tree=walk({i}ULL);
                     "{{int fd=open_input({input}); U line_no=0; while({next}) {} if(close(fd)) fail(\"close failed\");}}",
                     body.code
                 ),
-                Step::File,
+                match index {
+                    Some(i) if op == "lines" => Step::Lines(i, body),
+                    _ => Step::File,
+                },
             ));
         }
         let code = if self.eat("let") || self.eat("bytes") || self.eat("slice") {
@@ -666,7 +675,7 @@ Walk tree=walk({i}ULL);
                 format!(
                     "if(fprintf(sink,\"%016llx\",(unsigned long long)({e}))<0) fail(\"write failed\");"
                 ),
-                Step::Output(Some(e), Output::Hex),
+                Step::Output(e, Output::Hex),
             )
         } else if self.eat("path") {
             if !self.walking {
@@ -706,12 +715,13 @@ Walk tree=walk({i}ULL);
                     Step::Assert(e),
                 )
             } else if self.peek().starts_with('"') {
+                let text = self.string()?;
                 (
                     format!(
                         "if(fputs({},sink)<0) fail(\"write failed\");",
-                        self.string()?
+                        c_string(&text)
                     ),
-                    Step::Output(None, output),
+                    Step::Text(text, output),
                 )
             } else {
                 let e = self.expr(1)?;
@@ -719,7 +729,7 @@ Walk tree=walk({i}ULL);
                     format!(
                         "if(fprintf(sink,\"%llu\",(unsigned long long)({e}))<0) fail(\"write failed\");"
                     ),
-                    Step::Output(Some(e), output),
+                    Step::Output(e, output),
                 )
             };
             self.expect(")")?;
@@ -828,7 +838,7 @@ Walk tree=walk({i}ULL);
             return Ok(Expr::Call(
                 "line_number".into(),
                 Box::new(Expr::Number(0)),
-                String::new(),
+                None,
             ));
         }
         if self.eat("matches") {
@@ -836,16 +846,16 @@ Walk tree=walk({i}ULL);
             self.expect("(")?;
             let n = self.number()?;
             self.expect(")")?;
-            return Ok(Expr::Call(op, Box::new(Expr::Number(n)), String::new()));
+            return Ok(Expr::Call(op, Box::new(Expr::Number(n)), None));
         }
         if self.eat("arg") || self.eat("byte") || self.eat("arg_is") || self.eat("find") {
             self.expect("(")?;
             let a = self.expr(1)?;
             let extra = if matches!(op.as_str(), "arg_is" | "find") {
                 self.expect(",")?;
-                format!(",{}", self.string()?)
+                Some(self.string()?)
             } else {
-                String::new()
+                None
             };
             self.expect(")")?;
             return Ok(Expr::Call(op, Box::new(a), extra));
