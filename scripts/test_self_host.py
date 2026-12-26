@@ -58,6 +58,11 @@ class SelfHost(unittest.TestCase):
         command = [self.tool, "runtime", self.source, "--backend", "direct", "--out", self.work / "other"]
         self.assertEqual(run(*command, env=env).returncode, 2)
         self.assertFalse((self.work / "other").exists())
+        self.source.write_text("program { let x = 1; print(x); unsupported(x); }")
+        failed = run(*command, env=env)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn(f"{self.source}: unsupported token at bytes 31..42", failed.stderr)
+        self.assertFalse((self.work / "other").exists())
         self.source.write_text("""program {
             let a[2];
             a[1] = arg(1);
@@ -226,6 +231,26 @@ class SelfHost(unittest.TestCase):
                     "--out", out, check=True)
                 images.append((out / "program").read_bytes())
             self.assertEqual(*images)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_runtime_operations_agree(self):
+        self.source.write_text("""program {
+            let x = arg(1);
+            let a[2];
+            a[0] = x;
+            a[1] = (x * 3 + 1) / 2;
+            assert(a[1] >= x && x < 256);
+            if x != 0 && x <= 254 { emit(65 + x % 2); }
+            if x == 0 || x > 254 { emit(67); }
+            print(a[1] - a[0]);
+        }""")
+        for i, tool in enumerate((self.reference(), self.tool)):
+            app = self.work / str(i)
+            run(tool, "runtime", self.source, "--backend", "direct", "--out", app, check=True)
+            for x, expected in [(0, "C0\n"), (1, "B1\n"), (254, "A127\n"), (255, "C128\n")]:
+                self.assertEqual(run(app / "program", str(x), check=True).stdout, expected)
+            self.assertNotEqual(run(app / "program", "256").returncode, 0)
 
     def test_target_listing_and_build_diagnostics(self):
         env = dict(os.environ, CC="missing-cc", GILT_Z3="missing-z3")

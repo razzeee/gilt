@@ -1,9 +1,8 @@
 use super::{Block, Expr, Step, parse};
 use crate::{
-    ir::Arithmetic,
-    syntax::{self, Function, Kind, Program, Type},
+    ir::{self, Arithmetic, Node, Op},
+    syntax::{self, Function, Program, Type},
 };
-use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 mod branches;
@@ -74,13 +73,31 @@ fn operations(function: &Function) -> Result<Vec<u64>, String> {
     if !unary_integer(function) {
         branches::parameters(function, &mut words)?;
     }
-    if let Some(step) = crate::engine::tail(function) {
+    if let Some(step) = ir::tail(function) {
         tail::lower(function, step, &mut words)?;
     } else {
         expression(None, function, &function.body, &mut words)?;
     }
     words[2] = ((words.len() - 3) / 2) as u64;
     Ok(words)
+}
+
+fn check(check: &ir::Check) -> [u64; 2] {
+    match check {
+        ir::Check::Decrease(slot) => [151, *slot as u64],
+        ir::Check::Assertion => [203, 0],
+        ir::Check::Byte => [211, 0],
+    }
+}
+
+fn arithmetic(op: Arithmetic) -> u64 {
+    match op {
+        Arithmetic::Add => 13,
+        Arithmetic::Subtract => 14,
+        Arithmetic::Multiply => 15,
+        Arithmetic::Divide => 16,
+        Arithmetic::Remainder => 17,
+    }
 }
 
 fn expression(
@@ -95,35 +112,24 @@ fn expression(
             function.name, expr.start, expr.end
         )
     };
+    let node = Node::lower(expr).ok_or_else(unsupported)?;
     if let Some(program) = program
         && matches!(
-            expr.kind,
-            Kind::Name(_)
-                | Kind::Call(..)
-                | Kind::Bool(_)
-                | Kind::Number(_)
-                | Kind::Construct(..)
-                | Kind::Match(..)
+            node.op,
+            Op::Load(_) | Op::Call { .. } | Op::Constant(_) | Op::Pack { .. } | Op::Match(..)
         )
     {
-        return calls::expression(program, function, expr, words);
+        return calls::expression(program, function, node, words);
     }
-    let instruction = match &expr.kind {
-        Kind::Name(name) if unary_integer(function) && name == &function.params[0].0 => [11, 0],
-        Kind::Number(n) => [12, n.to_u64().ok_or_else(unsupported)?],
-        Kind::Binary(op, left, right) if matches!(expr.ty, Some(Type::U8 | Type::U64)) => {
-            let opcode = match Arithmetic::parse(op).ok_or_else(unsupported)? {
-                Arithmetic::Add => 13,
-                Arithmetic::Subtract => 14,
-                Arithmetic::Multiply => 15,
-                Arithmetic::Divide => 16,
-                Arithmetic::Remainder => 17,
-            };
+    let instruction = match node.op {
+        Op::Load(name) if unary_integer(function) && name == function.params[0].0 => [11, 0],
+        Op::Constant(n) => [12, n],
+        Op::Checked(op, left, right) if matches!(node.ty, Type::U8 | Type::U64) => {
             expression(program, function, left, words)?;
             expression(program, function, right, words)?;
-            [opcode, if expr.ty == Some(Type::U8) { 8 } else { 64 }]
+            [arithmetic(op), ir::width(node.ty).ok_or_else(unsupported)?]
         }
-        _ => return branches::lower(program, function, expr, words),
+        _ => return branches::lower(program, function, node, words),
     };
     words.extend(instruction);
     Ok(())

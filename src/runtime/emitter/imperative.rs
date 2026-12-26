@@ -1,16 +1,12 @@
+use super::branches::{COMPARE, IF_FALSE, JUMP, LABEL, LOAD, comparison};
+use crate::ir::{Arithmetic, Check, Comparison, Operand};
 use crate::runtime::{Block, Expr, Output, Step, parse};
 use std::collections::BTreeMap;
 
 const CONSTANT: u64 = 12;
-const LOAD: u64 = 31;
-const COMPARE: u64 = 32;
-const IF_FALSE: u64 = 33;
-const JUMP: u64 = 34;
-const LABEL: u64 = 35;
 const RUNTIME: u64 = 200;
 const STORE: u64 = 201;
 const ARG: u64 = 202;
-const ASSERT: u64 = 203;
 const WRITE: u64 = 204;
 const PRINT: u64 = 205;
 const WRAPPING_ADD: u64 = 206;
@@ -18,7 +14,6 @@ const ARRAY: u64 = 207;
 const READ_ELEMENT: u64 = 208;
 const WRITE_ELEMENT: u64 = 209;
 const BYTES: u64 = 210;
-const EMIT: u64 = 211;
 const OPEN: u64 = 212;
 const NEXT: u64 = 213;
 const CLOSE: u64 = 214;
@@ -47,6 +42,14 @@ struct Program {
 }
 
 impl Program {
+    fn operand(&mut self, operand: Operand<&Expr>) -> Result<(), String> {
+        self.expr(operand.value, operand.at)?;
+        if let Some(check) = operand.check {
+            self.words.extend(super::check(&check));
+        }
+        Ok(())
+    }
+
     fn literal(&mut self, op: u64, text: &str, suffix: Option<u8>) {
         let len = text.len() + usize::from(suffix.is_some());
         self.words.extend([op, len as u64]);
@@ -87,13 +90,19 @@ impl Program {
                 Step::Text(text, output) => {
                     self.literal(TEXT, text, matches!(output, Output::Print).then_some(b'\n'));
                 }
-                Step::Assert(value)
-                | Step::EmitByte(value)
-                | Step::Output(value, Output::Write | Output::Print) => {
+                Step::Assert(value) => self.operand(Operand {
+                    value,
+                    at: *at,
+                    check: Some(Check::Assertion),
+                })?,
+                Step::EmitByte(value) => self.operand(Operand {
+                    value,
+                    at: *at,
+                    check: Some(Check::Byte),
+                })?,
+                Step::Output(value, Output::Write | Output::Print) => {
                     self.expr(value, *at)?;
                     let op = match step {
-                        Step::Assert(_) => ASSERT,
-                        Step::EmitByte(_) => EMIT,
                         Step::Output(_, Output::Print) => PRINT,
                         _ => WRITE,
                     };
@@ -169,21 +178,16 @@ impl Program {
                     return Ok(());
                 }
                 self.expr(rhs, at)?;
-                self.words.extend(match op.as_str() {
-                    "+" => [13, 64],
-                    "wrapping_add" => [WRAPPING_ADD, 0],
-                    "-" => [14, 64],
-                    "*" => [15, 64],
-                    "/" => [16, 64],
-                    "%" => [17, 64],
-                    "<" => [COMPARE, 2],
-                    ">=" => [COMPARE, 3],
-                    "==" => [COMPARE, 4],
-                    "!=" => [COMPARE, 5],
-                    "<=" => [COMPARE, 6],
-                    ">" => [COMPARE, 7],
-                    _ => return Err(unsupported()),
-                });
+                self.words
+                    .extend(if let Some(arithmetic) = Arithmetic::parse(op) {
+                        [super::arithmetic(arithmetic), 64]
+                    } else if let Some(cmp) = Comparison::parse(op) {
+                        [COMPARE, comparison(cmp)]
+                    } else if op == "wrapping_add" {
+                        [WRAPPING_ADD, 0]
+                    } else {
+                        return Err(unsupported());
+                    });
             }
             _ => return Err(unsupported()),
         }

@@ -2,7 +2,10 @@ use super::{
     branches::{IF_FALSE, JUMP, LABEL},
     calls::{READ, Scope},
 };
-use crate::syntax::{Case, Expr, Function, Kind, Type};
+use crate::{
+    ir::{self, Op},
+    syntax::{Case, Function, Type},
+};
 
 pub(super) const MODE: u64 = 100;
 const DUPLICATE: u64 = 101;
@@ -20,13 +23,7 @@ pub(super) fn slots(ty: Type) -> u64 {
 }
 
 pub(super) fn read(cases: [(Case, Option<Type>); 2], words: &mut Vec<u64>) {
-    let width = |ty| match ty {
-        None => 0,
-        Some(Type::Bool) => 1,
-        Some(Type::U8) => 8,
-        Some(Type::U64) => 64,
-        _ => unreachable!(),
-    };
+    let width = |ty: Option<Type>| ty.map_or(0, |t| ir::width(t).unwrap());
     let zero = words.len() as u64;
     let end = zero + 1;
     words.extend([READ, 1, DUPLICATE, 0, IF_FALSE, zero]);
@@ -37,19 +34,19 @@ pub(super) fn read(cases: [(Case, Option<Type>); 2], words: &mut Vec<u64>) {
 pub(super) fn expression(
     scope: Scope<'_>,
     function: &Function,
-    expr: &Expr,
+    op: Op<'_>,
     words: &mut Vec<u64>,
 ) -> Result<(), String> {
-    match &expr.kind {
-        Kind::Construct(case, payload) => {
-            words.extend([12, case.tag() as u64]);
+    match op {
+        Op::Pack { tag, payload } => {
+            words.extend([12, tag]);
             if let Some(value) = payload {
                 super::expression(Some(scope), function, value, words)?;
             } else {
                 words.extend([12, 0]);
             }
         }
-        Kind::Match(input, arms) => {
+        Op::Match(input, arms) => {
             super::expression(Some(scope), function, input, words)?;
             let zero = words.len() as u64;
             let end = zero + 1;

@@ -2,14 +2,13 @@ use super::{
     branches::{IF_FALSE, JUMP, LABEL},
     expression,
 };
-use crate::{engine::Tail, syntax::Function};
+use crate::{ir::TailCall, syntax::Function};
 
 const STORE: u64 = 150;
-const CHECK_DECREASE: u64 = 151;
 
 pub(super) fn lower(
     function: &Function,
-    step: Tail<'_>,
+    step: TailCall<'_>,
     words: &mut Vec<u64>,
 ) -> Result<(), String> {
     let head = words.len() as u64;
@@ -22,13 +21,13 @@ pub(super) fn lower(
     } else {
         words.extend([IF_FALSE, recurse, JUMP, base, LABEL, recurse]);
     }
-    for (slot, arg) in step.args.iter().enumerate() {
-        expression(None, function, arg, words)?;
-        if slot == step.measure {
-            words.extend([CHECK_DECREASE, slot as u64]);
+    for arg in step.updates.iter() {
+        expression(None, function, arg.value, words)?;
+        if let Some(check) = &arg.check {
+            words.extend(super::check(check));
         }
     }
-    for slot in (0..step.args.len()).rev() {
+    for slot in (0..step.updates.len()).rev() {
         words.extend([STORE, slot as u64]);
     }
     words.extend([JUMP, head, LABEL, base]);

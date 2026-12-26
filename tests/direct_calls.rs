@@ -3,6 +3,18 @@
 use std::{fs, process::Command};
 
 #[test]
+fn unsupported_precondition_identifies_its_expression() {
+    let source = "fn enabled(x: bool) -> bool requires x; { x }";
+    let mut program = gilt::syntax::parse(source).unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    let error = gilt::runtime::direct(&program).unwrap_err();
+    assert_eq!(
+        error,
+        "direct: unsupported requires clause in enabled at bytes 37..38"
+    );
+}
+
+#[test]
 #[ignore = "requires Z3"]
 fn verified_nested_calls_preserve_arguments_and_entry_order() {
     let temp = tempfile::tempdir().unwrap();

@@ -1,4 +1,7 @@
-use crate::syntax::{Expr, Function, Kind, Program, Type};
+use crate::{
+    ir::{self, Arithmetic, Comparison, Node, Op},
+    syntax::{Expr, Function, Program, Type},
+};
 use std::fmt::Write;
 
 fn limit(ty: Type) -> Result<u64, String> {
@@ -58,12 +61,17 @@ join{id}:
     }
 
     fn value(&mut self, expr: &Expr) -> Result<String, String> {
-        let unsupported = || format!("llvm: unsupported expression `{expr}`");
-        let max = limit(expr.ty.ok_or_else(unsupported)?)?;
-        match &expr.kind {
-            Kind::Number(n) => Ok(n.to_string()),
-            Kind::Bool(b) => Ok(u8::from(*b).to_string()),
-            Kind::Name(name) => {
+        let unsupported = || {
+            format!(
+                "llvm: unsupported expression `{expr}` at bytes {}..{}",
+                expr.start, expr.end
+            )
+        };
+        let node = Node::lower(expr).ok_or_else(unsupported)?;
+        let max = limit(node.ty)?;
+        match node.op {
+            Op::Constant(n) => Ok(n.to_string()),
+            Op::Load(name) => {
                 let i = self
                     .function
                     .params
@@ -72,13 +80,8 @@ join{id}:
                     .ok_or_else(unsupported)?;
                 Ok(format!("%arg{i}"))
             }
-            Kind::Call(name, args) => {
-                let index = self
-                    .program
-                    .functions
-                    .iter()
-                    .position(|f| f.name == *name)
-                    .ok_or_else(unsupported)?;
+            Op::Call { callee, args } => {
+                let index = ir::entry(self.program, callee).ok_or_else(unsupported)?;
                 let mut values = Vec::new();
                 for arg in args {
                     values.push(format!("i64 {}", self.value(arg)?));
@@ -92,34 +95,34 @@ join{id}:
                 .unwrap();
                 Ok(format!("%v{id}"))
             }
-            Kind::If(test, yes, no) => self.branch(test, Some(yes), Some(no)),
-            Kind::Not(arg) => {
+            Op::Select(test, yes, no) => self.branch(test, yes, no),
+            Op::Not(arg) => {
                 let value = self.value(arg)?;
                 let id = self.ir.len();
                 writeln!(self.ir, "  %v{id} = xor i64 {value}, 1").unwrap();
                 Ok(format!("%v{id}"))
             }
-            Kind::Binary(op, left, right) => {
-                match op.as_str() {
-                    "&&" => return self.branch(left, Some(right), None),
-                    "||" => return self.branch(left, None, Some(right)),
-                    _ => {}
-                }
+            Op::Checked(_, left, right) | Op::Compare(_, left, right) => {
                 let a = self.value(left)?;
                 let b = self.value(right)?;
                 let id = self.ir.len();
                 let ir = &mut self.ir;
-                let predicate = match op.as_str() {
-                    "==" => "eq",
-                    "!=" => "ne",
-                    "<" => "ult",
-                    "<=" => "ule",
-                    ">" => "ugt",
-                    ">=" => "uge",
-                    "+" | "-" | "*" => {
-                        let instruction = match op.as_str() {
-                            "+" => "add",
-                            "-" => "sub",
+                let predicate = match node.op {
+                    Op::Compare(cmp, ..) => match cmp {
+                        Comparison::Equal => "eq",
+                        Comparison::Unequal => "ne",
+                        Comparison::Less => "ult",
+                        Comparison::AtMost => "ule",
+                        Comparison::Greater => "ugt",
+                        Comparison::AtLeast => "uge",
+                    },
+                    Op::Checked(
+                        op @ (Arithmetic::Add | Arithmetic::Subtract | Arithmetic::Multiply),
+                        ..,
+                    ) => {
+                        let instruction = match op {
+                            Arithmetic::Add => "add",
+                            Arithmetic::Subtract => "sub",
                             _ => "mul",
                         };
                         writeln!(
@@ -135,8 +138,12 @@ next{id}:
                         .unwrap();
                         return Ok(format!("%v{id}"));
                     }
-                    "/" | "%" => {
-                        let instruction = if op == "/" { "udiv" } else { "urem" };
+                    Op::Checked(op, ..) => {
+                        let instruction = if matches!(op, Arithmetic::Divide) {
+                            "udiv"
+                        } else {
+                            "urem"
+                        };
                         writeln!(
                             ir,
                             "  %zero{id} = icmp eq i64 {b}, 0

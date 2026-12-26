@@ -138,7 +138,10 @@ program {
                 declared = declared+1;
                 binding[pos] = pos;
             }
-            assert(binding[pos] > 0);
+            if binding[pos] == 0 {
+                write("unsupported token at bytes "); write(begin[pos]); write(".."); print(end[pos]);
+                assert(0);
+            }
         }
         pos = pos+1;
     }
@@ -252,6 +255,10 @@ program {
                         pos = stop+2;
                     } else {
                         if op == kw_let { pos = pos+1; init = pos; }
+                        if kind[pos] != identifier || (kind[pos+1] != 61 && kind[pos+1] != 91) {
+                            write("unsupported token at bytes "); write(begin[pos]); write(".."); print(end[pos]);
+                            assert(0);
+                        }
                         assert(kind[pos] == identifier);
                         let id = binding[pos];
                         pos = pos+1;

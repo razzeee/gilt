@@ -35,10 +35,14 @@ compile() {
 }
 compile_direct() {
     "$root/scan" "$1" 0 1 > "$tmp/events"
-    "$root/lower" "$1" "$tmp/events" > "$tmp/words" ||
-        die "direct: invalid or unsupported runtime program: $1"
+    if ! "$root/lower" "$1" "$tmp/events" > "$tmp/words"; then
+        if read -r reason < "$tmp/words"; then
+            case "$reason" in "unsupported token at bytes "*) die "${3:-$1}: $reason" ;; esac
+        fi
+        die "direct: invalid or unsupported runtime program: ${3:-$1}"
+    fi
     read -r words < "$tmp/words"
-    "$root/elf" 200 $words > "$2" || die "direct: cannot emit runtime program: $1"
+    "$root/elf" 200 $words > "$2" || die "direct: cannot emit runtime program: ${3:-$1}"
     chmod +x "$2"
 }
 bootstrap_c() {
@@ -356,7 +360,7 @@ case ${1:-} in
             direct)
                 direct_host || die "direct requires Linux x86-64"
                 cp -- "$source" "$tmp/input"
-                compile_direct "$tmp/input" "$tmp/out/program"
+                compile_direct "$tmp/input" "$tmp/out/program" "$source"
                 echo "backend: direct" >&2
                 ;;
             c)

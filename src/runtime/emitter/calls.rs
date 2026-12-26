@@ -1,6 +1,8 @@
 use super::tagged;
-use crate::syntax::{Expr, Function, Kind, Program, Type};
-use num_traits::ToPrimitive;
+use crate::{
+    ir::{self, Comparison, Node, Op},
+    syntax::{Function, Program, Type},
+};
 
 pub(super) const DISPATCH: u64 = 51;
 pub(super) const READ: u64 = 52;
@@ -62,25 +64,23 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
         }
         words.extend([BEGIN, index as u64]);
         for condition in &function.requires {
-            let Kind::Binary(op, left, right) = &condition.kind else {
+            let Some(Node {
+                op: Op::Compare(op, left, right),
+                ..
+            }) = Node::lower(condition)
+            else {
                 return Err(format!(
-                    "direct: unsupported requires clause in {}",
-                    function.name
+                    "direct: unsupported requires clause in {} at bytes {}..{}",
+                    function.name, condition.start, condition.end
                 ));
             };
-            let comparison = match op.as_str() {
-                "==" => 0,
-                "!=" => 1,
-                "<" => 2,
-                ">=" => 3,
-                ">" => 4,
-                "<=" => 5,
-                _ => {
-                    return Err(format!(
-                        "direct: unsupported requires clause in {}",
-                        function.name
-                    ));
-                }
+            let comparison = match op {
+                Comparison::Equal => 0,
+                Comparison::Unequal => 1,
+                Comparison::Less => 2,
+                Comparison::AtLeast => 3,
+                Comparison::Greater => 4,
+                Comparison::AtMost => 5,
             };
             super::expression(scope, function, left, &mut words)?;
             super::expression(scope, function, right, &mut words)?;
@@ -103,20 +103,20 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
 pub(super) fn expression(
     scope: Scope<'_>,
     function: &Function,
-    expr: &Expr,
+    expr: Node<'_>,
     words: &mut Vec<u64>,
 ) -> Result<(), String> {
     let unsupported = || {
         format!(
             "direct: unsupported expression in {} at bytes {}..{}",
-            function.name, expr.start, expr.end
+            function.name, expr.span.start, expr.span.end
         )
     };
-    let instruction = match &expr.kind {
-        Kind::Match(..) | Kind::Construct(..) => {
-            return tagged::expression(scope, function, expr, words);
+    let instruction = match expr.op {
+        Op::Match(..) | Op::Pack { .. } => {
+            return tagged::expression(scope, function, expr.op, words);
         }
-        Kind::Name(name) => {
+        Op::Load(name) => {
             if let Some(slot) = scope
                 .bindings
                 .iter()
@@ -139,21 +139,15 @@ pub(super) fn expression(
                 [LOAD, slot]
             }
         }
-        Kind::Number(n) if words[0] == tagged::MODE => [12, n.to_u64().ok_or_else(unsupported)?],
-        Kind::Number(n) => [CONSTANT, n.to_u8().ok_or_else(unsupported)?.into()],
-        Kind::Bool(value) => [CONSTANT, u64::from(*value)],
-        Kind::Call(name, args) => {
-            let target = scope
-                .program
-                .functions
-                .iter()
-                .position(|f| &f.name == name)
-                .ok_or_else(unsupported)?;
+        Op::Constant(n) if words[0] == tagged::MODE && expr.ty != Type::Bool => [12, n],
+        Op::Constant(n) if n <= 255 => [CONSTANT, n],
+        Op::Call { callee, args } => {
+            let target = ir::entry(scope.program, callee).ok_or_else(unsupported)?;
             for arg in args {
                 super::expression(Some(scope), function, arg, words)?;
             }
             [
-                if expr.ty.is_some_and(|ty| ty.cases().is_some()) {
+                if expr.ty.cases().is_some() {
                     tagged::CALL
                 } else {
                     CALL
