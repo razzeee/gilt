@@ -394,7 +394,15 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         contracts = &verification;
         javascript = Some(compiled.javascript);
     }
-    let proof = symbolic::prove(lowered, Some(contracts), &solver);
+    let proof = symbolic::prove_build(
+        lowered,
+        contracts,
+        &solver,
+        &format!(
+            "{selection}:{backend}:{library:?}:{validation:?}:{}",
+            baseline::hash(&protected)
+        ),
+    );
     if proof.report.status != "passed" {
         println!("{}", serde_json::to_string_pretty(&proof.report)?);
         return Ok(false);

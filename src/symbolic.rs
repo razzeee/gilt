@@ -647,6 +647,8 @@ fn queries(
     Ok((reachability, prefix, shared))
 }
 
+mod proof_cache;
+
 /// Session-local cache: no externally supplied proof results are accepted.
 pub struct Verifier {
     solver: String,
@@ -672,14 +674,20 @@ impl Verifier {
     }
 
     pub fn prove(&mut self, source: &str, protected: Option<&str>) -> ProofRun {
-        self.verify(source, protected, true)
+        self.verify(source, protected, true, None)
     }
 
     pub fn prove_functions(&mut self, source: &str, protected: Option<&str>) -> ProofRun {
-        self.verify(source, protected, false)
+        self.verify(source, protected, false, None)
     }
 
-    fn verify(&mut self, source: &str, protected: Option<&str>, examples: bool) -> ProofRun {
+    fn verify(
+        &mut self,
+        source: &str,
+        protected: Option<&str>,
+        examples: bool,
+        build: Option<&str>,
+    ) -> ProofRun {
         let _proof = profile::span("proof.total");
         profile::count("proof.source_bytes", source.len());
         let start = Instant::now();
@@ -690,6 +698,7 @@ impl Verifier {
             &mut self.cache,
             self.mode,
             examples,
+            build,
         );
         run.report.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         profile::count("proof.solver_queries", run.report.solver_queries);
@@ -700,6 +709,10 @@ impl Verifier {
 
 pub fn prove(source: &str, protected: Option<&str>, solver: &str) -> ProofRun {
     Verifier::new(solver).prove(source, protected)
+}
+
+pub fn prove_build(source: &str, protected: &str, solver: &str, options: &str) -> ProofRun {
+    Verifier::new(solver).verify(source, Some(protected), true, Some(options))
 }
 
 fn cached_solve(
@@ -782,6 +795,7 @@ fn prove_cached(
     cache: &mut BTreeMap<String, String>,
     mode: ProofMode,
     examples: bool,
+    build: Option<&str>,
 ) -> ProofRun {
     let mut run = ProofRun {
         counterexample_owners: BTreeMap::new(),
@@ -857,6 +871,14 @@ fn prove_cached(
             return run;
         }
     }
+    let persistent = build.zip(protected).and_then(|(options, trusted)| {
+        proof_cache::ProofCache::open(solver, &run.report.solver, options, trusted)
+    });
+    if persistent.is_some() {
+        run.report
+            .trust
+            .push("private proof cache supplied by the caller");
+    }
     let ordered =
         mode == ProofMode::Modular || program.functions.iter().any(|f| f.decreases.is_some());
     let order = if ordered {
@@ -902,7 +924,20 @@ fn prove_cached(
         }
         let outcome = (|| -> Result<(), String> {
             let (reach, failure, shared) = queries(&program, function, mode)?;
-            let answers = solve_pair(solver, &reach, &failure, shared, cache, &mut run.report);
+            let mut solve = || solve_pair(solver, &reach, &failure, shared, cache, &mut run.report);
+            let answers = if let Some(store) = &persistent {
+                store
+                    .verified(&reach, &failure, shared, solve)
+                    .map(|(answers, hit)| {
+                        if hit {
+                            run.report.cache_hits += 2;
+                            profile::count("proof.persistent_hits", 2);
+                        }
+                        answers
+                    })
+            } else {
+                solve()
+            };
             run.queries
                 .insert(format!("{}.reachable.smt2", function.name), reach);
             let violation = format!("{}.violation.smt2", function.name);

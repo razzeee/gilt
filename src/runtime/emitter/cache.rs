@@ -1,11 +1,10 @@
 use super::{Block, ELF, Emitter, branches, calls};
+use crate::cache_store::Store;
 use crate::{baseline::hash, profile};
 use serde::{Deserialize, Serialize};
 use std::{env, fs, path::Path};
-use store::Store;
 
 mod dependencies;
-mod store;
 
 const OPTIONS: &str = "native:direct:exe:checked:2";
 
@@ -75,7 +74,12 @@ impl Emitter<'_> {
             return Ok(false);
         }
         starts.push(self.args.len());
-        let Ok(store) = Store::open(dir.into()) else {
+        let Ok(store) = Store::open(
+            dir.into(),
+            "native-v1",
+            "GILT_NATIVE_CACHE_BYTES",
+            "native.cache_retained_bytes",
+        ) else {
             return Ok(false);
         };
         let Ok(digest) = crate::compiler_sha256() else {

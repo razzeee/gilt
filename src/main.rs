@@ -324,7 +324,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "Linux x86-64 objects and libraries accept Option and Result identity functions without requires."
         );
         println!(
-            "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private cache directory. GILT_NATIVE_CACHE_BYTES limits retained entries to 64 MiB by default. Set GILT_PROFILE to an existing directory to record reuse and retained bytes."
+            "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private cache directory. GILT_NATIVE_CACHE_BYTES limits retained entries to 64 MiB by default. Set GILT_PROFILE to an existing directory to record reuse and retained bytes.\nOn Linux and macOS, set GILT_PROOF_CACHE to an absolute, trusted private directory to reuse successful build proofs."
         );
         return Ok(true);
     }

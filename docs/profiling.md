@@ -81,7 +81,8 @@ against a clean build. Delete the directory when finished to reclaim space.
 
 `GILT_NATIVE_CACHE_BYTES` limits the total size of stored entries across
 compiler versions. It defaults to 64 MiB. Zero or an invalid value clears
-entries on the next cache-enabled build. The compiler evicts the oldest
+entries in `native-v1` on the next cache-enabled build. Files in the
+parent directory remain untouched. The compiler evicts the oldest
 writes first. `native.cache_retained_bytes` reports the sum of entry file
 lengths after eviction. A busy cache causes a clean build.
 
@@ -89,6 +90,18 @@ Each entry depends on the compiler executable digest, ELF emitter, target
 ABI and code generation options. The next build discards unfinished writes
 and recompiles missing or damaged entries. Checksums detect corruption.
 Anyone who can write to the directory can supply executable code.
+
+On Linux and macOS, `gilt build` can reuse successful solver answers
+across processes. Set `GILT_PROOF_CACHE` to an absolute path to a trusted
+directory you own with mode 0700. Keep it outside untrusted projects.
+Anyone with write access can supply proof results. `proof-v1` stores a
+digest for each reachable, verified pair of exact SMT queries. The key
+includes the compiler and solver binaries, solver version and flags,
+build selection, validation options and baseline. Baseline checks,
+examples and requested translation validation still run.
+`proof.persistent_hits` counts reused answers. `GILT_PROOF_CACHE_BYTES`
+has the same limit rules as the machine code cache. Check
+`proof.cache_retained_bytes` after eviction.
 
 ## Measure repeated edits
 

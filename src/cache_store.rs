@@ -5,17 +5,38 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct Store {
+pub(crate) struct Store {
     dir: PathBuf,
     _lock: fs::File,
     budget: u64,
+    counter: &'static str,
 }
 
 impl Store {
-    pub fn open(dir: PathBuf) -> io::Result<Self> {
+    pub fn open(
+        root: PathBuf,
+        namespace: &str,
+        limit: &str,
+        counter: &'static str,
+    ) -> io::Result<Self> {
+        let dir = root.join(namespace);
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        if let Err(e) = builder.create(&dir)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
+        }
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("expected cache directory"));
+        }
         let lock = fs::File::open(&dir)?;
         lock.try_lock()?;
-        let budget = match env::var_os("GILT_NATIVE_CACHE_BYTES") {
+        let budget = match env::var_os(limit) {
             None => 64 * 1024 * 1024,
             Some(value) => value.to_string_lossy().parse().unwrap_or(0),
         };
@@ -23,6 +44,7 @@ impl Store {
             dir,
             _lock: lock,
             budget,
+            counter,
         };
         store.prune()?;
         Ok(store)
@@ -63,6 +85,24 @@ impl Store {
         self.dir.join(key)
     }
 
+    pub fn private(root: &Path) -> bool {
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        {
+            use std::os::unix::fs::MetadataExt;
+            root.is_absolute()
+                && root.symlink_metadata().is_ok_and(|m| {
+                    m.is_dir()
+                        && m.uid() == rustix::process::geteuid().as_raw()
+                        && m.mode() & 0o077 == 0
+                })
+        }
+        #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+        {
+            let _ = root;
+            false
+        }
+    }
+
     pub fn publish(&self, path: &Path, digest: &str, payload: &[u8]) -> io::Result<()> {
         if (digest.len() + payload.len()) as u64 > self.budget {
             return Ok(());
@@ -80,7 +120,7 @@ impl Store {
 impl Drop for Store {
     fn drop(&mut self) {
         if let Ok(bytes) = self.prune() {
-            profile::count("native.cache_retained_bytes", bytes as usize);
+            profile::count(self.counter, bytes as usize);
         }
     }
 }

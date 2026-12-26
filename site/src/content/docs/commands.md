@@ -345,7 +345,11 @@ grep -E 'native\.(functions_|cache_retained_bytes)' "$GILT_PROFILE"/*.json
 The second profile reports two functions reused and one compiled.
 `native.cache_retained_bytes` shows how many bytes remain after eviction.
 This example limits the cache to 1 MiB. The default is 64 MiB.
-Only use cache files you trust. Unset `GILT_NATIVE_CACHE` for a clean build.
+Only use cache files you trust. On Linux and macOS you can also run
+`export GILT_PROOF_CACHE="$(mktemp -d)"` before both commands. Use an
+absolute path to a directory you own with mode 0700. Anyone who can
+write there can supply proof results. Check `proof.persistent_hits` for
+reused solver answers. Unset both cache variables for a clean build.
 
 The standalone direct backend accepts one `u8 -> u8` function without
 `requires` that returns its argument or a byte literal. Use a separate

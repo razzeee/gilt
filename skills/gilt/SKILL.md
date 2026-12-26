@@ -377,7 +377,10 @@ Runtime checks remain.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
   private directory and `GILT_PROFILE` to an existing profile directory.
   Check `native.functions_reused` and `native.functions_compiled` under
-  `measurements.counters` in the profile. Each build reruns proof.
+  `measurements.counters` in the profile. Builds rerun proof by default.
+  On Linux and macOS, set `GILT_PROOF_CACHE` to an absolute directory
+  you own and trust with mode 0700 to reuse successful solver answers.
+  Check `proof.persistent_hits`. Unset both caches for a clean comparison.
   Set `GILT_NATIVE_CACHE_BYTES` to limit retained entries. The default is
   64 MiB. Check `native.cache_retained_bytes` after eviction.
   The standalone direct backend accepts one `u8 -> u8` function without

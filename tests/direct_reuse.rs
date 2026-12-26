@@ -200,7 +200,7 @@ fn independent_edit_reuses_relocatable_functions_after_proof() {
             if let Some(hits) = cache {
                 assert_eq!(counters["native.functions_reused"], hits, "{profile}");
                 assert_eq!(counters["native.functions_compiled"], 4 - hits);
-                let bytes: u64 = fs::read_dir(dir.join("cache"))
+                let bytes: u64 = fs::read_dir(dir.join("cache/native-v1"))
                     .unwrap()
                     .map(|entry| entry.unwrap().metadata().unwrap().len())
                     .sum();
@@ -226,6 +226,13 @@ fn independent_edit_reuses_relocatable_functions_after_proof() {
             )
         }
     };
+    let foreign = [
+        dir.join("cache/.gilt-part-other"),
+        dir.join("cache").join("a".repeat(64)),
+    ];
+    for path in &foreign {
+        fs::write(path, "keep").unwrap();
+    }
     let cold = build(reviewed, "cold", Some(0));
     assert!(cold.0.success());
     assert_eq!(cold, build(reviewed, "reviewed-clean", None));
@@ -240,11 +247,14 @@ fn independent_edit_reuses_relocatable_functions_after_proof() {
     assert_eq!(failed.2[0]["code"], "precondition");
     assert_eq!(failed, build(&bad, "failed-clean", None));
     assert_eq!(cold, build(reviewed, "restored", Some(4)));
-    budget.set(1);
+    budget.set(0);
     assert_eq!(cold, build(reviewed, "pruned", Some(0)));
+    for path in foreign {
+        assert_eq!(fs::read(path).unwrap(), b"keep");
+    }
     budget.set(1_000_000);
     assert_eq!(cold, build(reviewed, "refilled", Some(0)));
-    let cache = dir.join("cache");
+    let cache = dir.join("cache/native-v1");
     let size: u64 = fs::read_dir(&cache)
         .unwrap()
         .map(|entry| entry.unwrap().metadata().unwrap().len())
@@ -320,4 +330,70 @@ fn independent_edit_reuses_relocatable_functions_after_proof() {
     assert_eq!(artifact["translation_validation"], "unsupported");
     assert_eq!(artifact["path"], "program");
     assert_eq!(artifact["sha256"], gilt::baseline::hash(cold.3.unwrap()));
+}
+#[test]
+#[ignore = "requires Z3"]
+fn private_proof_cache_reuses_only_verified_obligations() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let cache = dir.join("private");
+    fs::create_dir(&cache).unwrap();
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o700)).unwrap();
+    let reviewed = "fn one(x:u8)->u8 ensures result == 1; { 1 }
+                    fn two(x:u8)->u8 ensures result == 2; { 2 }";
+    let baseline = gilt::baseline::snapshot(&gilt::syntax::parse(reviewed).unwrap());
+    fs::write(
+        dir.join("contracts"),
+        serde_json::to_vec(&baseline).unwrap(),
+    )
+    .unwrap();
+    let run = |source: &str, name: &str, success: bool| {
+        fs::write(dir.join("source.gilt"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .env("GILT_PROOF_CACHE", &cache)
+            .args([
+                "build",
+                "source.gilt",
+                "--baseline",
+                "contracts",
+                "--backend",
+                "direct",
+                "--out",
+                name,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{output:?}");
+        assert_eq!(dir.join(name).exists(), success);
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        if success {
+            report["source_proof"].clone()
+        } else {
+            report
+        }
+    };
+    assert_eq!(run(reviewed, "cold", true)["solver_queries"], 4);
+    assert_eq!(run(reviewed, "warm", true)["solver_queries"], 0);
+    assert_eq!(
+        run(&reviewed.replace("{ 1 }", "{ 1 + 0 }"), "edited", true)["solver_queries"],
+        2
+    );
+    assert!(
+        run(&reviewed.replace("{ 1 }", "{ 3 }"), "bad", false)["solver_queries"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(
+        run(&reviewed.replace("== 1", "== 3"), "changed", false)["diagnostics"][0]["code"],
+        "contract-changed"
+    );
+    for entry in fs::read_dir(cache.join("proof-v1")).unwrap() {
+        fs::write(entry.unwrap().path(), b"corrupt").unwrap();
+    }
+    assert_eq!(run(reviewed, "repaired", true)["solver_queries"], 4);
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(run(reviewed, "public", true)["solver_queries"], 4);
 }

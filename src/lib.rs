@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod baseline;
+mod cache_store;
 pub mod chunks;
 pub mod comments;
 pub mod engine;
