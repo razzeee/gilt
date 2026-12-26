@@ -82,6 +82,37 @@ fn adjacent(gap: &str) -> bool {
         .is_some_and(|s| s.bytes().all(|b| matches!(b, b' ' | b'\t')))
 }
 
+pub fn unreviewed(source: &str, original: &str) -> Result<Vec<Diagnostic>, Diagnostic> {
+    fn blocks(text: &str) -> Result<BTreeMap<String, (Vec<String>, usize)>, Diagnostic> {
+        let mut comments = collect(text)?;
+        let mut blocks = BTreeMap::new();
+        if !comments.module.is_empty() {
+            blocks.insert(String::new(), (comments.module, 0));
+        }
+        if !comments.declarations.is_empty() {
+            for f in syntax::parse(text)?.functions {
+                if let Some(lines) = comments.declarations.remove(&f.span.start) {
+                    blocks.insert(f.name, (lines, f.name_start));
+                }
+            }
+        }
+        Ok(blocks)
+    }
+    let prior = blocks(original)?;
+    let mut errors = Vec::new();
+    for (name, (lines, start)) in blocks(source)? {
+        if !prior.get(&name).is_some_and(|(old, _)| old == &lines) {
+            errors.push(Diagnostic::new(
+                "unreviewed-documentation",
+                "new or changed documentation needs independent review",
+                start,
+                start + name.len(),
+            ))
+        }
+    }
+    Ok(errors)
+}
+
 pub fn violations(
     source: &str,
     original: Option<&str>,

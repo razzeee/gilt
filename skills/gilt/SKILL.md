@@ -43,6 +43,13 @@ Use `gilt workspace` for modules with imports.
   A path limits the claim to that selection. `--changed-since REF`
   conservatively checks the full project and exempts existing notes
   under the comment policy. Verification never writes contracts.
+  New projects also map each source to a separate file of trusted `test`
+  declarations in `verify.examples`. Keep these examples independent of
+  the candidate and its contracts. Include boundary cases derived from
+  the requirement. Older projects can opt in by adding the map.
+  `gilt verify --trusted-ref REF` checks that the manifest, contracts
+  and selected trusted examples match the reviewed Git tree. Supply a
+  trusted commit from outside the change under review.
 - `gilt bench` measures named tests under `benchmarks`. Select with
   `--list`, `--exact ID` or `--filter TEXT`. The default interpreter
   checks contracts. `--target native` uses GCC. `--target wasm` needs
@@ -73,6 +80,11 @@ after committing. Omit the revision to check entire files. The check compares
 comment text and counts per file. It cannot infer authorship or judge prose.
 Review new documentation for public relevance. This mode checks comments
 only. Run the normal checks separately.
+
+Use `gilt verify --reviewed-comments REF` or `gilt lint --reviewed-comments REF`
+to require independent review of new documentation too. This rejects changes
+to module or per-function documentation and new implementation notes.
+Use a reviewed base commit. Never change it to approve your own additions.
 
 ## Incremental type checks
 

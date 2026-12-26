@@ -61,6 +61,88 @@ fn legacy_and_project_modes() {
 }
 
 #[test]
+fn independent_examples_reject_a_consistent_but_wrong_specification() {
+    let d = project();
+    let dir = d.path();
+    let wrong = r#"{"src/main.gilt":{"schema_version":1,"semantics":"proof-pure-unsigned-v2","functions":{"matches_byte":{"parameters":[["x","u8"]],"returns":"bool","requires":[],"ensures":["(result == (x >= 7))"]}}}}"#;
+    fs::write(dir.join("contracts.json"), wrong).unwrap();
+    fs::write(dir.join("src/main.gilt"),"fn matches_byte(x:u8)->bool ensures result == (x >= 7); {x >= 7} test own {matches_byte(7)}").unwrap();
+    run(dir, "fmt", 0);
+    json(dir, "test", 0);
+    let result = json(dir, "verify", 1);
+    let rows = result["results"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["phase"] == "proof" && r["status"] == "passed")
+    );
+    assert!(rows.iter().any(|r| r["phase"] == "trusted-example"
+        && r["id"] == "src/main.gilt::upper_neighbor"
+        && r["status"] == "failed"));
+    assert_eq!(
+        fs::read_to_string(dir.join("contracts.json")).unwrap(),
+        wrong
+    );
+    for bad in [
+        "",
+        "fn replacement()->bool { true } test fake {replacement()}",
+    ] {
+        fs::write(dir.join("expected.gilt"), bad).unwrap();
+        json(dir, "verify", 2);
+    }
+}
+
+#[test]
+fn documentation_requires_review_for_its_declaration() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    let original = fs::read_to_string(&file).unwrap();
+    let approved = format!("/// Matches the byte seven.\n{original}");
+    fs::write(&file, &approved).unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "."],
+        vec![
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    json(dir, "verify --reviewed-comments HEAD", 0);
+    json(dir, "verify --trusted-ref HEAD", 0);
+    for path in ["expected.gilt", "gilt.json", "contracts.json"] {
+        let saved = fs::read_to_string(dir.join(path)).unwrap();
+        fs::write(dir.join(path), format!("{saved}\n")).unwrap();
+        let report = json(dir, "verify --trusted-ref HEAD", 2);
+        assert!(report.to_string().contains("trusted input changed"));
+        fs::write(dir.join(path), saved).unwrap();
+    }
+    for changed in [
+        approved.replace("Matches the byte seven.", "Use a temporary here."),
+        approved.replace("matches_byte", "renamed"),
+    ] {
+        fs::write(&file, changed).unwrap();
+        let report = json(dir, "lint --reviewed-comments HEAD", 1);
+        assert!(report.to_string().contains("unreviewed-documentation"));
+    }
+}
+
+#[test]
 fn proof_and_example_results_are_independent() {
     let d = project();
     let dir = d.path();

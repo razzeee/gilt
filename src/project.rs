@@ -40,12 +40,12 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "lint",
-        "--deny-warnings --deny-comments --deny-implementation-comments --changed-since REF",
+        "--deny-warnings --deny-comments --deny-implementation-comments --changed-since REF --reviewed-comments REF",
         "Check contracts and documentation. Explicit file comment policies can run separately.",
     ),
     (
         "verify",
-        "--changed-since REF",
+        "--changed-since REF --reviewed-comments REF --trusted-ref REF",
         "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
     ),
     ("doc", "", "Print module and function documentation."),
@@ -64,6 +64,8 @@ struct Verify {
     proof: String,
     #[serde(default)]
     deny_warnings: bool,
+    #[serde(default)]
+    examples: Option<BTreeMap<String, PathBuf>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,10 +97,11 @@ fn init(root: &Path) -> Result<()> {
     let program = syntax::parse(&source).map_err(|d| d.message)?;
     let contracts =
         serde_json::to_string_pretty(&json!({"src/main.gilt":baseline::snapshot(&program)}))?;
-    let manifest = json!({"edition":1,"sources":["src","tests"],"benchmarks":["benches"],"verify":{"contracts":"contracts.json","proof":"required","denyWarnings":true}});
+    let manifest = json!({"edition":1,"sources":["src","tests"],"benchmarks":["benches"],"verify":{"contracts":"contracts.json","proof":"required","denyWarnings":true,"examples":{"src/main.gilt":"expected.gilt"}}});
     let files = [
         ("gilt.json", serde_json::to_string_pretty(&manifest)?),
         ("contracts.json", contracts),
+        ("expected.gilt", "test lower_neighbor {\n    !(matches_byte(6))\n}\n\ntest upper_neighbor {\n    !(matches_byte(8))\n}\n\ntest exact {\n    matches_byte(7)\n}\n".into()),
         ("src/main.gilt", source.clone()),
         ("benches/byte.gilt", source),
     ];
@@ -177,6 +180,8 @@ impl Options {
                     | "--filter"
                     | "--exact"
                     | "--changed-since"
+                    | "--reviewed-comments"
+                    | "--trusted-ref"
                     | "--target"
                     | "--samples"
                     | "--save"
@@ -198,6 +203,7 @@ impl Options {
             &["--filter", "--exact", "--failed"],
             &["--check", "--diff"],
             &["--deny-comments", "--deny-implementation-comments"],
+            &["--changed-since", "--reviewed-comments"],
         ] {
             if group.iter().filter(|flag| opts.has(flag)).count() > 1 {
                 return Err(format!("choose one of {}", group.join(", ")).into());
@@ -292,6 +298,85 @@ impl Output {
     }
 }
 
+fn git_text(root: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git").current_dir(root).args(args).output()?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_owned()
+            .into());
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+fn protected_text(root: &Path, path: &Path, tree: Option<&str>) -> Result<String> {
+    let file = root.join(path);
+    if let Some(tree) = tree {
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+            || file.is_symlink()
+            || file.canonicalize()? != file
+        {
+            return Err("expected a regular, project-relative trusted input".into());
+        }
+        let object = format!("{tree}:./{}", path.to_str().ok_or("expected UTF-8 path")?);
+        let reviewed = git_text(root, &["cat-file", "blob", &object])?;
+        if reviewed != fs::read_to_string(file)? {
+            return Err(format!("trusted input changed: {}", path.display()).into());
+        }
+        return Ok(reviewed);
+    }
+    Ok(fs::read_to_string(file)?)
+}
+
+fn trusted_examples(
+    root: &Path,
+    path: &Path,
+    tree: Option<&str>,
+    file: &str,
+    p: &syntax::Program,
+    out: &mut Output,
+) -> Result<()> {
+    let text = protected_text(root, path, tree)?;
+    let mut cases =
+        syntax::parse(&text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
+    if !cases.functions.is_empty() || cases.tests.is_empty() {
+        return Err(format!(
+            "{} must contain only named tests and at least one test",
+            path.display()
+        )
+        .into());
+    }
+    cases.functions.clone_from(&p.functions);
+    if let Err(d) = engine::validate(&mut cases) {
+        out.diagnostic(
+            path.to_str().ok_or("expected UTF-8 path")?,
+            &text,
+            &d,
+            false,
+        );
+        out.status("trusted-examples", file, "failed");
+        return Ok(());
+    }
+    for t in &cases.tests {
+        let id = format!("{file}::{}", t.name);
+        let result = engine::eval(&t.body, &engine::Env::new(), &cases, false);
+        let message = match result {
+            Ok(engine::Value::Bool(true)) => {
+                out.status("trusted-example", &id, "passed");
+                continue;
+            }
+            Ok(_) => "expected true, got false".into(),
+            Err(d) => format!("{}: {}", d.code, d.message),
+        };
+        out.exit = out.exit.max(1);
+        out.event(json!({"phase":"trusted-example","id":id,"status":"failed","detail":message,"start":t.body.start,"end":t.body.end,"file":path}));
+    }
+    Ok(())
+}
+
 fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let path = o.path.as_deref();
     if cmd == "init" {
@@ -339,19 +424,40 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let mut lint = Lint::default();
     let mut deny = o.has("--deny-warnings");
     let mut contracts = BTreeMap::<String, Value>::new();
+    let mut examples = None;
+    let tree = o
+        .get("--trusted-ref")
+        .map(|revision| {
+            git_text(
+                &root,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    &format!("{revision}^{{tree}}"),
+                ],
+            )
+        })
+        .transpose()?;
+    let tree = tree.as_deref().map(str::trim);
     if manifest.is_file() {
-        let m: Manifest = serde_json::from_slice(&fs::read(manifest)?)?;
+        let m: Manifest =
+            serde_json::from_str(&protected_text(&root, Path::new("gilt.json"), tree)?)?;
         if m.edition != 1 || m.verify.proof != "required" || m.sources.is_empty() {
             return Err("expected edition 1, nonempty sources and required proof".into());
         }
         lint = m.lint;
         if verify {
+            examples = m.verify.examples;
             deny = m.verify.deny_warnings;
-            let trusted = root.join(m.verify.contracts);
+            let trusted = root.join(&m.verify.contracts);
             if !trusted.is_file() {
                 return Err("missing trusted project contracts".into());
             }
-            contracts = serde_json::from_slice(&fs::read(trusted)?)?;
+            contracts = serde_json::from_str(&protected_text(&root, &m.verify.contracts, tree)?)?;
+            if let Some(tree) = tree {
+                out.status("trusted-tree", tree, "selected")
+            }
         }
         let paths = if cmd == "bench" {
             m.benchmarks
@@ -403,7 +509,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             "selected",
         );
         if full {
-            for name in contracts.keys() {
+            for name in contracts
+                .keys()
+                .chain(examples.iter().flat_map(|m| m.keys()))
+            {
                 if !files.contains(&root.join(name)) {
                     out.status("missing-source", name, "failed")
                 }
@@ -411,8 +520,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         }
     }
     let all = lint.deny_comments || o.has("--deny-comments");
-    let policy =
-        all || lint.deny_implementation_comments || o.has("--deny-implementation-comments");
+    let policy = all
+        || lint.deny_implementation_comments
+        || o.has("--deny-implementation-comments")
+        || o.has("--reviewed-comments");
     if !verify && o.has("--changed-since") && !policy {
         return Err("--changed-since requires a comment policy".into());
     }
@@ -444,6 +555,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         let source = fs::read_to_string(&file)?;
         let revision = o
             .get("--changed-since")
+            .or_else(|| o.get("--reviewed-comments"))
             .map(|r| crate::comment_lint::original(&file, r))
             .transpose()?;
         if verify || cmd == "fmt" {
@@ -512,11 +624,17 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         }
         if cmd == "lint" || verify {
             let warnings = engine::lint(&p);
-            let errors = if policy {
+            let mut errors = if policy {
                 comments::violations(&source, revision.as_deref(), all).map_err(|d| d.message)?
             } else {
                 comments::collect(&source).map_err(|d| d.message)?.misplaced
             };
+            if o.has("--reviewed-comments") && !all {
+                errors.extend(
+                    comments::unreviewed(&source, revision.as_deref().unwrap())
+                        .map_err(|d| d.message)?,
+                );
+            }
             for d in &warnings {
                 out.diagnostic(name, &source, d, !deny)
             }
@@ -535,6 +653,24 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         }
         if verify {
             run_examples(&p, name, &source, out);
+            if let Some(paths) = &examples {
+                if let Some(path) = paths.get(name) {
+                    let trusted = root.join(path);
+                    if path.is_absolute()
+                        || !trusted.is_file()
+                        || trusted.is_symlink()
+                        || !trusted.canonicalize()?.starts_with(&root)
+                        || trusted.canonicalize()? == file
+                    {
+                        return Err(
+                            format!("expected a separate trusted example file for {name}").into(),
+                        );
+                    }
+                    trusted_examples(&root, path, tree, name, &p, out)?;
+                } else {
+                    out.status("missing-trusted-examples", name, "failed")
+                }
+            }
             let Some(snapshot) = contracts.get(name) else {
                 out.status("missing-contract", name, "failed");
                 out.status("proof", name, "blocked");
@@ -700,9 +836,12 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
                 "--deny-comments" | "--deny-implementation-comments"
             )
         })
-        && !args
-            .iter()
-            .any(|s| matches!(s.as_str(), "--edition" | "--jsonl" | "--deny-warnings"))
+        && !args.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "--edition" | "--jsonl" | "--deny-warnings" | "--reviewed-comments"
+            )
+        })
         && args[1..].iter().any(|s| Path::new(s).is_file())
     {
         return None;
