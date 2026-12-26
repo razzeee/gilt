@@ -2,6 +2,51 @@ use gilt::{engine, native, syntax};
 
 #[test]
 #[ignore = "requires gcc; CI runs with --include-ignored"]
+fn byte_complement_matches_the_interpreter_and_reports_a_faulty_body() {
+    use std::{fs, process::Command};
+
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("complement.gilt");
+    let out = temp.path().join("native");
+    let check = |source: &str| {
+        fs::write(&file, source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .arg("native-check")
+            .arg(&file)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap()
+    };
+    let source = "fn complement(x: u8) -> u8 ensures result + x == 255; { 255 - x }";
+    let faulty = source.replace("255 - x", "254 - x");
+    let failure = check(&faulty);
+    assert!(!failure.status.success());
+    assert!(!out.exists());
+    let stderr = String::from_utf8(failure.stderr).unwrap();
+    let diagnostic = &gilt::check(&faulty, true).diagnostics[0];
+    assert_eq!(diagnostic.code, "postcondition");
+    assert_eq!(
+        &faulty[diagnostic.start..diagnostic.end],
+        "result + x == 255"
+    );
+    assert!(diagnostic.counterexample.is_some());
+    assert!(stderr.contains("result + x == 255"), "{stderr}");
+    assert!(
+        stderr.contains(&serde_json::to_string(diagnostic).unwrap()),
+        "{stderr}"
+    );
+
+    let success = check(source);
+    assert!(success.status.success(), "{:?}", success.stderr);
+    let report: serde_json::Value = serde_json::from_slice(&success.stdout).unwrap();
+    assert_eq!(report["admitted_cases"], 256);
+    let results = fs::read_to_string(out.join("actual.txt")).unwrap();
+    assert!(results.lines().eq((0..=255).rev().map(|x| x.to_string())));
+}
+
+#[test]
+#[ignore = "requires gcc; CI runs with --include-ignored"]
 fn decimal_runner_checks_token_boundaries_and_full_width_values() {
     use std::{fs, process::Command};
     let mut program =

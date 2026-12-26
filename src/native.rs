@@ -1,6 +1,7 @@
 //! Exhaustive execution validation of checked C translation over finite domains.
 use crate::{
     engine::{self, Value},
+    ir::{Arithmetic, ByteExpr, ByteFunction, ByteOp},
     profile,
     syntax::{self, Expr, Kind, Program, Type},
 };
@@ -15,6 +16,27 @@ use std::{
     time::Duration,
 };
 use wait_timeout::ChildExt;
+
+fn arithmetic(op: Arithmetic, left: String, right: String, max: &str) -> String {
+    let index = match op {
+        Arithmetic::Add => 0,
+        Arithmetic::Subtract => 1,
+        Arithmetic::Multiply => 2,
+        Arithmetic::Divide => 3,
+        Arithmetic::Remainder => 4,
+    };
+    format!("arith({index},{left},{right},{max})")
+}
+
+fn byte_expression(expr: &ByteExpr) -> String {
+    match &expr.op {
+        ByteOp::Argument => "a0".into(),
+        ByteOp::Constant(n) => format!("UINT64_C({n})"),
+        ByteOp::Checked(op, left, right) => {
+            arithmetic(*op, byte_expression(left), byte_expression(right), "255")
+        }
+    }
+}
 
 fn expression(
     expr: &Expr,
@@ -75,13 +97,13 @@ fn expression(
         Kind::Binary(op, a, b) => {
             let left = expression(a, program, names)?;
             let right = expression(b, program, names)?;
-            if let Some(index) = ["+", "-", "*", "/", "%"].iter().position(|s| s == op) {
+            if let Some(op) = Arithmetic::parse(op) {
                 let max = match expr.ty {
                     Some(Type::U8) => "255",
                     Some(Type::U64) => "UINT64_MAX",
                     _ => return Err("untyped native arithmetic".into()),
                 };
-                format!("arith({index},{left},{right},{max})")
+                arithmetic(op, left, right, max)
             } else if ["==", "!=", "<", "<=", ">", ">=", "&&", "||"].contains(&op.as_str()) {
                 format!("({left} {op} {right})")
             } else {
@@ -133,6 +155,13 @@ pub fn emit(program: &Program) -> Result<String, String> {
         ));
     }
     for (i, f) in program.functions.iter().enumerate() {
+        if let Some(function) = ByteFunction::lower(f) {
+            c.push_str(&format!(
+                "static uint64_t f{i}(uint64_t a0) {{ return {}; }}\n",
+                byte_expression(&function.body)
+            ));
+            continue;
+        }
         let names = f
             .params
             .iter()
@@ -294,10 +323,15 @@ pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<Nat
     profile::count("native.source_bytes", source.len());
     let source_report = crate::check(source, true);
     if source_report.status != "passed" {
-        return Err(format!(
-            "source verification failed: {:?}",
-            source_report.diagnostics
-        ));
+        let mut error = String::from("source verification failed");
+        for d in source_report.diagnostics {
+            error.push('\n');
+            error.push_str(&serde_json::to_string(&d).map_err(|e| e.to_string())?);
+            if let Some(expr) = source.get(d.start..d.end).filter(|s| !s.is_empty()) {
+                error.push_str(&format!("\n  expression: {expr:?}"));
+            }
+        }
+        return Err(error);
     }
     let mut program = syntax::parse(source).map_err(|e| e.message)?;
     engine::validate(&mut program).map_err(|e| e.message)?;
