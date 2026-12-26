@@ -9,12 +9,14 @@ use std::collections::BTreeMap;
 mod branches;
 mod cache;
 mod calls;
+mod tagged;
 mod tail;
 
 const ELF: &str = include_str!("../../bootstrap/elf.gilt");
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let args = match program.functions.as_slice() {
+        functions if functions.iter().any(tagged::signature) => calls::operations(program)?,
         [function] if function.requires.is_empty() && !function.params.is_empty() => {
             operations(function)?
         }
@@ -66,7 +68,7 @@ fn operations(function: &Function) -> Result<Vec<u64>, String> {
 }
 
 fn expression(
-    program: Option<&Program>,
+    program: Option<calls::Scope<'_>>,
     function: &Function,
     expr: &syntax::Expr,
     words: &mut Vec<u64>,
@@ -80,7 +82,12 @@ fn expression(
     if let Some(program) = program
         && matches!(
             expr.kind,
-            Kind::Name(_) | Kind::Call(..) | Kind::Bool(_) | Kind::Number(_)
+            Kind::Name(_)
+                | Kind::Call(..)
+                | Kind::Bool(_)
+                | Kind::Number(_)
+                | Kind::Construct(..)
+                | Kind::Match(..)
         )
     {
         return calls::expression(program, function, expr, words);

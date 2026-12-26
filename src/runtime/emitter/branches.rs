@@ -1,5 +1,5 @@
 use super::expression;
-use crate::syntax::{Expr, Function, Kind, Program, Type};
+use crate::syntax::{Expr, Function, Kind, Type};
 
 const READ: u64 = 30;
 const LOAD: u64 = 31;
@@ -31,7 +31,7 @@ pub(super) fn parameters(function: &Function, words: &mut Vec<u64>) -> Result<()
 }
 
 pub(super) fn lower(
-    program: Option<&Program>,
+    program: Option<super::calls::Scope<'_>>,
     function: &Function,
     expr: &Expr,
     words: &mut Vec<u64>,
@@ -83,7 +83,7 @@ pub(super) fn lower(
 }
 
 fn select(
-    program: Option<&Program>,
+    program: Option<super::calls::Scope<'_>>,
     function: &Function,
     cond: &Expr,
     yes: Option<&Expr>,
