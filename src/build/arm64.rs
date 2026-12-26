@@ -5,16 +5,28 @@ use gilt::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub(super) fn emit(program: &Program, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn emit(
+    program: &Program,
+    path: &Path,
+    target: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let [function] = program.functions.as_slice() else {
-        return Err("linux-arm64 requires one byte function".into());
+        return Err(format!("{target} requires one byte function").into());
     };
     let function = ByteFunction::lower(function)
         .filter(|_| function.requires.is_empty())
-        .ok_or(
-            "linux-arm64 requires a unary u8 function with only arithmetic and no preconditions",
-        )?;
-    let bytes = elf(runner(&function.body)?);
+        .ok_or_else(|| {
+            format!(
+                "{target} requires a unary u8 function with only arithmetic and no preconditions"
+            )
+        })?;
+    let darwin = target == "macos-arm64";
+    let code = runner(&function.body, darwin).map_err(|e| format!("{target} {e}"))?;
+    let bytes = if darwin {
+        super::macos::executable(code)
+    } else {
+        elf(code)
+    };
     profile::count("native.binary_bytes", bytes.len());
     fs::write(path, bytes)?;
     #[cfg(unix)]
@@ -55,6 +67,7 @@ fn elf(code: Vec<u32>) -> Vec<u8> {
 
 #[derive(Default)]
 struct Code {
+    darwin: bool,
     words: Vec<u32>,
     labels: BTreeMap<&'static str, usize>,
     branches: Vec<(usize, &'static str)>,
@@ -86,7 +99,7 @@ impl Code {
         for (at, target) in self.branches {
             let delta = self.labels[target] as i64 - at as i64;
             if !(-262144..262144).contains(&delta) {
-                return Err("linux-arm64 function exceeds branch range");
+                return Err("function exceeds branch range");
             }
             self.words[at] |= (delta as u32 & 0x7ffff) << 5;
         }
@@ -109,10 +122,16 @@ impl Code {
         self.words.push(0xd1000000 | value << 10 | src << 5 | dst);
     }
 
-    fn syscall(&mut self, number: u32, arg: u32) {
+    fn syscall(&mut self, linux: u32, darwin: u32, arg: u32) {
         self.mov(0, arg);
-        self.mov(8, number);
-        self.words.push(0xd4000001);
+        if self.darwin {
+            self.mov(16, darwin);
+            self.words.push(0xd4001001);
+            self.branch(2, "error");
+        } else {
+            self.mov(8, linux);
+            self.words.push(0xd4000001);
+        }
     }
 
     fn udiv(&mut self, dst: u32, dividend: u32, divisor: u32) {
@@ -162,12 +181,15 @@ impl Code {
     }
 }
 
-fn runner(body: &ByteExpr) -> Result<Vec<u32>, &'static str> {
+fn runner(body: &ByteExpr, darwin: bool) -> Result<Vec<u32>, &'static str> {
     const TOKEN: u32 = 4;
     const ARGUMENT: u32 = 5;
     const TEN: u32 = 6;
     const CHAR: u32 = 7;
-    let mut code = Code::default();
+    let mut code = Code {
+        darwin,
+        ..Code::default()
+    };
     code.sub(SP, SP, 16);
     code.mov(TEN, 10);
     code.label("entry");
@@ -178,7 +200,7 @@ fn runner(body: &ByteExpr) -> Result<Vec<u32>, &'static str> {
     code.label("read");
     code.add(1, SP, 0);
     code.mov(2, 1);
-    code.syscall(63, 0);
+    code.syscall(63, 3, 0);
     code.cmp(0, 1);
     code.branch(HI, "error");
     code.branch(LO, "delimiter");
@@ -212,9 +234,9 @@ fn runner(body: &ByteExpr) -> Result<Vec<u32>, &'static str> {
     code.branch(NE, "read");
     code.cmp(ARGUMENT, 0);
     code.branch(NE, "error");
-    code.syscall(93, 0);
+    code.syscall(93, 1, 0);
     code.label("error");
-    code.syscall(93, 4);
+    code.syscall(93, 1, 4);
     code.label("dispatch");
     code.cmp(ARGUMENT, 0);
     code.branch(NE, "answer");
@@ -238,7 +260,7 @@ fn runner(body: &ByteExpr) -> Result<Vec<u32>, &'static str> {
     code.add(VALUE, QUOTIENT, 0);
     code.cmp(VALUE, 0);
     code.branch(NE, "decimal");
-    code.syscall(64, 1);
+    code.syscall(64, 4, 1);
     code.words.push(0xeb02001f);
     code.branch(NE, "error");
     code.branch(ALWAYS, "entry");
