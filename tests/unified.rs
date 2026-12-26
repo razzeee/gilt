@@ -43,6 +43,79 @@ fn failure_traces_selected_arm_without_evaluating_the_other() {
     assert_eq!(serde_json::to_value(&b.result).unwrap(), 1);
 }
 
+#[test]
+#[ignore = "requires Z3 and GCC"]
+fn host_executable_is_the_default() {
+    for options in [&[][..], &["--target", "native", "--emit", "exe"]] {
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path().join("app");
+        let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .args([
+                "build",
+                "examples/transfer.proof",
+                "--baseline",
+                "examples/transfer.contracts.json",
+            ])
+            .args(options)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{build:?}");
+        let report: Value = serde_json::from_slice(&build.stdout).unwrap();
+        assert_eq!(report["target"], "native");
+        fs::write(out.join("input"), "1 42 0 7 1\n").unwrap();
+        let result = Command::new(out.join("program"))
+            .stdin(fs::File::open(out.join("input")).unwrap())
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"35\n");
+    }
+}
+
+#[test]
+fn target_listing_and_build_distinguish_missing_tools_from_unsupported_outputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let build = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(temp.path())
+            .env("PATH", temp.path())
+            .env("GILT_Z3", "missing-z3")
+            .arg("build")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let list = build(&["--list-targets"]);
+    assert!(list.status.success(), "{list:?}");
+    let rows = String::from_utf8(list.stdout).unwrap();
+    assert!(rows.contains("native exe c missing gcc"));
+    assert!(rows.contains("web exe unsupported"));
+    assert!(rows.contains("wasm module"));
+    assert!(rows.contains("missing-z3"));
+    for (target, diagnostic) in [("native", "missing gcc"), ("web", "unsupported")] {
+        let run = build(&[
+            "absent.gilt",
+            "--baseline",
+            "trusted.json",
+            "--target",
+            target,
+            "--emit",
+            "exe",
+            "--out",
+            "app",
+        ]);
+        assert_eq!(run.status.code(), Some(2));
+        let error = String::from_utf8(run.stderr).unwrap();
+        assert!(
+            error.contains(target) && error.contains(diagnostic),
+            "{error}"
+        );
+        assert!(!temp.path().join("app").exists());
+    }
+}
+
 fn build(file: &str, baseline: &str, out: &Path) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_gilt"))
         .args([

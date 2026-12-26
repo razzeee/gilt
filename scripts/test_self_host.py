@@ -37,6 +37,30 @@ class SelfHost(unittest.TestCase):
         run(first / "gilt", "rebuild", second, cwd=cls.root, check=True)
         cls.tool = second / "gilt"
 
+    def test_host_executable_is_the_default(self):
+        self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        for name, options in [("default", []), ("explicit", ["--target", "native", "--emit", "exe"])]:
+            out = self.work / name
+            run(self.tool, "build", self.source, "--baseline", self.trusted,
+                *options, "--out", out, check=True)
+            self.assertEqual(run(out / "program", input="0 42\n", check=True).stdout, "42\n")
+
+    def test_target_listing_and_build_diagnostics(self):
+        env = dict(os.environ, CC="missing-cc", GILT_Z3="missing-z3")
+        rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
+        self.assertIn("native exe c missing missing-cc", rows)
+        self.assertIn("web exe unsupported", rows)
+        self.assertIn("wasm module", rows)
+        self.assertIn("missing-z3", rows)
+        for target, diagnostic in [("native", "missing missing-cc"), ("web", "unsupported")]:
+            result = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                         "--target", target, "--emit", "exe", "--out", self.out, env=env)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(target, result.stderr)
+            self.assertIn(diagnostic, result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_backend_coverage(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         self.trusted.write_bytes(self.source.read_bytes())

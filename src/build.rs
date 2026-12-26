@@ -33,40 +33,116 @@ pub fn runtime(
     Ok(())
 }
 
-pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
-    let (args, view) = match args {
-        [rest @ .., flag, file] if flag == "--view" => (rest, Some(file)),
-        _ => (args, None),
+fn available(tool: &str) -> bool {
+    let executable = |path: &Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            path.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(not(unix))]
+        {
+            path.is_file() || path.with_extension("exe").is_file()
+        }
     };
-    let [
-        _,
-        file,
-        flag,
-        trusted,
-        target_flag,
-        target,
-        out_flag,
-        output,
-    ] = args
-    else {
-        return Err(
-            "expected build SOURCE --baseline FILE --target native|web|wasm|both --out DIRECTORY"
-                .into(),
-        );
-    };
-    if flag != "--baseline"
-        || target_flag != "--target"
-        || out_flag != "--out"
-        || !matches!(target.as_str(), "native" | "web" | "wasm" | "both")
-    {
-        return Err("invalid build options; see --help".into());
+    if tool.contains(std::path::is_separator) {
+        return executable(Path::new(tool));
     }
-    let out = Path::new(output);
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| executable(&dir.join(tool))))
+}
+
+fn list_targets() {
+    let solver = symbolic::solver_path();
+    let status = |tool: &str| {
+        if available(tool) {
+            "available"
+        } else {
+            "missing"
+        }
+    };
+    println!("verification {} {solver}", status(&solver));
+    println!("native exe c {} gcc", status("gcc"));
+    println!("native module unsupported");
+    println!("web module javascript available");
+    println!("web exe unsupported");
+    println!("wasm module wasm available");
+    println!("wasm exe unsupported");
+}
+
+struct Build<'a> {
+    file: &'a str,
+    trusted: &'a str,
+    target: &'a str,
+    out: &'a Path,
+    view: Option<&'a str>,
+}
+
+fn parse(args: &[String]) -> Result<Build<'_>, String> {
+    let [_, file, flags @ ..] = args else {
+        return Err("expected build SOURCE; see --help".into());
+    };
+    let mut options = flags;
+    let (mut trusted, mut target, mut emit, mut output, mut view) = (None, None, None, None, None);
+    while let [flag, value, rest @ ..] = options {
+        let slot = match flag.as_str() {
+            "--baseline" => &mut trusted,
+            "--target" => &mut target,
+            "--emit" => &mut emit,
+            "--out" => &mut output,
+            "--view" => &mut view,
+            _ => return Err(format!("unknown build option {flag}")),
+        };
+        if value.is_empty() || value.starts_with("--") || slot.replace(value.as_str()).is_some() {
+            return Err(format!("invalid or repeated {flag}"));
+        }
+        options = rest;
+    }
+    if let [flag] = options {
+        return Err(format!("expected a value for {flag}"));
+    }
+    let target = target.unwrap_or("native");
+    match (target, emit) {
+        ("native", None | Some("exe"))
+        | ("web" | "wasm", None | Some("module"))
+        | ("both", None) => {}
+        (_, Some(kind)) => return Err(format!("unsupported target {target} with --emit {kind}")),
+        _ => return Err(format!("unsupported target {target}")),
+    }
+    Ok(Build {
+        file,
+        trusted: trusted.ok_or("expected --baseline FILE")?,
+        target,
+        out: Path::new(output.ok_or("expected --out DIRECTORY")?),
+        view,
+    })
+}
+
+pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    if matches!(args, [_, flag] if flag == "--list-targets") {
+        list_targets();
+        return Ok(true);
+    }
+    let Build {
+        file,
+        trusted,
+        target,
+        out,
+        view,
+    } = parse(args)?;
+    if matches!(target, "native" | "both") && !available("gcc") {
+        return Err("native: missing gcc".into());
+    }
+    let solver = symbolic::solver_path();
+    if !available(&solver) {
+        return Err(format!("{target}: verification missing {solver}").into());
+    }
     if out.try_exists()? {
         return Err("build output must be a new directory".into());
     }
     let source = fs::read_to_string(file)?;
-    if view.is_some() && (file.ends_with(".vts") || !matches!(target.as_str(), "web" | "both")) {
+    if view.is_some() && (file.ends_with(".vts") || !matches!(target, "web" | "both")) {
         return Err("--view requires a scalar web build".into());
     }
     let view = view.map(fs::read_to_string).transpose()?;
@@ -90,7 +166,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         contracts = &verification;
         javascript = Some(compiled.javascript);
     }
-    let proof = symbolic::prove(lowered, Some(contracts), &symbolic::solver_path());
+    let proof = symbolic::prove(lowered, Some(contracts), &solver);
     if proof.report.status != "passed" {
         println!("{}", serde_json::to_string_pretty(&proof.report)?);
         return Ok(false);
@@ -115,7 +191,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         profile::count("web.javascript_bytes", js.len());
         fs::write(dir.join("program.mjs"), js)?;
     }
-    if matches!(target.as_str(), "native" | "both") {
+    if matches!(target, "native" | "both") {
         let c = native::emit(&program)?;
         profile::count("native.c_bytes", c.len());
         let path = dir.join("program.c");

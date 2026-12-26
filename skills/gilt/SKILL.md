@@ -302,6 +302,11 @@ Runtime checks remain.
   when the implementation and its contract share the same off-by-one error.
 - For native validation, `gilt native-check FILE --out NEW_DIRECTORY`
   compares GCC output with the interpreter for supported finite inputs.
+- Run `gilt build --list-targets` to check output kinds, backends and
+  missing tools. Check Z3 separately on the verification line. Both
+  compilers default to `--target native --emit exe` for the host.
+  `--target web` and `--target wasm` default to `--emit module`.
+  Omit `--emit` for `--target both`.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
