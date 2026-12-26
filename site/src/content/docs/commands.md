@@ -149,6 +149,28 @@ second/gilt build single.gilt --baseline reviewed.gilt --backend direct --out st
 printf '0 255\n' | standalone-app/program
 ```
 
+## Check the final Linux x86-64 executable
+
+```sh
+echo 'fn fixed(x: u8) -> u8 ensures result == 213; { 213 }' > fixed.gilt
+gilt baseline fixed.gilt --out fixed.json
+gilt build fixed.gilt --baseline fixed.json --backend direct --out fixed-app
+gilt validate-translation fixed.gilt fixed-app/program
+```
+
+The production compiler decodes the ELF file and compares its output and
+exit status with the source interpreter for all 256 bytes. It supports a
+single `u8` function without preconditions that returns its argument or
+a byte literal. Each simulation starts at the entry point with one line
+such as `0 255` followed by EOF. It assumes successful reads and full
+writes. It does not cover malformed input or multiple records.
+
+The JSON report identifies the source and executable by digest. Only
+`translation_validation: passed` exits successfully. A mismatch reports
+`failed` and the input. An unknown instruction reports `unsupported`.
+Exhausting the step limit reports `incomplete`. This command neither
+runs the file nor repeats the source proof. It leaves `build.json` intact.
+
 ## Link a byte function from C
 
 On Linux x86-64, `--emit object` selects the production compiler's direct

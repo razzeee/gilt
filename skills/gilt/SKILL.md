@@ -328,6 +328,11 @@ Runtime checks remain.
   needs Z3 and writes an ELF executable without native build tools.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
+- Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
+  x86-64 byte identity or literal function without `requires`. The checker
+  simulates one decimal record for each byte. Require `translation_validation`
+  to be `passed` and match both digests to the build. Keep the JSON report
+  separate from source proof and execution results.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8`
   function without `requires` returning the argument or a byte literal.
