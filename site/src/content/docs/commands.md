@@ -87,24 +87,26 @@ contract for every byte. LLVM builds accept one `u8 -> u8` function
 without `requires`. Its body can use the argument, byte constants and
 checked `+`, `-`, `*`, `/` and `%`.
 
-## Build a byte function without native build tools
+## Build an integer function without native build tools
 
 On Linux x86-64, the production compiler can write an ELF executable
 directly. It still needs Z3. The direct backend accepts one function
-with a single `u8` parameter, a `u8` return type and no `requires` clause.
-The body can return the parameter or a byte literal. Use the default C
-backend for other native programs.
+with one parameter and no `requires` clause. The parameter and result
+must both be `u8` or both be `u64`. The body can use the parameter,
+integer literals and checked `+`, `-`, `*`, `/` and `%`. The build fails
+if any input can cause overflow, underflow or division or remainder by zero.
 
 ```sh
-echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
-gilt baseline echo.gilt --out echo.json
-gilt build echo.gilt --baseline echo.json --backend direct --out echo-app
-printf '0 255\n' | echo-app/program
+echo 'fn digit(x: u64) -> u64 ensures result < 10; { x % 10 }' > digit.gilt
+gilt baseline digit.gilt --out digit.json
+gilt build digit.gilt --baseline digit.json --backend direct --out digit-app
+printf '0 18446744073709551615\n' | digit-app/program
 ```
 
-The runner prints `255` for entry zero. An input of `0 256` exits with
-status 4. The build report records the source proof and leaves executable
-validation marked `not-run`.
+The runner prints `5` for the largest `u64`. It exits with status 4 for
+out-of-range input and status 3 if a runtime arithmetic check fails.
+The build report records the source proof and leaves executable validation
+marked `not-run`.
 
 ## Select a test
 

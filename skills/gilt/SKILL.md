@@ -315,9 +315,10 @@ Runtime checks remain.
   without `requires`. Its body can use the argument, byte constants and
   checked `+`, `-`, `*`, `/` and `%`. The build stops if Clang is missing.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
-  one native `u8` to `u8` function without `requires` that returns its
-  argument or a byte literal. The build needs Z3 and writes an ELF
-  executable without native build tools.
+  one `u8 -> u8` or `u64 -> u64` function without `requires`. The body
+  can use the argument, integer literals and checked `+`, `-`, `*`, `/`
+  and `%`. The build needs Z3 and writes an ELF executable without
+  native build tools.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`

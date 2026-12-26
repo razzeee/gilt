@@ -1,8 +1,9 @@
 use super::{Block, Expr, Step, parse};
 use crate::{
-    ir::{ByteFunction, ByteOp},
-    syntax::Program,
+    ir::Arithmetic,
+    syntax::{self, Function, Kind, Program, Type},
 };
+use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
@@ -15,22 +16,7 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
             function.name
         ));
     }
-    let entry = ByteFunction::lower(function).ok_or_else(|| {
-        format!(
-            "direct: expected a unary u8 function, found unsupported signature or expression in {}",
-            function.name
-        )
-    })?;
-    let args = match entry.body.op {
-        ByteOp::Argument => [1, 0],
-        ByteOp::Constant(n) => [2, u64::from(n)],
-        ByteOp::Checked(..) => {
-            return Err(format!(
-                "direct: unsupported expression in {} at bytes {}..{}",
-                entry.name, entry.body.span.start, entry.body.span.end
-            ));
-        }
-    };
+    let args = operations(function)?;
     let emitter = parse(include_str!("../../bootstrap/elf.gilt"))
         .map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
@@ -44,8 +30,64 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     Ok(machine.bytes)
 }
 
+fn operations(function: &Function) -> Result<Vec<u64>, String> {
+    let width = match function.params.as_slice() {
+        [(_, Type::U8)] if function.returns == Type::U8 => 8,
+        [(_, Type::U64)] if function.returns == Type::U64 => 64,
+        _ => {
+            return Err(format!(
+                "direct: unsupported signature in {}",
+                function.name
+            ));
+        }
+    };
+    let mut words = vec![10, width, 0];
+    expression(function, &function.body, &mut words)?;
+    words[2] = ((words.len() - 3) / 2) as u64;
+    match words.as_slice() {
+        [10, 8, 1, 11, 0] => Ok(vec![1, 0]),
+        [10, 8, 1, 12, value] => Ok(vec![2, *value]),
+        _ => Ok(words),
+    }
+}
+
+fn expression(
+    function: &Function,
+    expr: &syntax::Expr,
+    words: &mut Vec<u64>,
+) -> Result<(), String> {
+    let unsupported = || {
+        format!(
+            "direct: unsupported expression in {} at bytes {}..{}",
+            function.name, expr.start, expr.end
+        )
+    };
+    if expr.ty != Some(function.returns) {
+        return Err(unsupported());
+    }
+    let instruction = match &expr.kind {
+        Kind::Name(name) if name == &function.params[0].0 => [11, 0],
+        Kind::Number(n) => [12, n.to_u64().ok_or_else(unsupported)?],
+        Kind::Binary(op, left, right) => {
+            let opcode = match Arithmetic::parse(op).ok_or_else(unsupported)? {
+                Arithmetic::Add => 13,
+                Arithmetic::Subtract => 14,
+                Arithmetic::Multiply => 15,
+                Arithmetic::Divide => 16,
+                Arithmetic::Remainder => 17,
+            };
+            expression(function, left, words)?;
+            expression(function, right, words)?;
+            [opcode, 0]
+        }
+        _ => return Err(unsupported()),
+    };
+    words.extend(instruction);
+    Ok(())
+}
+
 struct Emitter {
-    args: [u64; 2],
+    args: Vec<u64>,
     vars: BTreeMap<String, Vec<u64>>,
     bytes: Vec<u8>,
 }
