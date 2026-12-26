@@ -139,7 +139,7 @@ pub struct Program {
     pub tests: Vec<Test>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Token<'a> {
     pub(crate) text: &'a str,
     pub(crate) start: usize,
@@ -153,6 +153,45 @@ impl Token<'_> {
 
 pub fn parse(source: &str) -> Result<Program, Diagnostic> {
     parse_mode(source, false)
+}
+
+#[test]
+fn generated_scanner_matches_tokens_comments_and_diagnostics() {
+    let compare = |source: &str| {
+        for (web, runtime) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut actual = Vec::new();
+            let mut expected = Vec::new();
+            let diagnostic = |d: Diagnostic| (d.code, d.message, d.start, d.end);
+            let tokens = scan(source, web, runtime, |r| actual.push(r)).map_err(diagnostic);
+            let reference =
+                reference_scan(source, web, runtime, |r| expected.push(r)).map_err(diagnostic);
+            assert_eq!(tokens, reference, "{web} {runtime} {source:?}");
+            assert_eq!(actual, expected);
+        }
+    };
+    for a in 0..128u8 {
+        for b in 0..128u8 {
+            compare(std::str::from_utf8(&[a, b]).unwrap());
+        }
+    }
+    for source in [
+        "1n===2n!==3n ? 5n : 6n",
+        "/// λ\r\nx//☃\n\"//\"\r\n",
+        "a🦀",
+        "a\n\"λ",
+        "\n\n\"bad\nnext",
+        "\"\t\"",
+        "123nn",
+        "a &&& b",
+        "===>",
+        include_str!("../bootstrap/compiler.gilt"),
+        include_str!("../bootstrap/scan.gilt"),
+        include_str!("../examples/unions.gilt"),
+        include_str!("../examples/transfer.proof"),
+        include_str!("../examples/browser-search/transitions.vts"),
+    ] {
+        compare(source);
+    }
 }
 
 #[test]
@@ -193,13 +232,24 @@ fn bootstrap_scanner_matches_source_spans() {
         "// λ\r\n\t_01!=12//x\n\n a=>b+-4\x0c",
     ] {
         fs::write(&input, source).unwrap();
-        let run = Command::new(&exe).arg(&input).output().unwrap();
+        let run = Command::new(&exe)
+            .arg(&input)
+            .args(["0", "0"])
+            .output()
+            .unwrap();
         assert!(run.status.success());
         let mut spans = String::new();
-        for token in tokenize(source, false, false).unwrap() {
+        let mut events = Vec::new();
+        for token in
+            reference_scan(source, false, false, |r| events.push((r.start, r.end, 1))).unwrap()
+        {
             if !token.text.is_empty() {
-                writeln!(spans, "{} {}", token.start, token.end()).unwrap();
+                events.push((token.start, token.end(), 0));
             }
+        }
+        events.sort_unstable();
+        for (a, b, event) in events {
+            writeln!(spans, "{a}\n{b}\n{event}").unwrap();
         }
         assert_eq!(run.stdout, spans.as_bytes());
     }
@@ -215,14 +265,16 @@ fn bootstrap_scanner_matches_source_spans() {
         "->\n[0]",
     ] {
         fs::write(&input, bad).unwrap();
-        assert!(tokenize(bad, false, false).is_err());
+        let error = reference_scan(bad, false, false, |_| {}).unwrap_err();
+        let run = Command::new(&exe)
+            .arg(&input)
+            .args(["0", "0"])
+            .output()
+            .unwrap();
+        assert!(run.status.success());
         assert!(
-            !Command::new(&exe)
-                .arg(&input)
-                .output()
-                .unwrap()
-                .status
-                .success()
+            run.stdout
+                .ends_with(format!("{}\n{}\n4\n", error.start, error.end).as_bytes())
         );
     }
 }
@@ -232,19 +284,7 @@ pub fn parse_web(source: &str) -> Result<Program, Diagnostic> {
     parse_mode(source, true)
 }
 
-const BYTE_CLASSES: [u8; 256] = include!("../bootstrap/byte_classes.in");
-const WHITESPACE: u8 = 1;
-const DIGIT: u8 = 2;
-const IDENTIFIER_START: u8 = 4;
-const IDENTIFIER_CONTINUE: u8 = 8;
-const PUNCTUATION: u8 = 16;
-const WEB_PUNCTUATION: u8 = 32;
-const RUNTIME_PUNCTUATION: u8 = 64;
 pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.in");
-
-fn class(byte: u8, mask: u8) -> bool {
-    BYTE_CLASSES[usize::from(byte)] & mask != 0
-}
 
 fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
     let _parse = crate::profile::span("parse");
@@ -271,6 +311,59 @@ pub(crate) fn scan(
     runtime: bool,
     mut comment: impl FnMut(std::ops::Range<usize>),
 ) -> Result<Vec<Token<'_>>, Diagnostic> {
+    let arg = |index: u64| match index {
+        2 => u64::from(web),
+        3 => u64::from(runtime),
+        _ => unreachable!(),
+    };
+    let add = |a: u64, b: u64| a.checked_add(b).unwrap();
+    let mut tokens = Vec::new();
+    let mut emit = |start: u64, end: u64, event: u64| {
+        let (start, end) = (start as usize, end as usize);
+        match event {
+            0 => tokens.push(Token {
+                text: &source[start..end],
+                start,
+            }),
+            1 => comment(start..end),
+            2..=4 => {
+                let message = match event {
+                    2 => "integer literals require BigInt suffix `n`",
+                    3 => "expected a quoted ASCII string",
+                    _ => "unexpected character",
+                };
+                return Err(Diagnostic::new("syntax", message, start, end));
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    };
+    include!("../bootstrap/scan.in");
+    tokens.push(Token {
+        text: "",
+        start: source.len(),
+    });
+    Ok(tokens)
+}
+
+#[cfg(test)]
+fn reference_scan(
+    source: &str,
+    web: bool,
+    runtime: bool,
+    mut comment: impl FnMut(std::ops::Range<usize>),
+) -> Result<Vec<Token<'_>>, Diagnostic> {
+    const BYTE_CLASSES: [u8; 256] = include!("../bootstrap/byte_classes.in");
+    const WHITESPACE: u8 = 1;
+    const DIGIT: u8 = 2;
+    const IDENTIFIER_START: u8 = 4;
+    const IDENTIFIER_CONTINUE: u8 = 8;
+    const PUNCTUATION: u8 = 16;
+    const WEB_PUNCTUATION: u8 = 32;
+    const RUNTIME_PUNCTUATION: u8 = 64;
+    fn class(byte: u8, mask: u8) -> bool {
+        BYTE_CLASSES[usize::from(byte)] & mask != 0
+    }
     let mut tokens = Vec::new();
     let punctuation = PUNCTUATION
         | if web { WEB_PUNCTUATION } else { 0 }
