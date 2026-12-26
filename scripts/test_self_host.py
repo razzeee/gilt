@@ -1,6 +1,7 @@
 import itertools
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,7 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX = 2**64 - 1
-TARGET = "all" if shutil.which("clang") and shutil.which("wasm-ld") else "both"
+MISSING = [tool for tool in ("clang", "wasm-ld") if not shutil.which(tool)]
+TARGET = "both" if MISSING else "all"
 
 
 def run(*args, **kwargs):
@@ -24,6 +26,8 @@ def run(*args, **kwargs):
 class SelfHost(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if MISSING and os.environ.get("GILT_REQUIRE_WASM") == "1":
+            raise RuntimeError("required Wasm tools missing: " + ", ".join(MISSING))
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)
@@ -32,6 +36,24 @@ class SelfHost(unittest.TestCase):
         run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
         run(first / "gilt", "rebuild", second, cwd=cls.root, check=True)
         cls.tool = second / "gilt"
+
+    def test_backend_coverage(self):
+        self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        self.build(TARGET, check=True)
+        self.assertEqual(run(self.out / "program", input="0 42\n", check=True).stdout, "42\n")
+        run("node", "--input-type=module", "-e",
+            "import {identity} from './program.mjs'; if(identity(42n)!==42n) process.exit(1)",
+            cwd=self.out, check=True)
+        backends = f"{platform.system()} {platform.machine()}: native, JavaScript"
+        if MISSING:
+            self.skipTest(f"{backends} passed; Wasm missing: {', '.join(MISSING)}")
+        run("node", "-e", """
+            const bytes = require('fs').readFileSync('program.wasm');
+            const app = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            if (app.exports.identity(42) !== 42) process.exit(1);
+        """, cwd=self.out, check=True)
+        print(f"Standalone execution passed on {backends}, Wasm")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=self.root)
@@ -42,8 +64,11 @@ class SelfHost(unittest.TestCase):
         self.out = self.work / "app"
 
     def build(self, target="both", **kwargs):
-        return run(self.tool, "build", self.source, "--baseline", self.trusted,
-                   "--target", target, "--out", self.out, cwd=self.work, **kwargs)
+        result = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                     "--target", target, "--out", self.out, cwd=self.work, **kwargs)
+        if target == "all" and result.returncode == 0:
+            self.assertTrue((self.out / "program.wasm").is_file())
+        return result
 
     def test_fixed_point_and_runtime(self):
         def contents(path):
@@ -174,6 +199,80 @@ class SelfHost(unittest.TestCase):
         self.trusted.write_bytes((ROOT / "examples/transfer.proof").read_bytes())
         self.source.write_bytes(self.trusted.read_bytes())
         self.build(TARGET, check=True)
+        self.check_transfer(self.out)
+
+    def reference(self):
+        if "GILT_REFERENCE" in os.environ:
+            return Path(os.environ["GILT_REFERENCE"]).resolve()
+        binary = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug/gilt"
+        if not binary.is_file():
+            self.skipTest("build the reference with cargo build --locked --bin gilt")
+        return binary.resolve()
+
+    def test_compiler_compatibility(self):
+        reference = self.reference()
+        for name in ("counter.proof", "transfer.proof", "recovery.proof",
+                     "tail.gilt", "unions.gilt", "native.proof"):
+            with self.subTest(name=name):
+                source = ROOT / "examples" / name
+                snapshots = []
+                for tool in (reference, self.tool):
+                    self.source.write_text(source.read_text().strip())
+                    run(tool, "fmt", self.source, check=True)
+                    run(tool, "fmt", self.source, "--check", check=True)
+                    contracts = self.work / f"{name}-{len(snapshots)}.json"
+                    run(tool, "baseline", self.source, "--out", contracts, check=True)
+                    snapshots.append((self.source.read_bytes(), json.loads(contracts.read_text())))
+                    reviewed = source.with_suffix(".contracts.json")
+                    flags = ["--baseline", reviewed] if reviewed.exists() else []
+                    run(tool, "prove", source, *flags, check=True)
+                self.assertEqual(*snapshots)
+
+        for text in ("fn f(x:u8)->bool { x }", "fn f(x:u8)->u8 { x @ 1 }",
+                     "fn f(x:u8)->u8 {x} test wrong { f(1)==2 }"):
+            self.source.write_text(text)
+            for tool in (reference, self.tool):
+                self.assertNotEqual(run(tool, "samples", self.source).returncode, 0)
+        broken = ROOT / "examples/broken.proof"
+        rust = run(reference, "prove", broken, "--json")
+        stage = run(self.tool, "prove", broken)
+        self.assertNotEqual(rust.returncode, 0)
+        self.assertNotEqual(stage.returncode, 0)
+        self.assertEqual(json.loads(rust.stdout)["diagnostics"][0]["counterexample"], {"x": 255})
+        self.assertIn("x0 255", stage.stderr)
+
+    def test_known_frontend_differences(self):
+        for command, text in (
+            ("prove", "fn f(x:u8)->u8 {g(x)} fn g(x:u8)->u8 {x}"),
+            ("fmt", "/// Returns its argument.\nfn identity(x:u8)->u8 {x}"),
+        ):
+            self.source.write_text(text)
+            self.assertNotEqual(run(self.tool, command, self.source).returncode, 0)
+            self.assertEqual(self.source.read_text(), text)
+            run(self.reference(), command, self.source, check=True)
+
+    def test_shared_transfer_baseline(self):
+        source = ROOT / "examples/transfer.proof"
+        reviewed = source.with_suffix(".contracts.json")
+        for index, tool in enumerate((self.reference(), self.tool)):
+            command = [tool, "build", self.source, "--baseline", reviewed, "--target"]
+            out = self.work / str(index)
+            self.source.write_text(source.read_text().replace("{ (sender - amount) } else { sender }\n}",
+                                                              "{ sender } else { sender }\n}"))
+            self.assertNotEqual(self.source.read_bytes(), source.read_bytes())
+            self.assertNotEqual(run(*command, "both", "--out", out).returncode, 0)
+            self.assertFalse(out.exists())
+            self.source.write_bytes(source.read_bytes())
+            run(*command, TARGET if index else "both", "--out", out, check=True)
+            if not index:
+                wasm = self.work / "wasm"
+                run(*command, "wasm", "--out", wasm, check=True)
+                shutil.copy(wasm / "program.wasm", out)
+            if not index or TARGET == "all":
+                self.assertTrue((out / "program.wasm").is_file())
+            self.check_transfer(out)
+
+    def check_transfer(self, out):
         requests = []
         expected = []
         values = [0, 1, 2**53+1, 2**63, MAX-1, MAX]
@@ -185,7 +284,7 @@ class SelfHost(unittest.TestCase):
                 expected.append(f"{value}\n")
         inputs = "".join(requests)
         answers = "".join(expected)
-        self.assertEqual(run(self.out / "program", input=inputs, check=True).stdout, answers)
+        self.assertEqual(run(out / "program", input=inputs, check=True).stdout, answers)
         js = """
         import {readFileSync,existsSync} from 'node:fs';
         import * as app from './program.mjs';
@@ -201,7 +300,7 @@ class SelfHost(unittest.TestCase):
           console.log(String(value));
         }
         """
-        output = run("node", "--input-type=module", "-e", js, cwd=self.out, input=inputs, check=True)
+        output = run("node", "--input-type=module", "-e", js, cwd=out, input=inputs, check=True)
         self.assertEqual(output.stdout, answers)
 
     def test_tail_induction_and_simultaneous_updates(self):
