@@ -1,0 +1,66 @@
+program {
+    let classes[256];
+    let weights[4];
+    weights[0] = 1;
+    weights[1] = 2;
+    weights[2] = 4;
+    weights[3] = 8;
+    let i = 0;
+    let pairs = 0;
+    if arg_is(2, "operators") {
+        write("|pair| matches!(pair, ");
+    }
+    if arg_is(2, "precedence") {
+        print("|op| match op.as_bytes() {");
+    }
+    lines(1) {
+        assert(length == 1);
+        let value = byte(0) - 48;
+        if i < 1024 {
+            assert(value <= 1);
+            classes[i % 256] = classes[i % 256] + weights[i / 256] * value;
+        } else {
+            if i >= 66560 && i < 132096 && value == 1 && arg_is(2, "operators") {
+                if pairs > 0 { write(" | "); }
+                write("(");
+                write(i % 256);
+                write(", ");
+                write((i - 66560) / 256);
+                write(")");
+                pairs = pairs + 1;
+            }
+            if i >= 132096 && value > 0 && arg_is(2, "precedence") {
+                assert(value <= 6);
+                write("    [");
+                write(i % 256);
+                let second = (i - 132096) / 256;
+                if second > 0 { write(", "); write(second); }
+                write("] => ");
+                write(value);
+                print(",");
+            }
+        }
+        i = i + 1;
+    }
+    assert(i == 197632);
+    if arg_is(2, "classes") {
+        print("[");
+        i = 0;
+        while i < 256 {
+            if i % 16 == 0 { write("    "); }
+            write(classes[i]);
+            if i % 16 == 15 { print(","); } else { write(", "); }
+            i = i + 1;
+        }
+        print("]");
+    } else {
+        if arg_is(2, "operators") {
+            assert(pairs > 0);
+            print(")");
+        } else {
+            assert(arg_is(2, "precedence"));
+            print("    _ => 0,");
+            print("}");
+        }
+    }
+}

@@ -97,6 +97,7 @@ const WHITESPACE: u8 = 1;
 const DIGIT: u8 = 2;
 const IDENTIFIER_START: u8 = 4;
 const IDENTIFIER_CONTINUE: u8 = 8;
+pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.in");
 
 fn class(byte: u8, mask: u8) -> bool {
     BYTE_CLASSES[usize::from(byte)] & mask != 0
@@ -419,17 +420,13 @@ impl Parser {
         };
         let mut chain = 0;
         loop {
-            let precedence = match self.token().text.as_str() {
-                "||" => 1,
-                "&&" => 2,
-                "==" | "!=" if !self.web => 3,
-                "===" | "!==" if self.web => 3,
-                "<" | "<=" | ">" | ">=" => 4,
-                "+" | "-" => 5,
-                "*" | "/" | "%" => 6,
-                _ => break,
-            };
-            if precedence < min {
+            let precedence = PRECEDENCE(match self.token().text.as_str() {
+                "==" | "!=" if self.web => break,
+                "===" if self.web => "==",
+                "!==" if self.web => "!=",
+                op => op,
+            });
+            if precedence == 0 || precedence < min {
                 break;
             }
             chain += 1;

@@ -632,16 +632,8 @@ impl Parser {
         let mut count = 0;
         loop {
             let op = self.peek();
-            let prec = match op {
-                "||" => 1,
-                "&&" => 2,
-                "==" | "!=" => 3,
-                "<" | ">" | "<=" | ">=" => 4,
-                "+" | "-" => 5,
-                "*" | "/" | "%" => 6,
-                _ => break,
-            };
-            if prec < min {
+            let prec = crate::syntax::PRECEDENCE(op);
+            if prec == 0 || prec < min {
                 break;
             }
             count += 1;

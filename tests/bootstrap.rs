@@ -1,5 +1,18 @@
 use gilt::{engine, native, symbolic, syntax};
 
+#[test]
+fn operator_binding_respects_dialect_and_associativity() {
+    let rules = include_str!("../bootstrap/precedence.gilt");
+    let wrong = rules.replace("{ 5 }", "{ 6 }");
+    assert_eq!(gilt::check(&wrong, false).status, "failed");
+    assert_eq!(
+        gilt::examples("test priority { 9 - 3 - 1 == 5 && 1 + 2 * 3 == 7 || false }").tests_passed,
+        1
+    );
+    assert!(syntax::parse_web("export function f(x: u8): boolean { return x === 1n; }").is_ok());
+    assert!(syntax::parse_web("export function f(x: u8): boolean { return x == 1n; }").is_err());
+}
+
 const SCANNER: &str = concat!(
     include_str!("../bootstrap/lexer.proof"),
     "\n",
