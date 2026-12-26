@@ -1,4 +1,5 @@
 import itertools
+import json
 import os
 from pathlib import Path
 import shutil
@@ -69,8 +70,58 @@ class SelfHost(unittest.TestCase):
         self.assertNotEqual(self.build().returncode, 0)
         run("node", self.out / "program.mjs", check=True)
 
+    def test_examples_are_not_proofs(self):
+        source = "fn f(x:u8)->u8 ensures result==x; {0} test zero { f(0)==0 }"
+        self.source.write_text(source)
+        examples = run(self.tool, "samples", self.source, check=True,
+                       env=dict(os.environ, GILT_Z3="/missing"))
+        self.assertIn("examples passed: 1", examples.stdout)
+        self.assertNotEqual(run(self.tool, "prove", self.source).returncode, 0)
+        self.source.write_text(source.replace("f(0)", "f(1)"))
+        self.assertNotEqual(run(self.tool, "samples", self.source).returncode, 0)
+
+    def test_formatter_round_trip_and_refusal(self):
+        for name in ("counter.proof", "transfer.proof", "tail.gilt", "unions.gilt"):
+            source = (ROOT / "examples" / name).read_text()
+            self.source.write_text(source.strip())
+            command = (self.tool, "fmt", self.source)
+            self.assertNotEqual(run(*command, "--check").returncode, 0)
+            self.assertEqual(self.source.read_text(), source.strip())
+            run(*command, check=True)
+            self.assertEqual(self.source.read_text(), source)
+            run(*command, "--check", check=True)
+        for prefix in ("// note", "/// API", "//! Module", "@"):
+            original = prefix + "\n" + source
+            self.source.write_text(original)
+            self.assertNotEqual(run(*command).returncode, 0)
+            self.assertEqual(self.source.read_text(), original)
+
+    def test_reviewed_json(self):
+        source = ROOT / "examples/transfer.proof"
+        reviewed = ROOT / "examples/transfer.contracts.json"
+        baseline = self.work / "trusted.json"
+        command = (self.tool, "baseline", source, "--out", baseline)
+        run(*command, check=True)
+        self.assertEqual(json.loads(baseline.read_text()), json.loads(reviewed.read_text()))
+        original = reviewed.read_text()
+        baseline.write_text(original)
+        self.assertNotEqual(run(*command).returncode, 0)
+        self.assertEqual(baseline.read_text(), original)
+        prove = (self.tool, "prove", source, "--baseline", baseline)
+        run(*prove, check=True)
+        for invalid in (
+            original.replace("amount <=", "amount <", 1),
+            original.replace('"returns":', r'"ret\u0075rns":"u8","returns":', 1),
+            original.replace('"schema_version": 1', '"schema_version": 1.00000000000000001'),
+            original[:-3],
+        ):
+            baseline.write_text(invalid)
+            self.assertNotEqual(run(*prove).returncode, 0)
+
     def test_reject_unsafe_and_malformed_programs(self):
         for text in [
+            "fn f(x:u8)->u8 requires x>0; {x} fn g(x:u8)->u8 {f(x)}",
+            "fn f(x:u8)->u8 {g(x)} fn g(x:u8)->u8 {x}",
             "fn f(x:u8)->u8 { (x+1)-1 }",
             "fn f(x:u8)->u8 { if x==0 { x } else { 1/(x-1) } }",
             "fn f(x:u8)->u8 requires x==0; requires 1/x>0; { x }",

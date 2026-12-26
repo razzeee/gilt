@@ -17,6 +17,22 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Build a standalone compiler
+
+In the gilt repository on GNU/Linux, install GCC and Z3. Choose two new
+directories for the compiler stages:
+
+```sh
+bootstrap/gilt bootstrap first
+first/gilt rebuild second
+second/gilt prove examples/unions.gilt
+```
+
+The second compiler checks the union example with Z3. It can build
+single-file programs without Cargo. Use the Cargo build for the project
+commands on this page. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
+for supported targets and limits.
+
 ## Select a test
 
 ```sh

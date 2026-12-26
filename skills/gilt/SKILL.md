@@ -11,6 +11,16 @@ Regenerating it from the candidate can hide a regression. If a requirement
 conflicts with a protected contract, describe the conflict and request a
 separate contract review.
 
+## Standalone compiler
+
+In the compiler checkout, run `bootstrap/gilt bootstrap first` and
+`first/gilt rebuild second` with GCC and Z3 on GNU/Linux. Use new output
+directories. Run `second/gilt prove examples/transfer.proof --baseline
+examples/transfer.contracts.json` with Node installed. A JSON baseline pins
+contracts. A separate reviewed source also pins tests. `samples` runs
+examples only. The standalone formatter refuses files with comments.
+Use the Cargo build for project commands and `runtime --verify`.
+
 ## Project commands
 
 Check the installed compiler with `gilt --version`. Start a project with
@@ -179,7 +189,7 @@ when the intended sum is modulo 2^64.
 Use `gilt runtime main.gilt --out NEW_DIRECTORY` for a standalone
 `program { ... }` on Linux with GCC. Run `NEW_DIRECTORY/program`.
 Without `--verify`, this command skips all source proofs, including
-loop annotations. Runtime programs have no protected baseline or web backend.
+loop annotations. Runtime programs require the native backend.
 Keep verified policies in separate files. The policy tools, formatter
 and LSP currently accept only their existing dialects.
 

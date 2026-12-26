@@ -92,7 +92,7 @@ and diagnostics. They do not measure warm editor sessions.
 
 ## Bootstrap checks
 
-The Rust compiler is stage zero. [The lexer rules](../bootstrap/lexer.proof)
+The Python checks use the Rust compiler as stage zero. [The lexer rules](../bootstrap/lexer.proof)
 classify whitespace, digits and identifier bytes. The symbolic check proves
 their source contracts. The [native test](../tests/bootstrap.rs) compiles
 the rules through C and checks all 1,024 answers against Rust's byte predicates.
@@ -163,6 +163,45 @@ zero and checks the table layouts against the grammar. Keep this independent
 check when changing the bootstrap compiler. Matching generations alone
 cannot detect a bug shared by both.
 
-Python coordinates the checks and GCC builds the executables. The general
-parser, type checker, symbolic verifier and application backends still
-require Rust.
+## Standalone compiler
+
+On GNU/Linux, install GCC, GNU coreutils, awk, sed, cmp and Z3. Run these
+commands in the checkout with new output directories:
+
+```sh
+bootstrap/gilt bootstrap first
+first/gilt rebuild second
+diff -qr first second
+second/gilt prove examples/unions.gilt
+```
+
+GCC compiles the checked-in C seed. Each stage compiles the next one.
+The driver compares the generated C and scanner tables before publishing
+the directory. Neither build needs Rust or Python. Equal output shows
+that these stages reproduce themselves. Keep running the independent
+checks above when you edit the compiler.
+
+The [pure compiler](../bootstrap/pure.gilt) accepts up to 16,360 tokens
+and uses fixed stacks. Define callees before callers. It supports scalar
+types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses
+files with comments. Use the Rust compiler for projects, modular proofs,
+editor commands and `runtime --verify`.
+
+With Node, Clang with Wasm multivalue support and `wasm-ld` installed:
+
+```sh
+second/gilt samples examples/recovery.proof
+second/gilt build examples/recovery.proof --baseline examples/recovery.contracts.json --target all --out app
+```
+
+`samples` executes examples in Node. `build` checks the reviewed contracts
+and requires a complete Z3 proof before it emits `program`, `program.mjs`
+and `program.wasm`. A reviewed source file also protects the example
+expressions. JSON protects signatures and contracts alone. Use `baseline
+SOURCE --out FILE.json` only for a new contract review.
+
+Native callers must supply inputs that satisfy `requires`. The native
+entry point checks argument ranges but can return an answer outside the
+proved domain. JavaScript checks preconditions. The standalone Wasm
+backend rejects functions with preconditions. Source proofs do not verify
+the generated executables.

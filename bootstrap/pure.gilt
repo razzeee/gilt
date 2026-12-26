@@ -6,7 +6,10 @@ program {
     let expected = arg_is(3,"expected");
     let locations = arg_is(3,"locations");
     let baseline = arg_is(3,"baseline");
-    assert(smt || js || native || expected || baseline || locations);
+    let contracts = arg_is(3,"contracts");
+    let format = arg_is(3,"fmt");
+    let samples = arg_is(3,"samples");
+    assert(smt || js || native || expected || baseline || locations || contracts || format || samples);
     let data[65536];
     let size = 0;
     lines(1) {
@@ -63,6 +66,7 @@ program {
         if field == 1 { end = v; }
         if field == 2 {
             assert(v <= 1 && start < end && end <= size);
+            assert(v == 0 || format == 0);
             if v == 0 {
                 assert(tokens < 16360);
                 first[tokens] = start;
@@ -153,6 +157,7 @@ program {
     let left[16384];
     let right[16384];
     let operator[16384];
+    let token[16384];
     let child[16384];
     let degree[16384];
     let ty[16384];
@@ -171,6 +176,11 @@ program {
     let entry[16384];
     let is_test[16384];
     let seq = 0;
+    if contracts {
+        emit(123); emit(34); write("schema_version"); emit(34); write(":1,");
+        emit(34); write("semantics"); emit(34); write(":"); emit(34); write("proof-pure-unsigned-v2"); emit(34);
+        write(","); emit(34); write("functions"); emit(34); print(":{");
+    }
     while pos < tokens {
         let header = pos;
         let test = word[pos] == test_kw;
@@ -247,6 +257,55 @@ program {
             pos = pos+3;
         }
         assert(word[pos] == 123);
+        if format || (contracts && test == 0) {
+            if format {
+                if seq > 1 { print(""); }
+                if test { write("test "); } else { write("fn "); }
+            } else {
+                if total > 1 { print(","); }
+                emit(34);
+            }
+            j = first[label];
+            while j < last[label] { emit(data[j]); j = j+1; }
+            if test { print(" {"); } else {
+                if format { write("("); } else {
+                    emit(34); write(":{"); emit(34); write("parameters"); emit(34); write(":[");
+                }
+                j = header+3;
+                let k = 0;
+                while k <= count {
+                    if k < count {
+                        if k > 0 { write(", "); }
+                        if contracts { write("["); emit(34); }
+                        let p = first[j];
+                        while p < last[j] { emit(data[p]); p = p+1; }
+                        if format { write(": "); } else { emit(34); write(","); emit(34); }
+                        j = j+2;
+                    } else {
+                        if format { write(") -> "); } else {
+                            write("],"); emit(34); write("returns"); emit(34); write(":"); emit(34);
+                        }
+                        j = close[header+2]+2;
+                    }
+                    let stop = j+width[j];
+                    while j < stop {
+                        let p = first[j];
+                        while p < last[j] { emit(data[p]); p = p+1; }
+                        if word[j] == 44 { write(" "); }
+                        j = j+1;
+                    }
+                    if contracts {
+                        emit(34);
+                        if k < count { write("]"); }
+                    }
+                    j = j+1;
+                    k = k+1;
+                }
+                if format { print(""); } else {
+                    write(","); emit(34); write("requires"); emit(34); write(":[");
+                }
+            }
+        }
         if baseline {
             j = header;
             let stop = pos;
@@ -360,11 +419,41 @@ program {
         let clause = 0;
         let at = pre;
         while clause <= before + after {
+            let display = format || (contracts && test == 0);
             let body = clause == before;
+            if display { body = clause == before+after; }
             let spec = body == 0;
             let condition = clause < before;
             let lo = at + 1;
             let hi = lo;
+            if contracts && test == 0 && clause == before {
+                write("],"); emit(34); write("ensures"); emit(34); write(":[");
+            }
+            if display && body && tail {
+                if format { write("    decreases "); } else {
+                    write("],"); emit(34); write("decreases"); emit(34); write(":"); emit(34);
+                }
+                j = first[pos-2];
+                while j < last[pos-2] { emit(data[j]); j = j+1; }
+                if format { print(";"); } else { emit(34); }
+            }
+            if display && body {
+                if format {
+                    if test == 0 { print("{"); }
+                    write("    ");
+                } else {
+                    if tail == 0 { write("]"); }
+                    write("}");
+                }
+            }
+            if display && spec {
+                if format {
+                    if condition { write("    requires "); } else { write("    ensures "); }
+                } else {
+                    if clause != 0 && clause != before { write(","); }
+                    emit(34);
+                }
+            }
             if body {
                 lo = pos + 1;
                 hi = close[pos];
@@ -448,11 +537,13 @@ program {
                 want[n] = 0;
                 ty[n] = 0;
                 operator[n] = atom;
+                token[n] = a;
                 let ctx = context[n];
                 let variant = spelling[a];
                 let make = ctx > 0 && ctx < 16 && (variant == none_kw || variant == some_kw || variant == ok_kw || variant == err_kw);
                 if split > 0 {
                     operator[n] = word[split];
+                    token[n] = split;
                     left[base] = a; right[base] = split;
                     left[base+1] = split+1; right[base+1] = b;
                     nodes = nodes+2;
@@ -569,7 +660,7 @@ program {
                                 } else {
                                     if atom == true_kw || atom == false_kw { ty[n] = boolean; } else {
                                         if atom == result_kw {
-                                            assert(clause > before);
+                                            assert(spec && condition == 0);
                                             ty[n] = result_type;
                                         } else {
                                             let slot = enclosing[a];
@@ -669,6 +760,65 @@ program {
                 n = n+1;
             }
             if pass == 0 && body { write("dummy"); }
+            if format || (contracts && test == 0 && spec) {
+                stack[0] = 0;
+                cursor[0] = 0;
+                depth = 1;
+                while depth > 0 {
+                    n = stack[depth-1];
+                    let op = operator[n];
+                    let part = cursor[depth-1];
+                    let binary = degree[n] == 2 && op != 2;
+                    let write_token = 0;
+                    if part == 0 {
+                        if binary { write("("); }
+                        if op == 33 { write("!("); }
+                        if op == if_kw { write("if "); }
+                        if op == 4 { write("match "); }
+                        if op == number { write(literal[n]); }
+                        if op == 2 || op == 3 || (degree[n] == 0 && op != number) { write_token = 1; }
+                    }
+                    if part == 1 && binary { write(" "); write_token = 1; }
+                    if write_token {
+                        let p = first[token[n]];
+                        while p < last[token[n]] { emit(data[p]); p = p+1; }
+                        if binary { write(" "); }
+                        if op == 2 || (op == 3 && degree[n] > 0) { write("("); }
+                    }
+                    if part < degree[n] {
+                        if op == 2 && part > 0 { write(", "); }
+                        if op == if_kw && part == 1 { write(" { "); }
+                        if op == if_kw && part == 2 { write(" } else { "); }
+                        if op == 4 && part > 0 {
+                            if part == 1 { write(" { "); } else { write(", "); }
+                            if family[n] {
+                                if part == 1 { write("None"); } else { write("Some"); }
+                            } else {
+                                if part == 1 { write("Ok"); } else { write("Err"); }
+                            }
+                            let binding = arm_name[child[n]+part];
+                            if binding > 0 {
+                                write("(");
+                                let p = first[binding-names];
+                                while p < last[binding-names] { emit(data[p]); p = p+1; }
+                                write(")");
+                            }
+                            write(" => ");
+                        }
+                        cursor[depth-1] = part+1;
+                        stack[depth] = child[n]+part;
+                        cursor[depth] = 0;
+                        depth = depth+1;
+                    } else {
+                        if op == 4 || op == if_kw { write(" }"); }
+                        if op == 33 || binary || op == 2 || (op == 3 && degree[n] > 0) { write(")"); }
+                        depth = depth-1;
+                    }
+                }
+                if format {
+                    if body { print(""); print("}"); } else { print(";"); }
+                } else { emit(34); }
+            }
             if smt || js || (native && body) {
                 stack[0] = 0;
                 cursor[0] = 0;
@@ -931,6 +1081,8 @@ program {
         pos = close[pos]+1;
     }
     assert(total > 0);
+    if contracts { print("}}"); }
+    if samples { print(seq-total); }
     if native && wasm == 0 {
         print("int main(void){");
         let i = 0;

@@ -10,8 +10,11 @@ usage() {
     cat <<'EOF'
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT
-gilt prove SOURCE [--baseline REVIEWED_SOURCE]
-gilt build SOURCE --baseline REVIEWED_SOURCE --target native|web|wasm|both|all --out OUTPUT
+gilt samples SOURCE
+gilt fmt SOURCE [--check]
+gilt baseline SOURCE --out FILE
+gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON]
+gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON --target native|web|wasm|both|all --out OUTPUT
 gilt runtime SOURCE --out OUTPUT
 EOF
 }
@@ -39,7 +42,7 @@ bootstrap() {
     dir=$tmp/out
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/scalar.h" "$root/scalar.mjs" \
-       "$root/scalar.smt2" "$runtime" "$io" "$dir/"
+       "$root/scalar.smt2" "$root/baseline.mjs" "$runtime" "$io" "$dir/"
     if [ "$#" = 0 ]; then
         "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" -x c "$root/compiler.in" -o "$tmp/seed"
         set -- "$tmp/seed"
@@ -77,16 +80,27 @@ bootstrap() {
 translate() {
     "$root/pure" "$tmp/input" "$tmp/events" "$1"
 }
-verify() {
+scan() {
     cp -- "$source" "$tmp/input"
     "$root/scan" "$tmp/input" 0 0 > "$tmp/events"
+}
+verify() {
+    scan
     if [ -n "$reviewed" ]; then
         [ ! "$source" -ef "$reviewed" ] || die "use a separate reviewed source"
         cp -- "$reviewed" "$tmp/reviewed"
-        "$root/scan" "$tmp/reviewed" 0 0 > "$tmp/reviewed.events"
-        "$root/pure" "$tmp/reviewed" "$tmp/reviewed.events" baseline > "$tmp/trusted"
-        translate baseline > "$tmp/current"
-        cmp -s "$tmp/current" "$tmp/trusted" || die "contract or test changed"
+        case "$reviewed" in
+            *.json)
+                translate contracts > "$tmp/current"
+                node "$root/baseline.mjs" "$tmp/reviewed" "$tmp/current"
+                ;;
+            *)
+                "$root/scan" "$tmp/reviewed" 0 0 > "$tmp/reviewed.events"
+                "$root/pure" "$tmp/reviewed" "$tmp/reviewed.events" baseline > "$tmp/trusted"
+                translate baseline > "$tmp/current"
+                cmp -s "$tmp/current" "$tmp/trusted" || die "contract or test changed"
+                ;;
+        esac
     fi
     translate expected > "$tmp/expected"
     [ -s "$tmp/expected" ] || die "empty proof"
@@ -138,6 +152,41 @@ case ${1:-} in
         [ "$#" = 2 ] || die "expected OUTPUT"
         stage "$2"
         bootstrap "$root/compiler"
+        ;;
+    samples)
+        [ "$#" = 2 ] || die "expected SOURCE"
+        source=$2
+        tmp=$(mktemp -d)
+        scan
+        tests=$(translate samples)
+        if [ "$tests" != 0 ]; then
+            cp "$root/scalar.mjs" "$tmp/tests.mjs"
+            translate js >> "$tmp/tests.mjs"
+            timeout 10 node "$tmp/tests.mjs"
+        fi
+        echo "examples passed: $tests"
+        ;;
+    baseline)
+        [ "$#" = 4 ] && [ "$3" = --out ] || die "expected SOURCE --out FILE"
+        source=$2
+        tmp=$(mktemp -d -- "$(dirname -- "$4")/.gilt.XXXXXXXX")
+        scan
+        translate contracts > "$tmp/contracts"
+        ln -T -- "$tmp/contracts" "$4"
+        ;;
+    fmt)
+        [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --check ]; } || die "expected SOURCE [--check]"
+        source=$2
+        [ -f "$source" ] && [ ! -L "$source" ] || die "expected a regular file"
+        tmp=$(mktemp -d -- "$(dirname -- "$source")/.gilt.XXXXXXXX")
+        scan
+        translate fmt > "$tmp/formatted"
+        if ! cmp -s "$tmp/input" "$tmp/formatted"; then
+            [ "$#" = 2 ] || die "formatting required"
+            chmod --reference="$source" "$tmp/formatted"
+            cmp -s "$tmp/input" "$source" || die "source changed during formatting"
+            mv -T -- "$tmp/formatted" "$source"
+        fi
         ;;
     prove)
         reviewed=
