@@ -57,12 +57,80 @@ fn lower(
     function: &Function,
     header: &mut String,
 ) -> Result<elf::Export, Box<dyn std::error::Error>> {
+    if let [(argument, ty)] = function.params.as_slice()
+        && let Some([(_, zero), (_, one)]) = ty.cases()
+        && function.returns == *ty
+        && matches!(&function.body.kind, Kind::Name(name) if name == argument)
+        && function.requires.is_empty()
+    {
+        let symbol = format!("gilt_v1_{}", function.name);
+        if !header.contains(TAGGED_HEADER) {
+            header.push_str(TAGGED_HEADER);
+        }
+        header.push_str(&format!(
+            "/** {ty} */\nint32_t {symbol}(gilt_tagged_v1 input, gilt_tagged_v1 *output);\n"
+        ));
+        return Ok(tagged_code(symbol, payload_limit(zero), payload_limit(one)));
+    }
+    if function.returns.cases().is_some()
+        || function.params.iter().any(|(_, ty)| ty.cases().is_some())
+    {
+        return Err(format!(
+            "C ABI: expected a tagged identity function with one argument and no requires in {} at bytes {}..{}",
+            function.name, function.span.start, function.span.end
+        ).into());
+    }
     let entry = checked_entry(program, function, header)?;
     let store = match entry.constant {
         None => [0x40, 0x88, 0x3e],
         Some(n) => [0xc6, 0x06, n],
     };
     Ok(code(entry.symbol, store, entry.statuses))
+}
+
+const TAGGED_HEADER: &str = "#ifndef GILT_V1_TAGGED_DEFINED
+#define GILT_V1_TAGGED_DEFINED
+#define GILT_V1_NONE 0
+#define GILT_V1_SOME 1
+#define GILT_V1_OK_TAG 0
+#define GILT_V1_ERR 1
+/** System V AMD64, 16 bytes aligned to 8. Offsets: tag 0, zero padding 1, payload 8.
+ * Option uses None/Some and Result uses Ok/Err. None requires payload 0.
+ * bool accepts 0 or 1, u8 accepts 0..255 and u64 accepts all 64 bits.
+ * Pass input by value and caller-owned writable output. Invalid input or NULL
+ * returns GILT_V1_INVALID_ARGUMENT without writing. Success copies the value
+ * and returns GILT_V1_OK. The function never retains the pointer. */
+typedef struct { uint8_t tag; uint8_t padding[7]; uint64_t payload; } gilt_tagged_v1;
+#endif
+";
+
+fn payload_limit(ty: Option<Type>) -> u64 {
+    match ty {
+        None => 0,
+        Some(Type::Bool) => 1,
+        Some(Type::U8) => 255,
+        Some(Type::U64) => u64::MAX,
+        _ => unreachable!(),
+    }
+}
+
+fn tagged_code(symbol: String, zero_limit: u64, one_limit: u64) -> elf::Export {
+    let mut text = vec![0xb8, INVALID_ARGUMENT, 0, 0, 0];
+    text.extend([0x48, 0x85, 0xd2, 0x75, 1, 0xc3]);
+    text.extend([0x48, 0x83, 0xff, 1, 0x76, 1, 0xc3]);
+    text.extend([0x48, 0xb9]);
+    text.extend(zero_limit.to_le_bytes());
+    text.extend([0x49, 0xb8]);
+    text.extend(one_limit.to_le_bytes());
+    text.extend([0x49, 0x0f, 0x44, 0xc8]);
+    text.extend([0x48, 0x39, 0xce, 0x76, 1, 0xc3]);
+    text.extend([0x48, 0x89, 0x3a, 0x48, 0x89, 0x72, 8]);
+    text.extend([0x31, 0xc0, 0xc3]);
+    elf::Export {
+        symbol,
+        code_size: text.len() as u64,
+        text,
+    }
 }
 
 pub(super) struct CheckedEntry {
