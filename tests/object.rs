@@ -140,6 +140,8 @@ fn link_verified_object_from_c() {
     assert_eq!(report["artifacts"][0]["abi"], "x86_64-linux-sysv-gilt-v1");
     assert_eq!(report["artifacts"][0]["path"], "program.o");
     assert_eq!(report["artifacts"][1]["path"], "program.h");
+    assert_eq!(report["artifacts"][2]["path"], "linux-arm64/program.o");
+    assert_eq!(report["artifacts"][3]["path"], "linux-arm64/program.h");
     let symbols = Command::new("nm")
         .current_dir(&lib)
         .args(["-g", "--defined-only", "program.o"])

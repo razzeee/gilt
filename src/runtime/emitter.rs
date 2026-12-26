@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 mod branches;
 mod cache;
 mod calls;
+mod tail;
 
 const ELF: &str = include_str!("../../bootstrap/elf.gilt");
 
@@ -48,13 +49,12 @@ fn emit(args: Vec<u64>) -> Result<Vec<u8>, String> {
 }
 
 fn unary_integer(function: &Function) -> bool {
-    matches!(function.params.as_slice(), [(_, ty @ (Type::U8 | Type::U64))] if *ty == function.returns)
+    function.decreases.is_none()
+        && matches!(function.params.as_slice(), [(_, ty @ (Type::U8 | Type::U64))] if *ty == function.returns)
 }
 
 fn operations(function: &Function) -> Result<Vec<u64>, String> {
-    if !matches!(function.returns, Type::Bool | Type::U8 | Type::U64)
-        || function.decreases.is_some()
-    {
+    if !matches!(function.returns, Type::Bool | Type::U8 | Type::U64) {
         return Err(format!(
             "direct: unsupported signature in {}",
             function.name
@@ -67,7 +67,11 @@ fn operations(function: &Function) -> Result<Vec<u64>, String> {
     if !unary_integer(function) {
         branches::parameters(function, &mut words)?;
     }
-    expression(None, function, &function.body, &mut words)?;
+    if let Some(step) = crate::engine::tail(function) {
+        tail::lower(function, step, &mut words)?;
+    } else {
+        expression(None, function, &function.body, &mut words)?;
+    }
     words[2] = ((words.len() - 3) / 2) as u64;
     Ok(words)
 }

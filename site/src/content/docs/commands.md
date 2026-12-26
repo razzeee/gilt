@@ -192,10 +192,11 @@ Exit code 0 means Windows loaded `program.dll`, both errors left the
 output unchanged and the next valid call returned 1. The cross-build
 report records `execution: not-run`.
 
-On Linux x86-64, `--target all --emit sharedlib` builds both libraries.
+On Linux x86-64, `--target all --emit sharedlib` builds three libraries.
 The direct backend writes `libprogram.so` and `program.h` at the output
-root. LLVM writes the DLL, import library and header under `windows-x86_64/`.
-If either build fails, the compiler publishes neither library.
+root for x86-64 and under `linux-arm64/` for ARM64. LLVM writes the DLL,
+import library and header under `windows-x86_64/`. If any build fails,
+the compiler publishes none of the libraries.
 
 ## Build scalar functions with LLVM
 
@@ -318,6 +319,20 @@ printf '0 0\n0 7\n' | guarded-app/program
 The runner prints `0` then `1`. Reversing the operands of `&&` makes
 the proof fail for `x = 0`.
 
+The same single-function backend supports tail recursion with `decreases`.
+Run this example from the repository root:
+
+```sh
+gilt baseline examples/tail.gilt --out swap.json
+gilt build examples/tail.gilt --baseline swap.json --backend direct --out swap-app
+printf '0 1000000 10 20\n0 1000001 10 20\n' | (ulimit -s 256 && exec swap-app/program)
+```
+
+The runner prints `10` then `20`. Each call evaluates both sides of the
+swap before updating either parameter. The stack stays within 256 KiB for
+both inputs. If you replace `n - 1` with `n`, the build fails the
+`decreases` check against the same baseline.
+
 ## Check the final Linux x86-64 executable
 
 ```sh
@@ -427,6 +442,41 @@ PY
 
 This checks the loaded library's version and one successful call after a
 failed precondition.
+
+## Call a Linux ARM64 library
+
+The production compiler writes `program.h` and either `program.o` for one
+function or `libprogram.so` for one or more functions. Both use AAPCS64
+and the status codes above. The same byte and boolean functions work on
+ARM64. A `u64 -> u64` function can return its argument or a literal and
+optionally require that the argument is greater than zero. Pass a writable
+`uint64_t` for its result.
+
+```sh
+echo 'fn echo(x: u64) -> u64 requires x > 0; ensures result == x; { x }' > wide.gilt
+gilt baseline wide.gilt --out wide.json
+gilt build wide.gilt --baseline wide.json --target linux-arm64 --emit object --out obj
+gilt build wide.gilt --baseline wide.json --target linux-arm64 --emit sharedlib --out lib
+```
+
+Run the following on Linux ARM64 to check that both builds preserve all
+64 bits after a rejected call:
+
+```sh
+cat > wide.c <<'EOF'
+#include "program.h"
+int main(void) {
+    uint64_t out = 17;
+    if (gilt_v1_echo(0, &out) != GILT_V1_PRECONDITION_FAILED || out != 17)
+        return 1;
+    return gilt_v1_echo(UINT64_MAX, &out) != GILT_V1_OK || out != UINT64_MAX;
+}
+EOF
+cc -Iobj wide.c obj/program.o -o direct
+./direct
+cc -Ilib wide.c -Llib -lprogram -o shared-client
+LD_LIBRARY_PATH=./lib ./shared-client
+```
 
 ## Select a test
 

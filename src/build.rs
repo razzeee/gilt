@@ -2,6 +2,7 @@ use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path, time::Duration};
 
 mod arm64;
+mod arm64_library;
 mod dll;
 mod elf;
 mod evidence;
@@ -87,6 +88,8 @@ fn list_targets() {
     }
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
+    println!("linux-arm64 object direct available");
+    println!("linux-arm64 sharedlib direct available");
     println!("linux-arm64 module unsupported");
     println!("macos-arm64 exe direct available");
     println!("macos-arm64 module unsupported");
@@ -190,14 +193,14 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     if requested.is_empty() {
         requested.push("native");
     }
-    let native_library =
-        emit.filter(|kind| DIRECT && matches!(*kind, "object" | "staticlib" | "sharedlib"));
     let shared = emit == Some("sharedlib");
+    let library = emit.filter(|kind| matches!(*kind, "object" | "staticlib" | "sharedlib"));
+    let arm_library = library.filter(|kind| *kind != "staticlib");
     let mut supported = [
-        ("native", native_library.unwrap_or("exe"), false),
+        ("native", library.filter(|_| DIRECT).unwrap_or("exe"), false),
         ("web", "module", false),
         ("wasm", "module", false),
-        ("linux-arm64", "exe", false),
+        ("linux-arm64", arm_library.unwrap_or("exe"), false),
         ("macos-arm64", "exe", false),
         ("macos-x86_64", "exe", false),
         (
@@ -227,15 +230,19 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .into_iter()
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
-    if let Some(kind) = native_library
-        && targets.contains(&"native")
+    if let Some(kind) = library
+        && !targets.contains(&"windows-x86_64")
         && backend.is_some_and(|name| name != "direct")
     {
-        return Err(format!("native --emit {kind} requires --backend direct"));
+        return Err(format!(
+            "{} --emit {kind} requires --backend direct",
+            targets.join(",")
+        ));
     }
     if let Some(name) = backend
         && !match (targets.as_slice(), name) {
             (["windows-x86_64"], _) if shared => name == "llvm",
+            (_, "direct") if library.is_some() => !targets.contains(&"windows-x86_64"),
             (["native"], "c" | "llvm")
             | (
                 [
@@ -258,12 +265,12 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         targets,
         backend: backend.unwrap_or(if dll_only {
             "llvm"
-        } else if native_library.is_some() {
+        } else if library.is_some() {
             "direct"
         } else {
             "c"
         }),
-        library: if shared { emit } else { native_library },
+        library,
         validation,
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
@@ -373,7 +380,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         artifacts.extend(object::sharedlib(&program, &dir)?);
     } else if library == Some("staticlib") {
         artifacts.extend(staticlib::build(&program, &dir)?);
-    } else if library == Some("object") {
+    } else if library == Some("object") && targets.contains(&"native") {
         artifacts.extend(object::build(&program, &dir)?);
     } else if backend == "llvm" && targets.contains(&"native") {
         artifacts.push(llvm::build(&program, &dir)?);
@@ -418,6 +425,15 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         ("macos-x86_64", "x86_64-apple-darwin"),
     ] {
         if !targets.contains(&target) {
+            continue;
+        }
+        if let Some(kind) = library {
+            artifacts.extend(arm64_library::build(
+                &program,
+                &dir,
+                targets.len() > 1,
+                kind,
+            )?);
             continue;
         }
         let path = if targets.len() == 1 {
