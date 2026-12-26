@@ -1,4 +1,6 @@
 typedef unsigned long long U;
+typedef struct { unsigned tag, payload; } Pair;
+typedef struct { unsigned tag; U payload; } WidePair;
 
 static inline U calc(unsigned op, U max, U a, U b) {
     U value;

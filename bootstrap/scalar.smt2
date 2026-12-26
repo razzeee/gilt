@@ -6,6 +6,14 @@
 (define-fun truth ((x R)) Bool (= 1 (val x)))
 (define-fun holds ((x R)) Bool (and (safe x) (truth x)))
 (define-fun inside ((x R) (m Int)) Bool (and (safe x) (<= 0 (val x)) (<= (val x) m)))
+(define-fun unpack ((x R)) R (num (div (val x) 2)))
+(define-fun first ((x R)) Bool (= (mod (val x) 2) 0))
+(define-fun within ((x R) (a Int) (b Int)) Bool
+  (ite (= b 0) (inside x a) (and (safe x) (inside (unpack x) (ite (first x) a b)))))
+(define-fun pack ((tag Int) (m Int) (x R)) R
+  (mk (+ (* (val x) 2) tag) (inside x m) true true true))
+(define-fun inspect ((input R) (a R) (b R)) R
+  (let ((r (ite (first input) a b))) (mk (val r) (and (safe input) (safe r)) true true true)))
 (define-fun finish ((domain Bool) (p R) (body R) (post R)) R
   (mk (val body) (and domain (holds p) (safe body) (holds post))
       (and domain (safe p)) (and domain (holds p)) (given body)))

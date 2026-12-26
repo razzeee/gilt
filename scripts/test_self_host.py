@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX = 2**64 - 1
+TARGET = "all" if shutil.which("clang") and shutil.which("wasm-ld") else "both"
 
 
 def run(*args, **kwargs):
@@ -121,8 +122,7 @@ class SelfHost(unittest.TestCase):
     def test_full_width_transfer(self):
         self.trusted.write_bytes((ROOT / "examples/transfer.proof").read_bytes())
         self.source.write_bytes(self.trusted.read_bytes())
-        wasm = shutil.which("clang") and shutil.which("wasm-ld")
-        self.build("all" if wasm else "both", check=True)
+        self.build(TARGET, check=True)
         requests = []
         expected = []
         values = [0, 1, 2**53+1, 2**63, MAX-1, MAX]
@@ -168,8 +168,7 @@ class SelfHost(unittest.TestCase):
             self.assertNotEqual(self.build().returncode, 0)
             self.assertFalse(self.out.exists())
         self.source.write_text(source)
-        wasm = shutil.which("clang") and shutil.which("wasm-ld")
-        self.build("all" if wasm else "both", check=True)
+        self.build(TARGET, check=True)
         requests = "".join(f"0 {n} {MAX} 20\n" for n in (0, 1, 1000000, 1000001))
         values = f"{MAX}\n20\n{MAX}\n20\n"
         native = run("sh", "-c", "ulimit -s 256 && exec ./program", cwd=self.out,
@@ -204,3 +203,73 @@ class SelfHost(unittest.TestCase):
         self.build(check=True)
         self.assertEqual(run(self.out / "program", input="0 1000000 5\n", check=True).stdout,
                          "1000005\n")
+
+    def test_union_results_and_invalid_inputs(self):
+        source = (ROOT / "examples/unions.gilt").read_text() + """
+        fn keep(v: Result<u64,bool>)->Result<u64,bool>
+          ensures match result {
+            Ok(x) => match v { Ok(a)=> a==x, Err(b)=>false },
+            Err(y)=> match v { Ok(a)=>false, Err(b)=>b==y }
+          };
+        { match v { Err(f)=>Err(f), Ok(n)=>Ok(n) } }
+        fn get(v: Option<u64>)->u64
+          ensures result==match v { None=>0, Some(c)=>c };
+        { match v { Some(a)=>a, None=>0 } }
+        test get_some { get(Some(123))==123 }
+        """
+        self.trusted.write_text(source)
+        for mutant in [
+            source.replace("Some((x + 1))", "Some(x)"),
+            source.replace("Err(1)", "Ok(1)"),
+            source.replace("Ok(n)=>Ok(n)", "Ok(n)=>Ok(0)"),
+            source.replace("None=>0 } }", "Some(b)=>0 } }"),
+            source.replace("Some(a)=>a, None=>0", "Some(a)=>a"),
+            source.replace("Err(f)=>Err(f)", "Err(f)=>Ok(f)"),
+        ]:
+            with self.subTest(mutant=mutant):
+                self.source.write_text(mutant)
+                self.assertNotEqual(self.build().returncode, 0)
+                self.assertFalse(self.out.exists())
+        self.source.write_text(source)
+        self.build(TARGET, check=True)
+        requests = [f"0 {x}\n" for x in range(256)]
+        answers = [f"1 {x+1}\n" for x in range(255)] + ["0 0\n"]
+        for x, d in itertools.product(range(256), repeat=2):
+            requests.append(f"1 {x} {d}\n")
+            answers.append(f"0 {x//d}\n" if d else "1 1\n")
+        requests.extend([f"2 0 {MAX}\n", "2 1 1\n", f"3 1 {MAX}\n"])
+        answers.extend([f"0 {MAX}\n", "1 1\n", f"{MAX}\n"])
+        inputs = "".join(requests)
+        native = run(self.out / "program", input=inputs, check=True)
+        self.assertEqual(native.stdout, "".join(answers))
+        for invalid in ("2 2 0", "2 1 2", "3 0 1"):
+            self.assertEqual(run(self.out / "program", input=invalid).returncode, 4)
+        js = """
+        import {readFileSync,existsSync} from 'node:fs';
+        import {strict as assert} from 'node:assert';
+        import * as app from './program.mjs';
+        const wasm = existsSync('program.wasm') &&
+          (await WebAssembly.instantiate(readFileSync('program.wasm'))).instance.exports;
+        const names = ['successor','quotient','keep','get'];
+        const rows=[];
+        for(const row of readFileSync(0,'utf8').trim().split('\\n')){
+          const [i,x,y]=row.split(' ').map(BigInt);
+          const name=names[i];
+          const pair = i>=2n;
+          const args=pair ? [[Number(x),i===2n && x===1n ? !!y : y]] : [x,y];
+          const value=app[name](...args);
+          const fields=v=>[].concat(v).map(z=>BigInt.asUintN(64,BigInt(z))).join(' ');
+          if(wasm){
+            const result=wasm[name](Number(x),pair?y:Number(y));
+            assert.equal(fields(result),fields(value));
+          }
+          rows.push(fields(value));
+        }
+        for(const [name,tag,payload] of [['keep',2,0n],['keep',1,2n],['get',0,1n]]){
+          assert.throws(()=>app[name]([tag,payload]),RangeError);
+          if(wasm)assert.throws(()=>wasm[name](tag,payload),WebAssembly.RuntimeError);
+        }
+        console.log(rows.join('\\n'));
+        """
+        output = run("node", "--input-type=module", "-e", js, cwd=self.out, input=inputs, check=True)
+        self.assertEqual(output.stdout, "".join(answers))

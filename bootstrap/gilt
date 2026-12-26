@@ -177,7 +177,8 @@ case ${1:-} in
         esac
         case "$target" in wasm|all)
             translate wasm > "$tmp/wasm.c"
-            clang --target=wasm32 -std=c11 -O2 -include "$root/scalar.h" -c "$tmp/wasm.c" -o "$tmp/wasm.o"
+            clang --target=wasm32 -mmultivalue -Xclang -target-abi -Xclang experimental-mv \
+                -std=c11 -O2 -include "$root/scalar.h" -c "$tmp/wasm.c" -o "$tmp/wasm.o"
             wasm-ld --no-entry "$tmp/wasm.o" -o "$tmp/out/program.wasm"
         esac
         publish
