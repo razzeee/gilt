@@ -107,7 +107,7 @@ the executable bit with `chmod +x mac-app/program` if the transfer lost it.
 The signature check verifies file integrity. The last command should print
 `213`. A cross-build alone records `execution: not-run`.
 
-## Build a Windows x86-64 console program
+## Build a Windows console program
 
 The production compiler needs Z3 to verify the source. It writes a PE
 executable without a Windows SDK or linker. Use one `u64 -> u64` or
@@ -118,20 +118,25 @@ literal.
 echo 'fn echo(x: u64) -> u64 ensures result == x; { x }' > echo.gilt
 gilt baseline echo.gilt --out echo.json
 gilt build echo.gilt --baseline echo.json --target windows-x86_64 --out win
+gilt build echo.gilt --baseline echo.json --target windows-arm64 --out win-arm
 ```
 
-Copy `win` to Windows and run these commands in PowerShell:
+Copy `win` to an x86-64 Windows host or `win-arm` to an ARM64 Windows
+host. In PowerShell, change to the copied directory and run:
 
 ```powershell
-"0 18446744073709551615" | .\win\program.exe
-"0 18446744073709551616" | .\win\program.exe
+"0 18446744073709551615" | .\program.exe
+"0 18446744073709551616" | .\program.exe
 $LASTEXITCODE
 ```
 
 The first call prints `18446744073709551615`. The second exceeds the
 `u64` range and exits with status 4. The build report records the source
 proof and marks execution as `not-run`. For multiple targets, find the
-executable under `windows-x86_64/program.exe`.
+executable under `windows-x86_64/program.exe` or `windows-arm64/program.exe`.
+On Windows ARM64, check for machine type `AA64` with `dumpbin /headers
+program.exe` before reporting a native run. Windows can also run x64
+images under emulation.
 
 ## Build scalar functions with LLVM
 
@@ -259,7 +264,8 @@ the proof fail for `x = 0`.
 ```sh
 echo 'fn fixed(x: u8) -> u8 ensures result == 213; { 213 }' > fixed.gilt
 gilt baseline fixed.gilt --out fixed.json
-gilt build fixed.gilt --baseline fixed.json --backend direct --out fixed-app
+gilt build fixed.gilt --baseline fixed.json --backend direct --out fixed-app \
+  --require-translation-validation
 gilt validate-translation fixed.gilt fixed-app/program
 ```
 
@@ -270,7 +276,14 @@ a byte literal. Each simulation starts at the entry point with one line
 such as `0 255` followed by EOF. It assumes successful reads and full
 writes. It does not cover malformed input or multiple records.
 
-The JSON report identifies the source and executable by digest. Only
+With `--require-translation-validation`, the production compiler publishes
+the output directory only if every artifact passes. The build JSON keeps
+`source_proof` separate and records each artifact's path, digest and
+`translation_validation` result even on validation failure. Use
+`--translation-timeout-ms N` to limit checking time per artifact. Zero
+expires immediately. A `timed-out` check blocks the whole build.
+
+The separate `validate-translation` report identifies the source and executable by digest. Only
 `translation_validation: passed` exits successfully. A mismatch reports
 `failed` and the input. An unknown instruction reports `unsupported`.
 Exhausting the step limit reports `incomplete`. This command neither
@@ -332,6 +345,29 @@ nm client | grep gilt_v1_
 ```
 
 The client exits with status 0. `nm` lists only `gilt_v1_echo`.
+
+Use `--emit sharedlib` for the same functions in a position-independent
+Linux x86-64 library. The generated `program.h` also declares
+`uint32_t gilt_abi_version(void)`. Check the version before calling an export:
+
+```sh
+gilt build bytes.gilt --baseline bytes.json --emit sharedlib --out shared
+python3 - <<'PY'
+import ctypes as c
+lib = c.CDLL("./shared/libprogram.so")
+lib.gilt_abi_version.restype = c.c_uint32
+assert lib.gilt_abi_version() == 1
+echo = lib.gilt_v1_echo
+echo.argtypes = [c.c_uint8, c.POINTER(c.c_uint8)]
+echo.restype = c.c_int32
+out = c.c_uint8(17)
+assert echo(0, c.byref(out)) == 2 and out.value == 17
+assert echo(255, c.byref(out)) == 0 and out.value == 255
+PY
+```
+
+This checks the loaded library's version and one successful call after a
+failed precondition.
 
 ## Select a test
 

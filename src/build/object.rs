@@ -1,3 +1,4 @@
+use super::elf;
 use gilt::{
     engine::{self, Env, Value},
     ir::{ByteFunction, ByteOp},
@@ -27,6 +28,35 @@ pub(super) fn emit(
     function: &Function,
     header: &mut String,
 ) -> Result<(String, Vec<u8>), Box<dyn std::error::Error>> {
+    let export = lower(program, function, header)?;
+    let object = elf::object(62, &export);
+    Ok((export.symbol, object))
+}
+
+pub(super) fn sharedlib(
+    program: &Program,
+    dir: &Path,
+) -> Result<[serde_json::Value; 2], Box<dyn std::error::Error>> {
+    if program.functions.is_empty() {
+        return Err("direct sharedlib requires at least one function".into());
+    }
+    let mut header = String::from("uint32_t gilt_abi_version(void);\n");
+    let mut exports = vec![elf::Export {
+        symbol: "gilt_abi_version".into(),
+        text: vec![0xb8, 1, 0, 0, 0, 0xc3],
+        code_size: 6,
+    }];
+    for function in &program.functions {
+        exports.push(lower(program, function, &mut header)?);
+    }
+    write(dir, "libprogram.so", elf::shared(62, &exports), header)
+}
+
+fn lower(
+    program: &Program,
+    function: &Function,
+    header: &mut String,
+) -> Result<elf::Export, Box<dyn std::error::Error>> {
     let [(argument, ty @ (Type::U8 | Type::Bool))] = function.params.as_slice() else {
         return Err("direct object requires one u8 or bool argument".into());
     };
@@ -67,8 +97,7 @@ pub(super) fn emit(
     header.push_str(&format!(
         "int32_t {symbol}(uint8_t input, uint8_t *output);\n"
     ));
-    let object = elf(&symbol, store, statuses);
-    Ok((symbol, object))
+    Ok(code(symbol, store, statuses))
 }
 
 pub(super) fn write(
@@ -95,7 +124,7 @@ pub(super) fn write(
     Ok([artifact(path)?, artifact("program.h")?])
 }
 
-fn elf(symbol: &str, store: [u8; 3], statuses: [u8; 256]) -> Vec<u8> {
+fn code(symbol: String, store: [u8; 3], statuses: [u8; 256]) -> elf::Export {
     let mut text = vec![
         0xb8,
         INVALID_ARGUMENT,
@@ -116,81 +145,9 @@ fn elf(symbol: &str, store: [u8; 3], statuses: [u8; 256]) -> Vec<u8> {
     text.push(0xc3);
     let code_size = text.len() as u64;
     text.extend(statuses);
-
-    let mut strings = vec![0];
-    let mut intern = |s: &str| {
-        let index = strings.len() as u32;
-        strings.extend(s.as_bytes());
-        strings.push(0);
-        index
-    };
-    let text_name = intern(".text");
-    let symbols_name = intern(".symtab");
-    let strings_name = intern(".strtab");
-    let stack_name = intern(".note.GNU-stack");
-    let export = intern(symbol);
-
-    let mut bytes = vec![0; 64];
-    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&5u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&3u16.to_le_bytes());
-
-    let text_offset = bytes.len() as u64;
-    bytes.extend(&text);
-    bytes.resize(bytes.len().next_multiple_of(8), 0);
-    let symbols_offset = bytes.len() as u64;
-    bytes.extend([0; 24]);
-    bytes.extend(export.to_le_bytes());
-    bytes.extend([0x12, 0, 1, 0]);
-    bytes.extend(0u64.to_le_bytes());
-    bytes.extend(code_size.to_le_bytes());
-    let strings_offset = bytes.len() as u64;
-    bytes.extend(&strings);
-    bytes.resize(bytes.len().next_multiple_of(8), 0);
-    let sections = bytes.len() as u64;
-    bytes[40..48].copy_from_slice(&sections.to_le_bytes());
-    bytes.extend([0; 64]);
-    for (name, kind, flags, offset, size, link, info, align, stride) in [
-        (
-            text_name,
-            1u32,
-            6u64,
-            text_offset,
-            text.len() as u64,
-            0u32,
-            0u32,
-            1u64,
-            0u64,
-        ),
-        (symbols_name, 2, 0, symbols_offset, 48, 3, 1, 8, 24),
-        (
-            strings_name,
-            3,
-            0,
-            strings_offset,
-            strings.len() as u64,
-            0,
-            0,
-            1,
-            0,
-        ),
-        (stack_name, 1, 0, sections, 0, 0, 0, 1, 0),
-    ] {
-        bytes.extend(name.to_le_bytes());
-        bytes.extend(kind.to_le_bytes());
-        bytes.extend(flags.to_le_bytes());
-        bytes.extend(0u64.to_le_bytes());
-        bytes.extend(offset.to_le_bytes());
-        bytes.extend(size.to_le_bytes());
-        bytes.extend(link.to_le_bytes());
-        bytes.extend(info.to_le_bytes());
-        bytes.extend(align.to_le_bytes());
-        bytes.extend(stride.to_le_bytes());
+    elf::Export {
+        symbol,
+        text,
+        code_size,
     }
-    bytes
 }
