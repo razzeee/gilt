@@ -1,0 +1,128 @@
+use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
+use std::{fs, path::Path};
+
+pub fn runtime(
+    source: &str,
+    c: &str,
+    proof: Option<serde_json::Value>,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if out.try_exists()? {
+        return Err("runtime output must be a new directory".into());
+    }
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let tmp = tempfile::tempdir_in(parent)?;
+    let dir = tmp.path().canonicalize()?;
+    let path = dir.join("program.c");
+    fs::write(&path, c)?;
+    let log = dir.join("compiler.log");
+    native::compile_runtime(&path, &dir.join("program"), &log)
+        .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
+    let kind = if proof.is_some() {
+        "inductive-source-proof"
+    } else {
+        "runtime-checks-only"
+    };
+    let report = serde_json::json!({"target":"native","source_sha256":baseline::hash(source),"evidence_kind":kind,"source_proof":proof,"executables_validated":false});
+    fs::write(dir.join("build.json"), serde_json::to_vec_pretty(&report)?)?;
+    fs::rename(dir, out)?;
+    println!("{report}");
+    Ok(())
+}
+
+pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    let [
+        _,
+        file,
+        flag,
+        trusted,
+        target_flag,
+        target,
+        out_flag,
+        output,
+    ] = args
+    else {
+        return Err(
+            "expected build SOURCE --baseline FILE --target native|web|both --out DIRECTORY".into(),
+        );
+    };
+    if flag != "--baseline"
+        || target_flag != "--target"
+        || out_flag != "--out"
+        || !matches!(target.as_str(), "native" | "web" | "both")
+    {
+        return Err("invalid build options; see --help".into());
+    }
+    let out = Path::new(output);
+    if out.try_exists()? {
+        return Err("build output must be a new directory".into());
+    }
+    let source = fs::read_to_string(file)?;
+    let protected = fs::read_to_string(trusted)?;
+    let mut lowered = source.as_str();
+    let mut contracts = protected.as_str();
+    let compiled;
+    let verification;
+    let mut javascript = None;
+    if file.ends_with(".vts") {
+        let _frontend = profile::span("web.frontend");
+        compiled = web::compile(&source).map_err(|e| e.message)?;
+        if compiled.protected != serde_json::from_str::<serde_json::Value>(&protected)? {
+            return Err("contract-changed: web baseline mismatch".into());
+        }
+        lowered = &compiled.lowered;
+        verification = compiled.verification_contracts.to_string();
+        contracts = &verification;
+        javascript = Some(compiled.javascript);
+    }
+    let proof = symbolic::prove(lowered, Some(contracts), &symbolic::solver_path());
+    if proof.report.status != "passed" {
+        println!("{}", serde_json::to_string_pretty(&proof.report)?);
+        return Ok(false);
+    }
+    let mut program = syntax::parse(lowered).map_err(|e| e.message)?;
+    engine::validate(&mut program).map_err(|e| e.message)?;
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temp = tempfile::tempdir_in(parent)?;
+    let dir = temp.path().canonicalize()?;
+    if target != "native" {
+        let js = javascript.unwrap_or_else(|| web::emit(&program));
+        profile::count("web.javascript_bytes", js.len());
+        fs::write(dir.join("program.mjs"), js)?;
+    }
+    if target != "web" {
+        let c = native::emit(&program)?;
+        profile::count("native.c_bytes", c.len());
+        let path = dir.join("program.c");
+        fs::write(&path, c)?;
+        let binary = dir.join("program");
+        let log = dir.join("compiler.log");
+        native::compile(&path, &binary, &log)
+            .map_err(|e| format!("{e}: {}", fs::read_to_string(&log).unwrap_or_default()))?;
+        profile::count("native.binary_bytes", fs::metadata(binary)?.len() as usize);
+    }
+    let entries = program
+        .functions
+        .iter()
+        .map(|f| &f.name)
+        .collect::<Vec<_>>();
+    let report = serde_json::json!({
+        "target": target, "source_sha256": baseline::hash(&source),
+        "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
+        "native_entry_order": entries, "executables_validated": false
+    });
+    fs::write(dir.join("build.json"), serde_json::to_vec_pretty(&report)?)?;
+    fs::create_dir(out)?;
+    if let Err(e) = fs::rename(&dir, out) {
+        let _ = fs::remove_dir(out);
+        return Err(e.into());
+    }
+    println!("{report}");
+    Ok(true)
+}

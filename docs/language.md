@@ -1,0 +1,209 @@
+# Language semantics: `proof-pure-unsigned-v2`
+
+Use `.gilt` for new gilt source files. The compiler also reads `.proof`
+files. Both extensions use the same semantics and protected contracts.
+
+The current subset is pure expression functions with `u8`, `u64`, and `bool`
+parameters and results, executable tests, and contracts. A bounded checked-C
+backend now supports exhaustive native validation for finite entry domains; see
+`native-validation.md`. The language itself has no ownership system, I/O,
+persistence, concurrency, or package manager. A separate Rust journal demo is
+documented in `durable-storage.md`.
+
+## Syntax and types
+
+```text
+fn increment(x: u64) -> u64
+    requires x < 18446744073709551615;
+    ensures result == x + 1;
+{
+    x + 1
+}
+
+test zero {
+    increment(0) == 1
+}
+```
+
+Bodies contain one expression. `result` names the return value only in
+postconditions. Identifiers are ASCII; keywords, type names, and `result` cannot
+be declaration names. Line comments start with `//`.
+
+Expressions include decimal integer literals, booleans, variables, parentheses,
+`!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,
+and `if condition { expression } else { expression }`.
+
+Precedence from lowest to highest: `||`, `&&`, equality, ordering, addition and
+subtraction, multiplication/division/remainder, then `!`. Binary operators are
+left-associative. There is no unary minus; subtraction can express negative
+specification values.
+
+Both branches are type checked; only the selected branch executes. `&&` and `||`
+short-circuit. Unsuffixed integer literals acquire their width from an enclosing
+return type, call parameter, or other operand. Numeric expressions with no such
+context default to `u8`. There are no implicit conversions between `u8`, `u64`,
+and booleans; arithmetic mixing different concrete widths is rejected.
+
+All body/contract calls must form an acyclic dependency graph, with at most 64
+edges on any call path. Recursion, including cycles through contracts, is rejected.
+
+## Execution and specification arithmetic
+
+Executable integers use checked unsigned arithmetic at **every intermediate
+operation**. Literals must fit the inferred width, even in unreachable branches.
+Overflow, underflow, division by zero, and remainder by zero are errors. There is
+no wrapping arithmetic. A later subtraction cannot make an earlier overflowing
+addition valid.
+
+Contract numbers are arbitrary-precision signed integers. Parameters and returned
+values are lifted into that mathematical domain. For example, two `u64` balances
+may sum to more than `u64::MAX` in a conservation specification. This does not
+permit executable arithmetic to overflow. Division truncates toward zero and
+remainder has the dividend's sign, in both interpreter and SMT translation.
+
+Calls inside specifications execute the callee's checked body and enforce its
+parameter ranges and contracts. Specification arithmetic in call arguments is
+unbounded, but the resulting argument must fit the callee's declared type.
+
+Multiple preconditions are an ordered, short-circuiting conjunction. Later
+clauses need not be defined if an earlier clause is false. All evaluated
+preconditions must be well-defined for every input in the declared type domain.
+For admitted inputs, the body must execute safely and every postcondition must
+hold. Missing preconditions admit all inputs. Missing postconditions establish
+only runtime safety; `lint` flags this omission. A contract admitting no inputs
+is rejected as vacuous.
+
+Tests are named boolean expressions. `true` passes; `false` or an execution error
+fails. Calls check parameter ranges, preconditions, execution, and postconditions.
+Tests are statically checked even when not executed.
+
+## Two verification engines
+
+### Exhaustive (`check`, `test`)
+
+The enumerator visits the complete Cartesian product of each function's input
+types. `u8` has 256 values and `bool` has two. Zero-argument functions have one
+assignment. More than 65,536 combinations, including any `u64` parameter, is
+inconclusive and makes the command fail. The limit applies before filtering by
+preconditions. There is no sampling.
+
+`total_inputs` is the domain size (`usize::MAX` when it cannot be represented).
+`admitted_inputs` is the number examined that meet the precondition; it is a
+complete count only if enumeration finishes. `check` does not execute tests;
+`test` does. An empty file has no exhaustive obligations and is accepted.
+
+### Symbolic (`prove`)
+
+The translator emits integer and boolean SMT-LIB with exact unsigned bounds and
+path-sensitive safety predicates. It inlines acyclic calls, including concrete
+callee contracts, rather than trusting unproved function specifications.
+
+For each function it asks two questions:
+
+1. Is there a well-defined admitted input? The answer must be **sat**.
+2. Is there an input with an undefined evaluated precondition, or an admitted input
+   where execution or a postcondition fails? The answer must be **unsat**.
+
+Only this pair accepts the function. `sat` for the second query retrieves an input
+model and replays it through the interpreter. A replay disagreement is an
+inconclusive tool failure. `unknown`, process errors, malformed output, missing
+solvers, and resource limits never establish a proof. `prove` also runs all tests
+and requires at least one function.
+
+Each test or counterexample replay has a budget of 100,000 expression
+evaluations. Nested calls share the budget. The interpreter skips untaken
+branches and short-circuited operands. Exhaustion leaves the check
+inconclusive. Preview never saves an exhausted run as a counterexample.
+
+The implementation currently limits symbolic expansion to 50,000 expression
+nodes per function, requests a five-second solver timeout per query, and imposes
+a ten-second process deadline. Solver output is capped at 4 MiB. These limits can
+reject valid programs. They are not proofs of verifier resource bounds.
+
+The exhaustive and symbolic implementations are compared on a generated small-
+domain arithmetic corpus and targeted boundary/call/short-circuit regressions.
+They share parsing and typing, so this cross-check does not independently verify
+those components. Z3's `unsat` answer remains trusted; no separate proof kernel
+checks an unsatisfiability certificate yet.
+
+`Verifier` sessions can reuse exact SMT answers obtained earlier in that process.
+Default-mode calls still inline; query reuse alone is not modular verification.
+The optional `--modular` mode verifies callees independently and uses their
+contracts at call sites; see `modular-verification.md` for acceptance rules.
+Tests and static/baseline checks always rerun. See `verified-changes.md` for cache
+scope, counters, and measured results.
+
+## Contract baselines
+
+`gilt baseline source.gilt --out new.json` first symbolically verifies the file
+and runs its tests, then writes a canonical snapshot. Existing files are never
+overwritten. The snapshot includes the semantics version, every function's name,
+ordered parameter names/types, result type, and ordered pre/postconditions.
+Implementation bodies, comments, whitespace, and test bodies are excluded.
+
+`gilt prove source.gilt --baseline trusted.json` compares the snapshot before
+invoking the solver. Added/removed functions, renamed parameters, changed types,
+and any canonical contract change fail. The comparison is intentionally syntactic:
+even a logically equivalent contract rewrite needs an explicit baseline update.
+Implementation refactors do not.
+
+**Trust the baseline's origin, not its filename.** A real CI gate must obtain the
+baseline and gate implementation from protected storage or a trusted base revision.
+Passing a baseline from the same agent-editable working tree does not prevent that
+agent from changing both files. The checked-in CI workflow exercises the feature;
+it does not configure repository permissions or establish protected provenance.
+
+## CLI and artifacts
+
+```sh
+gilt prove file.gilt --baseline trusted.json --emit new-evidence-directory --json
+gilt baseline file.gilt --out new-baseline.json --json
+gilt check file.gilt --json
+gilt test file.gilt --json
+gilt lint file.gilt --json
+gilt fmt file.gilt --check
+gilt bench file.gilt --json
+gilt lsp
+gilt chunk base.gilt candidate.gilt --baseline trusted.json --out new-chunk.json --json
+gilt merge base.gilt a.json b.json --baseline trusted.json --out merged.gilt --json
+gilt bench-workflow benchmarks/changes.json --rounds 5 --out new-results.json
+```
+
+Set `GILT_Z3` to the solver executable, or put `z3` on `PATH`. The setup pins Z3
+4.15.4, and reports record the actual solver identity. A source-bound proof report
+includes semantics version, SHA-256 hashes of source/baseline/queries, per-function
+outcomes, counterexamples, test results, and trusted components. `--emit` requires
+a new directory and saves the exact inputs and report. Hashes bind observations to
+inputs; they are neither signatures nor independent proof certificates.
+
+Chunk/merge commands additionally require an exact base and supplied baseline,
+re-establish the candidate proofs, and publish only a passing combined program.
+See `verified-changes.md` for their format and conflict semantics. Benchmark outputs
+are empirical observations, not proof certificates or measurements of agent success.
+
+JSON uses `schema_version: 1`; exhaustive and symbolic report shapes are distinct.
+Diagnostic spans are zero-based UTF-8 byte offsets with exclusive ends. Numeric
+counterexample inputs are JSON numbers up to `u64::MAX`; clients must preserve
+64-bit integers rather than round through JavaScript `Number`. Internal values
+outside that range serialize as decimal strings.
+
+Exit codes: 0 for success, 1 for unsuccessful checks (including inconclusive
+verification and lint findings), 2 for usage/transport/filesystem errors. The latter
+are currently stderr text even with `--json`.
+
+`fmt` canonicalizes comment-free files, and refuses to discard comments.
+`--check` never rewrites. Formatting does not require successful verification.
+
+`lint` currently uses exhaustive verification before reporting missing
+postconditions or literal `ensures true`. These advisory findings produce a
+nonzero lint exit. `bench` currently verifies exhaustively, runs tests, warms up
+ten times, then times 1,000 test-workload iterations. It includes interpreter,
+dynamic contract, and harness overhead; it is not a native performance benchmark
+or statistical regression system. These commands remain small-domain tools.
+
+The stdio LSP advertises full-document synchronization and formatting, publishes
+version-tagged exhaustive diagnostics, ignores stale versions, and clears on close.
+Positions are UTF-16. It remains synchronous; `u64` functions currently receive
+an exhaustive-limit diagnostic directing the developer to `prove`. Background
+symbolic checking, cancellation, completion, navigation, and rename remain future
+work. stdout is reserved for protocol messages.

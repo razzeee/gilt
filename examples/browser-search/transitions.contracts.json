@@ -1,0 +1,352 @@
+{
+  "lowered": {
+    "functions": {
+      "g_cancelSearch__active": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_cancelSearch__epoch": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "u64"
+      },
+      "g_cancelSearch__post": {
+        "ensures": [
+          "(result == ((result__epoch == state__epoch) && (result__active == false)))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "result__epoch",
+            "u64"
+          ],
+          [
+            "result__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_cancelSearch__witness": {
+        "ensures": [
+          "g_cancelSearch__post(state__epoch, state__active, g_cancelSearch__epoch(state__epoch, state__active), g_cancelSearch__active(state__epoch, state__active))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSearch__accepted": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "ticket",
+            "u64"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSearch__active": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "ticket",
+            "u64"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSearch__epoch": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "ticket",
+            "u64"
+          ]
+        ],
+        "requires": [],
+        "returns": "u64"
+      },
+      "g_finishSearch__post": {
+        "ensures": [
+          "(result == (((result__epoch == state__epoch) && (result__accepted == (state__active && (ticket == state__epoch)))) && (result__active == (state__active && (ticket != state__epoch)))))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "result__epoch",
+            "u64"
+          ],
+          [
+            "result__active",
+            "bool"
+          ],
+          [
+            "result__accepted",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSearch__witness": {
+        "ensures": [
+          "g_finishSearch__post(state__epoch, state__active, ticket, g_finishSearch__epoch(state__epoch, state__active, ticket), g_finishSearch__active(state__epoch, state__active, ticket), g_finishSearch__accepted(state__epoch, state__active, ticket))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "ticket",
+            "u64"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_startSearch__accepted": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_startSearch__active": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_startSearch__epoch": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "u64"
+      },
+      "g_startSearch__post": {
+        "ensures": [
+          "(result == (((result__accepted == (state__epoch < 18446744073709551615)) && (result__epoch == if (state__epoch < 18446744073709551615) { (state__epoch + 1) } else { state__epoch })) && (result__active == if (state__epoch < 18446744073709551615) { true } else { state__active })))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "result__epoch",
+            "u64"
+          ],
+          [
+            "result__active",
+            "bool"
+          ],
+          [
+            "result__accepted",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_startSearch__witness": {
+        "ensures": [
+          "g_startSearch__post(state__epoch, state__active, g_startSearch__epoch(state__epoch, state__active), g_startSearch__active(state__epoch, state__active), g_startSearch__accepted(state__epoch, state__active))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      }
+    },
+    "schema_version": 1,
+    "semantics": "proof-pure-unsigned-v2"
+  },
+  "records": {
+    "SearchDecision": {
+      "fields": [
+        [
+          "epoch",
+          "u64"
+        ],
+        [
+          "active",
+          "boolean"
+        ],
+        [
+          "accepted",
+          "boolean"
+        ]
+      ],
+      "name": "SearchDecision"
+    },
+    "SearchState": {
+      "fields": [
+        [
+          "epoch",
+          "u64"
+        ],
+        [
+          "active",
+          "boolean"
+        ]
+      ],
+      "name": "SearchState"
+    }
+  },
+  "schema_version": 1,
+  "semantics": "proof-web-record-v1",
+  "signatures": [
+    {
+      "name": "startSearch",
+      "params": [
+        [
+          "state",
+          "SearchState"
+        ]
+      ],
+      "returns": "SearchDecision"
+    },
+    {
+      "name": "cancelSearch",
+      "params": [
+        [
+          "state",
+          "SearchState"
+        ]
+      ],
+      "returns": "SearchState"
+    },
+    {
+      "name": "finishSearch",
+      "params": [
+        [
+          "state",
+          "SearchState"
+        ],
+        [
+          "ticket",
+          "u64"
+        ]
+      ],
+      "returns": "SearchDecision"
+    }
+  ]
+}

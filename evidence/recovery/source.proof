@@ -1,0 +1,64 @@
+fn can_transfer(sender: u64, recipient: u64, amount: u64, authorized: bool) -> bool
+    ensures (result == ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient))));
+{
+    ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient)))
+}
+
+fn debit(sender: u64, recipient: u64, amount: u64, authorized: bool) -> u64
+    ensures (result == if can_transfer(sender, recipient, amount, authorized) { (sender - amount) } else { sender });
+{
+    if can_transfer(sender, recipient, amount, authorized) { (sender - amount) } else { sender }
+}
+
+fn credit(sender: u64, recipient: u64, amount: u64, authorized: bool) -> u64
+    ensures (result == if can_transfer(sender, recipient, amount, authorized) { (recipient + amount) } else { recipient });
+{
+    if can_transfer(sender, recipient, amount, authorized) { (recipient + amount) } else { recipient }
+}
+
+fn recover_sender(observed: u64, sender: u64, recipient: u64, amount: u64, authorized: bool, committed: bool) -> u64
+    ensures (result == if committed { debit(sender, recipient, amount, authorized) } else { sender });
+{
+    if committed { debit(sender, recipient, amount, authorized) } else { sender }
+}
+
+fn recover_recipient(observed: u64, sender: u64, recipient: u64, amount: u64, authorized: bool, committed: bool) -> u64
+    ensures (result == if committed { credit(sender, recipient, amount, authorized) } else { recipient });
+{
+    if committed { credit(sender, recipient, amount, authorized) } else { recipient }
+}
+
+fn recovery_laws(observed_sender: u64, observed_recipient: u64, sender: u64, recipient: u64, amount: u64, authorized: bool, committed: bool) -> bool
+    ensures result;
+    ensures ((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) + recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed)) == (sender + recipient));
+    ensures if committed { ((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) == debit(sender, recipient, amount, authorized)) && (recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed) == credit(sender, recipient, amount, authorized))) } else { ((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) == sender) && (recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed) == recipient)) };
+    ensures (recover_sender(recover_sender(observed_sender, sender, recipient, amount, authorized, committed), sender, recipient, amount, authorized, committed) == recover_sender(observed_sender, sender, recipient, amount, authorized, committed));
+    ensures (recover_recipient(recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed), sender, recipient, amount, authorized, committed) == recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed));
+    ensures (authorized || ((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) == sender) && (recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed) == recipient)));
+{
+    true
+}
+
+test committed_torn_write {
+    ((recover_sender(100, 100, 20, 30, true, true) == 70) && (recover_recipient(50, 100, 20, 30, true, true) == 50))
+}
+
+test uncommitted_torn_write {
+    ((recover_sender(70, 100, 20, 30, true, false) == 100) && (recover_recipient(20, 100, 20, 30, true, false) == 20))
+}
+
+test retry_does_not_double_credit {
+    (recover_recipient(recover_recipient(20, 100, 20, 30, true, true), 100, 20, 30, true, true) == 50)
+}
+
+test arbitrary_observed_values {
+    recovery_laws(0, 18446744073709551615, 100, 20, 30, true, true)
+}
+
+test denied_journal_request {
+    recovery_laws(50, 70, 100, 20, 30, false, true)
+}
+
+test maximum_balances {
+    recovery_laws(0, 0, 18446744073709551615, 18446744073709551615, 0, true, true)
+}

@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "base_sha256": "fc357972d71b518616efb98b2efa88bfa94b9a7704bbba6cc99979a0ef31ed44",
+  "baseline_sha256": "90e8da73735ddb1ff406782a8e50f52843c98a19e1709256a79dd27dff441a0f",
+  "applied_functions": [
+    "credit"
+  ],
+  "impacted_functions": [
+    "credit",
+    "transfer_laws"
+  ],
+  "diagnostics": [],
+  "proofs": [
+    {
+      "schema_version": 1,
+      "semantics": "proof-pure-unsigned-v2",
+      "source_sha256": "fc357972d71b518616efb98b2efa88bfa94b9a7704bbba6cc99979a0ef31ed44",
+      "baseline_sha256": "90e8da73735ddb1ff406782a8e50f52843c98a19e1709256a79dd27dff441a0f",
+      "solver": "Z3 version 4.15.4 - 64 bit",
+      "status": "passed",
+      "functions": [
+        {
+          "name": "can_transfer",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        },
+        {
+          "name": "debit",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        },
+        {
+          "name": "credit",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        },
+        {
+          "name": "transfer_laws",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        }
+      ],
+      "diagnostics": [],
+      "tests_passed": 7,
+      "query_sha256": {
+        "can_transfer.reachable.smt2": "25c8caf7f92050e110d69c658a79fe0461c268a6a9e65f338120838f893db1c6",
+        "can_transfer.violation.smt2": "d41b0e2b7c2c626ecb2c82f7c9befd3b2c6d56c81dad03ff623051b2b1edcd5c",
+        "credit.reachable.smt2": "bdc88c1cc604a2fa5a95f07f937c3a6cf6bc7683c1d1c5d67a7d8812475ef3b6",
+        "credit.violation.smt2": "6af13a22aedfbf16ad5533f1cdb8af587dc9debf2d9ee9444c128511d47fed66",
+        "debit.reachable.smt2": "395ce9affdc83f2484142d45971c71a883b486810de211fa992d96882b433b5a",
+        "debit.violation.smt2": "4aad44e4eb5e8351a20d32b40c8fbfd80ecd6965b1ae3f2780b099e9da61edc8",
+        "transfer_laws.reachable.smt2": "99406d01f95c0fc2fe33b73bc48a4c03951762ab8e74d01ee87fd2935dc3e145",
+        "transfer_laws.violation.smt2": "39e10fc53d67429abea041b61eb52bdb2abbed399b36aef137086a8df6efee1f"
+      },
+      "trust": [
+        "parser, type checker, interpreter, and SMT translation",
+        "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
+        "Rust compiler, dependencies, host execution environment",
+        "baseline provenance and enforcement supplied by the caller"
+      ],
+      "solver_queries": 8,
+      "cache_hits": 0,
+      "elapsed_ms": 159.070064
+    },
+    {
+      "schema_version": 1,
+      "semantics": "proof-pure-unsigned-v2",
+      "source_sha256": "a47d355aa8be14aba9b41d1d997d651a63d23622db81e1a6857514557288a221",
+      "baseline_sha256": "90e8da73735ddb1ff406782a8e50f52843c98a19e1709256a79dd27dff441a0f",
+      "solver": "Z3 version 4.15.4 - 64 bit",
+      "status": "passed",
+      "functions": [
+        {
+          "name": "can_transfer",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        },
+        {
+          "name": "debit",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        },
+        {
+          "name": "credit",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        },
+        {
+          "name": "transfer_laws",
+          "status": "verified",
+          "non_vacuity": "sat",
+          "counterexample_query": "unsat",
+          "counterexample_replayed": false
+        }
+      ],
+      "diagnostics": [],
+      "tests_passed": 7,
+      "query_sha256": {
+        "can_transfer.reachable.smt2": "25c8caf7f92050e110d69c658a79fe0461c268a6a9e65f338120838f893db1c6",
+        "can_transfer.violation.smt2": "d41b0e2b7c2c626ecb2c82f7c9befd3b2c6d56c81dad03ff623051b2b1edcd5c",
+        "credit.reachable.smt2": "50b40c28c1f36589c4d5466061f2849a99dff58c518fea544eb4a1894144acf8",
+        "credit.violation.smt2": "d6363ddc9edf94c69c0be3e4e7e8bbab97e1ed77461e3ad7f2cc50aa30a26b9d",
+        "debit.reachable.smt2": "395ce9affdc83f2484142d45971c71a883b486810de211fa992d96882b433b5a",
+        "debit.violation.smt2": "4aad44e4eb5e8351a20d32b40c8fbfd80ecd6965b1ae3f2780b099e9da61edc8",
+        "transfer_laws.reachable.smt2": "414aa2ba924a83c3abc8a5cd3da897bdc3b5d4df30c2437d2df36685cc4d16c4",
+        "transfer_laws.violation.smt2": "76be117295a3540ec638c31672bfeb5f353152fcc3271b24bdfffca933f773be"
+      },
+      "trust": [
+        "parser, type checker, interpreter, and SMT translation",
+        "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
+        "Rust compiler, dependencies, host execution environment",
+        "baseline provenance and enforcement supplied by the caller"
+      ],
+      "solver_queries": 4,
+      "cache_hits": 4,
+      "elapsed_ms": 95.5544
+    }
+  ],
+  "merged_sha256": null
+}

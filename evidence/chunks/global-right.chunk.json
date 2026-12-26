@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "base_sha256": "b4148575a3b6bb5d5666376b0b9609b8cfb8e77b7d6b829440eb216693cea51a",
+  "baseline_sha256": "a2efecced176ae483158ce67954b9f988328cd939fe90edefea1c2fe4536414a",
+  "candidate_sha256": "6b0bb0b4906e4f1f05c294c1e705bca71ac9116f7150818890a05b2457282aef",
+  "function": "right",
+  "before_body_sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+  "after_body_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+  "candidate_source": "fn left() -> u8 ensures result <= 1; { 0 } fn right() -> u8 ensures result <= 1; { 1 } fn invariant() -> bool ensures result; { left() + right() <= 1 }\n"
+}

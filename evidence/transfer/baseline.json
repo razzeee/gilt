@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "functions": {
+    "can_transfer": {
+      "parameters": [
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ]
+      ],
+      "returns": "bool",
+      "requires": [],
+      "ensures": [
+        "(result == ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient))))"
+      ]
+    },
+    "credit": {
+      "parameters": [
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ]
+      ],
+      "returns": "u64",
+      "requires": [],
+      "ensures": [
+        "(result >= recipient)",
+        "(result == if ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient))) { (recipient + amount) } else { recipient })"
+      ]
+    },
+    "debit": {
+      "parameters": [
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ]
+      ],
+      "returns": "u64",
+      "requires": [],
+      "ensures": [
+        "(result <= sender)",
+        "(result == if ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient))) { (sender - amount) } else { sender })"
+      ]
+    },
+    "transfer_laws": {
+      "parameters": [
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ]
+      ],
+      "returns": "bool",
+      "requires": [],
+      "ensures": [
+        "result",
+        "((debit(sender, recipient, amount, authorized) + credit(sender, recipient, amount, authorized)) == (sender + recipient))",
+        "(authorized || ((debit(sender, recipient, amount, authorized) == sender) && (credit(sender, recipient, amount, authorized) == recipient)))",
+        "if ((!(authorized) || (amount > sender)) || (amount > (18446744073709551615 - recipient))) { ((debit(sender, recipient, amount, authorized) == sender) && (credit(sender, recipient, amount, authorized) == recipient)) } else { ((debit(sender, recipient, amount, authorized) == (sender - amount)) && (credit(sender, recipient, amount, authorized) == (recipient + amount))) }"
+      ]
+    }
+  }
+}

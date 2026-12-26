@@ -1,0 +1,464 @@
+use gilt::preview;
+use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workflow};
+mod build;
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::Path,
+    process::ExitCode,
+    time::Instant,
+};
+
+fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    let file = args.get(1).ok_or("expected a source file")?;
+    let mut baseline_file = None;
+    let mut output = None;
+    let mut evidence = None;
+    let mut json = false;
+    let mut modular = false;
+    let mut index = 2;
+    while index < args.len() {
+        let option = args[index].as_str();
+        if option == "--json" && !json {
+            json = true;
+        } else if option == "--modular" && !modular {
+            modular = true;
+        } else {
+            let slot = match option {
+                "--baseline" if args[0] == "prove" => &mut baseline_file,
+                "--emit" if args[0] == "prove" => &mut evidence,
+                "--out" if args[0] == "baseline" => &mut output,
+                _ => return Err(format!("unknown or duplicate option `{option}`").into()),
+            };
+            if slot.is_some() {
+                return Err(format!("duplicate option `{option}`").into());
+            }
+            index += 1;
+            *slot = Some(args.get(index).ok_or("option requires a path")?.as_str());
+        }
+        index += 1;
+    }
+    if args[0] == "baseline" && output.is_none() {
+        return Err("baseline requires --out <new-file>".into());
+    }
+    let source = fs::read_to_string(file)?;
+    let protected = baseline_file.map(fs::read_to_string).transpose()?;
+    let mut verifier = if modular {
+        symbolic::Verifier::modular(&symbolic::solver_path())
+    } else {
+        symbolic::Verifier::new(&symbolic::solver_path())
+    };
+    let run = verifier.prove(&source, protected.as_deref());
+    if let Some(directory) = evidence {
+        run.save(Path::new(directory), &source, protected.as_deref())?;
+    }
+    if run.report.status == "passed"
+        && let Some(path) = output
+    {
+        let program = syntax::parse(&source).unwrap();
+        let content = serde_json::to_string_pretty(&baseline::snapshot(&program))?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        writeln!(file, "{content}")?;
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&run.report)?);
+    } else {
+        for function in &run.report.functions {
+            println!(
+                "{}: {} (admitted input exists: {}; violation exists: {})",
+                function.name, function.status, function.non_vacuity, function.counterexample_query
+            );
+        }
+        for diagnostic in &run.report.diagnostics {
+            show_diagnostic(file, &source, diagnostic, "error");
+        }
+        println!(
+            "{}; {} tests passed; {}",
+            run.report.status, run.report.tests_passed, run.report.solver
+        );
+    }
+    Ok(run.report.status == "passed")
+}
+
+fn show_diagnostic(file: &str, source: &str, d: &gilt::Diagnostic, level: &str) {
+    let file = file.replace(char::is_control, "?");
+    println!("{level}[{}]: {}", d.code, d.message);
+    if d.start == 0 && d.end == 0 && d.code != "syntax" {
+        println!(" --> {file}");
+    } else {
+        let start = source.floor_char_boundary(d.start);
+        let before = &source[..start];
+        let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+        let prefix = before.rsplit('\n').next().unwrap();
+        let suffix = source[start..].split(['\r', '\n']).next().unwrap();
+        let end = source.floor_char_boundary(d.end.clamp(start, start + suffix.len()));
+        let width = source[start..end].chars().count().max(1);
+        let padding = prefix.replace(|c| c != '\t', " ");
+        let gutter = " ".repeat(line.to_string().len());
+        println!(" --> {file}:{line}:{}", prefix.chars().count() + 1);
+        let excerpt =
+            format!("{prefix}{suffix}").replace(|c: char| c != '\t' && c.is_control(), "?");
+        println!("{line} | {excerpt}");
+        println!("{gutter} | {padding}{}", "^".repeat(width));
+    }
+    if let Some(inputs) = &d.counterexample {
+        println!(
+            "  counterexample: {}",
+            serde_json::to_string(inputs).unwrap()
+        );
+    }
+    if let Some(b) = &d.branch {
+        println!(
+            "  guard {:?} was {}; branch {:?} returned {}",
+            b.guard,
+            b.condition,
+            b.selected,
+            serde_json::to_string(&b.result).unwrap()
+        );
+    }
+    if let Some(help) = d.help() {
+        println!("  help: {help}");
+    }
+}
+
+fn emit(report: &Report, json: bool, file: &str, source: &str) {
+    if json {
+        println!("{}", serde_json::to_string_pretty(report).unwrap());
+        return;
+    }
+    for function in &report.functions {
+        println!(
+            "{}: {} ({} admitted inputs / {} total)",
+            function.name, function.status, function.admitted_inputs, function.total_inputs
+        );
+    }
+    for diagnostic in &report.diagnostics {
+        let level = if report.status == "warnings" {
+            "warning"
+        } else {
+            "error"
+        };
+        show_diagnostic(file, source, diagnostic, level);
+    }
+    println!("{}; {} tests passed", report.status, report.tests_passed);
+    if report.evidence_kind == "examples-only" {
+        println!("Examples only: no universal verification was performed.");
+    }
+}
+
+fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    let command = args[0].as_str();
+    let mut inputs = Vec::new();
+    let mut options = std::collections::BTreeMap::new();
+    let mut json = false;
+    let mut modular = false;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--json" && !json {
+            json = true;
+        } else if args[i] == "--modular" && !modular && command != "bench-workflow" {
+            modular = true;
+        } else if args[i].starts_with("--") {
+            let key = &args[i];
+            if !["--out", "--baseline", "--rounds"].contains(&key.as_str())
+                || options.contains_key(key)
+            {
+                return Err("unknown or duplicate option".into());
+            }
+            i += 1;
+            options.insert(
+                key.clone(),
+                args.get(i).ok_or("option needs a value")?.clone(),
+            );
+        } else {
+            inputs.push(args[i].clone());
+        }
+        i += 1;
+    }
+    let output = options.get("--out").ok_or("--out <new-file> is required")?;
+    if command == "bench-workflow" {
+        if inputs.len() != 1 || options.contains_key("--baseline") {
+            return Err("bench-workflow expects one manifest and optional --rounds".into());
+        }
+        let rounds = options
+            .get("--rounds")
+            .map(|n| n.parse())
+            .transpose()?
+            .unwrap_or(3);
+        let result = workflow::benchmark(Path::new(&inputs[0]), rounds, &symbolic::solver_path())?;
+        chunks::publish(Path::new(output), &serde_json::to_vec_pretty(&result)?)?;
+        if json {
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&result["summaries"])?);
+        }
+        return Ok(true);
+    }
+    if options.contains_key("--rounds")
+        || inputs.len() < 2
+        || command == "chunk" && inputs.len() != 2
+    {
+        return Err(
+            "chunk expects base and candidate; merge expects base and one or more chunk files"
+                .into(),
+        );
+    }
+    let protected = fs::read_to_string(
+        options
+            .get("--baseline")
+            .ok_or("--baseline <trusted-file> is required")?,
+    )?;
+    let base = fs::read_to_string(&inputs[0])?;
+    let mut verifier = if modular {
+        symbolic::Verifier::modular(&symbolic::solver_path())
+    } else {
+        symbolic::Verifier::new(&symbolic::solver_path())
+    };
+    let report = if command == "chunk" {
+        let candidate = fs::read_to_string(&inputs[1])?;
+        let (report, artifact) = chunks::create(&base, &candidate, &protected, &mut verifier);
+        if let Some(artifact) = artifact {
+            chunks::publish(Path::new(output), &serde_json::to_vec_pretty(&artifact)?)?;
+        }
+        report
+    } else {
+        let artifacts = inputs[1..]
+            .iter()
+            .map(
+                |path| -> Result<chunks::Chunk, Box<dyn std::error::Error>> {
+                    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        let (report, source) = chunks::merge(&base, &artifacts, &protected, &mut verifier);
+        if let Some(source) = source {
+            chunks::publish(Path::new(output), source.as_bytes())?;
+        }
+        report
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{}; changed: {}; impacted: {}",
+            report.status,
+            report.applied_functions.join(", "),
+            report.impacted_functions.join(", ")
+        );
+        for diagnostic in report
+            .diagnostics
+            .iter()
+            .chain(report.proofs.iter().flat_map(|p| &p.diagnostics))
+        {
+            println!("{}: {}", diagnostic.code, diagnostic.message);
+        }
+    }
+    Ok(report.status == "passed")
+}
+
+fn run() -> Result<bool, Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args == ["skills"] {
+        print!("{}", include_str!("../skills/gilt/SKILL.md"));
+        return Ok(true);
+    }
+    if args.is_empty() || args == ["--help"] || args == ["help"] {
+        println!(
+            "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
+        );
+        println!(
+            "\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
+        );
+        println!(
+            "\nVerified changes:\n  gilt chunk <base> <candidate> --baseline <trusted-file> --out <new-chunk.json> [--json] [--modular]\n  gilt merge <base> <chunk.json>... --baseline <trusted-file> --out <new-source> [--json] [--modular]\n  gilt bench-workflow <manifest.json> --out <new-report.json> [--rounds 3] [--json]\n\nAdd --modular to prove, baseline, chunk or merge to verify calls through independently checked contracts."
+        );
+        println!(
+            "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
+        );
+        println!(
+            "\n  gilt build <source> --baseline <trusted-file> --target <native|web|both> --out <new-directory>\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
+        );
+        return Ok(true);
+    }
+    if args[0] == "preview" {
+        return preview::run(&args);
+    }
+    if args[0] == "audit" && args.len() == 2 {
+        let report = gilt::audit::audit(&fs::read_to_string(&args[1])?);
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(report.status == "completed");
+    }
+    if args[0] == "build" {
+        return build::run(&args);
+    }
+    if args[0] == "runtime" {
+        let (file,verify,out)=match args.as_slice(){
+            [_,file,v] if v=="--verify"=>(file,true,None),
+            [_,file,flag,out] if flag=="--out"=>(file,false,Some(out)),
+            [_,file,v,flag,out] if v=="--verify" && flag=="--out"=>(file,true,Some(out)),
+            _=>return Err("expected runtime SOURCE --verify [--out DIRECTORY] or runtime SOURCE --out DIRECTORY".into()),
+        };
+        let source = fs::read_to_string(file)?;
+        let result = if verify {
+            gilt::runtime::verify(&source).map(|(c, proof)| (c, Some(proof)))
+        } else {
+            gilt::runtime::emit(&source).map(|c| (c, None))
+        };
+        let (c, proof) = match result {
+            Ok(result) => result,
+            Err(d) => {
+                show_diagnostic(file, &source, &d, "error");
+                return Ok(false);
+            }
+        };
+        if let Some(out) = out {
+            build::runtime(&source, &c, proof, Path::new(out))?;
+        } else {
+            println!("{}", serde_json::to_string(&proof)?);
+        }
+        return Ok(true);
+    }
+    if args == ["lsp"] {
+        lsp::serve(io::stdin().lock(), io::stdout().lock())?;
+        return Ok(true);
+    }
+    if args[0] == "native-check" {
+        if args.len() != 4 || args[2] != "--out" {
+            return Err("usage: gilt native-check <source> --out <new-directory>".into());
+        }
+        let source = fs::read_to_string(&args[1])?;
+        let report = gilt::native::validate(&source, std::path::Path::new(&args[3]), None)
+            .map_err(io::Error::other)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(true);
+    }
+    if args[0] == "store" {
+        use gilt::storage::{Balances, Request, Store};
+        if args.len() < 3 {
+            return Err("usage: gilt store <existing-directory> init <sender> <recipient> | read | transfer <id> <amount> <true|false>".into());
+        }
+        let directory = std::path::Path::new(&args[1]);
+        let result = match args[2].as_str() {
+            "init" if args.len() == 5 => {
+                let balances = Balances {
+                    sender: args[3].parse()?,
+                    recipient: args[4].parse()?,
+                };
+                serde_json::to_value(Store::open(directory)?.initialize(balances)?.balances()?)?
+            }
+            "read" if args.len() == 3 => serde_json::to_value(Store::open(directory)?.balances()?)?,
+            "transfer" if args.len() == 6 => {
+                serde_json::to_value(Store::open(directory)?.transfer(Request {
+                    id: args[3].clone(),
+                    amount: args[4].parse()?,
+                    authorized: args[5].parse()?,
+                })?)?
+            }
+            _ => return Err("invalid store command or arguments".into()),
+        };
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(true);
+    }
+    if matches!(args[0].as_str(), "prove" | "baseline") {
+        return run_symbolic(&args);
+    }
+    if matches!(args[0].as_str(), "chunk" | "merge" | "bench-workflow") {
+        return run_changes(&args);
+    }
+    if args.len() < 2 || args.len() > 3 {
+        return Err("expected a command, file, and optional flag; see --help".into());
+    }
+    let command = args[0].as_str();
+    let flag = args.get(2).map(String::as_str);
+    if !["check", "test", "samples", "lint", "fmt", "bench"].contains(&command)
+        || flag.is_some_and(|f| {
+            f != if command == "fmt" {
+                "--check"
+            } else {
+                "--json"
+            }
+        })
+    {
+        return Err("unknown command or option; see --help".into());
+    }
+    let source = fs::read_to_string(&args[1])?;
+    if command == "fmt" {
+        let formatted = match syntax::format(&source) {
+            Ok(s) => s,
+            Err(e) => {
+                let mut r = Report::default();
+                r.fail(e);
+                emit(&r, false, &args[1], &source);
+                return Ok(false);
+            }
+        };
+        if flag == Some("--check") {
+            if source != formatted {
+                eprintln!("{} needs formatting", args[1]);
+                return Ok(false);
+            }
+        } else if source != formatted {
+            fs::write(&args[1], formatted)?;
+        }
+        return Ok(true);
+    }
+    let mut report = if command == "samples" {
+        gilt::examples(&source)
+    } else {
+        check(&source, command == "test" || command == "bench")
+    };
+    if command == "lint" && report.status == "passed" {
+        report.diagnostics = engine::lint(&syntax::parse(&source).unwrap());
+        if !report.diagnostics.is_empty() {
+            report.status = "warnings";
+        }
+    }
+    if command == "bench" && report.status == "passed" {
+        let mut program = syntax::parse(&source).unwrap();
+        engine::validate(&mut program).unwrap();
+        if program.tests.is_empty() {
+            return Err("bench requires at least one test workload".into());
+        }
+        // Initial harness: benchmark the interpreter plus contract checks, not native code.
+        for _ in 0..10 {
+            engine::run_tests(&program, &mut Report::default());
+        }
+        let iterations = 1000;
+        let start = Instant::now();
+        for _ in 0..iterations {
+            let mut sample = Report::default();
+            engine::run_tests(std::hint::black_box(&program), &mut sample);
+            std::hint::black_box(sample);
+        }
+        let nanos = start.elapsed().as_nanos();
+        if flag == Some("--json") {
+            println!(
+                "{}",
+                serde_json::json!({"schema_version":1,"status":"passed","kind":"interpreter-tests-with-contracts","iterations":iterations,"tests_per_iteration":program.tests.len(),"elapsed_ns":nanos as u64,"ns_per_iteration":nanos as f64 / iterations as f64})
+            );
+        } else {
+            println!(
+                "Interpreter + contracts, {} tests: {:.0} ns/iteration ({iterations} iterations)",
+                program.tests.len(),
+                nanos as f64 / iterations as f64
+            );
+        }
+        return Ok(true);
+    }
+    emit(&report, flag == Some("--json"), &args[1], &source);
+    Ok(report.status == "passed")
+}
+
+fn main() -> ExitCode {
+    gilt::profile::command("gilt", || match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("gilt: {e}");
+            ExitCode::from(2)
+        }
+    })
+}

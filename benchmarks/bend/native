@@ -1,0 +1,6 @@
+set -eu
+root=$(podman image mount localhost/proof-valen-compare)
+exec bwrap --unshare-all --die-with-parent --clearenv \
+    --setenv PATH /tmp:/usr/bin:/bin --setenv HOME /tmp \
+    --ro-bind "$root" / --proc /proc --dev /dev --bind "$PWD" /tmp \
+    --chdir /tmp /tmp/bend/bin/bend Run.bend -o prog

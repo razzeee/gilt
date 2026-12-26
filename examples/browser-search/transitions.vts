@@ -1,0 +1,31 @@
+// Flat immutable records. Every returned field is part of one checked transition.
+type SearchState = { epoch: u64; active: boolean; };
+type SearchDecision = { epoch: u64; active: boolean; accepted: boolean; };
+
+export function startSearch(state: SearchState): SearchDecision {
+    ensures(result.accepted === (state.epoch < 18446744073709551615n));
+    ensures(result.epoch === (state.epoch < 18446744073709551615n ? state.epoch + 1n : state.epoch));
+    ensures(result.active === (state.epoch < 18446744073709551615n ? true : state.active));
+    return {
+        epoch: state.epoch < 18446744073709551615n ? state.epoch + 1n : state.epoch,
+        active: state.epoch < 18446744073709551615n ? true : state.active,
+        accepted: state.epoch < 18446744073709551615n
+    };
+}
+
+export function cancelSearch(state: SearchState): SearchState {
+    ensures(result.epoch === state.epoch);
+    ensures(result.active === false);
+    return { epoch: state.epoch, active: false };
+}
+
+export function finishSearch(state: SearchState, ticket: u64): SearchDecision {
+    ensures(result.epoch === state.epoch);
+    ensures(result.accepted === (state.active && ticket === state.epoch));
+    ensures(result.active === (state.active && ticket !== state.epoch));
+    return {
+        epoch: state.epoch,
+        active: state.active && ticket !== state.epoch,
+        accepted: state.active && ticket === state.epoch
+    };
+}

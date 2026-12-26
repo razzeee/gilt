@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "status": "failed",
+  "base_sha256": "57de7698779c1dd8a455252e74f2395513f506dd6cec9002c2941c00ccee828d",
+  "baseline_sha256": "90e8da73735ddb1ff406782a8e50f52843c98a19e1709256a79dd27dff441a0f",
+  "applied_functions": [],
+  "impacted_functions": [],
+  "diagnostics": [
+    {
+      "code": "chunk-stale",
+      "message": "chunk base or baseline differs from the exact merge inputs",
+      "start": 0,
+      "end": 0
+    }
+  ],
+  "proofs": [],
+  "merged_sha256": null
+}

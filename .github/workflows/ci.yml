@@ -1,0 +1,50 @@
+name: Toolchain
+
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tools/requirements.txt
+      - run: mkdir -p /tmp/opencode
+      - run: python -m unittest discover -s scripts -p 'test_*.py'
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked -- --include-ignored
+      - run: cargo test --locked --features editor --lib lsp::recovery
+      - run: python scripts/branch_repair.py target/debug/gilt
+      - run: python bootstrap/generate.py target/debug/gilt --check
+      - run: cargo run --locked -- test examples/counter.proof --json
+      - run: cargo run --locked -- fmt examples/counter.proof --check
+      - run: cargo run --locked -- fmt examples/transfer.proof --check
+      - run: python scripts/prove_demo.py --out target/transfer-demo
+      - run: python scripts/chunk_demo.py --out target/chunk-demo
+      - run: cargo run --locked -- prove examples/recovery.proof --baseline examples/recovery.contracts.json --emit target/recovery-proof --json
+      - run: cargo run --locked -- fmt examples/recovery.proof --check
+      - run: cargo run --locked -- prove examples/transfer.proof --modular --baseline examples/transfer.contracts.json --emit target/modular-transfer --json
+      - run: cargo run --locked -- prove examples/recovery.proof --modular --baseline examples/recovery.contracts.json --json
+      - run: cargo run --locked --release -- bench-workflow benchmarks/changes.json --rounds 3 --out target/workflow-benchmark.json
+      - run: python scripts/modular_benchmark.py --out target/modular-benchmark --rounds 3
+      - run: cargo run --locked --release -- native-check examples/native.proof --out target/native-validation
+      - run: python scripts/storage_demo.py --out target/storage-demo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transfer-proof-evidence
+          path: |
+            target/transfer-demo
+            target/chunk-demo
+            target/recovery-proof
+            target/workflow-benchmark.json
+            target/modular-transfer
+            target/modular-benchmark
+            target/native-validation
+            target/storage-demo

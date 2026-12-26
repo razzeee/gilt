@@ -1,0 +1,181 @@
+//! Experimental browser policy frontend. All integers use JavaScript BigInt.
+use crate::{
+    Diagnostic, engine,
+    syntax::{self, Expr, Kind, Program, Type},
+};
+
+pub struct Compiled {
+    pub lowered: String,
+    pub protected: serde_json::Value,
+    /// Includes generated implementation helpers; public comparison precedes proof.
+    pub verification_contracts: serde_json::Value,
+    pub javascript: String,
+}
+
+pub fn compile(source: &str) -> Result<Compiled, Diagnostic> {
+    let first = source
+        .lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if first.split_whitespace().next() == Some("type") {
+        return crate::web_records::compile(source);
+    }
+    let program = parse(source)?;
+    let contracts = serde_json::to_value(crate::baseline::snapshot(&program)).unwrap();
+    Ok(Compiled {
+        lowered: lower(&program),
+        protected: contracts.clone(),
+        verification_contracts: contracts,
+        javascript: emit(&program),
+    })
+}
+
+pub fn parse(source: &str) -> Result<Program, Diagnostic> {
+    let mut program = syntax::parse_web(source)?;
+    engine::validate(&mut program)?;
+    for function in &program.functions {
+        for expr in function
+            .requires
+            .iter()
+            .chain(&function.ensures)
+            .chain([&function.body])
+        {
+            check_expr(expr)?;
+        }
+    }
+    Ok(program)
+}
+
+fn check_expr(expr: &Expr) -> Result<(), Diagnostic> {
+    match &expr.kind {
+        Kind::Binary(op, a, b) => {
+            if op == "/" || op == "%" {
+                return Err(Diagnostic::new(
+                    "web-unsupported",
+                    "division and remainder are not supported by this frontend",
+                    expr.start,
+                    expr.end,
+                ));
+            }
+            check_expr(a)?;
+            check_expr(b)?;
+        }
+        Kind::Not(a) => check_expr(a)?,
+        Kind::If(a, b, c) => {
+            check_expr(a)?;
+            check_expr(b)?;
+            check_expr(c)?;
+        }
+        Kind::Call(_, args) => {
+            for arg in args {
+                check_expr(arg)?;
+            }
+        }
+        _ => (),
+    }
+    Ok(())
+}
+
+pub fn lower(program: &Program) -> String {
+    let _lower = crate::profile::span("web.lower");
+    let mut out = String::new();
+    for f in &program.functions {
+        let params = f
+            .params
+            .iter()
+            .map(|(n, t)| format!("{n}: {t}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("fn {}({params}) -> {}\n", f.name, f.returns));
+        for e in &f.requires {
+            out.push_str(&format!("requires {e};\n"));
+        }
+        for e in &f.ensures {
+            out.push_str(&format!("ensures {e};\n"));
+        }
+        out.push_str(&format!("{{ {} }}\n", f.body));
+    }
+    out
+}
+
+fn js(e: &Expr) -> String {
+    match &e.kind {
+        Kind::Number(n) => format!("{n}n"),
+        Kind::Bool(b) => b.to_string(),
+        Kind::Name(n) => format!("v_{n}"),
+        Kind::Not(a) => format!("(!{})", js(a)),
+        Kind::Binary(op, a, b) => format!(
+            "({} {} {})",
+            js(a),
+            match op.as_str() {
+                "==" => "===",
+                "!=" => "!==",
+                _ => op,
+            },
+            js(b)
+        ),
+        Kind::If(c, a, b) => format!("({} ? {} : {})", js(c), js(a), js(b)),
+        Kind::Call(n, args) => format!(
+            "f_{n}({})",
+            args.iter().map(js).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+fn domain(name: &str, ty: Type) -> String {
+    if ty == Type::Bool {
+        format!("typeof {name} === 'boolean'")
+    } else {
+        format!(
+            "typeof {name} === 'bigint' && {name} >= 0n && {name} <= {}n",
+            ty.maximum().expect("executable integer")
+        )
+    }
+}
+
+/// Call only after the full lowered program has passed the protected proof gate.
+pub fn emit(program: &Program) -> String {
+    let _emit = crate::profile::span("web.emit");
+    let mut out =
+        String::from("// Experimental gilt-web output. Integer ABI: bigint, never number.\n");
+    for f in &program.functions {
+        let params = f
+            .params
+            .iter()
+            .map(|(n, _)| format!("v_{n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("function f_{}({params}) {{\n", f.name));
+        for (n, t) in &f.params {
+            out.push_str(&format!(
+                "  if (!({})) throw new TypeError('invalid argument: {n}');\n",
+                domain(&format!("v_{n}"), *t)
+            ));
+        }
+        for e in &f.requires {
+            out.push_str(&format!(
+                "  if (!({})) throw new RangeError('precondition: {}');\n",
+                js(e),
+                f.name
+            ));
+        }
+        out.push_str(&format!("  const v_result = {};\n", js(&f.body)));
+        out.push_str(&format!(
+            "  if (!({})) throw new RangeError('invalid result');\n",
+            domain("v_result", f.returns)
+        ));
+        for e in &f.ensures {
+            out.push_str(&format!(
+                "  if (!({})) throw new Error('postcondition: {}');\n",
+                js(e),
+                f.name
+            ));
+        }
+        out.push_str(&format!(
+            "  return v_result;\n}}\nexport {{ f_{} as {} }};\n",
+            f.name, f.name
+        ));
+    }
+    out
+}

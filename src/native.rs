@@ -1,0 +1,317 @@
+//! Exhaustive execution validation of checked C translation over finite domains.
+use crate::{
+    engine::{self, Value},
+    profile,
+    syntax::{self, Expr, Kind, Program, Type},
+};
+use num_traits::ToPrimitive;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    path::Path,
+    process::{Command, Stdio},
+    time::Duration,
+};
+use wait_timeout::ChildExt;
+
+fn expression(
+    expr: &Expr,
+    program: &Program,
+    names: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    Ok(match &expr.kind {
+        Kind::Number(n) => format!(
+            "UINT64_C({})",
+            n.to_u64().ok_or("native literal outside u64")?
+        ),
+        Kind::Bool(v) => if *v { "1" } else { "0" }.into(),
+        Kind::Name(n) => names.get(n).ok_or("unbound native name")?.clone(),
+        Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
+        Kind::If(c, a, b) => format!(
+            "({} ? {} : {})",
+            expression(c, program, names)?,
+            expression(a, program, names)?,
+            expression(b, program, names)?
+        ),
+        Kind::Call(name, args) => {
+            let index = program
+                .functions
+                .iter()
+                .position(|f| &f.name == name)
+                .ok_or("unknown callee")?;
+            format!(
+                "f{index}({})",
+                args.iter()
+                    .map(|a| expression(a, program, names))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(",")
+            )
+        }
+        Kind::Binary(op, a, b) => {
+            let left = expression(a, program, names)?;
+            let right = expression(b, program, names)?;
+            if let Some(index) = ["+", "-", "*", "/", "%"].iter().position(|s| s == op) {
+                let max = match expr.ty {
+                    Some(Type::U8) => "255",
+                    Some(Type::U64) => "UINT64_MAX",
+                    _ => return Err("untyped native arithmetic".into()),
+                };
+                format!("arith({index},{left},{right},{max})")
+            } else if ["==", "!=", "<", "<=", ">", ">=", "&&", "||"].contains(&op.as_str()) {
+                format!("({left} {op} {right})")
+            } else {
+                return Err("unsupported native operator".into());
+            }
+        }
+    })
+}
+
+pub fn emit(program: &Program) -> Result<String, String> {
+    let _emit = profile::span("native.emit");
+    let mut c = String::from(
+        "#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic uint64_t arith(unsigned op,uint64_t a,uint64_t b,uint64_t max) {\n __uint128_t v=0; switch(op) { case 0: v=(__uint128_t)a+b; break; case 1: if(a<b) exit(3); v=a-b; break; case 2: v=(__uint128_t)a*b; break; case 3: if(!b) exit(3); v=a/b; break; case 4: if(!b) exit(3); v=a%b; break; default: exit(3); } if(v>max) exit(3); return (uint64_t)v; }\n",
+    );
+    c.insert_str(0, "#define _POSIX_C_SOURCE 200809L\n");
+    c.push_str(include_str!("native_io.c"));
+    for (i, f) in program.functions.iter().enumerate() {
+        c.push_str(&format!(
+            "static uint64_t f{i}({});\n",
+            if f.params.is_empty() {
+                "void".into()
+            } else {
+                f.params
+                    .iter()
+                    .map(|_| "uint64_t")
+                    .collect::<Vec<_>>()
+                    .join(",")
+            }
+        ));
+    }
+    for (i, f) in program.functions.iter().enumerate() {
+        let names = f
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| (name.clone(), format!("a{i}")))
+            .collect();
+        let args = if f.params.is_empty() {
+            "void".into()
+        } else {
+            f.params
+                .iter()
+                .enumerate()
+                .map(|(i, _)| format!("uint64_t a{i}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        c.push_str(&format!(
+            "static uint64_t f{i}({args}) {{ return {}; }}\n",
+            expression(&f.body, program, &names)?
+        ));
+    }
+    c.push_str("int main(void) { uint64_t f; while(number(&f)) { uint64_t result; switch(f) {\n");
+    for (i, f) in program.functions.iter().enumerate() {
+        c.push_str(&format!("case {i}: {{\n"));
+        for (j, (_, ty)) in f.params.iter().enumerate() {
+            let max = match ty {
+                Type::Bool => "1",
+                Type::U8 => "255",
+                Type::U64 => "UINT64_MAX",
+                Type::Int => return Err("unresolved native parameter".into()),
+            };
+            c.push_str(&format!(
+                "uint64_t a{j}; if(!number(&a{j}) || a{j}>{max}) return 4;\n"
+            ));
+        }
+        c.push_str(&format!(
+            "result=f{i}({}); break; }}\n",
+            (0..f.params.len())
+                .map(|j| format!("a{j}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+    c.push_str("default: return 4; } answer(result); } return ferror(stdin) || fflush(stdout) || ferror(stdout); }\n");
+    Ok(c)
+}
+
+#[derive(Debug, Serialize)]
+pub struct NativeReport {
+    pub status: &'static str,
+    pub method: &'static str,
+    pub admitted_cases: usize,
+    pub source_sha256: String,
+    pub c_sha256: String,
+    pub binary_sha256: String,
+    pub inputs_sha256: String,
+    pub outputs_sha256: String,
+    pub trust: Vec<&'static str>,
+}
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn run(mut command: Command) -> Result<(), String> {
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    match child
+        .wait_timeout(Duration::from_secs(30))
+        .map_err(|e| e.to_string())?
+    {
+        Some(status) if status.success() => Ok(()),
+        Some(status) => Err(format!("native subprocess failed: {status}")),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err("native subprocess timed out".into())
+        }
+    }
+}
+
+pub fn compile(c_path: &Path, binary: &Path, log: &Path) -> Result<(), String> {
+    compile_with(c_path, binary, log, "-O1")
+}
+
+pub fn compile_runtime(c_path: &Path, binary: &Path, log: &Path) -> Result<(), String> {
+    compile_with(c_path, binary, log, "-O2")
+}
+
+fn compile_with(
+    c_path: &Path,
+    binary: &Path,
+    log: &Path,
+    optimization: &str,
+) -> Result<(), String> {
+    let mut compile = Command::new("gcc");
+    compile
+        .args(["-std=c11", optimization, "-pipe", "-s"])
+        .arg(c_path)
+        .arg("-o")
+        .arg(binary);
+    compile
+        .stdout(Stdio::null())
+        .stderr(File::create(log).map_err(|e| e.to_string())?);
+    let _build = profile::span("native.compile");
+    run(compile)
+}
+
+/// Candidate override is for mutation validation of trusted generated C, not untrusted code.
+pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<NativeReport, String> {
+    profile::count("native.source_bytes", source.len());
+    let source_report = crate::check(source, true);
+    if source_report.status != "passed" {
+        return Err(format!(
+            "source verification failed: {:?}",
+            source_report.diagnostics
+        ));
+    }
+    let mut program = syntax::parse(source).map_err(|e| e.message)?;
+    engine::validate(&mut program).map_err(|e| e.message)?;
+    if program.functions.is_empty() {
+        return Err("native validation requires at least one function".into());
+    }
+    let emitted = emit(&program)?;
+    let c = candidate.unwrap_or(&emitted);
+    profile::count("native.c_bytes", c.len());
+    let corpus = profile::span("native.corpus");
+    let mut inputs = String::new();
+    let mut expected = String::new();
+    let mut admitted_cases = 0;
+    for (index, function) in program.functions.iter().enumerate() {
+        let sizes = function
+            .params
+            .iter()
+            .map(|(_, t)| match t {
+                Type::Bool => Ok(2usize),
+                Type::U8 => Ok(256),
+                _ => Err("unsupported native domain"),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let count = sizes
+            .iter()
+            .try_fold(1usize, |n, s| n.checked_mul(*s))
+            .ok_or("native domain overflow")?;
+        if count > engine::MAX_CASES {
+            return Err("native domain exceeds 65536".into());
+        }
+        for mut ordinal in 0..count {
+            let mut env = BTreeMap::new();
+            let mut args = Vec::new();
+            for ((name, ty), size) in function.params.iter().zip(&sizes) {
+                let value = ordinal % size;
+                ordinal /= size;
+                env.insert(
+                    name.clone(),
+                    if *ty == Type::Bool {
+                        Value::Bool(value != 0)
+                    } else {
+                        Value::Number(value.into())
+                    },
+                );
+                args.push(value.to_string());
+            }
+            if !engine::admitted(function, &env, &program).map_err(|e| e.message)? {
+                continue;
+            }
+            let result = engine::execute(function, &mut env, &program).map_err(|e| e.message)?;
+            let value = match result {
+                Value::Bool(v) => u64::from(v),
+                Value::Number(n) => n.to_u64().ok_or("result out of native range")?,
+            };
+            inputs.push_str(&format!("{index} {}\n", args.join(" ")));
+            expected.push_str(&format!("{value}\n"));
+            admitted_cases += 1;
+        }
+    }
+    drop(corpus);
+    profile::count("native.admitted_cases", admitted_cases);
+    profile::count("native.input_bytes", inputs.len());
+    fs::create_dir(out).map_err(|e| e.to_string())?;
+    let out = out.canonicalize().map_err(|e| e.to_string())?;
+    let c_path = out.join("program.c");
+    fs::write(out.join("source.proof"), source).map_err(|e| e.to_string())?;
+    let binary = out.join("program");
+    fs::write(&c_path, c).map_err(|e| e.to_string())?;
+    fs::write(out.join("inputs.txt"), &inputs).map_err(|e| e.to_string())?;
+    fs::write(out.join("expected.txt"), &expected).map_err(|e| e.to_string())?;
+    compile(&c_path, &binary, &out.join("compiler.log"))?;
+    let binary_bytes = fs::read(&binary).map_err(|e| e.to_string())?;
+    profile::count("native.binary_bytes", binary_bytes.len());
+    let mut execute = Command::new(&binary);
+    execute
+        .stdin(File::open(out.join("inputs.txt")).map_err(|e| e.to_string())?)
+        .stdout(File::create(out.join("actual.txt")).map_err(|e| e.to_string())?)
+        .stderr(Stdio::null());
+    let execution = profile::span("native.execute");
+    run(execute)?;
+    drop(execution);
+    let _compare = profile::span("native.compare_and_report");
+    let actual = fs::read(out.join("actual.txt")).map_err(|e| e.to_string())?;
+    if actual != expected.as_bytes() {
+        return Err("native output mismatch; artifact rejected".into());
+    }
+    if fs::read(&binary).map_err(|e| e.to_string())? != binary_bytes {
+        return Err("native artifact changed during validation".into());
+    }
+    let report = NativeReport {
+        status: "passed",
+        method: "exhaustive-native-execution-validation",
+        admitted_cases,
+        source_sha256: digest(source.as_bytes()),
+        c_sha256: digest(c.as_bytes()),
+        binary_sha256: digest(&binary_bytes),
+        inputs_sha256: digest(inputs.as_bytes()),
+        outputs_sha256: digest(&actual),
+        trust: vec![
+            "parser, type checker, BigInt interpreter, enumerator and comparison harness",
+            "host OS/hardware and deterministic execution environment",
+            "finite admitted domains only; no claim for rejected inputs, future recompilation, different hosts or independent SMT certificates",
+        ],
+    };
+    fs::write(
+        out.join("report.json"),
+        serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(report)
+}

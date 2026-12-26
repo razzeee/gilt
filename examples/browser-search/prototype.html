@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Only the latest — verified browser policy</title>
+<style>
+  :root { color-scheme: light; background: #f3f0e8; color: #252a24; font-family: Georgia, serif; }
+  body { max-width: 1000px; margin: auto; padding: 40px 24px; }
+  .eyebrow, label, dt, button, input, #events { font: 13px ui-monospace, monospace; }
+  .eyebrow { letter-spacing: .14em; text-transform: uppercase; color: #42634b; }
+  h1 { font-size: clamp(44px, 7vw, 80px); font-weight: normal; letter-spacing: -.055em; margin: 22px 0; }
+  p { max-width: 680px; line-height: 1.6; }
+  main { display: grid; grid-template-columns: 1.4fr 1fr; gap: 40px; margin-top: 36px; }
+  section, aside { border-top: 1px solid #afb5a9; padding-top: 22px; }
+  label { display: block; margin-bottom: 10px; }
+  input { box-sizing: border-box; width: 100%; padding: 14px; background: #fffdf7; border: 1px solid #899482; font-size: 16px; }
+  button { padding: 12px 14px; border: 1px solid #44634b; background: transparent; color: #254e32; cursor: pointer; margin: 10px 6px 0 0; }
+  button[type=submit] { background: #254e32; color: white; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #bc6b27; outline-offset: 3px; }
+  dt { color: #56614e; } dd { margin: 4px 0 18px; font-size: 20px; overflow-wrap: anywhere; }
+  #events { line-height: 1.9; padding-left: 22px; }
+  small { display: block; line-height: 1.6; color: #56614e; margin-top: 26px; }
+  #results { padding-left: 20px; line-height: 1.8; }
+  @media(max-width: 650px) { main { grid-template-columns: 1fr; gap: 20px; } body { padding-top: 24px; } }
+</style>
+<header>
+  <div class="eyebrow">Proof-web / verified state transitions</div>
+  <h1>Only the latest.</h1>
+  <p>Can TypeScript-shaped, machine-checked state transitions keep old search responses out of a browser UI? Start requests, cancel them, and make the network finish in the wrong order.</p>
+  <small>Throwaway interaction prototype. Start, cancel and completion transitions are proved; JavaScript emission, adapter ordering and browser behavior remain trusted/tested boundaries. Search uses a local catalogue with simulated network delays.</small>
+</header>
+<main>
+ <section aria-label="Search experiment">
+  <form id="search"><label for="query">SEARCH THE CATALOGUE</label><input id="query" value="rust" required autocomplete="off"><button type="submit">Search</button><button type="button" id="cancel">Cancel current</button></form>
+  <h2 id="result-title">No search yet</h2><ul id="results" aria-live="polite"></ul>
+  <h2>Try an awkward arrival</h2>
+  <p>The first request takes 900 ms; the second takes 120 ms. Watch which one is allowed to publish.</p>
+  <button id="race">Old “rust”, then new “browser”</button>
+  <button id="cancel-demo">Start, then cancel</button>
+  <h2>Arrival log</h2><ol id="events" aria-live="polite"></ol>
+ </section>
+ <aside aria-label="Current state">
+  <div class="eyebrow">Live state</div>
+  <dl><dt>REQUEST EPOCH</dt><dd id="epoch">0</dd><dt>PUBLICATION OPEN</dt><dd id="active">No</dd><dt>CURRENT QUERY</dt><dd id="current">—</dd><dt>ERROR</dt><dd id="error">None</dd></dl>
+  <p><strong>The transition</strong><br>A response is accepted only when its ticket matches and publication is open. Acceptance closes publication. A stale response leaves the current lifecycle state unchanged.</p>
+  <small>Tickets use exact 64-bit BigInt values. Exhaustion rejects the next request rather than wrapping. Cancel closes publication; starting again advances the epoch.</small>
+ </aside>
+</main>
+<script type="module">
+import {createSearch} from './controller.mjs';
+const catalogue = ['Rust: ownership and borrowing', 'Rust: verified state transitions', 'Browser: asynchronous interfaces', 'Browser: accessible forms', 'TypeScript: types at the boundary'];
+const $ = id => document.getElementById(id);
+const app = createSearch(text => new Promise(resolve => setTimeout(() => resolve(catalogue.filter(x => x.toLowerCase().includes(text.toLowerCase()))), text === 'rust' ? 900 : 120)), state => {
+  $('epoch').textContent = String(state.epoch); $('active').textContent = state.active ? 'Yes' : 'No';
+  $('current').textContent = state.query || '—'; $('error').textContent = state.error || 'None';
+  $('result-title').textContent = state.active ? 'Waiting for the latest…' : 'Visible results';
+  for (const [id, values] of [['results', state.results], ['events', state.events]]) {
+    $(id).replaceChildren(...values.map(value => { const li = document.createElement('li'); li.textContent = value; return li; }));
+  }
+});
+function start(text) { app.start(text).catch(error => { $('error').textContent = String(error); }); }
+$('search').onsubmit = e => { e.preventDefault(); start($('query').value); };
+$('cancel').onclick = app.cancel;
+$('race').onclick = () => { start('rust'); start('browser'); $('query').value = 'browser'; };
+$('cancel-demo').onclick = () => { start('rust'); app.cancel(); };
+</script>
+</html>

@@ -1,0 +1,139 @@
+pub mod audit;
+pub mod baseline;
+pub mod chunks;
+pub mod engine;
+pub mod lsp;
+pub mod native;
+pub mod preview;
+pub mod profile;
+pub mod runtime;
+pub mod storage;
+pub mod symbolic;
+pub mod syntax;
+pub mod web;
+mod web_records;
+pub mod workflow;
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Diagnostic {
+    pub code: String,
+    pub message: String,
+    /// UTF-8 byte offsets into the source file, end exclusive.
+    pub start: usize,
+    pub end: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counterexample: Option<BTreeMap<String, engine::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<Box<Branch>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Branch {
+    pub guard: std::ops::Range<usize>,
+    pub condition: bool,
+    pub selected: std::ops::Range<usize>,
+    pub result: engine::Value,
+}
+
+impl Diagnostic {
+    pub fn help(&self) -> Option<&'static str> {
+        match self.code.as_str() {
+            "arithmetic" | "spec-arithmetic" => {
+                Some("Check the boundary case before evaluating this expression.")
+            }
+            "postcondition" => Some(
+                "Trace the returned value for this input and compare it with the `ensures` expression.",
+            ),
+            "precondition" => Some(
+                "Check that the arguments satisfy the called function's `requires` clauses on this path.",
+            ),
+            "vacuous-contract" => Some(
+                "Find one input that satisfies every `requires` clause. Check for contradictory bounds.",
+            ),
+            "name" => Some(
+                "Check the spelling against the parameters and function declarations in this file.",
+            ),
+            _ => None,
+        }
+    }
+
+    pub fn new(code: &str, message: impl Into<String>, start: usize, end: usize) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            start,
+            end,
+            counterexample: None,
+            branch: None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub schema_version: u32,
+    pub evidence_kind: &'static str,
+    pub status: &'static str,
+    pub diagnostics: Vec<Diagnostic>,
+    pub functions: Vec<engine::FunctionResult>,
+    pub tests_passed: usize,
+}
+
+impl Default for Report {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            evidence_kind: "exhaustive-verification",
+            status: "passed",
+            diagnostics: Vec::new(),
+            functions: Vec::new(),
+            tests_passed: 0,
+        }
+    }
+}
+
+impl Report {
+    pub fn fail(&mut self, diagnostic: Diagnostic) {
+        self.status = "failed";
+        self.diagnostics.push(diagnostic);
+    }
+}
+
+pub fn check(source: &str, run_tests: bool) -> Report {
+    let mut report = Report::default();
+    let mut program = match syntax::parse(source) {
+        Ok(p) => p,
+        Err(e) => {
+            report.fail(e);
+            return report;
+        }
+    };
+    if let Err(e) = engine::validate(&mut program) {
+        report.fail(e);
+        return report;
+    }
+    engine::verify(&program, &mut report);
+    if run_tests {
+        engine::run_tests(&program, &mut report);
+    }
+    report
+}
+
+/// Execute named examples only. A passing result makes no universal proof claim.
+pub fn examples(source: &str) -> Report {
+    let mut report = Report {
+        evidence_kind: "examples-only",
+        ..Report::default()
+    };
+    match syntax::parse(source).and_then(|mut program| {
+        engine::validate(&mut program)?;
+        Ok(program)
+    }) {
+        Ok(program) => engine::run_tests(&program, &mut report),
+        Err(diagnostic) => report.fail(diagnostic),
+    }
+    report
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "source_sha256": "3131b176295544b4eada36c5f3607bb9449417ef5c9ce39d3b495a71b39cc911",
+  "baseline_sha256": "90e8da73735ddb1ff406782a8e50f52843c98a19e1709256a79dd27dff441a0f",
+  "solver": "Z3 version 4.15.4 - 64 bit",
+  "status": "passed",
+  "functions": [
+    {
+      "name": "can_transfer",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "debit",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "credit",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "transfer_laws",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    }
+  ],
+  "diagnostics": [],
+  "tests_passed": 7,
+  "query_sha256": {
+    "can_transfer.reachable.smt2": "25c8caf7f92050e110d69c658a79fe0461c268a6a9e65f338120838f893db1c6",
+    "can_transfer.violation.smt2": "d41b0e2b7c2c626ecb2c82f7c9befd3b2c6d56c81dad03ff623051b2b1edcd5c",
+    "credit.reachable.smt2": "bdc88c1cc604a2fa5a95f07f937c3a6cf6bc7683c1d1c5d67a7d8812475ef3b6",
+    "credit.violation.smt2": "6af13a22aedfbf16ad5533f1cdb8af587dc9debf2d9ee9444c128511d47fed66",
+    "debit.reachable.smt2": "395ce9affdc83f2484142d45971c71a883b486810de211fa992d96882b433b5a",
+    "debit.violation.smt2": "4aad44e4eb5e8351a20d32b40c8fbfd80ecd6965b1ae3f2780b099e9da61edc8",
+    "transfer_laws.reachable.smt2": "99406d01f95c0fc2fe33b73bc48a4c03951762ab8e74d01ee87fd2935dc3e145",
+    "transfer_laws.violation.smt2": "39e10fc53d67429abea041b61eb52bdb2abbed399b36aef137086a8df6efee1f"
+  },
+  "trust": [
+    "parser, type checker, interpreter, and SMT translation",
+    "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
+    "Rust compiler, dependencies, host execution environment",
+    "baseline provenance and enforcement supplied by the caller"
+  ]
+}

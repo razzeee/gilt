@@ -1,0 +1,65 @@
+namespace verify
+
+@derive(Copy)
+pub struct PolicyModel {}
+
+fn boundary(i: u64) -> u64 {
+    match i {
+        0 => 0,
+        1 => 1,
+        2 => 7,
+        3 => 18446744073709551614u64,
+        _ => 18446744073709551615u64,
+    }
+}
+
+fn correct_transfer(i: u64) -> bool {
+    let sender = boundary(i % 5)
+    let recipient = boundary(i / 5 % 5)
+    let amount = boundary(i / 25 % 5)
+    let authorized = i >= 125
+    let expected = authorized && sender >= amount && recipient <= 18446744073709551615u64 - amount
+    admit(sender, recipient, amount, authorized) == expected
+}
+
+impl Model<u64, u64> for PolicyModel {
+    fn init(m: Self, mut out: Vec<u64>) { out.push(0) }
+    fn actions(m: Self, s: u64, mut out: Vec<u64>) {
+        for i in 0..33u64 { out.push(i) }
+        if s == 0 { for i in 33..283u64 { out.push(i) } }
+    }
+    fn step(m: Self, s: u64, a: u64) -> Option<u64> {
+        if a >= 33 {
+            if !correct_transfer(a - 33) { return .Some(16) }
+            return .Some(s)
+        }
+        let epoch = (s % 8).to_u8()
+        let ticket = (a % 8).to_u8()
+        let active = s >= 8
+        if a < 8 { return .Some(8 + a) }
+        if a == 32 { return .Some(s % 8) }
+        let matches = active && ticket == epoch
+        if a < 16 {
+            if publish(active, epoch, ticket, false) != matches { return .Some(16) }
+            if publish(active, epoch, ticket, true) != matches { return .Some(16) }
+            if matches { return .Some(s % 8) }
+            return .Some(s)
+        }
+        let retry = a >= 24
+        let keep = pending(active, epoch, ticket, retry)
+        if keep != (active && (!matches || retry)) { return .Some(16) }
+        if keep { return .Some(s) }
+        .Some(s % 8)
+    }
+    fn check(m: Self, s: u64, mut broken: Vec<FailureId>) {
+        if s == 16 {
+            broken.push(FailureId.in_suite("policy", "decision", FailureKind.Custom("mismatch")))
+        }
+    }
+}
+
+test "policy transitions" {
+    let report = spec<PolicyModel, u64, u64>(PolicyModel {}).try_explore(.{ name: "policy" })
+    assert report.verdict is Proof.Proved { .. }
+    assert report.space.states_len() == 16
+}

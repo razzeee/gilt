@@ -1,0 +1,881 @@
+//! Source-level SMT verification. Z3 and this translation are trusted, not a proof kernel.
+use crate::{
+    Diagnostic, Report, baseline,
+    engine::{self, Env, Value},
+    profile,
+    syntax::{Expr, Function, Kind, Program, Type},
+};
+use num_bigint::BigInt;
+use num_traits::Zero;
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    io::{Read, Write},
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use wait_timeout::ChildExt;
+
+const MAX_NODES: usize = 50_000;
+const MAX_OUTPUT: u64 = 4_194_304;
+
+#[derive(Clone, Debug)]
+struct Term {
+    value: String,
+    safe: String,
+}
+
+struct Encoder<'a> {
+    program: &'a Program,
+    definitions: Vec<String>,
+    nodes: usize,
+    mode: ProofMode,
+    assumptions: Vec<String>,
+    callees: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProofMode {
+    Inline,
+    Modular,
+}
+
+fn and(terms: impl IntoIterator<Item = String>) -> String {
+    let terms: Vec<_> = terms.into_iter().collect();
+    match terms.len() {
+        0 => "true".into(),
+        1 => terms[0].clone(),
+        _ => format!("(and {})", terms.join(" ")),
+    }
+}
+
+fn range(value: &str, ty: Type) -> String {
+    ty.maximum().map_or_else(
+        || "true".into(),
+        |max| format!("(and (<= 0 {value}) (<= {value} {max}))"),
+    )
+}
+
+impl Encoder<'_> {
+    fn bind(&mut self, value: String, boolean: bool) -> String {
+        let name = format!("v{}", self.definitions.len());
+        self.definitions.push(format!(
+            "(define-fun {name} () {} {value})",
+            if boolean { "Bool" } else { "Int" }
+        ));
+        name
+    }
+
+    fn term(
+        &mut self,
+        expr: &Expr,
+        env: &BTreeMap<String, String>,
+        spec: bool,
+    ) -> Result<Term, String> {
+        self.nodes += 1;
+        if self.nodes > MAX_NODES {
+            return Err(format!(
+                "symbolic expansion exceeds {MAX_NODES} expression nodes"
+            ));
+        }
+        let result = match &expr.kind {
+            Kind::Number(n) => Term {
+                value: n.to_string(),
+                safe: "true".into(),
+            },
+            Kind::Bool(b) => Term {
+                value: b.to_string(),
+                safe: "true".into(),
+            },
+            Kind::Name(name) => Term {
+                value: env.get(name).ok_or("unbound symbolic variable")?.clone(),
+                safe: "true".into(),
+            },
+            Kind::Not(e) => {
+                let e = self.term(e, env, spec)?;
+                Term {
+                    value: format!("(not {})", e.value),
+                    safe: e.safe,
+                }
+            }
+            Kind::If(c, a, b) => {
+                let c = self.term(c, env, spec)?;
+                let a = self.term(a, env, spec)?;
+                let b = self.term(b, env, spec)?;
+                Term {
+                    value: format!("(ite {} {} {})", c.value, a.value, b.value),
+                    safe: and([c.safe, format!("(ite {} {} {})", c.value, a.safe, b.safe)]),
+                }
+            }
+            Kind::Binary(op, a, b) => {
+                let a = self.term(a, env, spec)?;
+                let b = self.term(b, env, spec)?;
+                let mut safe = vec![a.safe.clone()];
+                safe.push(match op.as_str() {
+                    "&&" => format!("(=> {} {})", a.value, b.safe),
+                    "||" => format!("(=> (not {}) {})", a.value, b.safe),
+                    _ => b.safe.clone(),
+                });
+                let value = match op.as_str() {
+                    "&&" => format!("(and {} {})", a.value, b.value),
+                    "||" => format!("(or {} {})", a.value, b.value),
+                    "==" => format!("(= {} {})", a.value, b.value),
+                    "!=" => format!("(not (= {} {}))", a.value, b.value),
+                    "/" | "%" => {
+                        safe.push(format!("(not (= {} 0))", b.value));
+                        // SMT integer division is not truncation toward zero for negatives.
+                        let abs_a = format!("(ite (>= {0} 0) {0} (- {0}))", a.value);
+                        let abs_b = format!("(ite (>= {0} 0) {0} (- {0}))", b.value);
+                        let quotient = self.bind(format!("(div {abs_a} {abs_b})"), false);
+                        let truncated = self.bind(
+                            format!(
+                                "(ite (= (>= {} 0) (>= {} 0)) {quotient} (- {quotient}))",
+                                a.value, b.value
+                            ),
+                            false,
+                        );
+                        if op == "/" {
+                            truncated
+                        } else {
+                            format!("(- {} (* {} {truncated}))", a.value, b.value)
+                        }
+                    }
+                    _ => format!("({op} {} {})", a.value, b.value),
+                };
+                let value = self.bind(value, expr.ty == Some(Type::Bool));
+                if !spec && ["+", "-", "*", "/", "%"].contains(&op.as_str()) {
+                    safe.push(range(&value, expr.ty.unwrap()));
+                }
+                Term {
+                    value,
+                    safe: and(safe),
+                }
+            }
+            Kind::Call(name, args) => {
+                let function = self
+                    .program
+                    .functions
+                    .iter()
+                    .find(|f| f.name == *name)
+                    .unwrap()
+                    .clone();
+                let mut arguments = BTreeMap::new();
+                let mut safety = Vec::new();
+                for (arg, (name, ty)) in args.iter().zip(&function.params) {
+                    let arg = self.term(arg, env, spec)?;
+                    safety.extend([arg.safe, range(&arg.value, *ty)]);
+                    arguments.insert(name.clone(), arg.value);
+                }
+                let pre = self.contracts(&function.requires, &arguments)?;
+                safety.extend([pre.safe, pre.value]);
+                if self.mode == ProofMode::Modular {
+                    self.callees.insert(name.clone());
+                    // A deterministic abstract function, constrained only by its verified contract.
+                    // All assumptions are guarded by argument validity and the call precondition.
+                    let names = function
+                        .params
+                        .iter()
+                        .map(|(n, _)| arguments[n].clone())
+                        .collect::<Vec<_>>();
+                    let symbol = format!("callee_{}", function.name);
+                    let application = if names.is_empty() {
+                        symbol
+                    } else {
+                        format!("({symbol} {})", names.join(" "))
+                    };
+                    let value = self.bind(application, function.returns == Type::Bool);
+                    let guard = self.bind(and(safety), true);
+                    arguments.insert("result".into(), value.clone());
+                    let post = self.contracts(&function.ensures, &arguments)?;
+                    self.assumptions.push(format!(
+                        "(=> {guard} {})",
+                        and([range(&value, function.returns), post.safe, post.value])
+                    ));
+                    Term { value, safe: guard }
+                } else {
+                    let body = self.term(&function.body, &arguments, false)?;
+                    arguments.insert("result".into(), body.value.clone());
+                    let post = self.contracts(&function.ensures, &arguments)?;
+                    safety.extend([body.safe, post.safe, post.value]);
+                    Term {
+                        value: body.value,
+                        safe: and(safety),
+                    }
+                }
+            }
+        };
+        Ok(Term {
+            value: self.bind(result.value, expr.ty == Some(Type::Bool)),
+            safe: self.bind(result.safe, true),
+        })
+    }
+
+    fn contracts(
+        &mut self,
+        clauses: &[Expr],
+        env: &BTreeMap<String, String>,
+    ) -> Result<Term, String> {
+        let mut result = Term {
+            value: "true".into(),
+            safe: "true".into(),
+        };
+        for clause in clauses {
+            let next = self.term(clause, env, true)?;
+            result.safe = self.bind(
+                and([result.safe, format!("(=> {} {})", result.value, next.safe)]),
+                true,
+            );
+            result.value = self.bind(and([result.value, next.value]), true);
+        }
+        Ok(result)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct FunctionProof {
+    pub name: String,
+    pub status: &'static str,
+    pub non_vacuity: String,
+    pub counterexample_query: String,
+    pub counterexample_replayed: bool,
+    pub dependencies: Vec<String>,
+    pub concrete_counterexample_query: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProofReport {
+    pub schema_version: u32,
+    pub semantics: &'static str,
+    pub source_sha256: String,
+    pub baseline_sha256: Option<String>,
+    pub solver: String,
+    pub status: &'static str,
+    pub functions: Vec<FunctionProof>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub tests_passed: usize,
+    pub query_sha256: BTreeMap<String, String>,
+    pub trust: Vec<&'static str>,
+    pub solver_queries: usize,
+    pub cache_hits: usize,
+    pub elapsed_ms: f64,
+    pub proof_mode: ProofMode,
+}
+
+pub struct ProofRun {
+    pub(crate) counterexample_owners: BTreeMap<usize, String>,
+    pub report: ProofReport,
+    pub queries: BTreeMap<String, String>,
+}
+
+impl ProofRun {
+    fn fail(&mut self, diagnostic: Diagnostic) {
+        self.report.status = "failed";
+        self.report.diagnostics.push(diagnostic);
+    }
+
+    pub fn save(
+        &self,
+        directory: &Path,
+        source: &str,
+        baseline: Option<&str>,
+    ) -> Result<(), String> {
+        if baseline::hash(source) != self.report.source_sha256
+            || baseline.map(baseline::hash) != self.report.baseline_sha256
+            || self
+                .queries
+                .iter()
+                .map(|(name, query)| (name.clone(), baseline::hash(query)))
+                .collect::<BTreeMap<_, _>>()
+                != self.report.query_sha256
+        {
+            return Err("evidence inputs do not match the proof report hashes".into());
+        }
+        fs::create_dir(directory).map_err(|e| format!("evidence directory must be new: {e}"))?;
+        fs::write(directory.join("source.proof"), source).map_err(|e| e.to_string())?;
+        if let Some(baseline) = baseline {
+            fs::write(directory.join("baseline.json"), baseline).map_err(|e| e.to_string())?;
+        }
+        for (name, query) in &self.queries {
+            fs::write(directory.join(name), query).map_err(|e| e.to_string())?;
+        }
+        fs::write(
+            directory.join("report.json"),
+            serde_json::to_vec_pretty(&self.report).unwrap(),
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+pub fn solver_path() -> String {
+    env::var("GILT_Z3")
+        .or_else(|_| env::var("PROOF_Z3"))
+        .unwrap_or_else(|_| "z3".into())
+}
+
+pub(crate) fn process(solver: &str, args: &[&str], input: &str) -> Result<String, String> {
+    let spawn = profile::span("proof.spawn");
+    let mut child = Command::new(solver)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start Z3 `{solver}`: {e}"))?;
+    drop(spawn);
+    profile::count("proof.sent_bytes", input.len());
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let input = input.to_owned();
+    let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout
+            .take(MAX_OUTPUT + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    let errors = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr
+            .take(MAX_OUTPUT + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    let timed_out = match child.wait_timeout(Duration::from_secs(10)) {
+        Ok(Some(_)) => false,
+        Ok(None) | Err(_) => {
+            let _ = child.kill();
+            true
+        }
+    };
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let written = writer.join().map_err(|_| "solver writer thread failed")?;
+    let stdout = reader
+        .join()
+        .map_err(|_| "solver reader thread failed")?
+        .map_err(|e| e.to_string())?;
+    let stderr = errors
+        .join()
+        .map_err(|_| "solver stderr thread failed")?
+        .map_err(|e| e.to_string())?;
+    if timed_out {
+        return Err("solver wall-clock deadline exceeded; inconclusive".into());
+    }
+    written.map_err(|e| e.to_string())?;
+    if stdout.len() as u64 > MAX_OUTPUT || stderr.len() as u64 > MAX_OUTPUT {
+        return Err("solver output limit exceeded".into());
+    }
+    if !status.success() || !stderr.is_empty() {
+        return Err(format!(
+            "solver failed: {}",
+            String::from_utf8_lossy(&stderr)
+        ));
+    }
+    String::from_utf8(stdout).map_err(|e| e.to_string())
+}
+
+fn solve(solver: &str, query: &str) -> Result<String, String> {
+    let output = process(solver, &["-in", "-smt2"], query)?;
+    match output.trim() {
+        "sat" | "unsat" | "unknown" => Ok(output.trim().into()),
+        _ => Err(format!("invalid solver response: {output}")),
+    }
+}
+
+fn model(solver: &str, query: &str, function: &Function) -> Result<(Env, String), String> {
+    if function.params.is_empty() {
+        return Ok((Env::new(), query.into()));
+    }
+    let names = (0..function.params.len())
+        .map(|i| format!("p{i}"))
+        .collect::<Vec<_>>();
+    let query = format!("{query}(get-value ({}))\n", names.join(" "));
+    let output = process(solver, &["-in", "-smt2"], &query)?;
+    let tokens: Vec<_> = output
+        .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if tokens.first() != Some(&"sat") || tokens.len() != 1 + 2 * names.len() {
+        return Err("invalid counterexample model".into());
+    }
+    let mut env = Env::new();
+    for (i, (name, ty)) in function.params.iter().enumerate() {
+        if tokens[1 + 2 * i] != names[i] {
+            return Err("unexpected model variable".into());
+        }
+        let raw = tokens[2 + 2 * i];
+        let value = if *ty == Type::Bool {
+            Value::Bool(match raw {
+                "true" => true,
+                "false" => false,
+                _ => return Err("invalid model boolean".into()),
+            })
+        } else {
+            let value: BigInt = raw.parse().map_err(|_| "invalid model integer")?;
+            if value < BigInt::zero() || value > ty.maximum().unwrap() {
+                return Err("model input outside declared domain".into());
+            }
+            Value::Number(value)
+        };
+        env.insert(name.clone(), value);
+    }
+    Ok((env, query))
+}
+
+fn queries(
+    program: &Program,
+    function: &Function,
+    mode: ProofMode,
+) -> Result<(String, String, usize), String> {
+    let _encode = profile::span("proof.encode");
+    let mut encoder = Encoder {
+        program,
+        definitions: Vec::new(),
+        nodes: 0,
+        mode,
+        assumptions: Vec::new(),
+        callees: BTreeSet::new(),
+    };
+    let mut env = BTreeMap::new();
+    let mut declarations = String::new();
+    let mut domains = Vec::new();
+    for (i, (name, ty)) in function.params.iter().enumerate() {
+        let symbol = format!("p{i}");
+        declarations.push_str(&format!(
+            "(declare-const {symbol} {})\n",
+            if *ty == Type::Bool { "Bool" } else { "Int" }
+        ));
+        domains.push(range(&symbol, *ty));
+        env.insert(name.clone(), symbol);
+    }
+    // Non-vacuity must refer to actual implementations, not existential abstract results.
+    // Compile only preconditions here, avoiding expansion of the function's entire body.
+    let concrete_reachability = if mode == ProofMode::Modular {
+        let mut concrete = Encoder {
+            program,
+            definitions: Vec::new(),
+            nodes: 0,
+            mode: ProofMode::Inline,
+            assumptions: Vec::new(),
+            callees: BTreeSet::new(),
+        };
+        let pre = concrete.contracts(&function.requires, &env)?;
+        Some(format!(
+            "; {}: {} concrete admission\n(set-logic ALL)\n(set-option :timeout 5000)\n{declarations}{}\n(assert {})\n(assert (and {} {}))\n(check-sat)\n",
+            baseline::SEMANTICS,
+            function.name,
+            concrete.definitions.join("\n"),
+            and(domains.clone()),
+            pre.safe,
+            pre.value
+        ))
+    } else {
+        None
+    };
+    let pre = encoder.contracts(&function.requires, &env)?;
+    let body = encoder.term(&function.body, &env, false)?;
+    env.insert("result".into(), body.value);
+    let post = encoder.contracts(&function.ensures, &env)?;
+    for name in encoder.callees {
+        let f = program.functions.iter().find(|f| f.name == name).unwrap();
+        let sort = |t: Type| if t == Type::Bool { "Bool" } else { "Int" };
+        declarations.push_str(&format!(
+            "(declare-fun callee_{} ({}) {})\n",
+            f.name,
+            f.params
+                .iter()
+                .map(|(_, t)| sort(*t))
+                .collect::<Vec<_>>()
+                .join(" "),
+            sort(f.returns)
+        ));
+    }
+    let mut prefix = format!(
+        "; {}: {}\n(set-logic ALL)\n(set-option :timeout 5000)\n{declarations}{}\n(assert {})\n",
+        baseline::SEMANTICS,
+        function.name,
+        encoder.definitions.join("\n"),
+        and(domains)
+    );
+    if mode == ProofMode::Modular {
+        prefix.push_str(&format!(
+            "; modular: facts from independently verified callees\n(assert {})\n",
+            and(encoder.assumptions)
+        ));
+    }
+    let reachability = concrete_reachability.unwrap_or_else(|| {
+        format!(
+            "{prefix}(assert (and {} {}))\n(check-sat)\n",
+            pre.safe, pre.value
+        )
+    });
+    let failure = format!(
+        "{prefix}(assert (or (not {}) (and {} (not (and {} {} {})))))\n(check-sat)\n",
+        pre.safe, pre.value, body.safe, post.safe, post.value
+    );
+    Ok((reachability, failure, prefix.len()))
+}
+
+/// Session-local cache: no externally supplied proof results are accepted.
+pub struct Verifier {
+    solver: String,
+    cache: BTreeMap<String, String>,
+    mode: ProofMode,
+}
+
+impl Verifier {
+    pub fn new(solver: &str) -> Self {
+        Self {
+            solver: solver.into(),
+            cache: BTreeMap::new(),
+            mode: ProofMode::Inline,
+        }
+    }
+
+    pub fn modular(solver: &str) -> Self {
+        Self {
+            solver: solver.into(),
+            cache: BTreeMap::new(),
+            mode: ProofMode::Modular,
+        }
+    }
+
+    pub fn prove(&mut self, source: &str, protected: Option<&str>) -> ProofRun {
+        let _proof = profile::span("proof.total");
+        profile::count("proof.source_bytes", source.len());
+        let start = Instant::now();
+        let mut run = prove_cached(source, protected, &self.solver, &mut self.cache, self.mode);
+        run.report.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        profile::count("proof.solver_queries", run.report.solver_queries);
+        profile::count("proof.cache_hits", run.report.cache_hits);
+        run
+    }
+}
+
+pub fn prove(source: &str, protected: Option<&str>, solver: &str) -> ProofRun {
+    Verifier::new(solver).prove(source, protected)
+}
+
+fn cached_solve(
+    solver: &str,
+    query: &str,
+    cache: &mut BTreeMap<String, String>,
+    report: &mut ProofReport,
+) -> Result<String, String> {
+    let key = format!("{}\n{query}", report.solver);
+    if let Some(result) = cache.get(&key) {
+        report.cache_hits += 1;
+        return Ok(result.clone());
+    }
+    report.solver_queries += 1;
+    let result = {
+        let _solve = profile::span("proof.solve");
+        solve(solver, query)?
+    };
+    remember(cache, key, &result);
+    Ok(result)
+}
+
+fn remember(cache: &mut BTreeMap<String, String>, key: String, result: &str) {
+    if result != "unknown" {
+        if cache.len() >= 4096 {
+            profile::count("proof.cache_clears", 1);
+            cache.clear();
+        }
+        profile::count("proof.cache_insert_bytes", key.len() + result.len());
+        cache.insert(key, result.to_owned());
+    }
+}
+
+fn solve_pair(
+    solver: &str,
+    reach: &str,
+    failure: &str,
+    shared: usize,
+    cache: &mut BTreeMap<String, String>,
+    report: &mut ProofReport,
+) -> Result<(String, String), String> {
+    let first = format!("{}\n{reach}", report.solver);
+    let second = format!("{}\n{failure}", report.solver);
+    if report.proof_mode == ProofMode::Modular
+        || cache.contains_key(&first)
+        || cache.contains_key(&second)
+    {
+        return Ok((
+            cached_solve(solver, reach, cache, report)?,
+            cached_solve(solver, failure, cache, report)?,
+        ));
+    }
+    let (prefix, admission) = reach.split_at(shared);
+    let violation = failure
+        .strip_prefix(prefix)
+        .ok_or("inconsistent inline proof prefix")?;
+    let input = format!("{prefix}(push 1)\n{admission}(pop 1)\n{violation}");
+    report.solver_queries += 2;
+    let _solve = profile::span("proof.solve");
+    let output = process(solver, &["-in", "-smt2"], &input)?;
+    let mut lines = output.lines();
+    let answer = |line: Option<&str>| match line {
+        Some(s @ ("sat" | "unsat" | "unknown")) => Ok(s.to_owned()),
+        _ => Err("expected two solver responses"),
+    };
+    let a = answer(lines.next())?;
+    let b = answer(lines.next())?;
+    if lines.next().is_some() {
+        return Err("unexpected extra solver response".into());
+    }
+    remember(cache, first, &a);
+    remember(cache, second, &b);
+    Ok((a, b))
+}
+
+fn prove_cached(
+    source: &str,
+    protected: Option<&str>,
+    solver: &str,
+    cache: &mut BTreeMap<String, String>,
+    mode: ProofMode,
+) -> ProofRun {
+    let mut run = ProofRun {
+        counterexample_owners: BTreeMap::new(),
+        report: ProofReport {
+            schema_version: 1,
+            semantics: baseline::SEMANTICS,
+            source_sha256: baseline::hash(source),
+            baseline_sha256: protected.map(baseline::hash),
+            solver: String::new(),
+            status: "passed",
+            functions: Vec::new(),
+            diagnostics: Vec::new(),
+            tests_passed: 0,
+            query_sha256: BTreeMap::new(),
+            trust: vec![
+                "parser, type checker, interpreter, and SMT translation",
+                "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
+                "Rust compiler, dependencies, host execution environment",
+                "baseline provenance and enforcement supplied by the caller",
+            ],
+            solver_queries: 0,
+            cache_hits: 0,
+            elapsed_ms: 0.0,
+            proof_mode: mode,
+        },
+        queries: BTreeMap::new(),
+    };
+    let mut program = match crate::syntax::parse(source) {
+        Ok(p) => p,
+        Err(e) => {
+            run.fail(e);
+            return run;
+        }
+    };
+    if let Err(e) = engine::validate(&mut program) {
+        run.fail(e);
+        return run;
+    }
+    if let Some(protected) = protected
+        && let Err(e) = baseline::compare(&program, protected)
+    {
+        run.fail(e);
+        return run;
+    }
+    if program.functions.is_empty() {
+        run.fail(Diagnostic::new(
+            "no-theorems",
+            "prove requires at least one function",
+            0,
+            0,
+        ));
+        return run;
+    }
+    let version = {
+        let _version = profile::span("proof.solver_version");
+        process(solver, &["-version"], "")
+    };
+    match version {
+        Ok(version) if version.trim().starts_with("Z3 version ") => {
+            run.report.solver = version.trim().into()
+        }
+        Ok(_) => {
+            run.fail(Diagnostic::new(
+                "solver",
+                "unrecognized Z3 version response",
+                0,
+                0,
+            ));
+            return run;
+        }
+        Err(e) => {
+            run.fail(Diagnostic::new("solver", e, 0, 0));
+            return run;
+        }
+    }
+    let order = if mode == ProofMode::Modular {
+        dependency_order(&program)
+    } else {
+        (0..program.functions.len()).collect()
+    };
+    for index in order {
+        let function = &program.functions[index];
+        let _function = profile::function(&function.name);
+        let dependencies = engine::dependencies(function)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut result = FunctionProof {
+            name: function.name.clone(),
+            status: "inconclusive",
+            non_vacuity: "not-run".into(),
+            counterexample_query: "not-run".into(),
+            counterexample_replayed: false,
+            dependencies,
+            concrete_counterexample_query: None,
+        };
+        if mode == ProofMode::Modular
+            && result.dependencies.iter().any(|name| {
+                !run.report
+                    .functions
+                    .iter()
+                    .any(|f| f.name == *name && f.status == "verified")
+            })
+        {
+            result.status = "blocked";
+            run.fail(Diagnostic::new(
+                "dependency-unverified",
+                format!(
+                    "`{}` depends on a function whose modular proof did not pass",
+                    function.name
+                ),
+                function.body.start,
+                function.body.end,
+            ));
+            run.report.functions.push(result);
+            continue;
+        }
+        let outcome = (|| -> Result<(), String> {
+            let (reach, failure, shared) = queries(&program, function, mode)?;
+            run.queries
+                .insert(format!("{}.reachable.smt2", function.name), reach.clone());
+            run.queries
+                .insert(format!("{}.violation.smt2", function.name), failure.clone());
+            (result.non_vacuity, result.counterexample_query) =
+                solve_pair(solver, &reach, &failure, shared, cache, &mut run.report)?;
+            if result.counterexample_query == "sat" {
+                let concrete_failure = if mode == ProofMode::Modular {
+                    let (_, concrete, _) = queries(&program, function, ProofMode::Inline)?;
+                    run.queries.insert(
+                        format!("{}.concrete-violation.smt2", function.name),
+                        concrete.clone(),
+                    );
+                    let answer = cached_solve(solver, &concrete, cache, &mut run.report)?;
+                    result.concrete_counterexample_query = Some(answer.clone());
+                    if answer == "unsat" {
+                        run.fail(Diagnostic::new("contract-insufficient", format!("`{}` is correct under concrete expansion, but cannot be proved using only its callees' published guarantees; strengthen those contracts explicitly", function.name), function.body.start, function.body.end));
+                        return Ok(());
+                    }
+                    if answer != "sat" {
+                        return Err(
+                            "abstract counterexample found, but concrete classification is unknown"
+                                .into(),
+                        );
+                    }
+                    concrete
+                } else {
+                    failure.clone()
+                };
+                if !function.params.is_empty() {
+                    run.report.solver_queries += 1;
+                }
+                let (inputs, query) = {
+                    let _model = profile::span("proof.model");
+                    model(solver, &concrete_failure, function)?
+                };
+                run.queries
+                    .insert(format!("{}.counterexample.smt2", function.name), query);
+                let failure = engine::replay(function, &inputs, &program);
+                let Some(mut failure) = failure else {
+                    return Err("solver counterexample did not reproduce in the interpreter".into());
+                };
+                if failure.code == "execution-limit" {
+                    return Err(failure.message);
+                }
+                run.counterexample_owners
+                    .insert(run.report.diagnostics.len(), function.name.clone());
+                failure.counterexample = Some(inputs);
+                result.counterexample_replayed = true;
+                result.status = "failed";
+                run.fail(failure);
+            } else if result.non_vacuity == "unsat" {
+                result.status = "failed";
+                run.fail(Diagnostic::new(
+                    "vacuous-contract",
+                    format!("`{}` admits no inputs", function.name),
+                    function.body.start,
+                    function.body.end,
+                ));
+            } else if result.non_vacuity == "sat" && result.counterexample_query == "unsat" {
+                result.status = "verified";
+            } else {
+                return Err("solver returned unknown; no proof established".into());
+            }
+            Ok(())
+        })();
+        if let Err(e) = outcome {
+            run.fail(Diagnostic::new(
+                "proof-inconclusive",
+                format!("{}: {e}", function.name),
+                function.body.start,
+                function.body.end,
+            ));
+        }
+        run.report.functions.push(result);
+    }
+    let mut tests = Report::default();
+    engine::run_tests(&program, &mut tests);
+    run.report.tests_passed = tests.tests_passed;
+    for diagnostic in tests.diagnostics {
+        run.fail(diagnostic);
+    }
+    run.report.query_sha256 = run
+        .queries
+        .iter()
+        .map(|(name, query)| (name.clone(), baseline::hash(query)))
+        .collect();
+    run
+}
+
+fn dependency_order(program: &Program) -> Vec<usize> {
+    fn visit(
+        index: usize,
+        program: &Program,
+        seen: &mut std::collections::BTreeSet<usize>,
+        order: &mut Vec<usize>,
+    ) {
+        if !seen.insert(index) {
+            return;
+        }
+        for name in engine::dependencies(&program.functions[index]) {
+            visit(
+                program
+                    .functions
+                    .iter()
+                    .position(|f| f.name == name)
+                    .unwrap(),
+                program,
+                seen,
+                order,
+            );
+        }
+        order.push(index);
+    }
+    let mut order = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for index in 0..program.functions.len() {
+        visit(index, program, &mut seen, &mut order);
+    }
+    order
+}

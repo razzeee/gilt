@@ -1,0 +1,9 @@
+fn identifier_len(first: u8, second: u8) -> u8
+    ensures result == if (65 <= first && first <= 90) || first == 95 || (97 <= first && first <= 122) {
+        if (65 <= second && second <= 90) || second == 95 || (97 <= second && second <= 122) || (48 <= second && second <= 57) { 2 } else { 1 }
+    } else { 0 };
+{
+    if identifier_start(first) {
+        if identifier_continue(second) { 2 } else { 1 }
+    } else { 0 }
+}

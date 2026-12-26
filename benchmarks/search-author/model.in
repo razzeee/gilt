@@ -1,0 +1,36 @@
+@derive(Copy, Eq, Hash)
+pub struct Snap { pub epoch: u8, pub active: bool, pub payload: u8, pub bad: bool }
+@derive(Copy)
+pub struct Event { pub kind: u8, pub ticket: u8, pub value: u8, pub retry: bool }
+@derive(Copy)
+pub struct SearchModel {}
+impl Model<Snap, Event> for SearchModel {
+    fn init(m: Self, mut out: Vec<Snap>) {
+        out.push(Snap {epoch: 0, active: false, payload: 0, bad: false})
+    }
+    fn actions(m: Self, s: Snap, mut out: Vec<Event>) {
+        let kinds: [u8] = KINDS
+        let tickets: [u8] = TICKETS
+        let values: [u8] = VALUES
+        for k in kinds {
+            for t in tickets {
+                for v in values {
+                    out.push(Event {kind: k, ticket: t, value: v, retry: false})
+                    out.push(Event {kind: k, ticket: t, value: v, retry: true})
+                }
+            }
+        }
+    }
+    fn step(m: Self, s: Snap, a: Event) -> Option<Snap> {
+        let next = update(s.epoch, s.active, s.payload, a.kind, a.ticket, a.value, a.retry)
+        let ok = invariant(s.epoch, s.active, s.payload, a.kind, a.ticket, a.value, a.retry, next)
+        .Some(Snap {epoch: next.epoch, active: next.active, payload: next.payload, bad: !ok})
+    }
+    fn check(m: Self, s: Snap, mut broken: Vec<FailureId>) {
+        if s.bad { broken.push(FailureId.in_suite("search", "update", FailureKind.Custom("invariant"))) }
+    }
+}
+test "search model" {
+    let report = spec<SearchModel, Snap, Event>(SearchModel {}).try_explore(.{ name: "search" })
+    assert report.verdict is Proof.Proved { .. }
+}

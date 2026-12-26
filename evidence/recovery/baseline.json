@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "functions": {
+    "can_transfer": {
+      "parameters": [
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ]
+      ],
+      "returns": "bool",
+      "requires": [],
+      "ensures": [
+        "(result == ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient))))"
+      ]
+    },
+    "credit": {
+      "parameters": [
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ]
+      ],
+      "returns": "u64",
+      "requires": [],
+      "ensures": [
+        "(result == if can_transfer(sender, recipient, amount, authorized) { (recipient + amount) } else { recipient })"
+      ]
+    },
+    "debit": {
+      "parameters": [
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ]
+      ],
+      "returns": "u64",
+      "requires": [],
+      "ensures": [
+        "(result == if can_transfer(sender, recipient, amount, authorized) { (sender - amount) } else { sender })"
+      ]
+    },
+    "recover_recipient": {
+      "parameters": [
+        [
+          "observed",
+          "u64"
+        ],
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ],
+        [
+          "committed",
+          "bool"
+        ]
+      ],
+      "returns": "u64",
+      "requires": [],
+      "ensures": [
+        "(result == if committed { credit(sender, recipient, amount, authorized) } else { recipient })"
+      ]
+    },
+    "recover_sender": {
+      "parameters": [
+        [
+          "observed",
+          "u64"
+        ],
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ],
+        [
+          "committed",
+          "bool"
+        ]
+      ],
+      "returns": "u64",
+      "requires": [],
+      "ensures": [
+        "(result == if committed { debit(sender, recipient, amount, authorized) } else { sender })"
+      ]
+    },
+    "recovery_laws": {
+      "parameters": [
+        [
+          "observed_sender",
+          "u64"
+        ],
+        [
+          "observed_recipient",
+          "u64"
+        ],
+        [
+          "sender",
+          "u64"
+        ],
+        [
+          "recipient",
+          "u64"
+        ],
+        [
+          "amount",
+          "u64"
+        ],
+        [
+          "authorized",
+          "bool"
+        ],
+        [
+          "committed",
+          "bool"
+        ]
+      ],
+      "returns": "bool",
+      "requires": [],
+      "ensures": [
+        "result",
+        "((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) + recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed)) == (sender + recipient))",
+        "if committed { ((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) == debit(sender, recipient, amount, authorized)) && (recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed) == credit(sender, recipient, amount, authorized))) } else { ((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) == sender) && (recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed) == recipient)) }",
+        "(recover_sender(recover_sender(observed_sender, sender, recipient, amount, authorized, committed), sender, recipient, amount, authorized, committed) == recover_sender(observed_sender, sender, recipient, amount, authorized, committed))",
+        "(recover_recipient(recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed), sender, recipient, amount, authorized, committed) == recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed))",
+        "(authorized || ((recover_sender(observed_sender, sender, recipient, amount, authorized, committed) == sender) && (recover_recipient(observed_recipient, sender, recipient, amount, authorized, committed) == recipient)))"
+      ]
+    }
+  }
+}

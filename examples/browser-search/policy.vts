@@ -1,0 +1,11 @@
+// TypeScript-shaped verified subset; u64 values cross the JS boundary as bigint.
+export function nextEpoch(epoch: u64): u64 {
+    requires(epoch < 18446744073709551615n);
+    ensures(result === epoch + 1n);
+    return epoch + 1n;
+}
+
+export function canPublish(current: u64, ticket: u64, active: boolean): boolean {
+    ensures(result === (active && current === ticket));
+    return active && current === ticket;
+}

@@ -1,0 +1,21 @@
+fn increment(x: u8) -> u8
+    requires (x < 255);
+    ensures (result == (x + 1));
+{
+    (x + 1)
+}
+
+fn saturating_increment(x: u8) -> u8
+    ensures (result >= x);
+    ensures (result == if (x < 255) { (x + 1) } else { 255 });
+{
+    if (x < 255) { (x + 1) } else { 255 }
+}
+
+test increment_zero {
+    (increment(0) == 1)
+}
+
+test saturation_boundary {
+    (saturating_increment(255) == 255)
+}

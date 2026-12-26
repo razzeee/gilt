@@ -1,0 +1,22 @@
+program {
+    let count = arg(1) % 257;
+    let probe = arg(2) % 256;
+    let values[256];
+    let i = 0;
+    while i < count
+        invariant i <= count;
+        invariant probe >= i || values[probe] == probe + 1;
+        invariant probe < i || values[probe] == 0;
+        decreases count - i;
+    {
+        values[i] = i + 1;
+        i = i + 1;
+    }
+    assert(i == count);
+    if probe < count {
+        assert(values[probe] == probe + 1);
+    } else {
+        assert(values[probe] == 0);
+    }
+    print(values[probe]);
+}

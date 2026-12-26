@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "functions": {
+    "invariant": {
+      "parameters": [],
+      "returns": "bool",
+      "requires": [],
+      "ensures": [
+        "result"
+      ]
+    },
+    "left": {
+      "parameters": [],
+      "returns": "u8",
+      "requires": [],
+      "ensures": [
+        "(result <= 1)"
+      ]
+    },
+    "right": {
+      "parameters": [],
+      "returns": "u8",
+      "requires": [],
+      "ensures": [
+        "(result <= 1)"
+      ]
+    }
+  }
+}

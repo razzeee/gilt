@@ -1,0 +1,10 @@
+{
+  "platform": "linux-x86_64",
+  "verus_release": "0.2026.10.04.426d8b0",
+  "url": "https://github.com/verus-lang/verus/releases/download/release/0.2026.10.04.426d8b0/verus-0.2026.10.04.426d8b0-x86-linux.zip",
+  "sha256": "624018662868563a7bec0dd07be5e4dd0c3d61124b4b55105765884bf2d4d1a0",
+  "rust_toolchain": "1.98.1-x86_64-unknown-linux-gnu",
+  "sandbox": "bubblewrap with user, PID and network namespaces; startup probes mandatory",
+  "model": "openai/gpt-6-astra#medium",
+  "source_of_installation_instructions": "https://github.com/verus-lang/verus/blob/main/INSTALL.md"
+}

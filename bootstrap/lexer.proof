@@ -1,0 +1,23 @@
+fn whitespace(byte: u8) -> bool
+    ensures result == (byte == 9 || byte == 10 || byte == 12 || byte == 13 || byte == 32);
+{
+    (byte >= 9 && byte <= 13 && byte != 11) || byte == 32
+}
+
+fn digit(byte: u8) -> bool
+    ensures result == (48 <= byte && byte <= 57);
+{
+    byte >= 48 && byte < 58
+}
+
+fn identifier_start(byte: u8) -> bool
+    ensures result == ((65 <= byte && byte <= 90) || byte == 95 || (97 <= byte && byte <= 122));
+{
+    byte == 95 || (byte >= 65 && byte < 91) || (byte >= 97 && byte < 123)
+}
+
+fn identifier_continue(byte: u8) -> bool
+    ensures result == (identifier_start(byte) || digit(byte));
+{
+    digit(byte) || identifier_start(byte)
+}

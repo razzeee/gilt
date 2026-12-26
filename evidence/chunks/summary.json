@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "kind": "synthetic-chunk-merge-demonstration",
+  "textual_merge_conflicts": 1,
+  "disjoint_structural_merge": "passed",
+  "semantic_interference": "rejected",
+  "results": [
+    {
+      "scenario": "left",
+      "status": "passed",
+      "applied_functions": [
+        "debit"
+      ],
+      "impacted_functions": [
+        "debit",
+        "transfer_laws"
+      ],
+      "solver_queries": 12,
+      "cache_hits": 4
+    },
+    {
+      "scenario": "right",
+      "status": "passed",
+      "applied_functions": [
+        "credit"
+      ],
+      "impacted_functions": [
+        "credit",
+        "transfer_laws"
+      ],
+      "solver_queries": 12,
+      "cache_hits": 4
+    },
+    {
+      "scenario": "structural-merge",
+      "status": "passed",
+      "applied_functions": [
+        "credit",
+        "debit"
+      ],
+      "impacted_functions": [
+        "credit",
+        "debit",
+        "transfer_laws"
+      ],
+      "solver_queries": 18,
+      "cache_hits": 14
+    },
+    {
+      "scenario": "reverse-order",
+      "status": "passed",
+      "applied_functions": [
+        "credit",
+        "debit"
+      ],
+      "impacted_functions": [
+        "credit",
+        "debit",
+        "transfer_laws"
+      ],
+      "solver_queries": 18,
+      "cache_hits": 14
+    },
+    {
+      "scenario": "stale",
+      "status": "failed",
+      "applied_functions": [],
+      "impacted_functions": [],
+      "solver_queries": 0,
+      "cache_hits": 0
+    },
+    {
+      "scenario": "global-baseline",
+      "status": "passed",
+      "applied_functions": [],
+      "impacted_functions": [],
+      "solver_queries": 6,
+      "cache_hits": 0
+    },
+    {
+      "scenario": "global-left",
+      "status": "passed",
+      "applied_functions": [
+        "left"
+      ],
+      "impacted_functions": [
+        "invariant",
+        "left"
+      ],
+      "solver_queries": 10,
+      "cache_hits": 2
+    },
+    {
+      "scenario": "global-right",
+      "status": "passed",
+      "applied_functions": [
+        "right"
+      ],
+      "impacted_functions": [
+        "invariant",
+        "right"
+      ],
+      "solver_queries": 10,
+      "cache_hits": 2
+    },
+    {
+      "scenario": "semantic-interference",
+      "status": "failed",
+      "applied_functions": [
+        "left",
+        "right"
+      ],
+      "impacted_functions": [
+        "invariant",
+        "left",
+        "right"
+      ],
+      "solver_queries": 16,
+      "cache_hits": 8
+    }
+  ],
+  "limitations": [
+    "constructed line-conflict example, not a real-world conflict-rate benchmark",
+    "function-body chunks only; no arbitrary Git merge driver"
+  ]
+}

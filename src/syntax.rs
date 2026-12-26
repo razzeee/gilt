@@ -1,0 +1,515 @@
+use crate::Diagnostic;
+use num_bigint::BigInt;
+use std::fmt::{self, Display};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    U8,
+    U64,
+    Bool,
+    /// Internal type for specification integers and unresolved numeric literals.
+    Int,
+}
+
+impl Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::U8 => "u8",
+            Self::U64 => "u64",
+            Self::Bool => "bool",
+            Self::Int => "int",
+        })
+    }
+}
+
+impl Type {
+    pub fn maximum(self) -> Option<BigInt> {
+        match self {
+            Self::U8 => Some(255.into()),
+            Self::U64 => Some(u64::MAX.into()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: Kind,
+    pub start: usize,
+    pub end: usize,
+    pub ty: Option<Type>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Number(BigInt),
+    Bool(bool),
+    Name(String),
+    Not(Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>),
+    If(Box<Expr>, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Function {
+    pub name: String,
+    pub name_start: usize,
+    pub header_end: usize,
+    pub span: std::ops::Range<usize>,
+    pub params: Vec<(String, Type)>,
+    pub returns: Type,
+    pub requires: Vec<Expr>,
+    pub ensures: Vec<Expr>,
+    pub body: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct Test {
+    pub name: String,
+    pub body: Expr,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Program {
+    pub functions: Vec<Function>,
+    pub tests: Vec<Test>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Token {
+    pub(crate) text: String,
+    pub(crate) start: usize,
+    end: usize,
+}
+
+pub fn parse(source: &str) -> Result<Program, Diagnostic> {
+    parse_mode(source, false)
+}
+
+/// Small TypeScript-shaped dialect, not a parser for arbitrary TypeScript.
+pub fn parse_web(source: &str) -> Result<Program, Diagnostic> {
+    parse_mode(source, true)
+}
+
+const BYTE_CLASSES: [u8; 256] = include!("../bootstrap/byte_classes.in");
+const WHITESPACE: u8 = 1;
+const DIGIT: u8 = 2;
+const IDENTIFIER_START: u8 = 4;
+const IDENTIFIER_CONTINUE: u8 = 8;
+
+fn class(byte: u8, mask: u8) -> bool {
+    BYTE_CLASSES[usize::from(byte)] & mask != 0
+}
+
+fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
+    let _parse = crate::profile::span("parse");
+    Parser {
+        tokens: tokenize(source, web, false)?,
+        index: 0,
+        depth: 0,
+        web,
+    }
+    .program()
+}
+
+pub(crate) fn tokenize(source: &str, web: bool, runtime: bool) -> Result<Vec<Token>, Diagnostic> {
+    let mut tokens = Vec::new();
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        if class(bytes[i], WHITESPACE) {
+            i += 1;
+            continue;
+        }
+        if source[i..].starts_with("//") {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if class(bytes[i], IDENTIFIER_START) {
+            i += 1;
+            while i < bytes.len() && class(bytes[i], IDENTIFIER_CONTINUE) {
+                i += 1;
+            }
+        } else if class(bytes[i], DIGIT) {
+            i += 1;
+            while i < bytes.len() && class(bytes[i], DIGIT) {
+                i += 1;
+            }
+            if web {
+                if bytes.get(i) != Some(&b'n') {
+                    return Err(Diagnostic::new(
+                        "syntax",
+                        "integer literals require BigInt suffix `n`",
+                        start,
+                        i,
+                    ));
+                }
+                i += 1;
+            }
+        } else if web && ["===", "!=="].iter().any(|s| source[i..].starts_with(s)) {
+            i += 3;
+        } else if ["->", "==", "!=", "<=", ">=", "&&", "||"]
+            .iter()
+            .any(|s| source[i..].starts_with(s))
+        {
+            i += 2;
+        } else if runtime && bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' && (32..=126).contains(&bytes[i]) {
+                i += 1;
+            }
+            if bytes.get(i) != Some(&b'"') {
+                return Err(Diagnostic::new(
+                    "syntax",
+                    "expected a quoted ASCII string",
+                    start,
+                    i,
+                ));
+            }
+            i += 1;
+        } else if b"(){}:,;+-*/%<>!".contains(&bytes[i])
+            || (web && bytes[i] == b'?')
+            || (runtime && b"[]=".contains(&bytes[i]))
+        {
+            i += 1;
+        } else {
+            return Err(Diagnostic::new(
+                "syntax",
+                "unexpected character",
+                start,
+                start + source[start..].chars().next().unwrap().len_utf8(),
+            ));
+        }
+        tokens.push(Token {
+            text: source[start..i].into(),
+            start,
+            end: i,
+        });
+    }
+    tokens.push(Token {
+        text: String::new(),
+        start: source.len(),
+        end: source.len(),
+    });
+    Ok(tokens)
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    index: usize,
+    depth: usize,
+    web: bool,
+}
+
+impl Parser {
+    fn token(&self) -> &Token {
+        &self.tokens[self.index]
+    }
+    fn at(&self, text: &str) -> bool {
+        self.token().text == text
+    }
+    fn take(&mut self) -> Token {
+        let token = self.token().clone();
+        if self.index + 1 < self.tokens.len() {
+            self.index += 1;
+        }
+        token
+    }
+    fn error(&self, message: impl Into<String>) -> Diagnostic {
+        Diagnostic::new("syntax", message, self.token().start, self.token().end)
+    }
+    fn expect(&mut self, text: &str) -> Result<(), Diagnostic> {
+        if !self.at(text) {
+            return Err(self.error(format!("expected `{text}`")));
+        }
+        self.take();
+        Ok(())
+    }
+    fn name(&mut self) -> Result<String, Diagnostic> {
+        let text = &self.token().text;
+        if text.is_empty()
+            || !text.as_bytes()[0].is_ascii_alphabetic() && !text.starts_with('_')
+            || [
+                "fn", "test", "requires", "ensures", "if", "else", "true", "false", "result", "u8",
+                "bool", "u64",
+            ]
+            .contains(&text.as_str())
+        {
+            return Err(self.error("expected a non-reserved identifier"));
+        }
+        Ok(self.take().text)
+    }
+    fn ty(&mut self) -> Result<Type, Diagnostic> {
+        match self.take().text.as_str() {
+            "boolean" if self.web => Ok(Type::Bool),
+            "u8" => Ok(Type::U8),
+            "u64" => Ok(Type::U64),
+            "bool" if !self.web => Ok(Type::Bool),
+            _ => Err(self.error("expected `u8`, `u64`, or `bool`")),
+        }
+    }
+    fn program(mut self) -> Result<Program, Diagnostic> {
+        let mut program = Program::default();
+        while !self.at("") {
+            if !self.web && self.at("test") {
+                self.take();
+                let name = self.name()?;
+                self.expect("{")?;
+                let body = self.expr(0)?;
+                self.expect("}")?;
+                program.tests.push(Test { name, body });
+                continue;
+            }
+            let start = self.token().start;
+            if self.web {
+                self.expect("export")?;
+                self.expect("function")?;
+            } else {
+                self.expect("fn")?;
+            }
+            let name_start = self.token().start;
+            let name = self.name()?;
+            self.expect("(")?;
+            let mut params = Vec::new();
+            while !self.at(")") {
+                let name = self.name()?;
+                self.expect(":")?;
+                params.push((name, self.ty()?));
+                if !self.at(",") {
+                    break;
+                }
+                self.take();
+            }
+            self.expect(")")?;
+            self.expect(if self.web { ":" } else { "->" })?;
+            let returns = self.ty()?;
+            if self.web {
+                self.expect("{")?;
+            }
+            let mut requires = Vec::new();
+            let mut ensures = Vec::new();
+            while self.at("requires") || self.at("ensures") {
+                let is_requires = self.take().text == "requires";
+                if self.web {
+                    self.expect("(")?;
+                }
+                let expr = self.expr(0)?;
+                if self.web {
+                    self.expect(")")?;
+                }
+                self.expect(";")?;
+                if is_requires {
+                    requires.push(expr);
+                } else {
+                    ensures.push(expr);
+                }
+            }
+            let header_end = self.tokens[self.index - 1].end;
+            self.expect(if self.web { "return" } else { "{" })?;
+            let body = self.expr(0)?;
+            if self.web {
+                self.expect(";")?;
+            }
+            self.expect("}")?;
+            program.functions.push(Function {
+                name,
+                name_start,
+                header_end,
+                span: start..self.tokens[self.index - 1].end,
+                params,
+                returns,
+                requires,
+                ensures,
+                body,
+            });
+        }
+        Ok(program)
+    }
+    fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
+        self.depth += 1;
+        if self.depth > 128 {
+            return Err(self.error("expression nesting exceeds 128"));
+        }
+        let result = self.expr_inner(min);
+        self.depth -= 1;
+        result
+    }
+    fn expr_inner(&mut self, min: u8) -> Result<Expr, Diagnostic> {
+        let token = self.take();
+        let kind = match token.text.as_str() {
+            "true" => Kind::Bool(true),
+            "false" => Kind::Bool(false),
+            "!" => Kind::Not(Box::new(self.expr(7)?)),
+            "(" => {
+                let expr = self.expr(0)?;
+                self.expect(")")?;
+                expr.kind
+            }
+            "if" if !self.web => {
+                let condition = self.expr(0)?;
+                self.expect("{")?;
+                let yes = self.expr(0)?;
+                self.expect("}")?;
+                self.expect("else")?;
+                self.expect("{")?;
+                let no = self.expr(0)?;
+                self.expect("}")?;
+                Kind::If(Box::new(condition), Box::new(yes), Box::new(no))
+            }
+            text if text.bytes().next().is_some_and(|b| b.is_ascii_digit()) => Kind::Number(
+                (if self.web {
+                    text.strip_suffix('n').unwrap_or(text)
+                } else {
+                    text
+                })
+                .parse()
+                .map_err(|_| {
+                    Diagnostic::new("syntax", "invalid integer literal", token.start, token.end)
+                })?,
+            ),
+            text if text
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') =>
+            {
+                if self.at("(") {
+                    self.take();
+                    let mut args = Vec::new();
+                    while !self.at(")") {
+                        args.push(self.expr(0)?);
+                        if !self.at(",") {
+                            break;
+                        }
+                        self.take();
+                    }
+                    self.expect(")")?;
+                    Kind::Call(text.into(), args)
+                } else {
+                    Kind::Name(text.into())
+                }
+            }
+            _ => {
+                return Err(Diagnostic::new(
+                    "syntax",
+                    "expected expression",
+                    token.start,
+                    token.end,
+                ));
+            }
+        };
+        let mut lhs = Expr {
+            kind,
+            start: token.start,
+            end: self.tokens[self.index.saturating_sub(1)].end,
+            ty: None,
+        };
+        let mut chain = 0;
+        loop {
+            let precedence = match self.token().text.as_str() {
+                "||" => 1,
+                "&&" => 2,
+                "==" | "!=" if !self.web => 3,
+                "===" | "!==" if self.web => 3,
+                "<" | "<=" | ">" | ">=" => 4,
+                "+" | "-" => 5,
+                "*" | "/" | "%" => 6,
+                _ => break,
+            };
+            if precedence < min {
+                break;
+            }
+            chain += 1;
+            if chain > 128 {
+                return Err(self.error("expression chain exceeds 128"));
+            }
+            let op = self.take().text;
+            let op = match op.as_str() {
+                "===" => "==".into(),
+                "!==" => "!=".into(),
+                _ => op,
+            };
+            let rhs = self.expr(precedence + 1)?;
+            lhs = Expr {
+                start: lhs.start,
+                end: rhs.end,
+                kind: Kind::Binary(op, Box::new(lhs), Box::new(rhs)),
+                ty: None,
+            };
+        }
+        if self.web && min == 0 && self.at("?") {
+            self.take();
+            let yes = self.expr(0)?;
+            self.expect(":")?;
+            let no = self.expr(0)?;
+            lhs = Expr {
+                start: lhs.start,
+                end: no.end,
+                kind: Kind::If(Box::new(lhs), Box::new(yes), Box::new(no)),
+                ty: None,
+            };
+        }
+        Ok(lhs)
+    }
+}
+
+impl Display for Expr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.kind {
+            Kind::Number(n) => write!(f, "{n}"),
+            Kind::Bool(b) => write!(f, "{b}"),
+            Kind::Name(n) => f.write_str(n),
+            Kind::Not(e) => write!(f, "!({e})"),
+            Kind::Binary(op, a, b) => write!(f, "({a} {op} {b})"),
+            Kind::If(c, a, b) => write!(f, "if {c} {{ {a} }} else {{ {b} }}"),
+            Kind::Call(n, args) => write!(
+                f,
+                "{n}({})",
+                args.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+}
+
+pub fn format(source: &str) -> Result<String, Diagnostic> {
+    // Until comments are represented in the syntax tree, refuse to discard them.
+    if let Some(start) = source.find("//") {
+        return Err(Diagnostic::new(
+            "format-unsupported",
+            "formatting comments is not supported yet",
+            start,
+            start + 2,
+        ));
+    }
+    let program = parse(source)?;
+    let mut output = String::new();
+    for function in program.functions {
+        let params = function
+            .params
+            .iter()
+            .map(|(n, t)| format!("{n}: {t}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        output.push_str(&format!(
+            "fn {}({params}) -> {}\n",
+            function.name, function.returns
+        ));
+        for expr in function.requires {
+            output.push_str(&format!("    requires {expr};\n"));
+        }
+        for expr in function.ensures {
+            output.push_str(&format!("    ensures {expr};\n"));
+        }
+        output.push_str(&format!("{{\n    {}\n}}\n\n", function.body));
+    }
+    for test in program.tests {
+        output.push_str(&format!("test {} {{\n    {}\n}}\n\n", test.name, test.body));
+    }
+    Ok(format!("{}\n", output.trim_end()))
+}

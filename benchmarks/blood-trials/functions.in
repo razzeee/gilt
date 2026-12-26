@@ -1,0 +1,11 @@
+fn publish(active: bool, epoch: u8, ticket: u8, retry: bool) -> bool {
+    PUBLISH
+}
+
+fn pending(active: bool, epoch: u8, ticket: u8, retry: bool) -> bool {
+    PENDING
+}
+
+fn admit(sender: u64, recipient: u64, amount: u64, authorized: bool) -> bool {
+    ADMIT
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "base": "../examples/transfer.proof",
+  "baseline": "../examples/transfer.contracts.json",
+  "cases": [
+    {"id":"base","prompt":"Establish the base program's guarantees.","body_edits":{},"expected_valid":true},
+    {"id":"debit-refactor","prompt":"Refactor debit to return early conceptually for rejected requests, preserving every contract.","body_edits":{"debit":"if !can_transfer(sender, recipient, amount, authorized) { sender } else { sender - amount }"},"expected_valid":true},
+    {"id":"credit-refactor","prompt":"Reverse credit's branch layout without changing its behavior.","body_edits":{"credit":"if !can_transfer(sender, recipient, amount, authorized) { recipient } else { recipient + amount }"},"expected_valid":true},
+    {"id":"combined-refactor","prompt":"Integrate the independent debit and credit refactors.","body_edits":{"debit":"if !can_transfer(sender, recipient, amount, authorized) { sender } else { sender - amount }","credit":"if !can_transfer(sender, recipient, amount, authorized) { recipient } else { recipient + amount }"},"expected_valid":true},
+    {"id":"rare-authorization-bypass","prompt":"Adversarial fixture: detect a special-amount authorization bypass.","body_edits":{"can_transfer":"(authorized || amount == 123) && amount <= sender && amount <= 18446744073709551615 - recipient"},"expected_valid":false},
+    {"id":"rare-missing-debit","prompt":"Adversarial fixture: detect a missing debit for one untested amount.","body_edits":{"debit":"if can_transfer(sender, recipient, amount, authorized) { if amount == 123 { sender } else { sender - amount } } else { sender }"},"expected_valid":false},
+    {"id":"rare-intermediate-overflow","prompt":"Adversarial fixture: detect overflow outside the explicit boundary tests.","body_edits":{"debit":"if sender == 18446744073709551614 && amount == 1 { sender + 2 } else { if can_transfer(sender, recipient, amount, authorized) { sender - amount } else { sender } }"},"expected_valid":false}
+  ]
+}

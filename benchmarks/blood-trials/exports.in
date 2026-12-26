@@ -1,0 +1,19 @@
+@export("search")
+pub fn search(active: u8, epoch: u8, ticket: u8, retry: u8, failed: u8) -> u8 {
+    let yes = if failed != 0 {
+        pending(active != 0, epoch, ticket, retry != 0)
+    } else {
+        publish(active != 0, epoch, ticket, retry != 0)
+    }
+    if yes { 1 } else { 0 }
+}
+
+@export("balances")
+pub fn balances(sender: u64, recipient: u64, amount: u64, authorized: u8, field: u8) -> u64 {
+    let allowed = admit(sender, recipient, amount, authorized != 0)
+    if field == 0 {
+        if allowed { sender - amount } else { sender }
+    } else {
+        if allowed { recipient + amount } else { recipient }
+    }
+}

@@ -1,0 +1,1 @@
+fn left() -> u8 ensures result <= 1; { 0 } fn right() -> u8 ensures result <= 1; { 1 } fn invariant() -> bool ensures result; { left() + right() <= 1 }

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "source_sha256": "b4148575a3b6bb5d5666376b0b9609b8cfb8e77b7d6b829440eb216693cea51a",
+  "baseline_sha256": null,
+  "solver": "Z3 version 4.15.4 - 64 bit",
+  "status": "passed",
+  "functions": [
+    {
+      "name": "left",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "right",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "invariant",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    }
+  ],
+  "diagnostics": [],
+  "tests_passed": 0,
+  "query_sha256": {
+    "invariant.reachable.smt2": "70517a85645a01525341ed815d9439a6db74dc387656e4c1219b0d774d16b6bd",
+    "invariant.violation.smt2": "42563d70849bef8851fe0d6241b4a49e67dbebce962a80168ad96795d661ac5b",
+    "left.reachable.smt2": "4a5983b01aad6961b444cc6ee31343a7e8d4d52787dbb7ba8d83cdc495a878fe",
+    "left.violation.smt2": "3bcdbd7595d6c423d96a4993d4d7d6f0b4dc29160aff368283ebefce03ce21d4",
+    "right.reachable.smt2": "f560c8c647d2754af28727fb3a685cd564e0a47e61ac77bceef722a7f4805f6c",
+    "right.violation.smt2": "cb897990d1d767aac4d3cab75a5515e3eaa62baa4884c60f2847d421807f6033"
+  },
+  "trust": [
+    "parser, type checker, interpreter, and SMT translation",
+    "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
+    "Rust compiler, dependencies, host execution environment",
+    "baseline provenance and enforcement supplied by the caller"
+  ],
+  "solver_queries": 6,
+  "cache_hits": 0,
+  "elapsed_ms": 76.440216
+}

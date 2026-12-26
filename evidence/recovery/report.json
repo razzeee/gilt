@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "source_sha256": "505a06d858f5e4b9536f10feb4c3d086299897e3cd0ca08871944fda8dc26beb",
+  "baseline_sha256": "818a5fcad3482e6cf8e189708c96a19c3362bbec398874ba4b26f8fca54985a2",
+  "solver": "Z3 version 4.15.4 - 64 bit",
+  "status": "passed",
+  "functions": [
+    {
+      "name": "can_transfer",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "debit",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "credit",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "recover_sender",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "recover_recipient",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    },
+    {
+      "name": "recovery_laws",
+      "status": "verified",
+      "non_vacuity": "sat",
+      "counterexample_query": "unsat",
+      "counterexample_replayed": false
+    }
+  ],
+  "diagnostics": [],
+  "tests_passed": 6,
+  "query_sha256": {
+    "can_transfer.reachable.smt2": "25c8caf7f92050e110d69c658a79fe0461c268a6a9e65f338120838f893db1c6",
+    "can_transfer.violation.smt2": "d41b0e2b7c2c626ecb2c82f7c9befd3b2c6d56c81dad03ff623051b2b1edcd5c",
+    "credit.reachable.smt2": "7cbc114cdbbab64d59b405796a87482fcabe5a97aec62f62d3f5c67d9e9ef7a7",
+    "credit.violation.smt2": "e85ff62d3acf825a7cf115d13d8306f64f80dd128cb38c63f2ebc6dc2b298832",
+    "debit.reachable.smt2": "28d9f880fe39ce74dc13f78174fd07e6742ff9d9b94a49014d0af180bcf9afa6",
+    "debit.violation.smt2": "eaac06777b6322e5ad6053e811df2e475c351a567dcf11f1a26c05ce346f488b",
+    "recover_recipient.reachable.smt2": "764bca3ac780830fb8b022096443b689a6b780d80d53d9b25d0539848df2f812",
+    "recover_recipient.violation.smt2": "c1583019c0839342e610bf197c66f382269681a4a406309c04fd3b685234b6e8",
+    "recover_sender.reachable.smt2": "00077fd79820fd916908cd5932e06a03bec9dd4bf792c79abda20b46ee7c3d13",
+    "recover_sender.violation.smt2": "79529c8357ebe505b6fc16a63c463972c38c0f9dd2e88866aad7e14cd2078260",
+    "recovery_laws.reachable.smt2": "915694258599fb1fe48e1a886fb864a93350e82a539987b9ee418f9ec25b775e",
+    "recovery_laws.violation.smt2": "a3acb251be9f470bd065ac8cc1bb6de771bbb36af07c09e9b030372fd9ee0b60"
+  },
+  "trust": [
+    "parser, type checker, interpreter, and SMT translation",
+    "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
+    "Rust compiler, dependencies, host execution environment",
+    "baseline provenance and enforcement supplied by the caller"
+  ],
+  "solver_queries": 12,
+  "cache_hits": 0,
+  "elapsed_ms": 283.754096
+}

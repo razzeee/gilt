@@ -1,0 +1,19 @@
+@derive(Copy)
+pub struct Cases {}
+impl Model<bool,u64> for Cases {
+    fn init(m: Self, mut out: Vec<bool>) { out.push(true) }
+    fn actions(m: Self, s: bool, mut out: Vec<u64>) {
+        for i in 0..COUNTu64 { out.push(i) }
+    }
+    fn step(m: Self, s: bool, i: u64) -> Option<bool> {
+        let rows: [Input] = [ROWS]
+        .Some(valid(rows[i]))
+    }
+    fn check(m: Self, s: bool, mut broken: Vec<FailureId>) {
+        if !s { broken.push(FailureId.in_suite("finance","decision", FailureKind.Custom("invalid"))) }
+    }
+}
+test "financial model" {
+    let report = spec<Cases,bool,u64>(Cases {}).try_explore(.{ name: "finance" })
+    assert report.verdict is Proof.Proved { .. }
+}
