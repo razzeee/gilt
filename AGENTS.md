@@ -3,9 +3,10 @@
 Spell `gilt` in lowercase. Use `.gilt` for new examples and preserve `.proof`
 compatibility.
 
-- Prefer clear names and control flow over explanatory comments. Put invariants
-  in contracts and regression cases in tests. Reserve comments for external
-  constraints the code cannot express. Cite the source of the constraint.
+- Agents must not add implementation notes or disguise them as documentation.
+  Leave existing human comments intact. Put invariants in contracts and
+  regression cases in tests. For changes to gilt source, follow the comment
+  policy in [the bundled skill](skills/gilt/SKILL.md#comment-policy).
 - When changing syntax, commands or verification behavior, update
   [the bundled skill](skills/gilt/SKILL.md). The compiler embeds it in
   `gilt skills`. For scalar semantics, consult [the language reference](docs/language.md).

@@ -546,10 +546,25 @@ impl Verifier {
     }
 
     pub fn prove(&mut self, source: &str, protected: Option<&str>) -> ProofRun {
+        self.verify(source, protected, true)
+    }
+
+    pub fn prove_functions(&mut self, source: &str, protected: Option<&str>) -> ProofRun {
+        self.verify(source, protected, false)
+    }
+
+    fn verify(&mut self, source: &str, protected: Option<&str>, examples: bool) -> ProofRun {
         let _proof = profile::span("proof.total");
         profile::count("proof.source_bytes", source.len());
         let start = Instant::now();
-        let mut run = prove_cached(source, protected, &self.solver, &mut self.cache, self.mode);
+        let mut run = prove_cached(
+            source,
+            protected,
+            &self.solver,
+            &mut self.cache,
+            self.mode,
+            examples,
+        );
         run.report.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         profile::count("proof.solver_queries", run.report.solver_queries);
         profile::count("proof.cache_hits", run.report.cache_hits);
@@ -640,6 +655,7 @@ fn prove_cached(
     solver: &str,
     cache: &mut BTreeMap<String, String>,
     mode: ProofMode,
+    examples: bool,
 ) -> ProofRun {
     let mut run = ProofRun {
         counterexample_owners: BTreeMap::new(),
@@ -834,11 +850,13 @@ fn prove_cached(
         }
         run.report.functions.push(result);
     }
-    let mut tests = Report::default();
-    engine::run_tests(&program, &mut tests);
-    run.report.tests_passed = tests.tests_passed;
-    for diagnostic in tests.diagnostics {
-        run.fail(diagnostic);
+    if examples {
+        let mut tests = Report::default();
+        engine::run_tests(&program, &mut tests);
+        run.report.tests_passed = tests.tests_passed;
+        for diagnostic in tests.diagnostics {
+            run.fail(diagnostic);
+        }
     }
     run.report.query_sha256 = run
         .queries

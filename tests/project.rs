@@ -1,0 +1,209 @@
+use serde_json::Value;
+use std::{fs, path::Path, process::Command};
+
+fn run(dir: &Path, args: &str, code: i32) -> String {
+    let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args(args.split_whitespace())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(code),
+        "{args}: {text} {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    text
+}
+
+fn json(dir: &Path, args: &str, code: i32) -> Value {
+    let v: Value = serde_json::from_str(&run(dir, &format!("{args} --json"), code)).unwrap();
+    assert_eq!(v["exit"], code);
+    assert_eq!(v["schema_version"], 2);
+    v
+}
+
+fn project() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    json(d.path(), "init", 0);
+    d
+}
+
+#[test]
+fn legacy_and_project_modes() {
+    let d = project();
+    let dir = d.path();
+    json(dir, "init", 2);
+    assert_eq!(run(dir, "help test", 0), run(dir, "test --help", 0));
+    assert!(run(dir, "help --json", 0).contains("--exact"));
+    json(dir, "explain missing-postcondition", 0);
+    json(dir, "explain none", 2);
+    assert!(run(dir, "verify", 0).contains("verified"));
+    let file = dir.join("src/main.gilt");
+    fs::write(
+        &file,
+        "fn large(x:u64)->bool ensures result == (x == 7); { true } test seven {large(7)}",
+    )
+    .unwrap();
+    json(&dir.join("src"), "check", 0);
+    json(dir, "test src/main.gilt --edition 1", 0);
+    let old: Value = serde_json::from_str(&run(dir, "test src/main.gilt --json", 1)).unwrap();
+    assert_eq!(old["schema_version"], 1);
+    let trusted = fs::read(dir.join("contracts.json")).unwrap();
+    run(dir, "fmt", 0);
+    let report = json(dir, "verify", 1);
+    assert!(report.to_string().contains("contract-changed"));
+    assert_eq!(fs::read(dir.join("contracts.json")).unwrap(), trusted);
+    assert!(run(dir, "verify src/main.gilt", 1).contains("selection"));
+    json(dir, "test --exact x --filter y", 2);
+    json(dir, "test --made-up", 2);
+}
+
+#[test]
+fn proof_and_example_results_are_independent() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    let original = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        original.replace("matches_byte(7)", "matches_byte(8)"),
+    )
+    .unwrap();
+    let result = json(dir, "verify", 1);
+    let rows = result["results"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["phase"] == "proof" && r["status"] == "passed")
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r["phase"] == "test" && r["status"] == "failed")
+    );
+    fs::write(&file, original.replace("{\n    (x == 7)", "{\n    true")).unwrap();
+    json(dir, "test", 0);
+    let result = json(dir, "verify", 1);
+    let counterexample = result["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["diagnostic"]["code"] == "postcondition")
+        .unwrap();
+    assert!(counterexample["diagnostic"]["counterexample"]["x"].is_string());
+}
+
+#[cfg(unix)]
+#[test]
+fn unknown_solver_answer_cannot_pass() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = project();
+    let solver = d.path().join("solver");
+    fs::write(&solver,"#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; else cat >/dev/null; echo sat; echo unknown; fi\n").unwrap();
+    fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(d.path())
+        .args(["verify", "--json"])
+        .env("GILT_Z3", solver)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(3));
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(report.to_string().contains("proof-inconclusive"));
+}
+
+#[test]
+fn named_examples_and_stale_failures() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("tests/bad.proof");
+    fs::write(&file, "test bad { false }").unwrap();
+    assert!(run(dir, "test --list", 0).contains("tests/bad.proof::bad"));
+    json(dir, "test --filter absent", 1);
+    let lines = run(dir, "test --jsonl", 1)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(lines.last().unwrap()["event"], "summary");
+    assert_eq!(lines.last().unwrap()["exit"], 1);
+    let diag = lines.iter().find(|r| r["event"] == "diagnostic").unwrap();
+    assert_eq!(diag["result"]["column"], 12);
+    assert!(run(dir, "test --failed", 1).contains("1 filtered out"));
+    fs::write(&file, "test bad { true }").unwrap();
+    assert!(run(dir, "test --failed --show-output", 0).contains("true"));
+    fs::write(&file, "test bad { false }").unwrap();
+    json(dir, "test --exact tests/bad.proof::bad", 1);
+    fs::remove_file(file).unwrap();
+    assert!(run(dir, "test --failed", 1).contains("removed"));
+}
+
+#[test]
+fn formatting_and_documentation() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    let source = "//! Byte comparisons.\r\n/// Matches seven.\r\nfn seven(x:u8)->bool{x==7}";
+    fs::write(&file, source).unwrap();
+    assert!(run(dir, "doc", 0).contains("Matches seven."));
+    json(dir, "doc", 0);
+    json(dir, "lint", 0);
+    json(dir, "lint --deny-warnings", 1);
+    json(dir, "lint --deny-comments", 1);
+    assert!(run(dir, "fmt --diff", 0).contains("+++ src/main.gilt"));
+    json(dir, "fmt --check", 1);
+    let other = dir.join("tests/x.gilt");
+    fs::write(&other, "// human note\ntest example { true }").unwrap();
+    json(dir, "fmt", 1);
+    assert_eq!(fs::read_to_string(&file).unwrap(), source);
+    fs::remove_file(other).unwrap();
+    json(dir, "fmt", 0);
+    json(dir, "fmt --check", 0);
+    assert!(
+        fs::read_to_string(file)
+            .unwrap()
+            .contains("/// Matches seven.")
+    );
+}
+
+#[test]
+fn incomplete_and_blocked() {
+    let d = project();
+    let dir = d.path();
+    fs::write(dir.join("tests/bad.gilt"), "fn broken(").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args(["verify", "--json"])
+        .env("GILT_Z3", dir.join("missing"))
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(3));
+    let v: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(v["status"], "incomplete");
+    assert!(v.to_string().contains("blocked"));
+}
+
+#[test]
+fn serial_benchmarks() {
+    let d = project();
+    let dir = d.path();
+    json(dir, "bench --samples 0", 2);
+    json(dir, "bench --list", 0);
+    for engine in ["native", "wasm", "interpreter"] {
+        let report = json(
+            dir,
+            &format!("bench --target {engine} --samples 3 --save {engine}.json"),
+            0,
+        );
+        assert_eq!(
+            report["results"][0]["samples_ns"].as_array().unwrap().len(),
+            3
+        );
+    }
+    assert!(run(dir, "bench --compare interpreter.json", 0).contains("previous median"));
+    json(dir, "bench --compare native.json", 2);
+    fs::write(dir.join("benches/byte.gilt"), "test seven { true }").unwrap();
+    json(dir, "bench --compare interpreter.json", 2);
+    fs::write(dir.join("benches/byte.gilt"), "test seven { false }").unwrap();
+    json(dir, "bench --save bad.json", 1);
+    assert!(!dir.join("bad.json").exists());
+}

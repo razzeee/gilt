@@ -1,0 +1,736 @@
+use gilt::{Diagnostic, baseline, comments, engine, symbolic, syntax};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode},
+};
+mod bench;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const COMMANDS: &[(&str, &str, &str)] = &[
+    ("explain", "", "Explain a lint diagnostic by code."),
+    (
+        "init",
+        "",
+        "Create a project with an example and trusted contracts.",
+    ),
+    (
+        "check",
+        "--edition 1",
+        "Parse and type-check project files.",
+    ),
+    (
+        "test",
+        "--list --filter TEXT --exact ID --failed --show-output",
+        "Run named examples without proof.",
+    ),
+    (
+        "bench",
+        "--list --filter TEXT --exact ID --target interpreter|native|wasm --samples N --save FILE --compare FILE",
+        "Measure named test workloads and validate each answer.",
+    ),
+    (
+        "fmt",
+        "--check --diff",
+        "Format files atomically or preview changes without writing.",
+    ),
+    (
+        "lint",
+        "--deny-warnings --deny-comments --deny-implementation-comments --changed-since REF",
+        "Check contracts and documentation. Explicit file comment policies can run separately.",
+    ),
+    (
+        "verify",
+        "--changed-since REF",
+        "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
+    ),
+    ("doc", "", "Print module and function documentation."),
+];
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct Lint {
+    deny_comments: bool,
+    deny_implementation_comments: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Verify {
+    contracts: PathBuf,
+    proof: String,
+    #[serde(default)]
+    deny_warnings: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    edition: u8,
+    sources: Vec<PathBuf>,
+    #[serde(default)]
+    benchmarks: Vec<PathBuf>,
+    #[serde(default)]
+    lint: Lint,
+    verify: Verify,
+}
+
+fn discover(start: &Path) -> Result<PathBuf> {
+    for dir in start.ancestors() {
+        if dir.join("gilt.json").is_file() {
+            return Ok(dir.to_owned());
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    Err("no gilt.json found; supply a file or run `gilt init`".into())
+}
+
+fn init(root: &Path) -> Result<()> {
+    fs::create_dir_all(root)?;
+    let source=syntax::format("fn matches_byte(x:u8)->bool ensures result == (x == 7); {x==7} test seven {matches_byte(7)}").map_err(|d|d.message)?;
+    let program = syntax::parse(&source).map_err(|d| d.message)?;
+    let contracts =
+        serde_json::to_string_pretty(&json!({"src/main.gilt":baseline::snapshot(&program)}))?;
+    let manifest = json!({"edition":1,"sources":["src","tests"],"benchmarks":["benches"],"verify":{"contracts":"contracts.json","proof":"required","denyWarnings":true}});
+    let files = [
+        ("gilt.json", serde_json::to_string_pretty(&manifest)?),
+        ("contracts.json", contracts),
+        ("src/main.gilt", source.clone()),
+        ("benches/byte.gilt", source),
+    ];
+    for dir in ["src", "benches", "tests"] {
+        let path = root.join(dir);
+        if path.is_symlink() || (path.try_exists()? && path.read_dir()?.next().is_some()) {
+            return Err(format!("expected a new or empty {dir} directory").into());
+        }
+    }
+    for (name, _) in &files {
+        if root.join(name).try_exists()? {
+            return Err(format!("{name} already exists").into());
+        }
+    }
+    for dir in ["src", "benches", "tests"] {
+        fs::create_dir_all(root.join(dir))?;
+    }
+    for (name, text) in files {
+        fs::File::create_new(root.join(name))?.write_all(text.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn collect(root: &Path, path: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
+    if path.is_symlink() || !path.canonicalize()?.starts_with(root) {
+        return Err(format!("unsafe project path: {}", path.display()).into());
+    }
+    if path.is_dir() {
+        for item in path.read_dir()? {
+            let entry = item?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            collect(root, &entry.path(), files)?;
+        }
+    } else if matches!(
+        path.extension().and_then(|s| s.to_str()),
+        Some("gilt" | "proof")
+    ) && path.is_file()
+    {
+        files.insert(path.canonicalize()?);
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Options {
+    path: Option<PathBuf>,
+    flags: BTreeMap<String, String>,
+}
+impl Options {
+    fn get(&self, flag: &str) -> Option<&str> {
+        self.flags.get(flag).map(String::as_str)
+    }
+    fn has(&self, flag: &str) -> bool {
+        self.flags.contains_key(flag)
+    }
+    fn parse(args: &[String], allowed: &str) -> Result<Self> {
+        let mut opts = Options::default();
+        let mut it = args.iter();
+        while let Some(s) = it.next() {
+            if !s.starts_with('-') {
+                if opts.path.replace(s.into()).is_some() {
+                    return Err("expected one path".into());
+                }
+                continue;
+            }
+            if !matches!(s.as_str(), "--json" | "--jsonl" | "--edition")
+                && !allowed.split_whitespace().any(|a| a == s)
+            {
+                return Err(format!("unknown option: {s}").into());
+            }
+            let value = if matches!(
+                s.as_str(),
+                "--edition"
+                    | "--filter"
+                    | "--exact"
+                    | "--changed-since"
+                    | "--target"
+                    | "--samples"
+                    | "--save"
+                    | "--compare"
+            ) {
+                it.next()
+                    .filter(|v| !v.is_empty() && !v.starts_with("--"))
+                    .ok_or_else(|| format!("{s} requires a value"))?
+                    .clone()
+            } else {
+                String::new()
+            };
+            if opts.flags.insert(s.clone(), value).is_some() {
+                return Err(format!("duplicate option: {s}").into());
+            }
+        }
+        for group in [
+            &["--json", "--jsonl"][..],
+            &["--filter", "--exact", "--failed"],
+            &["--check", "--diff"],
+            &["--deny-comments", "--deny-implementation-comments"],
+        ] {
+            if group.iter().filter(|flag| opts.has(flag)).count() > 1 {
+                return Err(format!("choose one of {}", group.join(", ")).into());
+            }
+        }
+        if opts.get("--edition").is_some_and(|s| s != "1") {
+            return Err("expected --edition 1".into());
+        }
+        Ok(opts)
+    }
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    if path.is_symlink() {
+        return Err("refusing to write through a symlink".into());
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    if let Ok(meta) = path.metadata() {
+        tmp.as_file().set_permissions(meta.permissions())?;
+    }
+    tmp.write_all(bytes)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct Output {
+    rows: Vec<Value>,
+    exit: u8,
+    stream: bool,
+    human: bool,
+}
+impl Output {
+    fn event(&mut self, row: Value) {
+        if self.stream {
+            println!(
+                "{}",
+                json!({"schema_version":2,"event":"result","result":row})
+            );
+        }
+        if self.human {
+            println!(
+                "{}  {}  {}",
+                row["status"].as_str().unwrap(),
+                row["phase"].as_str().unwrap(),
+                row["id"].as_str().unwrap()
+            );
+            if let Some(detail) = row["detail"].as_str() {
+                println!("{detail}")
+            }
+        }
+        if !self.human && !self.stream {
+            self.rows.push(row)
+        }
+    }
+    fn status(&mut self, phase: &str, id: &str, status: &str) {
+        if status == "failed" {
+            self.exit = self.exit.max(1)
+        }
+        if status == "unknown" {
+            self.exit = 3
+        }
+        self.event(json!({"phase":phase,"id":id,"status":status}));
+    }
+    fn diagnostic(&mut self, file: &str, source: &str, d: &Diagnostic, warning: bool) {
+        let level = if warning { "warning" } else { "error" };
+        if !warning {
+            self.exit = self.exit.max(1)
+        }
+        if matches!(d.code.as_str(), "proof-inconclusive" | "solver") {
+            self.exit = 3
+        }
+        if self.human {
+            super::show_diagnostic(file, source, d, level)
+        }
+        let before = &source[..source.floor_char_boundary(d.start.min(source.len()))];
+        let mut row = json!({"phase":"diagnostic","id":file,"status":level,"line":before.lines().count()+usize::from(before.is_empty()||before.ends_with('\n')),"column":before.rsplit('\n').next().unwrap().chars().count()+1,"diagnostic":d});
+        if let Some(map) = row["diagnostic"]["counterexample"].as_object_mut() {
+            for value in map.values_mut().filter(|v| v.is_number()) {
+                *value = json!(value.to_string());
+            }
+        }
+        if self.stream {
+            println!(
+                "{}",
+                json!({"schema_version":2,"event":"diagnostic","result":row})
+            );
+        }
+        if !self.human && !self.stream {
+            self.rows.push(row)
+        }
+    }
+}
+
+fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
+    let path = o.path.as_deref();
+    if cmd == "init" {
+        init(path.unwrap_or(Path::new(".")))?;
+        out.status(cmd, "gilt.json", "passed");
+        return Ok(());
+    }
+    if cmd == "explain" {
+        let code = path
+            .and_then(Path::to_str)
+            .ok_or("expected a diagnostic code")?;
+        let detail = match code {
+            "missing-postcondition" => {
+                "`fn same(x:u8)->u8 { x }` checks safety alone. Specify the result: `fn same(x:u8)->u8 ensures result == x; { x }`."
+            }
+            "trivial-postcondition" => "Replace `ensures true` with a condition on the result.",
+            "implementation-comment" => {
+                "Put the requirement in a contract or regression test. Preserve existing human notes."
+            }
+            "misplaced-documentation" => {
+                "Put nonempty /// lines directly above a function or //! at the start of a module."
+            }
+            "comment-forbidden" => {
+                "This project forbids all source comments, including documentation."
+            }
+            _ => return Err(format!("unknown diagnostic code: {code}").into()),
+        };
+        out.event(json!({"phase":cmd,"id":code,"status":"explained","detail":detail}));
+        return Ok(());
+    }
+    let verify = cmd == "verify";
+    let explicit = path.map(Path::canonicalize).transpose()?;
+    let directory = explicit.as_deref().filter(|p| p.is_dir());
+    let root = if let Some(dir) = directory.filter(|d| d.join("gilt.json").is_file()) {
+        dir.to_owned()
+    } else if let Some(file) = explicit.as_ref().filter(|p| p.is_file()) {
+        discover(file.parent().unwrap())
+            .ok()
+            .unwrap_or_else(|| file.parent().unwrap().to_owned())
+    } else {
+        discover(directory.unwrap_or(&env::current_dir()?))?
+    };
+    let manifest = root.join("gilt.json");
+    let mut files = BTreeSet::new();
+    let mut lint = Lint::default();
+    let mut deny = o.has("--deny-warnings");
+    let mut contracts = BTreeMap::<String, Value>::new();
+    if manifest.is_file() {
+        let m: Manifest = serde_json::from_slice(&fs::read(manifest)?)?;
+        if m.edition != 1 || m.verify.proof != "required" || m.sources.is_empty() {
+            return Err("expected edition 1, nonempty sources and required proof".into());
+        }
+        lint = m.lint;
+        if verify {
+            deny = m.verify.deny_warnings;
+            let trusted = root.join(m.verify.contracts);
+            if !trusted.is_file() {
+                return Err("missing trusted project contracts".into());
+            }
+            contracts = serde_json::from_slice(&fs::read(trusted)?)?;
+        }
+        let paths = if cmd == "bench" {
+            m.benchmarks
+        } else {
+            m.sources
+        };
+        if verify || directory.is_some() || path.is_none() {
+            for dir in paths {
+                if dir.is_absolute()
+                    || dir
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err("expected relative project paths".into());
+                }
+                if !root.join(&dir).exists() {
+                    return Err(format!("missing source path: {}", dir.display()).into());
+                }
+                collect(&root, &root.join(dir), &mut files)?
+            }
+        }
+        if let Some(p) = &explicit {
+            if verify && !p.starts_with(&root) {
+                return Err("selection outside project".into());
+            }
+            if !verify || !o.has("--changed-since") {
+                files.retain(|file| file.starts_with(p))
+            }
+        }
+    } else if verify || directory.is_some() {
+        return Err("expected a gilt.json project".into());
+    }
+    if !verify && let Some(file) = explicit.as_ref().filter(|p| p.is_file()) {
+        files.clear();
+        collect(&root, file, &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("no matching scalar source files".into());
+    }
+    if path.is_some_and(Path::is_symlink) {
+        return Err("expected a regular project path".into());
+    }
+    let full =
+        path.is_none() || directory == Some(root.as_path()) || (verify && o.has("--changed-since"));
+    if verify {
+        out.status(
+            "scope",
+            if full { "project" } else { "selection" },
+            "selected",
+        );
+        if full {
+            for name in contracts.keys() {
+                if !files.contains(&root.join(name)) {
+                    out.status("missing-source", name, "failed")
+                }
+            }
+        }
+    }
+    let all = lint.deny_comments || o.has("--deny-comments");
+    let policy =
+        all || lint.deny_implementation_comments || o.has("--deny-implementation-comments");
+    if !verify && o.has("--changed-since") && !policy {
+        return Err("--changed-since requires a comment policy".into());
+    }
+    let cache = root.join(".gilt");
+    if cache.is_symlink() {
+        return Err("unsafe .gilt directory".into());
+    }
+    let state = cache.join("failed.json");
+    let mut previous: BTreeSet<String> = if o.has("--failed") {
+        if !state.is_file() {
+            return Err("no previous test run".into());
+        }
+        serde_json::from_slice(&fs::read(&state)?)?
+    } else {
+        BTreeSet::new()
+    };
+    let mut failed = BTreeSet::new();
+    let mut edits = Vec::new();
+    let mut selected = 0;
+    let mut filtered = 0;
+    let mut complete = true;
+    let mut benchmarks = bench::Suite::new(o, cmd == "bench")?;
+    let mut verifier = symbolic::Verifier::new(&symbolic::solver_path());
+    for file in files {
+        let name = file
+            .strip_prefix(&root)?
+            .to_str()
+            .ok_or("expected UTF-8 path")?;
+        let source = fs::read_to_string(&file)?;
+        let revision = o
+            .get("--changed-since")
+            .map(|r| crate::comment_lint::original(&file, r))
+            .transpose()?;
+        if verify || cmd == "fmt" {
+            match syntax::format(&source) {
+                Err(d) => out.diagnostic(name, &source, &d, false),
+                Ok(text) if text == source => out.status("fmt", name, "passed"),
+                Ok(text) if syntax::format(&text).ok().as_ref() != Some(&text) => {
+                    return Err("formatter is not idempotent".into());
+                }
+                Ok(text) if o.has("--diff") => {
+                    let diff = format!(
+                        "--- {name}\n+++ {name}\n@@ -1,{} +1,{} @@\n-{}\n+{}",
+                        source.lines().count(),
+                        text.lines().count(),
+                        source.lines().collect::<Vec<_>>().join("\n-"),
+                        text.lines().collect::<Vec<_>>().join("\n+")
+                    );
+                    out.event(json!({"phase":"fmt","status":"different","id":name,"detail":diff}));
+                }
+                Ok(_) if verify || o.has("--check") => out.status("fmt", name, "failed"),
+                Ok(text) => edits.push((file.clone(), text)),
+            }
+            if cmd == "fmt" {
+                continue;
+            }
+        }
+        let program = syntax::parse(&source).and_then(|mut p| {
+            engine::validate(&mut p)?;
+            Ok(p)
+        });
+        let p = match program {
+            Ok(p) => p,
+            Err(d) => {
+                complete = false;
+                out.diagnostic(name, &source, &d, false);
+                out.status("types", name, "failed");
+                if verify {
+                    for phase in ["lint", "test", "proof"] {
+                        out.status(phase, name, "blocked")
+                    }
+                }
+                continue;
+            }
+        };
+        if verify || cmd == "check" {
+            out.status("types", name, "passed")
+        }
+        if cmd == "doc" {
+            let docs = comments::collect(&source).map_err(|d| d.message)?;
+            for d in docs.misplaced {
+                out.diagnostic(name, &source, &d, false)
+            }
+            let render = |lines: &[String]| {
+                lines
+                    .iter()
+                    .map(|s| s[3..].trim_start())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            out.event(json!({"phase":"module","status":"documented","id":name,"detail":render(&docs.module)}));
+            for f in &p.functions {
+                if let Some(lines) = docs.declarations.get(&f.span.start) {
+                    out.event(json!({"phase":"doc","status":"documented","id":format!("{name}::{}",f.name),"detail":render(lines)}));
+                }
+            }
+        }
+        if cmd == "lint" || verify {
+            let warnings = engine::lint(&p);
+            let errors = if policy {
+                comments::violations(&source, revision.as_deref(), all).map_err(|d| d.message)?
+            } else {
+                comments::collect(&source).map_err(|d| d.message)?.misplaced
+            };
+            for d in &warnings {
+                out.diagnostic(name, &source, d, !deny)
+            }
+            for d in &errors {
+                out.diagnostic(name, &source, d, false)
+            }
+            out.status(
+                "lint",
+                name,
+                if errors.is_empty() && (!deny || warnings.is_empty()) {
+                    "passed"
+                } else {
+                    "failed"
+                },
+            );
+        }
+        if verify {
+            run_examples(&p, name, &source, out);
+            let Some(snapshot) = contracts.get(name) else {
+                out.status("missing-contract", name, "failed");
+                out.status("proof", name, "blocked");
+                continue;
+            };
+            let proof = verifier
+                .prove_functions(&source, Some(&snapshot.to_string()))
+                .report;
+            let incomplete = proof
+                .diagnostics
+                .iter()
+                .any(|d| matches!(d.code.as_str(), "proof-inconclusive" | "solver"));
+            for f in proof.functions {
+                out.status("function", &format!("{name}::{}", f.name), f.status)
+            }
+            for d in &proof.diagnostics {
+                out.diagnostic(name, &source, d, false)
+            }
+            out.status(
+                "proof",
+                name,
+                if incomplete { "unknown" } else { proof.status },
+            );
+        }
+        if !matches!(cmd, "test" | "bench") {
+            continue;
+        }
+        for t in &p.tests {
+            let id = format!("{name}::{}", t.name);
+            if o.get("--filter").is_some_and(|s| !id.contains(s))
+                || o.get("--exact").is_some_and(|s| s != id)
+                || (o.has("--failed") && !previous.remove(&id))
+            {
+                filtered += 1;
+                continue;
+            }
+            selected += 1;
+            if o.has("--list") {
+                out.status(cmd, &id, "listed");
+                continue;
+            }
+            if !example(&p, t, name, &source, out) {
+                failed.insert(id);
+                continue;
+            }
+            if cmd == "bench" {
+                benchmarks.measure(&id, &source, &p, t, out)?
+            } else {
+                let mut row = json!({"phase":"test","id":id,"status":"passed"});
+                if o.has("--show-output") {
+                    row["detail"] = json!(&source[t.body.start..t.body.end])
+                }
+                out.event(row)
+            }
+        }
+    }
+    if out.exit == 0 {
+        for (file, text) in edits {
+            replace(&file, text.as_bytes())?;
+            out.status(
+                "fmt",
+                file.strip_prefix(&root)?.to_str().unwrap(),
+                "formatted",
+            )
+        }
+    }
+    if matches!(cmd, "test" | "bench") {
+        for id in &previous {
+            out.status("removed", id, "failed")
+        }
+        if selected == 0
+            && (cmd == "bench" || o.has("--exact") || o.has("--filter") || o.has("--failed"))
+        {
+            out.status(cmd, "no matching workloads", "failed")
+        }
+        out.event(json!({"phase":"selection","id":cmd,"status":"counted","selected":selected,"filtered":filtered,"detail":format!("{selected} selected, {filtered} filtered out")}));
+        if cmd == "test" && complete && !o.has("--list") && selected > 0 && previous.is_empty() {
+            fs::create_dir_all(cache)?;
+            replace(&state, &serde_json::to_vec(&failed)?)?;
+        }
+        if cmd == "bench" && out.exit == 0 {
+            benchmarks.finish(o)?
+        }
+    }
+    Ok(())
+}
+
+fn example(
+    p: &syntax::Program,
+    t: &syntax::Test,
+    name: &str,
+    source: &str,
+    out: &mut Output,
+) -> bool {
+    let d = match engine::eval(&t.body, &engine::Env::new(), p, false) {
+        Ok(engine::Value::Bool(true)) => return true,
+        Ok(_) => Diagnostic::new(
+            "test-failed",
+            format!("test `{}` expected true, got false", t.name),
+            t.body.start,
+            t.body.end,
+        ),
+        Err(d) => d,
+    };
+    out.diagnostic(name, source, &d, false);
+    out.status("test", &format!("{name}::{}", t.name), "failed");
+    false
+}
+
+fn run_examples(p: &syntax::Program, name: &str, source: &str, out: &mut Output) {
+    let mut count = 0;
+    for t in &p.tests {
+        if example(p, t, name, source, out) {
+            count += 1
+        }
+    }
+    out.event(json!({"phase":"test","id":name,"status":if count==p.tests.len(){"passed"}else{"failed"},"count":count}));
+}
+
+pub fn dispatch(args: &[String]) -> Option<ExitCode> {
+    let first = args.first()?.as_str();
+    let help = first == "help" || args.get(1).is_some_and(|a| a == "--help");
+    let name = if first == "help" {
+        args.get(1)?.as_str()
+    } else {
+        first
+    };
+    let json = args.iter().any(|s| s == "--json");
+    if help && (name == "--json" || COMMANDS.iter().any(|c| c.0 == name)) {
+        let items:Vec<_>=COMMANDS.iter().filter(|c|name=="--json"||c.0==name).map(|(command,options,description)|json!({"command":command,"options":options,"description":description})).collect();
+        if json {
+            println!(
+                "{}",
+                json!({"schema_version":2,"commands":items,"common":["--edition 1","--json","--jsonl"],"defaults":{"edition":1,"target":"interpreter","samples":30,"warmups":5},"legacy_file_schema":1})
+            )
+        } else {
+            for row in items {
+                println!(
+                    "gilt {name} [path] {} [--json | --jsonl]\n{}\nExplicit file commands retain legacy behavior unless you select --edition 1 or a new option.",
+                    row["options"].as_str().unwrap(),
+                    row["description"].as_str().unwrap()
+                )
+            }
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+    let (_, allowed, _) = COMMANDS.iter().find(|c| c.0 == first)?;
+    let legacy = args
+        .get(1)
+        .is_some_and(|a| !a.starts_with('-') && !Path::new(a).is_dir());
+    if legacy
+        && !matches!(first, "init" | "verify" | "doc" | "explain")
+        && args[2..]
+            .iter()
+            .all(|s| matches!(s.as_str(), "--json" | "--check"))
+    {
+        return None;
+    }
+    if first == "lint"
+        && args.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "--deny-comments" | "--deny-implementation-comments"
+            )
+        })
+        && !args
+            .iter()
+            .any(|s| matches!(s.as_str(), "--edition" | "--jsonl" | "--deny-warnings"))
+        && args[1..].iter().any(|s| Path::new(s).is_file())
+    {
+        return None;
+    }
+    let stream = args.iter().any(|s| s == "--jsonl") && !json;
+    let mut out = Output {
+        stream,
+        human: !json && !stream,
+        ..Default::default()
+    };
+    let result = Options::parse(&args[1..], allowed).and_then(|opts| run(first, &opts, &mut out));
+    if let Err(e) = result {
+        out.exit = if e.is::<std::io::Error>() { 3 } else { 2 };
+        out.event(json!({"phase":"command","id":first,"status":"error","detail":e.to_string()}));
+    }
+    let status = ["passed", "failed", "invalid", "incomplete"][out.exit as usize];
+    if out.human {
+        println!("{first}: {status}");
+    } else {
+        let mut summary = json!({"schema_version":2,"event":"summary","command":first,"exit":out.exit,"status":status,"rerun":["gilt"]});
+        summary["rerun"]
+            .as_array_mut()
+            .unwrap()
+            .extend(args.iter().map(|s| json!(s)));
+        if !stream {
+            summary["results"] = json!(out.rows)
+        }
+        println!("{summary}");
+    }
+    Some(ExitCode::from(out.exit))
+}

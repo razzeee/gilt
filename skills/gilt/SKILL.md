@@ -11,6 +11,69 @@ Regenerating it from the candidate can hide a regression. If a requirement
 conflicts with a protected contract, describe the conflict and request a
 separate contract review.
 
+## Project commands
+
+Start with `gilt init DIRECTORY`. Run commands inside that directory.
+`gilt help --json` lists project options. The nearest `gilt.json` up to
+the Git root defines edition 1. Its `sources` and `benchmarks` list
+relative paths. Each `.gilt` or `.proof` file is a separate scalar program.
+Use `gilt workspace` for modules with imports.
+
+- `gilt check` checks types. `gilt test` runs examples. Neither proves
+  contracts. An explicit file keeps the original exhaustive `check` and
+  `test` behavior and JSON v1. Use `--edition 1` for project semantics
+  on a file. New project options also select edition 1.
+- `gilt test --list` lists IDs such as `src/main.gilt::seven`. Select
+  with `--exact ID`, `--filter TEXT` or `--failed`. The last option reads
+  `.gilt/failed.json` from the last completed selection. `--show-output`
+  prints the expression for each passing example. Scalar tests have no I/O.
+- `gilt fmt --check` fails on differences. `--diff` previews them.
+  Plain `fmt` checks the entire selection before replacing each changed
+  file atomically. It preserves attached documentation and refuses ordinary
+  notes. `gilt doc` prints module and function documentation.
+- `gilt lint --deny-warnings` fails on contract warnings. Run
+  `gilt explain missing-postcondition` for an example. Set
+  `lint.denyImplementationComments` or `lint.denyComments` in the manifest
+  to enforce a project policy.
+- `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
+  `verify.proof` must be `required`. `verify.contracts` names a JSON
+  object keyed by project-relative source paths. Each value is an
+  independently reviewed `gilt baseline` snapshot. Protect this file
+  and the manifest separately. `verify.denyWarnings` controls lint.
+  A path limits the claim to that selection. `--changed-since REF`
+  conservatively checks the full project and exempts existing notes
+  under the comment policy. Verification never writes contracts.
+- `gilt bench` measures named tests under `benchmarks`. Select with
+  `--list`, `--exact ID` or `--filter TEXT`. The default interpreter
+  checks contracts. `--target native` uses GCC. `--target wasm` needs
+  Z3 and Node. Compiled timings include the call and clock overhead.
+  A compiler can fold constant inputs. Each workload must return true
+  before timing and on every iteration. Five warmups precede 30 samples.
+  Set `--samples N`, `--save NEW_FILE` or `--compare FILE`. Compare
+  matching test expressions, engines, operating systems and architectures
+  on the same machine. Startup and compilation are excluded.
+
+Project `--json` returns one schema v2 document. `--jsonl` ends with a
+summary. Treat a missing summary as interrupted. Diagnostics use UTF-8 byte
+ranges and one-based lines and columns. Counterexample integers are decimal
+strings. Exit codes: 0 passed, 1 failed, 2 invalid request or configuration,
+3 incomplete. An incomplete proof blocks verification.
+
+## Comment policy
+
+Agents must not add `//` implementation notes. Leave existing human notes
+intact. Use `///` immediately above a function for its public behavior and
+`//!` at the start of a file for the module's purpose. Never use either to
+describe implementation steps, justify a workaround or suppress a diagnostic.
+Express requirements as contracts and examples as executable `test` cases.
+
+Run `gilt lint FILE... --deny-implementation-comments --changed-since HEAD`
+before committing `.gilt` or `.proof` changes. Use the original base revision
+after committing. Omit the revision to check entire files. The check compares
+comment text and counts per file. It cannot infer authorship or judge prose.
+Review new documentation for public relevance. This mode checks comments
+only. Run the normal checks separately.
+
 ## Incremental type checks
 
 Run `gilt workspace modules.json` with a manifest such as

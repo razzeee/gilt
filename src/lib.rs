@@ -1,6 +1,7 @@
 pub mod audit;
 pub mod baseline;
 pub mod chunks;
+pub mod comments;
 pub mod engine;
 pub mod lsp;
 pub mod native;

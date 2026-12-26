@@ -69,6 +69,41 @@ pub fn position(source: &str, byte: usize) -> Value {
     json!({"line":line,"character":character})
 }
 
+fn hover(source: &str, at: &Value) -> Option<Value> {
+    let line = usize::try_from(at["line"].as_u64()?).ok()?;
+    let column = usize::try_from(at["character"].as_u64()?).ok()?;
+    let mut lines = source.split_inclusive('\n');
+    let offset: usize = lines.by_ref().take(line).map(str::len).sum();
+    let text = lines.next()?;
+    let mut units = 0;
+    let (byte, _) = text.char_indices().find(|(_, c)| {
+        let found = units == column;
+        units += c.len_utf16();
+        found
+    })?;
+    let pos = offset + byte;
+    let program = syntax::parse(source).ok()?;
+    let tokens = syntax::tokenize(source, false, false).ok()?;
+    let token = tokens
+        .iter()
+        .find(|t| t.start <= pos && pos < t.start + t.text.len())?;
+    let function = program.functions.iter().find(|f| {
+        f.name == token.text
+            && (token.start == f.name_start
+                || source[token.start + token.text.len()..]
+                    .trim_start()
+                    .starts_with('('))
+    })?;
+    let docs = crate::comments::collect(source).ok()?;
+    let lines = docs.declarations.get(&function.span.start)?;
+    let value = lines
+        .iter()
+        .map(|line| line[3..].trim_start())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(json!({"contents":{"kind":"plaintext","value":value}}))
+}
+
 fn publish(output: &mut impl Write, uri: &str, version: i64, source: &str) -> io::Result<()> {
     let report = check(source, false);
     let diagnostics: Vec<Value> = report.diagnostics.iter().map(|d| {
@@ -118,7 +153,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                 if let Some(id) = id {
                     send(
                         &mut output,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentFormattingProvider":true,"documentSymbolProvider":true},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
+                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
                     )?;
                 }
             }
@@ -167,13 +202,16 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                     )?;
                 }
             }
-            "textDocument/documentSymbol" | "textDocument/formatting" => {
+            "textDocument/documentSymbol" | "textDocument/formatting" | "textDocument/hover" => {
                 if let Some(id) = id {
                     let source = params["textDocument"]["uri"]
                         .as_str()
                         .and_then(|uri| documents.get(uri))
                         .map(|(_, s)| s);
                     let result = match source {
+                        Some(source) if method == "textDocument/hover" => {
+                            json!({"jsonrpc":"2.0","id":id,"result":hover(source,&params["position"])})
+                        }
                         Some(source) if method == "textDocument/documentSymbol" => {
                             let symbols = syntax::parse(source).ok().map(|program| {
                                 program.functions.iter().map(|f| {

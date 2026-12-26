@@ -114,6 +114,15 @@ fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
 }
 
 pub(crate) fn tokenize(source: &str, web: bool, runtime: bool) -> Result<Vec<Token>, Diagnostic> {
+    scan(source, web, runtime, |_| {})
+}
+
+pub(crate) fn scan(
+    source: &str,
+    web: bool,
+    runtime: bool,
+    mut comment: impl FnMut(std::ops::Range<usize>),
+) -> Result<Vec<Token>, Diagnostic> {
     let mut tokens = Vec::new();
     let bytes = source.as_bytes();
     let mut i = 0;
@@ -127,6 +136,7 @@ pub(crate) fn tokenize(source: &str, web: bool, runtime: bool) -> Result<Vec<Tok
             while i < bytes.len() && bytes[i] != b'\n' {
                 i += 1;
             }
+            comment(start..i);
             continue;
         }
         if class(bytes[i], IDENTIFIER_START) {
@@ -478,18 +488,31 @@ impl Display for Expr {
 }
 
 pub fn format(source: &str) -> Result<String, Diagnostic> {
+    let comments = if source.contains("//") {
+        crate::comments::collect(source)?
+    } else {
+        Default::default()
+    };
     // Until comments are represented in the syntax tree, refuse to discard them.
-    if let Some(start) = source.find("//") {
+    if let Some(note) = comments.notes.first().or(comments.misplaced.first()) {
         return Err(Diagnostic::new(
             "format-unsupported",
-            "formatting comments is not supported yet",
-            start,
-            start + 2,
+            "cannot safely format implementation notes or unattached documentation",
+            note.start,
+            note.end,
         ));
     }
     let program = parse(source)?;
     let mut output = String::new();
+    if !comments.module.is_empty() {
+        output.push_str(&comments.module.join("\n"));
+        output.push_str("\n\n");
+    }
     for function in program.functions {
+        if let Some(lines) = comments.declarations.get(&function.span.start) {
+            output.push_str(&lines.join("\n"));
+            output.push('\n');
+        }
         let params = function
             .params
             .iter()

@@ -1,6 +1,8 @@
 use gilt::preview;
 use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workflow};
 mod build;
+mod comment_lint;
+mod project;
 mod wasm;
 mod workspace;
 use std::{
@@ -263,11 +265,24 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
 
 fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "lint")
+        && args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "--deny-implementation-comments" | "--deny-comments"
+            )
+        })
+    {
+        return comment_lint::run(&args[1..]);
+    }
     if args == ["skills"] {
         print!("{}", include_str!("../skills/gilt/SKILL.md"));
         return Ok(true);
     }
     if args.is_empty() || args == ["--help"] || args == ["help"] {
+        println!(
+            "Project commands: init, check, test, bench, fmt, lint, verify, doc.\nUse `gilt help COMMAND`, `gilt help --json` or `gilt explain CODE`.\nExplicit files use legacy checks unless you select --edition 1 or a new option."
+        );
         println!(
             "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
         );
@@ -458,12 +473,17 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
-    gilt::profile::command("gilt", || match run() {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::from(1),
-        Err(e) => {
-            eprintln!("gilt: {e}");
-            ExitCode::from(2)
+    gilt::profile::command("gilt", || {
+        if let Some(exit) = project::dispatch(&env::args().skip(1).collect::<Vec<_>>()) {
+            return exit;
+        }
+        match run() {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(1),
+            Err(e) => {
+                eprintln!("gilt: {e}");
+                ExitCode::from(2)
+            }
         }
     })
 }
