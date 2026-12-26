@@ -210,7 +210,12 @@ fn unsupported_precondition_stops_publication() {
             .output()
             .unwrap()
     };
-    let baseline = gilt(&["baseline", "dec.gilt", "--out", "trusted.json"]);
+    fs::write(
+        dir.join("reviewed.gilt"),
+        "fn dec(x:u8)->u8 requires x>0; ensures result==x-1; {x-1}",
+    )
+    .unwrap();
+    let baseline = gilt(&["baseline", "reviewed.gilt", "--out", "trusted.json"]);
     assert!(baseline.status.success(), "{baseline:?}");
     let result = gilt(&[
         "build",
@@ -224,6 +229,10 @@ fn unsupported_precondition_stops_publication() {
     ]);
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stderr).contains("llvm: unsupported requires"));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("`dec` at bytes 29..34"),
+        "{result:?}"
+    );
     assert!(!dir.join("app").exists());
 }
 

@@ -185,10 +185,16 @@ pub fn emit(program: &Program) -> Result<String, String> {
     );
     let mut cases = String::new();
     for (index, function) in program.functions.iter().enumerate() {
-        if !function.requires.is_empty() || function.decreases.is_some() {
+        if let Some(condition) = function.requires.first() {
             return Err(format!(
-                "llvm: unsupported requires or decreases in `{}`",
-                function.name
+                "llvm: unsupported requires in `{}` at bytes {}..{}",
+                function.name, condition.start, condition.end
+            ));
+        }
+        if function.decreases.is_some() {
+            return Err(format!(
+                "llvm: unsupported decreases in `{}` at bytes {}..{}",
+                function.name, function.name_start, function.header_end
             ));
         }
         limit(function.returns)?;

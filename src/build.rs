@@ -21,13 +21,15 @@ fn byte_entry<'a>(
     let [function] = program.functions.as_slice() else {
         return Err(format!("{target} requires one byte function"));
     };
-    let byte = gilt::ir::ByteFunction::lower(function)
-        .filter(|_| function.requires.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "{target} requires a unary u8 function with only arithmetic and no preconditions"
-            )
-        })?;
+    if let Some(condition) = function.requires.first() {
+        return Err(format!(
+            "{target} accepts no preconditions: unsupported requires in `{}` at bytes {}..{}",
+            function.name, condition.start, condition.end
+        ));
+    }
+    let byte = gilt::ir::ByteFunction::lower(function).ok_or_else(|| {
+        format!("{target} requires a unary u8 function with only arithmetic and no preconditions")
+    })?;
     Ok((function, byte))
 }
 

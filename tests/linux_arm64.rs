@@ -109,6 +109,10 @@ fn arm64_rejects_preconditions_before_publishing() {
     );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no preconditions"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("`dec` at bytes 29..34"),
+        "{output:?}"
+    );
     assert!(!temp.path().join("app").exists());
 }
 
