@@ -5,31 +5,18 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod calls;
+
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
-    let [function] = program.functions.as_slice() else {
-        return Err("direct requires one entry function".into());
-    };
-    if !function.requires.is_empty() {
-        return Err(format!(
-            "direct: unsupported requires clause in {}",
-            function.name
-        ));
-    }
-    let entry = ByteFunction::lower(function).ok_or_else(|| {
-        format!(
-            "direct: expected a unary u8 function, found unsupported signature or expression in {}",
-            function.name
-        )
-    })?;
-    let args = match entry.body.op {
-        ByteOp::Argument => [1, 0],
-        ByteOp::Constant(n) => [2, u64::from(n)],
-        ByteOp::Checked(..) => {
-            return Err(format!(
-                "direct: unsupported expression in {} at bytes {}..{}",
-                entry.name, entry.body.span.start, entry.body.span.end
-            ));
+    let args = match program.functions.as_slice() {
+        [function] if function.requires.is_empty() => {
+            match ByteFunction::lower(function).map(|f| f.body.op) {
+                Some(ByteOp::Argument) => vec![1, 0],
+                Some(ByteOp::Constant(n)) => vec![2, u64::from(n)],
+                _ => calls::operations(program)?,
+            }
         }
+        _ => calls::operations(program)?,
     };
     let emitter = parse(include_str!("../../bootstrap/elf.gilt"))
         .map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
@@ -45,7 +32,7 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
 }
 
 struct Emitter {
-    args: [u64; 2],
+    args: Vec<u64>,
     vars: BTreeMap<String, Vec<u64>>,
     bytes: Vec<u8>,
 }

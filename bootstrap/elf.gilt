@@ -2,9 +2,9 @@ program {
     let operation = arg(1);
     let argument_u8 = 1;
     let constant_u8 = 2;
-    let image[1024];
-    let branch[1024];
-    let label[32];
+    let image[65536];
+    let branch[65536];
+    let label[1024];
     let entry = 1;
     let number = 2;
     let digit = 3;
@@ -42,18 +42,89 @@ program {
     image[pc] = 186; image[pc+1] = 1; pc = pc+5;
     image[pc] = 49; image[pc+1] = 237; pc = pc+2;
     image[pc] = call; branch[pc+1] = number; pc = pc+5;
-    image[pc] = 133; image[pc+1] = 219; pc = pc+2;
-    image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
-    image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
-    image[pc] = call; branch[pc+1] = number; pc = pc+5;
-
-    if operation == argument_u8 {
-        image[pc] = 137; image[pc+1] = mov_eax_ebx; pc = pc+2;
+    let functions = 50;
+    if operation == functions {
+        let dispatch = 51;
+        let read_argument = 52;
+        let begin_function = 53;
+        let load_argument = 54;
+        let push_constant = 55;
+        let invoke = 56;
+        let return_value = 57;
+        let require = 58;
+        let print_result = 31;
+        let function = 32;
+        let cases = function + arg(2);
+        let reject[6];
+        reject[0] = unequal; reject[1] = equal;
+        reject[2] = 131; reject[3] = below;
+        reject[4] = 134; reject[5] = above;
+        let cursor = 4;
+        while cursor < 4 + arg(3)*2 {
+            let opcode = arg(cursor);
+            let operand = arg(cursor+1);
+            cursor = cursor+2;
+            if opcode == dispatch {
+                label[cases+operand] = pc;
+                image[pc] = 129; image[pc+1] = 251; image[pc+2] = operand; pc = pc+6;
+                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = cases+operand+1; pc = pc+6;
+                image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
+            }
+            if opcode == read_argument {
+                image[pc] = call; branch[pc+1] = number; pc = pc+5;
+                if operand == 1 {
+                    image[pc] = 131; image[pc+1] = 251; image[pc+2] = 1; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                }
+                image[pc] = 83; pc = pc+1;
+            }
+            if opcode == begin_function {
+                image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
+                image[pc] = 233; branch[pc+1] = print_result; pc = pc+5;
+                label[function+operand] = pc;
+                image[pc] = 85; pc = pc+1;
+                image[pc] = 72; image[pc+1] = 137; image[pc+2] = 229; pc = pc+3;
+            }
+            if opcode == load_argument {
+                let offset = 16 + operand*8;
+                image[pc] = 255; image[pc+1] = 181;
+                image[pc+2] = offset%256; image[pc+3] = (offset/256)%256;
+                image[pc+4] = offset/65536; pc = pc+6;
+            }
+            if opcode == push_constant {
+                image[pc] = 104; image[pc+1] = operand; pc = pc+5;
+            }
+            if opcode == invoke {
+                image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
+                image[pc] = 80; pc = pc+1;
+            }
+            if opcode == return_value {
+                image[pc] = 88; image[pc+1] = 93; pc = pc+2;
+                image[pc] = 194; image[pc+1] = (8*operand)%256; image[pc+2] = (8*operand)/256; pc = pc+3;
+            }
+            if opcode == require {
+                image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                image[pc] = 57; image[pc+1] = 200; pc = pc+2;
+                image[pc] = 15; image[pc+1] = reject[operand]; branch[pc+2] = invalid; pc = pc+6;
+            }
+        }
+        label[cases+arg(2)] = pc;
+        image[pc] = 233; branch[pc+1] = invalid; pc = pc+5;
+        label[print_result] = pc;
     } else {
-        assert(operation == constant_u8);
-        let literal = arg(2);
-        assert(literal < 256);
-        image[pc] = mov_eax; image[pc+1] = literal; pc = pc+5;
+        image[pc] = 133; image[pc+1] = 219; pc = pc+2;
+        image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
+        image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
+        image[pc] = call; branch[pc+1] = number; pc = pc+5;
+
+        if operation == argument_u8 {
+            image[pc] = 137; image[pc+1] = mov_eax_ebx; pc = pc+2;
+        } else {
+            assert(operation == constant_u8);
+            let literal = arg(2);
+            assert(literal < 256);
+            image[pc] = mov_eax; image[pc+1] = literal; pc = pc+5;
+        }
     }
 
     image[pc] = 72; image[pc+1] = 131; image[pc+2] = 198; image[pc+3] = 15; pc = pc+4;
