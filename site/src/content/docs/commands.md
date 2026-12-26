@@ -57,6 +57,26 @@ Use `--target web` or `--target wasm` for a module. Both default to
 `--emit module`. Omit `--emit` when using `--target both` to get a native
 executable and a JavaScript module.
 
+### Run a Linux ARM64 executable
+
+The production compiler can write an ARM64 ELF executable without a cross
+toolchain. It needs Z3 to prove the source. Use one function that takes and
+returns a `u8`. Its body can use the argument, byte literals and arithmetic
+operators. Preconditions are unsupported.
+
+```sh
+echo 'fn invert(x: u8) -> u8 ensures result == 255 - x; { 255 - x }' > invert.gilt
+gilt baseline invert.gilt --out invert.json
+gilt build invert.gilt --baseline invert.json --target linux-arm64 --out arm-app
+printf '0 42\n' | qemu-aarch64-static arm-app/program
+```
+
+The first number selects the function. The second supplies its argument.
+QEMU emulates ARM64 and should print `213`. On Linux ARM64 hardware, omit
+`qemu-aarch64-static` to run the executable natively. The build records
+`execution: not-run` in `build.json`. Keep the execution mode and result
+with the artifact digest when reporting the run.
+
 ## Select a test
 
 ```sh

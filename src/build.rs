@@ -2,6 +2,7 @@ use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path};
 
 mod evidence;
+mod linux_arm64;
 
 pub fn runtime(
     source: &str,
@@ -71,6 +72,8 @@ fn list_targets() {
     println!("verification {} {solver}", status(&solver));
     println!("native exe c {} gcc", status("gcc"));
     println!("native module unsupported");
+    println!("linux-arm64 exe direct available");
+    println!("linux-arm64 module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
     println!("wasm module wasm available");
@@ -110,7 +113,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     }
     let target = target.unwrap_or("native");
     match (target, emit) {
-        ("native", None | Some("exe"))
+        ("native" | "linux-arm64", None | Some("exe"))
         | ("web" | "wasm", None | Some("module"))
         | ("both", None) => {}
         (_, Some(kind)) => return Err(format!("unsupported target {target} with --emit {kind}")),
@@ -159,8 +162,8 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let verification;
     let mut javascript = None;
     if file.ends_with(".vts") {
-        if target == "wasm" {
-            return Err("wasm requires scalar gilt source".into());
+        if matches!(target, "wasm" | "linux-arm64") {
+            return Err(format!("{target} requires scalar gilt source").into());
         }
         let _frontend = profile::span("web.frontend");
         compiled = web::compile(&source).map_err(|e| e.message)?;
@@ -186,7 +189,16 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir_in(parent)?;
     let dir = temp.path().canonicalize()?;
     let mut artifacts = Vec::new();
-    if target == "wasm" {
+    if target == "linux-arm64" {
+        linux_arm64::emit(&program, &dir.join("program"))?;
+        artifacts.push(evidence::artifact(
+            &dir,
+            "program",
+            target,
+            "direct",
+            "aarch64-linux",
+        )?);
+    } else if target == "wasm" {
         let bytes = crate::wasm::emit(&program)?;
         profile::count("web.wasm_bytes", bytes.len());
         fs::write(dir.join("program.wasm"), bytes)?;

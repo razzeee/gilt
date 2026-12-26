@@ -25,7 +25,13 @@ pub fn wasm(dir: &Path) -> io::Result<Value> {
     artifact(dir, "program.wasm", "wasm", "wasm", "wasm")
 }
 
-fn artifact(dir: &Path, path: &str, target: &str, backend: &str, abi: &str) -> io::Result<Value> {
+pub(super) fn artifact(
+    dir: &Path,
+    path: &str,
+    target: &str,
+    backend: &str,
+    abi: &str,
+) -> io::Result<Value> {
     Ok(json!({
         "path": path, "sha256": digest(&dir.join(path))?,
         "target": target, "backend": backend, "abi": abi,
