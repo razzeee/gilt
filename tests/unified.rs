@@ -292,6 +292,25 @@ fn shared_source_builds_and_runs_both_targets() {
         let report: Value = serde_json::from_slice(&run.stdout).unwrap();
         assert_eq!(report["source_proof"]["status"], "passed");
         assert_eq!(report["executables_validated"], false);
+        for (target, path, backend) in [
+            ("native", "program", "c"),
+            ("web", "program.mjs", "javascript"),
+        ] {
+            let artifact = report["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["target"] == target)
+                .unwrap();
+            assert_eq!(artifact["path"], path);
+            assert_eq!(artifact["backend"], backend);
+            assert_eq!(
+                artifact["sha256"],
+                gilt::baseline::hash(fs::read(out.join(path)).unwrap())
+            );
+            assert_eq!(artifact["execution"], "not-run");
+            assert_eq!(artifact["translation_validation"], "not-run");
+        }
         let mut child = Command::new(out.join("program"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

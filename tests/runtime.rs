@@ -25,6 +25,11 @@ fn compile(body: &str) -> tempfile::TempDir {
     let report: serde_json::Value = serde_json::from_slice(&build.stdout).unwrap();
     assert_eq!(report["evidence_kind"], "runtime-checks-only");
     assert!(report["source_proof"].is_null());
+    assert_eq!(
+        report.get("baseline_sha256"),
+        Some(&serde_json::Value::Null)
+    );
+    assert_eq!(report["artifacts"][0]["execution"], "not-run");
     tmp
 }
 
@@ -567,6 +572,21 @@ fn reviewed_runtime_contracts_survive_body_repairs() {
     let repaired = run(&edit("1 + i"), "accepted");
     assert!(repaired.status.success(), "{repaired:?}");
     let report: serde_json::Value = serde_json::from_slice(&repaired.stdout).unwrap();
+    assert_eq!(report["source_sha256"], gilt::baseline::hash(edit("1 + i")));
+    assert_eq!(report["baseline_sha256"], gilt::baseline::hash(FILL));
+    let artifact = &report["artifacts"][0];
+    assert_eq!(
+        artifact["sha256"],
+        gilt::baseline::hash(fs::read(dir.join("accepted/program")).unwrap())
+    );
+    assert_eq!(artifact["backend"], "c");
+    let machine = Command::new("gcc").arg("-dumpmachine").output().unwrap();
+    assert_eq!(
+        artifact["abi"],
+        String::from_utf8_lossy(&machine.stdout).trim()
+    );
+    assert_eq!(artifact["execution"], "not-run");
+    assert_eq!(artifact["translation_validation"], "not-run");
     assert_eq!(
         report["source_proof"]["baseline_sha256"],
         gilt::baseline::hash(FILL)
