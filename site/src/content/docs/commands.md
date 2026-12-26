@@ -106,6 +106,25 @@ The runner prints `255` for entry zero. An input of `0 256` exits with
 status 4. The build report records the source proof and leaves executable
 validation marked `not-run`.
 
+## Check the final Linux x86-64 executable
+
+```sh
+gilt validate-translation echo.gilt echo-app/program
+```
+
+The production compiler decodes the ELF file and compares its output and
+exit status with the source interpreter for all 256 bytes. It supports a
+single `u8` function without preconditions that returns its argument or
+a byte literal. Each simulation starts at the entry point with one line
+such as `0 255` followed by EOF. It assumes successful reads and full
+writes. It does not cover malformed input or multiple records.
+
+The JSON report identifies the source and executable by digest. Only
+`translation_validation: passed` exits successfully. A mismatch reports
+`failed` and the input. An unknown instruction reports `unsupported`.
+Exhausting the step limit reports `incomplete`. This command neither
+runs the file nor repeats the source proof. It leaves `build.json` intact.
+
 ## Select a test
 
 ```sh

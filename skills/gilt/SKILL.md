@@ -318,6 +318,11 @@ Runtime checks remain.
   one native `u8` to `u8` function without `requires` that returns its
   argument or a byte literal. The build needs Z3 and writes an ELF
   executable without native build tools.
+- Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
+  x86-64 byte identity or literal function without `requires`. The checker
+  simulates one decimal record for each byte. Require `translation_validation`
+  to be `passed` and match both digests to the build. Keep the JSON report
+  separate from source proof and execution results.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
