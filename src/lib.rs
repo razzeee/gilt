@@ -20,6 +20,22 @@ pub mod workflow;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+pub fn compiler_sha256() -> std::io::Result<&'static str> {
+    use sha2::{Digest, Sha256};
+    use std::{fs::File, io, sync::OnceLock};
+    static DIGEST: OnceLock<String> = OnceLock::new();
+    if let Some(value) = DIGEST.get() {
+        return Ok(value);
+    }
+    #[cfg(target_os = "linux")]
+    let mut file = File::open("/proc/self/exe")?;
+    #[cfg(not(target_os = "linux"))]
+    let mut file = File::open(std::env::current_exe()?)?;
+    let mut hash = Sha256::new();
+    io::copy(&mut file, &mut hash)?;
+    Ok(DIGEST.get_or_init(|| format!("{:x}", hash.finalize())))
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Diagnostic {
     pub code: String,

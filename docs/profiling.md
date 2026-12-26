@@ -77,6 +77,17 @@ and `native.functions_compiled` count functions in the cache-enabled path.
 runs before emission on every build. Unset `GILT_NATIVE_CACHE` to compare
 against a clean build. Delete the directory when finished to reclaim space.
 
+`GILT_NATIVE_CACHE_BYTES` limits the total size of stored entries across
+compiler versions. It defaults to 64 MiB. Zero or an invalid value clears
+entries on the next cache-enabled build. The compiler evicts the oldest
+writes first. `native.cache_retained_bytes` reports the sum of entry file
+lengths after eviction. A busy cache causes a clean build.
+
+Each entry depends on the compiler executable digest, ELF emitter, target
+ABI and code generation options. The next build discards unfinished writes
+and recompiles missing or damaged entries. Checksums detect corruption.
+Anyone who can write to the directory can supply executable code.
+
 ## Measure repeated edits
 
 Run with Python 3, Z3, GCC and Node. The optional `--cgroup` flag requires

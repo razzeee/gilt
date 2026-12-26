@@ -321,7 +321,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nLinux x86-64 direct builds support tail recursion in one scalar function without requires."
         );
         println!(
-            "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private directory to reuse machine code. Set GILT_PROFILE to an existing directory to record reuse."
+            "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private cache directory. GILT_NATIVE_CACHE_BYTES limits retained entries to 64 MiB by default. Set GILT_PROFILE to an existing directory to record reuse and retained bytes."
         );
         return Ok(true);
     }

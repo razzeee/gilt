@@ -1,7 +1,23 @@
 use super::{Block, ELF, Emitter, branches, calls};
 use crate::{baseline::hash, profile};
 use serde::{Deserialize, Serialize};
-use std::{env, fs, io::Write, path::Path};
+use std::{env, fs, path::Path};
+use store::Store;
+
+mod store;
+
+const OPTIONS: &str = "native:direct:exe:checked:2";
+
+fn cache_key(
+    compiler: &str,
+    abi: &str,
+    options: &str,
+    emitter: &str,
+    count: u64,
+    words: &[u64],
+) -> String {
+    hash(serde_json::to_vec(&((compiler, abi, options), emitter, count, words)).unwrap())
+}
 
 #[derive(Serialize, Deserialize)]
 struct Fragment {
@@ -12,6 +28,10 @@ struct Fragment {
 
 impl Fragment {
     fn read(path: &Path, key: &str) -> Option<Self> {
+        let metadata = path.symlink_metadata().ok()?;
+        if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
+            return None;
+        }
         let data = fs::read(path).ok()?;
         let (digest, payload) = data.split_at_checked(64)?;
         if digest != hash([key.as_bytes(), payload].concat()).as_bytes() {
@@ -20,15 +40,10 @@ impl Fragment {
         serde_json::from_slice(payload).ok()
     }
 
-    fn write(&self, path: &Path, key: &str) -> std::io::Result<()> {
-        let dir = path.parent().unwrap();
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    fn write(&self, store: &Store, path: &Path, key: &str) -> std::io::Result<()> {
         let payload = serde_json::to_vec(self)?;
         let digest = hash([key.as_bytes(), &payload].concat());
-        file.write_all(digest.as_bytes())?;
-        file.write_all(&payload)?;
-        file.persist(path)?;
-        Ok(())
+        store.publish(path, &digest, &payload)
     }
 }
 
@@ -54,14 +69,12 @@ impl Emitter {
             return Ok(false);
         }
         starts.push(self.args.len());
-        let compiler = hash(concat!(
-            env!("CARGO_PKG_VERSION"),
-            ":linux-x86_64:direct:1:",
-            include_str!("../emitter.rs"),
-            include_str!("branches.rs"),
-            include_str!("calls.rs"),
-            include_str!("cache.rs")
-        ));
+        let Ok(store) = Store::open(dir.into()) else {
+            return Ok(false);
+        };
+        let Ok(digest) = crate::compiler_sha256() else {
+            return Ok(false);
+        };
         let emitter = hash(ELF);
         let first_label = self.vars["first_label"][0] as usize;
         let mut reused = 0;
@@ -73,17 +86,37 @@ impl Emitter {
                     *operand -= start as u64;
                 }
             }
-            let key =
-                hash(serde_json::to_vec(&(&compiler, &emitter, self.args[1], words)).unwrap());
-            let path = Path::new(&dir).join(&key);
+            let key = cache_key(
+                digest,
+                super::DIRECT_ABI,
+                OPTIONS,
+                &emitter,
+                self.args[1],
+                &words,
+            );
+            let path = store.path(&key);
             let pc = self.vars["pc"][0] as usize;
-            let relocate = |id: usize| if id >= first_label { id + start } else { id };
+            let relocate = |id: usize| {
+                if id >= first_label {
+                    id.saturating_add(start)
+                } else {
+                    id
+                }
+            };
+            let valid = |id| relocate(id) < self.vars["label"].len();
             if let Some(fragment) = Fragment::read(&path, &key)
+                && !fragment.image.is_empty()
                 && pc + fragment.image.len() <= self.vars["image"].len()
+                && fragment.image.iter().all(|&b| b <= 255)
+                && fragment.branch.len() == fragment.image.len()
+                && fragment.branch.iter().enumerate().all(|(i, &id)| {
+                    id == 0 || (i + 4 <= fragment.image.len() && valid(id as usize))
+                })
+                && fragment.labels.len() >= 2
                 && fragment
                     .labels
                     .iter()
-                    .all(|&(id, _)| relocate(id) < self.vars["label"].len())
+                    .all(|&(id, offset)| valid(id) && offset < fragment.image.len())
             {
                 let next = pc + fragment.image.len();
                 self.vars.get_mut("image").unwrap()[pc..next].copy_from_slice(&fragment.image);
@@ -123,11 +156,24 @@ impl Emitter {
                         })
                         .collect(),
                 };
-                let _ = fragment.write(&path, &key);
+                let _ = fragment.write(&store, &path, &key);
             }
         }
         profile::count("native.functions_reused", reused);
         profile::count("native.functions_compiled", starts.len() - 1 - reused);
         Ok(true)
     }
+}
+
+#[test]
+fn cache_identity_separates_compiler_abi_and_options() {
+    let key =
+        |compiler, abi, options| cache_key(compiler, abi, options, "elf", 1, &[calls::DISPATCH, 0]);
+    let current = key("compiler", super::DIRECT_ABI, OPTIONS);
+    assert_ne!(current, key("other", super::DIRECT_ABI, OPTIONS));
+    assert_ne!(current, key("compiler", "aarch64-linux", OPTIONS));
+    assert_ne!(
+        current,
+        key("compiler", super::DIRECT_ABI, "native:direct:exe:checked:1")
+    );
 }

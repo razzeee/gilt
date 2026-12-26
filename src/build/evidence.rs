@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{env, fs, io, path::Path, process::Command};
+use std::{fs, io, path::Path, process::Command};
 
 fn digest(path: &Path) -> io::Result<String> {
     let mut hash = Sha256::new();
@@ -41,7 +41,7 @@ pub(super) fn artifact(
 
 pub fn write(dir: &Path, report: &mut Value, artifacts: Vec<Value>) -> io::Result<()> {
     report["compiler"] = json!(concat!("gilt ", env!("CARGO_PKG_VERSION")));
-    report["compiler_sha256"] = digest(&env::current_exe()?)?.into();
+    report["compiler_sha256"] = gilt::compiler_sha256()?.into();
     report["artifacts"] = Value::Array(artifacts);
     fs::write(dir.join("build.json"), serde_json::to_vec_pretty(report)?)
 }

@@ -389,7 +389,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             "program",
             "native",
             "direct",
-            "x86_64-linux",
+            gilt::runtime::DIRECT_ABI,
         )?);
     } else if targets.contains(&"native") {
         let c = native::emit(&program)?;

@@ -13,6 +13,7 @@ mod tagged;
 mod tail;
 
 const ELF: &str = include_str!("../../bootstrap/elf.gilt");
+pub const DIRECT_ABI: &str = "x86_64-linux";
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let args = match program.functions.as_slice() {
