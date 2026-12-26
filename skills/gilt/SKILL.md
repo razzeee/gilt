@@ -13,7 +13,8 @@ separate contract review.
 
 ## Project commands
 
-Start with `gilt init DIRECTORY`. Run commands inside that directory.
+Check the installed compiler with `gilt --version`. Start a project with
+`gilt init DIRECTORY`. Run commands inside that directory.
 `gilt help --json` lists project options. The nearest `gilt.json` up to
 the Git root defines edition 1. Its `sources` and `benchmarks` list
 relative paths. Each `.gilt` or `.proof` file is a separate pure program.

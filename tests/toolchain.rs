@@ -247,6 +247,19 @@ fn cli_explains_the_failing_value_and_ships_agent_guidance() {
             .output()
             .unwrap()
     };
+    for flag in ["--version", "-V"] {
+        let version = run(&[flag]);
+        assert!(version.status.success());
+        assert_eq!(
+            version.stdout,
+            concat!("gilt ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+        );
+    }
+    assert!(
+        !run(&["--version", "examples/broken.proof"])
+            .status
+            .success()
+    );
     let failure = run(&["check", "examples/broken.proof"]);
     assert_eq!(failure.status.code(), Some(1));
     let text = String::from_utf8(failure.stdout).unwrap();

@@ -279,6 +279,10 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
 
 fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args == ["--version"] || args == ["-V"] {
+        println!("gilt {}", env!("CARGO_PKG_VERSION"));
+        return Ok(true);
+    }
     if args.first().is_some_and(|s| s == "lint")
         && args.iter().any(|a| {
             matches!(
@@ -295,7 +299,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     }
     if args.is_empty() || args == ["--help"] || args == ["help"] {
         println!(
-            "Project commands: init, check, test, bench, fmt, lint, verify, doc.\nUse `gilt help COMMAND`, `gilt help --json` or `gilt explain CODE`.\nExplicit files use legacy checks unless you select --edition 1 or a new option."
+            "Project commands: init, check, test, bench, fmt, lint, verify, doc.\nUse `gilt help COMMAND`, `gilt help --json` or `gilt explain CODE`.\nRun `gilt --version` for the installed version.\nExplicit files use legacy checks unless you select --edition 1 or a new option."
         );
         println!(
             "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."

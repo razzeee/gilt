@@ -1,0 +1,27 @@
+name: Package Linux compiler
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bash scripts/package-linux.sh first
+      - run: bash scripts/package-linux.sh second
+      - run: |
+          cmp first/*.tar.gz second/*.tar.gz
+          cd first
+          sha256sum -c *.sha256
+          tar -xzf *.tar.gz
+          cd gilt-*/
+          ./gilt --version
+          ./gilt samples unions.gilt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gilt-linux
+          path: first/*.tar.gz*

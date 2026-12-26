@@ -136,6 +136,29 @@ export PATH="$PWD/target/release:$PATH"
 ```
 
 Set `GILT_Z3` to the solver executable if `z3` is outside `PATH`.
+
+### Package the Linux compiler
+
+On GNU/Linux, run `bash scripts/package-linux.sh dist` with Rust, GNU tar
+and gzip installed. Use a new directory for each build. The archive contains
+the compiler and a small program that exercises both union types.
+To check the archive and run the example:
+
+```sh
+cd dist
+sha256sum -c *.sha256
+tar -xzf *.tar.gz
+cd gilt-*/
+./gilt --version
+./gilt samples unions.gilt
+```
+
+The [manual workflow](.github/workflows/package.yml) compares two clean
+builds on the same runner before uploading the archive and its checksum.
+The binary uses the host's glibc. Install Z3 separately for `gilt prove`.
+
+### Editor and contributor tools
+
 Run `gilt lsp` for diagnostics, formatting, hover and symbols. It offers
 function completion within a parsed document. In a document that passes
 type checking, you can jump to a function, find its calls or rename it. Build
