@@ -337,6 +337,10 @@ Runtime checks remain.
   a result of type `bool`, `u8` or `u64`. This supports comparisons,
   `!`, `if`, short-circuit `&&` and `||`, and checked `+`, `-`, `*`, `/`
   and `%` at either integer width.
+  For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
+  private directory and `GILT_PROFILE` to an existing profile directory.
+  Check `native.functions_reused` and `native.functions_compiled` under
+  `measurements.counters` in the profile. Each build reruns proof.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
