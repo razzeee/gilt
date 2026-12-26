@@ -83,7 +83,7 @@ fn repeated_targets_publish_one_artifact_each_with_web_views() {
     for (name, flags, expected) in [
         (
             "release",
-            &["--target", "web", "--target", "all", "--target", "both"][..],
+            &["--target", "web", "--target", "wasm", "--target", "both"][..],
             vec!["native", "web", "wasm"],
         ),
         (
