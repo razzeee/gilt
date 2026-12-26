@@ -29,7 +29,11 @@ program {
                 write(")");
                 pairs = pairs + 1;
             }
-            if i >= 132096 && value > 0 && arg_is(2, "precedence") {
+            if i >= 197632 {
+                assert(value == 0 || value == 1 || value == 2 || value == 4);
+                classes[i % 256] = classes[i % 256] + 16 * value;
+            }
+            if i >= 132096 && i < 197632 && value > 0 && arg_is(2, "precedence") {
                 assert(value <= 6);
                 write("    [");
                 write(i % 256);
@@ -42,7 +46,7 @@ program {
         }
         i = i + 1;
     }
-    assert(i == 197632);
+    assert(i == 197888);
     if arg_is(2, "classes") {
         print("[");
         i = 0;

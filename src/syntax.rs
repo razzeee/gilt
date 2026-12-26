@@ -97,6 +97,9 @@ const WHITESPACE: u8 = 1;
 const DIGIT: u8 = 2;
 const IDENTIFIER_START: u8 = 4;
 const IDENTIFIER_CONTINUE: u8 = 8;
+const PUNCTUATION: u8 = 16;
+const WEB_PUNCTUATION: u8 = 32;
+const RUNTIME_PUNCTUATION: u8 = 64;
 pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.in");
 
 fn class(byte: u8, mask: u8) -> bool {
@@ -125,6 +128,9 @@ pub(crate) fn scan(
     mut comment: impl FnMut(std::ops::Range<usize>),
 ) -> Result<Vec<Token>, Diagnostic> {
     let mut tokens = Vec::new();
+    let punctuation = PUNCTUATION
+        | if web { WEB_PUNCTUATION } else { 0 }
+        | if runtime { RUNTIME_PUNCTUATION } else { 0 };
     let bytes = source.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -182,10 +188,7 @@ pub(crate) fn scan(
                 ));
             }
             i += 1;
-        } else if b"(){}:,;+-*/%<>!".contains(&bytes[i])
-            || (web && bytes[i] == b'?')
-            || (runtime && b"[]=".contains(&bytes[i]))
-        {
+        } else if class(bytes[i], punctuation) {
             i += 1;
         } else {
             return Err(Diagnostic::new(

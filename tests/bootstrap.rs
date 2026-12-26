@@ -164,8 +164,25 @@ fn compiled_byte_classes_match_rust() {
         let expected = u8::from(b.is_ascii_whitespace())
             | (u8::from(b.is_ascii_digit()) << 1)
             | (u8::from(b.is_ascii_alphabetic() || b == b'_') << 2)
-            | (u8::from(b.is_ascii_alphanumeric() || b == b'_') << 3);
+            | (u8::from(b.is_ascii_alphanumeric() || b == b'_') << 3)
+            | (u8::from(b"(){}:,;+-*/%<>!".contains(&b)) << 4)
+            | (u8::from(b == b'?') << 5)
+            | (u8::from(b"[]=".contains(&b)) << 6);
         assert_eq!(classes[b as usize], expected, "byte {b}");
+    }
+}
+
+#[test]
+fn punctuation_rejects_dialect_leaks() {
+    let source = include_str!("../bootstrap/punctuation.gilt");
+    assert_eq!(gilt::check(source, false).status, "passed");
+    let wrong = source.replace("byte == 63 { 2 }", "byte == 63 { 1 }");
+    assert_eq!(gilt::check(&wrong, false).status, "failed");
+    for symbol in ["?", "[", "]", "="] {
+        assert_eq!(
+            syntax::parse(symbol).unwrap_err().message,
+            "unexpected character"
+        );
     }
 }
 

@@ -13,7 +13,8 @@ with tempfile.TemporaryDirectory() as work:
     out = Path(work) / "native"
     source = Path(work) / "scanner.proof"
     source.write_text("\n".join((root / name).read_text() for name in
-                                ["lexer.proof", "identifier.proof", "operator.gilt", "precedence.gilt"]))
+                                ["lexer.proof", "identifier.proof", "operator.gilt", "precedence.gilt",
+                                 "punctuation.gilt"]))
     subprocess.run([args.proof.resolve(), "native-check", source, "--out", out],
                    check=True, stdout=subprocess.DEVNULL)
     generator = Path(work) / "generator"
@@ -23,7 +24,11 @@ with tempfile.TemporaryDirectory() as work:
         return subprocess.check_output([generator / "program", out / "actual.txt", mode], text=True)
 
     bits = (out / "actual.txt").read_text().splitlines()
-    bits, lengths, operators, precedence = bits[:1024], bits[1024:66560], bits[66560:132096], bits[132096:]
+    punctuation = [1 if b in b"(){}:,;+-*/%<>!" else 2 if b == ord("?") else 4 if b in b"[]=" else 0
+                   for b in range(256)]
+    if bits[197632:] != list(map(str, punctuation)):
+        raise SystemExit("punctuation disagrees with grammar")
+    bits, lengths, operators, precedence = bits[:1024], bits[1024:66560], bits[66560:132096], bits[132096:197632]
     levels = ["||", "&&", "== !=", "< <= > >=", "+ -", "* / %"]
     expected = {ord(op[0]) + (ord(op[1]) * 256 if len(op) == 2 else 0): str(level)
                 for level, group in enumerate(levels, 1) for op in group.split()}
@@ -53,7 +58,8 @@ with tempfile.TemporaryDirectory() as work:
         raise SystemExit("identifier scan cannot use independent byte classes")
     if starts + continues != list(map(int, bits[512:])):
         raise SystemExit("identifier scan disagrees with byte predicates")
-    values = [int(bits[b]) + 2 * int(bits[256 + b]) + 4 * starts[b] + 8 * continues[b] for b in range(256)]
+    values = [int(bits[b]) + 2 * int(bits[256 + b]) + 4 * starts[b] + 8 * continues[b]
+              + 16 * punctuation[b] for b in range(256)]
     rows = [", ".join(map(str, values[i:i + 16])) for i in range(0, 256, 16)]
     table = "[\n" + "".join(f"    {row},\n" for row in rows) + "]\n"
     classes_table = generate("classes")
