@@ -73,6 +73,8 @@ machine code for functions in the scalar call emitter, including branches
 and checked byte arithmetic. Single functions with parameters and no
 preconditions bypass this cache. `native.functions_reused`
 and `native.functions_compiled` count functions in the cache-enabled path.
+Changing a body, signature or contract invalidates the function and its
+direct and indirect callers, including calls in contracts.
 `native.direct_emit` includes cache access and ELF assembly. Source proof
 runs before emission on every build. Unset `GILT_NATIVE_CACHE` to compare
 against a clean build. Delete the directory when finished to reclaim space.

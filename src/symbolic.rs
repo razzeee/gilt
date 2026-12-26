@@ -998,7 +998,7 @@ fn prove_cached(
     run
 }
 
-fn dependency_order(program: &Program) -> Vec<usize> {
+pub(crate) fn dependency_order(program: &Program) -> Vec<usize> {
     fn visit(
         index: usize,
         program: &Program,

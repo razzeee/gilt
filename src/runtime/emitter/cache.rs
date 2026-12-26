@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{env, fs, path::Path};
 use store::Store;
 
+mod dependencies;
 mod store;
 
 const OPTIONS: &str = "native:direct:exe:checked:2";
@@ -15,8 +16,10 @@ fn cache_key(
     emitter: &str,
     count: u64,
     words: &[u64],
+    dependency: &str,
 ) -> String {
-    hash(serde_json::to_vec(&((compiler, abi, options), emitter, count, words)).unwrap())
+    let identity = (compiler, abi, options);
+    hash(serde_json::to_vec(&(identity, emitter, count, words, dependency)).unwrap())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,7 +50,7 @@ impl Fragment {
     }
 }
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn emit_functions(&mut self, body: &Block) -> Result<bool, usize> {
         let Some(dir) = env::var_os("GILT_NATIVE_CACHE").filter(|p| Path::new(p).is_dir()) else {
             return Ok(false);
@@ -78,7 +81,8 @@ impl Emitter {
         let emitter = hash(ELF);
         let first_label = self.vars["first_label"][0] as usize;
         let mut reused = 0;
-        for range in starts.windows(2) {
+        let dependencies = dependencies::keys(self.program);
+        for (function, range) in self.program.functions.iter().zip(starts.windows(2)) {
             let (start, end) = (range[0], range[1]);
             let mut words = self.args[start..end].to_vec();
             for [op, operand] in words.as_chunks_mut::<2>().0 {
@@ -93,6 +97,7 @@ impl Emitter {
                 &emitter,
                 self.args[1],
                 &words,
+                &dependencies[function.name.as_str()],
             );
             let path = store.path(&key);
             let pc = self.vars["pc"][0] as usize;
@@ -167,8 +172,17 @@ impl Emitter {
 
 #[test]
 fn cache_identity_separates_compiler_abi_and_options() {
-    let key =
-        |compiler, abi, options| cache_key(compiler, abi, options, "elf", 1, &[calls::DISPATCH, 0]);
+    let key = |compiler, abi, options| {
+        cache_key(
+            compiler,
+            abi,
+            options,
+            "elf",
+            1,
+            &[calls::DISPATCH, 0],
+            "dependency",
+        )
+    };
     let current = key("compiler", super::DIRECT_ABI, OPTIONS);
     assert_ne!(current, key("other", super::DIRECT_ABI, OPTIONS));
     assert_ne!(current, key("compiler", "aarch64-linux", OPTIONS));
