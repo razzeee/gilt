@@ -1,12 +1,12 @@
 use super::expression;
-use crate::syntax::{Expr, Function, Kind, Program, Type};
+use crate::syntax::{Expr, Function, Kind, Type};
 
 const READ: u64 = 30;
 const LOAD: u64 = 31;
 const COMPARE: u64 = 32;
-const IF_FALSE: u64 = 33;
-const JUMP: u64 = 34;
-const LABEL: u64 = 35;
+pub(super) const IF_FALSE: u64 = 33;
+pub(super) const JUMP: u64 = 34;
+pub(super) const LABEL: u64 = 35;
 
 pub(super) fn parameters(function: &Function, words: &mut Vec<u64>) -> Result<(), String> {
     for (_, ty) in &function.params {
@@ -27,7 +27,7 @@ pub(super) fn parameters(function: &Function, words: &mut Vec<u64>) -> Result<()
 }
 
 pub(super) fn lower(
-    program: Option<&Program>,
+    program: Option<super::calls::Scope<'_>>,
     function: &Function,
     expr: &Expr,
     words: &mut Vec<u64>,
@@ -79,7 +79,7 @@ pub(super) fn lower(
 }
 
 fn select(
-    program: Option<&Program>,
+    program: Option<super::calls::Scope<'_>>,
     function: &Function,
     cond: &Expr,
     yes: Option<&Expr>,

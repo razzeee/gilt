@@ -337,6 +337,11 @@ Runtime checks remain.
   a result of type `bool`, `u8` or `u64`. This supports comparisons,
   `!`, `if`, short-circuit `&&` and `||`, and checked `+`, `-`, `*`, `/`
   and `%` at either integer width.
+  Functions can also take and return `Option` and `Result` with `bool`,
+  `u8` or `u64` payloads. Nested `match` arms can use outer bindings.
+  Pass each tagged value as `tag payload`. Use `0 0` for `None`, tag 1
+  for `Some`, tag 0 for `Ok` and tag 1 for `Err`. Invalid tags and
+  payloads outside the selected case's range cause exit status 4.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux

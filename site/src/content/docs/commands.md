@@ -197,6 +197,29 @@ the precondition of `second` and exits with
 status 4. The production build report records the source proof and leaves
 executable validation marked `not-run`.
 
+The production direct backend also accepts `Option` and `Result` with
+`bool`, `u8` or `u64` payloads. Pass the tag followed by the payload.
+Use `0 0` for `None`, `1 n` for `Some(n)`, `0 n` for `Ok(n)` and `1 n`
+for `Err(n)`. The runner prints tagged results in the same format.
+
+```sh
+cat > pick.gilt <<'EOF'
+fn pick(x: Result<u64, bool>, fallback: Option<u64>) -> Option<u64> {
+    match x {
+        Ok(n) => Some(n),
+        Err(use_fallback) => if use_fallback { fallback } else { None }
+    }
+}
+EOF
+gilt baseline pick.gilt --out pick.json
+gilt build pick.gilt --baseline pick.json --backend direct --out pick-app
+printf '0 0 18446744073709551615 0 0\n0 1 1 1 42\n' | pick-app/program
+```
+
+The first call prints `1 18446744073709551615`. The second prints `1 42`.
+An invalid tag or a payload outside the selected case's range causes exit
+status 4. For example, `0 1 2 0 0` supplies `2` for a boolean.
+
 The standalone direct backend accepts one `u8 -> u8` function without
 `requires` that returns its argument or a byte literal. Use a separate
 reviewed source file to build without Node. Only the rebuild needs GCC.
