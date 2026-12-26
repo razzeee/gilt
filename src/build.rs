@@ -73,6 +73,9 @@ fn list_targets() {
     println!("verification {} {solver}", status(&solver));
     println!("native exe c {} gcc", status("gcc"));
     println!("native exe llvm {} clang", status("clang"));
+    if DIRECT {
+        println!("native exe direct available linux-x86_64");
+    }
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
     println!("linux-arm64 module unsupported");
@@ -81,6 +84,8 @@ fn list_targets() {
     println!("wasm module wasm available");
     println!("wasm exe unsupported");
 }
+
+const DIRECT: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 
 struct Build<'a> {
     file: &'a str,
@@ -157,10 +162,11 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
     if let Some(name) = backend
-        && !matches!(
-            (targets.as_slice(), name),
-            (["native"], "c" | "llvm") | (["linux-arm64"], "direct")
-        )
+        && !match (targets.as_slice(), name) {
+            (["native"], "c" | "llvm") | (["linux-arm64"], "direct") => true,
+            (["native"], "direct") => DIRECT,
+            _ => false,
+        }
     {
         let target = targets.join(",");
         return Err(format!("unsupported target {target} with --backend {name}"));
@@ -256,6 +262,23 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     }
     if backend == "llvm" {
         artifacts.push(llvm::build(&program, &dir)?);
+    } else if backend == "direct" && targets.contains(&"native") {
+        let bytes = gilt::runtime::direct(&program)?;
+        profile::count("native.binary_bytes", bytes.len());
+        let binary = dir.join("program");
+        fs::write(&binary, bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(binary, fs::Permissions::from_mode(0o755))?;
+        }
+        artifacts.push(evidence::artifact(
+            &dir,
+            "program",
+            "native",
+            "direct",
+            "x86_64-linux",
+        )?);
     } else if targets.contains(&"native") {
         let c = native::emit(&program)?;
         profile::count("native.c_bytes", c.len());
