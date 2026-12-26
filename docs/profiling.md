@@ -5,6 +5,29 @@ records stage times and cache activity. Its [bootstrap driver](https://github.co
 measures compiler generations separately. We use the same distinction between
 the cost of building an application and the cost of rebuilding its compiler.
 
+## Compiler architecture
+
+| Change | Production compiler | Standalone compiler |
+| --- | --- | --- |
+| Tokens and source spans | [Parser](../src/syntax.rs) consumes the generated scanner. | [Scanner](../bootstrap/scan.gilt) emits byte ranges and events. Follow the [regeneration checks](#bootstrap-checks). |
+| Pure expressions | [Engine](../src/engine.rs) validates types and interprets examples and finite domains. | [Pure compiler](../bootstrap/pure.gilt) parses and checks expressions for each output mode. |
+| Contracts and proofs | [Baselines](../src/baseline.rs) protect signatures and contracts. [Symbolic verification](../src/symbolic.rs) generates queries and replays counterexamples. | [Driver](../bootstrap/gilt) compares reviewed inputs and requires the expected solver answers. [SMT definitions](../bootstrap/scalar.smt2) encode safety and admission. |
+| Application builds | [Build command](../src/build.rs) proves the source before emitting [C](../src/native.rs), [JavaScript](../src/web.rs) or [Wasm bytes](../src/wasm.rs). | The pure compiler emits C for native and Wasm builds. The driver invokes GCC or Clang and `wasm-ld`. Node runs JavaScript examples. |
+| Imperative programs | [Runtime compiler](../src/runtime.rs) emits C. [Numeric verification](../src/runtime/proof.rs) is optional. | The [imperative compiler](../bootstrap/compiler.gilt) translates its own source and compiler tools to C. Its runtime command retains runtime checks only. |
+
+For an edit that changes caller behavior, check [workspace invalidation](../src/workspace.rs)
+and [proof previews](../src/preview.rs) separately. Reusing a caller's type
+check does not establish that its proof still holds.
+
+For a backend change, start with the [native oracle](../tests/native.rs)
+and [cross-compiler tests](../scripts/test_self_host.py). The shared corpus
+compares formatting, contracts, proof outcomes and executable results.
+Forward calls and comment formatting are deliberate differences tested
+separately. See [standalone limits](#standalone-compiler) for the caller's
+precondition obligations and the [development setup](development.md) to
+run the comparison. A source proof and a reproducible bootstrap each leave
+the behavior of the emitted program to be checked independently.
+
 ## Profile a command
 
 Build both tools once. Set `GILT_Z3` to the solver executable if `z3` is

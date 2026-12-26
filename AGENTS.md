@@ -4,6 +4,13 @@ gilt is a language for agent-written software. Its compiler checks whether a
 change preserves the guarantees the developer declared. Spell `gilt` in
 lowercase. Use `.gilt` for new examples and preserve `.proof` compatibility.
 
+## Local planning
+
+For specs and tickets, use the [local file tracker](docs/development.md#local-tickets).
+Saving a draft does not authorize implementation. When asked to implement
+approved tickets, run `python3 scripts/tickets.py FEATURE` for available
+work. Publish to GitHub only with explicit approval.
+
 ## What matters most
 
 1. **Trust the requirement.** Keep trusted contracts and expected results
@@ -31,6 +38,9 @@ lowercase. Use `.gilt` for new examples and preserve `.proof` compatibility.
 
 ## Check every affected path
 
+For parser, proof, backend or bootstrap changes, find both compiler paths
+in [compiler architecture](docs/profiling.md#compiler-architecture).
+
 | Change | What to check |
 | --- | --- |
 | Scalar semantics | Start with the [language reference](docs/language.md). Compare the interpreter, exhaustive checks and symbolic proofs on a small domain, including boundary values. |
@@ -41,6 +51,9 @@ lowercase. Use `.gilt` for new examples and preserve `.proof` compatibility.
 | Native runtime | Exercise ordinary and verified builds where supported. Confirm that verified executables retain runtime checks. |
 
 ## Verification
+
+Run `scripts/dev` to check tools and storage. Use `scripts/dev COMMAND ...`
+to run with the same settings. See [development setup](docs/development.md).
 
 For compiler changes, run the focused regression first, then the full suite.
 Integration tests need Z3, GCC, PCRE2 development files and Node.
@@ -60,17 +73,10 @@ Report skipped checks, missing tools, solver timeouts and unsupported inputs.
 
 ## Benchmarks and research
 
-After each change, run Split's basic benchmark before starting the next
-change. Put the current release build of `gilt` on `PATH`. Run this in the
-[Split checkout](https://github.com/razzeee/language-benchmarks):
-
-```sh
-python3 bench.py "$(mktemp -d)/policy.json" --tasks publish --languages gilt blood rust c --rounds 3
-```
-
-Confirm that all four languages match the expected output in all three
-rounds. Report any failures. Run agent or token trials only when explicitly
-requested.
+After each change, run `scripts/dev smoke` before starting the next change.
+It builds the release compiler and checks all four languages in three
+[Split](https://github.com/razzeee/language-benchmarks) rounds. Report any
+failures. Run agent or token trials only when explicitly requested.
 
 Publish cross-language comparisons in Split. Preserve frozen study protocols.
 Keep raw trial responses and local experiment files out of commits.

@@ -1,0 +1,93 @@
+import argparse
+from graphlib import CycleError, TopologicalSorter
+import json
+from pathlib import Path
+import re
+
+
+ROOT = Path(__file__).resolve().parents[1] / ".scratch"
+STATES = {"ready-for-agent", "in-progress", "blocked", "done"}
+
+
+def field(text, label):
+    values = re.findall(rf"^\*\*{label}:\*\* (.+)$", text, re.MULTILINE)
+    if len(values) != 1 or not values[0].strip():
+        raise ValueError(f"expected one {label} field")
+    return values[0].strip()
+
+
+def load(directory):
+    tickets = {}
+    for path in sorted(directory.glob("*.md")):
+        text = path.read_text()
+        header = re.match(r"# ([0-9]{2,}): (.+)\n", text)
+        if not header or not path.name.startswith(header[1] + "-"):
+            raise ValueError(f"{path.name}: filename and title must start with the same ticket number")
+        key, title = header.groups()
+        if key in tickets or key != f"{int(key):02}" or int(key) == 0:
+            raise ValueError(f"{path.name}: duplicate or invalid number")
+        try:
+            field(text, "What to build")
+            status = field(text, "Status")
+            if status not in STATES:
+                raise ValueError(f"unknown status {status}")
+            if not re.search(r"^- \[[ xX]\] \S", text, re.MULTILINE):
+                raise ValueError("missing acceptance criteria")
+            blocked = field(text, "Blocked by")
+            deps = {}
+            if blocked not in ("None", "None (can start immediately)"):
+                for item in blocked.split("; "):
+                    number, _, name = item.partition(": ")
+                    if number in deps:
+                        raise ValueError(f"duplicate blocker {number}")
+                    deps[number] = name
+            tickets[key] = (title, status, deps)
+        except ValueError as error:
+            raise ValueError(f"{path.name}: {error}") from error
+    if not tickets:
+        raise ValueError(f"no tickets in {directory}")
+    graph = TopologicalSorter()
+    for key, (_, _, deps) in tickets.items():
+        for number, name in deps.items():
+            if number not in tickets or tickets[number][0] != name:
+                raise ValueError(f"{key}: missing or mismatched blocker {number}: {name}")
+        graph.add(key, *deps)
+    try:
+        graph.prepare()
+    except CycleError as error:
+        raise ValueError("dependency cycle: " + " -> ".join(error.args[1])) from error
+    return tickets
+
+
+def ready(tickets):
+    for key, (title, status, deps) in tickets.items():
+        if status == "ready-for-agent" and all(tickets[d][1] == "done" for d in deps):
+            yield f"{key}: {title}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Validate local tickets and list available work")
+    parser.add_argument("feature")
+    parser.add_argument("--dot", action="store_true", help="print a Graphviz dependency graph")
+    args = parser.parse_args()
+    try:
+        tickets = load(ROOT / args.feature / "issues")
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if args.dot:
+        print("digraph tickets {")
+        for key, (title, status, deps) in tickets.items():
+            label = json.dumps(f"{key}: {title}\n{status}", ensure_ascii=False)
+            print(f'  "{key}" [label={label}];')
+            for number in deps:
+                print(f'  "{number}" -> "{key}";')
+        print("}")
+    else:
+        available = list(ready(tickets))
+        print(f"{len(tickets)} valid tickets, {len(available)} ready")
+        for item in available:
+            print(item)
+
+
+if __name__ == "__main__":
+    main()
