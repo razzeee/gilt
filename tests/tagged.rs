@@ -146,19 +146,14 @@ fn union_abis_match_checked_arithmetic_and_reject_invalid_inputs() {
         serde_json::to_vec(&trusted).unwrap(),
     )
     .unwrap();
-    for target in ["both", "wasm"] {
+    for flags in [
+        &["--target", "native", "--target", "web", "--out", "dual"][..],
+        &["--target", "wasm", "--out", "wasm"],
+    ] {
         let out = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(d)
-            .args([
-                "build",
-                "policy.gilt",
-                "--baseline",
-                "trusted.json",
-                "--target",
-                target,
-                "--out",
-                target,
-            ])
+            .args(["build", "policy.gilt", "--baseline", "trusted.json"])
+            .args(flags)
             .output()
             .unwrap();
         assert!(
@@ -191,7 +186,7 @@ fn union_abis_match_checked_arithmetic_and_reject_invalid_inputs() {
         .push_str("1 18446744073709551615\n1 42\n0 0\n0\n0\n51\n1\n1 18446744073709551615\n0 1\n");
     let run = |data: &str| {
         fs::write(d.join("input"), data).unwrap();
-        Command::new(d.join("both/program"))
+        Command::new(d.join("dual/program"))
             .stdin(fs::File::open(d.join("input")).unwrap())
             .output()
             .unwrap()
@@ -204,7 +199,7 @@ fn union_abis_match_checked_arithmetic_and_reject_invalid_inputs() {
     }
     fs::write(d.join("expected"), expected).unwrap();
     fs::write(d.join("check.mjs"),r#"
-import * as js from './both/program.mjs';
+import * as js from './dual/program.mjs';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const w = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('wasm/program.wasm'))).exports;
@@ -269,19 +264,14 @@ fn tags_and_payloads_agree_with_checked_byte_operations() {
     }));
     fs::write(dir.join("policy.gilt"), SOURCE).unwrap();
     fs::write(dir.join("trusted.json"), trusted).unwrap();
-    for target in ["both", "wasm"] {
+    for flags in [
+        &["--target", "native", "--target", "web", "--out", "dual"][..],
+        &["--target", "wasm", "--out", "wasm"],
+    ] {
         let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(dir)
-            .args([
-                "build",
-                "policy.gilt",
-                "--baseline",
-                "trusted.json",
-                "--target",
-                target,
-                "--out",
-                target,
-            ])
+            .args(["build", "policy.gilt", "--baseline", "trusted.json"])
+            .args(flags)
             .output()
             .unwrap();
         assert!(
@@ -304,7 +294,7 @@ fn tags_and_payloads_agree_with_checked_byte_operations() {
     }
     fs::write(dir.join("inputs"), inputs).unwrap();
     fs::write(dir.join("expected"), &answers).unwrap();
-    let native = Command::new(dir.join("both/program"))
+    let native = Command::new(dir.join("dual/program"))
         .stdin(fs::File::open(dir.join("inputs")).unwrap())
         .output()
         .unwrap();
@@ -317,7 +307,7 @@ fn tags_and_payloads_agree_with_checked_byte_operations() {
             .eq(answers)
     );
     let script = r#"
-import * as js from './both/program.mjs';
+import * as js from './dual/program.mjs';
 import {readFileSync} from 'node:fs';
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('wasm/program.wasm'))).exports;
 const expected = readFileSync('expected');
