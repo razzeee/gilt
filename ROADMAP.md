@@ -11,8 +11,9 @@
 - `gilt lsp` supports function navigation and rename within one document.
   `gilt workspace` rechecks modules after explicit change notifications.
 - The [bootstrap compiler](bootstrap/compiler.gilt) rebuilds itself and
-  generates the production scanner. The [stage checks](docs/profiling.md#bootstrap-checks)
-  compare two generations and exercise the resulting executables.
+  compiles the [pure scanner rules](bootstrap/rules.gilt). A previous
+  [stage](docs/profiling.md#bootstrap-checks) can regenerate the production
+  scanner and tables without Rust.
 - A [reviewed runtime source](docs/language.md) can pin assertions, loop
   contracts and control flow during assignment repairs.
 - [Direct tail calls](examples/tail.gilt) use a decreasing parameter.
@@ -33,8 +34,9 @@
 
 ## Compiler and distribution
 
-- Extend the self-hosted subset to the pure parser, type checker, verification
-  and backends. Keep independent checks for each stage.
+- Extend the rule compiler beyond byte predicates to general pure functions,
+  symbolic verification and application backends. Keep independent checks
+  for each stage.
 - Track retained allocations and clean versus incremental diagnostics on
   large edits. Separate first builds, warm edits and proof costs.
 - Check portability on clean machines, review distribution licenses and

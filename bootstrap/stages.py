@@ -9,6 +9,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT.parent / "src/runtime.c"
+RULES = ["lexer.proof", "identifier.proof", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
 
 
 def build(compiler, source, output):
@@ -29,16 +30,19 @@ def build(compiler, source, output):
     }
 
 
-def bootstrap(seed, work):
+def bootstrap(seed, work, from_stage=False):
     work.mkdir()
     source = ROOT / "compiler.gilt"
     start = time.monotonic_ns()
-    subprocess.run(
-        [seed, "runtime", source, "--out", work / "seed"],
-        stdout=subprocess.DEVNULL, timeout=30, check=True,
-    )
-    first = work / "seed/program"
-    report = {"seed_ns": time.monotonic_ns() - start}
+    first = seed
+    report = {}
+    if not from_stage:
+        subprocess.run(
+            [seed, "runtime", source, "--out", work / "seed"],
+            stdout=subprocess.DEVNULL, timeout=30, check=True,
+        )
+        first = work / "seed/program"
+        report["seed_ns"] = time.monotonic_ns() - start
     compilers = [first]
     for name in ("stage1", "stage2"):
         compiler = work / name
@@ -46,7 +50,7 @@ def bootstrap(seed, work):
         compilers.append(compiler)
     if (work / "stage1.c").read_bytes() != (work / "stage2.c").read_bytes():
         raise ValueError("compiler did not reproduce its own C output")
-    for name in ("scan", "tables"):
+    for name in ("scan", "tables", "rules"):
         src = ROOT / f"{name}.gilt"
         report[name] = build(compilers[-1], src, work / name)
         expected = (work / f"{name}.c").read_bytes()
@@ -58,10 +62,72 @@ def bootstrap(seed, work):
     if len(set(outputs)) != 1:
         raise ValueError("scanner translation differs between stages")
     (work / "scan.in").write_bytes(outputs[0])
+    source = work / "rules.gilt"
+    source.write_text("\n".join((ROOT / name).read_text() for name in RULES))
+    actual = run_rules(work, source)
+    if actual.count(b"\n") != 197888:
+        raise ValueError("incomplete scanner rule enumeration")
+    (work / "actual.txt").write_bytes(actual)
+    for mode, name in [("classes", "byte_classes"), ("operators", "operator_pairs"),
+                       ("precedence", "precedence")]:
+        data = subprocess.check_output([work / "tables", work / "actual.txt", mode], timeout=10)
+        (work / f"{name}.in").write_bytes(data)
     return compilers, report
 
 
+def translate_rules(work, source):
+    events = source.with_suffix(".events")
+    with events.open("wb") as stream:
+        subprocess.run([work / "scan", source, "0", "0"], stdout=stream, timeout=5, check=True)
+    return subprocess.run([work / "rules", source, events], capture_output=True, timeout=5)
+
+
+def run_rules(work, source, expected_failure=None):
+    translation = translate_rules(work, source)
+    translation.check_returncode()
+    exe = work / f"enumerate-{source.stem}"
+    subprocess.run(["gcc", "-std=c11", "-O2", "-x", "c", "-", "-o", exe],
+                   input=translation.stdout, check=True, timeout=30)
+    run = subprocess.run([exe], capture_output=True, timeout=5)
+    if run.returncode == 2:
+        start, end, x, y, result = map(int, run.stderr.split())
+        inputs = [x] if y == 256 else [x, y]
+        expression = source.read_bytes()[start:end].decode()
+        if (expression, inputs, result) != expected_failure:
+            raise ValueError(f"{source.name}:{start}: `{expression}` failed for {inputs}, result {result}")
+    elif run.returncode or expected_failure is not None:
+        raise ValueError(f"{source.name}: unexpected exit {run.returncode}")
+    return run.stdout
+
+
+def check_rules(work):
+    source = work / "predicate.gilt"
+    valid = "fn high(x:u8)->bool ensures result == (x >= 128); { x > 127 }"
+    source.write_text(valid)
+    if run_rules(work, source) != b"0\n" * 128 + b"1\n" * 128:
+        raise ValueError("wrong independent byte predicate")
+    source.write_text(valid.replace("127", "128"))
+    if run_rules(work, source, ("result == (x >= 128)", [128], 0)) != b"0\n" * 128:
+        raise ValueError("expected first contract violation at byte 128")
+    source.write_text("fn equal(x:u8,y:u8)->bool ensures result == (x == y); { x <= y }")
+    run_rules(work, source, ("result == (x == y)", [0, 1], 1))
+    for bad in [
+        valid + valid, valid.replace("127", "256"), valid.replace("127", "y"),
+        valid.replace("x > 127", "x"), valid.replace("x > 127", "high(x)"),
+        valid.replace("x > 127", "result"), valid.replace("x > 127", "if x { x } else { x }"),
+        valid.replace("x > 127", "if x == 0 { x } else { x == 0 }"),
+        valid.replace("x > 127", "x && x"), valid.replace("x > 127", "x >"),
+        valid.replace("x > 127", "x == 0 @"), valid.replace(";", ""),
+        valid.replace("result == (x >= 128)", "x"), valid.replace("u8", "u64"),
+        valid.replace("x:u8", "x:u8,x:u8"),
+    ]:
+        source.write_text(bad)
+        if translate_rules(work, source).returncode != 2:
+            raise ValueError(f"expected rejection of {bad!r}")
+
+
 def check(compilers, work):
+    check_rules(work)
     source = work / "case.gilt"
     invalid = [
         "let x=x;", "let x=1; let x=2;", "let x[0];", "let x[65537];",
@@ -108,8 +174,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("seed", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--from-stage", action="store_true")
     args = parser.parse_args()
-    compilers, report = bootstrap(args.seed.resolve(), args.output.resolve())
+    compilers, report = bootstrap(args.seed.resolve(), args.output.resolve(), args.from_stage)
     check(compilers, args.output.resolve())
+    for name in ("scan", "byte_classes", "operator_pairs", "precedence"):
+        if (args.output / f"{name}.in").read_bytes() != (ROOT / f"{name}.in").read_bytes():
+            raise SystemExit(f"bootstrap {name} is stale")
     report["child_maxrss"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     print(json.dumps(report, indent=2))
