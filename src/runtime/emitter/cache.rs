@@ -3,6 +3,8 @@ use crate::{baseline::hash, profile};
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io::Write, path::Path};
 
+mod dependencies;
+
 #[derive(Serialize, Deserialize)]
 struct Fragment {
     image: Vec<u64>,
@@ -32,7 +34,7 @@ impl Fragment {
     }
 }
 
-impl Emitter {
+impl Emitter<'_> {
     pub(super) fn emit_functions(&mut self, body: &Block) -> Result<bool, usize> {
         let Some(dir) = env::var_os("GILT_NATIVE_CACHE").filter(|p| Path::new(p).is_dir()) else {
             return Ok(false);
@@ -65,7 +67,8 @@ impl Emitter {
         let emitter = hash(ELF);
         let first_label = self.vars["first_label"][0] as usize;
         let mut reused = 0;
-        for range in starts.windows(2) {
+        let dependencies = dependencies::keys(self.program);
+        for (function, range) in self.program.functions.iter().zip(starts.windows(2)) {
             let (start, end) = (range[0], range[1]);
             let mut words = self.args[start..end].to_vec();
             for [op, operand] in words.as_chunks_mut::<2>().0 {
@@ -73,8 +76,11 @@ impl Emitter {
                     *operand -= start as u64;
                 }
             }
-            let key =
-                hash(serde_json::to_vec(&(&compiler, &emitter, self.args[1], words)).unwrap());
+            let dependency = &dependencies[function.name.as_str()];
+            let key = hash(
+                serde_json::to_vec(&(&compiler, &emitter, self.args[1], words, dependency))
+                    .unwrap(),
+            );
             let path = Path::new(&dir).join(&key);
             let pc = self.vars["pc"][0] as usize;
             let relocate = |id: usize| if id >= first_label { id + start } else { id };

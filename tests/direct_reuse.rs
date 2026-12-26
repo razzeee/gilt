@@ -5,6 +5,118 @@ use std::{fs, process::Command};
 
 #[test]
 #[ignore = "requires Z3"]
+fn callee_edits_rebuild_transitive_callers_and_recheck_every_proof() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let cache = dir.join("cache");
+    fs::create_dir(&cache).unwrap();
+    let source = dir.join("calls.gilt");
+    let input = dir.join("input");
+    fs::write(&input, "0 9\n1 2\n1 0\n").unwrap();
+    let reviewed = "
+        fn entry(x: u8) -> u8 ensures result <= 10; { positive(wrapper(x)) }
+        fn positive(x: u8) -> u8 requires x > 0; ensures result == x; { x }
+        fn wrapper(x: u8) -> u8 ensures result <= 10; { value(x) }
+        fn value(x: u8) -> u8 ensures result <= 10; { 1 }
+    ";
+    let signature = reviewed
+        .replace("value(x)", "value(x, true)")
+        .replace("value(x: u8)", "value(x: u8, flag: bool)");
+    let contract = reviewed.replace("<= 10; { 1 }", "== 1; { 1 }");
+    let protect = |file: &str, trusted: &str| {
+        let path = dir.join(file);
+        let baseline = gilt::baseline::snapshot(&gilt::syntax::parse(trusted).unwrap());
+        fs::write(&path, serde_json::to_vec(&baseline).unwrap()).unwrap();
+        path
+    };
+    let original = protect("original.json", reviewed);
+    let two_args = protect("two-args.json", &signature);
+    let exact = protect("exact.json", &contract);
+    let check = |text: &str, baseline: &std::path::Path, expected: Result<(usize, u8), &str>| {
+        fs::write(&source, text).unwrap();
+        let build = |cached: bool| {
+            let work = tempfile::tempdir_in(dir).unwrap();
+            let out = work.path().join("out");
+            let profiles = work.path().join("profiles");
+            fs::create_dir(&profiles).unwrap();
+            let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
+            command.env_remove("GILT_NATIVE_CACHE");
+            if cached {
+                command.env("GILT_NATIVE_CACHE", &cache);
+            }
+            let result = command
+                .env("GILT_PROFILE", &profiles)
+                .arg("build")
+                .arg(&source)
+                .arg("--baseline")
+                .arg(baseline)
+                .args(["--backend", "direct", "--out"])
+                .arg(&out)
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(result.status.success(), expected.is_ok(), "{report}");
+            let binary = if let Ok((hits, value)) = expected {
+                let proof = &report["source_proof"];
+                assert_eq!(proof["solver_queries"], 8);
+                let functions = proof["functions"].as_array().unwrap();
+                assert_eq!(functions.len(), 4);
+                for function in functions {
+                    assert_eq!(function["status"], "verified");
+                    assert_eq!(function["non_vacuity"], "sat");
+                    assert_eq!(function["counterexample_query"], "unsat");
+                }
+                if cached {
+                    let profile = fs::read_dir(profiles).unwrap().next().unwrap().unwrap();
+                    let data: Value =
+                        serde_json::from_slice(&fs::read(profile.path()).unwrap()).unwrap();
+                    let counts = &data["measurements"]["counters"];
+                    assert_eq!(counts["native.functions_reused"], hits, "{text}");
+                    assert_eq!(counts["native.functions_compiled"], 4 - hits);
+                }
+                let path = out.join("program");
+                let run = Command::new(&path)
+                    .stdin(fs::File::open(&input).unwrap())
+                    .output()
+                    .unwrap();
+                assert_eq!(run.stdout, format!("{value}\n2\n").as_bytes());
+                assert_eq!(run.status.code(), Some(4));
+                Some(fs::read(path).unwrap())
+            } else {
+                assert!(!out.exists());
+                assert_eq!(
+                    report["diagnostics"][0]["code"],
+                    expected.unwrap_err(),
+                    "{report}"
+                );
+                None
+            };
+            let proof = report.get("source_proof").unwrap_or(&report);
+            (
+                result.status,
+                result.stderr,
+                proof["diagnostics"].clone(),
+                binary,
+            )
+        };
+        assert_eq!(build(true), build(false));
+    };
+    check(reviewed, &original, Ok((0, 1)));
+    check(&reviewed.replace("{ 1 }", "{ 7 }"), &original, Ok((1, 7)));
+    check(&signature, &original, Err("contract-changed"));
+    check(&signature, &two_args, Ok((1, 1)));
+    check(&contract, &original, Err("contract-changed"));
+    check(&contract, &exact, Ok((1, 1)));
+    check(
+        &reviewed.replace("{ 1 }", "{ 0 }"),
+        &original,
+        Err("precondition"),
+    );
+    check(reviewed, &original, Ok((4, 1)));
+}
+
+#[test]
+#[ignore = "requires Z3"]
 fn independent_edit_reuses_relocatable_functions_after_proof() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

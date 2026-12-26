@@ -21,6 +21,7 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     };
     let emitter = parse(ELF).map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
+        program,
         args,
         vars: BTreeMap::new(),
         bytes: Vec::new(),
@@ -102,13 +103,14 @@ fn expression(
     Ok(())
 }
 
-struct Emitter {
+struct Emitter<'a> {
+    program: &'a Program,
     args: Vec<u64>,
     vars: BTreeMap<String, Vec<u64>>,
     bytes: Vec<u8>,
 }
 
-impl Emitter {
+impl Emitter<'_> {
     fn value(&self, expr: &Expr) -> Option<u64> {
         match expr {
             Expr::Number(n) => Some(*n),
