@@ -317,6 +317,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         println!(
             "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-arm64|macos-arm64|windows-x86_64|web|wasm|all]... [--emit exe|module|object|staticlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE]\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
+        println!(
+            "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private directory to reuse machine code. Set GILT_PROFILE to an existing directory to record reuse."
+        );
         return Ok(true);
     }
     if args[0] == "workspace" && args.len() == 2 {

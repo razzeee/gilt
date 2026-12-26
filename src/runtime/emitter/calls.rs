@@ -2,7 +2,7 @@ use super::tagged;
 use crate::syntax::{Expr, Function, Kind, Program, Type};
 use num_traits::ToPrimitive;
 
-const DISPATCH: u64 = 51;
+pub(super) const DISPATCH: u64 = 51;
 pub(super) const READ: u64 = 52;
 const BEGIN: u64 = 53;
 const LOAD: u64 = 54;
