@@ -11,6 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tools/requirements.txt
       - run: bash scripts/package-linux.sh first
       - run: bash scripts/package-linux.sh second
       - run: |
@@ -21,6 +25,10 @@ jobs:
           cd gilt-*/
           ./gilt --version
           ./gilt samples unions.gilt
+          bootstrap/gilt bootstrap stage1
+          stage1/gilt rebuild stage2
+          diff -qr stage1 stage2
+          stage2/gilt prove unions.gilt
       - uses: actions/upload-artifact@v4
         with:
           name: gilt-linux

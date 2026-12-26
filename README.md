@@ -123,8 +123,9 @@ The [example](examples/array_fill.gilt) prints `256`. The numeric verifier
 checks arithmetic, bounds, assertions and termination using
 [loop invariants and decreasing measures](skills/gilt/SKILL.md#prove-numeric-loops).
 Runtime checks remain in the executable. Omitting `--verify` skips proof.
-Runtime assertions have no protected baseline. File I/O, regex search and
-JSON processing are outside the proof.
+Add `--baseline reviewed.gilt` to `--verify` to pin assertions, loop
+contracts and control flow during assignment repairs. File I/O, regex
+search and JSON processing are outside the proof.
 
 ## Work on the compiler
 
@@ -137,11 +138,26 @@ export PATH="$PWD/target/release:$PATH"
 
 Set `GILT_Z3` to the solver executable if `z3` is outside `PATH`.
 
+### Build without Rust
+
+On GNU/Linux with GCC and Z3, use the checked-in C seed to build the
+[standalone compiler](docs/profiling.md#standalone-compiler):
+
+```sh
+bootstrap/gilt bootstrap first
+first/gilt rebuild second
+second/gilt prove examples/unions.gilt
+```
+
+This compiler handles a subset of single-file programs. Use the Cargo
+build for projects, editor support and verified imperative programs.
+
 ### Package the Linux compiler
 
-On GNU/Linux, run `bash scripts/package-linux.sh dist` with Rust, GNU tar
-and gzip installed. Use a new directory for each build. The archive contains
-the compiler and a small program that exercises both union types.
+On GNU/Linux, run `bash scripts/package-linux.sh dist` with Rust, Python 3,
+GNU tar and gzip installed. Use a new directory for each build. The archive
+contains the compiler, the standalone bootstrap sources, dependency
+licenses and a union example. Install GCC and Z3 for the bootstrap steps.
 To check the archive and run the example:
 
 ```sh
@@ -151,6 +167,8 @@ tar -xzf *.tar.gz
 cd gilt-*/
 ./gilt --version
 ./gilt samples unions.gilt
+bootstrap/gilt bootstrap first
+first/gilt prove unions.gilt
 ```
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
