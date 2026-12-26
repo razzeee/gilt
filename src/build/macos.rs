@@ -1,5 +1,7 @@
 use sha2::{Digest, Sha256};
 
+pub(super) mod x86_64;
+
 const ENTRY: u32 = 0x400;
 const PAGE: u32 = 16384;
 const HASH_PAGE: u32 = 4096;
@@ -17,7 +19,13 @@ fn name(image: &mut Vec<u8>, value: &str, width: usize) {
 }
 
 pub(super) fn executable(code: Vec<u32>) -> Vec<u8> {
-    let code_size = code.len() as u32 * 4;
+    let mut bytes = Vec::new();
+    words(&mut bytes, &code);
+    image(&bytes, 0x0100000c, 0)
+}
+
+fn image(code: &[u8], cpu: u32, subtype: u32) -> Vec<u8> {
+    let code_size = code.len() as u32;
     let text_size = (ENTRY + code_size).next_multiple_of(PAGE);
     let signature = text_size + 16;
     let pages = signature.div_ceil(HASH_PAGE);
@@ -26,7 +34,7 @@ pub(super) fn executable(code: Vec<u32>) -> Vec<u8> {
     let mut image = Vec::new();
     words(
         &mut image,
-        &[0xfeedfacf, 0x0100000c, 0, 2, 12, 0, 0x200085, 0],
+        &[0xfeedfacf, cpu, subtype, 2, 12, 0, 0x200085, 0],
     );
 
     words(&mut image, &[0x19, 72]);
@@ -82,7 +90,7 @@ pub(super) fn executable(code: Vec<u32>) -> Vec<u8> {
     let command_size = image.len() as u32 - 32;
     image[20..24].copy_from_slice(&command_size.to_le_bytes());
     image.resize(ENTRY as usize, 0);
-    words(&mut image, &code);
+    image.extend(code);
     let digest = Sha256::digest(&image);
     image[uuid..uuid + 16].copy_from_slice(&digest[..16]);
     image.resize(signature as usize, 0);

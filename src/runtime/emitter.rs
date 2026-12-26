@@ -22,11 +22,22 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let args = match program.functions.as_slice() {
         functions if functions.iter().any(tagged::signature) => calls::operations(program)?,
         [function] if function.requires.is_empty() && !function.params.is_empty() => {
-            operations(function)?
+            let words = operations(function)?;
+            match words.as_slice() {
+                [10, 8, 1, 11, 0] => vec![1, 0],
+                [10, 8, 1, 12, value] => vec![2, *value],
+                _ => words,
+            }
         }
         _ => calls::operations(program)?,
     };
     emit(args, Some(program))
+}
+
+pub fn darwin_x86_64(function: &Function) -> Result<Vec<u8>, String> {
+    let mut args = operations(function)?;
+    args[0] = 20;
+    emit(args, None)
 }
 
 fn emit(args: Vec<u64>, program: Option<&Program>) -> Result<Vec<u8>, String> {
@@ -69,11 +80,7 @@ fn operations(function: &Function) -> Result<Vec<u64>, String> {
         expression(None, function, &function.body, &mut words)?;
     }
     words[2] = ((words.len() - 3) / 2) as u64;
-    match words.as_slice() {
-        [10, 8, 1, 11, 0] => Ok(vec![1, 0]),
-        [10, 8, 1, 12, value] => Ok(vec![2, *value]),
-        _ => Ok(words),
-    }
+    Ok(words)
 }
 
 fn expression(

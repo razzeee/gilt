@@ -40,6 +40,7 @@ fn all_publishes_separate_host_and_arm64_executables() {
             "wasm",
             "linux-arm64",
             "macos-arm64",
+            "macos-x86_64",
             "windows-x86_64",
             "windows-arm64"
         ])
@@ -55,6 +56,7 @@ fn all_publishes_separate_host_and_arm64_executables() {
     assert!(dir.join("program").is_file());
     assert!(dir.join("linux-arm64/program").is_file());
     assert!(dir.join("macos-arm64/program").is_file());
+    assert!(dir.join("macos-x86_64/program").is_file());
     assert!(dir.join("windows-x86_64/program.exe").is_file());
     assert!(dir.join("windows-arm64/program.exe").is_file());
 }

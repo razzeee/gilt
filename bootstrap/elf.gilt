@@ -11,6 +11,9 @@ program {
     let print_decimal = 205;
     let add_modulo = 206;
     let stream = 10;
+    let darwin_stream = 20;
+    let darwin = operation == darwin_stream;
+    if darwin != 0 { operation = stream; }
     let argument = 11;
     let constant = 12;
     let add = 13;
@@ -448,8 +451,17 @@ program {
     image[pc] = 72; image[pc+1] = 141; image[pc+2] = 84; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
     image[pc] = 72; image[pc+1] = 41; image[pc+2] = 242; pc = pc+3;
     image[pc] = 191; image[pc+1] = 1; pc = pc+5;
-    image[pc] = 137; image[pc+1] = 248; pc = pc+2;
+    if darwin != 0 {
+        image[pc] = 82; pc = pc+1;
+        image[pc] = mov_eax; image[pc+1] = 4; image[pc+4] = 2; pc = pc+5;
+    } else {
+        image[pc] = 137; image[pc+1] = 248; pc = pc+2;
+    }
     image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+    if darwin != 0 {
+        image[pc] = 90; pc = pc+1;
+        image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
+    }
     image[pc] = 57; image[pc+1] = 208; pc = pc+2;
     if operation == runtime {
         image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
@@ -469,7 +481,9 @@ program {
     }
     label[finish] = pc;
     image[pc] = 137; image[pc+1] = 239; pc = pc+2;
-    image[pc] = mov_eax; image[pc+1] = 60; pc = pc+5;
+    image[pc] = mov_eax; image[pc+1] = 60;
+    if darwin != 0 { image[pc+1] = 1; image[pc+4] = 2; }
+    pc = pc+5;
     image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
 
     label[number] = pc;
@@ -518,8 +532,17 @@ program {
         image[pc] = 72; image[pc+1] = 255; image[pc+2] = 199; pc = pc+3;
         image[pc] = ret; pc = pc+1;
     } else {
-        image[pc] = 49; image[pc+1] = 192; pc = pc+2;
+        if darwin != 0 {
+            image[pc] = 82; pc = pc+1;
+            image[pc] = mov_eax; image[pc+1] = 3; image[pc+4] = 2; pc = pc+5;
+        } else {
+            image[pc] = 49; image[pc+1] = 192; pc = pc+2;
+        }
         image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+        if darwin != 0 {
+            image[pc] = 90; pc = pc+1;
+            image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
+        }
         image[pc] = 133; image[pc+1] = 192; pc = pc+2;
         image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
         image[pc] = 15; image[pc+1] = equal; branch[pc+2] = eof; pc = pc+6;
@@ -548,6 +571,7 @@ program {
     image[header+40] = pc%256; image[header+41] = pc/256;
     image[header+49] = 16;
     let i = 0;
+    if darwin != 0 { i = start; }
     while i < pc {
         if branch[i] != 0 {
             let target = label[branch[i]];
