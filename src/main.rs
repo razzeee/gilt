@@ -321,6 +321,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nLinux x86-64 direct builds support tail recursion in one scalar function without requires."
         );
         println!(
+            "Linux x86-64 objects and libraries accept Option and Result identity functions without requires."
+        );
+        println!(
             "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private directory to reuse machine code. Set GILT_PROFILE to an existing directory to record reuse."
         );
         return Ok(true);

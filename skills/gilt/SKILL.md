@@ -376,6 +376,12 @@ Runtime checks remain.
   and link `libprogram.a` after the client objects.
   Use `--emit sharedlib` for `libprogram.so` and `program.h`. Check that
   `gilt_abi_version()` returns 1 before calling the `gilt_v1_` functions.
+  All three Linux x86-64 outputs also accept functions that return their
+  single `Option` or `Result` argument unchanged without `requires`. Pass
+  `gilt_tagged_v1` by value and a writable `gilt_tagged_v1 *` for output.
+  Set the tag to 0 for `None` or `Ok`, 1 for `Some` or `Err`. Zero all
+  seven padding bytes. The `uint64_t` payload must fit the selected type
+  and must be zero for `None`. Invalid values return 1 without a write.
 - Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
   production compiler for the same byte and boolean functions on Linux
   ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that

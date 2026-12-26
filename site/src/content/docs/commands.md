@@ -454,6 +454,46 @@ PY
 This checks the loaded library's version and one successful call after a
 failed precondition.
 
+## Pass tagged values from C
+
+The production compiler supports tagged identity functions in Linux x86-64
+objects, static archives and shared libraries. The body must return its
+single `Option` or `Result` argument unchanged. Omit `requires`.
+
+ABI version 1 passes `gilt_tagged_v1` by value under System V AMD64.
+The struct occupies 16 bytes with 8-byte alignment.
+
+| Byte offset | C field | Valid values |
+| --- | --- | --- |
+| 0 | `uint8_t tag` | 0 for `None` or `Ok`, 1 for `Some` or `Err` |
+| 1 | `uint8_t padding[7]` | All seven bytes must be zero |
+| 8 | `uint64_t payload` | Zero for `None`, otherwise the selected payload |
+
+`Ok` selects the first `Result` type and `Err` selects the second.
+Use 0 or 1 for `bool`, 0 through 255 for `u8` and any `uint64_t` for `u64`.
+Pass a pointer to a writable, caller-owned struct. The function retains
+no pointer. Success returns `GILT_V1_OK` and copies all 16 bytes. A null
+pointer or invalid field returns `GILT_V1_INVALID_ARGUMENT` and leaves
+the output unchanged.
+
+```sh
+echo 'fn maybe(x: Option<u64>) -> Option<u64> { x }' > maybe.gilt
+gilt baseline maybe.gilt --out maybe.json
+gilt build maybe.gilt --baseline maybe.json --emit object --out maybe-lib
+cat > maybe.c <<'EOF'
+#include "program.h"
+int main(void) {
+    gilt_tagged_v1 input = {GILT_V1_SOME, {0}, UINT64_MAX}, out = {0};
+    return gilt_v1_maybe(input, &out) != GILT_V1_OK ||
+           out.tag != GILT_V1_SOME || out.payload != UINT64_MAX;
+}
+EOF
+cc -Imaybe-lib maybe.c maybe-lib/program.o -o maybe
+./maybe
+```
+
+Exit status 0 confirms that `Some` preserved the maximum `u64` value.
+
 ## Call a Linux ARM64 library
 
 The production compiler writes `program.h` and either `program.o` for one
