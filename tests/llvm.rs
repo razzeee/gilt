@@ -194,6 +194,22 @@ fn checked_intermediates_trap_at_both_optimization_levels() {
 }
 
 #[test]
+fn unsupported_decreases_points_only_to_the_clause() {
+    let source = include_str!("../examples/tail.gilt");
+    let mut program = gilt::syntax::parse(source).unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    let clause = "decreases n;";
+    let start = source.find(clause).unwrap();
+    assert_eq!(
+        gilt::llvm::emit(&program).unwrap_err(),
+        format!(
+            "llvm: unsupported decreases in `swap` at bytes {start}..{}",
+            start + clause.len()
+        )
+    );
+}
+
+#[test]
 #[ignore = "requires Z3 and Clang"]
 fn unsupported_precondition_stops_publication() {
     let temp = tempfile::tempdir().unwrap();

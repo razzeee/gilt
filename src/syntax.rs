@@ -124,6 +124,7 @@ pub struct Function {
     pub returns: Type,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
+    pub decreases_start: usize,
     pub decreases: Option<String>,
     pub body: Expr,
 }
@@ -644,6 +645,7 @@ impl<'a> Parser<'a> {
                     ensures.push(expr);
                 }
             }
+            let decreases_start = self.token().start;
             let decreases = if !self.web && self.at("decreases") {
                 self.take();
                 let name = self.name()?;
@@ -668,6 +670,7 @@ impl<'a> Parser<'a> {
                 returns,
                 requires,
                 ensures,
+                decreases_start,
                 decreases,
                 body,
             });

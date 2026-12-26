@@ -194,7 +194,7 @@ pub fn emit(program: &Program) -> Result<String, String> {
         if function.decreases.is_some() {
             return Err(format!(
                 "llvm: unsupported decreases in `{}` at bytes {}..{}",
-                function.name, function.name_start, function.header_end
+                function.name, function.decreases_start, function.header_end
             ));
         }
         limit(function.returns)?;

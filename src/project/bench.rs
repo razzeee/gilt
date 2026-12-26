@@ -163,6 +163,7 @@ fn compiled(target: &str, p: &syntax::Program, t: &syntax::Test, count: usize) -
         returns: syntax::Type::Bool,
         requires: vec![],
         ensures: vec![],
+        decreases_start: 0,
         decreases: None,
         body: t.body.clone(),
     });
