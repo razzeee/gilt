@@ -51,6 +51,25 @@ directory and run `gilt check counter.gilt`. This single-file command
 checks the small input domain exhaustively. Run `gilt test counter.gilt`
 to execute the example too.
 
+## Count down
+
+Save this function as `down.gilt`:
+
+```text
+fn down(n: u8) -> u8
+    ensures result == 0;
+    decreases n;
+{
+    if n == 0 { 0 } else { down(n - 1) }
+}
+```
+
+Run `gilt check down.gilt` to try all 256 inputs. With Z3 installed,
+run `gilt prove down.gilt` to check the base case and the recursive step.
+The step can use the promise that `down(n - 1)` returns zero because
+`n - 1` is a smaller byte. Change the call to `down(n)` and run the proof
+again. The argument stays the same, so the termination check fails.
+
 ## Review the promise
 
 An assertion like `result >= x` alone would let a counter stay at zero

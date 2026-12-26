@@ -149,10 +149,31 @@ pub fn emit(program: &Program) -> Result<String, String> {
                 .collect::<Vec<_>>()
                 .join(",")
         };
+        c.push_str(&format!("static {} f{i}({args}) {{ ", c_type(f.returns)));
+        let result = if let Some(t) = engine::tail(f) {
+            let guard = expression(t.guard, program, &names)?;
+            c.push_str(&format!(
+                "while ({}({guard})) {{ ",
+                if t.when { "" } else { "!" }
+            ));
+            for (j, arg) in t.args.iter().enumerate() {
+                c.push_str(&format!(
+                    "uint64_t next{j}={}; ",
+                    expression(arg, program, &names)?
+                ));
+            }
+            c.push_str(&format!("if(next{0}>=a{0}) exit(3); ", t.measure));
+            for j in 0..t.args.len() {
+                c.push_str(&format!("a{j}=next{j}; "));
+            }
+            c.push_str("} ");
+            t.base
+        } else {
+            &f.body
+        };
         c.push_str(&format!(
-            "static {} f{i}({args}) {{ return {}; }}\n",
-            c_type(f.returns),
-            expression(&f.body, program, &names)?
+            "return {}; }}\n",
+            expression(result, program, &names)?
         ));
     }
     c.push_str("int main(void) { uint64_t f; while(number(&f)) { uint64_t result; switch(f) {\n");

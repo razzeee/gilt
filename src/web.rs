@@ -94,6 +94,9 @@ pub fn lower(program: &Program) -> String {
         for e in &f.ensures {
             out.push_str(&format!("ensures {e};\n"));
         }
+        if let Some(rank) = &f.decreases {
+            out.push_str(&format!("decreases {rank};\n"));
+        }
         out.push_str(&format!("{{ {} }}\n", f.body));
     }
     out
@@ -193,7 +196,29 @@ pub fn emit(program: &Program) -> String {
                 f.name
             ));
         }
-        out.push_str(&format!("  const v_result = {};\n", js(&f.body)));
+        if let Some(t) = engine::tail(f) {
+            out.push_str(&format!(
+                "  const v_result = (({params}) => {{\n    while ({}({})) {{\n",
+                if t.when { "" } else { "!" },
+                js(t.guard)
+            ));
+            for (j, arg) in t.args.iter().enumerate() {
+                out.push_str(&format!("      const next{j} = {};\n", js(arg)));
+            }
+            out.push_str(&format!(
+                "      if (next{} >= v_{}) throw new RangeError('decreases');\n",
+                t.measure, f.params[t.measure].0
+            ));
+            for (j, (name, _)) in f.params.iter().enumerate() {
+                out.push_str(&format!("      v_{name} = next{j};\n"));
+            }
+            out.push_str(&format!(
+                "    }}\n    return {};\n  }})({params});\n",
+                js(t.base)
+            ));
+        } else {
+            out.push_str(&format!("  const v_result = {};\n", js(&f.body)));
+        }
         out.push_str(&format!(
             "  if (!({})) throw new RangeError('invalid result');\n",
             domain("v_result", f.returns)

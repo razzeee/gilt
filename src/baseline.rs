@@ -16,6 +16,8 @@ pub struct Contract {
     pub returns: String,
     pub requires: Vec<String>,
     pub ensures: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decreases: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +47,7 @@ pub fn snapshot(program: &Program) -> Baseline {
                         returns: f.returns.to_string(),
                         requires: f.requires.iter().map(ToString::to_string).collect(),
                         ensures: f.ensures.iter().map(ToString::to_string).collect(),
+                        decreases: f.decreases.clone(),
                     },
                 )
             })

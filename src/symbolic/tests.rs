@@ -46,6 +46,7 @@ fn symbolic_paths_include_every_concrete_byte_state() {
     };
     let mut encoder = Encoder {
         program: &program,
+        induction: None,
         definitions: Vec::new(),
         nodes: 0,
         mode: ProofMode::Inline,

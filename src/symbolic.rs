@@ -35,6 +35,7 @@ struct Term {
 
 struct Encoder<'a> {
     program: &'a Program,
+    induction: Option<&'a str>,
     definitions: Vec<String>,
     nodes: usize,
     mode: ProofMode,
@@ -239,7 +240,11 @@ impl Encoder<'_> {
                 }
                 let pre = self.contracts(&function.requires, &arguments)?;
                 safety.extend([pre.safe, pre.value]);
-                if self.mode == ProofMode::Modular {
+                if self.induction == Some(name.as_str()) {
+                    let rank = function.decreases.as_ref().unwrap();
+                    safety.push(format!("(< {} {})", arguments[rank], env[rank]));
+                }
+                if self.mode == ProofMode::Modular || function.decreases.is_some() {
                     self.callees.insert(name.clone());
                     // A deterministic abstract function, constrained only by its verified contract.
                     // All assumptions are guarded by argument validity and the call precondition.
@@ -537,6 +542,7 @@ fn queries(
     let _encode = profile::span("proof.encode");
     let mut encoder = Encoder {
         program,
+        induction: None,
         definitions: Vec::new(),
         nodes: 0,
         mode,
@@ -560,6 +566,7 @@ fn queries(
     let concrete_reachability = if mode == ProofMode::Modular {
         let mut concrete = Encoder {
             program,
+            induction: None,
             definitions: Vec::new(),
             nodes: 0,
             mode: ProofMode::Inline,
@@ -567,6 +574,9 @@ fn queries(
             callees: BTreeSet::new(),
         };
         let pre = concrete.contracts(&function.requires, &env)?;
+        if !concrete.callees.is_empty() {
+            return Err("preconditions cannot depend on a recursive function".into());
+        }
         Some(format!(
             "; {}: {} concrete admission\n(set-logic ALL)\n(set-option :timeout 5000)\n{declarations}{}\n(assert {})\n(assert (and {} {}))\n(check-sat)\n",
             baseline::SEMANTICS,
@@ -580,6 +590,12 @@ fn queries(
         None
     };
     let pre = encoder.contracts(&function.requires, &env)?;
+    if mode == ProofMode::Inline && !encoder.callees.is_empty() {
+        return Err("preconditions cannot depend on a recursive function".into());
+    }
+    if function.decreases.is_some() {
+        encoder.induction = Some(&function.name);
+    }
     let admission_end = encoder.definitions.len();
     let body = encoder.term(&function.body, &env, false)?;
     env.insert("result".into(), body.value);
@@ -616,7 +632,7 @@ fn queries(
         prefix.push_str(definition);
         prefix.push('\n');
     }
-    if mode == ProofMode::Modular {
+    if mode == ProofMode::Modular || !encoder.assumptions.is_empty() {
         prefix.push_str(&format!(
             "; modular: facts from independently verified callees\n(assert {})\n",
             and(encoder.assumptions)
@@ -841,7 +857,9 @@ fn prove_cached(
             return run;
         }
     }
-    let order = if mode == ProofMode::Modular {
+    let ordered =
+        mode == ProofMode::Modular || program.functions.iter().any(|f| f.decreases.is_some());
+    let order = if ordered {
         dependency_order(&program)
     } else {
         (0..program.functions.len()).collect()
@@ -861,7 +879,7 @@ fn prove_cached(
             dependencies,
             concrete_counterexample_query: None,
         };
-        if mode == ProofMode::Modular
+        if ordered
             && result.dependencies.iter().any(|name| {
                 !run.report
                     .functions
@@ -873,7 +891,7 @@ fn prove_cached(
             run.fail(Diagnostic::new(
                 "dependency-unverified",
                 format!(
-                    "`{}` depends on a function whose modular proof did not pass",
+                    "`{}` depends on a function whose proof did not pass",
                     function.name
                 ),
                 function.body.start,
@@ -922,6 +940,12 @@ fn prove_cached(
                     .insert(format!("{}.counterexample.smt2", function.name), query);
                 let failure = engine::replay(function, &inputs, &program);
                 let Some(mut failure) = failure else {
+                    if function.decreases.is_some() {
+                        run.fail(Diagnostic::new("contract-insufficient",
+                            "the recursive contract does not establish the next step; strengthen the induction hypothesis",
+                            function.body.start,function.body.end));
+                        return Ok(());
+                    }
                     return Err("solver counterexample did not reproduce in the interpreter".into());
                 };
                 if failure.code == "execution-limit" {

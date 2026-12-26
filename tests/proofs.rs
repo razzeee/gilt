@@ -108,6 +108,8 @@ fn solver_unknown_malformed_and_nonzero_responses_fail_closed() {
     use std::{fs, os::unix::fs::PermissionsExt};
     let directory = tempfile::tempdir().unwrap();
     let solver = directory.path().join("fake-z3");
+    fs::write(&solver, "#!/bin/sh\nif [ \"$1\" = \"-version\" ]; then echo 'Z3 version test'; exit 0; fi\ncat >/dev/null\n. \"$0.response\"\n").unwrap();
+    fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
     for response in [
         "echo unknown",
         "echo sat",
@@ -119,15 +121,21 @@ fn solver_unknown_malformed_and_nonzero_responses_fail_closed() {
         "echo unsat; echo extra",
         "echo unsat >&2",
     ] {
-        fs::write(&solver, format!("#!/bin/sh\nif [ \"$1\" = \"-version\" ]; then echo 'Z3 version test'; exit 0; fi\ncat >/dev/null\n{response}\n")).unwrap();
-        fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
-        let run = symbolic::prove(
+        fs::write(solver.with_extension("response"), response).unwrap();
+        for source in [
             "fn f(x: u8) -> u8 ensures result == x; { x }",
-            None,
-            solver.to_str().unwrap(),
-        );
-        assert_eq!(run.report.status, "failed", "{response}");
-        assert_ne!(run.report.functions[0].status, "verified", "{response}");
+            include_str!("../examples/tail.gilt"),
+        ] {
+            let run = symbolic::prove(source, None, solver.to_str().unwrap());
+            assert_eq!(run.report.status, "failed", "{response}");
+            assert_eq!(
+                run.report.functions.len(),
+                1,
+                "{response}: {:?}",
+                run.report.diagnostics
+            );
+            assert_eq!(run.report.functions[0].status, "inconclusive", "{response}");
+        }
     }
 }
 

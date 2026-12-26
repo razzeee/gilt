@@ -124,6 +124,7 @@ pub struct Function {
     pub returns: Type,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
+    pub decreases: Option<String>,
     pub body: Expr,
 }
 
@@ -643,6 +644,14 @@ impl<'a> Parser<'a> {
                     ensures.push(expr);
                 }
             }
+            let decreases = if !self.web && self.at("decreases") {
+                self.take();
+                let name = self.name()?;
+                self.expect(";")?;
+                Some(name)
+            } else {
+                None
+            };
             let header_end = self.tokens[self.index - 1].end();
             self.expect(if self.web { "return" } else { "{" })?;
             let body = self.expr(0)?;
@@ -659,6 +668,7 @@ impl<'a> Parser<'a> {
                 returns,
                 requires,
                 ensures,
+                decreases,
                 body,
             });
         }
@@ -875,6 +885,9 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         }
         for expr in function.ensures {
             output.push_str(&format!("    ensures {expr};\n"));
+        }
+        if let Some(name) = function.decreases {
+            output.push_str(&format!("    decreases {name};\n"));
         }
         output.push_str(&format!("{{\n    {}\n}}\n\n", function.body));
     }

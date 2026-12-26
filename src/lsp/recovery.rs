@@ -90,6 +90,23 @@ impl Index {
 }
 
 #[test]
+fn tail_measure_survives_an_edit() {
+    let mut index = Index::new().unwrap();
+    let source = include_str!("../../examples/tail.gilt");
+    let broken = source.replace("decreases n;", "decreases ;");
+    index.update("file", None, &broken);
+    index.update("file", Some(&broken), source);
+    let symbols = index.symbols("file", source).unwrap();
+    assert_eq!(symbols[0]["name"], "swap");
+    assert!(
+        symbols[0]["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("decreases n;")
+    );
+}
+
+#[test]
 fn union_signatures_and_matches_preserve_symbols() {
     let mut index = Index::new().unwrap();
     let source = include_str!("../../examples/unions.gilt");

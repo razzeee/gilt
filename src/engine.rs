@@ -330,7 +330,81 @@ pub fn dependencies(function: &Function) -> BTreeSet<String> {
     for expr in function.requires.iter().chain(&function.ensures) {
         calls(expr, &mut result);
     }
+    if function.decreases.is_some() {
+        result.remove(&function.name);
+    }
     result
+}
+
+pub struct Tail<'a> {
+    pub guard: &'a Expr,
+    pub when: bool,
+    pub base: &'a Expr,
+    pub call: &'a Expr,
+    pub args: &'a [Expr],
+    pub measure: usize,
+}
+
+pub fn tail(f: &Function) -> Option<Tail<'_>> {
+    let name = f.decreases.as_ref()?;
+    let measure = f
+        .params
+        .iter()
+        .position(|(n, t)| n == name && matches!(t, Type::U8 | Type::U64))?;
+    if let Kind::If(guard, yes, no) = &f.body.kind {
+        for (when, call, base) in [(true, yes, no), (false, no, yes)] {
+            if let Kind::Call(callee, args) = &call.kind
+                && *callee == f.name
+            {
+                return Some(Tail {
+                    guard,
+                    when,
+                    base,
+                    call,
+                    args,
+                    measure,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn validate_tail(f: &Function) -> Result<(), Diagnostic> {
+    if f.decreases.is_none() {
+        return Ok(());
+    }
+    let Some(t) = tail(f) else {
+        return Err(error(
+            &f.body,
+            "unsupported",
+            "decreases needs a u8 or u64 parameter and a direct self call in one branch of the outer if",
+        ));
+    };
+    if f.params.iter().any(|(_, ty)| ty.cases().is_some()) || f.returns.cases().is_some() {
+        return Err(error(
+            t.call,
+            "unsupported",
+            "tail calls require scalar parameters and result",
+        ));
+    }
+    let mut names = BTreeSet::new();
+    for expr in [t.guard, t.base]
+        .into_iter()
+        .chain(t.args)
+        .chain(&f.requires)
+        .chain(&f.ensures)
+    {
+        calls(expr, &mut names);
+        if names.contains(&f.name) {
+            return Err(error(
+                expr,
+                "unsupported",
+                "only one direct self call in tail position is supported",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn acyclic(program: &Program, signatures: &Signatures) -> Result<(), Diagnostic> {
@@ -414,6 +488,7 @@ pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
         for expr in &mut function.ensures {
             typed(expr, &env, &signatures, true, Type::Bool)?;
         }
+        validate_tail(function)?;
     }
     let mut names = BTreeSet::new();
     for test in &mut program.tests {
@@ -655,27 +730,98 @@ impl Budget {
             }
             _ => (&function.body, None),
         };
-        let value = self.eval(body, env, program, false)?;
-        env.insert("result".into(), value.clone());
-        for expr in &function.ensures {
-            if !boolean(self.eval(expr, env, program, true)?, expr)? {
-                let mut failure = error(
-                    expr,
-                    "postcondition",
-                    format!("postcondition of `{}` does not hold", function.name),
-                );
-                if let Some((guard, condition)) = branch {
+        let recursion = tail(function);
+        let mut steps = 0;
+        let value = if let Some(t) = &recursion {
+            let mut current = env.clone();
+            let rank = &function.params[t.measure].0;
+            let mut condition = branch.unwrap().1;
+            while condition == t.when {
+                let next = self.next_arguments(function, t, &current, program)?;
+                if !matches!((&next[rank],&current[rank]),(Value::Number(a),Value::Number(b)) if a<b)
+                {
+                    return Err(error(
+                        &t.args[t.measure],
+                        "decreases",
+                        "recursive argument must strictly decrease",
+                    ));
+                }
+                if !self.admitted(function, &next, program)? {
+                    return Err(error(
+                        t.call,
+                        "precondition",
+                        "recursive call violates its precondition",
+                    ));
+                }
+                current = next;
+                steps += 1;
+                condition = boolean(self.eval(t.guard, &current, program, false)?, t.guard)?;
+            }
+            self.eval(t.base, &current, program, false)?
+        } else {
+            self.eval(body, env, program, false)?
+        };
+        if let Some(t) = recursion
+            && steps > 0
+            && !function.ensures.is_empty()
+        {
+            let mut current = env.clone();
+            for _ in 0..steps {
+                current = self.next_arguments(function, &t, &current, program)?;
+                self.check_result(function, &mut current, program, &value)?;
+            }
+        }
+        self.check_result(function, env, program, &value)
+            .map_err(|mut failure| {
+                if let Some((guard, condition)) = branch
+                    && failure.code == "postcondition"
+                    && failure.branch.is_none()
+                {
                     failure.branch = Some(Box::new(crate::Branch {
                         guard: guard.start..guard.end,
                         condition,
                         selected: body.start..body.end,
-                        result: value,
+                        result: value.clone(),
                     }));
                 }
-                return Err(failure);
+                failure
+            })?;
+        Ok(value)
+    }
+
+    fn next_arguments(
+        &mut self,
+        function: &Function,
+        t: &Tail<'_>,
+        current: &Env,
+        program: &Program,
+    ) -> Result<Env, Diagnostic> {
+        function
+            .params
+            .iter()
+            .zip(t.args)
+            .map(|((name, _), arg)| Ok((name.clone(), self.eval(arg, current, program, false)?)))
+            .collect()
+    }
+
+    fn check_result(
+        &mut self,
+        function: &Function,
+        env: &mut Env,
+        program: &Program,
+        value: &Value,
+    ) -> Result<(), Diagnostic> {
+        env.insert("result".into(), value.clone());
+        for expr in &function.ensures {
+            if !boolean(self.eval(expr, env, program, true)?, expr)? {
+                return Err(error(
+                    expr,
+                    "postcondition",
+                    format!("postcondition of `{}` does not hold", function.name),
+                ));
             }
         }
-        Ok(value)
+        Ok(())
     }
 }
 

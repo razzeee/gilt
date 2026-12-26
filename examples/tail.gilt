@@ -1,0 +1,10 @@
+fn swap(n: u64, a: u64, b: u64) -> u64
+    ensures (result == if ((n % 2) == 0) { a } else { b });
+    decreases n;
+{
+    if (n == 0) { a } else { swap((n - 1), b, a) }
+}
+
+test odd {
+    (swap(3, 10, 20) == 20)
+}

@@ -264,7 +264,35 @@ pub fn emit(p: &Program) -> Result<Vec<u8>, String> {
             }
             j += 1;
         }
-        ctx.emit(&mut body, &f.body);
+        if let Some(t) = gilt::engine::tail(f) {
+            body.extend([0x03, ty(f.returns)]);
+            ctx.emit(&mut body, t.guard);
+            if !t.when {
+                body.push(0x45);
+            }
+            body.extend([0x04, 0x40]);
+            let saved = params + ctx.locals.len();
+            let rank_type = ty(f.params[t.measure].1);
+            ctx.locals.push(rank_type);
+            local(&mut body, t.measure);
+            body.push(0x21);
+            uint(&mut body, saved);
+            for arg in t.args {
+                ctx.emit(&mut body, arg);
+            }
+            for j in (0..params).rev() {
+                body.push(0x21);
+                uint(&mut body, j);
+            }
+            local(&mut body, t.measure);
+            local(&mut body, saved);
+            body.push(if rank_type == 0x7e { 0x5a } else { 0x4f });
+            body.extend([0x04, 0x40, 0x00, 0x0b, 0x0c, 1, 0x0b]);
+            ctx.emit(&mut body, t.base);
+            body.push(0x0b);
+        } else {
+            ctx.emit(&mut body, &f.body);
+        }
         body.push(0x0b);
         let mut function = Vec::new();
         uint(&mut function, ctx.locals.len());

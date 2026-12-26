@@ -68,8 +68,34 @@ return type, call parameter, or other operand. Numeric expressions with no such
 context default to `u8`. There are no implicit conversions between `u8`, `u64`,
 and booleans; arithmetic mixing different concrete widths is rejected.
 
-All body/contract calls must form an acyclic dependency graph, with at most 64
-edges on any call path. Recursion, including cycles through contracts, is rejected.
+Calls between functions form an acyclic graph with at most 64 edges on a
+path. This includes calls in contracts.
+
+### Direct tail calls
+
+A function with scalar parameters and result can call itself as the entire
+expression in one branch of its outer `if`. Put `decreases` after the
+contracts and name a `u8` or `u64` parameter.
+
+```text
+fn down(n: u8) -> u8
+    ensures result == 0;
+    decreases n;
+{
+    if n == 0 { 0 } else { down(n - 1) }
+}
+```
+
+`gilt prove` checks the base case and proves that each step supplies safe
+arguments, satisfies `requires` and strictly reduces the named parameter.
+Only then can the step use the postcondition for the smaller input. Both
+proof modes use the recursive contract at call sites. A precondition that
+depends on a recursive call leaves the proof incomplete.
+
+Arguments use the old parameter values. The [swap example](../examples/tail.gilt)
+relies on this rule. Compiled calls run as loops. The interpreter replays
+argument updates to check intermediate postconditions within its evaluation
+budget. Mutual recursion and other self calls are unsupported.
 
 ### Tagged unions
 
@@ -165,7 +191,7 @@ those components. Z3's `unsat` answer remains trusted; no separate proof kernel
 checks an unsatisfiability certificate yet.
 
 `Verifier` sessions can reuse exact SMT answers obtained earlier in that process.
-Default-mode calls still inline; query reuse alone is not modular verification.
+Default mode inlines nonrecursive calls.
 The optional `--modular` mode verifies callees independently and uses their
 contracts at call sites; see `modular-verification.md` for acceptance rules.
 Tests and static/baseline checks always rerun. See `verified-changes.md` for cache
