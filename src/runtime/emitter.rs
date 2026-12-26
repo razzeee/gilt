@@ -9,8 +9,11 @@ use std::collections::BTreeMap;
 mod branches;
 mod cache;
 mod calls;
+mod imperative;
 mod tagged;
 mod tail;
+
+pub use imperative::direct_runtime;
 
 const ELF: &str = include_str!("../../bootstrap/elf.gilt");
 pub const DIRECT_ABI: &str = "x86_64-linux";
@@ -23,6 +26,10 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
         }
         _ => calls::operations(program)?,
     };
+    emit(args, Some(program))
+}
+
+fn emit(args: Vec<u64>, program: Option<&Program>) -> Result<Vec<u8>, String> {
     let emitter = parse(ELF).map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
         program,
@@ -116,7 +123,7 @@ fn expression(
 }
 
 struct Emitter<'a> {
-    program: &'a Program,
+    program: Option<&'a Program>,
     args: Vec<u64>,
     vars: BTreeMap<String, Vec<u64>>,
     bytes: Vec<u8>,

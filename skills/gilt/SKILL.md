@@ -190,6 +190,11 @@ Use `gilt runtime main.gilt --out NEW_DIRECTORY` for a standalone
 `program { ... }` on Linux with GCC. Run `NEW_DIRECTORY/program`.
 Without `--verify`, this command skips all source proofs, including
 loop annotations. Runtime programs require the native backend.
+With the Cargo compiler on Linux x86-64, add `--backend direct` before
+`--out` to build without GCC. This supports numeric `arg`, mutable u64
+values, checked arithmetic, comparisons, `&&`, `||`, `if`, `while`,
+`assert` and decimal `write` and `print`. Add `--verify` to prove the
+source with Z3. Both modes check arguments and arithmetic at runtime.
 Keep verified policies in separate files. The policy tools, formatter
 and LSP currently accept only their existing dialects.
 

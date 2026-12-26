@@ -58,6 +58,9 @@ impl Emitter<'_> {
         if self.args.len() < 3 || self.args[0] != 50 || self.vars["cursor"][0] != 4 {
             return Ok(false);
         }
+        let Some(program) = self.program else {
+            return Ok(false);
+        };
         let mut starts = Vec::new();
         let (ops, extra) = self.args[3..].as_chunks::<2>();
         if !extra.is_empty() || ops.len() as u64 != self.args[2] {
@@ -81,8 +84,8 @@ impl Emitter<'_> {
         let emitter = hash(ELF);
         let first_label = self.vars["first_label"][0] as usize;
         let mut reused = 0;
-        let dependencies = dependencies::keys(self.program);
-        for (function, range) in self.program.functions.iter().zip(starts.windows(2)) {
+        let dependencies = dependencies::keys(program);
+        for (function, range) in program.functions.iter().zip(starts.windows(2)) {
             let (start, end) = (range[0], range[1]);
             let mut words = self.args[start..end].to_vec();
             for [op, operand] in words.as_chunks_mut::<2>().0 {

@@ -1,0 +1,131 @@
+use crate::runtime::{Block, Expr, Output, Step, parse};
+use std::collections::BTreeMap;
+
+const CONSTANT: u64 = 12;
+const LOAD: u64 = 31;
+const COMPARE: u64 = 32;
+const IF_FALSE: u64 = 33;
+const JUMP: u64 = 34;
+const LABEL: u64 = 35;
+const RUNTIME: u64 = 200;
+const STORE: u64 = 201;
+const ARG: u64 = 202;
+const ASSERT: u64 = 203;
+const WRITE: u64 = 204;
+const PRINT: u64 = 205;
+const WRAPPING_ADD: u64 = 206;
+
+pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
+    let block = parse(source).map_err(|d| d.message)?;
+    let mut program = Program {
+        words: vec![RUNTIME, 0, 0],
+        slots: BTreeMap::new(),
+    };
+    program.block(&block)?;
+    program.words[1] = program.slots.len() as u64;
+    program.words[2] = ((program.words.len() - 3) / 2) as u64;
+    super::emit(program.words, None)
+}
+
+struct Program {
+    words: Vec<u64>,
+    slots: BTreeMap<String, u64>,
+}
+
+impl Program {
+    fn block(&mut self, block: &Block) -> Result<(), String> {
+        for (at, step) in &block.steps {
+            match step {
+                Step::Init(name, value) | Step::Assign(Expr::Var(name), value, false) => {
+                    self.expr(value, *at)?;
+                    let next = self.slots.len() as u64;
+                    let slot = *self.slots.entry(name.clone()).or_insert(next);
+                    self.words.extend([STORE, slot]);
+                }
+                Step::Assert(value) | Step::Output(Some(value), Output::Write | Output::Print) => {
+                    self.expr(value, *at)?;
+                    let op = match step {
+                        Step::Assert(_) => ASSERT,
+                        Step::Output(_, Output::Print) => PRINT,
+                        _ => WRITE,
+                    };
+                    self.words.extend([op, 0]);
+                }
+                Step::Loop(cond, _, _, body) => {
+                    let start = self.words.len() as u64;
+                    let end = start + 1;
+                    self.words.extend([LABEL, start]);
+                    self.expr(cond, *at)?;
+                    self.words.extend([IF_FALSE, end]);
+                    self.block(body)?;
+                    self.words.extend([JUMP, start, LABEL, end]);
+                }
+                Step::If(cond, yes, no) => {
+                    self.expr(cond, *at)?;
+                    let otherwise = self.words.len() as u64;
+                    let end = otherwise + 1;
+                    self.words.extend([IF_FALSE, otherwise]);
+                    self.block(yes)?;
+                    self.words.extend([JUMP, end, LABEL, otherwise]);
+                    if let Some(no) = no {
+                        self.block(no)?;
+                    }
+                    self.words.extend([LABEL, end]);
+                }
+                _ => {
+                    return Err(format!(
+                        "direct: unsupported runtime statement at byte {at}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn expr(&mut self, expr: &Expr, at: usize) -> Result<(), String> {
+        let unsupported = || format!("direct: unsupported runtime expression at byte {at}");
+        match expr {
+            Expr::Number(n) => self.words.extend([CONSTANT, *n]),
+            Expr::Var(name) => self.words.extend([LOAD, self.slots[name]]),
+            Expr::Call(op, index, _) if op == "arg" => {
+                self.expr(index, at)?;
+                self.words.extend([ARG, 0]);
+            }
+            Expr::Binary(op, lhs, rhs) => {
+                self.expr(lhs, at)?;
+                if matches!(op.as_str(), "&&" | "||") {
+                    let skip = self.words.len() as u64;
+                    let end = skip + 1;
+                    let or = u64::from(op == "||");
+                    if or == 1 {
+                        self.words.extend([CONSTANT, 0, COMPARE, 4]);
+                    }
+                    self.words.extend([IF_FALSE, skip]);
+                    self.expr(rhs, at)?;
+                    self.words.extend([
+                        CONSTANT, 0, COMPARE, 5, JUMP, end, LABEL, skip, CONSTANT, or, LABEL, end,
+                    ]);
+                    return Ok(());
+                }
+                self.expr(rhs, at)?;
+                self.words.extend(match op.as_str() {
+                    "+" => [13, 64],
+                    "wrapping_add" => [WRAPPING_ADD, 0],
+                    "-" => [14, 64],
+                    "*" => [15, 64],
+                    "/" => [16, 64],
+                    "%" => [17, 64],
+                    "<" => [COMPARE, 2],
+                    ">=" => [COMPARE, 3],
+                    "==" => [COMPARE, 4],
+                    "!=" => [COMPARE, 5],
+                    "<=" => [COMPARE, 6],
+                    ">" => [COMPARE, 7],
+                    _ => return Err(unsupported()),
+                });
+            }
+            _ => return Err(unsupported()),
+        }
+        Ok(())
+    }
+}

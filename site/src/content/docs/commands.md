@@ -347,6 +347,35 @@ swap before updating either parameter. The stack stays within 256 KiB for
 both inputs. If you replace `n - 1` with `n`, the build fails the
 `decreases` check against the same baseline.
 
+### Run a numeric loop without GCC
+
+On Linux x86-64, the Cargo compiler can build a numeric `program` directly.
+Pass unsigned decimal arguments on the command line.
+
+```sh
+cat > count.gilt <<'EOF'
+program {
+    let n = arg(1);
+    let i = 0;
+    while i < n invariant i <= n; decreases n - i; {
+        i = i + 1;
+    }
+    assert(i == n);
+    print(i);
+}
+EOF
+gilt runtime count.gilt --backend direct --out ordinary
+gilt runtime count.gilt --verify --backend direct --out verified
+ordinary/program 7
+verified/program 7
+```
+
+Both print `7`. Only the second build uses Z3 to prove the loop and
+assertion. Both executables exit with status 2 on missing or invalid
+arguments, checked arithmetic errors and failed assertions. Numeric
+`write` omits the newline. Use the default C backend for arrays, strings
+and file operations.
+
 ## Check the final Linux x86-64 executable
 
 ```sh
