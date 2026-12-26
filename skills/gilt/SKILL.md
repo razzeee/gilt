@@ -137,8 +137,8 @@ payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 
 ## Browser views
 
-Append `--view views.gilt` to `gilt build` with `--target web` or `both`
-for a scalar source. Each declaration exports a function that takes a DOM
+Append `--view views.gilt` to `gilt build` for a scalar source when the
+selected targets include `web`. Each declaration exports a function that takes a DOM
 element followed by the policy arguments and returns the policy result.
 
 ```gilt
@@ -318,7 +318,7 @@ Runtime checks remain.
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
   in JavaScript. Check argument ranges before JavaScript coerces to Wasm.
-- `gilt build FILE --baseline TRUSTED.json --target both --out NEW_DIRECTORY`
+- `gilt build FILE --baseline TRUSTED.json --target native --target web --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a
   decimal function index followed by whitespace-separated unsigned arguments.
