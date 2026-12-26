@@ -322,11 +322,11 @@ Runtime checks remain.
   argument or a literal. Run `program.exe` on Windows with `0 VALUE`
   on standard input. A cross-build leaves execution marked `not-run`.
 - The production compiler defaults to `--backend c` for native builds.
-  Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
-  without `requires`. Its body can use the argument, byte constants and
-  checked `+`, `-`, `*`, `/` and `%`. The function and its branches can
-  return `if` expressions with one byte comparison per condition. The
-  build stops if Clang is missing.
+  Use `--backend llvm` with Clang 15 or newer for `u8`, `u64` and `bool`
+  functions without `requires` or `decreases`. Bodies support calls, `if`,
+  comparisons, `!`, short-circuit `&&` and `||`, and checked arithmetic.
+  The build stops if Clang is missing. Compare both builds against the
+  same baseline and independent expected outputs before timing them.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
   nonrecursive functions with `u8` and `bool` parameters and results.
   Use parameters, literals and nested calls, with simple comparisons in
