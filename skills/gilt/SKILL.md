@@ -332,6 +332,8 @@ Runtime checks remain.
   Use parameters, literals and nested calls, with simple comparisons in
   `requires`. Entry numbers start at zero in declaration order. The build
   needs Z3 and writes an ELF executable without native build tools.
+  For a single `u8 -> u8` or `u64 -> u64` function without `requires`,
+  the production compiler also supports checked `+`, `-`, `*`, `/` and `%`.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux

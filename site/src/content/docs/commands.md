@@ -155,7 +155,7 @@ checked `+`, `-`, `*`, `/` and `%`. The function or either branch can
 return an `if` expression that compares two byte expressions with `==`,
 `!=`, `<`, `<=`, `>` or `>=`. Compound conditions are unsupported.
 
-## Build a byte function without native build tools
+## Build an integer function without native build tools
 
 On Linux x86-64, both compilers can write an ELF executable directly.
 Both need Z3. With the production compiler, functions can take several `u8` and `bool`
@@ -191,6 +191,20 @@ cp reviewed.gilt single.gilt
 second/gilt build single.gilt --baseline reviewed.gilt --backend direct --out standalone-app
 printf '0 255\n' | standalone-app/program
 ```
+
+For a single `u8 -> u8` or `u64 -> u64` function without `requires`, the
+production compiler supports checked `+`, `-`, `*`, `/` and `%`. It rejects a build if any
+input can cause overflow, underflow, division by zero or remainder by zero.
+
+```sh
+echo 'fn digit(x: u64) -> u64 ensures result < 10; { x % 10 }' > digit.gilt
+gilt baseline digit.gilt --out digit.json
+gilt build digit.gilt --baseline digit.json --backend direct --out digit-app
+printf '0 18446744073709551615\n' | digit-app/program
+```
+
+The runner prints `5` for the largest `u64`. It exits with status 3 if
+a runtime arithmetic check fails.
 
 ## Check the final Linux x86-64 executable
 

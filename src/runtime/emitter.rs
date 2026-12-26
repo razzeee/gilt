@@ -1,23 +1,15 @@
 use super::{Block, Expr, Step, parse};
 use crate::{
-    ir::{ByteFunction, ByteOp},
-    syntax::Program,
+    ir::Arithmetic,
+    syntax::{self, Function, Kind, Program, Type},
 };
+use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 mod calls;
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
-    let args = match program.functions.as_slice() {
-        [function] if function.requires.is_empty() => {
-            match ByteFunction::lower(function).map(|f| f.body.op) {
-                Some(ByteOp::Argument) => vec![1, 0],
-                Some(ByteOp::Constant(n)) => vec![2, u64::from(n)],
-                _ => calls::operations(program)?,
-            }
-        }
-        _ => calls::operations(program)?,
-    };
+    let args = operations(program)?;
     let emitter = parse(include_str!("../../bootstrap/elf.gilt"))
         .map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
@@ -29,6 +21,64 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
         .run(&emitter)
         .map_err(|at| format!("elf.gilt: emission failed at byte {at}"))?;
     Ok(machine.bytes)
+}
+
+fn operations(program: &Program) -> Result<Vec<u64>, String> {
+    let [function] = program.functions.as_slice() else {
+        return calls::operations(program);
+    };
+    let width = match (
+        function.params.as_slice(),
+        function.returns,
+        function.requires.as_slice(),
+    ) {
+        ([(_, Type::U8)], Type::U8, []) => 8,
+        ([(_, Type::U64)], Type::U64, []) => 64,
+        _ => return calls::operations(program),
+    };
+    let mut words = vec![10, width, 0];
+    expression(function, &function.body, &mut words)?;
+    words[2] = ((words.len() - 3) / 2) as u64;
+    match words.as_slice() {
+        [10, 8, 1, 11, 0] => Ok(vec![1, 0]),
+        [10, 8, 1, 12, value] => Ok(vec![2, *value]),
+        _ => Ok(words),
+    }
+}
+
+fn expression(
+    function: &Function,
+    expr: &syntax::Expr,
+    words: &mut Vec<u64>,
+) -> Result<(), String> {
+    let unsupported = || {
+        format!(
+            "direct: unsupported expression in {} at bytes {}..{}",
+            function.name, expr.start, expr.end
+        )
+    };
+    if expr.ty != Some(function.returns) {
+        return Err(unsupported());
+    }
+    let instruction = match &expr.kind {
+        Kind::Name(name) if name == &function.params[0].0 => [11, 0],
+        Kind::Number(n) => [12, n.to_u64().ok_or_else(unsupported)?],
+        Kind::Binary(op, left, right) => {
+            let opcode = match Arithmetic::parse(op).ok_or_else(unsupported)? {
+                Arithmetic::Add => 13,
+                Arithmetic::Subtract => 14,
+                Arithmetic::Multiply => 15,
+                Arithmetic::Divide => 16,
+                Arithmetic::Remainder => 17,
+            };
+            expression(function, left, words)?;
+            expression(function, right, words)?;
+            [opcode, 0]
+        }
+        _ => return Err(unsupported()),
+    };
+    words.extend(instruction);
+    Ok(())
 }
 
 struct Emitter {
