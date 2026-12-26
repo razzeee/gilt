@@ -373,8 +373,30 @@ verified/program 7
 Both print `7`. Only the second build uses Z3 to prove the loop and
 assertion. Both executables exit with status 2 on missing or invalid
 arguments, checked arithmetic errors and failed assertions. Numeric
-`write` omits the newline. Use the default C backend for arrays, strings
-and file operations.
+`write` omits the newline. Use the default C backend for strings and file
+operations.
+
+The direct backend also supports zeroed fixed arrays and byte buffers.
+`emit(value)` writes one byte without a newline.
+
+```sh
+cat > pair.gilt <<'EOF'
+program {
+    let a[2];
+    a[1] = arg(1);
+    bytes b[2];
+    b[0] = a[1];
+    emit(b[1]);
+    emit(b[0]);
+}
+EOF
+gilt runtime pair.gilt --backend direct --out pair
+pair/program 255 | od -An -tu1
+```
+
+The output shows `0 255`. An index outside the array, a byte assignment
+above 255 or an `emit` argument above 255 causes exit status 2. Passing
+`256` here fails before the program writes either byte.
 
 ## Check the final Linux x86-64 executable
 

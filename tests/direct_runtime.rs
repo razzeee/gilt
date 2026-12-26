@@ -3,6 +3,184 @@
 use std::{fs, process::Command};
 
 #[test]
+fn fixed_arrays_reverse_the_filled_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("reverse.gilt"),
+        "program {
+            let n = arg(1);
+            let a[65536];
+            let i = 0;
+            while i < n {
+                assert(a[i] == 0);
+                a[i] = 4294967296 + i;
+                i = i + 1;
+            }
+            i = 0;
+            while i < n / 2 {
+                let t[1];
+                assert(t[0] == 0);
+                t[0] = a[i];
+                a[i] = a[n - 1 - i];
+                a[n - 1 - i] = t[0];
+                i = i + 1;
+            }
+            i = 0;
+            while i < n {
+                print(a[i]);
+                i = i + 1;
+            }
+        }",
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .env("PATH", dir)
+        .args([
+            "runtime",
+            "reverse.gilt",
+            "--backend",
+            "direct",
+            "--out",
+            "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    for n in [0, 1, 2, 5, 65535, 65536] {
+        let run = Command::new(dir.join("app/program"))
+            .arg(n.to_string())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{n}");
+        let expected: String = (0..n)
+            .rev()
+            .map(|i| format!("{}\n", (1_u64 << 32) + i))
+            .collect();
+        assert_eq!(String::from_utf8(run.stdout).unwrap(), expected);
+    }
+}
+
+#[test]
+fn array_bounds_and_byte_ranges_use_the_full_value() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("bytes.gilt"),
+        "program {
+            let a[1];
+            bytes b[2];
+            let i = arg(2);
+            if arg(1) == 1 { print(a[i]); }
+            if arg(1) == 2 { a[i] = 42; }
+            if arg(1) == 3 { emit(i); }
+            if arg(1) == 4 { b[1] = i; emit(b[0]); emit(b[1]); }
+            if arg(1) == 5 { b[i] = 0; }
+            if arg(1) == 6 { emit(b[i]); }
+        }",
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args([
+            "runtime",
+            "bytes.gilt",
+            "--backend",
+            "direct",
+            "--out",
+            "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let run = |op: &str, value: u64| {
+        Command::new(dir.join("app/program"))
+            .arg(op)
+            .arg(value.to_string())
+            .output()
+            .unwrap()
+    };
+    for byte in [0, 255] {
+        let out = run("3", byte);
+        assert!(out.status.success());
+        assert_eq!(out.stdout, [byte as u8]);
+    }
+    let out = run("4", 255);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, [0, 255]);
+    for (op, limit) in [
+        ("1", 1),
+        ("2", 1),
+        ("3", 256),
+        ("4", 256),
+        ("5", 2),
+        ("6", 2),
+    ] {
+        for value in [limit, 1 << 32, u64::MAX] {
+            let out = run(op, value);
+            assert_eq!(out.status.code(), Some(2), "{op} {value}");
+            assert!(out.stdout.is_empty());
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn verified_fill_preserves_the_unwritten_suffix() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let reviewed = include_str!("../examples/array_fill.gilt");
+    fs::write(dir.join("reviewed.gilt"), reviewed).unwrap();
+    let build = |source: &str, name: &str| {
+        fs::write(dir.join("fill.gilt"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args([
+                "runtime",
+                "fill.gilt",
+                "--verify",
+                "--baseline",
+                "reviewed.gilt",
+                "--backend",
+                "direct",
+                "--out",
+                name,
+            ])
+            .output()
+            .unwrap()
+    };
+    let result = build(reviewed, "good");
+    assert!(result.status.success(), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["artifacts"][0]["backend"], "direct");
+    assert!(report["source_proof"].is_object());
+    let run = |args: &[&str]| {
+        Command::new(dir.join("good/program"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (count, index, expected) in [
+        ("0", "0", "0\n"),
+        ("1", "0", "1\n"),
+        ("255", "255", "0\n"),
+        ("256", "255", "256\n"),
+    ] {
+        let out = run(&[count, index]);
+        assert!(out.status.success());
+        assert_eq!(out.stdout, expected.as_bytes());
+    }
+    assert_eq!(run(&["1"]).status.code(), Some(2));
+    let failed = build(
+        &reviewed.replace("values[i] = i + 1;", "values[i] = i;"),
+        "bad",
+    );
+    assert!(!failed.status.success());
+    assert!(!dir.join("bad").exists());
+}
+
+#[test]
 fn ordinary_checks_trap_only_on_executed_paths() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
