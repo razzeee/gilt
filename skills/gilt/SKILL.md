@@ -321,6 +321,12 @@ Runtime checks remain.
   `u8 -> u8` or `u64 -> u64` function without `requires`. Return the
   argument or a literal. Run `program.exe` on Windows with `0 VALUE`
   on standard input. A cross-build leaves execution marked `not-run`.
+- For a Windows x64 DLL, use `--target windows-x86_64 --emit sharedlib`
+  with the production compiler, Clang 15 or newer and `lld-link`. The LLVM
+  backend accepts one `bool -> bool` or `u8 -> u8` function that returns
+  its argument or a literal. Include `program.h`, link `program.lib` and
+  put `program.dll` beside the client. Check `gilt_abi_version() == 1`
+  and read the output only when the call returns `GILT_V1_OK`.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for `u8`, `u64` and `bool`
   functions without `requires` or `decreases`. Bodies support calls, `if`,

@@ -1,0 +1,141 @@
+use std::{fs, process::Command};
+
+#[test]
+fn windows_dll_reports_missing_tools_and_rejects_other_backends() {
+    let temp = tempfile::tempdir().unwrap();
+    let gilt = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
+        command.env("PATH", temp.path()).current_dir(temp.path());
+        command
+    };
+    let list = gilt().args(["build", "--list-targets"]).output().unwrap();
+    assert!(list.status.success());
+    assert!(
+        String::from_utf8_lossy(&list.stdout)
+            .contains("windows-x86_64 sharedlib llvm missing clang lld-link")
+    );
+    for (backend, expected) in [
+        ("llvm", "missing clang"),
+        ("direct", "unsupported target"),
+        ("c", "unsupported target"),
+    ] {
+        let result = gilt()
+            .args([
+                "build",
+                "flag.gilt",
+                "--baseline",
+                "flag.json",
+                "--target",
+                "windows-x86_64",
+                "--emit",
+                "sharedlib",
+                "--backend",
+                backend,
+                "--out",
+                "win",
+            ])
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success());
+        assert!(
+            message.contains("windows-x86_64") && message.contains(expected),
+            "{message}"
+        );
+        assert!(!temp.path().join("win").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires Z3, Clang, lld-link and binutils"]
+fn windows_dll_exports_the_checked_c_entry_point() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let run = |cmd: &str, args: &[&str]| {
+        Command::new(cmd)
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let gilt = env!("CARGO_BIN_EXE_gilt");
+    let source = "fn flag(x: bool) -> bool requires x; ensures result; { x }";
+    fs::write(dir.join("flag.gilt"), source).unwrap();
+    assert!(
+        run(gilt, &["baseline", "flag.gilt", "--out", "flag.json"])
+            .status
+            .success()
+    );
+    let build = || {
+        run(
+            gilt,
+            &[
+                "build",
+                "flag.gilt",
+                "--baseline",
+                "flag.json",
+                "--target",
+                "windows-x86_64",
+                "--emit",
+                "sharedlib",
+                "--out",
+                "win",
+            ],
+        )
+    };
+    let result = build();
+    assert!(result.status.success(), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let artifacts = report["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 3);
+    for path in ["program.dll", "program.lib", "program.h"] {
+        let artifact = artifacts.iter().find(|a| a["path"] == path).unwrap();
+        assert_eq!(artifact["target"], "windows-x86_64");
+        assert_eq!(artifact["backend"], "llvm");
+        assert_eq!(artifact["abi"], "x86_64-windows-gilt-v1");
+        assert_eq!(artifact["execution"], "not-run");
+        assert_eq!(artifact["translation_validation"], "not-run");
+    }
+    let exports = run("objdump", &["-p", "win/program.dll"]);
+    let headers = String::from_utf8(exports.stdout).unwrap();
+    assert!(
+        headers.contains("pei-x86-64") && headers.contains("gilt_v1_flag"),
+        "{headers}"
+    );
+    assert!(headers.contains("gilt_abi_version"));
+    fs::write(dir.join("client.c"), include_str!("windows_dll/client.c")).unwrap();
+    let compile = run(
+        "clang",
+        &[
+            "--target=x86_64-pc-windows-msvc",
+            "-ffreestanding",
+            "-Iwin",
+            "-c",
+            "client.c",
+            "-o",
+            "client.obj",
+        ],
+    );
+    assert!(compile.status.success(), "{compile:?}");
+    let link = run(
+        "lld-link",
+        &[
+            "/entry:main",
+            "/subsystem:console",
+            "/nodefaultlib",
+            "client.obj",
+            "win/program.lib",
+        ],
+    );
+    assert!(link.status.success(), "{link:?}");
+    let imports = run("objdump", &["-p", "client.exe"]);
+    let names = String::from_utf8(imports.stdout).unwrap();
+    for name in ["program.dll", "gilt_abi_version", "gilt_v1_flag"] {
+        assert!(names.contains(name), "{names}");
+    }
+    fs::rename(dir.join("win"), dir.join("valid")).unwrap();
+    fs::write(dir.join("flag.gilt"), source.replace("{ x }", "{ false }")).unwrap();
+    let rejected = build();
+    assert!(!rejected.status.success());
+    assert!(!dir.join("win").exists());
+}

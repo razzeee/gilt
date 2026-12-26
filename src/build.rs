@@ -2,6 +2,7 @@ use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path};
 
 mod arm64;
+mod dll;
 mod evidence;
 mod llvm;
 mod macos;
@@ -88,6 +89,18 @@ fn list_targets() {
     println!("macos-arm64 exe direct available");
     println!("macos-arm64 module unsupported");
     println!("windows-x86_64 exe direct available");
+    let missing = dll::TOOLS
+        .into_iter()
+        .filter(|tool| !available(tool))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        println!("windows-x86_64 sharedlib llvm available clang lld-link");
+    } else {
+        println!(
+            "windows-x86_64 sharedlib llvm missing {}",
+            missing.join(" ")
+        );
+    }
     println!("windows-x86_64 module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
@@ -148,13 +161,18 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         requested.push("native");
     }
     let library = emit.filter(|kind| DIRECT && matches!(*kind, "object" | "staticlib"));
+    let dll = emit == Some("sharedlib");
     let mut supported = [
         ("native", library.unwrap_or("exe"), false),
         ("web", "module", false),
         ("wasm", "module", false),
         ("linux-arm64", "exe", false),
         ("macos-arm64", "exe", false),
-        ("windows-x86_64", "exe", false),
+        (
+            "windows-x86_64",
+            if dll { "sharedlib" } else { "exe" },
+            false,
+        ),
     ];
     for target in requested {
         let mut matched = false;
@@ -183,6 +201,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     }
     if let Some(name) = backend
         && !match (targets.as_slice(), name) {
+            (["windows-x86_64"], _) if dll => name == "llvm",
             (["native"], "c" | "llvm")
             | (["linux-arm64" | "macos-arm64" | "windows-x86_64"], "direct") => true,
             (["native"], "direct") => DIRECT,
@@ -196,8 +215,14 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
         targets,
-        backend: backend.unwrap_or(if library.is_some() { "direct" } else { "c" }),
-        library,
+        backend: backend.unwrap_or(if dll {
+            "llvm"
+        } else if library.is_some() {
+            "direct"
+        } else {
+            "c"
+        }),
+        library: if dll { emit } else { library },
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -219,7 +244,13 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     } = parse(args)?;
     let selection = targets.join(",");
     eprintln!("targets: {selection}");
-    if backend == "llvm" && !available("clang") {
+    if library == Some("sharedlib") && targets.contains(&"windows-x86_64") {
+        for tool in dll::TOOLS {
+            if !available(tool) {
+                return Err(format!("windows-x86_64 sharedlib llvm: missing {tool}").into());
+            }
+        }
+    } else if backend == "llvm" && !available("clang") {
         return Err("native llvm: missing clang".into());
     }
     if backend == "c" && targets.contains(&"native") && !available("gcc") {
@@ -293,7 +324,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         artifacts.extend(staticlib::build(&program, &dir)?);
     } else if library == Some("object") {
         artifacts.extend(object::build(&program, &dir)?);
-    } else if backend == "llvm" {
+    } else if backend == "llvm" && targets.contains(&"native") {
         artifacts.push(llvm::build(&program, &dir)?);
     } else if backend == "direct" && targets.contains(&"native") {
         let bytes = gilt::runtime::direct(&program)?;
@@ -346,7 +377,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         arm64::emit(&program, &dir.join(&path), target)?;
         artifacts.push(evidence::artifact(&dir, &path, target, "direct", abi)?);
     }
-    if targets.contains(&"windows-x86_64") {
+    if library == Some("sharedlib") && targets.contains(&"windows-x86_64") {
+        artifacts.extend(dll::build(&program, &dir, targets.len() > 1)?);
+    } else if targets.contains(&"windows-x86_64") {
         artifacts.push(windows::build(&program, &dir, targets.len() > 1)?);
     }
     let entries = program

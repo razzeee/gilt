@@ -133,6 +133,47 @@ The first call prints `18446744073709551615`. The second exceeds the
 proof and marks execution as `not-run`. For multiple targets, find the
 executable under `windows-x86_64/program.exe`.
 
+## Link a Windows x86-64 DLL
+
+The production compiler uses LLVM for Windows DLLs. Install Clang 15 or
+newer and `lld-link` on the build host. You can export one `bool -> bool`
+or `u8 -> u8` function that returns its argument or a literal. The DLL
+checks `requires` on each call.
+
+```sh
+echo 'fn flag(x: bool) -> bool requires x; ensures result; { x }' > flag.gilt
+gilt baseline flag.gilt --out flag.json
+gilt build flag.gilt --baseline flag.json --target windows-x86_64 \
+  --emit sharedlib --backend llvm --out win
+```
+
+Copy `win` to Windows. Save this client as `win/client.c`:
+
+```c
+#include "program.h"
+
+int main(void) {
+    uint8_t out = 17;
+    if (gilt_abi_version() != 1) return 1;
+    if (gilt_v1_flag(2, &out) != GILT_V1_INVALID_ARGUMENT || out != 17) return 2;
+    if (gilt_v1_flag(0, &out) != GILT_V1_PRECONDITION_FAILED || out != 17) return 3;
+    return gilt_v1_flag(1, &out) != GILT_V1_OK || out != 1;
+}
+```
+
+In an x64 Visual Studio developer command prompt, run:
+
+```bat
+cd win
+cl client.c program.lib
+client.exe
+echo %ERRORLEVEL%
+```
+
+Exit code 0 means Windows loaded `program.dll`, both errors left the
+output unchanged and the next valid call returned 1. The cross-build
+report records `execution: not-run`.
+
 ## Build scalar functions with LLVM
 
 The production compiler defaults to C for native builds. With Clang 15

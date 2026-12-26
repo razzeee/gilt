@@ -1,0 +1,84 @@
+name: Windows x86-64 DLL
+
+on:
+  push:
+    branches: [native-builds]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tools/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y libpcre2-dev clang lld
+      - run: cargo build --locked --bin gilt
+      - run: |
+          echo 'fn flag(x: bool) -> bool requires x; ensures result; { x }' > flag.gilt
+          target/debug/gilt baseline flag.gilt --out flag.json
+          target/debug/gilt build flag.gilt --baseline flag.json \
+            --target windows-x86_64 --emit sharedlib --backend llvm --out win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dll
+          path: win/
+          if-no-files-found: error
+  execute:
+    needs: build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-dll
+          path: win
+      - name: Locate the x64 compiler
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          "VCVARS=$vs\VC\Auxiliary\Build\vcvars64.bat" >> $env:GITHUB_ENV
+      - name: Link the C client against the import library
+        shell: cmd
+        working-directory: win
+        run: |
+          call "%VCVARS%" || exit /b 1
+          cl /std:c11 /W4 /WX /I. ..\tests\windows_dll\client.c program.lib || exit /b 1
+          dumpbin /exports program.dll > exports.txt || exit /b 1
+          dumpbin /imports client.exe > imports.txt || exit /b 1
+      - name: Load the DLL and call again after rejected inputs
+        shell: python
+        working-directory: win
+        run: |
+          import hashlib, json, os, platform, subprocess
+          from pathlib import Path
+
+          artifacts = json.loads(Path("build.json").read_text())["artifacts"]
+          assert platform.machine() == "AMD64"
+          assert {a["path"] for a in artifacts} == {"program.dll", "program.lib", "program.h"}
+          for a in artifacts:
+              assert hashlib.sha256(Path(a["path"]).read_bytes()).hexdigest() == a["sha256"]
+              assert a["execution"] == "not-run" and a["backend"] == "llvm"
+          imports = Path("imports.txt").read_text()
+          assert "program.dll" in imports
+          for symbol in ["gilt_abi_version", "gilt_v1_flag"]:
+              assert symbol in imports and symbol in Path("exports.txt").read_text()
+          result = subprocess.run([str(Path("client.exe").resolve())], timeout=10)
+          record = dict(commit=os.environ["GITHUB_SHA"], os=platform.platform(),
+                        arch=platform.machine(), mode="native", stage="production",
+                        artifacts=artifacts, status=result.returncode, expected_status=0)
+          Path("execution.json").write_text(json.dumps(record))
+          result.check_returncode()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-dll-execution
+          path: |
+            win/exports.txt
+            win/imports.txt
+            win/execution.json

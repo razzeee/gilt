@@ -7,7 +7,7 @@ use gilt::{
 use std::{fs, path::Path};
 
 const OK: u8 = 0;
-const INVALID_ARGUMENT: u8 = 1;
+pub(super) const INVALID_ARGUMENT: u8 = 1;
 const PRECONDITION_FAILED: u8 = 2;
 
 pub(super) fn build(
@@ -27,8 +27,28 @@ pub(super) fn emit(
     function: &Function,
     header: &mut String,
 ) -> Result<(String, Vec<u8>), Box<dyn std::error::Error>> {
+    let entry = checked_entry(program, function, header)?;
+    let store = match entry.constant {
+        None => [0x40, 0x88, 0x3e],
+        Some(n) => [0xc6, 0x06, n],
+    };
+    let object = elf(&entry.symbol, store, entry.statuses);
+    Ok((entry.symbol, object))
+}
+
+pub(super) struct CheckedEntry {
+    pub symbol: String,
+    pub constant: Option<u8>,
+    pub statuses: [u8; 256],
+}
+
+pub(super) fn checked_entry(
+    program: &Program,
+    function: &Function,
+    header: &mut String,
+) -> Result<CheckedEntry, Box<dyn std::error::Error>> {
     let [(argument, ty @ (Type::U8 | Type::Bool))] = function.params.as_slice() else {
-        return Err("direct object requires one u8 or bool argument".into());
+        return Err("C ABI requires one u8 or bool argument".into());
     };
     let body = &function.body;
     let op = match (ty, function.returns, &body.kind) {
@@ -36,12 +56,12 @@ pub(super) fn emit(
         (Type::Bool, Type::Bool, Kind::Bool(b)) => Some(ByteOp::Constant(u8::from(*b))),
         _ => ByteFunction::lower(function).map(|entry| entry.body.op),
     };
-    let store = match op {
-        Some(ByteOp::Argument) => [0x40, 0x88, 0x3e],
-        Some(ByteOp::Constant(n)) => [0xc6, 0x06, n],
+    let constant = match op {
+        Some(ByteOp::Argument) => None,
+        Some(ByteOp::Constant(n)) => Some(n),
         _ => {
             return Err(format!(
-                "direct object: expected argument or literal of the same type in {} at bytes {}..{}",
+                "C ABI: expected argument or literal of the same type in {} at bytes {}..{}",
                 function.name, body.start, body.end
             )
             .into());
@@ -67,8 +87,11 @@ pub(super) fn emit(
     header.push_str(&format!(
         "int32_t {symbol}(uint8_t input, uint8_t *output);\n"
     ));
-    let object = elf(&symbol, store, statuses);
-    Ok((symbol, object))
+    Ok(CheckedEntry {
+        symbol,
+        constant,
+        statuses,
+    })
 }
 
 pub(super) fn write(
@@ -79,6 +102,14 @@ pub(super) fn write(
 ) -> Result<[serde_json::Value; 2], Box<dyn std::error::Error>> {
     profile::count("native.binary_bytes", object.len());
     fs::write(dir.join(path), object)?;
+    write_header(dir, header)?;
+    let artifact = |path| {
+        super::evidence::artifact(dir, path, "native", "direct", "x86_64-linux-sysv-gilt-v1")
+    };
+    Ok([artifact(path)?, artifact("program.h")?])
+}
+
+pub(super) fn write_header(dir: &Path, header: String) -> std::io::Result<()> {
     fs::write(
         dir.join("program.h"),
         format!(
@@ -88,11 +119,7 @@ pub(super) fn write(
 #define GILT_V1_PRECONDITION_FAILED {PRECONDITION_FAILED}
 {header}"
         ),
-    )?;
-    let artifact = |path| {
-        super::evidence::artifact(dir, path, "native", "direct", "x86_64-linux-sysv-gilt-v1")
-    };
-    Ok([artifact(path)?, artifact("program.h")?])
+    )
 }
 
 fn elf(symbol: &str, store: [u8; 3], statuses: [u8; 256]) -> Vec<u8> {
