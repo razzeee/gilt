@@ -269,19 +269,49 @@ fn serial_benchmarks() {
     let d = project();
     let dir = d.path();
     json(dir, "bench --samples 0", 2);
+    assert!(run(dir, "bench --samples 0", 2).contains("1..10000"));
     json(dir, "bench --list", 0);
     for engine in ["native", "wasm", "interpreter"] {
         let report = json(
             dir,
-            &format!("bench --target {engine} --samples 3 --save {engine}.json"),
+            &format!("bench --target {engine} --samples 11 --save {engine}.json"),
             0,
         );
+        let row = &report["results"][0];
+        assert_eq!(row["warmups_ns"].as_array().unwrap().len(), 5);
+        let mut values: Vec<_> = row["samples_ns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_u64().unwrap())
+            .collect();
+        assert_eq!(values.len(), 11);
+        assert_eq!(row["windows"]["size"], 5);
+        for (key, range) in [("first_median_ns", 0..5), ("last_median_ns", 6..11)] {
+            values[range.clone()].sort_unstable();
+            assert_eq!(row["windows"][key], values[range.start + 2] as f64);
+        }
+        values.sort_unstable();
+        assert_eq!(row["median_ns"], values[5] as f64);
+        assert_eq!(row["p95_ns"], values[10]);
+        let saved: Value =
+            serde_json::from_slice(&fs::read(dir.join(format!("{engine}.json"))).unwrap()).unwrap();
         assert_eq!(
-            report["results"][0]["samples_ns"].as_array().unwrap().len(),
-            3
+            saved[row["id"].as_str().unwrap()]["warmups_ns"],
+            row["warmups_ns"]
         );
     }
     assert!(run(dir, "bench --compare interpreter.json", 0).contains("previous median"));
+    let short = json(dir, "bench --samples 1", 0);
+    assert!(short["results"][0]["windows"].is_null());
+    assert!(run(dir, "bench --samples 100", 0).contains("median of first 50"));
+    let mut previous: Value =
+        serde_json::from_slice(&fs::read(dir.join("interpreter.json")).unwrap()).unwrap();
+    for row in previous.as_object_mut().unwrap().values_mut() {
+        row["method"]["version"] = Value::from(1);
+    }
+    fs::write(dir.join("old.json"), previous.to_string()).unwrap();
+    json(dir, "bench --compare old.json", 2);
     json(dir, "bench --compare native.json", 2);
     fs::write(dir.join("benches/byte.gilt"), "test seven { true }").unwrap();
     json(dir, "bench --compare interpreter.json", 2);

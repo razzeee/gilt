@@ -56,6 +56,11 @@ Use `gilt workspace` for modules with imports.
   Z3 and Node. Compiled timings include the call and clock overhead.
   A compiler can fold constant inputs. Each workload must return true
   before timing and on every iteration. Five warmups precede 30 samples.
+  Method 2 buffers timings until the run ends. JSON keeps `warmups_ns`
+  separate from `samples_ns`. Only samples count toward median and p95.
+  For at least ten samples, `windows` compares the first and last halves,
+  capped at 50 samples each. A difference alone cannot establish drift.
+  Save a new run before comparing results from the earlier method.
   Set `--samples N`, `--save NEW_FILE` or `--compare FILE`. Compare
   matching test expressions, engines, operating systems and architectures
   on the same machine. Startup and compilation are excluded.
@@ -204,7 +209,9 @@ Preview leaves the files unchanged. On `stale-source`, read the new source
 and reconsider the edit. The JSON lists affected callers and zero-based
 attempts. Each attempt replaces the original body. Read its diagnostic byte
 offsets in that candidate. The top-level `start` and `end` refer to the
-original body.
+original body. Within one preview, the verifier can reuse an unchanged
+admission query across body edits. A helper called by `requires` contributes
+its implementation to that query.
 
 Omit `--prove` for syntax, type and baseline checks. `proof-pending` means
 the compiler skipped tests and proofs. With `--prove`, preview stops at the
@@ -219,6 +226,10 @@ In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
 at offset 8. Use literal bounds. The owner is unavailable inside the block.
 You can open another slice of the same buffer if their ranges are disjoint.
+`slice shared header = buf[0,16] { print(header[0]); }` borrows read-only.
+Shared slices can overlap one another. Overlap with an exclusive slice is
+forbidden. Read the owner only when all its slices are shared. Wait until
+all slice blocks end before writing through the owner.
 `--verify` checks both index bounds and byte writes. Runtime checks remain.
 
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with

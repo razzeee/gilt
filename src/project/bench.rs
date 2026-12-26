@@ -2,6 +2,12 @@ use super::*;
 use gilt::native;
 use std::time::Instant;
 
+const WARMUPS: usize = 5;
+
+fn median(sorted: &[u64]) -> f64 {
+    sorted[sorted.len() / 2] as f64 / 2. + sorted[(sorted.len() - 1) / 2] as f64 / 2.
+}
+
 pub struct Suite {
     target: String,
     count: usize,
@@ -48,7 +54,7 @@ impl Suite {
         t: &syntax::Test,
         out: &mut Output,
     ) -> Result<()> {
-        let method = json!({"version":1,"engine":self.target,"os":env::consts::OS,"arch":env::consts::ARCH,"warmups":5,"includes_startup":false,"workload":baseline::hash(&source[t.body.start..t.body.end])});
+        let method = json!({"version":2,"engine":self.target,"os":env::consts::OS,"arch":env::consts::ARCH,"warmups":WARMUPS,"includes_startup":false,"workload":baseline::hash(&source[t.body.start..t.body.end])});
         let old = if let Some(rows) = &self.previous {
             let row = rows.get(id).ok_or("missing comparison workload")?;
             if row["method"] != method {
@@ -63,9 +69,10 @@ impl Suite {
         } else {
             None
         };
-        let raw = if self.target == "interpreter" {
-            let mut raw = Vec::new();
-            for i in 0..self.count + 5 {
+        let calls = self.count + WARMUPS;
+        let timings = if self.target == "interpreter" {
+            let mut raw = Vec::with_capacity(calls);
+            for _ in 0..calls {
                 let start = Instant::now();
                 let answer =
                     engine::eval(&t.body, &engine::Env::new(), std::hint::black_box(p), false);
@@ -73,9 +80,7 @@ impl Suite {
                 if !matches!(answer, Ok(engine::Value::Bool(true))) {
                     return Err("unexpected benchmark answer".into());
                 }
-                if i >= 5 {
-                    raw.push(ns)
-                }
+                raw.push(ns)
             }
             raw
         } else {
@@ -91,14 +96,15 @@ impl Suite {
                     return Ok(());
                 }
             }
-            compiled(&self.target, p, t, self.count)?
+            compiled(&self.target, p, t, calls)?
         };
-        let mut sorted = raw.clone();
+        let (warmups, raw) = timings.split_at(WARMUPS);
+        let mut sorted = raw.to_vec();
         sorted.sort_unstable();
-        let median = sorted[self.count / 2] as f64 / 2. + sorted[(self.count - 1) / 2] as f64 / 2.;
+        let middle = median(&sorted);
         let p95 = sorted[(self.count * 95).div_ceil(100) - 1];
         let mut detail = format!(
-            "{}, {}, {} samples, median {median} ns, p95 {p95} ns",
+            "{}, {}, {WARMUPS} warmups, {} samples, median {middle} ns, p95 {p95} ns",
             self.target,
             env::consts::ARCH,
             self.count
@@ -106,7 +112,22 @@ impl Suite {
         if let Some(old) = old {
             detail.push_str(&format!(", previous median {old} ns"))
         }
-        let row = json!({"phase":"bench","status":"passed","id":id,"method":method,"samples_ns":raw,"median_ns":median,"p95_ns":p95,"previous_median_ns":old,"detail":detail});
+        let mut row = json!({"phase":"bench","status":"passed","id":id,"method":method,"warmups_ns":warmups,"samples_ns":raw,"median_ns":middle,"p95_ns":p95,"previous_median_ns":old});
+        if self.count >= 10 {
+            let width = (self.count / 2).min(50);
+            let window = |values: &[u64]| {
+                let mut values = values.to_vec();
+                values.sort_unstable();
+                median(&values)
+            };
+            let first = window(&raw[..width]);
+            let last = window(&raw[self.count - width..]);
+            row["windows"] = json!({"size":width,"first_median_ns":first,"last_median_ns":last});
+            detail.push_str(&format!(
+                ", median of first {width}: {first} ns, last {width}: {last} ns"
+            ));
+        }
+        row["detail"] = json!(detail);
         self.rows.insert(id.into(), row.clone());
         out.event(row);
         Ok(())
@@ -161,13 +182,15 @@ fn compiled(target: &str, p: &syntax::Program, t: &syntax::Test, count: usize) -
 #include <time.h>
 int main(void) {{
     uint64_t (*volatile call)(void)=f{index};
-    for (int i=-5; i<{count}; ++i) {{
+    static long long times[{count}];
+    for (int i=0; i<{count}; ++i) {{
         struct timespec a,b;
         if(clock_gettime(CLOCK_MONOTONIC,&a)) return 1;
         uint64_t answer=call();
         if(clock_gettime(CLOCK_MONOTONIC,&b)||answer!=1) return 2;
-        if(i>=0) printf("%lld\n",(b.tv_sec-a.tv_sec)*1000000000LL+b.tv_nsec-a.tv_nsec);
+        times[i]=(b.tv_sec-a.tv_sec)*1000000000LL+b.tv_nsec-a.tv_nsec;
     }}
+    for (int i=0; i<{count}; ++i) printf("%lld\n",times[i]);
 }}
 "#
             ),
@@ -181,13 +204,15 @@ int main(void) {{
             r#"
 const moduleBytes=require('fs').readFileSync('bench.wasm');
 const call=new WebAssembly.Instance(new WebAssembly.Module(moduleBytes)).exports[{name:?}];
-for(let i=-5;i<{count};++i){{
+const times=new BigUint64Array({count});
+for(let i=0;i<{count};++i){{
     const start=process.hrtime.bigint();
     const answer=call();
     const elapsed=process.hrtime.bigint()-start;
     if(answer!==1)throw Error('wrong benchmark result');
-    if(i>=0)console.log(elapsed.toString());
-}}"#
+    times[i]=elapsed;
+}}
+console.log(times.join('\n'));"#
         ));
         node
     };
