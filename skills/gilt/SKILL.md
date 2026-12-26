@@ -322,6 +322,9 @@ Runtime checks remain.
 - Run `gilt build --list-targets` to check output kinds, backends and
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.
+  Production builds combine host aliases and check an explicit backend
+  for each target. On Linux ARM64, `--emit object` and `--emit sharedlib`
+  select the ARM64 backend by default.
   `--target web` and `--target wasm` default to `--emit module`.
   Repeat `--target` to select several targets. `--target all` includes
   every supported target for the requested output kind, even when a tool

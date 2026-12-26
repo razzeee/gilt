@@ -114,6 +114,15 @@ fn list_targets() {
         println!("native object direct available linux-x86_64");
         println!("native staticlib direct available linux-x86_64");
         println!("native sharedlib direct available linux-x86_64");
+    } else {
+        let platform = host(std::env::consts::OS, std::env::consts::ARCH);
+        if platform != "unknown" {
+            println!("native exe direct available {platform}");
+            if platform == "linux-arm64" {
+                println!("native object direct available {platform}");
+                println!("native sharedlib direct available {platform}");
+            }
+        }
     }
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
@@ -159,6 +168,22 @@ struct Build<'a> {
 }
 
 fn parse(args: &[String]) -> Result<Build<'_>, String> {
+    parse_host(args, host(std::env::consts::OS, std::env::consts::ARCH))
+}
+
+fn host(os: &str, arch: &str) -> &'static str {
+    match (os, arch) {
+        ("linux", "aarch64") => "linux-arm64",
+        ("linux", "x86_64") => "linux-x86_64",
+        ("macos", "aarch64") => "macos-arm64",
+        ("macos", "x86_64") => "macos-x86_64",
+        ("windows", "x86_64") => "windows-x86_64",
+        ("windows", "aarch64") => "windows-arm64",
+        _ => "unknown",
+    }
+}
+
+fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
     let [_, file, flags @ ..] = args else {
         return Err("expected build SOURCE; see --help".into());
     };
@@ -224,8 +249,15 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     let shared = emit == Some("sharedlib");
     let library = emit.filter(|kind| matches!(*kind, "object" | "staticlib" | "sharedlib"));
     let arm_library = library.filter(|kind| *kind != "staticlib");
+    let local_x86 = host == "linux-x86_64";
+    let resolve = !local_x86 && (library.is_some() || backend == Some("direct"));
+    let prefer_native = !resolve && (requested.contains(&"native") || requested.contains(&"all"));
     let mut supported = [
-        ("native", library.filter(|_| DIRECT).unwrap_or("exe"), false),
+        (
+            "native",
+            library.filter(|_| local_x86).unwrap_or("exe"),
+            false,
+        ),
         ("web", "module", false),
         ("wasm", "module", false),
         ("linux-arm64", arm_library.unwrap_or("exe"), false),
@@ -245,7 +277,14 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     for target in requested {
         let mut matched = false;
         for &mut (name, kind, ref mut selected) in &mut supported {
-            let include = target == "all" || name == target;
+            let include = if name == "native" && resolve || name == host && prefer_native {
+                false
+            } else {
+                target == "all"
+                    || name == target
+                    || (target == "native" && name == host)
+                    || (host != "unknown" && target == host && name == "native" && prefer_native)
+            };
             if include && emit.is_none_or(|output| output == kind) {
                 matched = true;
                 *selected = true;
@@ -278,20 +317,14 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         ));
     }
     if let Some(name) = backend
-        && !match (targets.as_slice(), name) {
-            (_, _) if uses_llvm => llvm_library && name == "llvm",
-            (_, "direct") if library.is_some() => true,
-            (["native"], "c" | "llvm")
-            | (
-                [
-                    "linux-arm64" | "macos-arm64" | "macos-x86_64" | "windows-x86_64"
-                    | "windows-arm64",
-                ],
-                "direct",
-            ) => true,
-            (["native"], "direct") => DIRECT,
-            _ => false,
-        }
+        && !targets.iter().all(|target| match *target {
+            "web" | "wasm" => false,
+            "native" if library.is_none() => {
+                matches!(name, "c" | "llvm") || (local_x86 && name == "direct")
+            }
+            _ if shared && sharedlib::TOOLS.iter().any(|(t, _)| t == target) => name == "llvm",
+            _ => name == "direct",
+        })
     {
         let target = targets.join(",");
         return Err(format!("unsupported target {target} with --backend {name}"));
@@ -312,6 +345,53 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
+}
+
+#[test]
+fn host_aliases_select_a_single_backend() {
+    for (os, arch, target) in [
+        ("linux", "aarch64", "linux-arm64"),
+        ("macos", "aarch64", "macos-arm64"),
+        ("windows", "x86_64", "windows-x86_64"),
+    ] {
+        let parse = |flags: &[&str]| {
+            let args = ["build", "policy", "--baseline", "trusted", "--out", "app"]
+                .iter()
+                .chain(flags)
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>();
+            let build = parse_host(&args, host(os, arch)).unwrap();
+            (build.targets, build.backend.to_owned())
+        };
+        assert_eq!(
+            parse(&["--target", target, "--target", "native"]),
+            (vec!["native"], "c".into())
+        );
+        assert_eq!(
+            parse(&[
+                "--target",
+                "native",
+                "--target",
+                target,
+                "--backend",
+                "direct"
+            ]),
+            (vec![target], "direct".into())
+        );
+        assert_eq!(
+            parse(&["--emit", "sharedlib"]),
+            (
+                vec![target],
+                if os == "linux" { "direct" } else { "llvm" }.into()
+            )
+        );
+        if os == "linux" {
+            assert_eq!(
+                parse(&["--emit", "object"]),
+                (vec![target], "direct".into())
+            );
+        }
+    }
 }
 
 pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {

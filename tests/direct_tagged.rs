@@ -21,7 +21,11 @@ fn direct_nested_matches_check_only_the_selected_payload_width() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::write(dir.join("policy.gilt"), source).unwrap();
-    let trusted = gilt::baseline::snapshot(&gilt::syntax::parse(source).unwrap());
+    let reviewed = "
+        fn choose(x:Result<u64,bool>,y:Option<u8>)->Result<u8,u64> { Ok(0) }
+        fn decode(x:Result<u8,u64>)->Option<u64> { None }
+        fn forward(x:Result<u64,bool>,y:Option<u8>)->u64 { 7 }";
+    let trusted = gilt::baseline::snapshot(&gilt::syntax::parse(reviewed).unwrap());
     fs::write(
         dir.join("trusted.json"),
         serde_json::to_vec(&trusted).unwrap(),

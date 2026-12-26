@@ -3,6 +3,17 @@ use std::{fs, path::Path, process::Command};
 fn build(dir: &Path, name: &str, source: &str, kind: &str) {
     let file = format!("{name}.gilt");
     let baseline = format!("{name}.json");
+    let echo = "fn echo(x:u64)->u64 requires x>0; ensures result==x; {x}";
+    let flag = "fn flag(x:bool)->bool requires x; {true}";
+    let reviewed = match name {
+        "echo" => echo.to_string(),
+        "flag" => flag.to_string(),
+        "lib" => format!(
+            "{echo}\n{flag}\nfn high(x:u64)->u64 {{18446744073709551615}}\nfn byte(x:u8)->u8 {{255}}"
+        ),
+        _ => unreachable!(),
+    };
+    fs::write(dir.join("reviewed.gilt"), reviewed).unwrap();
     fs::write(dir.join(&file), source).unwrap();
     let gilt = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
@@ -13,7 +24,7 @@ fn build(dir: &Path, name: &str, source: &str, kind: &str) {
         assert!(output.status.success(), "{output:?}");
         output.stdout
     };
-    gilt(&["baseline", &file, "--out", &baseline]);
+    gilt(&["baseline", "reviewed.gilt", "--out", &baseline]);
     let report: serde_json::Value = serde_json::from_slice(&gilt(&[
         "build",
         &file,
@@ -70,10 +81,15 @@ fn unsupported_wide_precondition_blocks_both_library_formats() {
     )
     .unwrap();
     let gilt = env!("CARGO_BIN_EXE_gilt");
+    fs::write(
+        dir.join("reviewed.gilt"),
+        "fn echo(x:u64)->u64 requires x>1; ensures result==x; {x}",
+    )
+    .unwrap();
     assert!(
         Command::new(gilt)
             .current_dir(dir)
-            .args(["baseline", "wide.gilt", "--out", "wide.json"])
+            .args(["baseline", "reviewed.gilt", "--out", "wide.json"])
             .status()
             .unwrap()
             .success()
@@ -106,7 +122,7 @@ fn unsupported_wide_precondition_blocks_both_library_formats() {
 
 #[test]
 #[ignore = "requires Z3 and Linux ARM64 cc or GILT_ARM64_IMAGE with Podman and QEMU"]
-fn link_arm64_object() {
+fn arm64_object_and_available_client() {
     client(
         "object",
         "cc -std=c11 -Werror client.c echo/program.o flag/program.o -o client",
@@ -115,7 +131,7 @@ fn link_arm64_object() {
 
 #[test]
 #[ignore = "requires Z3 and Linux ARM64 cc or GILT_ARM64_IMAGE with Podman and QEMU"]
-fn load_arm64_shared_library() {
+fn arm64_shared_library_and_available_client() {
     client(
         "sharedlib",
         "cc -std=c11 -Werror -DSHARED client.c -ldl -o client",
@@ -218,9 +234,16 @@ int main(void) {
             .args(["-ec", &format!("{compile} && ./client")]);
         cmd
     } else {
-        eprintln!("ARM64 client execution skipped: set GILT_ARM64_IMAGE");
+        println!(
+            "{}",
+            serde_json::json!({"target":"linux-arm64","emit":kind,"execution":"not-run","status":"unavailable"})
+        );
         return;
     };
     let status = runner.status().unwrap();
     assert!(status.success(), "{status}");
+    println!(
+        "{}",
+        serde_json::json!({"target":"linux-arm64","emit":kind,"execution":if std::env::var_os("GILT_ARM64_IMAGE").is_some() {"container"}else{"native"},"status":"passed"})
+    );
 }

@@ -1,7 +1,12 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
-fn build(dir: &Path, source: &str, options: &[&str]) -> std::process::Output {
+const ID: &str = "fn id(x: u8) -> u8 ensures result == x; { x }";
+const SCALE: &str = "fn scale(x: u8) -> u8 ensures result == 255 - ((x % 16) * 4 + x / 16); { 255 - x / 16 - 4 * (x % 16) }";
+const DEC: &str = "fn dec(x: u8) -> u8 requires x > 0; ensures result == x - 1; { x - 1 }";
+
+fn build(dir: &Path, reviewed: &str, source: &str, options: &[&str]) -> std::process::Output {
+    fs::write(dir.join("reviewed.gilt"), reviewed).unwrap();
     fs::write(dir.join("policy.gilt"), source).unwrap();
     let gilt = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
@@ -9,7 +14,7 @@ fn build(dir: &Path, source: &str, options: &[&str]) -> std::process::Output {
         cmd
     };
     let baseline = gilt()
-        .args(["baseline", "policy.gilt", "--out", "trusted.json"])
+        .args(["baseline", "reviewed.gilt", "--out", "trusted.json"])
         .output()
         .unwrap();
     assert!(baseline.status.success(), "{baseline:?}");
@@ -22,11 +27,42 @@ fn build(dir: &Path, source: &str, options: &[&str]) -> std::process::Output {
 }
 
 #[test]
+#[ignore = "requires Z3"]
+fn direct_targets_share_one_atomic_publication() {
+    for (body, success) in [("x", true), ("0", false)] {
+        let temp = tempfile::tempdir().unwrap();
+        let output = build(
+            temp.path(),
+            ID,
+            &format!("fn id(x:u8)->u8 ensures result == x; {{ {body} }}"),
+            &[
+                "--target",
+                "linux-arm64",
+                "--target",
+                "macos-arm64",
+                "--backend",
+                "direct",
+            ],
+        );
+        assert_eq!(output.status.success(), success, "{output:?}");
+        if success {
+            for name in ["linux-arm64", "macos-arm64"] {
+                assert!(temp.path().join("app").join(name).join("program").is_file());
+            }
+        } else {
+            assert_eq!(output.status.code(), Some(1));
+            assert!(!temp.path().join("app").exists());
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires Z3 and GCC"]
 fn all_publishes_separate_host_and_arm64_executables() {
     let temp = tempfile::tempdir().unwrap();
     let output = build(
         temp.path(),
+        ID,
         "fn id(x: u8) -> u8 ensures result == x; { x }",
         &["--target", "all"],
     );
@@ -67,6 +103,7 @@ fn arm64_rejects_preconditions_before_publishing() {
     let temp = tempfile::tempdir().unwrap();
     let output = build(
         temp.path(),
+        DEC,
         "fn dec(x: u8) -> u8 requires x > 0; ensures result == x - 1; { x - 1 }",
         &["--target", "web", "--target", "linux-arm64"],
     );
@@ -77,25 +114,27 @@ fn arm64_rejects_preconditions_before_publishing() {
 
 #[test]
 #[ignore = "requires Z3, readelf and native Linux ARM64 or GILT_QEMU_AARCH64"]
-fn byte_stream_runs_on_linux_arm64() {
-    check_stream("fn id(x: u8) -> u8 ensures result == x; { x }", |x| x);
+fn byte_stream_cross_build_and_available_execution() {
+    check_stream(ID, "fn id(x: u8) -> u8 ensures result == x; { x }", |x| x);
 }
 
 #[test]
 #[ignore = "requires Z3, readelf and native Linux ARM64 or GILT_QEMU_AARCH64"]
-fn byte_arithmetic_runs_on_linux_arm64() {
+fn byte_arithmetic_cross_build_and_available_execution() {
     check_stream(
+        SCALE,
         "fn scale(x: u8) -> u8 ensures result == 255 - ((x % 16) * 4 + x / 16); { 255 - ((x % 16) * 4 + x / 16) }",
         |x| 255 - ((x & 15) << 2) - (x >> 4),
     );
 }
 
-fn check_stream(source: &str, oracle: fn(u8) -> u8) {
+fn check_stream(reviewed: &str, source: &str, oracle: fn(u8) -> u8) {
     let runner = std::env::var_os("GILT_QEMU_AARCH64");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let build = build(
         dir,
+        reviewed,
         source,
         &[
             "--target",
@@ -118,10 +157,6 @@ fn check_stream(source: &str, oracle: fn(u8) -> u8) {
         artifact["sha256"],
         gilt::baseline::hash(fs::read(&program).unwrap())
     );
-    if runner.is_none() && !cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        eprintln!("ARM64 execution skipped: set GILT_QEMU_AARCH64");
-        return;
-    }
     let elf = Command::new("readelf")
         .args(["-h", "-l"])
         .arg(&program)
@@ -130,6 +165,13 @@ fn check_stream(source: &str, oracle: fn(u8) -> u8) {
     assert!(elf.status.success());
     let headers = String::from_utf8(elf.stdout).unwrap();
     assert!(headers.contains("AArch64") && !headers.contains("INTERP"));
+    if runner.is_none() && !cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        println!(
+            "{}",
+            json!({"target":"linux-arm64","sha256":artifact["sha256"],"execution":"not-run","status":"unavailable","byte_cases":0})
+        );
+        return;
+    }
     let run = |input: &str| {
         let mut command = if let Some(qemu) = &runner {
             let mut command = Command::new(qemu);

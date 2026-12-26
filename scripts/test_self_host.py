@@ -155,7 +155,7 @@ class SelfHost(unittest.TestCase):
 
     def test_host_executable_is_the_default(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
-        self.trusted.write_bytes(self.source.read_bytes())
+        self.trusted.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         for name, options in [("default", []), ("explicit", ["--target", "native", "--emit", "exe"])]:
             out = self.work / name
             run(self.tool, "build", self.source, "--baseline", self.trusted,
@@ -172,10 +172,14 @@ class SelfHost(unittest.TestCase):
         command = [self.tool, "build", self.source, "--baseline", self.trusted,
                    "--backend", "direct", "--out", self.out]
         inputs = "".join(f"0 {x}\n" for x in range(256))
-        for body, expected in [("x", range(256)), ("213", [213] * 256)]:
-            source = f"fn echo(x:u8)->u8 ensures result=={body}; {{{body}}}"
-            self.trusted.write_text(source)
-            self.source.write_text(source)
+        for reviewed, candidate, expected in [
+            ("fn echo(x:u8)->u8 ensures result==x; {x}",
+             "fn echo(x:u8)->u8 ensures result==x; {x}", range(256)),
+            ("fn echo(x:u8)->u8 ensures result==213; {213}",
+             "fn echo(x:u8)->u8 ensures result==213; {213}", [213] * 256),
+        ]:
+            self.trusted.write_text(reviewed)
+            self.source.write_text(candidate)
             built = run(*command, env=env, check=True)
             self.assertIn("backend: direct", built.stderr)
             program = self.out / "program"

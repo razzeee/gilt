@@ -15,16 +15,23 @@ fn run(dir: &Path, tool: &str, args: &[&str]) {
 #[ignore = "requires Z3"]
 fn unsupported_tagged_exports_fail_before_publication() {
     let gilt = env!("CARGO_BIN_EXE_gilt");
-    for source in [
+    let reviewed = [
+        "fn f(x:u8)->Option<u8> { None }",
+        "fn f(x:Option<u8>,y:u8)->Option<u8> { Some(y) }",
+        "fn f(x:Option<u8>)->Option<u8> { x }",
+        "fn f(x:Option<u8>)->Option<u8> requires match x { None => false, Some(n) => true }; { None }",
+    ];
+    for (contract,source) in reviewed.into_iter().zip([
         "fn f(x: u8) -> Option<u8> { Some(x) }",
         "fn f(x: Option<u8>, y: u8) -> Option<u8> { x }",
         "fn f(x: Option<u8>) -> Option<u8> { None }",
         "fn f(x: Option<u8>) -> Option<u8> requires match x { None => false, Some(n) => true }; { x }",
-    ] {
+    ]) {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         fs::write(dir.join("f.gilt"), source).unwrap();
-        run(dir, gilt, &["baseline", "f.gilt", "--out", "trusted.json"]);
+        fs::write(dir.join("reviewed.gilt"),contract).unwrap();
+        run(dir, gilt, &["baseline", "reviewed.gilt", "--out", "trusted.json"]);
         let output = Command::new(gilt)
             .current_dir(dir)
             .args([
@@ -70,7 +77,19 @@ fn tagged_calls_preserve_the_full_payload_and_recover_after_invalid_inputs() {
             _ => "fn wide(x: Result<u8, u64>) -> Result<u8, u64> { x }",
         };
         fs::write(dir.join(&source), functions).unwrap();
-        run(dir, gilt, &["baseline", &source, "--out", &baseline]);
+        let reviewed = match emit {
+            "object" => "fn tagged(x:Option<u64>)->Option<u64> { x }",
+            "staticlib" => {
+                "fn reply(x:Result<u64,bool>)->Result<u64,bool> { x } fn byte(x:u8)->u8 { x }"
+            }
+            _ => "fn wide(x:Result<u8,u64>)->Result<u8,u64> { x }",
+        };
+        fs::write(dir.join("reviewed.gilt"), reviewed).unwrap();
+        run(
+            dir,
+            gilt,
+            &["baseline", "reviewed.gilt", "--out", &baseline],
+        );
         run(
             dir,
             gilt,

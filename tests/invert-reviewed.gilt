@@ -1,0 +1,1 @@
+fn invert(x: u8) -> u8 ensures result + x == 255; { 255 - x }

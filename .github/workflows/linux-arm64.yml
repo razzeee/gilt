@@ -1,0 +1,25 @@
+name: Linux ARM64 executables and libraries
+
+on:
+  push:
+    branches: [main, native-builds]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  execution:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y z3
+      - run: |
+          test "$(uname -m)" = aarch64
+          cargo test --locked --test linux_arm64 --test arm64_library available -- --ignored --nocapture --test-threads=1 | tee execution.log
+          test "$(grep -c '"execution":"native".*"status":"passed"' execution.log)" = 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-execution
+          path: execution.log

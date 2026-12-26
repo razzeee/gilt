@@ -51,7 +51,11 @@ seven executables. Both stages could share a compiler bug. Omit
 
 ## Choose a build target
 
-Both compilers default to a native executable for the host. In the gilt
+Both compilers default to a native executable for the host. The production
+compiler combines `native` and the matching platform into one target.
+You can use `--target linux-arm64 --target macos-arm64 --backend direct`
+to request both executables. On Linux ARM64, `--emit object` and
+`--emit sharedlib` select ARM64 without an explicit target. In the gilt
 repository, choose a new output directory and run:
 
 ```sh
