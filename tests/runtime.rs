@@ -337,6 +337,67 @@ fn disjoint_writes_preserve_the_other_slice() {
 }
 
 #[test]
+#[ignore = "requires Z3 and GCC"]
+fn dynamic_slices_capture_bounds_and_check_aliases_on_entry() {
+    let source = include_str!("../examples/split_buffer.gilt");
+    gilt::runtime::verify(source).unwrap();
+    for (old, new) in [
+        ("buf[split,", "buf[split - 1,"),
+        ("split < 8", "split <= 8"),
+        ("right[0]", "right[8 - split]"),
+    ] {
+        assert!(gilt::runtime::verify(&source.replace(old, new)).is_err());
+    }
+    let body = "bytes b[8]; let i=arg(2)%4; let n=2;
+        slice a=b[i,n] { i=0; n=1; a[1]=7;
+            slice c=b[5,3] { c[0]=a[1]; }
+        }
+        assert(b[5]==7); print(b[4]);";
+    gilt::runtime::verify(&format!("program {{ {body} }}")).unwrap();
+    assert_eq!(run(body).stdout, b"7\n");
+    let overlap = body.replace("5,3", "4,3").replace("assert(b[5]==7);", "");
+    assert!(
+        gilt::runtime::verify(&format!("program {{ {overlap} }}"))
+            .unwrap_err()
+            .message
+            .contains("disjoint")
+    );
+    assert!(!run(&overlap).status.success());
+    let shared = "bytes b[8]; let i=arg(2)%4; slice shared a=b[i,2] {
+        slice shared c=b[i+1,2] { assert(a[1]==c[0]); }
+    }";
+    gilt::runtime::verify(&format!("program {{ {shared} }}")).unwrap();
+    assert!(run(shared).status.success());
+    let tmp =
+        compile("bytes b[8]; slice a=b[arg(1),arg(2)] {slice c=b[arg(3),arg(4)] {print(1);} }");
+    let ranges = [
+        (0, 1),
+        (0, 4),
+        (1, 3),
+        (4, 4),
+        (7, 1),
+        (8, 1),
+        (0, 0),
+        (7, 2),
+        (u64::MAX, 2),
+        (1, u64::MAX),
+    ];
+    for (a, n) in ranges {
+        for (c, m) in ranges {
+            let valid = |i: u64, len: u64| len > 0 && i < 8 && len <= 8 - i;
+            let allowed =
+                valid(a, n) && valid(c, m) && (a..a + n).all(|i| !(c..c + m).contains(&i));
+            let output = Command::new(tmp.path().join("out/program"))
+                .args([a, n, c, m].map(|v| v.to_string()))
+                .output()
+                .unwrap();
+            assert_eq!(output.status.success(), allowed, "{a},{n} and {c},{m}");
+            assert_eq!(output.stdout == b"1\n", allowed);
+        }
+    }
+}
+
+#[test]
 fn exclusive_byte_views_share_storage_and_enforce_both_bounds() {
     let src = include_str!("../examples/bytes.gilt");
     gilt::runtime::verify(src).unwrap();

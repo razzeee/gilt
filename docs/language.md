@@ -8,10 +8,19 @@ Pure functions accept and return `u8`, `u64`, `bool`, `Option<T>` and
 backend now supports exhaustive native validation for finite entry domains; see
 `native-validation.md`. Pure functions have no I/O or mutable ownership.
 The [native program dialect](../skills/gilt/SKILL.md#native-programs-with-runtime-checks)
-supports file I/O and scoped byte slices with literal bounds. Two slices may
-overlap only if both use `slice shared`. A shared slice permits reads through
+supports file I/O and scoped byte slices. `buf[start,count]` evaluates both
+expressions once when the slice opens. The count must be positive and the
+entire range must fit. The compiler rejects invalid literal ranges. It checks
+dynamic ranges at runtime and proves them when you use `--verify`.
+Two slices may overlap only if both use `slice shared`.
+A shared slice permits reads through
 the view and prevents writes through the owner. An exclusive slice also
 prevents reads through the owner. Each borrow ends at its closing brace.
+
+Run `gilt runtime examples/split_buffer.gilt --verify --out split` and
+`./split/program 3`. The [example](../examples/split_buffer.gilt) prints `23`.
+The proof checks that the two writes reach adjacent bytes for every split
+that passes the guard. Other inputs skip both borrows.
 A separate Rust journal demo is
 documented in `durable-storage.md`.
 

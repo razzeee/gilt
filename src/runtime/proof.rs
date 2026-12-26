@@ -10,6 +10,7 @@ struct State {
     path: String,
     values: BTreeMap<String, String>,
     arrays: BTreeMap<String, (usize, u64)>,
+    slices: BTreeMap<String, (String, String)>,
 }
 
 impl State {
@@ -46,6 +47,7 @@ fn obligations(program: &Block) -> Parsed<Proof> {
         path: "true".into(),
         values: BTreeMap::new(),
         arrays: BTreeMap::new(),
+        slices: BTreeMap::new(),
     };
     p.block(&mut state, program)?;
     if p.goals.is_empty() {
@@ -123,7 +125,7 @@ fn writes(block: &Block, names: &mut BTreeSet<String>) {
             Step::Assign(Expr::Var(n) | Expr::Index(n, ..), ..) => {
                 names.insert(n.clone());
             }
-            Step::Loop(_, _, _, body) | Step::Scope(body) => writes(body, names),
+            Step::Loop(_, _, _, body) | Step::Slice(_, body) => writes(body, names),
             Step::If(_, yes, no) => {
                 writes(yes, names);
                 if let Some(no) = no {
@@ -184,8 +186,14 @@ impl Proof {
         match e {
             Expr::Number(n) => Ok(n.to_string()),
             Expr::Var(n) => Ok(s.values[n].clone()),
-            Expr::Offset(i, start, len) => {
-                let i = self.index(s, i, *len)?;
+            Expr::Offset(i, name) => {
+                let (start, len) = &s.slices[name];
+                let i = self.eval(s, i)?;
+                self.check(
+                    s,
+                    &format!("(and (<= 0 {i}) (< {i} {len}))"),
+                    "slice index in bounds",
+                );
                 Ok(format!("(+ {start} {i})"))
             }
             Expr::Index(n, i, len) => {
@@ -355,7 +363,35 @@ impl Proof {
                     locals.push(n);
                     s.values.insert(n.clone(), value);
                 }
-                Step::Scope(body) => self.block(s, body)?,
+                Step::Slice(slice, body) => {
+                    let start = self.eval(s, &slice.start)?;
+                    let count = self.eval(s, &slice.count)?;
+                    let end = format!("(+ {start} {count})");
+                    if !matches!(
+                        (&slice.start, &slice.count),
+                        (Expr::Number(_), Expr::Number(_))
+                    ) {
+                        self.check(
+                            s,
+                            &format!(
+                                "(and (<= 0 {start}) (> {count} 0) (<= {end} {}))",
+                                slice.capacity
+                            ),
+                            "nonempty slice inside buffer",
+                        );
+                    }
+                    for other in &slice.disjoint {
+                        let (a, n) = &s.slices[other];
+                        self.check(
+                            s,
+                            &format!("(or (<= {end} {a}) (<= (+ {a} {n}) {start}))"),
+                            "disjoint slices",
+                        );
+                    }
+                    s.slices.insert(slice.name.clone(), (start, count));
+                    self.block(s, body)?;
+                    s.slices.remove(&slice.name);
+                }
                 Step::Array(n, len, byte) => {
                     locals.push(n);
                     s.arrays

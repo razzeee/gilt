@@ -250,13 +250,17 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
-at offset 8. Use literal bounds. The owner is unavailable inside the block.
+at offset 8. The owner is unavailable inside the block.
+The offset and length can be expressions. Both are evaluated once on entry.
+Guard a split with `if i > 0 && i < 256` before borrowing `buf[0,i]`
+and `buf[i,256-i]`. Both slices must be nonempty and inside the buffer.
 You can open another slice of the same buffer if their ranges are disjoint.
 `slice shared header = buf[0,16] { print(header[0]); }` borrows read-only.
 Shared slices can overlap one another. Overlap with an exclusive slice is
 forbidden. Read the owner only when all its slices are shared. Wait until
 all slice blocks end before writing through the owner.
-`--verify` checks both index bounds and byte writes. Runtime checks remain.
+`--verify` checks dynamic ranges, overlap, index bounds and byte writes.
+Runtime checks remain.
 
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the

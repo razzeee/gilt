@@ -11,7 +11,7 @@ enum Expr {
     Number(u64),
     Var(String),
     Index(String, Box<Expr>, usize),
-    Offset(Box<Expr>, usize, usize),
+    Offset(Box<Expr>, String),
     Call(String, Box<Expr>, String),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
@@ -24,7 +24,7 @@ impl Display for Expr {
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, len) => write!(f, "v_{n}[checked({i},{len})]"),
-            Self::Offset(i, start, len) => write!(f, "({start}ULL+checked({i},{len}))"),
+            Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
             Self::Call(op, a, extra) => write!(f, "{op}({a}{extra})"),
             Self::Length => f.write_str("length"),
             Self::Json(field) => write!(f, "((U)doc.{field})"),
@@ -55,7 +55,7 @@ enum Step {
     Init(String, Expr),
     Array(String, usize, bool),
     Assign(Expr, Expr, bool),
-    Scope(Block),
+    Slice(Box<Slice>, Block),
     Assert(Expr),
     Output(Option<Expr>),
     File,
@@ -63,9 +63,17 @@ enum Step {
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
 }
 
+struct Slice {
+    name: String,
+    start: Expr,
+    count: Expr,
+    capacity: usize,
+    disjoint: Vec<String>,
+}
+
 struct View {
     owner: String,
-    start: usize,
+    bounds: Option<(u64, u64)>,
     shared: bool,
 }
 
@@ -468,40 +476,67 @@ Walk tree=walk({i}ULL);
                 }
                 self.i += 1;
                 self.expect("[")?;
-                let start = self.number()?;
+                let start = self.expr(1)?;
                 self.expect(",")?;
-                let count = self.number()?;
+                let count = self.expr(1)?;
                 self.expect("]")?;
-                if count == 0
-                    || start
-                        .checked_add(count)
-                        .is_none_or(|end| end > self.vars[&owner] as u64)
-                {
-                    return Err(self.error("slice must be nonempty and inside the buffer"));
+                let capacity = self.vars[&owner];
+                let bounds = match (&start, &count) {
+                    (Expr::Number(a), Expr::Number(n)) => {
+                        if *n == 0 || a.checked_add(*n).is_none_or(|end| end > capacity as u64) {
+                            return Err(self.error("slice must be nonempty and inside the buffer"));
+                        }
+                        Some((*a, a + n))
+                    }
+                    _ => None,
+                };
+                let mut code = format!("{{U start_{name}={start}; U count_{name}={count};");
+                if bounds.is_none() {
+                    code += &format!(
+                        "if(!count_{name} || start_{name}>={capacity} || count_{name}>{capacity}-start_{name}) fail(\"slice outside buffer\");"
+                    );
                 }
-                let (start, count) = (start as usize, count as usize);
+                let mut disjoint = Vec::new();
                 for (view, active) in &self.views {
-                    if active.owner == owner
-                        && !(shared && active.shared)
-                        && start < active.start + self.vars[view]
-                        && active.start < start + count
-                    {
-                        return Err(self.error(&format!("slice overlaps active slice `{view}`")));
+                    if active.owner != owner || shared && active.shared {
+                        continue;
+                    }
+                    if let (Some((a, b)), Some((c, d))) = (bounds, active.bounds) {
+                        if a < d && c < b {
+                            return Err(
+                                self.error(&format!("slice overlaps active slice `{view}`"))
+                            );
+                        }
+                    } else {
+                        code += &format!(
+                            "if(start_{name}<start_{view}+count_{view} && start_{view}<start_{name}+count_{name}) fail(\"overlapping slices\");"
+                        );
+                        disjoint.push(view.clone());
                     }
                 }
-                self.vars.insert(name.clone(), count);
+                self.vars.insert(name.clone(), capacity);
                 self.views.insert(
                     name.clone(),
                     View {
                         owner,
-                        start,
+                        bounds,
                         shared,
                     },
                 );
-                let body = self.block()?;
+                let mut body = self.block()?;
                 self.views.remove(&name);
                 self.vars.remove(&name);
-                return Ok((body.code.clone(), Step::Scope(body)));
+                code += &body.code;
+                body.code = String::new();
+                code.push('}');
+                let slice = Slice {
+                    name,
+                    start,
+                    count,
+                    capacity,
+                    disjoint,
+                };
+                return Ok((code, Step::Slice(Box::new(slice), body)));
             }
             let byte = op == "bytes";
             if byte && self.peek() != "[" {
@@ -656,7 +691,7 @@ Walk tree=walk({i}ULL);
         if let Some(view) = self.views.get(&name) {
             return Ok(Expr::Index(
                 view.owner.clone(),
-                Box::new(Expr::Offset(Box::new(index), view.start, len)),
+                Box::new(Expr::Offset(Box::new(index), name)),
                 self.vars[&view.owner],
             ));
         }

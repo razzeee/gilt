@@ -1,0 +1,15 @@
+program {
+    bytes buf[8];
+    let split = arg(1);
+    if split > 0 && split < 8 {
+        slice left = buf[0, split] {
+            slice right = buf[split, 8 - split] {
+                left[split - 1] = 17;
+                right[0] = 23;
+            }
+        }
+        assert(buf[split - 1] == 17);
+        assert(buf[split] == 23);
+        print(buf[split]);
+    }
+}
