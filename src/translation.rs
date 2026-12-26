@@ -3,7 +3,10 @@ use gilt::{
     syntax::{self, Kind, Type},
 };
 use serde_json::{Value, json};
-use std::fs;
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 
 mod scalar;
 
@@ -16,11 +19,24 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     engine::validate(&mut program).map_err(|e| e.message)?;
     let elf = fs::read(path)?;
     let mut report = json!({
-        "path": path, "sha256": baseline::hash(&elf), "source_sha256": baseline::hash(&source),
-        "execution": "not-run", "source_proof": "not-run", "inputs_checked": 0,
-        "protocol": "one decimal record per process: 0 <u8> followed by LF and EOF"
+        "path": path, "source_sha256": baseline::hash(&source),
+        "execution": "not-run", "source_proof": "not-run"
     });
-    let status = match check(&program, &elf, &mut report) {
+    let passed = validate(&program, &elf, &mut report, Duration::MAX);
+    println!("{report}");
+    Ok(passed)
+}
+
+pub fn validate(
+    program: &syntax::Program,
+    elf: &[u8],
+    report: &mut Value,
+    timeout: Duration,
+) -> bool {
+    report["sha256"] = baseline::hash(elf).into();
+    report["inputs_checked"] = 0.into();
+    report["protocol"] = "one decimal record per process: 0 <u8> followed by LF and EOF".into();
+    let status = match check(program, elf, report, timeout) {
         Ok(()) => "passed",
         Err((status, reason)) => {
             report["reason"] = reason.into();
@@ -28,13 +44,22 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         }
     };
     report["translation_validation"] = status.into();
-    println!("{report}");
-    Ok(status == "passed")
+    status == "passed"
 }
 
 type Failure = (&'static str, &'static str);
 
-fn check(program: &syntax::Program, elf: &[u8], report: &mut Value) -> Result<(), Failure> {
+fn check(
+    program: &syntax::Program,
+    elf: &[u8],
+    report: &mut Value,
+    timeout: Duration,
+) -> Result<(), Failure> {
+    let start = Instant::now();
+    let timed_out = (
+        "timed-out",
+        "translation validation exceeded its time limit",
+    );
     let unsupported = (
         "unsupported",
         "expected one u8 argument, a u8 or bool result and no preconditions or calls",
@@ -59,6 +84,9 @@ fn check(program: &syntax::Program, elf: &[u8], report: &mut Value) -> Result<()
     ))?;
     let mut traps = 0;
     for input in 0..=u8::MAX {
+        if start.elapsed() >= timeout {
+            return Err(timed_out);
+        }
         let env = engine::Env::from([(arg.clone(), engine::Value::Number(input.into()))]);
         let (expected, stdout, status) = match engine::eval(&f.body, &env, program, false) {
             Ok(value) => {
@@ -92,6 +120,9 @@ fn check(program: &syntax::Program, elf: &[u8], report: &mut Value) -> Result<()
     }
     report["arithmetic_traps"] = traps.into();
     report.as_object_mut().unwrap().remove("input");
+    if start.elapsed() >= timeout {
+        return Err(timed_out);
+    }
     Ok(())
 }
 

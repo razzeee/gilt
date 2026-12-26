@@ -67,6 +67,16 @@ excluding allocator overhead. The verifier clears its in-memory cache at
 4,096 entries before the next insertion. A new process starts empty.
 Use `bench-workflow` to measure reuse within a session.
 
+For production Linux x86-64 `--backend direct` builds, set
+`GILT_NATIVE_CACHE` to an existing private directory you trust. The compiler caches
+machine code for functions in the scalar call emitter, including branches
+and checked byte arithmetic. Single functions with parameters and no
+preconditions bypass this cache. `native.functions_reused`
+and `native.functions_compiled` count functions in the cache-enabled path.
+`native.direct_emit` includes cache access and ELF assembly. Source proof
+runs before emission on every build. Unset `GILT_NATIVE_CACHE` to compare
+against a clean build. Delete the directory when finished to reclaim space.
+
 ## Measure repeated edits
 
 Run with Python 3, Z3, GCC and Node. The optional `--cgroup` flag requires

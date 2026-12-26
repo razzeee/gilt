@@ -90,6 +90,7 @@ fn changed_condition_and_arithmetic_expose_the_first_wrong_byte() {
             "contracts.json",
             "--backend",
             "direct",
+            "--require-translation-validation",
             "--out",
             "app",
         ],
@@ -103,6 +104,8 @@ fn changed_condition_and_arithmetic_expose_the_first_wrong_byte() {
         ))
         .unwrap()
     };
+    assert_eq!(build["artifacts"][0]["translation_validation"], "passed");
+    assert_eq!(build["artifacts"][0]["inputs_checked"], 256);
     assert_eq!(check(true)["inputs_checked"], 256);
     let path = dir.join("app/program");
     let original = fs::read(&path).unwrap();
@@ -161,6 +164,106 @@ fn changed_condition_and_arithmetic_expose_the_first_wrong_byte() {
 
 #[test]
 #[ignore = "requires Z3"]
+fn required_validation_rejects_the_whole_build_unless_every_artifact_passes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("fixed.gilt"),
+        "fn fixed(x: u8) -> u8 ensures result == 213; { 213 }",
+    )
+    .unwrap();
+    let gcc = dir.join("gcc");
+    fs::write(
+        &gcc,
+        "#!/bin/sh\nif [ \"$1\" = -dumpmachine ]; then echo x86_64-linux-gnu; exit; fi\nwhile [ $# -gt 1 ] && [ \"$1\" != -o ]; do shift; done\ncp candidate \"$2\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(gcc, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str], success| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .env(
+                "PATH",
+                format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+            )
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{output:?}");
+        output.stdout
+    };
+    run(&["baseline", "fixed.gilt", "--out", "fixed.json"], true);
+    let build = ["build", "fixed.gilt", "--baseline", "fixed.json", "--out"];
+    let original: Value = serde_json::from_slice(&run(
+        &[&build[..], &["original", "--backend", "direct"]].concat(),
+        true,
+    ))
+    .unwrap();
+    let elf = fs::read(dir.join("original/program")).unwrap();
+    let manifest = fs::read(dir.join("original/build.json")).unwrap();
+    let required = ["release", "--require-translation-validation"];
+    let reject = |bytes: &[u8], extra: &[&str], status: &str| {
+        fs::write(dir.join("candidate"), bytes).unwrap();
+        let report: Value =
+            serde_json::from_slice(&run(&[&build[..], &required, extra].concat(), false)).unwrap();
+        assert!(!dir.join("release").exists());
+        assert_eq!(report["source_proof"]["status"], "passed");
+        assert_eq!(report["source_sha256"], original["source_sha256"]);
+        assert_eq!(report["baseline_sha256"], original["baseline_sha256"]);
+        assert_eq!(report["executables_validated"], false);
+        let artifact = &report["artifacts"][0];
+        assert_eq!(artifact["path"], "program");
+        assert_eq!(artifact["target"], "native");
+        assert_eq!(artifact["sha256"], format!("{:x}", Sha256::digest(bytes)));
+        assert_eq!(artifact["execution"], "not-run");
+        assert_eq!(artifact["translation_validation"], status);
+        report
+    };
+    let multi = reject(
+        &elf,
+        &["--target", "native", "--target", "linux-arm64"],
+        "passed",
+    );
+    let arm = &multi["artifacts"][1];
+    assert_eq!(arm["path"], "linux-arm64/program");
+    assert_eq!(arm["target"], "linux-arm64");
+    assert_eq!(arm["translation_validation"], "unsupported");
+    let mut wrong = elf.clone();
+    let literal = wrong
+        .windows(4)
+        .position(|w| w == 213u32.to_le_bytes())
+        .unwrap();
+    wrong[literal] = 214;
+    let failed = reject(&wrong, &[], "failed");
+    assert_eq!(failed["artifacts"][0]["expected"], 213);
+    assert_eq!(failed["artifacts"][0]["actual"], "214\n");
+    let branch = wrong
+        .windows(4)
+        .position(|w| w == [0x85, 0xc0, 0x0f, 0x85])
+        .unwrap();
+    wrong[branch + 4..branch + 8].copy_from_slice(&(-8i32).to_le_bytes());
+    reject(&wrong, &[], "incomplete");
+    run(
+        &[
+            &build[..],
+            &["original", "--require-translation-validation"],
+        ]
+        .concat(),
+        false,
+    );
+    assert_eq!(fs::read(dir.join("original/program")).unwrap(), elf);
+    assert_eq!(fs::read(dir.join("original/build.json")).unwrap(), manifest);
+    reject(
+        &elf,
+        &["--backend", "direct", "--translation-timeout-ms", "0"],
+        "timed-out",
+    );
+}
+
+#[test]
+#[ignore = "requires Z3"]
 fn validate_final_elf_against_the_same_source_after_an_instruction_change() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -193,6 +296,7 @@ fn validate_final_elf_against_the_same_source_after_an_instruction_change() {
                 "direct",
                 "--out",
                 name,
+                "--require-translation-validation",
             ],
             true,
         ))
@@ -203,6 +307,13 @@ fn validate_final_elf_against_the_same_source_after_an_instruction_change() {
         };
         let manifest = dir.join(name).join("build.json");
         let original = fs::read(&manifest).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&original).unwrap(), build);
+        assert_eq!(build["source_proof"]["status"], "passed");
+        assert_eq!(build["executables_validated"], true);
+        let artifact = &build["artifacts"][0];
+        assert_eq!(artifact["translation_validation"], "passed");
+        assert_eq!(artifact["inputs_checked"], 256);
+        assert_eq!(artifact["execution"], "not-run");
         let passed = check(true);
         assert_eq!(fs::read(&manifest).unwrap(), original);
         assert_eq!(passed["translation_validation"], "passed");

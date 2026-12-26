@@ -197,6 +197,22 @@ the precondition of `second` and exits with
 status 4. The production build report records the source proof and leaves
 executable validation marked `not-run`.
 
+To reuse machine code across production builds of the example, use a
+private cache directory. Each build still proves the source against
+`echo.json` and resolves calls at their new addresses.
+
+```sh
+export GILT_NATIVE_CACHE="$(mktemp -d)"
+export GILT_PROFILE="$(mktemp -d)"
+gilt build echo.gilt --baseline echo.json --backend direct --out first-app
+sed 's/echo(42)/42/' echo.gilt > edited.gilt
+gilt build edited.gilt --baseline echo.json --backend direct --out edited-app
+grep 'native.functions_' "$GILT_PROFILE"/*.json
+```
+
+The second profile reports two functions reused and one compiled.
+Only use cache files you trust. Unset `GILT_NATIVE_CACHE` for a clean build.
+
 The standalone direct backend accepts one `u8 -> u8` function without
 `requires` that returns its argument or a byte literal. Use a separate
 reviewed source file to build without Node. Only the rebuild needs GCC.
@@ -243,7 +259,8 @@ the proof fail for `x = 0`.
 ```sh
 echo 'fn next(x: u8) -> u8 ensures result > 0; { if x == 255 { 1 } else { x + 1 } }' > next.gilt
 gilt baseline next.gilt --out next.json
-gilt build next.gilt --baseline next.json --backend direct --out next-app
+gilt build next.gilt --baseline next.json --backend direct --out next-app \
+  --require-translation-validation
 gilt validate-translation next.gilt next-app/program
 ```
 
@@ -258,7 +275,14 @@ counts these inputs on success. Each simulation starts at the entry point with o
 such as `0 255` followed by EOF. It assumes successful reads and full
 writes. It does not cover malformed input or multiple records.
 
-The JSON report identifies the source and executable by digest. Only
+With `--require-translation-validation`, the production compiler publishes
+the output directory only if every artifact passes. The build JSON keeps
+`source_proof` separate and records each artifact's path, digest and
+`translation_validation` result even on validation failure. Use
+`--translation-timeout-ms N` to limit checking time per artifact. Zero
+expires immediately. A `timed-out` check blocks the whole build.
+
+The separate `validate-translation` report identifies the source and executable by digest. Only
 `translation_validation: passed` exits successfully. A mismatch reports
 `failed`, the function, the expression's byte offsets and the input.
 An unknown instruction reports `unsupported`.
