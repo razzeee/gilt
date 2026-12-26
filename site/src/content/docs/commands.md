@@ -33,6 +33,30 @@ single-file programs without Cargo. Use the Cargo build for the project
 commands on this page. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+## Choose a build target
+
+Both compilers default to a native executable for the host. In the gilt
+repository, choose a new output directory and run:
+
+```sh
+gilt build --list-targets
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --emit exe --out transfer-app
+printf '1 42 0 7 1\n' | transfer-app/program
+```
+
+The runner prints `35` for a debit of 7 from 42. The build proves the
+source contracts. Running this input checks one result of the executable.
+
+The listing shows the target, output kind, backend and tool availability.
+`missing` names a tool to install. `unsupported` means the compiler cannot
+produce that output for the target. Check the separate verification line
+for Z3. The standalone compiler also needs Node for JSON baselines.
+
+Use `--target web` or `--target wasm` for a module. Both default to
+`--emit module`. Omit `--emit` when using `--target both` to get a native
+executable and a JavaScript module.
+
 ## Select a test
 
 ```sh

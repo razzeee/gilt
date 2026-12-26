@@ -14,7 +14,8 @@ gilt samples SOURCE
 gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON]
-gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON --target native|web|wasm|both|all --out OUTPUT
+gilt build --list-targets
+gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|both|all] [--emit exe|module] --out OUTPUT
 gilt runtime SOURCE --out OUTPUT
 EOF
 }
@@ -137,6 +138,52 @@ verify() {
     fi
     echo "passed: $(wc -l < "$tmp/result") solver checks"
 }
+tool_status() {
+    if command -v "$1" >/dev/null 2>&1; then
+        echo "available $1"
+    else
+        echo "missing $1"
+    fi
+}
+list_targets() {
+    echo "verification $(tool_status "${GILT_Z3:-z3}")"
+    echo "JSON baseline $(tool_status node)"
+    echo "native exe c $(tool_status "${CC:-gcc}")"
+    echo "native module unsupported"
+    echo "web module javascript $(tool_status node)"
+    echo "web exe unsupported"
+    echo "wasm module c $(tool_status clang), $(tool_status wasm-ld)"
+    echo "wasm exe unsupported"
+}
+require_tool() {
+    command -v "$2" >/dev/null 2>&1 || die "$1: missing $2"
+}
+build_options() {
+    [ "$#" -ge 1 ] || die "expected build SOURCE"
+    source=$1
+    shift
+    reviewed= target= emit= output=
+    while [ "$#" -gt 0 ]; do
+        [ "$#" -ge 2 ] || die "expected a value for $1"
+        case "$2" in ''|--*) die "expected a value for $1" ;; esac
+        case "$1" in
+            --baseline) [ -z "$reviewed" ] || die "repeated $1"; reviewed=$2 ;;
+            --target) [ -z "$target" ] || die "repeated $1"; target=$2 ;;
+            --emit) [ -z "$emit" ] || die "repeated $1"; emit=$2 ;;
+            --out) [ -z "$output" ] || die "repeated $1"; output=$2 ;;
+            *) die "unknown build option $1" ;;
+        esac
+        shift 2
+    done
+    target=${target:-native}
+    case "$target:$emit" in
+        native:|native:exe|web:|web:module|wasm:|wasm:module|both:|all:) ;;
+        *:) die "unsupported target $target" ;;
+        *) die "unsupported target $target with --emit $emit" ;;
+    esac
+    [ -n "$reviewed" ] || die "expected --baseline FILE"
+    [ -n "$output" ] || die "expected --out DIRECTORY"
+}
 tmp=
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
@@ -201,12 +248,18 @@ case ${1:-} in
         verify
         ;;
     build)
-        [ "$#" = 8 ] && [ "$3" = --baseline ] && [ -n "$4" ] && [ "$5" = --target ] && [ "$7" = --out ] || die "invalid build arguments"
-        source=$2
-        reviewed=$4
-        target=$6
-        case "$target" in native|web|wasm|both|all) ;; *) die "unknown target" ;; esac
-        stage "$8"
+        if [ "$#" = 2 ] && [ "$2" = --list-targets ]; then
+            list_targets
+            exit 0
+        fi
+        shift
+        build_options "$@"
+        case "$target" in native|both|all) require_tool native "${CC:-gcc}" ;; esac
+        case "$target" in web|both|all) require_tool web node ;; esac
+        case "$target" in wasm|all) require_tool wasm clang; require_tool wasm wasm-ld ;; esac
+        case "$reviewed" in *.json) require_tool "$target JSON baseline" node ;; esac
+        require_tool "$target verification" "${GILT_Z3:-z3}"
+        stage "$output"
         verify
         cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
         case "$target" in native|both|all)
