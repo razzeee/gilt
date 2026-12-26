@@ -1,6 +1,8 @@
 use gilt::preview;
 use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workflow};
 mod build;
+mod wasm;
+mod workspace;
 use std::{
     env, fs,
     io::{self, Write},
@@ -270,7 +272,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
         );
         println!(
-            "\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
+            "\n  gilt workspace MANIFEST.json  Type-check modules and read changed indices from stdin\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
         );
         println!(
             "\nVerified changes:\n  gilt chunk <base> <candidate> --baseline <trusted-file> --out <new-chunk.json> [--json] [--modular]\n  gilt merge <base> <chunk.json>... --baseline <trusted-file> --out <new-source> [--json] [--modular]\n  gilt bench-workflow <manifest.json> --out <new-report.json> [--rounds 3] [--json]\n\nAdd --modular to prove, baseline, chunk or merge to verify calls through independently checked contracts."
@@ -279,9 +281,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
         );
         println!(
-            "\n  gilt build <source> --baseline <trusted-file> --target <native|web|both> --out <new-directory>\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
+            "\n  gilt build <source> --baseline <trusted-file> --target <native|web|wasm|both> --out <new-directory>\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         return Ok(true);
+    }
+    if args[0] == "workspace" && args.len() == 2 {
+        return workspace::serve(Path::new(&args[1]));
     }
     if args[0] == "preview" {
         return preview::run(&args);

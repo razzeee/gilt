@@ -1,0 +1,13 @@
+program {
+    bytes storage[260];
+    let value = arg(1) % 256;
+    storage[0] = 9;
+    slice payload = storage[2,256] {
+        payload[0] = value;
+        payload[255] = 255 - payload[0];
+    }
+    assert(storage[0] == 9);
+    assert(storage[2] + storage[257] == 255);
+    assert(storage[258] == 0);
+    print(storage[257]);
+}

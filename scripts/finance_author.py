@@ -169,13 +169,13 @@ def render(t,a,x):
             ",".join(names)+")=update("+",".join(args)+");\n"+checks+"\n}\n")
 
 
-def grade(t,a,x,hidden=False):
+def grade(t,a,x,hidden=False,*,oracle_rows=None):
     try:
         rows=validate(t,a,x)
     except (ValueError,TypeError,KeyError) as e:
         return dict(stage="format",log=str(e))
     if hidden:
-        rows,expected=zip(*corpus(t,hidden-1))
+        rows,expected=zip(*(corpus(t,hidden-1) if oracle_rows is None else oracle_rows))
         if a=="proof-lang" and t=="transfer":
             x=dict(x,checks=control(t,a,hidden-1)["checks"])
     src=render(t,a,x)
@@ -200,7 +200,7 @@ def grade(t,a,x,hidden=False):
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         w=Path(tmp)
         if a=="proof-lang":
-            sample=hidden and t=="ledger"
+            sample=hidden and t!="transfer"
             if sample:
                 for i,(row,want) in enumerate(zip(rows,expected)):
                     predicates=[f"({key}({flat(row)}) == {flat([value])})"
@@ -239,10 +239,10 @@ def control(t,a,v):
     return dict(body=body,checks=checks,cases=cases)
 
 
-def assess(t,a,x,hidden=0):
+def assess(t,a,x,hidden=0,*,oracle_rows=None):
     start=time.monotonic()
     try:
-        result=grade(t,a,x,hidden)
+        result=grade(t,a,x,hidden,oracle_rows=oracle_rows)
     except (TimeoutError,subprocess.TimeoutExpired):
         result={"stage":"timeout"}
     return dict(result,seconds=time.monotonic()-start)

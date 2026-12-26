@@ -12,11 +12,25 @@ args = parser.parse_args()
 with tempfile.TemporaryDirectory() as work:
     out = Path(work) / "native"
     source = Path(work) / "scanner.proof"
-    source.write_text((root / "lexer.proof").read_text() + "\n" + (root / "identifier.proof").read_text())
+    source.write_text("\n".join((root / name).read_text() for name in
+                                ["lexer.proof", "identifier.proof", "operator.gilt"]))
     subprocess.run([args.proof.resolve(), "native-check", source, "--out", out],
                    check=True, stdout=subprocess.DEVNULL)
     bits = (out / "actual.txt").read_text().splitlines()
-    bits, lengths = bits[:1024], bits[1024:]
+    bits, lengths, operators = bits[:1024], bits[1024:66560], bits[66560:]
+    if len(operators) != 65536 or set(operators) != {"0", "1"}:
+        raise SystemExit("expected operator results for all byte pairs")
+    pairs = [(i % 256, i // 256) for i, bit in enumerate(operators) if bit == "1"]
+    if {bytes(pair) for pair in pairs} != set(b"-> == != <= >= && ||".split()):
+        raise SystemExit("operator scan disagrees with grammar")
+    pattern = " | ".join(f"({a}, {b})" for a, b in pairs)
+    pattern = f"|pair| matches!(pair, {pattern})\n"
+    dest = root / "operator_pairs.in"
+    if args.check:
+        if dest.read_text() != pattern:
+            raise SystemExit("bootstrap operator pairs are stale")
+    else:
+        dest.write_text(pattern)
     if len(lengths) != 65536 or set(bits) != {"0", "1"}:
         raise SystemExit("expected four byte predicates and all byte pairs")
     starts = [int(n != "0") for n in lengths[:256]]

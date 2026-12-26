@@ -8,10 +8,14 @@ fn run(body: &str) -> Output {
 }
 
 fn run_input(body: &str, input: &[u8]) -> Output {
+    let tmp = compile(body);
+    execute(&tmp, input, "3")
+}
+
+fn compile(body: &str) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     fs::write(dir.join("app.gilt"), format!("program {{ {body} }}")).unwrap();
-    fs::write(dir.join("input"), input).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir)
         .args(["runtime", "app.gilt", "--out", "out"])
@@ -21,11 +25,150 @@ fn run_input(body: &str, input: &[u8]) -> Output {
     let report: serde_json::Value = serde_json::from_slice(&build.stdout).unwrap();
     assert_eq!(report["evidence_kind"], "runtime-checks-only");
     assert!(report["source_proof"].is_null());
+    tmp
+}
+
+fn execute(tmp: &tempfile::TempDir, input: &[u8], pattern: &str) -> Output {
+    let dir = tmp.path();
+    fs::write(dir.join("input"), input).unwrap();
     Command::new(dir.join("out/program"))
         .current_dir(dir)
-        .args(["input", "3"])
+        .args(["input", pattern])
         .output()
         .unwrap()
+}
+
+#[test]
+fn matching_preserves_lines_and_numbers() {
+    let fast = compile("matching(1,2) { print(line_number); emit; }");
+    let slow = compile("lines(1) { if matches(2) { print(line_number); emit; } }");
+    let mut input = b"\nfoo\0foo\n\nbar\n".to_vec();
+    input.resize(65535, b'x');
+    input.extend_from_slice(b"foo\nbar\nfoo\n\nlast");
+    for pattern in [
+        "", "^$", "foo", "foo|bar", "x.fo", "xfoo", "[a-z]+", "o.b", "last$", "[^x]+", r"\s",
+        "o.*b",
+    ] {
+        for bytes in [&input[..], b""] {
+            let a = execute(&fast, bytes, pattern);
+            let b = execute(&slow, bytes, pattern);
+            assert!(a.status.success() && b.status.success());
+            assert!(a.stdout == b.stdout, "{pattern}");
+        }
+    }
+    assert!(!execute(&fast, b"", "[").status.success());
+}
+
+#[test]
+fn json_numbers_round_like_rust() {
+    let tmp = compile("document(1) { json { if json_kind == 5 { print(json_bits); } } }");
+    let mut numbers = [
+        "-0",
+        "1e-323",
+        "5e-324",
+        "-1e-500",
+        "1.7976931348623157e308",
+        "9007199254740993",
+        "9007199254740995",
+        "99999999999999999.9",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut seed = 7u64;
+    for i in 0..20000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let digits = (seed % 900000000000000000 + 100000000000000000).to_string();
+        let (a, b) = digits.split_at(i % 17 + 1);
+        numbers.push(format!("{}{a}.{b}", if seed & 1 == 0 { "" } else { "-" }));
+    }
+    let result = execute(&tmp, format!("[{}]", numbers.join(",")).as_bytes(), "");
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(text.lines().count(), numbers.len());
+    for (n, bits) in numbers.iter().zip(text.lines()) {
+        assert_eq!(
+            n.parse::<f64>().unwrap().to_bits(),
+            bits.parse::<u64>().unwrap(),
+            "{n}"
+        );
+    }
+}
+
+#[test]
+fn json_validates_before_finishing_and_preserves_tokens() {
+    let tmp = compile("document(1) { json { json_emit; } }");
+    let ok = execute(
+        &tmp,
+        br#" { "x" : [ "\uD83D\uDE00", true, null, -0.5 ] } "#,
+        "",
+    );
+    assert!(ok.status.success());
+    assert_eq!(ok.stdout, br#"{"x":["\uD83D\uDE00",true,null,-0.5]}"#);
+    for bad in [
+        b"".as_slice(),
+        b"[1,]",
+        b"01",
+        b"1e309",
+        b"null true",
+        b"\"\xc0\x80\"",
+        br#""\udfff""#,
+        br#""\ud800""#,
+        b"\"\xf0",
+        &[b'['; 256],
+    ] {
+        assert_eq!(execute(&tmp, bad, "").status.code(), Some(2));
+    }
+}
+
+#[test]
+fn disjoint_slices_agree_with_byte_sets() {
+    let ranges: Vec<_> = (0..8)
+        .flat_map(|i| (1..=8 - i).map(move |n| (i, n)))
+        .collect();
+    for &(i, n) in &ranges {
+        for &(j, m) in &ranges {
+            let source = format!(
+                "program {{ bytes b[8]; slice a = b[{i},{n}] {{ slice c = b[{j},{m}] {{ a[0] = 1; c[0] = 2; }} }} }}"
+            );
+            let overlap = (i..i + n).any(|byte| (j..j + m).contains(&byte));
+            assert_eq!(gilt::runtime::emit(&source).is_ok(), !overlap, "{source}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn disjoint_writes_preserve_the_other_slice() {
+    let body = "bytes b[8]; slice a = b[0,4] { slice c = b[4,4] {
+        let i = arg(2) % 4;
+        a[i] = 10; c[i] = 20;
+        assert(a[i] == 10);
+    } } print(b[3]); print(b[7]);";
+    let source = format!("program {{ {body} }}");
+    gilt::runtime::verify(&source).unwrap();
+    assert!(gilt::runtime::verify(&source.replace("== 10", "== 20")).is_err());
+    assert_eq!(run(body).stdout, b"10\n20\n");
+}
+
+#[test]
+fn exclusive_byte_views_share_storage_and_enforce_both_bounds() {
+    let src = include_str!("../examples/bytes.gilt");
+    gilt::runtime::verify(src).unwrap();
+    for (old, new) in [("payload[255]", "payload[256]"), ("arg(1) % 256", "arg(1)")] {
+        assert!(gilt::runtime::verify(&src.replace(old, new)).is_err());
+    }
+    for (old, new) in [
+        ("payload[0] = value", "storage[0] = value"),
+        ("2,256", "5,256"),
+        ("2,256", "18446744073709551615,1"),
+        ("print(storage[257])", "print(payload[0])"),
+    ] {
+        assert!(gilt::runtime::emit(&src.replace(old, new)).is_err());
+    }
+    let body = "bytes buf[4]; slice part = buf[1,2] { part[1] = 255; } print(buf[2]);";
+    assert_eq!(run(body).stdout, b"255\n");
+    assert!(!run(&body.replace("255", "256")).status.success());
+    assert!(!run(&body.replace("part[1]", "part[2]")).status.success());
 }
 
 #[test]

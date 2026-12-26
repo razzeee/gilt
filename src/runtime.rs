@@ -2,7 +2,7 @@ use crate::{
     Diagnostic,
     syntax::{Token, tokenize},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 
 mod proof;
@@ -11,9 +11,11 @@ enum Expr {
     Number(u64),
     Var(String),
     Index(String, Box<Expr>, usize),
+    Offset(Box<Expr>, usize, usize),
     Call(String, Box<Expr>, String),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
+    Json(String),
 }
 
 impl Display for Expr {
@@ -22,12 +24,15 @@ impl Display for Expr {
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, len) => write!(f, "v_{n}[checked({i},{len})]"),
+            Self::Offset(i, start, len) => write!(f, "({start}ULL+checked({i},{len}))"),
             Self::Call(op, a, extra) => write!(f, "{op}({a}{extra})"),
             Self::Length => f.write_str("length"),
+            Self::Json(field) => write!(f, "((U)doc.{field})"),
             Self::Binary(op, lhs, rhs) => match op.as_str() {
                 "+" => write!(f, "add({lhs},{rhs})"),
                 "-" => write!(f, "sub({lhs},{rhs})"),
                 "*" => write!(f, "mul({lhs},{rhs})"),
+                "wrapping_add" => write!(f, "((U)({lhs})+(U)({rhs}))"),
                 "/" | "%" => write!(f, "({lhs}{op}nonzero({rhs}))"),
                 _ => write!(f, "((U)({lhs}{op}{rhs}))"),
             },
@@ -48,8 +53,9 @@ struct Invariant {
 
 enum Step {
     Init(String, Expr),
-    Array(String, usize),
-    Assign(Expr, Expr),
+    Array(String, usize, bool),
+    Assign(Expr, Expr, bool),
+    Scope(Block),
     Assert(Expr),
     Output(Option<Expr>),
     File,
@@ -61,8 +67,15 @@ struct Parser {
     tokens: Vec<Token>,
     i: usize,
     vars: BTreeMap<String, usize>,
+    bytes: BTreeSet<String>,
+    views: BTreeMap<String, (String, usize)>,
     lines: bool,
     uses_files: bool,
+    walking: bool,
+    regex: bool,
+    document: bool,
+    json: bool,
+    uses_json: bool,
     depth: usize,
 }
 
@@ -83,21 +96,36 @@ fn parse(source: &str) -> Parsed<Block> {
         tokens: tokenize(source, false, true)?,
         i: 0,
         vars: BTreeMap::new(),
+        bytes: BTreeSet::new(),
+        views: BTreeMap::new(),
         lines: false,
         uses_files: false,
+        walking: false,
+        regex: false,
+        document: false,
+        json: false,
+        uses_json: false,
         depth: 0,
     };
     p.expect("program")?;
     let mut body = p.block()?;
     p.expect("")?;
+    let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     body.code = format!(
-        "{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
+        "{regex}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
         if p.uses_files {
             "#define GILT_FILES\n"
         } else {
             ""
         },
-        include_str!("runtime.c"),
+        if p.uses_json {
+            include_str!("runtime.c").replace(
+                "int main(",
+                &format!("{}\nint main(", include_str!("json.c")),
+            )
+        } else {
+            include_str!("runtime.c").into()
+        },
         body.code
     );
     Ok(body)
@@ -157,6 +185,7 @@ impl Parser {
         self.enter()?;
         self.expect("{")?;
         let outer = self.vars.clone();
+        let outer_bytes = self.bytes.clone();
         let mut code = String::from("{\n");
         let mut steps = Vec::new();
         while !self.eat("}") {
@@ -167,6 +196,7 @@ impl Parser {
             code.push('\n');
         }
         self.vars = outer;
+        self.bytes = outer_bytes;
         self.depth -= 1;
         Ok(Block {
             code: code + "}",
@@ -236,12 +266,78 @@ impl Parser {
             };
             return Ok((s, Step::If(cond, yes, no)));
         }
-        if self.eat("lines") {
+        if self.eat("document") {
+            if self.document {
+                return Err(self.error("cannot nest documents"));
+            }
+            self.expect("(")?;
+            let i = self.number()?;
+            self.expect(")")?;
+            self.document = true;
+            self.uses_json = true;
+            let body = self.block()?;
+            self.document = false;
+            return Ok((
+                format!(
+                    "{{Json doc=load_json({i}ULL); {} free(doc.data);}}",
+                    body.code
+                ),
+                Step::File,
+            ));
+        }
+        if self.eat("json") {
+            if !self.document || self.json {
+                return Err(self.error("json needs a document and cannot nest"));
+            }
+            self.json = true;
+            let body = self.block()?;
+            self.json = false;
+            return Ok((
+                format!(
+                    "{{doc.p=doc.data; doc.depth=doc.stack[0]=0; while(json_next(&doc)) {} }}",
+                    body.code
+                ),
+                Step::File,
+            ));
+        }
+        if self.eat("files") {
+            if self.walking || self.lines {
+                return Err(self.error("cannot nest file readers"));
+            }
+            self.expect("(")?;
+            let i = self.number()?;
+            self.expect(")")?;
+            self.walking = true;
+            self.uses_files = true;
+            let body = self.block()?;
+            self.walking = false;
+            return Ok((
+                format!(
+                    "{{FTS *tree=walk({i}ULL); FTSENT *file; while((file=regular(tree))) {} if(fts_close(tree)) fail(\"close failed\");}}",
+                    body.code
+                ),
+                Step::File,
+            ));
+        }
+        if self.eat("lines") || self.eat("matching") {
             if self.lines {
                 return Err(self.error("cannot nest file readers"));
             }
             self.expect("(")?;
-            let index = self.number()?;
+            let input = if self.walking {
+                "file->fts_path".to_string()
+            } else {
+                format!("args[checked({}ULL,nargs)]", self.number()?)
+            };
+            let next = if op == "matching" {
+                if !self.walking {
+                    self.expect(",")?;
+                }
+                self.regex = true;
+                format!("matching(fd,{}ULL,&line_no)", self.number()?)
+            } else {
+                "next_line(fd) && ++line_no".to_string()
+            };
             self.expect(")")?;
             self.lines = true;
             self.uses_files = true;
@@ -249,23 +345,39 @@ impl Parser {
             self.lines = false;
             return Ok((
                 format!(
-                    "{{int fd=open_input({index}ULL); while(next_line(fd)) {} if(close(fd)) fail(\"close failed\");}}",
+                    "{{int fd=open_input({input}); U line_no=0; while({next}) {} if(close(fd)) fail(\"close failed\");}}",
                     body.code
                 ),
                 Step::File,
             ));
         }
-        let code = if self.eat("let") {
+        let code = if self.eat("let") || self.eat("bytes") || self.eat("slice") {
             let name = self.peek().to_owned();
             if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 || self.vars.contains_key(&name)
                 || matches!(
                     name.as_str(),
                     "let"
+                        | "bytes"
+                        | "slice"
                         | "if"
                         | "else"
                         | "while"
                         | "lines"
+                        | "matching"
+                        | "files"
+                        | "document"
+                        | "json"
+                        | "json_kind"
+                        | "json_size"
+                        | "json_bits"
+                        | "json_hash"
+                        | "json_emit"
+                        | "hex"
+                        | "wrapping_add"
+                        | "path"
+                        | "matches"
+                        | "line_number"
                         | "write"
                         | "print"
                         | "emit"
@@ -281,16 +393,61 @@ impl Parser {
                 return Err(self.error("expected a fresh variable name"));
             }
             self.i += 1;
+            if op == "slice" {
+                self.expect("=")?;
+                let owner = self.peek().to_owned();
+                if !self.bytes.contains(&owner) {
+                    return Err(self.error("expected a byte buffer"));
+                }
+                self.i += 1;
+                self.expect("[")?;
+                let start = self.number()?;
+                self.expect(",")?;
+                let count = self.number()?;
+                self.expect("]")?;
+                if count == 0
+                    || start
+                        .checked_add(count)
+                        .is_none_or(|end| end > self.vars[&owner] as u64)
+                {
+                    return Err(self.error("slice must be nonempty and inside the buffer"));
+                }
+                let (start, count) = (start as usize, count as usize);
+                for (view, (buffer, offset)) in &self.views {
+                    if buffer == &owner
+                        && start < offset + self.vars[view]
+                        && *offset < start + count
+                    {
+                        return Err(self.error(&format!("slice overlaps active slice `{view}`")));
+                    }
+                }
+                self.vars.insert(name.clone(), count);
+                self.views.insert(name.clone(), (owner, start));
+                let body = self.block()?;
+                self.views.remove(&name);
+                self.vars.remove(&name);
+                return Ok((body.code.clone(), Step::Scope(body)));
+            }
+            let byte = op == "bytes";
+            if byte && self.peek() != "[" {
+                return Err(self.error("expected a byte buffer length"));
+            }
             let (len, init, step) = if self.eat("[") {
                 let n = self.number()?;
                 if !(1..=65536).contains(&n) {
                     return Err(self.error("expected an array length of 1 through 65536"));
                 }
                 self.expect("]")?;
+                let ty = if byte {
+                    self.bytes.insert(name.clone());
+                    "uint8_t"
+                } else {
+                    "U"
+                };
                 (
                     n as usize,
-                    format!("static U v_{name}[{n}]; memset(v_{name},0,sizeof v_{name});"),
-                    Step::Array(name.clone(), n as usize),
+                    format!("static {ty} v_{name}[{n}]; memset(v_{name},0,sizeof v_{name});"),
+                    Step::Array(name.clone(), n as usize, byte),
                 )
             } else {
                 self.expect("=")?;
@@ -299,6 +456,29 @@ impl Parser {
             };
             self.vars.insert(name, len);
             (init, step)
+        } else if self.eat("json_emit") {
+            if !self.json {
+                return Err(self.error("json_emit requires a json block"));
+            }
+            ("{size_t n=doc.p-doc.raw; if(fwrite(doc.raw,1,n,stdout)!=n) fail(\"write failed\");}".into(),Step::File)
+        } else if self.eat("hex") {
+            self.expect("(")?;
+            let e = self.expr(1)?;
+            self.expect(")")?;
+            (
+                format!(
+                    "if(printf(\"%016llx\",(unsigned long long)({e}))<0) fail(\"write failed\");"
+                ),
+                Step::Output(Some(e)),
+            )
+        } else if self.eat("path") {
+            if !self.walking {
+                return Err(self.error("path requires files"));
+            }
+            (
+                "if(fputs(file->fts_path,stdout)<0) fail(\"write failed\");".into(),
+                Step::File,
+            )
         } else if self.eat("emit") {
             if !self.lines {
                 return Err(self.error("emit requires a line reader"));
@@ -341,13 +521,24 @@ impl Parser {
             let dst = self.variable()?;
             self.expect("=")?;
             let e = self.expr(1)?;
-            (format!("{dst}={e};"), Step::Assign(dst, e))
+            let byte = matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
+            let code = if byte {
+                format!("{dst}=checked({e},256);")
+            } else {
+                format!("{dst}={e};")
+            };
+            (code, Step::Assign(dst, e, byte))
         };
         self.expect(";")?;
         Ok(code)
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.views.values().any(|(owner, _)| owner == &name) {
+            return Err(
+                self.error("buffer is exclusively borrowed; use the slice until its block ends")
+            );
+        }
         let len = *self
             .vars
             .get(&name)
@@ -359,6 +550,13 @@ impl Parser {
         self.expect("[")?;
         let index = self.expr(1)?;
         self.expect("]")?;
+        if let Some((owner, start)) = self.views.get(&name) {
+            return Ok(Expr::Index(
+                owner.clone(),
+                Box::new(Expr::Offset(Box::new(index), *start, len)),
+                self.vars[owner],
+            ));
+        }
         Ok(Expr::Index(name, Box::new(index), len))
     }
     fn atom(&mut self) -> Parsed<Expr> {
@@ -371,11 +569,47 @@ impl Parser {
             return Ok(Expr::Number(self.number()?));
         }
         let op = self.peek().to_owned();
-        if matches!(op.as_str(), "byte" | "length" | "find") && !self.lines {
+        if matches!(
+            op.as_str(),
+            "byte" | "length" | "find" | "matches" | "line_number"
+        ) && !self.lines
+        {
             return Err(self.error("line operation outside lines"));
+        }
+        if matches!(
+            op.as_str(),
+            "json_kind" | "json_size" | "json_bits" | "json_hash"
+        ) {
+            if !self.json {
+                return Err(self.error("JSON value outside json"));
+            }
+            self.i += 1;
+            return Ok(Expr::Json(op[5..].to_string()));
+        }
+        if self.eat("wrapping_add") {
+            self.expect("(")?;
+            let a = self.expr(1)?;
+            self.expect(",")?;
+            let b = self.expr(1)?;
+            self.expect(")")?;
+            return Ok(Expr::Binary(op, Box::new(a), Box::new(b)));
         }
         if self.eat("length") {
             return Ok(Expr::Length);
+        }
+        if self.eat("line_number") {
+            return Ok(Expr::Call(
+                "line_number".into(),
+                Box::new(Expr::Number(0)),
+                String::new(),
+            ));
+        }
+        if self.eat("matches") {
+            self.regex = true;
+            self.expect("(")?;
+            let n = self.number()?;
+            self.expect(")")?;
+            return Ok(Expr::Call(op, Box::new(Expr::Number(n)), String::new()));
         }
         if self.eat("arg") || self.eat("byte") || self.eat("arg_is") || self.eat("find") {
             self.expect("(")?;

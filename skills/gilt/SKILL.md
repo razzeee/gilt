@@ -11,7 +11,33 @@ Regenerating it from the candidate can hide a regression. If a requirement
 conflicts with a protected contract, describe the conflict and request a
 separate contract review.
 
+## Incremental type checks
+
+Run `gilt workspace modules.json` with a manifest such as
+`[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]}]`. Paths are relative
+to the manifest. Each import names an earlier module by zero-based index.
+Read the initial JSON line, then write one JSON array of changed indices
+per line and read one reply. Notify every changed file. Restart after
+changing the manifest. `errors` maps module indices to diagnostics.
+Only direct signatures cross modules. The service never proves contracts.
+
 ## Native programs with runtime checks
+
+`files(1) { matching(2) { path; write(":"); print(line_number); } }`
+walks regular files under argument 1 and prints one-based matching line
+numbers. For one file use `matching(1,2)`. Patterns use PCRE2 byte syntax
+and require its 8-bit development library at build time. `lines()` inside
+`files` reads every line. `matches(2)` tests the current line.
+
+`document(1) { json { json_emit; } }` loads a seekable file and prints
+compact JSON. Each `json` block scans the document again. `json_kind`
+values 1 through 12 denote object start, array start, key, string, number,
+true, false, null, object end, array end, comma and colon. Keys and strings
+provide decoded UTF-8 byte length `json_size` and FNV-1a `json_hash`.
+`json_bits` holds the binary64 representation of a finite number. Nesting
+is limited to 255. Invalid input can fail after partial output. File and
+JSON operations are outside `--verify`. Use `wrapping_add(a,b)` only
+when the intended sum is modulo 2^64.
 
 Use `gilt runtime main.gilt --out NEW_DIRECTORY` for a standalone
 `program { ... }` on Linux with GCC. Run `NEW_DIRECTORY/program`.
@@ -91,6 +117,12 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 ## Choose the check
 
+In a runtime program, `bytes buf[256];` creates zeroed byte storage.
+`slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
+at offset 8. Use literal bounds. The owner is unavailable inside the block.
+You can open another slice of the same buffer if their ranges are disjoint.
+`--verify` checks both index bounds and byte writes. Runtime checks remain.
+
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
@@ -103,6 +135,10 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
   guarantee. Check that the postconditions describe the requested behavior.
 - For native validation, `gilt native-check FILE --out NEW_DIRECTORY`
   compares GCC output with the interpreter for supported finite inputs.
+- For total scalar functions without `requires`, `--target wasm` emits
+  `program.wasm` directly after proof. Exports take and return `i32` for
+  booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
+  in JavaScript. Check argument ranges before JavaScript coerces to Wasm.
 - `gilt build FILE --baseline TRUSTED.json --target both --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a

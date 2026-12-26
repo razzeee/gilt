@@ -29,7 +29,18 @@ python3 scripts/browser_search_demo.py
 # Open target/browser-state/prototype.html; no server needed.
 ```
 
+## Incremental type checking
+
+`gilt workspace modules.json` keeps module signatures in memory. Send changed
+file indices on stdin. The [workspace protocol](skills/gilt/SKILL.md#incremental-type-checks)
+describes the manifest and responses. Run proof separately before accepting a change.
+
 ## Build the same source for native and web
+
+`--target wasm` emits `program.wasm` directly for proved scalar functions
+without preconditions. Use `i32` arguments for booleans and bytes, and `i64`
+for unsigned 64-bit values. The proof covers the source. The emitter has
+separate differential tests.
 
 Use `.gilt` for new scalar policies. With Z3 and GCC installed, build the
 compiler once and run:

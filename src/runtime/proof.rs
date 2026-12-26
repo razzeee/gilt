@@ -9,7 +9,7 @@ const MAX: u64 = u64::MAX;
 struct State {
     path: String,
     values: BTreeMap<String, String>,
-    arrays: BTreeMap<String, usize>,
+    arrays: BTreeMap<String, (usize, u64)>,
 }
 
 impl State {
@@ -82,10 +82,10 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
 fn writes(block: &Block, names: &mut BTreeSet<String>) {
     for (_, step) in &block.steps {
         match step {
-            Step::Assign(Expr::Var(n) | Expr::Index(n, ..), _) => {
+            Step::Assign(Expr::Var(n) | Expr::Index(n, ..), ..) => {
                 names.insert(n.clone());
             }
-            Step::Loop(_, _, _, body) => writes(body, names),
+            Step::Loop(_, _, _, body) | Step::Scope(body) => writes(body, names),
             Step::If(_, yes, no) => {
                 writes(yes, names);
                 if let Some(no) = no {
@@ -146,6 +146,10 @@ impl Proof {
         match e {
             Expr::Number(n) => Ok(n.to_string()),
             Expr::Var(n) => Ok(s.values[n].clone()),
+            Expr::Offset(i, start, len) => {
+                let i = self.index(s, i, *len)?;
+                Ok(format!("(+ {start} {i})"))
+            }
             Expr::Index(n, i, len) => {
                 let i = self.index(s, i, *len)?;
                 Ok(format!("(select {} {i})", s.values[n]))
@@ -170,12 +174,16 @@ impl Proof {
                 }
                 Ok(format!("arg{i}"))
             }
-            Expr::Call(..) | Expr::Length => Err(diagnostic(
+            Expr::Call(..) | Expr::Length | Expr::Json(..) => Err(diagnostic(
                 self.at,
                 "only numeric arguments are supported in verified programs",
             )),
             Expr::Binary(op, l, r) => {
                 let a = self.eval(s, l)?;
+                if op == "wrapping_add" {
+                    let b = self.eval(s, r)?;
+                    return Ok(self.bind("Int", &format!("(mod (+ {a} {b}) 18446744073709551616)")));
+                }
                 if matches!(op.as_str(), "&&" | "||") {
                     let mut right = s.clone();
                     let guard = if op == "&&" {
@@ -269,9 +277,9 @@ impl Proof {
                 continue;
             }
             let v = self.fresh(s.sort(&name));
-            if let Some(len) = s.arrays.get(&name) {
+            if let Some((len, max)) = s.arrays.get(&name) {
                 self.query += &format!(
-                    "(assert (forall ((i Int)) (=> (and (<= 0 i) (< i {len})) (and (<= 0 (select {v} i)) (<= (select {v} i) {MAX})))))\n"
+                    "(assert (forall ((i Int)) (=> (and (<= 0 i) (< i {len})) (and (<= 0 (select {v} i)) (<= (select {v} i) {max})))))\n"
                 );
             } else {
                 self.query += &format!("(assert (and (<= 0 {v}) (<= {v} {MAX})))\n");
@@ -309,14 +317,23 @@ impl Proof {
                     locals.push(n);
                     s.values.insert(n.clone(), value);
                 }
-                Step::Array(n, len) => {
+                Step::Scope(body) => self.block(s, body)?,
+                Step::Array(n, len, byte) => {
                     locals.push(n);
-                    s.arrays.insert(n.clone(), *len);
+                    s.arrays
+                        .insert(n.clone(), (*len, if *byte { 255 } else { MAX }));
                     s.values
                         .insert(n.clone(), format!("((as const {ARRAY}) 0)"));
                 }
-                Step::Assign(dst, e) => {
+                Step::Assign(dst, e, byte) => {
                     let value = self.eval(s, e)?;
+                    if *byte {
+                        self.check(
+                            s,
+                            &format!("(and (<= 0 {value}) (< {value} 256))"),
+                            "byte value in range",
+                        );
+                    }
                     match dst {
                         Expr::Var(n) => {
                             s.values.insert(n.clone(), value);

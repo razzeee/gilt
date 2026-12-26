@@ -152,10 +152,10 @@ pub(crate) fn tokenize(source: &str, web: bool, runtime: bool) -> Result<Vec<Tok
             }
         } else if web && ["===", "!=="].iter().any(|s| source[i..].starts_with(s)) {
             i += 3;
-        } else if ["->", "==", "!=", "<=", ">=", "&&", "||"]
-            .iter()
-            .any(|s| source[i..].starts_with(s))
-        {
+        } else if bytes.get(i + 1).is_some_and(|&next| {
+            let operator: fn((u8, u8)) -> bool = include!("../bootstrap/operator_pairs.in");
+            operator((bytes[i], next))
+        }) {
             i += 2;
         } else if runtime && bytes[i] == b'"' {
             i += 1;

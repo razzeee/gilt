@@ -46,13 +46,14 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     ] = args
     else {
         return Err(
-            "expected build SOURCE --baseline FILE --target native|web|both --out DIRECTORY".into(),
+            "expected build SOURCE --baseline FILE --target native|web|wasm|both --out DIRECTORY"
+                .into(),
         );
     };
     if flag != "--baseline"
         || target_flag != "--target"
         || out_flag != "--out"
-        || !matches!(target.as_str(), "native" | "web" | "both")
+        || !matches!(target.as_str(), "native" | "web" | "wasm" | "both")
     {
         return Err("invalid build options; see --help".into());
     }
@@ -68,6 +69,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let verification;
     let mut javascript = None;
     if file.ends_with(".vts") {
+        if target == "wasm" {
+            return Err("wasm requires scalar gilt source".into());
+        }
         let _frontend = profile::span("web.frontend");
         compiled = web::compile(&source).map_err(|e| e.message)?;
         if compiled.protected != serde_json::from_str::<serde_json::Value>(&protected)? {
@@ -91,12 +95,16 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         .unwrap_or(Path::new("."));
     let temp = tempfile::tempdir_in(parent)?;
     let dir = temp.path().canonicalize()?;
-    if target != "native" {
+    if target == "wasm" {
+        let bytes = crate::wasm::emit(&program)?;
+        profile::count("web.wasm_bytes", bytes.len());
+        fs::write(dir.join("program.wasm"), bytes)?;
+    } else if target != "native" {
         let js = javascript.unwrap_or_else(|| web::emit(&program));
         profile::count("web.javascript_bytes", js.len());
         fs::write(dir.join("program.mjs"), js)?;
     }
-    if target != "web" {
+    if matches!(target.as_str(), "native" | "both") {
         let c = native::emit(&program)?;
         profile::count("native.c_bytes", c.len());
         let path = dir.join("program.c");

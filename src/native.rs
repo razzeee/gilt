@@ -188,6 +188,13 @@ fn compile_with(
         .arg(c_path)
         .arg("-o")
         .arg(binary);
+    if optimization == "-O2"
+        && fs::read(c_path)
+            .map_err(|e| e.to_string())?
+            .starts_with(b"#define GILT_REGEX\n")
+    {
+        compile.arg("-lpcre2-8");
+    }
     compile
         .stdout(Stdio::null())
         .stderr(File::create(log).map_err(|e| e.to_string())?);

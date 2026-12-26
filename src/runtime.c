@@ -23,6 +23,8 @@ static U arg(U i) {
 }
 #ifdef GILT_FILES
 #include <fcntl.h>
+#include <fts.h>
+#define line_number(i) line_no
 #include <unistd.h>
 #ifdef __SSE2__
 #include <emmintrin.h>
@@ -30,8 +32,23 @@ static U arg(U i) {
 static char *line, *buffer;
 static size_t capacity, width, start, end;
 static U length;
-static int open_input(U i) {
-    int fd=open(args[checked(i,nargs)],O_RDONLY);
+static FTS *walk(U i) {
+    char *roots[]={args[checked(i,nargs)],NULL};
+    FTS *tree=fts_open(roots,FTS_PHYSICAL|FTS_NOCHDIR,NULL);
+    if(!tree) fail("cannot traverse input");
+    return tree;
+}
+static FTSENT *regular(FTS *tree) {
+    for(;;) {
+        errno=0;
+        FTSENT *f=fts_read(tree);
+        if(!f) { if(errno) fail("directory read failed"); return NULL; }
+        if(f->fts_info==FTS_F) return f;
+        if(f->fts_info==FTS_DNR || f->fts_info==FTS_ERR || f->fts_info==FTS_NS) fail("unreadable path");
+    }
+}
+static int open_input(const char *path) {
+    int fd=open(path,O_RDONLY);
     if(fd<0) fail("cannot open input");
     start=end=0;
     return fd;
@@ -72,11 +89,107 @@ static int next_line(int fd) {
     }
 }
 static U byte(U i) { return (unsigned char)line[checked(i,length)]; }
+static inline __attribute__((always_inline)) U find(U i,const char *s);
+#ifdef GILT_REGEX
+#define PCRE2_CODE_UNIT_WIDTH 8
+#include <pcre2.h>
+static pcre2_code *pattern;
+static pcre2_match_data *data;
+static U previous;
+static const char *literal;
+static int bulk;
+static int line_local(const char *s) {
+    for(;*s;s++) {
+        if(*s=='[') {
+            if(s[1]==']' || s[1]=='^') return 0;
+            while(*++s!=']') if(*s<' ' || *s=='[' || *s=='\\') return 0;
+        } else if(*s<' ' || strchr("^$\\",*s) || (*s=='(' && (s[1]=='?' || s[1]=='*'))) return 0;
+    }
+    return 1;
+}
+static void prepare(U index) {
+    if((!pattern && !literal) || previous!=index) {
+        int error;
+        PCRE2_SIZE offset;
+        pcre2_match_data_free(data);
+        pcre2_code_free(pattern);
+        pattern=NULL;
+        data=NULL;
+        previous=index;
+        const char *s=args[checked(index,nargs)];
+        literal=strpbrk(s,"^$.*+?()[]{}|\\") ? NULL : s;
+        bulk=*s && line_local(s);
+        if(!literal) {
+            pattern=pcre2_compile((PCRE2_SPTR)s,PCRE2_ZERO_TERMINATED,
+                                  PCRE2_NEVER_UTF,&error,&offset,NULL);
+            if(!pattern) fail("invalid regular expression");
+            uint32_t minimum=0,newline=0;
+            pcre2_pattern_info(pattern,PCRE2_INFO_MINLENGTH,&minimum);
+            pcre2_pattern_info(pattern,PCRE2_INFO_NEWLINE,&newline);
+            bulk=bulk && minimum && newline==PCRE2_NEWLINE_LF;
+            pcre2_jit_compile(pattern,PCRE2_JIT_COMPLETE);
+            data=pcre2_match_data_create(1,NULL);
+            if(!data) fail("out of memory");
+        }
+    }
+}
+static U match_offset(void) {
+    if(literal) return *literal ? find(0,literal) : 0;
+    int rc=pcre2_match(pattern,(PCRE2_SPTR)line,length,0,0,data,NULL);
+    if(rc<0 && rc!=PCRE2_ERROR_NOMATCH) fail("regex matching failed");
+    return rc<0 ? length+1 : pcre2_get_ovector_pointer(data)[0];
+}
+static U matches(U index) {
+    prepare(index);
+    if(literal) return !*literal || find(0,literal)<length;
+    return match_offset()<=length;
+}
+static U count_lf(const char *s,size_t n) {
+    U total=0;
+#ifdef __SSE2__
+    while(n>=16) {
+        __m128i block=_mm_loadu_si128((const __m128i*)s);
+        total+=__builtin_popcount(_mm_movemask_epi8(_mm_cmpeq_epi8(block,_mm_set1_epi8('\n'))));
+        s+=16;
+        n-=16;
+    }
+#endif
+    while(n--) total+=*s++=='\n';
+    return total;
+}
+static int matching(int fd,U index,U *number) {
+    prepare(index);
+    while(next_line(fd)) {
+        ++*number;
+        if(!bulk || start==end) {
+            if(matches(index)) return 1;
+            continue;
+        }
+        char *last=memrchr(buffer+start-1,'\n',end-start+1);
+        length=last-line;
+        U pos=match_offset();
+        if(pos>=length) {
+            *number+=count_lf(line,length);
+            start=last-buffer+1;
+            continue;
+        }
+        *number+=count_lf(line,pos);
+        char *prev=memrchr(line,'\n',pos);
+        char *next=memchr(line+pos,'\n',length-pos+1);
+        if(prev) line=prev+1;
+        length=next-line;
+        width=length+1;
+        start=next-buffer+1;
+        return 1;
+    }
+    return 0;
+}
+#endif
 static inline __attribute__((always_inline)) U find(U i,const char *s) {
     if(i>=length) return length;
     size_t n=strlen(s);
     if(!n) return i;
-    if(n>8 || n==1) {
+    if(n>32 || n==1) {
         char *p=memmem(line+i,length-i,s,n);
         return p ? (U)(p-line) : length;
     }
