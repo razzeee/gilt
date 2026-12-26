@@ -55,7 +55,18 @@ for Z3. The standalone compiler also needs Node for JSON baselines.
 
 Use `--target web` or `--target wasm` for a module. Both default to
 `--emit module`. Omit `--emit` when using `--target both` to get a native
-executable and a JavaScript module.
+executable and a JavaScript module. You can also repeat `--target`:
+
+```sh
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --target web --target wasm --out transfer-modules
+```
+
+This publishes `program.mjs` and `program.wasm` together. The compiler
+lists the selected targets on standard error and builds each one once.
+`--target all --emit module` selects every supported module target.
+Omit `--emit` with `--target all` to include executables too. A missing
+tool or a failed target leaves the output directory unpublished.
 
 ## Select a test
 

@@ -15,7 +15,7 @@ gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON]
 gilt build --list-targets
-gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|both|all] [--emit exe|module] --out OUTPUT
+gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|both|all]... [--emit exe|module] --out OUTPUT
 gilt runtime SOURCE --out OUTPUT
 EOF
 }
@@ -162,25 +162,37 @@ build_options() {
     [ "$#" -ge 1 ] || die "expected build SOURCE"
     source=$1
     shift
-    reviewed= target= emit= output=
+    reviewed= requested= emit= output=
     while [ "$#" -gt 0 ]; do
         [ "$#" -ge 2 ] || die "expected a value for $1"
         case "$2" in ''|--*) die "expected a value for $1" ;; esac
         case "$1" in
             --baseline) [ -z "$reviewed" ] || die "repeated $1"; reviewed=$2 ;;
-            --target) [ -z "$target" ] || die "repeated $1"; target=$2 ;;
+            --target)
+                case "$2" in
+                    native|web|wasm|both|all) requested="$requested $2" ;;
+                    *) die "unsupported target $2" ;;
+                esac ;;
             --emit) [ -z "$emit" ] || die "repeated $1"; emit=$2 ;;
             --out) [ -z "$output" ] || die "repeated $1"; output=$2 ;;
             *) die "unknown build option $1" ;;
         esac
         shift 2
     done
-    target=${target:-native}
-    case "$target:$emit" in
-        native:|native:exe|web:|web:module|wasm:|wasm:module|both:|all:) ;;
-        *:) die "unsupported target $target" ;;
-        *) die "unsupported target $target with --emit $emit" ;;
-    esac
+    native= web= wasm=
+    for target in ${requested:-native}; do
+        case "$target:$emit" in
+            native:|native:exe|all:exe) native=1 ;;
+            web:|web:module) web=1 ;;
+            wasm:|wasm:module) wasm=1 ;;
+            both:) native=1 web=1 ;;
+            all:) native=1 web=1 wasm=1 ;;
+            all:module) web=1 wasm=1 ;;
+            *) die "unsupported target $target with --emit $emit" ;;
+        esac
+    done
+    targets=${native:+,native}${web:+,web}${wasm:+,wasm}
+    targets=${targets#,}
     [ -n "$reviewed" ] || die "expected --baseline FILE"
     [ -n "$output" ] || die "expected --out DIRECTORY"
 }
@@ -254,15 +266,16 @@ case ${1:-} in
         fi
         shift
         build_options "$@"
-        case "$target" in native|both|all) require_tool native "${CC:-gcc}" ;; esac
-        case "$target" in web|both|all) require_tool web node ;; esac
-        case "$target" in wasm|all) require_tool wasm clang; require_tool wasm wasm-ld ;; esac
-        case "$reviewed" in *.json) require_tool "$target JSON baseline" node ;; esac
-        require_tool "$target verification" "${GILT_Z3:-z3}"
+        echo "targets: $targets" >&2
+        if [ -n "$native" ]; then require_tool native "${CC:-gcc}"; fi
+        if [ -n "$web" ]; then require_tool web node; fi
+        if [ -n "$wasm" ]; then require_tool wasm clang; require_tool wasm wasm-ld; fi
+        case "$reviewed" in *.json) require_tool "$targets JSON baseline" node ;; esac
+        require_tool "$targets verification" "${GILT_Z3:-z3}"
         stage "$output"
         verify
         cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
-        case "$target" in native|both|all)
+        if [ -n "$native" ]; then
             echo '#define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>
@@ -271,18 +284,18 @@ case ${1:-} in
             translate c >> "$tmp/out/program.c"
             "${CC:-gcc}" -std=c11 -O2 "$tmp/out/program.c" -o "$tmp/out/program"
             timeout 10 "$tmp/out/program" < /dev/null
-        esac
-        case "$target" in web|both|all)
+        fi
+        if [ -n "$web" ]; then
             cp "$root/scalar.mjs" "$tmp/out/program.mjs"
             translate js >> "$tmp/out/program.mjs"
             timeout 10 node "$tmp/out/program.mjs"
-        esac
-        case "$target" in wasm|all)
+        fi
+        if [ -n "$wasm" ]; then
             translate wasm > "$tmp/wasm.c"
             clang --target=wasm32 -mmultivalue -Xclang -target-abi -Xclang experimental-mv \
                 -std=c11 -O2 -include "$root/scalar.h" -c "$tmp/wasm.c" -o "$tmp/wasm.o"
             wasm-ld --no-entry "$tmp/wasm.o" -o "$tmp/out/program.wasm"
-        esac
+        fi
         publish
         ;;
     runtime)
