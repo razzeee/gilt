@@ -107,7 +107,7 @@ the executable bit with `chmod +x mac-app/program` if the transfer lost it.
 The signature check verifies file integrity. The last command should print
 `213`. A cross-build alone records `execution: not-run`.
 
-## Build a Windows x86-64 console program
+## Build a Windows console program
 
 The production compiler needs Z3 to verify the source. It writes a PE
 executable without a Windows SDK or linker. Use one `u64 -> u64` or
@@ -118,20 +118,25 @@ literal.
 echo 'fn echo(x: u64) -> u64 ensures result == x; { x }' > echo.gilt
 gilt baseline echo.gilt --out echo.json
 gilt build echo.gilt --baseline echo.json --target windows-x86_64 --out win
+gilt build echo.gilt --baseline echo.json --target windows-arm64 --out win-arm
 ```
 
-Copy `win` to Windows and run these commands in PowerShell:
+Copy `win` to an x86-64 Windows host or `win-arm` to an ARM64 Windows
+host. In PowerShell, change to the copied directory and run:
 
 ```powershell
-"0 18446744073709551615" | .\win\program.exe
-"0 18446744073709551616" | .\win\program.exe
+"0 18446744073709551615" | .\program.exe
+"0 18446744073709551616" | .\program.exe
 $LASTEXITCODE
 ```
 
 The first call prints `18446744073709551615`. The second exceeds the
 `u64` range and exits with status 4. The build report records the source
 proof and marks execution as `not-run`. For multiple targets, find the
-executable under `windows-x86_64/program.exe`.
+executable under `windows-x86_64/program.exe` or `windows-arm64/program.exe`.
+On Windows ARM64, check for machine type `AA64` with `dumpbin /headers
+program.exe` before reporting a native run. Windows can also run x64
+images under emulation.
 
 ## Build scalar functions with LLVM
 

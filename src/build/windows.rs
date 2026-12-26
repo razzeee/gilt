@@ -6,43 +6,43 @@ pub(super) fn build(
     program: &Program,
     dir: &Path,
     multiple: bool,
+    target: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let [entry] = program.functions.as_slice() else {
-        return Err("windows-x86_64 requires one entry function".into());
+        return Err(format!("{target} requires one entry function").into());
     };
     let [(name, ty)] = entry.params.as_slice() else {
-        return Err("windows-x86_64 requires one argument".into());
+        return Err(format!("{target} requires one argument").into());
     };
     if !entry.requires.is_empty() || !matches!(ty, Type::U8 | Type::U64) || entry.returns != *ty {
-        return Err("windows-x86_64 requires u8 -> u8 or u64 -> u64 without requires".into());
+        return Err(format!("{target} requires u8 -> u8 or u64 -> u64 without requires").into());
     }
     let constant = match &entry.body.kind {
         Kind::Name(id) if id == name => None,
         Kind::Number(n) => Some(u64::try_from(n)?),
         _ => {
             return Err(format!(
-                "windows-x86_64: expected the argument or a literal in {} at bytes {}..{}",
+                "{target}: expected the argument or a literal in {} at bytes {}..{}",
                 entry.name, entry.body.start, entry.body.end
             )
             .into());
         }
     };
-    let image = pe(&console(*ty, constant));
+    let (image, abi) = if target == "windows-arm64" {
+        let code = super::arm64::windows_console(*ty, constant, IAT - TEXT, FORMAT - TEXT)?;
+        (pe(0xaa64, &code), "aarch64-windows")
+    } else {
+        (pe(0x8664, &console(*ty, constant)), "x86_64-windows")
+    };
     gilt::profile::count("native.binary_bytes", image.len());
     let path = if multiple {
-        fs::create_dir(dir.join("windows-x86_64"))?;
-        "windows-x86_64/program.exe"
+        fs::create_dir(dir.join(target))?;
+        format!("{target}/program.exe")
     } else {
-        "program.exe"
+        "program.exe".to_string()
     };
-    fs::write(dir.join(path), image)?;
-    Ok(evidence::artifact(
-        dir,
-        path,
-        "windows-x86_64",
-        "direct",
-        "x86_64-windows",
-    )?)
+    fs::write(dir.join(&path), image)?;
+    Ok(evidence::artifact(dir, &path, target, "direct", abi)?)
 }
 
 const TEXT: u32 = 0x1000;
@@ -50,7 +50,7 @@ const IMPORTS: u32 = 0x2000;
 const IAT: u32 = IMPORTS + 0x48;
 const FORMAT: u32 = IMPORTS + 0xc0;
 
-fn pe(code: &[u8]) -> Vec<u8> {
+fn pe(machine: u16, code: &[u8]) -> Vec<u8> {
     let mut image = vec![0; 0x600];
     let mut write = |offset: usize, bytes: &[u8]| {
         image[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -58,15 +58,20 @@ fn pe(code: &[u8]) -> Vec<u8> {
     write(0, b"MZ");
     write(0x3c, &0x80_u32.to_le_bytes());
     write(0x80, b"PE\0\0");
-    write(0x84, &0x8664_u16.to_le_bytes());
+    write(0x84, &machine.to_le_bytes());
     write(0x86, &2_u16.to_le_bytes());
     write(0x94, &240_u16.to_le_bytes());
-    write(0x96, &0x23_u16.to_le_bytes());
+    let (flags, dll_flags): (u16, u16) = if machine == 0xaa64 {
+        (0x22, 0x160)
+    } else {
+        (0x23, 0x100)
+    };
+    write(0x96, &flags.to_le_bytes());
     let header = 0x98;
     write(header, &0x20b_u16.to_le_bytes());
     write(header + 24, &0x140000000_u64.to_le_bytes());
     write(header + 68, &3_u16.to_le_bytes());
-    write(header + 70, &0x100_u16.to_le_bytes());
+    write(header + 70, &dll_flags.to_le_bytes());
     for (offset, value) in [
         (4, 512),
         (8, 512),
