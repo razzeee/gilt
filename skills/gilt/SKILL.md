@@ -317,6 +317,10 @@ Runtime checks remain.
   byte literals, the argument and arithmetic only. Omit `requires`.
   The build records `execution: not-run`. Record whether you ran `program`
   on ARM64 hardware or under emulation.
+- Use `--target windows-x86_64` with the production compiler for one
+  `u8 -> u8` or `u64 -> u64` function without `requires`. Return the
+  argument or a literal. Run `program.exe` on Windows with `0 VALUE`
+  on standard input. A cross-build leaves execution marked `not-run`.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
   without `requires`. Its body can use the argument, byte constants and
