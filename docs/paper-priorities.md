@@ -68,6 +68,21 @@ generated `u64` functions agreed with Rust on 192 calls. Truncating values
 to 32 bits in both JavaScript code and its contracts escaped those contracts.
 The [independent checks](../tests/unified.rs) caught it in every function.
 
+### Type names
+
+An isolated parser accepted `boolean`, `byte` and `uint64` in type positions
+and kept `bool`, `u8` and `u64` as the formatter's output. The fixture used
+all three proposed names as function and parameter names. It checked the
+maximum byte and `u64` values and returned an `Option` from a fourth function.
+Both spellings produced identical formatted text, contract snapshots, C,
+JavaScript and Wasm. Both passed proof against the original snapshot.
+
+Replacing a byte result with `true`, `256`, an unknown variable or `0`
+produced the same diagnostic codes, messages, failing expressions and
+counterexamples in both versions. Byte offsets differed with spelling length.
+This fixture checks compatibility. It gives no evidence about developer
+preferences or agent repair costs. The production grammar is unchanged.
+
 ### Measurement and search
 
 `gilt bench` method 2 records five warmups separately and prints timings
