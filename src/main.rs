@@ -3,6 +3,7 @@ use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workf
 mod build;
 mod comment_lint;
 mod project;
+mod translation;
 mod wasm;
 mod workspace;
 use std::{
@@ -311,7 +312,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nVerified changes:\n  gilt chunk <base> <candidate> --baseline <trusted-file> --out <new-chunk.json> [--json] [--modular]\n  gilt merge <base> <chunk.json>... --baseline <trusted-file> --out <new-source> [--json] [--modular]\n  gilt bench-workflow <manifest.json> --out <new-report.json> [--rounds 3] [--json]\n\nAdd --modular to prove, baseline, chunk or merge to verify calls through independently checked contracts."
         );
         println!(
-            "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
+            "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt validate-translation <source> <executable>  Check a direct Linux x86-64 byte function\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
         );
         println!(
             "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-arm64|web|wasm|all]... [--emit exe|module|object] [--backend c|llvm|direct] --out <new-directory> [--view FILE]\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
@@ -328,6 +329,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         let report = gilt::audit::audit(&fs::read_to_string(&args[1])?);
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(report.status == "completed");
+    }
+    if args[0] == "validate-translation" {
+        return translation::run(&args);
     }
     if args[0] == "build" {
         return build::run(&args);
