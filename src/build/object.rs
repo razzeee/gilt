@@ -1,7 +1,7 @@
 use gilt::{
     ir::{ByteFunction, ByteOp},
     profile,
-    syntax::Program,
+    syntax::{Function, Program},
 };
 use std::{fs, path::Path};
 
@@ -12,6 +12,15 @@ pub(super) fn build(
     let [function] = program.functions.as_slice() else {
         return Err("direct object requires exactly one function".into());
     };
+    let mut header = String::new();
+    let (_, object) = emit(function, &mut header)?;
+    write(dir, "program.o", object, header)
+}
+
+pub(super) fn emit(
+    function: &Function,
+    header: &mut String,
+) -> Result<(String, Vec<u8>), Box<dyn std::error::Error>> {
     let entry = ByteFunction::lower(function)
         .filter(|_| function.requires.is_empty())
         .ok_or("direct object requires a unary u8 -> u8 function without requires")?;
@@ -27,16 +36,29 @@ pub(super) fn build(
         }
     };
     let symbol = format!("gilt_v1_{}", entry.name);
-    let header =
-        format!("#include <stdint.h>\nint32_t {symbol}(uint8_t input, uint8_t *output);\n");
+    header.push_str(&format!(
+        "int32_t {symbol}(uint8_t input, uint8_t *output);\n"
+    ));
     let object = elf(&symbol, store);
+    Ok((symbol, object))
+}
+
+pub(super) fn write(
+    dir: &Path,
+    path: &str,
+    object: Vec<u8>,
+    header: String,
+) -> Result<[serde_json::Value; 2], Box<dyn std::error::Error>> {
     profile::count("native.binary_bytes", object.len());
-    fs::write(dir.join("program.o"), object)?;
-    fs::write(dir.join("program.h"), header)?;
+    fs::write(dir.join(path), object)?;
+    fs::write(
+        dir.join("program.h"),
+        format!("#include <stdint.h>\n{header}"),
+    )?;
     let artifact = |path| {
         super::evidence::artifact(dir, path, "native", "direct", "x86_64-linux-sysv-gilt-v1")
     };
-    Ok([artifact("program.o")?, artifact("program.h")?])
+    Ok([artifact(path)?, artifact("program.h")?])
 }
 
 fn elf(symbol: &str, store: [u8; 3]) -> Vec<u8> {

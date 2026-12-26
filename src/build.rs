@@ -6,6 +6,7 @@ mod evidence;
 mod llvm;
 mod macos;
 mod object;
+mod staticlib;
 mod windows;
 
 pub fn runtime(
@@ -79,6 +80,7 @@ fn list_targets() {
     if DIRECT {
         println!("native exe direct available linux-x86_64");
         println!("native object direct available linux-x86_64");
+        println!("native staticlib direct available linux-x86_64");
     }
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
@@ -102,7 +104,7 @@ struct Build<'a> {
     trusted: &'a str,
     targets: Vec<&'static str>,
     backend: &'a str,
-    object: bool,
+    library: Option<&'a str>,
     out: &'a Path,
     view: Option<&'a str>,
 }
@@ -147,9 +149,9 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     if requested.is_empty() {
         requested.push("native");
     }
-    let object = DIRECT && emit == Some("object");
+    let library = emit.filter(|kind| DIRECT && matches!(*kind, "object" | "staticlib"));
     let mut supported = [
-        ("native", if object { "object" } else { "exe" }, false),
+        ("native", library.unwrap_or("exe"), false),
         ("web", "module", false),
         ("wasm", "module", false),
         ("linux-arm64", "exe", false),
@@ -177,8 +179,10 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .into_iter()
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
-    if object && backend.is_some_and(|name| name != "direct") {
-        return Err("native --emit object requires --backend direct".into());
+    if let Some(kind) = library
+        && backend.is_some_and(|name| name != "direct")
+    {
+        return Err(format!("native --emit {kind} requires --backend direct"));
     }
     if let Some(name) = backend
         && !match (targets.as_slice(), name) {
@@ -197,8 +201,8 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
         targets,
-        backend: backend.unwrap_or(if object { "direct" } else { "c" }),
-        object,
+        backend: backend.unwrap_or(if library.is_some() { "direct" } else { "c" }),
+        library,
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -214,7 +218,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         trusted,
         targets,
         backend,
-        object,
+        library,
         out,
         view,
     } = parse(args)?;
@@ -293,7 +297,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if object {
+    if library == Some("staticlib") {
+        artifacts.extend(staticlib::build(&program, &dir)?);
+    } else if library == Some("object") {
         artifacts.extend(object::build(&program, &dir)?);
     } else if backend == "llvm" {
         artifacts.push(llvm::build(&program, &dir)?);

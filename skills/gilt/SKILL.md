@@ -323,11 +323,11 @@ Runtime checks remain.
   argument or a literal. Run `program.exe` on Windows with `0 VALUE`
   on standard input. A cross-build leaves execution marked `not-run`.
 - The production compiler defaults to `--backend c` for native builds.
-  Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
-  without `requires`. Its body can use the argument, byte constants and
-  checked `+`, `-`, `*`, `/` and `%`. The function and its branches can
-  return `if` expressions with one byte comparison per condition. The
-  build stops if Clang is missing.
+  Use `--backend llvm` with Clang 15 or newer for `u8`, `u64` and `bool`
+  functions without `requires` or `decreases`. Bodies support calls, `if`,
+  comparisons, `!`, short-circuit `&&` and `||`, and checked arithmetic.
+  The build stops if Clang is missing. Compare both builds against the
+  same baseline and independent expected outputs before timing them.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
   nonrecursive functions with `u8` and `bool` parameters and results.
   Use parameters, literals and nested calls, with simple comparisons in
@@ -348,6 +348,8 @@ Runtime checks remain.
   Link `program.o` and include `program.h`. The direct backend exports
   `int32_t gilt_v1_NAME(uint8_t, uint8_t *)` using System V AMD64.
   Pass a writable output byte. Success returns 0 and a null pointer returns 1.
+  Use `--emit staticlib` for one or more such functions. Include `program.h`
+  and link `libprogram.a` after the client objects.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`

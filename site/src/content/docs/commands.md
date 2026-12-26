@@ -138,7 +138,7 @@ On Windows ARM64, check for machine type `AA64` with `dumpbin /headers
 program.exe` before reporting a native run. Windows can also run x64
 images under emulation.
 
-## Build a byte function with LLVM
+## Build scalar functions with LLVM
 
 The production compiler defaults to C for native builds. With Clang 15
 or newer on `PATH`, `--backend llvm` emits `program.ll` and compiles it
@@ -154,11 +154,26 @@ printf '0 0\n0 2\n' | invert-app/program
 
 The runner prints `0` and `127` on separate lines. Only the selected branch
 runs, so the first input skips the division. The source proof covers the
-contract for every byte. LLVM builds accept one `u8 -> u8` function
-without `requires`. Its body can use the argument, byte constants and
-checked `+`, `-`, `*`, `/` and `%`. The function or either branch can
-return an `if` expression that compares two byte expressions with `==`,
-`!=`, `<`, `<=`, `>` or `>=`. Compound conditions are unsupported.
+contract for every byte. LLVM builds accept `u8`, `u64` and `bool`
+parameters and results without `requires` or `decreases`. Bodies can
+use calls, `if`, comparisons, `!`, short-circuit `&&` and `||`, and
+checked `+`, `-`, `*`, `/` and `%`.
+
+To compare both backends from the repository root, use the same reviewed
+contracts and select each function by its zero-based position in the file:
+
+```sh
+for backend in c llvm; do
+  gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+    --backend "$backend" --out "transfer-$backend" || exit 1
+  printf '1 18446744073709551615 0 1 1\n2 18446744073709551615 0 1 1\n' |
+    "transfer-$backend/program"
+done
+```
+
+Both programs should print `18446744073709551614` for the debit and `1`
+for the credit. Each `build.json` identifies the backend. The source proof
+and these two calls leave translation validation unchecked.
 
 ## Build an integer function without native build tools
 
@@ -264,6 +279,22 @@ never retains the pointer.
 
 The client exits with status 0 if the call succeeds and returns 255.
 The source proof covers all byte inputs. It does not validate the object.
+
+Use `--emit staticlib` for one or more functions with the same restrictions.
+The compiler writes `program.h` and an indexed archive with one ELF object
+per function. Reuse the client above to link only `echo`:
+
+```sh
+cp echo.gilt bytes.gilt
+echo 'fn answer(x: u8) -> u8 ensures result == 42; { 42 }' >> bytes.gilt
+gilt baseline bytes.gilt --out bytes.json
+gilt build bytes.gilt --baseline bytes.json --emit staticlib --out bytes-lib
+cc -Ibytes-lib client.c -Lbytes-lib -lprogram -o client
+./client
+nm client | grep gilt_v1_
+```
+
+The client exits with status 0. `nm` lists only `gilt_v1_echo`.
 
 ## Select a test
 
