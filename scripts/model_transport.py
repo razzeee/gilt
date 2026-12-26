@@ -76,7 +76,7 @@ def failure_evidence(session, messages):
             'known_usage': sum_usage(records), 'usage_complete': False}
 
 
-def generate(opencode, model, prompt, timeout=90, evidence_path=None):
+def generate(opencode, model, prompt, timeout=90, evidence_path=None, *, session_root="/tmp/opencode"):
     started = time.monotonic()
 
     def api(method, path, data=None, cleanup=False):
@@ -92,7 +92,7 @@ def generate(opencode, model, prompt, timeout=90, evidence_path=None):
         return json.loads(result.stdout) if result.stdout.strip() else None
 
     # The hidden evaluator and source/reference artifacts are outside this workspace.
-    with tempfile.TemporaryDirectory(prefix="proof-trial-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="proof-trial-", dir=session_root) as directory:
         Path(directory, "opencode.json").write_text(json.dumps(PROFILE))
         session = None
         messages = []

@@ -1,5 +1,6 @@
 import hashlib
 import itertools
+import os
 import json
 from pathlib import Path
 import re
@@ -175,7 +176,7 @@ def grade(t,a,x,hidden=False):
         return dict(stage="format",log=str(e))
     if hidden:
         rows,expected=zip(*corpus(t,hidden-1))
-        if a=="proof-lang":
+        if a=="proof-lang" and t=="transfer":
             x=dict(x,checks=control(t,a,hidden-1)["checks"])
     src=render(t,a,x)
     flat=lambda row:",".join(str(i).lower() for i in row)
@@ -199,8 +200,14 @@ def grade(t,a,x,hidden=False):
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         w=Path(tmp)
         if a=="proof-lang":
+            sample=hidden and t=="ledger"
+            if sample:
+                for i,(row,want) in enumerate(zip(rows,expected)):
+                    predicates=[f"({key}({flat(row)}) == {flat([value])})"
+                                for key,value in zip(NAMES[t].split(),want)]
+                    src+=f"test row_{i} {{ "+ " && ".join(predicates)+" }\n"
             (w/"u.proof").write_text(src)
-            r=run(w,["env","GILT_Z3=/verus/z3","/proof-eval","prove","u.proof"],RUST,VERUS,ROOT/"target/debug/gilt")
+            r=run(w,["env","GILT_Z3=/verus/z3","/proof-eval","samples" if sample else "prove","u.proof"],RUST,VERUS,os.getenv("AUTHOR_GILT",ROOT/"target/debug/gilt"))
         else:
             cmd=["/verus/rust_verify","--no-cheating"] if a=="verus" else ["/toolchain/bin/rustc","-C","overflow-checks=yes"]
             if a=="verus" and hidden:
@@ -215,7 +222,7 @@ def grade(t,a,x,hidden=False):
             if not r["exit"] and (a=="rust" or hidden):
                 r=run(w,["./bin"],RUST,VERUS)
         log=r["stdout"]+r["stderr"]
-        rejected=any(word in log for word in ["postcondition not satisfied","replayed counterexample","panicked at","might underflow","might overflow"])
+        rejected=any(word in log for word in ["postcondition not satisfied","replayed counterexample","counterexample: {","panicked at","might underflow","might overflow"])
         return dict(stage="pass" if not r["exit"] else "reject" if rejected else "compile",log=log[:1300])
 
 
