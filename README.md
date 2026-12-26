@@ -89,7 +89,7 @@ with Z3 and GCC. Use a new output directory. The last command requires Node.
 
 ```sh
 gilt build examples/transfer.proof \
-  --baseline examples/transfer.contracts.json --target both --out dual
+  --baseline examples/transfer.contracts.json --target native --target web --out dual
 printf '1 10 0 3 1\n' | ./dual/program
 node --input-type=module -e "import {debit} from './dual/program.mjs'; console.log(debit(10n,0n,3n,true))"
 ```
@@ -99,8 +99,8 @@ prints `7n`. The native runner reads a zero-based function index followed by
 decimal arguments. See `dual/build.json` for function order and the source
 proof. Native callers must satisfy the function's preconditions.
 
-- `--target native` and `--target web` build one artifact each. `both` builds
-  the native runner and JavaScript module. The [browser bindings](skills/gilt/SKILL.md#browser-views)
+- Use `--target native` for the runner and `--target web` for the JavaScript
+  module. Combine the flags to build both. The [browser bindings](skills/gilt/SKILL.md#browser-views)
   let a policy update DOM properties. The separate `.vts` frontend supports
   [immutable records](docs/browser-state-transitions.md).
 - `--target wasm` emits WebAssembly directly for pure gilt functions without

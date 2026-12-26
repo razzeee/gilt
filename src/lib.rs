@@ -4,6 +4,7 @@ pub mod chunks;
 pub mod comments;
 pub mod engine;
 pub mod ir;
+pub mod llvm;
 pub mod lsp;
 pub mod native;
 pub mod preview;

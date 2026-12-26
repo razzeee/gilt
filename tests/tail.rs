@@ -102,12 +102,10 @@ fn a_million_steps_fit_on_a_small_stack() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let source = format!("{SWAP}\n{ADD}");
-    let build = |text: &str, target: &str| {
+    let build = |text: &str, reviewed: &str, flags: &[&str]| {
         let file = root.join("input.gilt");
         fs::write(&file, text).unwrap();
-        let trusted = baseline::snapshot(
-            &syntax::parse(if target == "wasm" { SWAP } else { &source }).unwrap(),
-        );
+        let trusted = baseline::snapshot(&syntax::parse(reviewed).unwrap());
         fs::write(
             root.join("trusted.json"),
             serde_json::to_vec(&trusted).unwrap(),
@@ -115,28 +113,25 @@ fn a_million_steps_fit_on_a_small_stack() {
         .unwrap();
         Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(root)
-            .args([
-                "build",
-                "input.gilt",
-                "--baseline",
-                "trusted.json",
-                "--target",
-                target,
-                "--out",
-                target,
-            ])
+            .args(["build", "input.gilt", "--baseline", "trusted.json"])
+            .args(flags)
             .output()
             .unwrap()
     };
-    assert!(!build(&source.replace("n-1", "n"), "both").status.success());
-    assert!(!root.join("both").exists());
-    for (text, target) in [(&source[..], "both"), (SWAP, "wasm")] {
-        let output = build(text, target);
+    let dual = &["--target", "native", "--target", "web", "--out", "dual"][..];
+    let faulty = source.replace("n-1", "n");
+    assert!(!build(&faulty, &source, dual).status.success());
+    assert!(!root.join("dual").exists());
+    for (text, flags) in [
+        (&source[..], dual),
+        (SWAP, &["--target", "wasm", "--out", "wasm"]),
+    ] {
+        let output = build(text, text, flags);
         assert!(output.status.success(), "{output:?}");
     }
     let mut child = Command::new("sh")
         .current_dir(root)
-        .args(["-c", "ulimit -s 256 && exec both/program"])
+        .args(["-c", "ulimit -s 256 && exec dual/program"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -157,7 +152,7 @@ fn a_million_steps_fit_on_a_small_stack() {
     assert!(out.status.success());
     assert_eq!(out.stdout, expected.as_bytes());
     let js=Command::new("node").current_dir(root).args(["--stack-size=256","--input-type=module","-e",r#"
-        import {swap,accumulate} from './both/program.mjs';
+        import {swap,accumulate} from './dual/program.mjs';
         import {readFileSync} from 'node:fs';
         const {instance} = await WebAssembly.instantiate(readFileSync('wasm/program.wasm'));
         const max=(1n<<64n)-1n;
