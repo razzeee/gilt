@@ -360,6 +360,8 @@ Runtime checks remain.
   2. Errors leave the output unchanged.
   Use `--emit staticlib` for one or more such functions. Include `program.h`
   and link `libprogram.a` after the client objects.
+  Use `--emit sharedlib` for `libprogram.so` and `program.h`. Check that
+  `gilt_abi_version()` returns 1 before calling the `gilt_v1_` functions.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`

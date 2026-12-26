@@ -2,6 +2,7 @@ use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path, time::Duration};
 
 mod arm64;
+mod elf;
 mod evidence;
 mod llvm;
 mod macos;
@@ -81,6 +82,7 @@ fn list_targets() {
         println!("native exe direct available linux-x86_64");
         println!("native object direct available linux-x86_64");
         println!("native staticlib direct available linux-x86_64");
+        println!("native sharedlib direct available linux-x86_64");
     }
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
@@ -173,7 +175,8 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     if requested.is_empty() {
         requested.push("native");
     }
-    let library = emit.filter(|kind| DIRECT && matches!(*kind, "object" | "staticlib"));
+    let library =
+        emit.filter(|kind| DIRECT && matches!(*kind, "object" | "staticlib" | "sharedlib"));
     let mut supported = [
         ("native", library.unwrap_or("exe"), false),
         ("web", "module", false),
@@ -323,7 +326,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if library == Some("staticlib") {
+    if library == Some("sharedlib") {
+        artifacts.extend(object::sharedlib(&program, &dir)?);
+    } else if library == Some("staticlib") {
         artifacts.extend(staticlib::build(&program, &dir)?);
     } else if library == Some("object") {
         artifacts.extend(object::build(&program, &dir)?);
