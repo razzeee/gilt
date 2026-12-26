@@ -5,7 +5,10 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod cache;
 mod calls;
+
+const ELF: &str = include_str!("../../bootstrap/elf.gilt");
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let args = match program.functions.as_slice() {
@@ -18,13 +21,13 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
         }
         _ => calls::operations(program)?,
     };
-    let emitter = parse(include_str!("../../bootstrap/elf.gilt"))
-        .map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
+    let emitter = parse(ELF).map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
         args,
         vars: BTreeMap::new(),
         bytes: Vec::new(),
     };
+    let _emission = crate::profile::span("native.direct_emit");
     machine
         .run(&emitter)
         .map_err(|at| format!("elf.gilt: emission failed at byte {at}"))?;
@@ -105,6 +108,10 @@ impl Emitter {
                         self.run(no)?;
                     }
                 }
+                Step::Loop(Expr::Binary(op, lhs, _), _, _, body)
+                    if op == "<"
+                        && matches!(lhs.as_ref(), Expr::Var(name) if name == "cursor")
+                        && self.emit_functions(body)? => {}
                 Step::Loop(cond, _, _, body) => {
                     while self.value(cond).ok_or(at)? != 0 {
                         self.run(body)?;

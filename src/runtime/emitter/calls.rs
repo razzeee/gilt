@@ -1,14 +1,14 @@
 use crate::syntax::{Expr, Function, Kind, Program, Type};
 use num_traits::ToPrimitive;
 
-const DISPATCH: u64 = 51;
+pub(super) const DISPATCH: u64 = 51;
 const READ: u64 = 52;
 const BEGIN: u64 = 53;
 const LOAD: u64 = 54;
 const CONSTANT: u64 = 55;
 const CALL: u64 = 56;
 const RETURN: u64 = 57;
-const REQUIRE: u64 = 58;
+pub(super) const REQUIRE: u64 = 58;
 
 pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
     if !(1..=256).contains(&program.functions.len()) {

@@ -1,0 +1,105 @@
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+
+use serde_json::Value;
+use std::{fs, process::Command};
+
+#[test]
+#[ignore = "requires Z3"]
+fn independent_edit_reuses_relocatable_functions_after_proof() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("cache")).unwrap();
+    let source = dir.join("calls.gilt");
+    let baseline = dir.join("contracts.json");
+    let reviewed = "
+        fn choose(x: u8) -> u8 ensures result <= 10; { 1 }
+        fn identity(x: u8) -> u8 requires x > 0; ensures result == x; { x }
+        fn wrapper(x: u8) -> u8 requires x > 0; ensures result == x; { identity(x) }
+    ";
+    fs::write(
+        &baseline,
+        serde_json::to_vec(&gilt::baseline::snapshot(
+            &gilt::syntax::parse(reviewed).unwrap(),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let input = dir.join("input");
+    fs::write(&input, "0 255\n1 2\n2 99\n2 0\n").unwrap();
+    let build = |text: &str, name: &str, cache: Option<usize>| {
+        fs::write(&source, text).unwrap();
+        let out = dir.join(name);
+        let profiles = dir.join(format!("{name}-profiles"));
+        fs::create_dir(&profiles).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
+        command.env_remove("GILT_NATIVE_CACHE");
+        if cache.is_some() {
+            command.env("GILT_NATIVE_CACHE", dir.join("cache"));
+        }
+        let result = command
+            .env("GILT_PROFILE", &profiles)
+            .arg("build")
+            .arg(&source)
+            .arg("--baseline")
+            .arg(&baseline)
+            .args(["--backend", "direct", "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        let profile: Value = serde_json::from_slice(
+            &fs::read(
+                fs::read_dir(profiles)
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let counters = &profile["measurements"]["counters"];
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        if result.status.success() {
+            let binary = out.join("program");
+            let run = Command::new(&binary)
+                .stdin(fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            let expected = if text == reviewed { 1 } else { 7 };
+            assert_eq!(run.stdout, format!("{expected}\n2\n99\n").as_bytes());
+            assert_eq!(run.status.code(), Some(4));
+            if let Some(hits) = cache {
+                assert_eq!(counters["native.functions_reused"], hits, "{profile}");
+                assert_eq!(counters["native.functions_compiled"], 3 - hits);
+            }
+            assert!(counters["proof.solver_queries"].as_u64().unwrap() > 0);
+            (
+                result.status,
+                result.stderr,
+                report["source_proof"]["diagnostics"].clone(),
+                Some(fs::read(binary).unwrap()),
+            )
+        } else {
+            assert!(!out.exists());
+            (
+                result.status,
+                result.stderr,
+                report["diagnostics"].clone(),
+                None,
+            )
+        }
+    };
+    let cold = build(reviewed, "cold", Some(0));
+    assert!(cold.0.success());
+    assert_eq!(cold, build(reviewed, "unchanged", Some(3)));
+    let edited = reviewed.replace("{ 1 }", "{ identity(7) }");
+    let warm = build(&edited, "edited", Some(2));
+    assert!(warm.0.success(), "{warm:?}");
+    assert_eq!(warm, build(&edited, "clean", None));
+    let bad = edited.replace("identity(7)", "identity(0)");
+    let failed = build(&bad, "failed", Some(0));
+    assert!(!failed.0.success());
+    assert_eq!(failed.2[0]["code"], "precondition");
+    assert_eq!(failed, build(&bad, "failed-clean", None));
+}
