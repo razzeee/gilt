@@ -163,6 +163,22 @@ never retains the pointer.
 The client exits with status 0 if the call succeeds and returns 255.
 The source proof covers all byte inputs. It does not validate the object.
 
+Use `--emit staticlib` for one or more functions with the same restrictions.
+The compiler writes `program.h` and an indexed archive with one ELF object
+per function. Reuse the client above to link only `echo`:
+
+```sh
+cp echo.gilt bytes.gilt
+echo 'fn answer(x: u8) -> u8 ensures result == 42; { 42 }' >> bytes.gilt
+gilt baseline bytes.gilt --out bytes.json
+gilt build bytes.gilt --baseline bytes.json --emit staticlib --out bytes-lib
+cc -Ibytes-lib client.c -Lbytes-lib -lprogram -o client
+./client
+nm client | grep gilt_v1_
+```
+
+The client exits with status 0. `nm` lists only `gilt_v1_echo`.
+
 ## Select a test
 
 ```sh
