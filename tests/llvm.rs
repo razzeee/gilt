@@ -1,5 +1,88 @@
 use std::{fs, path::Path, process::Command};
 
+#[test]
+#[ignore = "requires Z3, GCC and Clang"]
+fn transfer_release_builds_preserve_balances_and_reject_a_faulty_debit() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let baseline = "examples/transfer.contracts.json";
+    let digest = format!("{:x}", Sha256::digest(fs::read(baseline).unwrap()));
+    let source = include_str!("../examples/transfer.proof").replace(
+        "    ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient)))\n}",
+        "    authorized && amount <= sender && amount <= 18446744073709551615 - recipient && (amount == 0 || sender / amount > 0) && recipient + amount >= recipient\n}",
+    );
+    assert!(source.contains("sender / amount"));
+    let policy = dir.join("transfer.gilt");
+    let max = u64::MAX;
+    let mut input = String::new();
+    let mut expected = String::new();
+    for (sender, recipient, amount, auth, permit, debit, credit) in [
+        (100, 20, 30, 1, 1, 70, 50),
+        (100, 20, 30, 0, 0, 100, 20),
+        (0, 0, 1, 1, 0, 0, 0),
+        (max, max, 1, 1, 0, max, max),
+        (max, max, 0, 1, 1, max, max),
+        (max, 0, max, 1, 1, 0, max),
+        (1 << 63, (1 << 63) - 1, 1 << 63, 1, 1, 0, max),
+    ] {
+        for (index, result) in [permit, debit, credit, 1].into_iter().enumerate() {
+            input.push_str(&format!("{index} {sender} {recipient} {amount} {auth}\n"));
+            expected.push_str(&format!("{result}\n"));
+        }
+    }
+    for backend in ["c", "llvm"] {
+        let out = dir.join(backend);
+        let build = || {
+            Command::new(env!("CARGO_BIN_EXE_gilt"))
+                .arg("build")
+                .arg(&policy)
+                .args(["--baseline", baseline, "--backend", backend, "--out"])
+                .arg(&out)
+                .output()
+                .unwrap()
+        };
+        fs::write(
+            &policy,
+            source.replace(
+                "{ (sender - amount) } else { sender }\n}",
+                "{ if amount == 9223372036854775808 { sender } else { sender - amount } } else { sender }\n}",
+            ),
+        )
+        .unwrap();
+        let bad = build();
+        assert_eq!(bad.status.code(), Some(1), "{backend}: {bad:?}");
+        let failure: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+        assert!(
+            failure["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == "debit" && f["counterexample_replayed"] == true),
+            "{failure}"
+        );
+        assert!(!out.exists());
+        fs::write(&policy, &source).unwrap();
+        let good = build();
+        assert!(good.status.success(), "{backend}: {good:?}");
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("build.json")).unwrap()).unwrap();
+        assert_eq!(receipt["baseline_sha256"], digest);
+        assert_eq!(receipt["source_proof"]["status"], "passed");
+        assert_eq!(receipt["artifacts"][0]["backend"], backend);
+        let output = run(&out, "program", &input);
+        assert!(output.status.success(), "{backend}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{backend}");
+        for bad in ["0 0 0 0 2", "0 18446744073709551616 0 0 1", "3 0 0 0", "4"] {
+            assert_eq!(
+                run(&out, "program", bad).status.code(),
+                Some(4),
+                "{backend}: {bad}"
+            );
+        }
+    }
+}
+
 fn build(dir: &Path, body: &str) -> std::process::Output {
     let source = |body: &str| format!("fn select(x: u8) -> u8 ensures result <= 255; {{ {body} }}");
     fs::write(dir.join("select.gilt"), source("x")).unwrap();
@@ -92,15 +175,13 @@ fn checked_intermediates_trap_at_both_optimization_levels() {
 
 #[test]
 #[ignore = "requires Z3 and Clang"]
-fn unsupported_condition_names_the_operator_before_publication() {
+fn compound_conditions_skip_unsafe_byte_operations() {
     let temp = tempfile::tempdir().unwrap();
-    let result = build(temp.path(), "if x > 0 && x < 255 { x + 1 } else { x }");
-    assert_eq!(result.status.code(), Some(2), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("llvm: unsupported operator `&&`"),
-        "{result:?}"
-    );
-    assert!(!temp.path().join("app").exists());
+    let result = build(temp.path(), "if x > 0 && 255 / x > 1 { x + 1 } else { x }");
+    assert!(result.status.success(), "{result:?}");
+    let output = run(temp.path(), "app/program", "0 0\n0 1\n0 255\n");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"0\n2\n255\n");
 }
 
 #[test]

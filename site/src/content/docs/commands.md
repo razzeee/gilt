@@ -90,7 +90,7 @@ QEMU emulates ARM64 and should print `213`. On Linux ARM64 hardware, omit
 `execution: not-run` in `build.json`. Keep the execution mode and result
 with the artifact digest when reporting the run.
 
-## Build a byte function with LLVM
+## Build scalar functions with LLVM
 
 The production compiler defaults to C for native builds. With Clang 15
 or newer on `PATH`, `--backend llvm` emits `program.ll` and compiles it
@@ -106,11 +106,26 @@ printf '0 0\n0 2\n' | invert-app/program
 
 The runner prints `0` and `127` on separate lines. Only the selected branch
 runs, so the first input skips the division. The source proof covers the
-contract for every byte. LLVM builds accept one `u8 -> u8` function
-without `requires`. Its body can use the argument, byte constants and
-checked `+`, `-`, `*`, `/` and `%`. The function or either branch can
-return an `if` expression that compares two byte expressions with `==`,
-`!=`, `<`, `<=`, `>` or `>=`. Compound conditions are unsupported.
+contract for every byte. LLVM builds accept `u8`, `u64` and `bool`
+parameters and results without `requires` or `decreases`. Bodies can
+use calls, `if`, comparisons, `!`, short-circuit `&&` and `||`, and
+checked `+`, `-`, `*`, `/` and `%`.
+
+To compare both backends from the repository root, use the same reviewed
+contracts and select each function by its zero-based position in the file:
+
+```sh
+for backend in c llvm; do
+  gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+    --backend "$backend" --out "transfer-$backend" || exit 1
+  printf '1 18446744073709551615 0 1 1\n2 18446744073709551615 0 1 1\n' |
+    "transfer-$backend/program"
+done
+```
+
+Both programs should print `18446744073709551614` for the debit and `1`
+for the credit. Each `build.json` identifies the backend. The source proof
+and these two calls leave translation validation unchecked.
 
 ## Build a byte function without native build tools
 
