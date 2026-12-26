@@ -86,6 +86,23 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Browser views
+
+Append `--view views.gilt` to `gilt build` with `--target web` or `both`
+for a scalar source. Each declaration exports a function that takes a DOM
+element followed by the policy arguments and returns the policy result.
+
+```gilt
+view render_sort = next_sort aria_sort ["", "ascending", "descending"];
+view render_status = enabled text ["Off", "On"];
+```
+
+`text` writes `textContent`. `aria_sort` removes the attribute for an
+empty label. Both index a list of quoted ASCII labels by a `u8` or a bool
+with false first. A missing label throws before the DOM changes. Boolean
+policies also support `hidden` and `aria_pressed` without a list. The source
+proof covers the policy. Check the labels and DOM effects separately.
+
 ## Incremental type checks
 
 Run `gilt workspace modules.json` with a manifest such as

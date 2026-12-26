@@ -296,7 +296,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
         );
         println!(
-            "\n  gilt build <source> --baseline <trusted-file> --target <native|web|wasm|both> --out <new-directory>\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
+            "\n  gilt build <source> --baseline <trusted-file> --target <native|web|wasm|both> --out <new-directory> [--view FILE]\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         return Ok(true);
     }

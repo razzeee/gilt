@@ -179,3 +179,88 @@ pub fn emit(program: &Program) -> String {
     }
     out
 }
+
+pub fn views(program: &Program, source: &str) -> Result<String, String> {
+    let tokens = syntax::tokenize(source, false, true).map_err(|d| d.message)?;
+    let mut it = tokens.iter().map(|t| t.text.as_str()).peekable();
+    let mut names: std::collections::BTreeSet<_> =
+        program.functions.iter().map(|f| f.name.as_str()).collect();
+    let mut output = String::new();
+    while it.peek() != Some(&"") {
+        if it.next() != Some("view") {
+            return Err("expected view declaration".into());
+        }
+        let name = it.next().ok_or("missing view name")?;
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || !names.insert(name)
+            || it.next() != Some("=")
+        {
+            return Err("expected a unique view name and `=`".into());
+        }
+        let policy = it.next().ok_or("expected policy")?;
+        let f = program
+            .functions
+            .iter()
+            .find(|f| f.name == policy)
+            .ok_or_else(|| format!("unknown view policy: {policy}"))?;
+        let property = it.next().ok_or("expected property")?;
+        let action = match (property, f.returns) {
+            ("hidden", Type::Bool) => "node.hidden = result;".to_owned(),
+            ("aria_pressed", Type::Bool) => {
+                "node.setAttribute('aria-pressed', String(result));".to_owned()
+            }
+            ("text" | "aria_sort", Type::U8 | Type::Bool) => {
+                if it.next() != Some("[") {
+                    return Err("expected view labels".into());
+                }
+                let mut labels = Vec::new();
+                loop {
+                    let label = it
+                        .next()
+                        .and_then(|s| s.strip_prefix('"'))
+                        .and_then(|s| s.strip_suffix('"'))
+                        .ok_or("expected a quoted view label")?;
+                    if property == "aria_sort"
+                        && !matches!(label, "" | "ascending" | "descending" | "other" | "none")
+                    {
+                        return Err("invalid aria-sort value".into());
+                    }
+                    labels.push(label);
+                    match it.next() {
+                        Some("]") => break,
+                        Some(",") => (),
+                        _ => return Err("expected `,` or `]`".into()),
+                    }
+                }
+                if (f.returns == Type::Bool && labels.len() != 2) || labels.len() > 256 {
+                    return Err("invalid view label count".into());
+                }
+                let values = serde_json::to_string(&labels)
+                    .unwrap()
+                    .replace('<', "\\u003c");
+                let assign = if property == "text" {
+                    "node.textContent = value;"
+                } else {
+                    "if (value) node.setAttribute('aria-sort', value); else node.removeAttribute('aria-sort');"
+                };
+                format!(
+                    "const value = {values}[Number(result)];\n  if (value === undefined) throw new RangeError('missing view label');\n  {assign}"
+                )
+            }
+            _ => {
+                return Err(format!(
+                    "invalid view property `{property}` for {}",
+                    f.returns
+                ));
+            }
+        };
+        if it.next() != Some(";") {
+            return Err("expected `;` after view".into());
+        }
+        output.push_str(&format!("function render_{name}(node, ...args) {{\n  if (args.length !== {}) throw new TypeError('view argument count');\n  const result = f_{policy}(...args);\n  {action}\n  return result;\n}}\nexport {{ render_{name} as {name} }};\n",f.params.len()));
+    }
+    if output.is_empty() {
+        return Err("expected at least one view".into());
+    }
+    Ok(output)
+}

@@ -34,6 +34,10 @@ pub fn runtime(
 }
 
 pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    let (args, view) = match args {
+        [rest @ .., flag, file] if flag == "--view" => (rest, Some(file)),
+        _ => (args, None),
+    };
     let [
         _,
         file,
@@ -62,6 +66,10 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         return Err("build output must be a new directory".into());
     }
     let source = fs::read_to_string(file)?;
+    if view.is_some() && (file.ends_with(".vts") || !matches!(target.as_str(), "web" | "both")) {
+        return Err("--view requires a scalar web build".into());
+    }
+    let view = view.map(fs::read_to_string).transpose()?;
     let protected = fs::read_to_string(trusted)?;
     let mut lowered = source.as_str();
     let mut contracts = protected.as_str();
@@ -100,7 +108,10 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         profile::count("web.wasm_bytes", bytes.len());
         fs::write(dir.join("program.wasm"), bytes)?;
     } else if target != "native" {
-        let js = javascript.unwrap_or_else(|| web::emit(&program));
+        let mut js = javascript.unwrap_or_else(|| web::emit(&program));
+        if let Some(view) = &view {
+            js.push_str(&web::views(&program, view)?)
+        }
         profile::count("web.javascript_bytes", js.len());
         fs::write(dir.join("program.mjs"), js)?;
     }
@@ -120,11 +131,14 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         .iter()
         .map(|f| &f.name)
         .collect::<Vec<_>>();
-    let report = serde_json::json!({
+    let mut report = serde_json::json!({
         "target": target, "source_sha256": baseline::hash(&source),
         "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
         "native_entry_order": entries, "executables_validated": false
     });
+    if let Some(view) = view {
+        report["view_sha256"] = serde_json::json!(baseline::hash(view));
+    }
     fs::write(dir.join("build.json"), serde_json::to_vec_pretty(&report)?)?;
     fs::create_dir(out)?;
     if let Err(e) = fs::rename(&dir, out) {
