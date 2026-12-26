@@ -5,7 +5,9 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 
+mod emitter;
 mod proof;
+pub use emitter::direct;
 
 enum Expr {
     Number(u64),
