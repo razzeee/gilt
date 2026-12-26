@@ -368,6 +368,12 @@ Runtime checks remain.
   and link `libprogram.a` after the client objects.
   Use `--emit sharedlib` for `libprogram.so` and `program.h`. Check that
   `gilt_abi_version()` returns 1 before calling the `gilt_v1_` functions.
+- Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
+  production compiler for the same byte and boolean functions on Linux
+  ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that
+  return the argument or a literal, optionally with `requires x > 0;` for
+  argument `x`. Use `uint64_t` for the input and output storage. Run the
+  client on Linux ARM64 or under emulation before claiming execution.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`

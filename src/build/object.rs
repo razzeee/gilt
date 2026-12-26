@@ -96,22 +96,7 @@ pub(super) fn checked_entry(
             .into());
         }
     };
-    let mut statuses = [INVALID_ARGUMENT; 256];
-    for input in 0..=u8::MAX {
-        let value = match ty {
-            Type::Bool if input > 1 => continue,
-            Type::Bool => Value::Bool(input == 1),
-            _ => Value::Number(input.into()),
-        };
-        let env = Env::from([(argument.clone(), value)]);
-        let admitted = engine::admitted(function, &env, program).map_err(|d| {
-            format!(
-                "{}({input}) at bytes {}..{}: {}",
-                function.name, d.start, d.end, d.message
-            )
-        })?;
-        statuses[input as usize] = if admitted { OK } else { PRECONDITION_FAILED };
-    }
+    let statuses = statuses(program, function, argument, *ty)?;
     let symbol = format!("gilt_v1_{}", function.name);
     header.push_str(&format!(
         "int32_t {symbol}(uint8_t input, uint8_t *output);\n"
@@ -121,6 +106,31 @@ pub(super) fn checked_entry(
         constant,
         statuses,
     })
+}
+
+pub(super) fn statuses(
+    program: &Program,
+    function: &Function,
+    argument: &str,
+    ty: Type,
+) -> Result<[u8; 256], String> {
+    let mut statuses = [INVALID_ARGUMENT; 256];
+    for input in 0..=u8::MAX {
+        let value = match ty {
+            Type::Bool if input > 1 => continue,
+            Type::Bool => Value::Bool(input == 1),
+            _ => Value::Number(input.into()),
+        };
+        let env = Env::from([(argument.to_owned(), value)]);
+        let admitted = engine::admitted(function, &env, program).map_err(|d| {
+            format!(
+                "{}({input}) at bytes {}..{}: {}",
+                function.name, d.start, d.end, d.message
+            )
+        })?;
+        statuses[input as usize] = if admitted { OK } else { PRECONDITION_FAILED };
+    }
+    Ok(statuses)
 }
 
 pub(super) fn write(
