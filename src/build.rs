@@ -2,7 +2,9 @@ use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path};
 
 mod evidence;
+mod linux_arm64;
 mod llvm;
+mod object;
 
 pub fn runtime(
     source: &str,
@@ -74,8 +76,11 @@ fn list_targets() {
     println!("native exe llvm {} clang", status("clang"));
     if DIRECT {
         println!("native exe direct available linux-x86_64");
+        println!("native object direct available linux-x86_64");
     }
     println!("native module unsupported");
+    println!("linux-arm64 exe direct available");
+    println!("linux-arm64 module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
     println!("wasm module wasm available");
@@ -89,6 +94,7 @@ struct Build<'a> {
     trusted: &'a str,
     targets: Vec<&'static str>,
     backend: &'a str,
+    object: bool,
     out: &'a Path,
     view: Option<&'a str>,
 }
@@ -110,6 +116,11 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
             "--baseline" => &mut trusted,
             "--backend" => &mut backend,
             "--target" => {
+                if value == "both" {
+                    return Err(
+                        "--target both was removed; use --target native --target web".into(),
+                    );
+                }
                 requested.push(value.as_str());
                 continue;
             }
@@ -128,19 +139,17 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     if requested.is_empty() {
         requested.push("native");
     }
+    let object = DIRECT && emit == Some("object");
     let mut supported = [
-        ("native", "exe", false),
+        ("native", if object { "object" } else { "exe" }, false),
         ("web", "module", false),
         ("wasm", "module", false),
+        ("linux-arm64", "exe", false),
     ];
     for target in requested {
         let mut matched = false;
         for &mut (name, kind, ref mut selected) in &mut supported {
-            let include = match target {
-                "all" => true,
-                "both" => emit.is_none() && matches!(name, "native" | "web"),
-                _ => name == target,
-            };
+            let include = target == "all" || name == target;
             if include && emit.is_none_or(|output| output == kind) {
                 matched = true;
                 *selected = true;
@@ -157,8 +166,15 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .into_iter()
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
+    if object && backend.is_some_and(|name| name != "direct") {
+        return Err("native --emit object requires --backend direct".into());
+    }
     if let Some(name) = backend
-        && (targets != ["native"] || !(matches!(name, "c" | "llvm") || DIRECT && name == "direct"))
+        && !match (targets.as_slice(), name) {
+            (["native"], "c" | "llvm") | (["linux-arm64"], "direct") => true,
+            (["native"], "direct") => DIRECT,
+            _ => false,
+        }
     {
         let target = targets.join(",");
         return Err(format!("unsupported target {target} with --backend {name}"));
@@ -167,7 +183,8 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
         targets,
-        backend: backend.unwrap_or("c"),
+        backend: backend.unwrap_or(if object { "direct" } else { "c" }),
+        object,
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -183,6 +200,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         trusted,
         targets,
         backend,
+        object,
         out,
         view,
     } = parse(args)?;
@@ -215,6 +233,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if file.ends_with(".vts") {
         if targets.contains(&"wasm") {
             return Err("wasm requires scalar gilt source".into());
+        }
+        if targets.contains(&"linux-arm64") {
+            return Err("linux-arm64 requires scalar gilt source".into());
         }
         let _frontend = profile::span("web.frontend");
         compiled = web::compile(&source).map_err(|e| e.message)?;
@@ -249,9 +270,11 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if backend == "llvm" {
+    if object {
+        artifacts.extend(object::build(&program, &dir)?);
+    } else if backend == "llvm" {
         artifacts.push(llvm::build(&program, &dir)?);
-    } else if backend == "direct" {
+    } else if backend == "direct" && targets.contains(&"native") {
         let bytes = gilt::runtime::direct(&program)?;
         profile::count("native.binary_bytes", bytes.len());
         let binary = dir.join("program");
@@ -286,18 +309,29 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.wasm"), bytes)?;
         artifacts.push(evidence::wasm(&dir)?);
     }
+    if targets.contains(&"linux-arm64") {
+        let path = if targets.len() == 1 {
+            "program"
+        } else {
+            fs::create_dir(dir.join("linux-arm64"))?;
+            "linux-arm64/program"
+        };
+        linux_arm64::emit(&program, &dir.join(path))?;
+        artifacts.push(evidence::artifact(
+            &dir,
+            path,
+            "linux-arm64",
+            "direct",
+            "aarch64-linux",
+        )?);
+    }
     let entries = program
         .functions
         .iter()
         .map(|f| &f.name)
         .collect::<Vec<_>>();
-    let target = if targets == ["native", "web"] {
-        "both"
-    } else {
-        &selection
-    };
     let mut report = serde_json::json!({
-        "target": target, "targets": targets, "source_sha256": baseline::hash(&source),
+        "target": selection, "targets": targets, "source_sha256": baseline::hash(&source),
         "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
         "native_entry_order": entries, "executables_validated": false
     });

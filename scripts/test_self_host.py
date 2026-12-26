@@ -12,7 +12,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MAX = 2**64 - 1
 MISSING = [tool for tool in ("clang", "wasm-ld") if not shutil.which(tool)]
-TARGET = "both" if MISSING else "all"
+NATIVE_WEB = ("--target", "native", "--target", "web")
+TARGETS = NATIVE_WEB if MISSING else ("--target", "all")
 
 
 def run(*args, **kwargs):
@@ -78,6 +79,67 @@ class SelfHost(unittest.TestCase):
                 *options, "--out", out, check=True)
             self.assertEqual(run(out / "program", input="0 42\n", check=True).stdout, "42\n")
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_byte_executable_without_build_tools(self):
+        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
+            (self.work / tool).symlink_to(shutil.which(tool))
+        env = dict(os.environ, PATH=str(self.work),
+                   GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
+        command = [self.tool, "build", self.source, "--baseline", self.trusted,
+                   "--backend", "direct", "--out", self.out]
+        inputs = "".join(f"0 {x}\n" for x in range(256))
+        for body, expected in [("x", range(256)), ("213", [213] * 256)]:
+            source = f"fn echo(x:u8)->u8 ensures result=={body}; {{{body}}}"
+            self.trusted.write_text(source)
+            self.source.write_text(source)
+            built = run(*command, env=env, check=True)
+            self.assertIn("backend: direct", built.stderr)
+            program = self.out / "program"
+            self.assertEqual(run(program, input=inputs, env=env, check=True).stdout,
+                             "".join(f"{x}\n" for x in expected))
+            self.assertEqual(run(program, input="0 256", env=env).returncode, 4)
+            shutil.rmtree(self.out)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_build_rejects_unproved_or_unsupported_programs(self):
+        reviewed = "fn echo(x:u8)->u8 ensures result==x; {x}"
+        self.trusted.write_text(reviewed)
+        command = [self.tool, "build", self.source, "--baseline", self.trusted,
+                   "--backend", "direct", "--out", self.out]
+        self.source.write_text(reviewed.replace("{x}", "{17}"))
+        failed = run(*command)
+        self.assertIn("proof failed", failed.stderr)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed.replace("{x}", "{x+0}"))
+        failed = run(*command)
+        self.assertIn("direct: unsupported expression at bytes 38..41", failed.stderr)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.out.exists())
+        failed = run(*command, "--target", "native", "--target", "web")
+        self.assertIn("unsupported backend direct", failed.stderr)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_compilers_emit_identical_executables(self):
+        reference = self.reference()
+        for body in ("x", "0", "255"):
+            self.trusted.write_text(f"fn echo(x:u8)->u8 ensures result=={body}; {{{body}}}")
+            self.source.write_bytes(self.trusted.read_bytes())
+            baseline = self.work / f"{body}.json"
+            run(reference, "baseline", self.trusted, "--out", baseline, check=True)
+            images = []
+            for tool in (reference, self.tool):
+                out = self.work / f"{body}-{len(images)}"
+                run(tool, "build", self.source, "--baseline", baseline, "--backend", "direct",
+                    "--out", out, check=True)
+                images.append((out / "program").read_bytes())
+            self.assertEqual(*images)
+
     def test_target_listing_and_build_diagnostics(self):
         env = dict(os.environ, CC="missing-cc", GILT_Z3="missing-z3")
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
@@ -85,7 +147,11 @@ class SelfHost(unittest.TestCase):
         self.assertIn("web exe unsupported", rows)
         self.assertIn("wasm module", rows)
         self.assertIn("missing-z3", rows)
-        for target, diagnostic in [("native", "missing missing-cc"), ("web", "unsupported")]:
+        for target, diagnostic in [
+            ("native", "missing missing-cc"),
+            ("web", "unsupported"),
+            ("both", "--target native --target web"),
+        ]:
             result = run(self.tool, "build", self.source, "--baseline", self.trusted,
                          "--target", target, "--emit", "exe", "--out", self.out, env=env)
             self.assertEqual(result.returncode, 2)
@@ -97,7 +163,11 @@ class SelfHost(unittest.TestCase):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         self.trusted.write_bytes(self.source.read_bytes())
         command = [self.tool, "build", self.source, "--baseline", self.trusted, "--out", self.out]
-        flags = ["--target", "web", "--target", "both", "--target", "native"]
+        obsolete = run(*command, "--target", "both")
+        self.assertEqual(obsolete.returncode, 2)
+        self.assertIn("--target native --target web", obsolete.stderr)
+        self.assertFalse(self.out.exists())
+        flags = ["--target", "web", *NATIVE_WEB]
         missing = run(*command, "--target", "all", env=dict(os.environ, CC="missing-cc"))
         self.assertIn("targets: native,web,wasm", missing.stderr)
         self.assertIn("native: missing missing-cc", missing.stderr)
@@ -117,7 +187,7 @@ class SelfHost(unittest.TestCase):
     def test_backend_coverage(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         self.trusted.write_bytes(self.source.read_bytes())
-        self.build(TARGET, check=True)
+        self.build(TARGETS, check=True)
         self.assertEqual(run(self.out / "program", input="0 42\n", check=True).stdout, "42\n")
         run("node", "--input-type=module", "-e",
             "import {identity} from './program.mjs'; if(identity(42n)!==42n) process.exit(1)",
@@ -140,10 +210,10 @@ class SelfHost(unittest.TestCase):
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
-    def build(self, target="both", **kwargs):
+    def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
-                     "--target", target, "--out", self.out, cwd=self.work, **kwargs)
-        if target == "all" and result.returncode == 0:
+                     *targets, "--out", self.out, cwd=self.work, **kwargs)
+        if "all" in targets and result.returncode == 0:
             self.assertTrue((self.out / "program.wasm").is_file())
         return result
 
@@ -275,7 +345,7 @@ class SelfHost(unittest.TestCase):
     def test_full_width_transfer(self):
         self.trusted.write_bytes((ROOT / "examples/transfer.proof").read_bytes())
         self.source.write_bytes(self.trusted.read_bytes())
-        self.build(TARGET, check=True)
+        self.build(TARGETS, check=True)
         self.check_transfer(self.out)
 
     def reference(self):
@@ -332,20 +402,21 @@ class SelfHost(unittest.TestCase):
         source = ROOT / "examples/transfer.proof"
         reviewed = source.with_suffix(".contracts.json")
         for index, tool in enumerate((self.reference(), self.tool)):
-            command = [tool, "build", self.source, "--baseline", reviewed, "--target"]
+            command = [tool, "build", self.source, "--baseline", reviewed]
             out = self.work / str(index)
             self.source.write_text(source.read_text().replace("{ (sender - amount) } else { sender }\n}",
                                                               "{ sender } else { sender }\n}"))
             self.assertNotEqual(self.source.read_bytes(), source.read_bytes())
-            self.assertNotEqual(run(*command, "both", "--out", out).returncode, 0)
+            self.assertNotEqual(run(*command, *NATIVE_WEB, "--out", out).returncode, 0)
             self.assertFalse(out.exists())
             self.source.write_bytes(source.read_bytes())
-            run(*command, TARGET if index else "both", "--out", out, check=True)
+            targets = TARGETS if index else NATIVE_WEB
+            run(*command, *targets, "--out", out, check=True)
             if not index:
                 wasm = self.work / "wasm"
-                run(*command, "wasm", "--out", wasm, check=True)
+                run(*command, "--target", "wasm", "--out", wasm, check=True)
                 shutil.copy(wasm / "program.wasm", out)
-            if not index or TARGET == "all":
+            if not index or "all" in targets:
                 self.assertTrue((out / "program.wasm").is_file())
             self.check_transfer(out)
 
@@ -395,7 +466,7 @@ class SelfHost(unittest.TestCase):
             self.assertNotEqual(self.build().returncode, 0)
             self.assertFalse(self.out.exists())
         self.source.write_text(source)
-        self.build(TARGET, check=True)
+        self.build(TARGETS, check=True)
         requests = "".join(f"0 {n} {MAX} 20\n" for n in (0, 1, 1000000, 1000001))
         values = f"{MAX}\n20\n{MAX}\n20\n"
         native = run("sh", "-c", "ulimit -s 256 && exec ./program", cwd=self.out,
@@ -458,7 +529,7 @@ class SelfHost(unittest.TestCase):
                 self.assertNotEqual(self.build().returncode, 0)
                 self.assertFalse(self.out.exists())
         self.source.write_text(source)
-        self.build(TARGET, check=True)
+        self.build(TARGETS, check=True)
         requests = [f"0 {x}\n" for x in range(256)]
         answers = [f"1 {x+1}\n" for x in range(255)] + ["0 0\n"]
         for x, d in itertools.product(range(256), repeat=2):
