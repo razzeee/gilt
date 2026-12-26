@@ -196,9 +196,31 @@ fn json_numbers_round_like_rust() {
         "9007199254740993",
         "9007199254740995",
         "99999999999999999.9",
+        "9007199254740993.0",
+        "9007199254740995.0",
+        "4503599627370496.5",
+        "-4503599627370497.5",
+        "9007199254740992.99",
+        "9007199254740993.01",
+        "0.09007199254740993",
+        "9.99999999999999999",
     ]
     .map(String::from)
     .to_vec();
+    for scale in 1..=17 {
+        let divisor = 10u64.pow(scale);
+        for power in 53..=59 {
+            for offset in -2..=2 {
+                let value = (1u64 << power).checked_add_signed(offset).unwrap();
+                numbers.push(format!(
+                    "{}.{:0width$}",
+                    value / divisor,
+                    value % divisor,
+                    width = scale as usize
+                ));
+            }
+        }
+    }
     let mut seed = 7u64;
     for i in 0..20000 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);

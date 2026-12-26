@@ -32,7 +32,7 @@ static unsigned hex4(Json *j) {
     return v;
 }
 
-static void json_string(Json *j) {
+static inline __attribute__((always_inline)) void json_string(Json *j) {
     static const unsigned char plain[256]={[32 ... 33]=1,[35 ... 91]=1,[93 ... 127]=1};
     j->hash=UINT64_C(14695981039346656037);
     for(;;) {
@@ -110,16 +110,31 @@ static U fraction_digits(Json *j,U value) {
     return digits(j,value);
 }
 
+#define RECIPROCAL_SHIFT(d) (127-__builtin_clzll(d))
+#define DECIMAL_POWER(d) {d,((__uint128_t)1<<RECIPROCAL_SHIFT(d))/(d)}
 static U decimal_bits(U numerator,unsigned scale,U sign) {
-    static const U powers[]={1,10,100,1000,10000,100000,1000000,10000000,100000000,
-        1000000000,10000000000,100000000000,1000000000000,10000000000000,
-        100000000000000,1000000000000000,10000000000000000,100000000000000000,
-        1000000000000000000};
-    U denominator=powers[scale],bits;
+    static const struct { U divisor,reciprocal; } powers[]={
+        {1,0},DECIMAL_POWER(10),DECIMAL_POWER(100),DECIMAL_POWER(1000),
+        DECIMAL_POWER(10000),DECIMAL_POWER(100000),DECIMAL_POWER(1000000),
+        DECIMAL_POWER(10000000),DECIMAL_POWER(100000000),DECIMAL_POWER(1000000000),
+        DECIMAL_POWER(10000000000),DECIMAL_POWER(100000000000),DECIMAL_POWER(1000000000000),
+        DECIMAL_POWER(10000000000000),DECIMAL_POWER(100000000000000),
+        DECIMAL_POWER(1000000000000000),DECIMAL_POWER(10000000000000000),
+        DECIMAL_POWER(100000000000000000)
+    };
+    U denominator=powers[scale].divisor,bits;
     if(numerator<=UINT64_C(9007199254740992) || !scale) {
         double v=(double)numerator/denominator;
         memcpy(&bits,&v,sizeof bits);
     } else {
+        __uint128_t lower=(__uint128_t)numerator*powers[scale].reciprocal;
+        unsigned shift=128-53-__builtin_clzll((U)(lower>>64));
+        __uint128_t rounded=lower+((__uint128_t)1<<(shift-1));
+        U nearest=rounded>>shift;
+        if(nearest==((rounded+numerator)>>shift)) {
+            int biased=shift+52+1022-RECIPROCAL_SHIFT(denominator);
+            return sign|(((U)biased<<52)+nearest);
+        }
         int exponent=__builtin_clzll(denominator)-__builtin_clzll(numerator);
         if(exponent>=0 ? numerator<(denominator<<exponent) : (numerator<<-exponent)<denominator) --exponent;
         if(exponent>52) {
@@ -133,6 +148,8 @@ static U decimal_bits(U numerator,unsigned scale,U sign) {
     }
     return bits|sign;
 }
+#undef DECIMAL_POWER
+#undef RECIPROCAL_SHIFT
 
 static void json_number(Json *j) {
     U sign=0,value=0;
