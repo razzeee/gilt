@@ -1,9 +1,14 @@
 use gilt::{
+    engine::{self, Env, Value},
     ir::{ByteFunction, ByteOp},
     profile,
-    syntax::{Function, Program},
+    syntax::{Function, Kind, Program, Type},
 };
 use std::{fs, path::Path};
+
+const OK: u8 = 0;
+const INVALID_ARGUMENT: u8 = 1;
+const PRECONDITION_FAILED: u8 = 2;
 
 pub(super) fn build(
     program: &Program,
@@ -13,33 +18,56 @@ pub(super) fn build(
         return Err("direct object requires exactly one function".into());
     };
     let mut header = String::new();
-    let (_, object) = emit(function, &mut header)?;
+    let (_, object) = emit(program, function, &mut header)?;
     write(dir, "program.o", object, header)
 }
 
 pub(super) fn emit(
+    program: &Program,
     function: &Function,
     header: &mut String,
 ) -> Result<(String, Vec<u8>), Box<dyn std::error::Error>> {
-    let entry = ByteFunction::lower(function)
-        .filter(|_| function.requires.is_empty())
-        .ok_or("direct object requires a unary u8 -> u8 function without requires")?;
-    let store = match entry.body.op {
-        ByteOp::Argument => [0x40, 0x88, 0x3e],
-        ByteOp::Constant(n) => [0xc6, 0x06, n],
-        ByteOp::Checked(..) => {
+    let [(argument, ty @ (Type::U8 | Type::Bool))] = function.params.as_slice() else {
+        return Err("direct object requires one u8 or bool argument".into());
+    };
+    let body = &function.body;
+    let op = match (ty, function.returns, &body.kind) {
+        (Type::Bool, Type::Bool, Kind::Name(name)) if name == argument => Some(ByteOp::Argument),
+        (Type::Bool, Type::Bool, Kind::Bool(b)) => Some(ByteOp::Constant(u8::from(*b))),
+        _ => ByteFunction::lower(function).map(|entry| entry.body.op),
+    };
+    let store = match op {
+        Some(ByteOp::Argument) => [0x40, 0x88, 0x3e],
+        Some(ByteOp::Constant(n)) => [0xc6, 0x06, n],
+        _ => {
             return Err(format!(
-                "direct object: expected argument or byte literal in {} at bytes {}..{}",
-                entry.name, entry.body.span.start, entry.body.span.end
+                "direct object: expected argument or literal of the same type in {} at bytes {}..{}",
+                function.name, body.start, body.end
             )
             .into());
         }
     };
-    let symbol = format!("gilt_v1_{}", entry.name);
+    let mut statuses = [INVALID_ARGUMENT; 256];
+    for input in 0..=u8::MAX {
+        let value = match ty {
+            Type::Bool if input > 1 => continue,
+            Type::Bool => Value::Bool(input == 1),
+            _ => Value::Number(input.into()),
+        };
+        let env = Env::from([(argument.clone(), value)]);
+        let admitted = engine::admitted(function, &env, program).map_err(|d| {
+            format!(
+                "{}({input}) at bytes {}..{}: {}",
+                function.name, d.start, d.end, d.message
+            )
+        })?;
+        statuses[input as usize] = if admitted { OK } else { PRECONDITION_FAILED };
+    }
+    let symbol = format!("gilt_v1_{}", function.name);
     header.push_str(&format!(
         "int32_t {symbol}(uint8_t input, uint8_t *output);\n"
     ));
-    let object = elf(&symbol, store);
+    let object = elf(&symbol, store, statuses);
     Ok((symbol, object))
 }
 
@@ -53,7 +81,13 @@ pub(super) fn write(
     fs::write(dir.join(path), object)?;
     fs::write(
         dir.join("program.h"),
-        format!("#include <stdint.h>\n{header}"),
+        format!(
+            "#include <stdint.h>
+#define GILT_V1_OK {OK}
+#define GILT_V1_INVALID_ARGUMENT {INVALID_ARGUMENT}
+#define GILT_V1_PRECONDITION_FAILED {PRECONDITION_FAILED}
+{header}"
+        ),
     )?;
     let artifact = |path| {
         super::evidence::artifact(dir, path, "native", "direct", "x86_64-linux-sysv-gilt-v1")
@@ -61,10 +95,27 @@ pub(super) fn write(
     Ok([artifact(path)?, artifact("program.h")?])
 }
 
-fn elf(symbol: &str, store: [u8; 3]) -> Vec<u8> {
-    let mut text = vec![0x48, 0x85, 0xf6, 0x74, 0x06];
+fn elf(symbol: &str, store: [u8; 3], statuses: [u8; 256]) -> Vec<u8> {
+    let mut text = vec![
+        0xb8,
+        INVALID_ARGUMENT,
+        0,
+        0,
+        0,
+        0x48,
+        0x85,
+        0xf6,
+        0x75,
+        1,
+        0xc3,
+    ];
+    text.extend([0x40, 0x0f, 0xb6, 0xff]);
+    text.extend([0x48, 0x8d, 0x05, 12, 0, 0, 0]);
+    text.extend([0x0f, 0xb6, 0x04, 0x38, 0x85, 0xc0, 0x75, 3]);
     text.extend(store);
-    text.extend([0x31, 0xc0, 0xc3, 0xb8, 1, 0, 0, 0, 0xc3]);
+    text.push(0xc3);
+    let code_size = text.len() as u64;
+    text.extend(statuses);
 
     let mut strings = vec![0];
     let mut intern = |s: &str| {
@@ -97,7 +148,7 @@ fn elf(symbol: &str, store: [u8; 3]) -> Vec<u8> {
     bytes.extend(export.to_le_bytes());
     bytes.extend([0x12, 0, 1, 0]);
     bytes.extend(0u64.to_le_bytes());
-    bytes.extend((text.len() as u64).to_le_bytes());
+    bytes.extend(code_size.to_le_bytes());
     let strings_offset = bytes.len() as u64;
     bytes.extend(&strings);
     bytes.resize(bytes.len().next_multiple_of(8), 0);

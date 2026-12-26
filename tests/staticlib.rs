@@ -19,8 +19,8 @@ fn link_one_archive_member_at_a_time() {
     let gilt = env!("CARGO_BIN_EXE_gilt");
     fs::write(
         dir.join("bytes.gilt"),
-        "fn echo(x: u8) -> u8 ensures result == x; { x }
-         fn answer(x: u8) -> u8 ensures result == 42; { 42 }",
+        "fn echo(x: u8) -> u8 requires x > 0; ensures result == x; { x }
+         fn answer(x: u8) -> u8 requires x > 0; ensures result == 42; { 42 }",
     )
     .unwrap();
     run(gilt, &["baseline", "bytes.gilt", "--out", "trusted.json"]);
@@ -60,7 +60,9 @@ fn link_one_archive_member_at_a_time() {
             format!(
                 r#"#include "program.h"
 int main(void) {{
-    uint8_t result = 0;
+    uint8_t result = 17;
+    if (gilt_v1_{name}(0, &result) != GILT_V1_PRECONDITION_FAILED || result != 17)
+        return 2;
     return gilt_v1_{name}(255, &result) != 0 || result != {expected};
 }}
 "#

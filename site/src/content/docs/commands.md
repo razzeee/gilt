@@ -246,18 +246,21 @@ runs the file nor repeats the source proof. It leaves `build.json` intact.
 ## Link a byte function from C
 
 On Linux x86-64, `--emit object` selects the production compiler's direct
-backend. It requires Z3 and accepts one `u8 -> u8` function without
-`requires`. The body must return the argument or a byte literal.
+backend. It requires Z3 and accepts one `u8 -> u8` or `bool -> bool`
+function with optional `requires` clauses. The body must return the
+argument or a literal of the same type.
 
 ```sh
-echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
+echo 'fn echo(x: u8) -> u8 requires x > 0; ensures result == x; { x }' > echo.gilt
 gilt baseline echo.gilt --out echo.json
 gilt build echo.gilt --baseline echo.json --emit object --out echo-lib
 cat > client.c <<'EOF'
 #include "program.h"
 int main(void) {
-    uint8_t result;
-    return gilt_v1_echo(255, &result) != 0 || result != 255;
+    uint8_t result = 17;
+    if (gilt_v1_echo(0, &result) != GILT_V1_PRECONDITION_FAILED || result != 17)
+        return 1;
+    return gilt_v1_echo(255, &result) != GILT_V1_OK || result != 255;
 }
 EOF
 cc -Iecho-lib client.c echo-lib/program.o -o client
@@ -268,12 +271,18 @@ The relocatable ELF object exports one global function, `gilt_v1_`
 followed by the source name. ABI version 1 uses the System V AMD64
 calling convention. The generated `program.h` declares an `int32_t`
 status, a `uint8_t` input and a `uint8_t *` output. The caller owns the
-output byte and must supply writable storage. A null pointer returns 1
-without writing. Success writes one byte and returns 0. The function
-never retains the pointer.
+output byte. Every non-null pointer must point to writable storage.
+The function never retains the pointer. Booleans use 0 for false and 1
+for true.
 
-The client exits with status 0 if the call succeeds and returns 255.
-The source proof covers all byte inputs. It does not validate the object.
+- `GILT_V1_INVALID_ARGUMENT` (1) means the output pointer was null or
+  the boolean input was outside 0 and 1.
+- `GILT_V1_PRECONDITION_FAILED` (2) means a `requires` clause failed.
+- `GILT_V1_OK` (0) means the call succeeded and wrote one byte.
+
+Errors leave the output unchanged. The client checks that zero fails and
+the next call returns 255. The source proof covers admitted inputs. It
+does not validate the object.
 
 Use `--emit staticlib` for one or more functions with the same restrictions.
 The compiler writes `program.h` and an indexed archive with one ELF object

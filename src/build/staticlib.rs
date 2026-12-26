@@ -14,7 +14,7 @@ pub(super) fn build(
     let mut offsets = Vec::new();
     let mut names = Vec::new();
     for (i, function) in program.functions.iter().enumerate() {
-        let (symbol, bytes) = object::emit(function, &mut header)?;
+        let (symbol, bytes) = object::emit(program, function, &mut header)?;
         names.extend(symbol.as_bytes());
         names.push(0);
         offsets.push(members.len());

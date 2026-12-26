@@ -342,11 +342,14 @@ Runtime checks remain.
   to be `passed` and match both digests to the build. Keep the JSON report
   separate from source proof and execution results.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
-  --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8`
-  function without `requires` returning the argument or a byte literal.
+  --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8` or
+  `bool -> bool` function returning the argument or a literal of the same
+  type. The function can declare `requires`.
   Link `program.o` and include `program.h`. The direct backend exports
   `int32_t gilt_v1_NAME(uint8_t, uint8_t *)` using System V AMD64.
-  Pass a writable output byte. Success returns 0 and a null pointer returns 1.
+  Pass a writable output byte. Use 0 and 1 for booleans. Success returns 0.
+  A null pointer or invalid boolean returns 1. A failed precondition returns
+  2. Errors leave the output unchanged.
   Use `--emit staticlib` for one or more such functions. Include `program.h`
   and link `libprogram.a` after the client objects.
 - For total pure functions without `requires`, `--target wasm` emits
