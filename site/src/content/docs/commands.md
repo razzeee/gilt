@@ -375,6 +375,29 @@ nm client | grep gilt_v1_
 
 The client exits with status 0. `nm` lists only `gilt_v1_echo`.
 
+Use `--emit sharedlib` for the same functions in a position-independent
+Linux x86-64 library. The generated `program.h` also declares
+`uint32_t gilt_abi_version(void)`. Check the version before calling an export:
+
+```sh
+gilt build bytes.gilt --baseline bytes.json --emit sharedlib --out shared
+python3 - <<'PY'
+import ctypes as c
+lib = c.CDLL("./shared/libprogram.so")
+lib.gilt_abi_version.restype = c.c_uint32
+assert lib.gilt_abi_version() == 1
+echo = lib.gilt_v1_echo
+echo.argtypes = [c.c_uint8, c.POINTER(c.c_uint8)]
+echo.restype = c.c_int32
+out = c.c_uint8(17)
+assert echo(0, c.byref(out)) == 2 and out.value == 17
+assert echo(255, c.byref(out)) == 0 and out.value == 255
+PY
+```
+
+This checks the loaded library's version and one successful call after a
+failed precondition.
+
 ## Select a test
 
 ```sh
