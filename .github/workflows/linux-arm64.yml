@@ -14,12 +14,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y z3
+      - run: sudo apt-get update && sudo apt-get install -y z3 libpcre2-dev
       - run: |
+          set -o pipefail
           test "$(uname -m)" = aarch64
-          cargo test --locked --test linux_arm64 --test arm64_library available -- --ignored --nocapture --test-threads=1 | tee execution.log
-          test "$(grep -c '"execution":"native".*"status":"passed"' execution.log)" = 4
+          cargo test --locked --test linux_arm64 --test arm64_library -- --include-ignored --nocapture --test-threads=1 | tee execution.log
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+
+          receipts = [json.loads(line[line.index("{"):]) for line in Path("execution.log").read_text().splitlines()
+                      if '"target":"linux-arm64"' in line]
+          assert len(receipts) == 4
+          for receipt in receipts:
+              assert receipt["execution"] == "native" and receipt["status"] == "passed"
+          libraries = {r["emit"]: r["artifacts"] for r in receipts if "emit" in r}
+          assert sorted(a["path"] for a in libraries["object"]) == ["echo/program.o", "flag/program.o"]
+          assert [a["path"] for a in libraries["sharedlib"]] == ["lib/libprogram.so"]
+          binaries = [r for r in receipts if "emit" not in r]
+          assert len(binaries) == 2 and all(r["byte_cases"] == 256 for r in binaries)
+          for artifact in binaries + libraries["object"] + libraries["sharedlib"]:
+              assert re.fullmatch("[0-9a-f]{64}", artifact["sha256"])
+          Path("execution.json").write_text(json.dumps(receipts, indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arm64-execution
-          path: execution.log
+          path: |
+            execution.log
+            execution.json

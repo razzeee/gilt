@@ -129,6 +129,7 @@ fn list_targets() {
     println!("native exe c {} gcc", status("gcc"));
     println!("native exe llvm {} clang", status("clang"));
     if DIRECT {
+        println!("linux-x86_64 alias native");
         println!("native exe direct available linux-x86_64");
         println!("native object direct available linux-x86_64");
         println!("native staticlib direct available linux-x86_64");
@@ -275,7 +276,8 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
     let library = emit.filter(|kind| matches!(*kind, "object" | "staticlib" | "sharedlib"));
     let local_x86 = host == "linux-x86_64";
     let resolve = !local_x86 && (library.is_some() || backend == Some("direct"));
-    let prefer_native = !resolve && (requested.contains(&"native") || requested.contains(&"all"));
+    let prefer_native =
+        local_x86 || (!resolve && (requested.contains(&"native") || requested.contains(&"all")));
     let mut supported = vec![
         (
             "native",

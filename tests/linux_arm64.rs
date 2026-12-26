@@ -58,7 +58,59 @@ fn direct_targets_share_one_atomic_publication() {
 
 #[test]
 #[ignore = "requires Z3 and GCC"]
-fn all_publishes_separate_host_and_arm64_executables() {
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+fn linux_host_alias_builds_once_alone_and_with_native() {
+    let arm = cfg!(target_arch = "aarch64");
+    let alias = if arm { "linux-arm64" } else { "linux-x86_64" };
+    for (options, target, backend) in [
+        (
+            vec!["--target", alias],
+            if arm { alias } else { "native" },
+            if arm { "direct" } else { "c" },
+        ),
+        (vec!["--target", alias, "--target", "native"], "native", "c"),
+        (
+            vec![
+                "--target",
+                "native",
+                "--target",
+                alias,
+                "--backend",
+                "direct",
+            ],
+            if arm { alias } else { "native" },
+            "direct",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let result = build(
+            temp.path(),
+            ID,
+            "fn id(x:u8)->u8 ensures result==x; {x}",
+            &options,
+        );
+        assert!(result.status.success(), "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["targets"], json!([target]));
+        assert_eq!(report["artifacts"].as_array().unwrap().len(), 1);
+        assert_eq!(report["artifacts"][0]["backend"], backend);
+        let input = temp.path().join("input");
+        fs::write(&input, "0 42\n").unwrap();
+        let output = Command::new(temp.path().join("app/program"))
+            .stdin(fs::File::open(input).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"42\n");
+    }
+}
+
+#[test]
+#[ignore = "requires Z3 and GCC"]
+fn all_publishes_each_platform_once() {
     let temp = tempfile::tempdir().unwrap();
     let output = build(
         temp.path(),
@@ -68,18 +120,29 @@ fn all_publishes_separate_host_and_arm64_executables() {
     );
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let host = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "aarch64") => "linux-arm64",
+        ("macos", "aarch64") => "macos-arm64",
+        ("macos", "x86_64") => "macos-x86_64",
+        ("windows", "x86_64") => "windows-x86_64",
+        ("windows", "aarch64") => "windows-arm64",
+        _ => "",
+    };
+    let mut expected = vec![
+        "native",
+        "web",
+        "wasm",
+        "linux-arm64",
+        "macos-arm64",
+        "macos-x86_64",
+        "windows-x86_64",
+        "windows-arm64",
+    ];
+    expected.retain(|name| *name != host);
+    assert_eq!(report["targets"], json!(expected));
     assert_eq!(
-        report["targets"],
-        json!([
-            "native",
-            "web",
-            "wasm",
-            "linux-arm64",
-            "macos-arm64",
-            "macos-x86_64",
-            "windows-x86_64",
-            "windows-arm64"
-        ])
+        report["artifacts"].as_array().unwrap().len(),
+        expected.len()
     );
     let dir = temp.path().join("app");
     for artifact in report["artifacts"].as_array().unwrap() {
@@ -90,11 +153,49 @@ fn all_publishes_separate_host_and_arm64_executables() {
         );
     }
     assert!(dir.join("program").is_file());
-    assert!(dir.join("linux-arm64/program").is_file());
-    assert!(dir.join("macos-arm64/program").is_file());
-    assert!(dir.join("macos-x86_64/program").is_file());
-    assert!(dir.join("windows-x86_64/program.exe").is_file());
-    assert!(dir.join("windows-arm64/program.exe").is_file());
+    for target in [
+        "linux-arm64",
+        "macos-arm64",
+        "macos-x86_64",
+        "windows-x86_64",
+        "windows-arm64",
+    ] {
+        let file = if target.starts_with("windows") {
+            "program.exe"
+        } else {
+            "program"
+        };
+        assert_eq!(
+            dir.join(target).join(file).is_file(),
+            target != host,
+            "{target}"
+        );
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    {
+        let alias = if cfg!(target_arch = "aarch64") {
+            "linux-arm64"
+        } else {
+            "linux-x86_64"
+        };
+        let other = tempfile::tempdir().unwrap();
+        let result = build(
+            other.path(),
+            ID,
+            "fn id(x:u8)->u8 ensures result==x; {x}",
+            &["--target", "all", "--target", alias],
+        );
+        assert!(result.status.success(), "{result:?}");
+        let combined: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(combined["targets"], report["targets"]);
+        assert_eq!(
+            combined["artifacts"].as_array().unwrap().len(),
+            expected.len()
+        );
+    }
 }
 
 #[test]

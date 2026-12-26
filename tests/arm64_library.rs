@@ -1,6 +1,6 @@
 use std::{fs, path::Path, process::Command};
 
-fn build(dir: &Path, name: &str, source: &str, kind: &str) {
+fn build(dir: &Path, name: &str, source: &str, kind: &str) -> (String, String) {
     let file = format!("{name}.gilt");
     let baseline = format!("{name}.json");
     let echo = "fn echo(x:u64)->u64 requires x>0; ensures result==x; {x}";
@@ -68,6 +68,11 @@ fn build(dir: &Path, name: &str, source: &str, kind: &str) {
             )
         );
     }
+    let artifact = artifacts.iter().find(|a| a["path"] == file).unwrap();
+    (
+        format!("{name}/{file}"),
+        artifact["sha256"].as_str().unwrap().to_owned(),
+    )
 }
 
 #[test]
@@ -143,19 +148,21 @@ fn client(kind: &str, compile: &str) {
     let dir = temp.path();
     let echo = "fn echo(x: u64) -> u64 requires x > 0; ensures result == x; { x }";
     let flag = "fn flag(x: bool) -> bool requires x; { x }";
-    if kind == "sharedlib" {
-        build(
+    let artifacts = if kind == "sharedlib" {
+        vec![build(
             dir,
             "lib",
             &format!(
                 "{echo}\n{flag}\nfn high(x: u64) -> u64 {{ 18446744073709551615 }}\nfn byte(x: u8) -> u8 {{ 255 }}"
             ),
             kind,
-        );
+        )]
     } else {
-        build(dir, "echo", echo, kind);
-        build(dir, "flag", flag, kind);
-    }
+        vec![
+            build(dir, "echo", echo, kind),
+            build(dir, "flag", flag, kind),
+        ]
+    };
     fs::write(
         dir.join("client.c"),
         r#"#ifdef SHARED
@@ -242,8 +249,27 @@ int main(void) {
     };
     let status = runner.status().unwrap();
     assert!(status.success(), "{status}");
+    let artifacts = artifacts
+        .into_iter()
+        .map(|(path, sha256)| {
+            assert_eq!(
+                gilt::baseline::hash(fs::read(dir.join(&path)).unwrap()),
+                sha256
+            );
+            serde_json::json!({"path":path,"sha256":sha256})
+        })
+        .collect::<Vec<_>>();
+    let execution = if std::env::var_os("GILT_ARM64_IMAGE").is_some() {
+        if cfg!(target_arch = "aarch64") {
+            "container"
+        } else {
+            "emulated"
+        }
+    } else {
+        "native"
+    };
     println!(
         "{}",
-        serde_json::json!({"target":"linux-arm64","emit":kind,"execution":if std::env::var_os("GILT_ARM64_IMAGE").is_some() {"container"}else{"native"},"status":"passed"})
+        serde_json::json!({"target":"linux-arm64","emit":kind,"execution":execution,"artifacts":artifacts,"status":"passed"})
     );
 }

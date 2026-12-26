@@ -323,7 +323,8 @@ Runtime checks remain.
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.
   Production builds combine host aliases and check an explicit backend
-  for each target. On Linux ARM64, `--emit object` and `--emit sharedlib`
+  for each target. Use `linux-x86_64` as an alias for `native` on Linux
+  x86-64. On Linux ARM64, `--emit object` and `--emit sharedlib`
   select the ARM64 backend by default.
   `--target web` and `--target wasm` default to `--emit module`.
   Repeat `--target` to select several targets. `--target all` includes
