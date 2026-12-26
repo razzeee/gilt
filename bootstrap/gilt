@@ -65,9 +65,9 @@ bootstrap() {
     done
     "$dir/compiler" "$dir/scan.gilt" scanner > "$dir/scan.in"
     "$dir/scan" "$tmp/input" 0 0 > "$tmp/events"
-    "$dir/rules" "$tmp/input" "$tmp/events" > "$tmp/rules.c"
-    "${CC:-gcc}" -std=c11 -O2 "$tmp/rules.c" -o "$tmp/enumerate"
-    "$tmp/enumerate" > "$tmp/answers"
+    if ! "$dir/rules" "$tmp/input" "$tmp/events" > "$tmp/answers"; then
+        die "scanner rule enumeration failed: $(tail -n 1 "$tmp/answers")"
+    fi
     "$dir/tables" "$tmp/answers" classes > "$dir/byte_classes.in"
     "$dir/tables" "$tmp/answers" operators > "$dir/operator_pairs.in"
     "$dir/tables" "$tmp/answers" precedence > "$dir/precedence.in"

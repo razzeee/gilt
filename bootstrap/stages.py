@@ -75,7 +75,7 @@ def bootstrap(seed, work, from_stage=False):
     return compilers, report
 
 
-def translate_rules(work, source):
+def evaluate_rules(work, source):
     events = source.with_suffix(".events")
     with events.open("wb") as stream:
         subprocess.run([work / "scan", source, "0", "0"], stdout=stream, timeout=5, check=True)
@@ -83,21 +83,17 @@ def translate_rules(work, source):
 
 
 def run_rules(work, source, expected_failure=None):
-    translation = translate_rules(work, source)
-    translation.check_returncode()
-    exe = work / f"enumerate-{source.stem}"
-    subprocess.run(["gcc", "-std=c11", "-O2", "-x", "c", "-", "-o", exe],
-                   input=translation.stdout, check=True, timeout=30)
-    run = subprocess.run([exe], capture_output=True, timeout=5)
-    if run.returncode == 2:
-        start, end, x, y, result = map(int, run.stderr.split())
+    run = evaluate_rules(work, source)
+    answers, marker, failure = run.stdout.partition(b"failed ")
+    if run.returncode == 2 and marker:
+        start, end, x, y, result = map(int, failure.split())
         inputs = [x] if y == 256 else [x, y]
         expression = source.read_bytes()[start:end].decode()
         if (expression, inputs, result) != expected_failure:
             raise ValueError(f"{source.name}:{start}: `{expression}` failed for {inputs}, result {result}")
     elif run.returncode or expected_failure is not None:
         raise ValueError(f"{source.name}: unexpected exit {run.returncode}")
-    return run.stdout
+    return answers
 
 
 def check_rules(work):
@@ -122,7 +118,7 @@ def check_rules(work):
         valid.replace("x:u8", "x:u8,x:u8"),
     ]:
         source.write_text(bad)
-        if translate_rules(work, source).returncode != 2:
+        if evaluate_rules(work, source).returncode != 2:
             raise ValueError(f"expected rejection of {bad!r}")
 
 

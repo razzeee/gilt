@@ -132,7 +132,7 @@ fail on four spaces. Four steps pass the proof and all 80 combinations
 of window length and space or letter patterns.
 
 The [bootstrap compiler](../bootstrap/compiler.gilt) compiles its own
-source, the [scanner](../bootstrap/scan.gilt), the [rule compiler](../bootstrap/rules.gilt)
+source, the [scanner](../bootstrap/scan.gilt), the [rule evaluator](../bootstrap/rules.gilt)
 and the [table generator](../bootstrap/tables.gilt).
 Its C target accepts integer variables, fixed arrays, expressions, branches,
 loops, line input, arguments, assertions and output. It accepts up to 65,536
@@ -173,12 +173,13 @@ with a trusted stage executable and give the driver a new output directory:
 python3 bootstrap/stages.py --from-stage target/stages/stage2 target/rebuild
 ```
 
-The rule compiler reads the scanner's byte ranges and checks functions with
+The rule evaluator reads the scanner's byte ranges and checks functions with
 one or two `u8` inputs, a `bool` or `u8` result and at least one `ensures`.
 It supports comparisons, `&&`, `||`, conditionals and calls to earlier
-one-argument functions. The generated C checks each postcondition as it
-enumerates the inputs. A test changes a predicate at the boundary and
-requires the executable to stop at byte 128.
+one-argument functions. Once built, `rules` enumerates the inputs and checks
+each postcondition without invoking GCC. A test changes a predicate at the
+boundary and requires `rules` to report the failing expression's byte range
+and input 128.
 
 The standalone run compares the scanner and tables with the checked-in
 files. `generate.py --check` also compares all 197,888 results with stage
