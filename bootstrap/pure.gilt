@@ -16,6 +16,7 @@ program {
         size = size + 1;
     }
     let word[16384];
+    let decreases[16384];
     let first[16384];
     let last[16384];
     let prec[16384];
@@ -66,6 +67,7 @@ program {
                     j = start;
                     while j < end && j - start < 8 { w = w * 256 + data[j]; j = j + 1; }
                     if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+                        decreases[tokens] = w == 7234297719418876773 && end-start == 9 && data[end-1] == 115;
                         if j < end || (w != fn_kw && w != test_kw && w != if_kw && w != else_kw && w != requires_kw && w != ensures_kw && w != result_kw && w != true_kw && w != false_kw && w != boolean && w != small && w != wide) {
                             w = names + tokens;
                             let prev = 0;
@@ -101,6 +103,7 @@ program {
     }
     assert(field == 0 && depth == 0);
     let functions[16384];
+    let recursive[16384];
     let tests[16384];
     let arity[16384];
     let ret[16384];
@@ -184,6 +187,15 @@ program {
             pos = pos + 1;
             if req { post = pos; }
         }
+        let tail = decreases[pos];
+        recursive[id] = tail;
+        let measure = 0;
+        if tail {
+            assert(test == 0 && word[pos+2] == 59);
+            while measure < count && param_name[measure] != word[pos+1] { measure = measure+1; }
+            assert(measure < count && params[begin+measure] != boolean);
+            pos = pos+3;
+        }
         assert(word[pos] == 123);
         if baseline {
             j = header;
@@ -222,8 +234,15 @@ program {
                 j = j+1;
             }
         }
+        let pass = 1;
+        if smt && tail { pass = 0; }
+        let passes = 2 + (smt && tail);
+        while pass < passes {
         if smt {
-            write("(define-fun f"); write(id); write(" ((dummy R)");
+            if pass == 0 { write("(define-fun contract"); }
+            if pass == 1 { write("(define-fun f"); }
+            if pass == 2 { write("(define-fun-rec recur"); }
+            write(id); write(" ((dummy R)");
         }
         if js || native {
             if js { write("function f"); }
@@ -285,10 +304,34 @@ program {
                     write("(num 1)");
                     j = 0;
                     while j < before { write(")"); j = j + 1; }
-                    print(")) (let ((result ");
+                    print("))");
+                    if pass == 2 {
+                        write("(ite (and (holds pre) (or (= (val dummy) (- 1)) (< (val a");
+                        write(measure); write(") (val dummy)))");
+                        j = 0;
+                        while j < count {
+                            write("(inside a"); write(j); write(" "); write(limits[begin+j]); write(")");
+                            j = j+1;
+                        }
+                        print(")");
+                    }
+                    print("(let ((result ");
                 }
-                if native { write("return "); }
+                if native && tail == 0 { write("return "); }
                 if js { write("const result="); }
+                if tail && (native || js) {
+                    if js {
+                        write("((");
+                        j = 0;
+                        while j < count {
+                            if j > 0 { write(","); }
+                            write("a"); write(j);
+                            j = j+1;
+                        }
+                        write(")=>{");
+                    }
+                    print("for(;;){");
+                }
             } else {
                 while word[hi] != 59 { hi = hi + 1; }
                 at = hi + 1;
@@ -296,6 +339,7 @@ program {
                 if js { write("if(!("); }
             }
             let nodes = 1;
+            let self_call = 0;
             left[0] = lo;
             right[0] = hi;
             let n = 0;
@@ -349,7 +393,14 @@ program {
                         } else {
                             if b > a+1 {
                                 assert(atom >= names && atom < names+tokens && word[a+1] == 40 && close[a+1] == b-1);
-                                let callee = functions[atom-names]-1;
+                                let callee = id;
+                                if tail && atom == name+names {
+                                    assert(body && self_call == 0 && operator[0] == if_kw && (n == 2 || n == 3));
+                                    self_call = n;
+                                } else {
+                                    assert(functions[atom-names] > 0);
+                                    callee = functions[atom-names]-1;
+                                }
                                 operator[n] = 2;
                                 index[n] = callee;
                                 ty[n] = ret[callee];
@@ -394,6 +445,7 @@ program {
                 if spec && ty[n] != boolean { ty[n] = 0; }
                 n = n+1;
             }
+            if tail && body { assert(self_call > 0); }
             while n > 0 {
                 n = n-1;
                 let op = operator[n];
@@ -444,14 +496,18 @@ program {
                 }
                 n = n+1;
             }
+            if pass == 0 && body { write("dummy"); }
             if smt || js || (native && body) {
                 stack[0] = 0;
                 cursor[0] = 0;
                 depth = 1;
+                if pass == 0 && body { depth = 0; }
                 while depth > 0 {
                     n = stack[depth-1];
                     let op = operator[n];
                     let part = cursor[depth-1];
+                    let loop_root = body && tail && smt == 0 && n == 0;
+                    let update = self_call > 0 && n == self_call && smt == 0;
                     let arithmetic = op == 43 || op == 45 || op == 42 || op == 47 || op == 37;
                     let limit = 0;
                     if spec == 0 {
@@ -476,8 +532,18 @@ program {
                             if smt { write(")"); }
                         }
                         if op == 2 {
-                            if smt { write("(f"); write(index[n]); write(" (num 0)"); }
-                            else { write("f"); write(index[n]); write("("); }
+                            if smt {
+                                if self_call == n && self_call > 0 && pass == 1 {
+                                    write("(step"); write(id); write(" dummy a"); write(measure);
+                                } else {
+                                    if recursive[index[n]] {
+                                        write("(recur"); write(index[n]);
+                                        if index[n] == id { write(" a"); write(measure); } else { write(" (num (- 1))"); }
+                                    } else { write("(f"); write(index[n]); write(" (num 0)"); }
+                                }
+                            } else {
+                                if update == 0 { write("f"); write(index[n]); write("("); }
+                            }
                         } else {
                             if degree[n] > 0 {
                                 if smt {
@@ -489,6 +555,7 @@ program {
                                         if js { write("n"); } else { write("ULL"); }
                                         write(",");
                                     } else {
+                                        if loop_root { write("if"); }
                                         write("(");
                                         if op == 33 { write("!"); }
                                     }
@@ -497,11 +564,20 @@ program {
                         }
                     }
                     if part < degree[n] {
+                        if update {
+                            if js { write("const "); } else { write("U "); }
+                            write("next"); write(part); write("=");
+                        }
                         if smt { write(" "); } else {
                             if part > 0 {
-                                if op == 2 || arithmetic { write(","); }
+                                if (op == 2 && update == 0) || arithmetic { write(","); }
                                 if op == if_kw {
-                                    if part == 1 { write("?"); } else { write(":"); }
+                                    if loop_root {
+                                        if part == 1 { write("){"); } else { write(";}else{"); }
+                                        if part+1 != self_call { write("return "); }
+                                    } else {
+                                        if part == 1 { write("?"); } else { write(":"); }
+                                    }
                                 }
                                 if op == 31868 { write("||"); }
                                 if op == 9766 { write("&&"); }
@@ -518,8 +594,32 @@ program {
                         cursor[depth] = 0;
                         depth = depth+1;
                     } else {
-                        if degree[n] > 0 || op == 2 { write(")"); }
+                        if update {
+                            write("if(next"); write(measure); write(">=a"); write(measure); write(")");
+                            if js { print("throw new RangeError('decreases');"); } else { print("__builtin_trap();"); }
+                            j = 0;
+                            while j < count {
+                                write("a"); write(j); write("=next"); write(j); print(";");
+                                j = j+1;
+                            }
+                            write("continue");
+                        }
+                        if loop_root {
+                            print(";}}");
+                            if js {
+                                write("})(");
+                                j = 0;
+                                while j < count {
+                                    if j > 0 { write(","); }
+                                    write("a"); write(j);
+                                    j = j+1;
+                                }
+                                write(")");
+                            }
+                        }
+                        if loop_root == 0 && update == 0 && (degree[n] > 0 || op == 2) { write(")"); }
                         depth = depth-1;
+                        if depth > 0 && self_call > 0 && stack[depth-1] == self_call && smt == 0 { print(";"); }
                     }
                 }
                 if smt {
@@ -544,7 +644,22 @@ program {
             write("(num 1)");
             j = 0;
             while j < after { write(")"); j = j+1; }
-            print("))))");
+            if pass == 2 { print(")) invalid)))"); } else { print("))))"); }
+            if pass == 0 {
+                write("(define-fun step"); write(id); write(" ((dummy R)(old R)");
+                j = 0;
+                while j < count { write("(a"); write(j); write(" R)"); j = j+1; }
+                write(") R (smaller old a"); write(measure); write(" ");
+                if result_type == wide { write(maximum); }
+                if result_type == small { write(255); }
+                if result_type == boolean { write(1); }
+                write(" (contract"); write(id); write(" dummy");
+                j = 0;
+                while j < count { write(" a"); write(j); j = j+1; }
+                print(")))");
+            }
+        }
+        if smt && pass == 1 {
             print("(push)");
             j = 0;
             while j < count {
@@ -552,7 +667,9 @@ program {
                 write("(assert (and (<= 0 x"); write(j); write(") (<= x"); write(j); write(" "); write(limits[begin+j]); print(")))");
                 j = j+1;
             }
-            write("(define-fun answer () R (f"); write(id); write(" (num 0)");
+            if tail { print("(declare-const hypothesis Int)"); }
+            write("(define-fun answer () R (f"); write(id);
+            if tail { write(" (num hypothesis)"); } else { write(" (num 0)"); }
             j = 0;
             while j < count { write(" (num x"); write(j); write(")"); j = j+1; }
             print("))");
@@ -563,6 +680,7 @@ program {
                 print("(assert (admitted answer))");
                 print("(check-sat)");
                 print("(pop)");
+                if tail { print("(assert (given answer))"); }
                 print("(assert (or (not (defined answer)) (and (admitted answer) (not (safe answer)))))");
             }
             print("(check-sat)");
@@ -587,6 +705,8 @@ program {
                 while j < last[label] { emit(data[j]); j = j+1; }
                 write(" f"); print(id);
             }
+        }
+        pass = pass+1;
         }
         if test == 0 { functions[name] = id+1; }
         pos = close[pos]+1;

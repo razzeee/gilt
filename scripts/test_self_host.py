@@ -152,3 +152,55 @@ class SelfHost(unittest.TestCase):
         """
         output = run("node", "--input-type=module", "-e", js, cwd=self.out, input=inputs, check=True)
         self.assertEqual(output.stdout, answers)
+
+    def test_tail_induction_and_simultaneous_updates(self):
+        source = (ROOT / "examples/tail.gilt").read_text()
+        self.trusted.write_text(source)
+        for mutant in [
+            source.replace("{ a } else { swap", "{ b } else { swap"),
+            source.replace("n - 1", "n - 2"),
+            source.replace("n - 1", "n"),
+            source.replace(", b, a)", ", a, b)"),
+            source.replace("decreases n", "decreases a"),
+            source.replace("swap((n - 1)", "1 + swap((n - 1)"),
+        ]:
+            self.source.write_text(mutant)
+            self.assertNotEqual(self.build().returncode, 0)
+            self.assertFalse(self.out.exists())
+        self.source.write_text(source)
+        wasm = shutil.which("clang") and shutil.which("wasm-ld")
+        self.build("all" if wasm else "both", check=True)
+        requests = "".join(f"0 {n} {MAX} 20\n" for n in (0, 1, 1000000, 1000001))
+        values = f"{MAX}\n20\n{MAX}\n20\n"
+        native = run("sh", "-c", "ulimit -s 256 && exec ./program", cwd=self.out,
+                     input=requests, check=True)
+        self.assertEqual(native.stdout, values)
+        js = """
+        import {swap} from './program.mjs';
+        import {existsSync,readFileSync} from 'node:fs';
+        const wasm = existsSync('program.wasm') &&
+          (await WebAssembly.instantiate(readFileSync('program.wasm'))).instance.exports;
+        const max = (1n<<64n)-1n;
+        for(const n of [0n,1n,1000000n,1000001n]){
+            const v = swap(n,max,20n);
+            if(wasm && BigInt.asUintN(64,wasm.swap(n,max,20n))!==v) throw Error(String(n));
+            console.log(String(v));
+        }
+        """
+        output = run("node", "--stack-size=256", "--input-type=module", "-e", js,
+                     cwd=self.out, check=True)
+        self.assertEqual(output.stdout, values)
+
+    def test_step_preserves_precondition(self):
+        text = """fn add(n:u64,a:u64)->u64
+            requires n+a<=18446744073709551615;
+            ensures result==n+a;
+            decreases n;
+            { if n>0 { add(n-1,a+1) } else { a } }"""
+        self.source.write_text(text.replace("requires n+", "requires n!=1; requires n+"))
+        self.assertNotEqual(run(self.tool, "prove", self.source).returncode, 0)
+        self.source.write_text(text)
+        self.trusted.write_text(text)
+        self.build(check=True)
+        self.assertEqual(run(self.out / "program", input="0 1000000 5\n", check=True).stdout,
+                         "1000005\n")
