@@ -1,3 +1,4 @@
+import hashlib
 import itertools
 import json
 import os
@@ -188,6 +189,24 @@ class SelfHost(unittest.TestCase):
             built = run(*command, env=env, check=True)
             self.assertIn("backend: direct", built.stderr)
             program = self.out / "program"
+            report = json.loads((self.out / "build.json").read_bytes())
+            for name, path in [("source", self.source), ("baseline", self.trusted)]:
+                self.assertEqual(report[f"{name}_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(report["source_proof"]["status"], "passed")
+            self.assertFalse(report["executables_validated"])
+            components = ("gilt compiler scan pure elf lower scalar.h scalar.mjs "
+                          "scalar.smt2 baseline.mjs native_io.c runtime.c").split()
+            manifest = "".join(
+                f"{hashlib.sha256((self.tool.parent / name).read_bytes()).hexdigest()}  {name}\n"
+                for name in components
+            )
+            self.assertEqual(report["compiler_sha256"], hashlib.sha256(manifest.encode()).hexdigest())
+            artifact, = report["artifacts"]
+            self.assertEqual(artifact["sha256"], hashlib.sha256(program.read_bytes()).hexdigest())
+            self.assertEqual(artifact["backend"], "direct")
+            self.assertEqual(artifact["abi"], "x86_64-linux")
+            self.assertEqual(artifact["execution"], "startup-only")
+            self.assertEqual(artifact["translation_validation"], "not-run")
             self.assertEqual(run(program, input=inputs, env=env, check=True).stdout,
                              "".join(f"{x}\n" for x in expected))
             self.assertEqual(run(program, input="0 256", env=env).returncode, 4)

@@ -361,6 +361,14 @@ reviewed source file to build without Node. The initial C bootstrap and C
 rebuilds need GCC. An installed Linux x86-64 stage can rebuild without
 GCC with `rebuild NEW_DIRECTORY --backend direct`.
 
+The initial bootstrap links the stage to the host's `sha256sum` utility.
+Keep that path available when moving a stage. Standalone `build` and
+`runtime` write `build.json` with the source, baseline and artifact
+digests. `compiler_sha256` hashes the stage's component checksum list.
+`startup-only` records a successful launch or module load. It says
+nothing about results for particular inputs. The Wasm module remains
+unexecuted. `runtime` records the source proof as `not-run`.
+
 ```sh
 echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt
 cp reviewed.gilt single.gilt

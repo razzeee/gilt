@@ -29,6 +29,43 @@ publish() {
     mv -Tn -- "$tmp/out" "$out"
     [ ! -d "$tmp/out" ] || die "output already exists: $out"
 }
+digest() {
+    sum=$("$root/sha256sum" < "$1") || die "cannot hash $1"
+    printf '%s' "${sum%% *}"
+}
+artifact() {
+    hash=$(digest "$tmp/out/$1")
+    printf '%s{"path":"%s","target":"%s","backend":"%s","abi":"%s","execution":"%s","translation_validation":"not-run","sha256":"%s"}' \
+        "$separator" "$1" "$2" "$3" "$4" "$5" "$hash"
+    separator=,
+}
+evidence() {
+    (cd "$root" && ./sha256sum gilt compiler scan pure elf lower scalar.h scalar.mjs \
+        scalar.smt2 baseline.mjs native_io.c runtime.c) > "$tmp/components"
+    compiler_hash=$(digest "$tmp/components")
+    source_hash=$(digest "$tmp/input")
+    baseline=null proof=not-run separator=
+    if [ "$1" = build ]; then
+        reviewed_hash=$(digest "$tmp/reviewed")
+        baseline="\"$reviewed_hash\""
+        proof=passed
+    fi
+    {
+        printf '{"compiler":"gilt standalone","compiler_sha256":"%s","source_sha256":"%s","baseline_sha256":%s,"source_proof":{"status":"%s"},"executables_validated":false,"artifacts":[' \
+            "$compiler_hash" "$source_hash" "$baseline" "$proof"
+        if [ -n "$native" ]; then
+            abi=x86_64-linux
+            if [ "$backend" != direct ]; then
+                abi=$("${CC:-gcc}" -dumpmachine)
+                case "$abi" in ''|*[!a-zA-Z0-9._-]*) die "invalid native ABI" ;; esac
+            fi
+            artifact program native "${backend:-c}" "$abi" "$2"
+        fi
+        if [ -n "$web" ]; then artifact program.mjs web javascript es-module startup-only; fi
+        if [ -n "$wasm" ]; then artifact program.wasm wasm c wasm32 not-run; fi
+        printf ']}\n'
+    } > "$tmp/out/build.json"
+}
 compile() {
     "$1" "$2" c > "$tmp/code.c"
     "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" "$tmp/code.c" -o "$3"
@@ -68,6 +105,12 @@ bootstrap() {
         io=$root/../src/native_io.c
     fi
     dir=$tmp/out
+    if [ -x "$root/sha256sum" ]; then
+        cp -P "$root/sha256sum" "$dir/"
+    else
+        checksum=$(command -v sha256sum) || die "bootstrap requires sha256sum"
+        case "$checksum" in /*) ln -s "$checksum" "$dir/sha256sum" ;; *) die "expected absolute sha256sum path" ;; esac
+    fi
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.mjs" "$runtime" "$io" "$dir/"
@@ -343,6 +386,7 @@ case ${1:-} in
                 -std=c11 -O2 -include "$root/scalar.h" -c "$tmp/wasm.c" -o "$tmp/wasm.o"
             wasm-ld --no-entry "$tmp/wasm.o" -o "$tmp/out/program.wasm"
         fi
+        evidence build startup-only
         publish
         ;;
     runtime)
@@ -356,19 +400,21 @@ case ${1:-} in
         fi
         [ "$#" = 2 ] && [ "$1" = --out ] || die "expected --out OUTPUT"
         stage "$2"
+        cp -- "$source" "$tmp/input"
         case "$backend" in
             direct)
                 direct_host || die "direct requires Linux x86-64"
-                cp -- "$source" "$tmp/input"
                 compile_direct "$tmp/input" "$tmp/out/program" "$source"
                 echo "backend: direct" >&2
                 ;;
             c)
                 runtime=$root/runtime.c
-                compile "$root/compiler" "$source" "$tmp/out/program"
+                compile "$root/compiler" "$tmp/input" "$tmp/out/program"
                 ;;
             *) die "unsupported backend $backend" ;;
         esac
+        native=1 web= wasm=
+        evidence runtime not-run
         publish
         ;;
     --help|-h) usage ;;

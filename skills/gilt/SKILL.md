@@ -437,6 +437,9 @@ Runtime checks remain.
   Each entry names the target, backend and ABI. A null `baseline_sha256`
   means the build used no reviewed baseline. By default, `execution` and
   `translation_validation` stay at `not-run` even when `source_proof` passes.
+  For standalone builds, `compiler_sha256` covers the stage component
+  checksums. `execution: startup-only` means the compiler started the
+  program or loaded the module. Check outputs separately.
 - Add `--require-translation-validation` to a production `build` with
   `--backend direct` to check the staged Linux x86-64 executable before
   publication. All artifacts must pass. `--translation-timeout-ms N` limits
