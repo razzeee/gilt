@@ -271,6 +271,30 @@ class SelfHost(unittest.TestCase):
                 self.assertEqual(run(app / "program", str(x), check=True).stdout, expected)
             self.assertNotEqual(run(app / "program", "256").returncode, 0)
 
+    def test_options_cannot_be_paths(self):
+        self.source.write_text("program { assert(0); }")
+        self.trusted.write_text("fn id(x:u8)->u8 ensures result==x; {x}")
+        candidate = self.work / "policy.gilt"
+        candidate.write_text("fn id(x:u8)->u8 ensures result==x; {x}")
+        original = set(self.work.iterdir())
+        for args in [
+            ("runtime", self.source, "--out"),
+            ("runtime", self.source, "--backend", "direct", "--out"),
+            ("runtime", self.source, "--backend"),
+            ("baseline", candidate, "--out"),
+            ("prove", candidate, "--baseline"),
+            ("build", candidate, "--baseline", self.trusted, "--out"),
+            ("build", candidate, "--out", self.out, "--baseline"),
+            ("rebuild",),
+            ("bootstrap",),
+        ]:
+            for value in [("--verify",), ("-x",), ("",), ()]:
+                with self.subTest(args=args, value=value):
+                    result = run(self.tool, *args, *value, cwd=self.work)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("expected", result.stderr)
+                    self.assertEqual(set(self.work.iterdir()), original)
+
     def test_target_listing_and_build_diagnostics(self):
         env = dict(os.environ, CC="missing-cc", GILT_Z3="missing-z3")
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout

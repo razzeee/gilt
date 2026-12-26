@@ -19,7 +19,11 @@ gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|a
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 EOF
 }
+value() {
+    case "${2:-}" in ''|-*) die "expected a value for $1" ;; esac
+}
 stage() {
+    value OUTPUT "$1"
     [ ! -e "$1" ] && [ ! -L "$1" ] || die "output already exists: $1"
     out=$1
     tmp=$(mktemp -d -- "$(dirname -- "$out")/.gilt.XXXXXXXX")
@@ -230,13 +234,12 @@ require_tool() {
     command -v "$2" >/dev/null 2>&1 || die "$1: missing $2"
 }
 build_options() {
-    [ "$#" -ge 1 ] || die "expected build SOURCE"
+    value SOURCE "${1:-}"
     source=$1
     shift
     reviewed= requested= emit= output= backend=
     while [ "$#" -gt 0 ]; do
-        [ "$#" -ge 2 ] || die "expected a value for $1"
-        case "$2" in ''|--*) die "expected a value for $1" ;; esac
+        value "$1" "${2:-}"
         case "$1" in
             --baseline) [ -z "$reviewed" ] || die "repeated $1"; reviewed=$2 ;;
             --target)
@@ -281,13 +284,14 @@ case ${1:-} in
         backend=c
         case "$#" in
             2) stage "$2"; bootstrap ;;
-            3) stage "$3"; bootstrap "$2" ;;
+            3) value STAGE "$2"; stage "$3"; bootstrap "$2" ;;
             *) die "expected [STAGE] OUTPUT" ;;
         esac
         ;;
     rebuild)
         backend=c
         if [ "$#" = 4 ] && [ "$3" = --backend ]; then
+            value --backend "$4"
             backend=$4
             case "$backend" in c|direct) ;; *) die "unsupported backend $backend" ;; esac
         elif [ "$#" != 2 ]; then
@@ -298,6 +302,7 @@ case ${1:-} in
         ;;
     samples)
         [ "$#" = 2 ] || die "expected SOURCE"
+        value SOURCE "$2"
         source=$2
         tmp=$(mktemp -d)
         scan
@@ -311,6 +316,8 @@ case ${1:-} in
         ;;
     baseline)
         [ "$#" = 4 ] && [ "$3" = --out ] || die "expected SOURCE --out FILE"
+        value SOURCE "$2"
+        value --out "$4"
         source=$2
         tmp=$(mktemp -d -- "$(dirname -- "$4")/.gilt.XXXXXXXX")
         scan
@@ -319,6 +326,7 @@ case ${1:-} in
         ;;
     fmt)
         [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --check ]; } || die "expected SOURCE [--check]"
+        value SOURCE "$2"
         source=$2
         [ -f "$source" ] && [ ! -L "$source" ] || die "expected a regular file"
         tmp=$(mktemp -d -- "$(dirname -- "$source")/.gilt.XXXXXXXX")
@@ -335,10 +343,11 @@ case ${1:-} in
         reviewed=
         if [ "$#" = 4 ] && [ "$3" = --baseline ]; then
             reviewed=$4
-            [ -n "$reviewed" ] || die "missing reviewed source"
+            value --baseline "$reviewed"
         else
             [ "$#" = 2 ] || die "expected SOURCE [--baseline REVIEWED_SOURCE]"
         fi
+        value SOURCE "$2"
         source=$2
         tmp=$(mktemp -d)
         verify
@@ -391,11 +400,13 @@ case ${1:-} in
         ;;
     runtime)
         shift
-        source=${1:?expected SOURCE}
+        value SOURCE "${1:-}"
+        source=$1
         shift
         backend=c
         if [ "${1:-}" = --backend ]; then
-            backend=${2:?expected backend}
+            value --backend "${2:-}"
+            backend=$2
             shift 2
         fi
         [ "$#" = 2 ] && [ "$1" = --out ] || die "expected --out OUTPUT"
