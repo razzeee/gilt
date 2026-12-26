@@ -323,6 +323,41 @@ PY
 This checks the loaded library's version and one successful call after a
 failed precondition.
 
+## Call a Linux ARM64 library
+
+The production compiler writes `program.h` and either `program.o` for one
+function or `libprogram.so` for one or more functions. Both use AAPCS64
+and the status codes above. The same byte and boolean functions work on
+ARM64. A `u64 -> u64` function can return its argument or a literal and
+optionally require that the argument is greater than zero. Pass a writable
+`uint64_t` for its result.
+
+```sh
+echo 'fn echo(x: u64) -> u64 requires x > 0; ensures result == x; { x }' > wide.gilt
+gilt baseline wide.gilt --out wide.json
+gilt build wide.gilt --baseline wide.json --target linux-arm64 --emit object --out obj
+gilt build wide.gilt --baseline wide.json --target linux-arm64 --emit sharedlib --out lib
+```
+
+Run the following on Linux ARM64 to check that both builds preserve all
+64 bits after a rejected call:
+
+```sh
+cat > wide.c <<'EOF'
+#include "program.h"
+int main(void) {
+    uint64_t out = 17;
+    if (gilt_v1_echo(0, &out) != GILT_V1_PRECONDITION_FAILED || out != 17)
+        return 1;
+    return gilt_v1_echo(UINT64_MAX, &out) != GILT_V1_OK || out != UINT64_MAX;
+}
+EOF
+cc -Iobj wide.c obj/program.o -o direct
+./direct
+cc -Ilib wide.c -Llib -lprogram -o shared-client
+LD_LIBRARY_PATH=./lib ./shared-client
+```
+
 ## Select a test
 
 ```sh

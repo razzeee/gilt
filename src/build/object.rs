@@ -77,6 +77,20 @@ fn lower(
             .into());
         }
     };
+    let statuses = statuses(program, function, argument, *ty)?;
+    let symbol = format!("gilt_v1_{}", function.name);
+    header.push_str(&format!(
+        "int32_t {symbol}(uint8_t input, uint8_t *output);\n"
+    ));
+    Ok(code(symbol, store, statuses))
+}
+
+pub(super) fn statuses(
+    program: &Program,
+    function: &Function,
+    argument: &str,
+    ty: Type,
+) -> Result<[u8; 256], String> {
     let mut statuses = [INVALID_ARGUMENT; 256];
     for input in 0..=u8::MAX {
         let value = match ty {
@@ -84,7 +98,7 @@ fn lower(
             Type::Bool => Value::Bool(input == 1),
             _ => Value::Number(input.into()),
         };
-        let env = Env::from([(argument.clone(), value)]);
+        let env = Env::from([(argument.to_owned(), value)]);
         let admitted = engine::admitted(function, &env, program).map_err(|d| {
             format!(
                 "{}({input}) at bytes {}..{}: {}",
@@ -93,11 +107,7 @@ fn lower(
         })?;
         statuses[input as usize] = if admitted { OK } else { PRECONDITION_FAILED };
     }
-    let symbol = format!("gilt_v1_{}", function.name);
-    header.push_str(&format!(
-        "int32_t {symbol}(uint8_t input, uint8_t *output);\n"
-    ));
-    Ok(code(symbol, store, statuses))
+    Ok(statuses)
 }
 
 pub(super) fn write(
@@ -108,20 +118,21 @@ pub(super) fn write(
 ) -> Result<[serde_json::Value; 2], Box<dyn std::error::Error>> {
     profile::count("native.binary_bytes", object.len());
     fs::write(dir.join(path), object)?;
-    fs::write(
-        dir.join("program.h"),
-        format!(
-            "#include <stdint.h>
-#define GILT_V1_OK {OK}
-#define GILT_V1_INVALID_ARGUMENT {INVALID_ARGUMENT}
-#define GILT_V1_PRECONDITION_FAILED {PRECONDITION_FAILED}
-{header}"
-        ),
-    )?;
+    fs::write(dir.join("program.h"), declarations(&header))?;
     let artifact = |path| {
         super::evidence::artifact(dir, path, "native", "direct", "x86_64-linux-sysv-gilt-v1")
     };
     Ok([artifact(path)?, artifact("program.h")?])
+}
+
+pub(super) fn declarations(header: &str) -> String {
+    format!(
+        "#include <stdint.h>
+#define GILT_V1_OK {OK}
+#define GILT_V1_INVALID_ARGUMENT {INVALID_ARGUMENT}
+#define GILT_V1_PRECONDITION_FAILED {PRECONDITION_FAILED}
+{header}"
+    )
 }
 
 fn code(symbol: String, store: [u8; 3], statuses: [u8; 256]) -> elf::Export {
