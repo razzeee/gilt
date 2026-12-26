@@ -310,11 +310,17 @@ Runtime checks remain.
   every supported target for the requested output kind, even when a tool
   is missing. Omit `--emit` to mix executables and modules. The build
   publishes the directory only after every selected target succeeds.
-- The production compiler writes a Linux ARM64 executable directly with
-  `--target linux-arm64 --emit exe`. Use one `u8` to `u8` function with
+- The production compiler writes ARM64 executables directly with
+  `--target linux-arm64` or `--target macos-arm64`. The macOS executable
+  has an ad hoc signature. Check it with `codesign --verify --strict program`
+  on Apple silicon. Use one `u8` to `u8` function with
   byte literals, the argument and arithmetic only. Omit `requires`.
   The build records `execution: not-run`. Record whether you ran `program`
   on ARM64 hardware or under emulation.
+- Use `--target windows-x86_64` with the production compiler for one
+  `u8 -> u8` or `u64 -> u64` function without `requires`. Return the
+  argument or a literal. Run `program.exe` on Windows with `0 VALUE`
+  on standard input. A cross-build leaves execution marked `not-run`.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
   without `requires`. Its body can use the argument, byte constants and
@@ -332,6 +338,11 @@ Runtime checks remain.
   `measurements.counters` in the profile. Each build reruns proof.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
+- Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
+  x86-64 byte identity or literal function without `requires`. The checker
+  simulates one decimal record for each byte. Require `translation_validation`
+  to be `passed` and match both digests to the build. Keep the JSON report
+  separate from source proof and execution results.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8`
   function without `requires` returning the argument or a byte literal.
