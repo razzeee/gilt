@@ -329,11 +329,14 @@ Runtime checks remain.
   same baseline and independent expected outputs before timing them.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
   nonrecursive functions with `u8` and `bool` parameters and results.
-  Use parameters, literals and nested calls, with simple comparisons in
-  `requires`. Entry numbers start at zero in declaration order. The build
+  Combine nested calls with checked byte arithmetic, comparisons, `if`,
+  `!`, `&&` and `||`. Use simple comparisons in `requires`.
+  Entry numbers start at zero in declaration order. The build
   needs Z3 and writes an ELF executable without native build tools.
-  For a single `u8 -> u8` or `u64 -> u64` function without `requires`,
-  the production compiler also supports checked `+`, `-`, `*`, `/` and `%`.
+  For one function without `requires`, use one or more parameters and
+  a result of type `bool`, `u8` or `u64`. This supports comparisons,
+  `!`, `if`, short-circuit `&&` and `||`, and checked `+`, `-`, `*`, `/`
+  and `%` at either integer width.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux

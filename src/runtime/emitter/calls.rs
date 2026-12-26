@@ -56,18 +56,18 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
                     ));
                 }
             };
-            expression(program, function, left, &mut words)?;
-            expression(program, function, right, &mut words)?;
+            super::expression(Some(program), function, left, &mut words)?;
+            super::expression(Some(program), function, right, &mut words)?;
             words.extend([REQUIRE, comparison]);
         }
-        expression(program, function, &function.body, &mut words)?;
+        super::expression(Some(program), function, &function.body, &mut words)?;
         words.extend([RETURN, function.params.len() as u64]);
     }
     words[2] = ((words.len() - 3) / 2) as u64;
     Ok(words)
 }
 
-fn expression(
+pub(super) fn expression(
     program: &Program,
     function: &Function,
     expr: &Expr,
@@ -98,7 +98,7 @@ fn expression(
                 .position(|f| &f.name == name)
                 .ok_or_else(unsupported)?;
             for arg in args {
-                expression(program, function, arg, words)?;
+                super::expression(Some(program), function, arg, words)?;
             }
             [CALL, target as u64]
         }
