@@ -38,13 +38,16 @@ without GCC, an assembler, a linker, Rust or Python:
 
 ```sh
 first/gilt rebuild direct-stage --backend direct
+direct-stage/gilt rebuild direct-next --backend direct
+diff -qr direct-stage direct-next
 direct-stage/gilt prove examples/unions.gilt
 ```
 
-The rebuild runs the new scanner, enumerates the scanner rules and compares
-the generated tables and C seed byte for byte with the installed copies.
-It still needs Z3 for the scanner proof. Omit `--backend direct` to keep
-the independent GCC rebuild.
+Each rebuild runs the new scanner, enumerates the scanner rules and proves
+them with Z3. A stale C seed, scanner or table stops publication. If `diff`
+exits successfully, the two stages contain identical files, including all
+seven executables. Both stages could share a compiler bug. Omit
+`--backend direct` for the independent GCC rebuild.
 
 ## Choose a build target
 

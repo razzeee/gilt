@@ -74,22 +74,41 @@ class SelfHost(unittest.TestCase):
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_direct_stage(self):
+        tools = self.work / "bin"
+        tools.mkdir()
         for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc".split():
-            (self.work / tool).symlink_to(shutil.which(tool))
-        env = {"PATH": str(self.work), "TMPDIR": str(self.work),
-               "GILT_Z3": os.environ.get("GILT_Z3") or shutil.which("z3")}
-        built = run(self.tool, "rebuild", self.out, "--backend", "direct", env=env, check=True)
-        self.assertIn("backend: direct", built.stderr)
-        self.assertIn("passed: 16 solver checks", built.stdout)
+            (tools / tool).symlink_to(shutil.which(tool))
+        env = {"PATH": str(tools), "TMPDIR": str(self.work),
+               "GILT_Z3": shutil.which(os.environ.get("GILT_Z3", "z3"))}
+        second = self.work / "second"
+        for driver, output in [(self.tool, self.out), (self.out / "gilt", second)]:
+            built = run(driver, "rebuild", output, "--backend", "direct", env=env, check=True)
+            self.assertIn("backend: direct", built.stderr)
+            self.assertIn("passed: 16 solver checks", built.stdout)
+        self.assertEqual({p.name for p in self.out.iterdir()}, {p.name for p in second.iterdir()})
+        for path in self.out.iterdir():
+            other = second / path.name
+            self.assertTrue(path.read_bytes() == other.read_bytes(), path.name)
+            self.assertEqual(os.access(path, os.X_OK), os.access(other, os.X_OK), path.name)
         for name in "scan rules tables compiler pure lower elf".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
-        for name in "scan byte_classes operator_pairs precedence".split():
-            table = f"{name}.in"
-            self.assertEqual((self.out / table).read_bytes(), (ROOT / "bootstrap" / table).read_bytes())
+        for name in "compiler scan byte_classes operator_pairs precedence".split():
+            with self.subTest(stale=name):
+                artifact = f"{name}.in"
+                trusted = (ROOT / "bootstrap" / artifact).read_bytes()
+                self.assertEqual((second / artifact).read_bytes(), trusted)
+                stale = shutil.copytree(second, self.work / f"stale-{name}")
+                (stale / artifact).write_bytes(trusted + b"\n")
+                output = self.work / f"rejected-{name}"
+                result = run(stale / "gilt", "rebuild", output, "--backend", "direct", env=env)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                reason = "compiler seed" if name == "compiler" else name
+                self.assertIn(f"stale {reason}", result.stderr)
+                self.assertFalse(output.exists())
         app = self.work / "next"
-        run(self.out / "gilt", "runtime", self.out / "pure.gilt", "--backend", "direct",
+        run(second / "gilt", "runtime", second / "pure.gilt", "--backend", "direct",
             "--out", app, env=env, check=True)
         self.assertEqual((app / "program").read_bytes(), (self.out / "pure").read_bytes())
         for body, error in [(" " * 65536, "invalid or unsupported runtime program"),
