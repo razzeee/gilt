@@ -1,4 +1,5 @@
 declare i32 @getchar()
+declare i32 @ferror(ptr)
 declare i32 @printf(ptr, ...)
 declare i32 @fflush(ptr)
 declare void @exit(i32) noreturn

@@ -149,6 +149,15 @@ fn only_the_selected_branch_runs_at_both_optimization_levels() {
     let dir = temp.path().join("app");
     compile(&dir, "O0");
     for binary in ["O0", "program"] {
+        #[cfg(unix)]
+        {
+            let failed = Command::new(dir.join(binary))
+                .stdin(fs::File::open(&dir).unwrap())
+                .output()
+                .unwrap();
+            assert_eq!(failed.status.code(), Some(1), "{binary}: {failed:?}");
+            assert!(failed.stdout.is_empty());
+        }
         let output = run(&dir, binary, "0 0\n0 126\n0 127\n0 128\n0 129\n0 255\n");
         assert!(output.status.success(), "{binary}: {output:?}");
         assert_eq!(output.stdout, b"1\n253\n255\n255\n127\n1\n", "{binary}");

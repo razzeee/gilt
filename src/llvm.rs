@@ -163,6 +163,16 @@ divide{id}:
 
 pub fn emit(program: &Program) -> Result<String, String> {
     let mut ir = String::from(include_str!("build/runner.ll"));
+    let stdin = if cfg!(windows) {
+        ir.push_str("declare ptr @__acrt_iob_func(i32)\n");
+        "call ptr @__acrt_iob_func(i32 0)"
+    } else if cfg!(target_vendor = "apple") || cfg!(target_os = "freebsd") {
+        ir.push_str("@__stdinp = external global ptr\n");
+        "load ptr, ptr @__stdinp"
+    } else {
+        ir.push_str("@stdin = external global ptr\n");
+        "load ptr, ptr @stdin"
+    };
     let mut main = String::from(
         "define i32 @main() {\n  br label %loop\nloop:\n  %index = call i128 @number()\n  switch i128 %index, label %invalid [i128 -1, label %finish\n",
     );
@@ -212,6 +222,17 @@ pub fn emit(program: &Program) -> Result<String, String> {
         )
         .unwrap();
     }
-    writeln!(ir, "{main}  ]\n{cases}failed:\n  ret i32 1\ninvalid:\n  ret i32 4\nfinish:\n  %status = call i32 @fflush(ptr null)\n  ret i32 %status\n}}").unwrap();
+    writeln!(
+        ir,
+        "{main}  ]\n{cases}failed:\n  ret i32 1\ninvalid:\n  ret i32 4\nfinish:
+  %input = {stdin}
+  %read_error = call i32 @ferror(ptr %input)
+  %status = call i32 @fflush(ptr null)
+  %errors = or i32 %read_error, %status
+  %bad = icmp ne i32 %errors, 0
+  %exit = zext i1 %bad to i32
+  ret i32 %exit\n}}"
+    )
+    .unwrap();
     Ok(ir)
 }
