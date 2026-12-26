@@ -72,6 +72,8 @@ struct Parser {
     lines: bool,
     uses_files: bool,
     walking: bool,
+    parallel: bool,
+    captured: BTreeSet<String>,
     regex: bool,
     document: bool,
     json: bool,
@@ -101,6 +103,8 @@ fn parse(source: &str) -> Parsed<Block> {
         lines: false,
         uses_files: false,
         walking: false,
+        parallel: false,
+        captured: BTreeSet::new(),
         regex: false,
         document: false,
         json: false,
@@ -112,7 +116,12 @@ fn parse(source: &str) -> Parsed<Block> {
     p.expect("")?;
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     body.code = format!(
-        "{regex}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
+        "{regex}{}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
+        if p.parallel {
+            "#define GILT_PARALLEL\n"
+        } else {
+            ""
+        },
         if p.uses_files {
             "#define GILT_FILES\n"
         } else {
@@ -306,14 +315,61 @@ impl Parser {
             }
             self.expect("(")?;
             let i = self.number()?;
+            let workers = if self.eat(",") {
+                if self.document {
+                    return Err(self.error("parallel files cannot capture a document"));
+                }
+                self.parallel = true;
+                self.captured = self.vars.keys().cloned().collect();
+                Some(self.expr(1)?)
+            } else {
+                None
+            };
             self.expect(")")?;
             self.walking = true;
             self.uses_files = true;
             let body = self.block()?;
             self.walking = false;
+            self.captured.clear();
+            if let Some(workers) = workers {
+                return Ok((
+                    format!(
+                        r#"{{
+U workers={workers};
+if(!workers || workers>64) fail("expected 1 through 64 workers");
+Walk tree=walk({i}ULL);
+#pragma omp parallel num_threads(workers) if(workers>1)
+{{
+    char *paths[16],*bytes=NULL;
+    size_t n,size=0;
+    FILE *sink=workers==1?stdout:open_memstream(&bytes,&size);
+    if(!sink) fail("out of memory");
+    while((n=batch(&tree,paths))) {{
+        for(size_t k=0;k<n;k++) {{
+            const char *file=paths[k];
+            {}
+            if(workers>1) {{
+                if(fflush(sink)) fail("buffer failed");
+                if(size && fwrite(bytes,1,size,stdout)!=size) fail("write failed");
+                if(fseek(sink,0,SEEK_SET)) fail("buffer failed");
+            }}
+            free(paths[k]);
+        }}
+    }}
+    if(workers>1) {{
+        if(fclose(sink)) fail("close failed");
+        free(bytes);
+    }}
+}}
+}}"#,
+                        body.code
+                    ),
+                    Step::File,
+                ));
+            }
             return Ok((
                 format!(
-                    "{{FTS *tree=walk({i}ULL); FTSENT *file; while((file=regular(tree))) {} if(fts_close(tree)) fail(\"close failed\");}}",
+                    "{{Walk tree=walk({i}ULL); const char *file; while((file=regular(&tree))) {} }}",
                     body.code
                 ),
                 Step::File,
@@ -325,7 +381,7 @@ impl Parser {
             }
             self.expect("(")?;
             let input = if self.walking {
-                "file->fts_path".to_string()
+                "file".to_string()
             } else {
                 format!("args[checked({}ULL,nargs)]", self.number()?)
             };
@@ -446,7 +502,14 @@ impl Parser {
                 };
                 (
                     n as usize,
-                    format!("static {ty} v_{name}[{n}]; memset(v_{name},0,sizeof v_{name});"),
+                    format!(
+                        "static {}{ty} v_{name}[{n}]; memset(v_{name},0,sizeof v_{name});",
+                        if self.walking && self.parallel {
+                            "_Thread_local "
+                        } else {
+                            ""
+                        }
+                    ),
                     Step::Array(name.clone(), n as usize, byte),
                 )
             } else {
@@ -460,14 +523,18 @@ impl Parser {
             if !self.json {
                 return Err(self.error("json_emit requires a json block"));
             }
-            ("{size_t n=doc.p-doc.raw; if(fwrite(doc.raw,1,n,stdout)!=n) fail(\"write failed\");}".into(),Step::File)
+            (
+                "{size_t n=doc.p-doc.raw; if(fwrite(doc.raw,1,n,sink)!=n) fail(\"write failed\");}"
+                    .into(),
+                Step::File,
+            )
         } else if self.eat("hex") {
             self.expect("(")?;
             let e = self.expr(1)?;
             self.expect(")")?;
             (
                 format!(
-                    "if(printf(\"%016llx\",(unsigned long long)({e}))<0) fail(\"write failed\");"
+                    "if(fprintf(sink,\"%016llx\",(unsigned long long)({e}))<0) fail(\"write failed\");"
                 ),
                 Step::Output(Some(e)),
             )
@@ -476,7 +543,7 @@ impl Parser {
                 return Err(self.error("path requires files"));
             }
             (
-                "if(fputs(file->fts_path,stdout)<0) fail(\"write failed\");".into(),
+                "if(fputs(file,sink)<0) fail(\"write failed\");".into(),
                 Step::File,
             )
         } else if self.eat("emit") {
@@ -484,7 +551,7 @@ impl Parser {
                 return Err(self.error("emit requires a line reader"));
             }
             (
-                "if(fwrite(line,1,width,stdout)!=width) fail(\"write failed\");".into(),
+                "if(fwrite(line,1,width,sink)!=width) fail(\"write failed\");".into(),
                 Step::File,
             )
         } else if self.eat("print") || self.eat("write") || self.eat("assert") {
@@ -498,7 +565,7 @@ impl Parser {
             } else if self.peek().starts_with('"') {
                 (
                     format!(
-                        "if(fputs({},stdout)<0) fail(\"write failed\");",
+                        "if(fputs({},sink)<0) fail(\"write failed\");",
                         self.string()?
                     ),
                     Step::Output(None),
@@ -507,18 +574,21 @@ impl Parser {
                 let e = self.expr(1)?;
                 (
                     format!(
-                        "if(printf(\"%llu\",(unsigned long long)({e}))<0) fail(\"write failed\");"
+                        "if(fprintf(sink,\"%llu\",(unsigned long long)({e}))<0) fail(\"write failed\");"
                     ),
                     Step::Output(Some(e)),
                 )
             };
             self.expect(")")?;
             if op == "print" {
-                s += "if(putchar('\\n')==EOF) fail(\"write failed\");"
+                s += "if(fputc('\\n',sink)==EOF) fail(\"write failed\");"
             }
             (s, step)
         } else {
             let dst = self.variable()?;
+            if matches!(&dst,Expr::Var(n)|Expr::Index(n,..) if self.captured.contains(n)) {
+                return Err(self.error("parallel files cannot write outer variables"));
+            }
             self.expect("=")?;
             let e = self.expr(1)?;
             let byte = matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));

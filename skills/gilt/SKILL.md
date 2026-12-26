@@ -115,6 +115,12 @@ Only direct signatures cross modules. The service never proves contracts.
 
 ## Native programs with runtime checks
 
+`files(1, 8)` requests eight OpenMP workers for independent files.
+The second argument accepts 1 through 64. Each file has its own variables.
+Workers can read outer variables. Writes to outer variables are errors.
+With multiple workers, output order between files is unspecified and
+each worker buffers one file's output. Use `files(1)` for serial traversal.
+
 `files(1) { matching(2) { path; write(":"); print(line_number); } }`
 walks regular files under argument 1 and prints one-based matching line
 numbers. For one file use `matching(1,2)`. Patterns use PCRE2 byte syntax

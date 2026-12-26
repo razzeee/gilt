@@ -60,8 +60,133 @@ fn matching_preserves_lines_and_numbers() {
 }
 
 #[test]
+fn required_literals_preserve_full_regex_results() {
+    let fast = compile("matching(1,2) { print(line_number); emit; }");
+    let slow = compile("lines(1) { if matches(2) { print(line_number); emit; } }");
+    let mut input =
+        b"unrelated\nvalue=9\npre value=2 value=8\npre value=\npre value=5\npre value=8\n"
+            .repeat(1500);
+    input.extend_from_slice(b"pre\0 value=9");
+    for pattern in [
+        "pre.*value=[89]",
+        "(pre|other).*value=[89]",
+        "pre.*value=[89]?",
+        "pre.*value=[89]{0,2}",
+        "pre.*value=[89]|unrelated",
+        "pre.*value=[0-9]",
+        "pre.*value=[89].*end=[xy]",
+        "(pre.*value=[89])?other",
+    ] {
+        let a = execute(&fast, &input, pattern);
+        let b = execute(&slow, &input, pattern);
+        assert!(a.status.success() && b.status.success());
+        assert!(a.stdout == b.stdout, "{pattern}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn file_walk_ignores_links_and_special_entries() {
+    use std::os::unix::{fs::symlink, net::UnixListener};
+    let tmp = compile("files(1) { lines() { path; write(\":\"); emit; } }");
+    let root = tmp.path().join("tree");
+    fs::create_dir_all(root.join("a/b")).unwrap();
+    fs::write(root.join("a/b/data"), "deep\n").unwrap();
+    fs::write(root.join("top"), "root\n").unwrap();
+    symlink("..", root.join("a/cycle")).unwrap();
+    symlink("top", root.join("link")).unwrap();
+    let _socket = UnixListener::bind(root.join("socket")).unwrap();
+    let run = |p: &str| {
+        Command::new(tmp.path().join("out/program"))
+            .current_dir(tmp.path())
+            .arg(p)
+            .output()
+            .unwrap()
+    };
+    let out = run("tree/");
+    assert!(out.status.success());
+    let result = String::from_utf8(out.stdout).unwrap();
+    let mut lines: Vec<_> = result.lines().collect();
+    lines.sort();
+    assert_eq!(lines, ["tree/a/b/data:deep", "tree/top:root"]);
+    assert_eq!(run("tree/top").stdout, b"tree/top:root\n");
+    assert!(!run("missing").status.success());
+}
+
+#[test]
+fn parallel_files_keep_each_files_output_together() {
+    let tmp = compile(
+        r#"let flag = 1; files(1,arg(2)) { let a[1]; matching(3) { a[0]=a[0]+flag; path; write(":"); print(a[0]); } }"#,
+    );
+    let dir = tmp.path();
+    fs::create_dir(dir.join("tree")).unwrap();
+    for i in 0..200 {
+        fs::write(
+            dir.join(format!("tree/f{i}")),
+            if i % 3 == 0 {
+                "no\n"
+            } else {
+                "match\nskip\nmatch\n"
+            },
+        )
+        .unwrap();
+    }
+    let run = |n: &str| {
+        Command::new(dir.join("out/program"))
+            .current_dir(dir)
+            .args(["tree", n, "mat.h"])
+            .output()
+            .unwrap()
+    };
+    for n in ["1", "4"] {
+        let out = run(n);
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 266);
+        let mut files = std::collections::BTreeSet::new();
+        for pair in lines.as_chunks::<2>().0 {
+            let name = pair[0].strip_suffix(":1").unwrap();
+            assert_eq!(pair[1], format!("{name}:2"));
+            assert!(files.insert(name));
+        }
+    }
+    for n in ["0", "65"] {
+        assert!(!run(n).status.success())
+    }
+    for body in [
+        "let x=0; files(1,2){ x=1; }",
+        "let x[4]; files(1,2){x[1]=0;}",
+        "bytes x[4]; files(1,2){ slice s=x[0,2]{s[0]=1;} }",
+    ] {
+        let err = gilt::runtime::emit(&format!("program {{ {body} }}")).unwrap_err();
+        assert!(err.message.contains("outer variables"));
+    }
+}
+
+#[test]
+fn json_only_skips_legal_whitespace() {
+    let tmp = compile("document(1) { json { print(json_kind); } }");
+    for b in 0..=32u8 {
+        let result = execute(&tmp, &[b'[', b, b'1', b']'], "");
+        assert_eq!(
+            result.status.success(),
+            matches!(b, 9 | 10 | 13 | 32),
+            "{b}"
+        );
+    }
+}
+
+#[test]
 fn json_numbers_round_like_rust() {
     let tmp = compile("document(1) { json { if json_kind == 5 { print(json_bits); } } }");
+    for pos in 2..10 {
+        for b in [0, b'/', b':', 0x80, 0xff] {
+            let mut input = *b"0.123456789";
+            input[pos] = b;
+            assert!(!execute(&tmp, &input, "").status.success(), "{input:?}");
+        }
+    }
     let mut numbers = [
         "-0",
         "1e-323",
@@ -194,7 +319,7 @@ fn lines_cross_buffers_and_restart_at_the_next_file() {
 fn literal_search_checks_candidates_and_vector_tails() {
     let mut input = String::new();
     let mut expected = String::new();
-    for offset in 0..65 {
+    for offset in 0..321 {
         let line = format!("abc{}axcabcabc", "x".repeat(offset));
         input.push_str(&format!("{line}\n"));
         expected.push_str(&format!("{}\n{}\n", offset + 6, line.len()));

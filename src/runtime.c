@@ -22,31 +22,110 @@ static U arg(U i) {
     return n;
 }
 #ifdef GILT_FILES
+#ifdef GILT_PARALLEL
+#define LOCAL _Thread_local
+#else
+#define LOCAL
+#endif
 #include <fcntl.h>
-#include <fts.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #define line_number(i) line_no
 #include <unistd.h>
 #ifdef __SSE2__
 #include <emmintrin.h>
+typedef char Block32 __attribute__((vector_size(32)));
 #endif
-static char *line, *buffer;
-static size_t capacity, width, start, end;
-static U length;
-static FTS *walk(U i) {
-    char *roots[]={args[checked(i,nargs)],NULL};
-    FTS *tree=fts_open(roots,FTS_PHYSICAL|FTS_NOCHDIR,NULL);
-    if(!tree) fail("cannot traverse input");
+static LOCAL char *line, *buffer;
+static LOCAL size_t capacity, width, start, end;
+static LOCAL U length;
+typedef struct Directory {
+    struct Directory *parent;
+    DIR *stream;
+    size_t length;
+    dev_t device;
+    ino_t inode;
+} Directory;
+typedef struct {
+    Directory *dir;
+    char *path;
+    size_t allocated;
+    int single;
+} Walk;
+static void descend(Walk *tree) {
+    DIR *stream=opendir(tree->path);
+    struct stat st;
+    if(!stream || fstat(dirfd(stream),&st)) fail("cannot traverse input");
+    for(Directory *p=tree->dir;p;p=p->parent) {
+        if(p->device==st.st_dev && p->inode==st.st_ino) {
+            if(closedir(stream)) fail("close failed");
+            return;
+        }
+    }
+    Directory *child=malloc(sizeof *child);
+    if(!child) fail("out of memory");
+    *child=(Directory){tree->dir,stream,strlen(tree->path),st.st_dev,st.st_ino};
+    tree->dir=child;
+}
+static unsigned entry_type(const char *path) {
+    struct stat st;
+    if(lstat(path,&st)) fail("unreadable path");
+    return S_ISREG(st.st_mode)?DT_REG:S_ISDIR(st.st_mode)?DT_DIR:DT_UNKNOWN;
+}
+static Walk walk(U i) {
+    Walk tree={.path=strdup(args[checked(i,nargs)])};
+    if(!tree.path) fail("out of memory");
+    unsigned type=entry_type(tree.path);
+    tree.single=type==DT_REG;
+    if(type==DT_DIR) descend(&tree);
     return tree;
 }
-static FTSENT *regular(FTS *tree) {
-    for(;;) {
+static const char *regular(Walk *tree) {
+    if(tree->single) {tree->single=0; return tree->path;}
+    while(tree->dir) {
+        Directory *d=tree->dir;
         errno=0;
-        FTSENT *f=fts_read(tree);
-        if(!f) { if(errno) fail("directory read failed"); return NULL; }
-        if(f->fts_info==FTS_F) return f;
-        if(f->fts_info==FTS_DNR || f->fts_info==FTS_ERR || f->fts_info==FTS_NS) fail("unreadable path");
+        struct dirent *entry=readdir(d->stream);
+        if(!entry) {
+            if(errno) fail("directory read failed");
+            if(closedir(d->stream)) fail("close failed");
+            tree->dir=d->parent;
+            free(d);
+            continue;
+        }
+        const char *name=entry->d_name;
+        if(!strcmp(name,".") || !strcmp(name,"..")) continue;
+        size_t n=strlen(name),offset=d->length;
+        if(offset>SIZE_MAX-n-2) fail("path too long");
+        if(tree->allocated<offset+n+2) {
+            tree->allocated=offset+n+2;
+            tree->path=realloc(tree->path,tree->allocated);
+            if(!tree->path) fail("out of memory");
+        }
+        if(tree->path[offset-1]!='/') tree->path[offset++]='/';
+        memcpy(tree->path+offset,name,n+1);
+        unsigned type=entry->d_type==DT_UNKNOWN?entry_type(tree->path):entry->d_type;
+        if(type==DT_REG) return tree->path;
+        if(type==DT_DIR) descend(tree);
     }
+    free(tree->path);
+    tree->path=NULL;
+    return NULL;
 }
+#ifdef GILT_PARALLEL
+static size_t batch(Walk *tree,char **paths) {
+    size_t n=0;
+    #pragma omp critical
+    {
+        const char *path;
+        while(n<16 && (path=regular(tree))) {
+            paths[n]=strdup(path);
+            if(!paths[n++]) fail("out of memory");
+        }
+    }
+    return n;
+}
+#endif
 static int open_input(const char *path) {
     int fd=open(path,O_RDONLY);
     if(fd<0) fail("cannot open input");
@@ -93,11 +172,39 @@ static inline __attribute__((always_inline)) U find(U i,const char *s);
 #ifdef GILT_REGEX
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
-static pcre2_code *pattern;
-static pcre2_match_data *data;
-static U previous;
-static const char *literal;
-static int bulk;
+static LOCAL pcre2_code *pattern;
+static LOCAL pcre2_match_data *data;
+static LOCAL U previous;
+static LOCAL const char *literal;
+static LOCAL int bulk;
+static LOCAL const char *required;
+static LOCAL size_t required_length;
+static LOCAL unsigned char following[256];
+static void filter_pattern(const char *s) {
+    required=NULL;
+    int depth=0;
+    const char *suffix=NULL;
+    for(;*s;s++) {
+        if(*s=='[') {
+            while(*++s!=']') if(!*s) return;
+        } else if(*s=='(') ++depth;
+        else if(*s==')') --depth;
+        else if(!depth && *s=='|') return;
+        else if(!depth && *s=='.' && s[1]=='*') suffix=s+2;
+    }
+    if(!suffix) return;
+    size_t n=strcspn(suffix,"^$.*+?()[]{}|\\");
+    if(n<2 || n>32 || suffix[n]!='[') return;
+    const char *p=suffix+n+1;
+    memset(following,0,sizeof following);
+    for(;*p!=']';p++) {
+        if(*p<' ' || *p=='-' || *p=='^') return;
+        following[(unsigned char)*p]=1;
+    }
+    if(p[1] && strchr("*?{",p[1])) return;
+    required=suffix;
+    required_length=n;
+}
 static int line_local(const char *s) {
     for(;*s;s++) {
         if(*s=='[') {
@@ -118,6 +225,7 @@ static void prepare(U index) {
         previous=index;
         const char *s=args[checked(index,nargs)];
         literal=strpbrk(s,"^$.*+?()[]{}|\\") ? NULL : s;
+        required=NULL;
         bulk=*s && line_local(s);
         if(!literal) {
             pattern=pcre2_compile((PCRE2_SPTR)s,PCRE2_ZERO_TERMINATED,
@@ -127,6 +235,7 @@ static void prepare(U index) {
             pcre2_pattern_info(pattern,PCRE2_INFO_MINLENGTH,&minimum);
             pcre2_pattern_info(pattern,PCRE2_INFO_NEWLINE,&newline);
             bulk=bulk && minimum && newline==PCRE2_NEWLINE_LF;
+            if(bulk) filter_pattern(s);
             pcre2_jit_compile(pattern,PCRE2_JIT_COMPLETE);
             data=pcre2_match_data_create(1,NULL);
             if(!data) fail("out of memory");
@@ -135,6 +244,32 @@ static void prepare(U index) {
 }
 static U match_offset(void) {
     if(literal) return *literal ? find(0,literal) : 0;
+    if(required) {
+        size_t i=0,n=required_length;
+        while(length-i>n) {
+#ifdef __SSE2__
+            if(length-i>=n+16) {
+                __m128i a=_mm_loadu_si128((const __m128i *)(line+i));
+                __m128i b=_mm_loadu_si128((const __m128i *)(line+i+n-1));
+                unsigned hits=_mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(a,_mm_set1_epi8(required[0])),_mm_cmpeq_epi8(b,_mm_set1_epi8(required[n-1]))));
+                if(!hits) {i+=16;continue;}
+                i+=__builtin_ctz(hits);
+            }
+#endif
+            if(following[(unsigned char)line[i+n]] && !memcmp(line+i,required,n)) {
+                const char *prev=memrchr(line,'\n',i);
+                size_t start_at=prev?(size_t)(prev-line)+1:0;
+                const char *end_at=memchr(line+i,'\n',length-i);
+                size_t stop=end_at?(size_t)(end_at-line):length;
+                int rc=pcre2_match(pattern,(PCRE2_SPTR)(line+start_at),stop-start_at,0,0,data,NULL);
+                if(rc>=0) return start_at+pcre2_get_ovector_pointer(data)[0];
+                if(rc!=PCRE2_ERROR_NOMATCH) fail("regex matching failed");
+                if(!end_at) break;
+                i=stop+1;
+            } else ++i;
+        }
+        return length+1;
+    }
     int rc=pcre2_match(pattern,(PCRE2_SPTR)line,length,0,0,data,NULL);
     if(rc<0 && rc!=PCRE2_ERROR_NOMATCH) fail("regex matching failed");
     return rc<0 ? length+1 : pcre2_get_ovector_pointer(data)[0];
@@ -142,16 +277,40 @@ static U match_offset(void) {
 static U matches(U index) {
     prepare(index);
     if(literal) return !*literal || find(0,literal)<length;
-    return match_offset()<=length;
+    int rc=pcre2_match(pattern,(PCRE2_SPTR)line,length,0,0,data,NULL);
+    if(rc<0 && rc!=PCRE2_ERROR_NOMATCH) fail("regex matching failed");
+    return rc>=0;
 }
+#ifdef __SSE2__
+__attribute__((target("avx2,popcnt")))
+static U count_lf_avx2(const char *s,size_t n) {
+    U total=0;
+    while(n>=32) {
+        Block32 block;
+        memcpy(&block,s,32);
+        total+=__builtin_popcount(__builtin_ia32_pmovmskb256((Block32)(block=='\n')));
+        s+=32;
+        n-=32;
+    }
+    while(n--) total+=*s++=='\n';
+    return total;
+}
+#endif
 static U count_lf(const char *s,size_t n) {
     U total=0;
 #ifdef __SSE2__
+    if(n>=256 && __builtin_cpu_supports("avx2") && __builtin_cpu_supports("popcnt")) return count_lf_avx2(s,n);
     while(n>=16) {
-        __m128i block=_mm_loadu_si128((const __m128i*)s);
-        total+=__builtin_popcount(_mm_movemask_epi8(_mm_cmpeq_epi8(block,_mm_set1_epi8('\n'))));
-        s+=16;
-        n-=16;
+        size_t blocks=n/16>255?255:n/16;
+        __m128i counts=_mm_setzero_si128();
+        n-=blocks*16;
+        do {
+            __m128i block=_mm_loadu_si128((const __m128i*)s);
+            counts=_mm_sub_epi8(counts,_mm_cmpeq_epi8(block,_mm_set1_epi8('\n')));
+            s+=16;
+        } while(--blocks);
+        __m128i sums=_mm_sad_epu8(counts,_mm_setzero_si128());
+        total+=_mm_cvtsi128_si32(sums)+_mm_cvtsi128_si32(_mm_srli_si128(sums,8));
     }
 #endif
     while(n--) total+=*s++=='\n';
@@ -185,6 +344,25 @@ static int matching(int fd,U index,U *number) {
     return 0;
 }
 #endif
+#ifdef __SSE2__
+__attribute__((target("avx2")))
+static U find_avx2(U i,const char *s,size_t n) {
+    while(length-i>=n+31) {
+        Block32 a,b;
+        memcpy(&a,line+i,32);
+        memcpy(&b,line+i+n-1,32);
+        unsigned mask=__builtin_ia32_pmovmskb256((Block32)((a==s[0])&(b==s[n-1])));
+        while(mask) {
+            U pos=i+__builtin_ctz(mask);
+            if(!memcmp(line+pos,s,n)) return pos;
+            mask&=mask-1;
+        }
+        i+=32;
+    }
+    char *tail=memmem(line+i,length-i,s,n);
+    return tail?(U)(tail-line):length;
+}
+#endif
 static inline __attribute__((always_inline)) U find(U i,const char *s) {
     if(i>=length) return length;
     size_t n=strlen(s);
@@ -194,6 +372,7 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
         return p ? (U)(p-line) : length;
     }
 #ifdef __SSE2__
+    if(length-i>=256 && __builtin_cpu_supports("avx2")) return find_avx2(i,s,n);
     __m128i first=_mm_set1_epi8(s[0]), last=_mm_set1_epi8(s[n-1]);
     while(length-i>=n+15) {
         __m128i a=_mm_loadu_si128((const __m128i *)(line+i));
@@ -217,5 +396,6 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
 }
 #endif
 int main(int argc,char **argv) {
+    FILE *sink=stdout;
     args=argv;
     nargs=argc;

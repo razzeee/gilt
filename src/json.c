@@ -33,11 +33,12 @@ static unsigned hex4(Json *j) {
 }
 
 static void json_string(Json *j) {
+    static const unsigned char plain[256]={[32 ... 33]=1,[35 ... 91]=1,[93 ... 127]=1};
     j->hash=UINT64_C(14695981039346656037);
     for(;;) {
         unsigned char *start=j->p;
         U hash=j->hash;
-        while(*j->p>=32 && *j->p<128 && *j->p!='"' && *j->p!='\\') {
+        while(plain[*j->p]) {
             hash=(hash^*j->p++)*UINT64_C(1099511628211);
         }
         j->hash=hash;
@@ -89,6 +90,26 @@ static U digits(Json *j,U value) {
     return value;
 }
 
+static U fraction_digits(Json *j,U value) {
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if(j->end-j->p>=8 && j->p[7]>='0' && j->p[7]<='9') {
+        U d;
+        memcpy(&d,j->p,8);
+        const U zeros=UINT64_C(0x3030303030303030);
+        if(!(((d+UINT64_C(0x4646464646464646))|(d-zeros))&UINT64_C(0x8080808080808080))) {
+            d-=zeros;
+            U pairs=d*10+(d>>8),mask=UINT64_C(0x000000ff000000ff);
+            U even=(pairs&mask)*UINT64_C(0x000f424000000064);
+            U odd=((pairs>>16)&mask)*UINT64_C(0x0000271000000001);
+            value=value*100000000+((even+odd)>>32);
+            j->p+=8;
+            if(*j->p<'0' || *j->p>'9') return value;
+        }
+    }
+#endif
+    return digits(j,value);
+}
+
 static U decimal_bits(U numerator,unsigned scale,U sign) {
     static const U powers[]={1,10,100,1000,10000,100000,1000000,10000000,100000000,
         1000000000,10000000000,100000000000,1000000000000,10000000000000,
@@ -121,7 +142,7 @@ static void json_number(Json *j) {
     size_t scale=0;
     if(*j->p=='.') {
         unsigned char *fraction=++j->p;
-        value=digits(j,value);
+        value=fraction_digits(j,value);
         scale=j->p-fraction;
     }
     if(*j->p=='e' || *j->p=='E') {
@@ -139,7 +160,8 @@ static void json_number(Json *j) {
 }
 
 static int json_next(Json *j) {
-    while(*j->p==' ' || *j->p=='\t' || *j->p=='\r' || *j->p=='\n') ++j->p;
+    const U whitespace=(UINT64_C(1)<<' ')|(1U<<'\t')|(1U<<'\r')|(1U<<'\n');
+    while(*j->p<=' ' && ((whitespace>>*j->p)&1)) ++j->p;
     j->raw=j->p;
     j->size=j->hash=j->bits=0;
     unsigned char *state=&j->stack[j->depth], c=*j->p;

@@ -188,12 +188,18 @@ fn compile_with(
         .arg(c_path)
         .arg("-o")
         .arg(binary);
-    if optimization == "-O2"
-        && fs::read(c_path)
-            .map_err(|e| e.to_string())?
-            .starts_with(b"#define GILT_REGEX\n")
-    {
-        compile.arg("-lpcre2-8");
+    if optimization == "-O2" {
+        let text = fs::read_to_string(c_path).map_err(|e| e.to_string())?;
+        let features = text.strip_prefix("#define GILT_REGEX\n");
+        if features.is_some() {
+            compile.arg("-lpcre2-8");
+        }
+        if features
+            .unwrap_or(&text)
+            .starts_with("#define GILT_PARALLEL\n")
+        {
+            compile.arg("-fopenmp");
+        }
     }
     compile
         .stdout(Stdio::null())
