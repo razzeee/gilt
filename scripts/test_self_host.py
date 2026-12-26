@@ -1,0 +1,154 @@
+import itertools
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MAX = 2**64 - 1
+
+
+def run(*args, **kwargs):
+    check = kwargs.pop("check", False)
+    result = subprocess.run(args, text=True, capture_output=True, timeout=60, **kwargs)
+    if check and result.returncode:
+        raise AssertionError(f"{args}: {result.stdout}\n{result.stderr}")
+    return result
+
+
+class SelfHost(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name)
+        first = cls.root / "first"
+        second = cls.root / "second"
+        run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
+        run(first / "gilt", "rebuild", second, cwd=cls.root, check=True)
+        cls.tool = second / "gilt"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.source = self.work / "input.gilt"
+        self.trusted = self.work / "reviewed.gilt"
+        self.out = self.work / "app"
+
+    def build(self, target="both", **kwargs):
+        return run(self.tool, "build", self.source, "--baseline", self.trusted,
+                   "--target", target, "--out", self.out, cwd=self.work, **kwargs)
+
+    def test_fixed_point_and_runtime(self):
+        def contents(path):
+            return {f.name: f.read_bytes() for f in path.iterdir()}
+        self.assertEqual(contents(self.root / "first"), contents(self.root / "second"))
+        self.source.write_text("program { emit(0); emit(255); print(5*7); }")
+        run(self.tool, "runtime", self.source, "--out", self.out, check=True)
+        self.assertEqual(subprocess.check_output([self.out / "program"]), b"\0\xff35\n")
+        run(self.tool, "prove", ROOT / "examples/recovery.proof", check=True)
+
+    def test_scalar_semantics(self):
+        for example in ("native", "counter"):
+            run(self.tool, "prove", ROOT / f"examples/{example}.proof", check=True)
+        self.source.write_text("""
+        fn guard(x:u8)->u8 requires x!=0; requires 255/x>0;
+          ensures result==x; ensures (0-7)/3 == 0-2; ensures (0-7)%3 == 0-1; { x }
+        fn safe(x:u8)->bool ensures result; { x==0 || guard(x)==x }
+        test first { safe(0) && safe(1) && safe(255) }
+        """)
+        self.trusted.write_bytes(self.source.read_bytes())
+        self.build(check=True)
+        self.assertEqual(run(self.out / "program", input="1 0\n1 255\n", check=True).stdout, "1\n1\n")
+        self.assertEqual(run(self.out / "program", input="1 256\n").returncode, 4)
+        self.assertNotEqual(self.build().returncode, 0)
+        run("node", self.out / "program.mjs", check=True)
+
+    def test_reject_unsafe_and_malformed_programs(self):
+        for text in [
+            "fn f(x:u8)->u8 { (x+1)-1 }",
+            "fn f(x:u8)->u8 { if x==0 { x } else { 1/(x-1) } }",
+            "fn f(x:u8)->u8 requires x==0; requires 1/x>0; { x }",
+            "fn f(x:u8)->u8 requires x!=x; { x }",
+            "fn f(x:u8)->u8 { if true { x } else { 256 } }",
+            "fn f(x:u8,y:u64)->bool { x==y }",
+            "fn f(x:u8)->u8 { f(x) }",
+            "fn f(x:bool)->u8 { x }",
+            "fn f(x:u8)->u8 { x } test bad { f(1)==2 }",
+            "fn f(x:u8)->u8 { x } fn g(x:u8)->bool ensures f(x+1)>0; { true }",
+            "fn f(x:u8)->u8 { x } fn g(x:bool)->u8 { f(x) }",
+            "fn f(x:u8)->u8 { x } fn g()->u8 { f() }",
+            "fn f(x:u8)->bool { x || true }",
+            "fn f(x:u8)->u8 { 1 @ 2 }",
+            "fn f(x:u8)->u8 { x } test bad { true } @",
+            "fn f(x:u64)->u64 { 18446744073709551616 }",
+            "fn f(x:u64)->u64 { x*2 }",
+            "fn f(x:u64)->u64 { 0-x }",
+            "fn f(x:u64)->bool { 3+4*5==17 } test precedence { f(1) }",
+        ]:
+            with self.subTest(text=text):
+                self.source.write_text(text)
+                self.trusted.write_text(text)
+                self.assertNotEqual(self.build().returncode, 0)
+                self.assertFalse(self.out.exists())
+
+    def test_trust_and_counterexample(self):
+        text = "fn inc(x:u8)->u8 ensures result==x; { x } test zero { inc(0)==0 }"
+        self.trusted.write_text(text)
+        for edit in [text.replace("result==x", "true"), text.replace("inc(0)==0", "true")]:
+            self.source.write_text(edit)
+            self.assertIn("contract or test changed", self.build().stderr)
+        self.source.write_text(text.replace("{ x }", "{ x+1 }"))
+        self.assertNotEqual(self.build().returncode, 0)
+        self.assertFalse(self.out.exists())
+        result = run(self.tool, "prove", ROOT / "examples/broken.proof")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("x0 255", result.stderr)
+        self.source.write_text(text.replace("{ x }", "{ x+0 }"))
+        solver = self.work / "solver"
+        solver.write_text("#!/bin/sh\ncat >/dev/null\nprintf 'sat\\nunknown\\nunsat\\n'\n")
+        solver.chmod(0o700)
+        result = self.build(env={**os.environ, "GILT_Z3": str(solver)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown", result.stderr)
+        self.assertFalse(self.out.exists())
+        self.build(check=True)
+
+    def test_full_width_transfer(self):
+        self.trusted.write_bytes((ROOT / "examples/transfer.proof").read_bytes())
+        self.source.write_bytes(self.trusted.read_bytes())
+        wasm = shutil.which("clang") and shutil.which("wasm-ld")
+        self.build("all" if wasm else "both", check=True)
+        requests = []
+        expected = []
+        values = [0, 1, 2**53+1, 2**63, MAX-1, MAX]
+        for x, y, amount, auth in itertools.product(values, values, values, [0, 1]):
+            permitted = auth and x >= amount and y + amount <= MAX
+            delta = amount if permitted else 0
+            for i, value in enumerate([int(permitted), x-delta, y+delta, 1]):
+                requests.append(f"{i} {x} {y} {amount} {auth}\n")
+                expected.append(f"{value}\n")
+        inputs = "".join(requests)
+        answers = "".join(expected)
+        self.assertEqual(run(self.out / "program", input=inputs, check=True).stdout, answers)
+        js = """
+        import {readFileSync,existsSync} from 'node:fs';
+        import * as app from './program.mjs';
+        const wasm = existsSync('program.wasm') &&
+          (await WebAssembly.instantiate(readFileSync('program.wasm'))).instance.exports;
+        const names = ['can_transfer','debit','credit','transfer_laws'];
+        for(const row of readFileSync(0,'utf8').trim().split('\\n')){
+          const [i,x,y,n,auth] = row.split(' ').map(BigInt);
+          const name = names[i];
+          const value = BigInt(app[name](x,y,n,!!auth));
+          if(wasm && value!==BigInt.asUintN(64,BigInt(wasm[name](x,y,n,Number(auth)))))
+              throw Error(row);
+          console.log(String(value));
+        }
+        """
+        output = run("node", "--input-type=module", "-e", js, cwd=self.out, input=inputs, check=True)
+        self.assertEqual(output.stdout, answers)

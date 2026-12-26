@@ -1,0 +1,628 @@
+program {
+    let smt = arg_is(3,"smt");
+    let js = arg_is(3,"js");
+    let wasm = arg_is(3,"wasm");
+    let native = arg_is(3,"c") || wasm;
+    let expected = arg_is(3,"expected");
+    let locations = arg_is(3,"locations");
+    let baseline = arg_is(3,"baseline");
+    assert(smt || js || native || expected || baseline || locations);
+    let data[65536];
+    let size = 0;
+    lines(1) {
+        let j = 0;
+        while j < length { data[size] = byte(j); size = size + 1; j = j + 1; }
+        data[size] = 10;
+        size = size + 1;
+    }
+    let word[16384];
+    let first[16384];
+    let last[16384];
+    let prec[16384];
+    let close[16384];
+    let stack[512];
+    let depth = 0;
+    let tokens = 0;
+    let field = 0;
+    let start = 0;
+    let end = 0;
+    let number = 256;
+    let names = 100000;
+    let fn_kw = 26222;
+    let test_kw = 1952805748;
+    let if_kw = 26982;
+    let else_kw = 1701606245;
+    let result_kw = 125780054338676;
+    let requires_kw = 8243119442065778035;
+    let ensures_kw = 28550414818502003;
+    let true_kw = 1953658213;
+    let false_kw = 439721161573;
+    let boolean = 1651470188;
+    let small = 30008;
+    let wide = 7681588;
+    let maximum = 18446744073709551615;
+    lines(2) {
+        let j = 0;
+        let v = 0;
+        assert(length > 0);
+        while j < length {
+            assert(byte(j) >= 48 && byte(j) <= 57);
+            v = v * 10 + (byte(j) - 48);
+            j = j + 1;
+        }
+        if field == 0 { start = v; }
+        if field == 1 { end = v; }
+        if field == 2 {
+            assert(v <= 1 && start < end && end <= size);
+            if v == 0 {
+                assert(tokens < 16360);
+                first[tokens] = start;
+                last[tokens] = end;
+                let c = data[start];
+                let w = 0;
+                if c >= 48 && c <= 57 {
+                    w = number;
+                } else {
+                    j = start;
+                    while j < end && j - start < 8 { w = w * 256 + data[j]; j = j + 1; }
+                    if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+                        if j < end || (w != fn_kw && w != test_kw && w != if_kw && w != else_kw && w != requires_kw && w != ensures_kw && w != result_kw && w != true_kw && w != false_kw && w != boolean && w != small && w != wide) {
+                            w = names + tokens;
+                            let prev = 0;
+                            while prev < tokens && w == names + tokens {
+                                if word[prev] == names + prev && last[prev] - first[prev] == end - start {
+                                    j = 0;
+                                    while j < end - start && data[start+j] == data[first[prev]+j] { j = j + 1; }
+                                    if j == end - start { w = word[prev]; }
+                                }
+                                prev = prev + 1;
+                            }
+                        }
+                    }
+                }
+                if w == 40 || w == 123 { stack[depth] = tokens; depth = depth + 1; }
+                if w == 41 || w == 125 {
+                    depth = depth - 1;
+                    let open = stack[depth];
+                    assert((w == 41 && word[open] == 40) || (w == 125 && word[open] == 123));
+                    close[open] = tokens;
+                }
+                if w == 31868 { prec[tokens] = 1; }
+                if w == 9766 { prec[tokens] = 2; }
+                if w == 15677 || w == 8509 { prec[tokens] = 3; }
+                if w == 60 || w == 62 || w == 15421 || w == 15933 { prec[tokens] = 4; }
+                if w == 43 || w == 45 { prec[tokens] = 5; }
+                if w == 42 || w == 47 || w == 37 { prec[tokens] = 6; }
+                word[tokens] = w;
+                tokens = tokens + 1;
+            }
+        }
+        field = (field + 1) % 3;
+    }
+    assert(field == 0 && depth == 0);
+    let functions[16384];
+    let tests[16384];
+    let arity[16384];
+    let ret[16384];
+    let params[16384];
+    let offset[16384];
+    let limits[16384];
+    let param_count = 0;
+    let param_name[256];
+    let left[16384];
+    let right[16384];
+    let operator[16384];
+    let child[16384];
+    let degree[16384];
+    let ty[16384];
+    let want[16384];
+    let literal[16384];
+    let index[16384];
+    let cursor[512];
+    let pos = 0;
+    let total = 0;
+    let entry[16384];
+    let is_test[16384];
+    let seq = 0;
+    while pos < tokens {
+        let header = pos;
+        let test = word[pos] == test_kw;
+        assert(test || word[pos] == fn_kw);
+        let label = pos + 1;
+        assert(word[label] >= names && word[label] < names + tokens);
+        let name = word[label] - names;
+        pos = pos + 2;
+        let id = seq;
+        seq = seq + 1;
+        let begin = param_count;
+        let result_type = boolean;
+        let j = 0;
+        if test {
+            assert(tests[name] == 0);
+            tests[name] = 1;
+            is_test[id] = 1;
+        } else {
+            assert(functions[name] == 0 && word[pos] == 40);
+            entry[total] = id;
+            total = total + 1;
+            pos = pos + 1;
+            while word[pos] != 41 {
+                let p = word[pos];
+                assert(p >= names && p < names + tokens && word[pos+1] == 58);
+                j = 0;
+                while j < param_count - begin { assert(param_name[j] != p); j = j + 1; }
+                param_name[j] = p;
+                let t = word[pos+2];
+                assert(t == boolean || t == small || t == wide);
+                params[param_count] = t;
+                limits[param_count] = maximum;
+                if t == boolean { limits[param_count] = 1; }
+                if t == small { limits[param_count] = 255; }
+                param_count = param_count + 1;
+                pos = pos + 3;
+                if word[pos] != 41 { assert(word[pos] == 44); pos = pos + 1; }
+            }
+            assert(word[pos+1] == 11582);
+            result_type = word[pos+2];
+            assert(result_type == boolean || result_type == small || result_type == wide);
+            pos = pos + 3;
+        }
+        let count = param_count - begin;
+        arity[id] = count;
+        offset[id] = begin;
+        ret[id] = result_type;
+        let pre = pos;
+        let post = pos;
+        let before = 0;
+        let after = 0;
+        while word[pos] == requires_kw || word[pos] == ensures_kw {
+            let req = word[pos] == requires_kw;
+            if req { assert(after == 0 && test == 0 && wasm == 0); before = before + 1; }
+            if req == 0 { assert(test == 0); after = after + 1; }
+            while pos < tokens && word[pos] != 59 { pos = pos + 1; }
+            assert(pos < tokens);
+            pos = pos + 1;
+            if req { post = pos; }
+        }
+        assert(word[pos] == 123);
+        if baseline {
+            j = header;
+            let stop = pos;
+            if test { stop = close[pos] + 1; }
+            while j < stop {
+                let k = first[j];
+                while k < last[j] { emit(data[k]); k = k + 1; }
+                write(" ");
+                j = j + 1;
+            }
+            print("");
+        }
+        if expected {
+            if test == 0 { print("sat"); }
+            print("unsat");
+        }
+        if locations {
+            j = test;
+            while j < 2 {
+                if test { write("test "); } else {
+                    if j == 0 { write("admission "); } else { write("safety or postcondition "); }
+                }
+                let k = first[label];
+                while k < last[label] { emit(data[k]); k = k+1; }
+                write(" at byte "); write(first[pos]); write(" inputs:");
+                k = 0;
+                while k < count {
+                    write(" x"); write(k); write("=");
+                    let t = param_name[k]-names;
+                    let z = first[t];
+                    while z < last[t] { emit(data[z]); z = z+1; }
+                    k = k+1;
+                }
+                print("");
+                j = j+1;
+            }
+        }
+        if smt {
+            write("(define-fun f"); write(id); write(" ((dummy R)");
+        }
+        if js || native {
+            if js { write("function f"); }
+            if native {
+                if test { write("static "); }
+                if wasm && test == 0 {
+                    write("__attribute__((export_name("); emit(34);
+                    j = first[label];
+                    while j < last[label] { emit(data[j]); j = j + 1; }
+                    emit(34); write("))) ");
+                }
+                if result_type == wide { write("U "); } else { write("unsigned "); }
+                write("f");
+            }
+            write(id); write("(");
+        }
+        j = 0;
+        while j < count {
+            if smt { write("(a"); write(j); write(" R)"); }
+            if js || native {
+                if j > 0 { write(","); }
+                if native {
+                    if params[begin+j] == wide { write("U "); } else { write("unsigned "); }
+                }
+                write("a"); write(j);
+            }
+            j = j + 1;
+        }
+        if smt {
+            write(") R (let ((pre ");
+        }
+        if js || native {
+            print("){");
+            j = 0;
+            while j < count {
+                if js {
+                    write("check(a"); write(j); write(","); write(limits[begin+j]); print("n);");
+                } else {
+                    if params[begin+j] != wide {
+                        write("if(a"); write(j); write(">"); write(limits[begin+j]); print(")__builtin_trap();");
+                    }
+                }
+                j = j + 1;
+            }
+        }
+        let clause = 0;
+        let at = pre;
+        while clause <= before + after {
+            let body = clause == before;
+            let spec = body == 0;
+            let condition = clause < before;
+            let lo = at + 1;
+            let hi = lo;
+            if body {
+                lo = pos + 1;
+                hi = close[pos];
+                at = post;
+                if smt {
+                    write("(num 1)");
+                    j = 0;
+                    while j < before { write(")"); j = j + 1; }
+                    print(")) (let ((result ");
+                }
+                if native { write("return "); }
+                if js { write("const result="); }
+            } else {
+                while word[hi] != 59 { hi = hi + 1; }
+                at = hi + 1;
+                if smt { write("(b9766 "); }
+                if js { write("if(!("); }
+            }
+            let nodes = 1;
+            left[0] = lo;
+            right[0] = hi;
+            let n = 0;
+            while n < nodes {
+                let a = left[n];
+                let b = right[n];
+                assert(a < b);
+                while word[a] == 40 && close[a] == b - 1 {
+                    a = a + 1;
+                    b = b - 1;
+                    assert(a < b);
+                }
+                let i = a;
+                let split = 0;
+                let best = 7;
+                while i < b {
+                    if word[i] == if_kw {
+                        while i < b && word[i] != 123 { i = i + 1; }
+                        assert(i < b && word[close[i]+1] == else_kw && word[close[i]+2] == 123);
+                        i = close[i] + 2;
+                    }
+                    if prec[i] > 0 && prec[i] <= best { best = prec[i]; split = i; }
+                    if close[i] > 0 { assert(close[i] < b); i = close[i]; }
+                    i = i + 1;
+                }
+                let atom = word[a];
+                let base = nodes;
+                child[n] = base;
+                want[n] = 0;
+                ty[n] = 0;
+                operator[n] = atom;
+                if split > 0 {
+                    operator[n] = word[split];
+                    left[base] = a; right[base] = split;
+                    left[base+1] = split+1; right[base+1] = b;
+                    nodes = nodes+2;
+                } else {
+                    if atom == if_kw {
+                        i = a+1;
+                        while i < b && word[i] != 123 { i = i+1; }
+                        let other = close[i]+2;
+                        assert(i < b && word[other-1] == else_kw && word[other] == 123 && close[other] == b-1);
+                        left[base] = a+1; right[base] = i;
+                        left[base+1] = i+1; right[base+1] = close[i];
+                        left[base+2] = other+1; right[base+2] = b-1;
+                        nodes = nodes+3;
+                    } else {
+                        if atom == 33 {
+                            left[base] = a+1; right[base] = b;
+                            nodes = nodes+1;
+                        } else {
+                            if b > a+1 {
+                                assert(atom >= names && atom < names+tokens && word[a+1] == 40 && close[a+1] == b-1);
+                                let callee = functions[atom-names]-1;
+                                operator[n] = 2;
+                                index[n] = callee;
+                                ty[n] = ret[callee];
+                                i = a+2;
+                                while i < b-1 {
+                                    left[nodes] = i;
+                                    while i < b-1 && word[i] != 44 {
+                                        if close[i] > 0 { i = close[i]; }
+                                        i = i+1;
+                                    }
+                                    right[nodes] = i;
+                                    nodes = nodes+1;
+                                    if i < b-1 { i = i+1; }
+                                }
+                                assert(nodes-base == arity[callee]);
+                            } else {
+                                if atom == number {
+                                    let value = 0;
+                                    i = first[a];
+                                    while i < last[a] { value = value*10+(data[i]-48); i = i+1; }
+                                    literal[n] = value;
+                                } else {
+                                    if atom == true_kw || atom == false_kw { ty[n] = boolean; } else {
+                                        if atom == result_kw {
+                                            assert(clause > before);
+                                            ty[n] = result_type;
+                                        } else {
+                                            i = 0;
+                                            while i < count && param_name[i] != atom { i = i+1; }
+                                            assert(i < count);
+                                            operator[n] = 1;
+                                            index[n] = i;
+                                            ty[n] = params[begin+i];
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                degree[n] = nodes-base;
+                if spec && ty[n] != boolean { ty[n] = 0; }
+                n = n+1;
+            }
+            while n > 0 {
+                n = n-1;
+                let op = operator[n];
+                let base = child[n];
+                if op == 33 { assert(ty[base] == boolean); ty[n] = boolean; }
+                if degree[n] >= 2 && op != 2 {
+                    if op == if_kw { assert(ty[base] == boolean); base = base+1; }
+                    let t = ty[base];
+                    let u = ty[base+1];
+                    assert(t == u || ((t == 0 || u == 0) && t != boolean && u != boolean));
+                    if t == 0 { t = u; }
+                    ty[n] = t;
+                    if op != if_kw {
+                        if op == 31868 || op == 9766 { assert(t == boolean); }
+                        if op != 31868 && op != 9766 && op != 15677 && op != 8509 { assert(t != boolean); }
+                        if op != 43 && op != 45 && op != 42 && op != 47 && op != 37 {
+                            ty[n] = boolean;
+                            want[base] = t; want[base+1] = t;
+                        }
+                    }
+                }
+            }
+            want[0] = boolean;
+            if body { want[0] = result_type; }
+            while n < nodes {
+                let t = ty[n];
+                let op = operator[n];
+                let base = child[n];
+                if want[n] != 0 {
+                    assert(t == want[n] || (t == 0 && want[n] != boolean));
+                }
+                if t == 0 && spec == 0 {
+                    t = want[n];
+                    if t == 0 { t = small; }
+                    ty[n] = t;
+                }
+                if op == number && t == small { assert(literal[n] <= 255); }
+                if op == 2 {
+                    j = 0;
+                    while j < degree[n] {
+                        want[base+j] = params[offset[index[n]]+j];
+                        j = j+1;
+                    }
+                }
+                if op == if_kw { want[base+1] = t; want[base+2] = t; }
+                if op == 43 || op == 45 || op == 42 || op == 47 || op == 37 {
+                    want[base] = t; want[base+1] = t;
+                }
+                n = n+1;
+            }
+            if smt || js || (native && body) {
+                stack[0] = 0;
+                cursor[0] = 0;
+                depth = 1;
+                while depth > 0 {
+                    n = stack[depth-1];
+                    let op = operator[n];
+                    let part = cursor[depth-1];
+                    let arithmetic = op == 43 || op == 45 || op == 42 || op == 47 || op == 37;
+                    let limit = 0;
+                    if spec == 0 {
+                        limit = maximum;
+                        if ty[n] == small { limit = 255; }
+                    }
+                    if part == 0 {
+                        if op == 1 { write("a"); write(index[n]); }
+                        if op == result_kw { write("result"); }
+                        if op == number {
+                            if smt { write("(num "); }
+                            write(literal[n]);
+                            if smt { write(")"); }
+                            if js { write("n"); }
+                            if native { write("ULL"); }
+                        }
+                        if op == true_kw || op == false_kw {
+                            if smt { write("(num "); }
+                            if js {
+                                if op == true_kw { write("true"); } else { write("false"); }
+                            } else { write(op == true_kw); }
+                            if smt { write(")"); }
+                        }
+                        if op == 2 {
+                            if smt { write("(f"); write(index[n]); write(" (num 0)"); }
+                            else { write("f"); write(index[n]); write("("); }
+                        } else {
+                            if degree[n] > 0 {
+                                if smt {
+                                    write("(b"); write(op);
+                                    if arithmetic { write(" "); write(limit); }
+                                } else {
+                                    if arithmetic {
+                                        write("calc("); write(op); write(","); write(limit);
+                                        if js { write("n"); } else { write("ULL"); }
+                                        write(",");
+                                    } else {
+                                        write("(");
+                                        if op == 33 { write("!"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if part < degree[n] {
+                        if smt { write(" "); } else {
+                            if part > 0 {
+                                if op == 2 || arithmetic { write(","); }
+                                if op == if_kw {
+                                    if part == 1 { write("?"); } else { write(":"); }
+                                }
+                                if op == 31868 { write("||"); }
+                                if op == 9766 { write("&&"); }
+                                if op == 15677 { write("=="); }
+                                if op == 8509 { write("!="); }
+                                if op == 60 { write("<"); }
+                                if op == 62 { write(">"); }
+                                if op == 15421 { write("<="); }
+                                if op == 15933 { write(">="); }
+                            }
+                        }
+                        cursor[depth-1] = part+1;
+                        stack[depth] = child[n]+part;
+                        cursor[depth] = 0;
+                        depth = depth+1;
+                    } else {
+                        if degree[n] > 0 || op == 2 { write(")"); }
+                        depth = depth-1;
+                    }
+                }
+                if smt {
+                    if body {
+                        write(")) (finish (and true ");
+                        j = 0;
+                        while j < count {
+                            write("(inside a"); write(j); write(" "); write(limits[begin+j]); write(")");
+                            j = j+1;
+                        }
+                        print(") pre result ");
+                    } else {
+                        print("");
+                    }
+                } else {
+                    if body { print(";"); } else { print("))throw new RangeError('contract');"); }
+                }
+            }
+            clause = clause+1;
+        }
+        if smt {
+            write("(num 1)");
+            j = 0;
+            while j < after { write(")"); j = j+1; }
+            print("))))");
+            print("(push)");
+            j = 0;
+            while j < count {
+                write("(declare-const x"); write(j); print(" Int)");
+                write("(assert (and (<= 0 x"); write(j); write(") (<= x"); write(j); write(" "); write(limits[begin+j]); print(")))");
+                j = j+1;
+            }
+            write("(define-fun answer () R (f"); write(id); write(" (num 0)");
+            j = 0;
+            while j < count { write(" (num x"); write(j); write(")"); j = j+1; }
+            print("))");
+            if test {
+                print("(assert (not (holds answer)))");
+            } else {
+                print("(push)");
+                print("(assert (admitted answer))");
+                print("(check-sat)");
+                print("(pop)");
+                print("(assert (or (not (defined answer)) (and (admitted answer) (not (safe answer)))))");
+            }
+            print("(check-sat)");
+            print("(pop)");
+        }
+        if js {
+            print("return result;}");
+            if test {
+                write("if(!f"); write(id); print("())throw new Error('test failed');");
+            } else {
+                write("export {f"); write(id); write(" as ");
+                j = first[label];
+                while j < last[label] { emit(data[j]); j = j+1; }
+                print("};");
+            }
+        }
+        if native {
+            print("}");
+            if test == 0 && wasm == 0 {
+                write("#define gilt_");
+                j = first[label];
+                while j < last[label] { emit(data[j]); j = j+1; }
+                write(" f"); print(id);
+            }
+        }
+        if test == 0 { functions[name] = id+1; }
+        pos = close[pos]+1;
+    }
+    assert(total > 0);
+    if native && wasm == 0 {
+        print("int main(void){");
+        let i = 0;
+        while i < seq {
+            if is_test[i] { write("if(!f"); write(i); print("())return 3;"); }
+            i = i+1;
+        }
+        print("uint64_t id;while(number(&id)){switch(id){");
+        i = 0;
+        while i < total {
+            let f = entry[i];
+            write("case "); write(i); print(":{");
+            let k = 0;
+            while k < arity[f] {
+                write("uint64_t x"); write(k); write(";if(!number(&x"); write(k); write(")");
+                if limits[offset[f]+k] != maximum {
+                    write("||x"); write(k); write(">"); write(limits[offset[f]+k]);
+                }
+                print(")return 4;");
+                k = k+1;
+            }
+            write("answer(f"); write(f); write("(");
+            k = 0;
+            while k < arity[f] {
+                if k > 0 { write(","); }
+                write("x"); write(k);
+                k = k+1;
+            }
+            print("));break;}");
+            i = i+1;
+        }
+        print("default:return 4;}}return ferror(stdin)||fflush(stdout)||ferror(stdout);}");
+    }
+}

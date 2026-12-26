@@ -1,0 +1,34 @@
+(set-logic ALL)
+(set-option :timeout 5000)
+(declare-datatypes () ((R (mk (val Int) (safe Bool) (defined Bool) (admitted Bool)))))
+(define-fun num ((v Int)) R (mk v true true true))
+(define-fun truth ((x R)) Bool (= 1 (val x)))
+(define-fun holds ((x R)) Bool (and (safe x) (truth x)))
+(define-fun inside ((x R) (m Int)) Bool (and (safe x) (<= 0 (val x)) (<= (val x) m)))
+(define-fun finish ((domain Bool) (p R) (body R) (post R)) R
+  (mk (val body) (and domain (holds p) (safe body) (holds post))
+      (and domain (safe p)) (and domain (holds p))))
+(define-fun pred ((p Bool) (ok Bool)) R (mk (ite p 1 0) ok true true))
+(define-fun both ((x R) (y R)) Bool (and (safe x) (safe y)))
+(define-fun b33 ((x R)) R (pred (not (truth x)) (safe x)))
+(define-fun b9766 ((x R) (y R)) R (pred (and (truth x) (truth y)) (and (safe x) (=> (truth x) (safe y)))))
+(define-fun b31868 ((x R) (y R)) R (pred (or (truth x) (truth y)) (and (safe x) (=> (not (truth x)) (safe y)))))
+(define-fun b26982 ((p R) (x R) (y R)) R
+  (let ((r (ite (truth p) x y))) (mk (val r) (and (safe p) (safe r)) true true)))
+(define-fun b15677 ((x R) (y R)) R (pred (= (val x) (val y)) (both x y)))
+(define-fun b8509 ((x R) (y R)) R (pred (distinct (val x) (val y)) (both x y)))
+(define-fun b60 ((x R) (y R)) R (pred (< (val x) (val y)) (both x y)))
+(define-fun b62 ((x R) (y R)) R (pred (> (val x) (val y)) (both x y)))
+(define-fun b15421 ((x R) (y R)) R (pred (<= (val x) (val y)) (both x y)))
+(define-fun b15933 ((x R) (y R)) R (pred (>= (val x) (val y)) (both x y)))
+(define-fun checked ((m Int) (v Int) (ok Bool)) R
+  (mk v (and ok (or (= m 0) (and (<= 0 v) (<= v m)))) true true))
+(define-fun b43 ((m Int) (x R) (y R)) R (checked m (+ (val x) (val y)) (both x y)))
+(define-fun b45 ((m Int) (x R) (y R)) R (checked m (- (val x) (val y)) (both x y)))
+(define-fun b42 ((m Int) (x R) (y R)) R (checked m (* (val x) (val y)) (both x y)))
+(define-fun quot ((x Int) (y Int)) Int
+  (let ((q (div (abs x) (abs y)))) (ite (= (< x 0) (< y 0)) q (- q))))
+(define-fun b47 ((m Int) (x R) (y R)) R
+  (checked m (quot (val x) (val y)) (and (both x y) (distinct 0 (val y)))))
+(define-fun b37 ((m Int) (x R) (y R)) R
+  (checked m (- (val x) (* (val y) (quot (val x) (val y)))) (and (both x y) (distinct 0 (val y)))))

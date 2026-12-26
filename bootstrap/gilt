@@ -1,0 +1,194 @@
+#!/bin/sh
+set -eu
+umask 077
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+die() {
+    echo "gilt: $*" >&2
+    exit 2
+}
+usage() {
+    cat <<'EOF'
+gilt bootstrap [STAGE] OUTPUT
+gilt rebuild OUTPUT
+gilt prove SOURCE [--baseline REVIEWED_SOURCE]
+gilt build SOURCE --baseline REVIEWED_SOURCE --target native|web|wasm|both|all --out OUTPUT
+gilt runtime SOURCE --out OUTPUT
+EOF
+}
+stage() {
+    [ ! -e "$1" ] && [ ! -L "$1" ] || die "output already exists: $1"
+    out=$1
+    tmp=$(mktemp -d -- "$(dirname -- "$out")/.gilt.XXXXXXXX")
+    mkdir "$tmp/out"
+}
+publish() {
+    mv -Tn -- "$tmp/out" "$out"
+    [ ! -d "$tmp/out" ] || die "output already exists: $out"
+}
+compile() {
+    "$1" "$2" c > "$tmp/code.c"
+    "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" "$tmp/code.c" -o "$3"
+}
+bootstrap() {
+    runtime=$root/runtime.c
+    io=$root/native_io.c
+    if [ ! -f "$runtime" ]; then
+        runtime=$root/../src/runtime.c
+        io=$root/../src/native_io.c
+    fi
+    dir=$tmp/out
+    cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
+       "$root/tables.gilt" "$root/pure.gilt" "$root/scalar.h" "$root/scalar.mjs" \
+       "$root/scalar.smt2" "$runtime" "$io" "$dir/"
+    if [ "$#" = 0 ]; then
+        "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" -x c "$root/compiler.in" -o "$tmp/seed"
+        set -- "$tmp/seed"
+    fi
+    compile "$1" "$dir/compiler.gilt" "$tmp/first"
+    compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
+    "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
+    cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
+    cmp "$root/compiler.in" "$tmp/next.c" || die "stale compiler seed"
+    cp "$tmp/next.c" "$dir/compiler.in"
+    for tool in scan rules tables pure; do
+        compile "$dir/compiler" "$dir/$tool.gilt" "$dir/$tool"
+        "$tmp/first" "$dir/$tool.gilt" c > "$tmp/first.c"
+        cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
+    done
+    for src in lexer.proof identifier.proof operator.gilt precedence.gilt punctuation.gilt; do
+        cp "$root/$src" "$dir/"
+        cat "$dir/$src" >> "$tmp/input"
+        echo >> "$tmp/input"
+    done
+    "$dir/compiler" "$dir/scan.gilt" scanner > "$dir/scan.in"
+    "$dir/scan" "$tmp/input" 0 0 > "$tmp/events"
+    "$dir/rules" "$tmp/input" "$tmp/events" > "$tmp/rules.c"
+    "${CC:-gcc}" -std=c11 -O2 "$tmp/rules.c" -o "$tmp/enumerate"
+    "$tmp/enumerate" > "$tmp/answers"
+    "$dir/tables" "$tmp/answers" classes > "$dir/byte_classes.in"
+    "$dir/tables" "$tmp/answers" operators > "$dir/operator_pairs.in"
+    "$dir/tables" "$tmp/answers" precedence > "$dir/precedence.in"
+    for table in scan byte_classes operator_pairs precedence; do
+        cmp "$root/$table.in" "$dir/$table.in" || die "stale $table"
+    done
+    "$dir/gilt" prove "$tmp/input"
+    publish
+}
+translate() {
+    "$root/pure" "$tmp/input" "$tmp/events" "$1"
+}
+verify() {
+    cp -- "$source" "$tmp/input"
+    "$root/scan" "$tmp/input" 0 0 > "$tmp/events"
+    if [ -n "$reviewed" ]; then
+        [ ! "$source" -ef "$reviewed" ] || die "use a separate reviewed source"
+        cp -- "$reviewed" "$tmp/reviewed"
+        "$root/scan" "$tmp/reviewed" 0 0 > "$tmp/reviewed.events"
+        "$root/pure" "$tmp/reviewed" "$tmp/reviewed.events" baseline > "$tmp/trusted"
+        translate baseline > "$tmp/current"
+        cmp -s "$tmp/current" "$tmp/trusted" || die "contract or test changed"
+    fi
+    translate expected > "$tmp/expected"
+    [ -s "$tmp/expected" ] || die "empty proof"
+    cp "$root/scalar.smt2" "$tmp/query.smt2"
+    translate smt >> "$tmp/query.smt2"
+    solver=${GILT_Z3:-z3}
+    timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" || {
+        cat "$tmp/errors" "$tmp/result" >&2
+        die "solver failed or timed out"
+    }
+    [ ! -s "$tmp/errors" ] || die "unexpected solver diagnostics"
+    if ! cmp -s "$tmp/expected" "$tmp/result"; then
+        translate locations > "$tmp/locations"
+        row=$(awk 'NR==FNR {e[NR]=$0;next} $0!=e[FNR] {print FNR;exit}' "$tmp/expected" "$tmp/result")
+        if [ -n "$row" ]; then
+            sed -n "${row}p" "$tmp/locations" >&2
+            status=$(sed -n "${row}p" "$tmp/result")
+            echo "solver: $status" >&2
+            if [ "$status" = sat ]; then
+                awk -v stop="$row" '
+                  {print}
+                  /^\(declare-const x/ {vars=vars " " $2}
+                  /^\(define-fun f/ {vars=""}
+                  /^\(check-sat\)$/ && ++n==stop {
+                    if (vars!="") print "(get-value (" vars "))"
+                    exit
+                  }' "$tmp/query.smt2" > "$tmp/model"
+                if timeout 10 "$solver" -in < "$tmp/model" > "$tmp/values"; then
+                    sed "1,${row}d" "$tmp/values" >&2
+                fi
+            fi
+        fi
+        die "proof failed or incomplete"
+    fi
+    echo "passed: $(wc -l < "$tmp/result") solver checks"
+}
+tmp=
+trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
+trap 'exit 1' INT TERM HUP
+case ${1:-} in
+    bootstrap)
+        case "$#" in
+            2) stage "$2"; bootstrap ;;
+            3) stage "$3"; bootstrap "$2" ;;
+            *) die "expected [STAGE] OUTPUT" ;;
+        esac
+        ;;
+    rebuild)
+        [ "$#" = 2 ] || die "expected OUTPUT"
+        stage "$2"
+        bootstrap "$root/compiler"
+        ;;
+    prove)
+        reviewed=
+        if [ "$#" = 4 ] && [ "$3" = --baseline ]; then
+            reviewed=$4
+            [ -n "$reviewed" ] || die "missing reviewed source"
+        else
+            [ "$#" = 2 ] || die "expected SOURCE [--baseline REVIEWED_SOURCE]"
+        fi
+        source=$2
+        tmp=$(mktemp -d)
+        verify
+        ;;
+    build)
+        [ "$#" = 8 ] && [ "$3" = --baseline ] && [ -n "$4" ] && [ "$5" = --target ] && [ "$7" = --out ] || die "invalid build arguments"
+        source=$2
+        reviewed=$4
+        target=$6
+        case "$target" in native|web|wasm|both|all) ;; *) die "unknown target" ;; esac
+        stage "$8"
+        verify
+        cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
+        case "$target" in native|both|all)
+            echo '#define _POSIX_C_SOURCE 200809L
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>' > "$tmp/out/program.c"
+            cat "$root/scalar.h" "$root/native_io.c" >> "$tmp/out/program.c"
+            translate c >> "$tmp/out/program.c"
+            "${CC:-gcc}" -std=c11 -O2 "$tmp/out/program.c" -o "$tmp/out/program"
+            timeout 10 "$tmp/out/program" < /dev/null
+        esac
+        case "$target" in web|both|all)
+            cp "$root/scalar.mjs" "$tmp/out/program.mjs"
+            translate js >> "$tmp/out/program.mjs"
+            timeout 10 node "$tmp/out/program.mjs"
+        esac
+        case "$target" in wasm|all)
+            translate wasm > "$tmp/wasm.c"
+            clang --target=wasm32 -std=c11 -O2 -include "$root/scalar.h" -c "$tmp/wasm.c" -o "$tmp/wasm.o"
+            wasm-ld --no-entry "$tmp/wasm.o" -o "$tmp/out/program.wasm"
+        esac
+        publish
+        ;;
+    runtime)
+        [ "$#" = 4 ] && [ "$3" = --out ] || die "expected SOURCE --out OUTPUT"
+        stage "$4"
+        runtime=$root/runtime.c
+        compile "$root/compiler" "$2" "$tmp/out/program"
+        publish
+        ;;
+    --help|-h) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

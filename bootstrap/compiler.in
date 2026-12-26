@@ -1,0 +1,675 @@
+U v3=arg_is(2ULL,(char[]){115,99,97,110,110,101,114,0});
+if(!(((U)(v3||arg_is(2ULL,(char[]){99,0})))))exit(2);
+U v25=31651020194079085ULL;
+U v30=7103860ULL;
+U v35=26982ULL;
+U v40=1701606245ULL;
+U v45=512852847717ULL;
+U v50=465625310579ULL;
+U v55=119182899770472ULL;
+U v60=1652126821ULL;
+U v65=482955849332ULL;
+U v70=513020621925ULL;
+U v75=1701669236ULL;
+U v80=107148485161588ULL;
+U v85=6386279ULL;
+U v90=107143988472179ULL;
+U v95=256ULL;
+U v100=257ULL;
+U v105=258ULL;
+static U v110[65536];memset(v110,0,sizeof v110);
+U v116=0ULL;
+{int fd=open_input(args[checked(1ULL,nargs)]);while(next_line(fd)){
+U v126=0ULL;
+while(((U)(v126<length))){
+v110[checked(v116,65536)]=byte(v126);
+v116=add(v116,1ULL);
+v126=add(v126,1ULL);
+}
+v110[checked(v116,65536)]=10ULL;
+v116=add(v116,1ULL);
+}if(close(fd))exit(2);}
+static U v173[32768];memset(v173,0,sizeof v173);
+static U v179[32768];memset(v179,0,sizeof v179);
+static U v185[32768];memset(v185,0,sizeof v185);
+static U v191[32768];memset(v191,0,sizeof v191);
+static U v197[32768];memset(v197,0,sizeof v197);
+static U v203[32768];memset(v203,0,sizeof v203);
+static U v209[128];memset(v209,0,sizeof v209);
+U v215=0ULL;
+U v220=0ULL;
+U v225=0ULL;
+while(((U)(v225<v116))){
+U v235=v225;
+U v240=v110[checked(v225,65536)];
+v225=add(v225,1ULL);
+if(((U)(((U)(((U)(v240==47ULL))&&((U)(v225<v116))))&&((U)(v110[checked(v225,65536)]==47ULL))))){
+while(((U)(((U)(v225<v116))&&((U)(v110[checked(v225,65536)]!=10ULL))))){
+v225=add(v225,1ULL);
+}
+}
+else{
+if(((U)(((U)(((U)(((U)(((U)(v240!=9ULL))&&((U)(v240!=10ULL))))&&((U)(v240!=12ULL))))&&((U)(v240!=13ULL))))&&((U)(v240!=32ULL))))){
+if(!(((U)(v220<32760ULL))))exit(2);
+U v320=v240;
+U v325=0ULL;
+U v330=0ULL;
+if(((U)(v240==34ULL))){
+v320=v100;
+while(((U)(((U)(v225<v116))&&((U)(v110[checked(v225,65536)]!=34ULL))))){
+if(!(((U)(((U)(v110[checked(v225,65536)]>=32ULL))&&((U)(v110[checked(v225,65536)]<=126ULL))))))exit(2);
+v225=add(v225,1ULL);
+}
+if(!(((U)(v225<v116))))exit(2);
+v225=add(v225,1ULL);
+}
+else{
+if(((U)(((U)(v240>=48ULL))&&((U)(v240<=57ULL))))){
+v320=v95;
+v325=sub(v240,48ULL);
+while(((U)(((U)(((U)(v225<v116))&&((U)(v110[checked(v225,65536)]>=48ULL))))&&((U)(v110[checked(v225,65536)]<=57ULL))))){
+v325=add(mul(v325,10ULL),(sub(v110[checked(v225,65536)],48ULL)));
+v225=add(v225,1ULL);
+}
+}
+else{
+if(((U)(((U)(((U)(v240==95ULL))||(((U)(((U)(v240>=65ULL))&&((U)(v240<=90ULL)))))))||(((U)(((U)(v240>=97ULL))&&((U)(v240<=122ULL)))))))){
+U v484=v240;
+while(((U)(((U)(v225<v116))&&(((U)(((U)(((U)(((U)(v110[checked(v225,65536)]==95ULL))||(((U)(((U)(v110[checked(v225,65536)]>=65ULL))&&((U)(v110[checked(v225,65536)]<=90ULL)))))))||(((U)(((U)(v110[checked(v225,65536)]>=97ULL))&&((U)(v110[checked(v225,65536)]<=122ULL)))))))||(((U)(((U)(v110[checked(v225,65536)]>=48ULL))&&((U)(v110[checked(v225,65536)]<=57ULL))))))))))){
+if(((U)(sub(v225,v235)<7ULL))){
+v484=add(mul(v484,256ULL),v110[checked(v225,65536)]);
+}
+v225=add(v225,1ULL);
+}
+v320=v105;
+if(((U)(((U)(sub(v225,v235)<=7ULL))&&(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(v484==v25))||((U)(v484==v30))))||((U)(v484==v35))))||((U)(v484==v40))))||((U)(v484==v45))))||((U)(v484==v50))))||((U)(v484==v55))))||((U)(v484==v60))))||((U)(v484==v65))))||((U)(v484==v70))))||((U)(v484==v75))))||((U)(v484==v80))))||((U)(v484==v85))))||((U)(v484==v90)))))))){
+v320=v484;
+}
+}
+else{
+if(!(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(((U)(v240==33ULL))||((U)(v240==37ULL))))||((U)(v240==38ULL))))||(((U)(((U)(v240>=40ULL))&&((U)(v240<=45ULL)))))))||((U)(v240==47ULL))))||(((U)(((U)(v240>=59ULL))&&((U)(v240<=62ULL)))))))||((U)(v240==91ULL))))||((U)(v240==93ULL))))||(((U)(((U)(v240>=123ULL))&&((U)(v240<=125ULL)))))))))exit(2);
+if(((U)(((U)(v225<v116))&&(((U)((((U)(((U)(v110[checked(v225,65536)]==61ULL))&&(((U)(((U)(v240==33ULL))||(((U)(((U)(v240>=60ULL))&&((U)(v240<=62ULL)))))))))))||(((U)((((U)(((U)(v240==38ULL))||((U)(v240==124ULL)))))&&((U)(v110[checked(v225,65536)]==v240))))))))))){
+v320=add(mul(v240,256ULL),v110[checked(v225,65536)]);
+v225=add(v225,1ULL);
+}
+if(!(((U)(((U)(((U)(v320!=33ULL))&&((U)(v320!=38ULL))))&&((U)(v320!=124ULL))))))exit(2);
+if(((U)(v240==124ULL))){
+v330=1ULL;
+}
+if(((U)(v240==38ULL))){
+v330=2ULL;
+}
+if(((U)(((U)(v240==33ULL))||(((U)(((U)(v240==61ULL))&&((U)(v320!=v240)))))))){
+v330=3ULL;
+}
+if(((U)(((U)(v240==60ULL))||((U)(v240==62ULL))))){
+v330=4ULL;
+}
+if(((U)(((U)(v240==43ULL))||((U)(v240==45ULL))))){
+v330=5ULL;
+}
+if(((U)(((U)(((U)(v240==42ULL))||((U)(v240==47ULL))))||((U)(v240==37ULL))))){
+v330=6ULL;
+}
+if(((U)(((U)(((U)(v240==40ULL))||((U)(v240==91ULL))))||((U)(v240==123ULL))))){
+v209[checked(v215,128)]=v220;
+v215=add(v215,1ULL);
+}
+if(((U)(((U)(((U)(v240==41ULL))||((U)(v240==93ULL))))||((U)(v240==125ULL))))){
+if(!(((U)(v215>0ULL))))exit(2);
+v215=sub(v215,1ULL);
+U v934=v209[checked(v215,128)];
+if(!(((U)((((U)(((U)(v240==41ULL))&&((U)(v173[checked(v934,32768)]==40ULL)))))||(((U)(((U)(v240!=41ULL))&&((U)(add(v173[checked(v934,32768)],2ULL)==v240)))))))))exit(2);
+v197[checked(v934,32768)]=v220;
+}
+}
+}
+}
+v185[checked(v220,32768)]=v235;
+v191[checked(v220,32768)]=v225;
+v173[checked(v220,32768)]=v320;
+v179[checked(v220,32768)]=v325;
+v203[checked(v220,32768)]=v330;
+v220=add(v220,1ULL);
+}
+}
+}
+if(!(((U)(((U)(((U)(((U)(v215==0ULL))&&((U)(v173[checked(0ULL,32768)]==v25))))&&((U)(v173[checked(1ULL,32768)]==123ULL))))&&((U)(add(v197[checked(1ULL,32768)],1ULL)==v220))))))exit(2);
+static U v1058[1024];memset(v1058,0,sizeof v1058);
+U v1064=0ULL;
+static U v1069[128];memset(v1069,0,sizeof v1069);
+static U v1075[32768];memset(v1075,0,sizeof v1075);
+static U v1081[32768];memset(v1081,0,sizeof v1081);
+U v1087=1ULL;
+while(((U)(v1087<v220))){
+if(((U)(v173[checked(v1087,32768)]==123ULL))){
+v1069[checked(v215,128)]=v1064;
+v215=add(v215,1ULL);
+}
+if(((U)(v173[checked(v1087,32768)]==125ULL))){
+v215=sub(v215,1ULL);
+v1064=v1069[checked(v215,128)];
+}
+if(((U)(v173[checked(v1087,32768)]==v105))){
+U v1149=0ULL;
+U v1154=v1064;
+while(((U)(((U)(v1154>0ULL))&&((U)(v1149==0ULL))))){
+v1154=sub(v1154,1ULL);
+U v1174=v1058[checked(v1154,1024)];
+U v1182=sub(v191[checked(v1087,32768)],v185[checked(v1087,32768)]);
+if(((U)(sub(v191[checked(v1174,32768)],v185[checked(v1174,32768)])==v1182))){
+U v1208=0ULL;
+while(((U)(((U)(v1208<v1182))&&((U)(v110[checked(add(v185[checked(v1087,32768)],v1208),65536)]==v110[checked(add(v185[checked(v1174,32768)],v1208),65536)]))))){
+v1208=add(v1208,1ULL);
+}
+if(((U)(v1208==v1182))){
+v1149=v1174;
+}
+}
+}
+if(((U)(v173[checked(sub(v1087,1ULL),32768)]==v30))){
+if(!(((U)(v1149==0ULL))))exit(2);
+v1058[checked(v1064,1024)]=v1087;
+v1064=add(v1064,1ULL);
+v1149=v1087;
+}
+if(!(((U)(v1149>0ULL))))exit(2);
+v1075[checked(v1087,32768)]=v1149;
+}
+v1087=add(v1087,1ULL);
+}
+static U v1314[512];memset(v1314,0,sizeof v1314);
+static U v1320[512];memset(v1320,0,sizeof v1320);
+static U v1326[512];memset(v1326,0,sizeof v1326);
+U v1332=0ULL;
+U v1337=0ULL;
+U v1342=0ULL;
+if(v3){
+if(fputs((char[]){123,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+v1087=2ULL;
+while(((U)(v1087<sub(v220,1ULL)))){
+U v1367=v173[checked(v1087,32768)];
+if(!(((U)(((U)(v1342==0ULL))||((U)(v1367==v65))))))exit(2);
+U v1386=v1087;
+U v1391=v1087;
+U v1396=0ULL;
+U v1401=0ULL;
+U v1406=0ULL;
+U v1411=0ULL;
+U v1416=0ULL;
+U v1421=0ULL;
+if(((U)(v1367==125ULL))){
+if(((U)(v1087==v1337))){
+if(v3){
+if(fputs((char[]){125,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+else{
+if(fputs((char[]){125,105,102,40,99,108,111,115,101,40,102,100,41,41,101,120,105,116,40,50,41,59,125,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+v1337=0ULL;
+}
+else{
+if(fputs((char[]){125,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+v1087=add(v1087,1ULL);
+}
+else{
+if(((U)(v1367==v50))){
+if(!(((U)(((U)(((U)(((U)(((U)(v1337==0ULL))&&((U)(v173[checked(add(v1087,1ULL),32768)]==40ULL))))&&((U)(v173[checked(add(v1087,2ULL),32768)]==v95))))&&((U)(v173[checked(add(v1087,3ULL),32768)]==41ULL))))&&((U)(v173[checked(add(v1087,4ULL),32768)]==123ULL))))))exit(2);
+v1337=v197[checked(add(v1087,4ULL),32768)];
+if(v3){
+if(!(((U)(v179[checked(add(v1087,2ULL),32768)]==1ULL))))exit(2);
+if(fputs((char[]){102,111,114,32,114,97,119,32,105,110,32,115,111,117,114,99,101,46,115,112,108,105,116,95,116,101,114,109,105,110,97,116,111,114,40,99,104,97,114,58,58,102,114,111,109,40,49,48,41,41,123,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+if(fputs((char[]){108,101,116,32,108,105,110,101,61,114,97,119,46,97,115,95,98,121,116,101,115,40,41,59,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+if(fputs((char[]){108,101,116,32,108,101,110,103,116,104,61,108,105,110,101,46,108,101,110,40,41,32,97,115,32,117,54,52,59,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+if(fputs((char[]){108,101,116,32,98,121,116,101,61,124,105,58,117,54,52,124,32,117,54,52,58,58,102,114,111,109,40,108,105,110,101,91,105,32,97,115,32,117,115,105,122,101,93,41,59,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+else{
+if(fputs((char[]){123,105,110,116,32,102,100,61,111,112,101,110,95,105,110,112,117,116,40,97,114,103,115,91,99,104,101,99,107,101,100,40,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v179[checked(add(v1087,2ULL),32768)]))<0)exit(2);
+if(fputs((char[]){85,76,76,44,110,97,114,103,115,41,93,41,59,119,104,105,108,101,40,110,101,120,116,95,108,105,110,101,40,102,100,41,41,123,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+v1087=add(v1087,5ULL);
+}
+else{
+if(((U)(v1367==v40))){
+if(!(((U)(((U)(((U)(((U)(v1087>2ULL))&&((U)(v173[checked(sub(v1087,1ULL),32768)]==125ULL))))&&((U)(v173[checked(add(v1087,1ULL),32768)]==123ULL))))&&((U)(v179[checked(sub(v1087,1ULL),32768)]==v35))))))exit(2);
+if(fputs((char[]){101,108,115,101,123,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+v1087=add(v1087,2ULL);
+}
+else{
+if(((U)(((U)(v1367==v35))||((U)(v1367==v45))))){
+if(v3){
+if(((U)(v1367==v35))){
+if(fputs((char[]){105,102,32,48,33,61,0},sink)<0)exit(2);
+}
+else{
+if(fputs((char[]){119,104,105,108,101,32,48,33,61,0},sink)<0)exit(2);
+}
+}
+else{
+if(((U)(v1367==v35))){
+if(fputs((char[]){105,102,40,0},sink)<0)exit(2);
+}
+else{
+if(fputs((char[]){119,104,105,108,101,40,0},sink)<0)exit(2);
+}
+}
+v1406=1ULL;
+v1386=add(v1087,1ULL);
+v1391=v1386;
+while(((U)(((U)(v1391<v220))&&((U)(v173[checked(v1391,32768)]!=123ULL))))){
+v1391=add(v1391,1ULL);
+}
+if(!(((U)(((U)(v1391<v220))&&((U)(v1386<v1391))))))exit(2);
+v179[checked(v197[checked(v1391,32768)],32768)]=v1367;
+v1087=add(v1391,1ULL);
+}
+else{
+if(((U)(((U)(((U)(((U)(v1367==v65))||((U)(v1367==v70))))||((U)(v1367==v80))))||((U)(v1367==v75))))){
+if(!(((U)(v173[checked(add(v1087,1ULL),32768)]==40ULL))))exit(2);
+v1386=add(v1087,2ULL);
+v1391=v197[checked(add(v1087,1ULL),32768)];
+if(!(((U)(((U)(v1386<v1391))&&((U)(v173[checked(add(v1391,1ULL),32768)]==59ULL))))))exit(2);
+v1087=add(v1391,2ULL);
+if(v3){
+if(!(((U)(((U)(v1367==v65))&&((U)(v173[checked(v1386,32768)]!=v100))))))exit(2);
+v1411=1ULL;
+if(((U)(v1342==0ULL))){
+if(fputs((char[]){101,109,105,116,40,0},sink)<0)exit(2);
+}
+v1342=add(v1342,1ULL);
+}
+else{
+if(((U)(v1367==v80))){
+v1421=1ULL;
+if(fputs((char[]){105,102,40,33,40,0},sink)<0)exit(2);
+}
+else{
+v1416=((U)(v1367==v65));
+if(((U)(v173[checked(v1386,32768)]==v100))){
+if(!(((U)(v1367!=v75))))exit(2);
+if(!(((U)(v1391==add(v1386,1ULL)))))exit(2);
+U v1924=add(v185[checked(v1386,32768)],1ULL);
+if(fputs((char[]){105,102,40,102,112,117,116,115,40,40,99,104,97,114,91,93,41,123,0},sink)<0)exit(2);
+while(((U)(v1924<sub(v191[checked(v1386,32768)],1ULL)))){
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v110[checked(v1924,65536)]))<0)exit(2);
+if(fputs((char[]){44,0},sink)<0)exit(2);
+v1924=add(v1924,1ULL);
+}
+if(fputs((char[]){48,125,44,115,105,110,107,41,60,48,41,101,120,105,116,40,50,41,59,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+v1386=v1391;
+}
+else{
+if(((U)(v1367==v75))){
+if(fputs((char[]){105,102,40,102,112,117,116,99,40,99,104,101,99,107,101,100,40,0},sink)<0)exit(2);
+}
+else{
+v1411=1ULL;
+if(fputs((char[]){105,102,40,102,112,114,105,110,116,102,40,115,105,110,107,44,40,99,104,97,114,91,93,41,123,51,55,44,49,48,56,44,49,48,56,44,49,49,55,44,48,125,44,40,117,110,115,105,103,110,101,100,32,108,111,110,103,32,108,111,110,103,41,40,0},sink)<0)exit(2);
+}
+}
+}
+}
+}
+else{
+if(((U)(v1367==v30))){
+v1087=add(v1087,1ULL);
+v1401=v1087;
+}
+if(!(((U)(v173[checked(v1087,32768)]==v105))))exit(2);
+U v2036=v1075[checked(v1087,32768)];
+if(((U)(((U)(v1401>0ULL))&&((U)(v173[checked(add(v1087,1ULL),32768)]==91ULL))))){
+if(!(((U)(v3==0ULL))))exit(2);
+if(!(((U)(((U)(((U)(v173[checked(add(v1087,2ULL),32768)]==v95))&&((U)(v173[checked(add(v1087,3ULL),32768)]==93ULL))))&&((U)(v173[checked(add(v1087,4ULL),32768)]==59ULL))))))exit(2);
+U v2095=v179[checked(add(v1087,2ULL),32768)];
+if(!(((U)(((U)(v2095>0ULL))&&((U)(v2095<=65536ULL))))))exit(2);
+v1081[checked(v2036,32768)]=v2095;
+if(fputs((char[]){115,116,97,116,105,99,32,85,32,118,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v2036))<0)exit(2);
+if(fputs((char[]){91,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v2095))<0)exit(2);
+if(fputs((char[]){93,59,109,101,109,115,101,116,40,118,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v2036))<0)exit(2);
+if(fputs((char[]){44,48,44,115,105,122,101,111,102,32,118,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v2036))<0)exit(2);
+if(fputs((char[]){41,59,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+v1087=add(v1087,5ULL);
+}
+else{
+if(((U)(v1401>0ULL))){
+if(v3){
+U v2185=add(v1087,1ULL);
+while(((U)(((U)(v2185<v220))&&(((U)(((U)(v1075[checked(v2185,32768)]!=v2036))||((U)(v173[checked(add(v2185,1ULL),32768)]!=61ULL)))))))){
+v2185=add(v2185,1ULL);
+}
+if(((U)(v2185<v220))){
+if(fputs((char[]){108,101,116,32,109,117,116,32,0},sink)<0)exit(2);
+}
+else{
+if(fputs((char[]){108,101,116,32,0},sink)<0)exit(2);
+}
+}
+else{
+if(fputs((char[]){85,32,0},sink)<0)exit(2);
+}
+}
+if(fputs((char[]){118,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v2036))<0)exit(2);
+v1087=add(v1087,1ULL);
+if(((U)(v1081[checked(v2036,32768)]>0ULL))){
+if(!(((U)(v173[checked(v1087,32768)]==91ULL))))exit(2);
+if(fputs((char[]){91,99,104,101,99,107,101,100,40,0},sink)<0)exit(2);
+v1396=v2036;
+v1386=add(v1087,1ULL);
+v1391=v197[checked(v1087,32768)];
+if(!(((U)(v1386<v1391))))exit(2);
+v1087=add(v1391,1ULL);
+}
+if(!(((U)(v173[checked(v1087,32768)]==61ULL))))exit(2);
+v1087=add(v1087,1ULL);
+if(((U)(v1396==0ULL))){
+if(fputs((char[]){61,0},sink)<0)exit(2);
+v1386=v1087;
+v1391=v1386;
+while(((U)(((U)(v1391<v220))&&((U)(v173[checked(v1391,32768)]!=59ULL))))){
+v1391=add(v1391,1ULL);
+}
+if(!(((U)(((U)(v1386<v1391))&&((U)(v1391<v220))))))exit(2);
+v1087=add(v1391,1ULL);
+}
+}
+}
+}
+}
+}
+}
+while(((U)(v1386<v1391))){
+v1314[checked(0ULL,512)]=v1386;
+v1320[checked(0ULL,512)]=v1391;
+v1326[checked(0ULL,512)]=0ULL;
+v1332=1ULL;
+while(((U)(v1332>0ULL))){
+v1332=sub(v1332,1ULL);
+U v2439=v1326[checked(v1332,512)];
+U v2447=v1314[checked(v1332,512)];
+U v2455=v1320[checked(v1332,512)];
+if(((U)(v2439==0ULL))){
+if(!(((U)(v2447<v2455))))exit(2);
+U v2475=0ULL;
+U v2480=7ULL;
+U v2485=v2447;
+while(((U)(v2485<v2455))){
+if(((U)(((U)(v203[checked(v2485,32768)]>0ULL))&&((U)(v203[checked(v2485,32768)]<=v2480))))){
+v2475=v2485;
+v2480=v203[checked(v2485,32768)];
+}
+if(((U)(v197[checked(v2485,32768)]>0ULL))){
+if(!(((U)(((U)(v197[checked(v2485,32768)]<v2455))&&((U)(v173[checked(v2485,32768)]!=123ULL))))))exit(2);
+v2485=v197[checked(v2485,32768)];
+}
+v2485=add(v2485,1ULL);
+}
+if(((U)(v2475>0ULL))){
+U v2567=v173[checked(v2475,32768)];
+if(((U)(v2567==43ULL))){
+if(fputs((char[]){97,100,100,40,0},sink)<0)exit(2);
+}
+if(((U)(v2567==45ULL))){
+if(fputs((char[]){115,117,98,40,0},sink)<0)exit(2);
+}
+if(((U)(v2567==42ULL))){
+if(fputs((char[]){109,117,108,40,0},sink)<0)exit(2);
+}
+if(((U)(((U)(v2567==47ULL))||((U)(v2567==37ULL))))){
+if(!(((U)(v3==0ULL))))exit(2);
+if(fputs((char[]){40,0},sink)<0)exit(2);
+}
+if(((U)(v2480<5ULL))){
+if(v3){
+if(fputs((char[]){117,54,52,58,58,102,114,111,109,40,0},sink)<0)exit(2);
+if(((U)(v2480<3ULL))){
+if(fputs((char[]){48,33,61,0},sink)<0)exit(2);
+}
+}
+else{
+if(fputs((char[]){40,40,85,41,40,0},sink)<0)exit(2);
+}
+}
+v1326[checked(v1332,512)]=1ULL;
+if(((U)(((U)((((U)(((U)(v2480<5ULL))&&((U)(v3==0ULL)))))||((U)(v2567==47ULL))))||((U)(v2567==37ULL))))){
+v1326[checked(v1332,512)]=2ULL;
+}
+v1326[checked(add(v1332,1ULL),512)]=0ULL;
+v1314[checked(add(v1332,1ULL),512)]=add(v2475,1ULL);
+v1320[checked(add(v1332,1ULL),512)]=v2455;
+v1326[checked(add(v1332,2ULL),512)]=3ULL;
+v1314[checked(add(v1332,2ULL),512)]=v2475;
+v1326[checked(add(v1332,3ULL),512)]=0ULL;
+v1314[checked(add(v1332,3ULL),512)]=v2447;
+v1320[checked(add(v1332,3ULL),512)]=v2475;
+v1332=add(v1332,4ULL);
+}
+else{
+U v2781=v173[checked(v2447,32768)];
+U v2789=0ULL;
+U v2794=sub(v2455,1ULL);
+if(((U)(v2781==v95))){
+if(!(((U)(v2455==add(v2447,1ULL)))))exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v179[checked(v2447,32768)]))<0)exit(2);
+if(v3){
+if(fputs((char[]){117,54,52,0},sink)<0)exit(2);
+}
+else{
+if(fputs((char[]){85,76,76,0},sink)<0)exit(2);
+}
+}
+else{
+if(((U)(v2781==v55))){
+if(!(((U)(((U)(v1337>0ULL))&&((U)(v2455==add(v2447,1ULL)))))))exit(2);
+if(fputs((char[]){108,101,110,103,116,104,0},sink)<0)exit(2);
+}
+else{
+if(((U)(v2781==v105))){
+U v2874=v1075[checked(v2447,32768)];
+if(!(((U)(v2874!=v1401))))exit(2);
+if(fputs((char[]){118,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v2874))<0)exit(2);
+if(((U)(v1081[checked(v2874,32768)]>0ULL))){
+if(!(((U)(((U)(v173[checked(add(v2447,1ULL),32768)]==91ULL))&&((U)(v197[checked(add(v2447,1ULL),32768)]==v2794))))))exit(2);
+if(fputs((char[]){91,99,104,101,99,107,101,100,40,0},sink)<0)exit(2);
+v1326[checked(v1332,512)]=4ULL;
+v1314[checked(v1332,512)]=v2874;
+v2789=add(v2447,2ULL);
+}
+else{
+if(!(((U)(v2455==add(v2447,1ULL)))))exit(2);
+}
+}
+else{
+v1326[checked(v1332,512)]=1ULL;
+if(((U)(v2781==40ULL))){
+if(!(((U)(v197[checked(v2447,32768)]==v2794))))exit(2);
+if(v3){
+v1326[checked(v1332,512)]=6ULL;
+}
+else{
+if(fputs((char[]){40,0},sink)<0)exit(2);
+}
+v2789=add(v2447,1ULL);
+}
+else{
+if(!(((U)(((U)(v173[checked(add(v2447,1ULL),32768)]==40ULL))&&((U)(v197[checked(add(v2447,1ULL),32768)]==v2794))))))exit(2);
+v2789=add(v2447,2ULL);
+if(((U)(v2781==v60))){
+if(!(((U)(v1337>0ULL))))exit(2);
+if(fputs((char[]){98,121,116,101,40,0},sink)<0)exit(2);
+}
+else{
+if(((U)(v2781==v85))){
+if(fputs((char[]){97,114,103,40,0},sink)<0)exit(2);
+}
+else{
+if(!(((U)(v3==0ULL))))exit(2);
+if(!(((U)(((U)(((U)(v2781==v90))&&((U)(v173[checked(sub(v2794,1ULL),32768)]==v100))))&&((U)(v173[checked(sub(v2794,2ULL),32768)]==44ULL))))))exit(2);
+if(fputs((char[]){97,114,103,95,105,115,40,0},sink)<0)exit(2);
+v1326[checked(v1332,512)]=5ULL;
+v1314[checked(v1332,512)]=sub(v2794,1ULL);
+v2794=sub(v2794,2ULL);
+}
+}
+}
+}
+}
+}
+if(((U)(v2789>0ULL))){
+v1326[checked(add(v1332,1ULL),512)]=0ULL;
+v1314[checked(add(v1332,1ULL),512)]=v2789;
+v1320[checked(add(v1332,1ULL),512)]=v2794;
+v1332=add(v1332,2ULL);
+}
+}
+}
+else{
+if(((U)(v2439==1ULL))){
+if(fputs((char[]){41,0},sink)<0)exit(2);
+}
+if(((U)(v2439==2ULL))){
+if(fputs((char[]){41,41,0},sink)<0)exit(2);
+}
+if(((U)(v2439==3ULL))){
+U v3214=v110[checked(v185[checked(v2447,32768)],65536)];
+if(((U)(((U)(((U)(v3214==43ULL))||((U)(v3214==45ULL))))||((U)(v3214==42ULL))))){
+if(fputs((char[]){44,0},sink)<0)exit(2);
+}
+if(((U)(v3214==47ULL))){
+if(fputs((char[]){47,110,111,110,122,101,114,111,40,0},sink)<0)exit(2);
+}
+if(((U)(v3214==37ULL))){
+if(fputs((char[]){37,110,111,110,122,101,114,111,40,0},sink)<0)exit(2);
+}
+if(((U)(v3214==38ULL))){
+if(fputs((char[]){38,38,0},sink)<0)exit(2);
+}
+if(((U)(v3214==124ULL))){
+if(fputs((char[]){124,124,0},sink)<0)exit(2);
+}
+if(((U)(v3&&(((U)(((U)(v3214==38ULL))||((U)(v3214==124ULL)))))))){
+if(fputs((char[]){48,33,61,0},sink)<0)exit(2);
+}
+if(((U)(v3214==33ULL))){
+if(fputs((char[]){33,61,0},sink)<0)exit(2);
+}
+if(((U)(v3214==61ULL))){
+if(fputs((char[]){61,61,0},sink)<0)exit(2);
+}
+if(((U)(((U)(v3214==60ULL))||((U)(v3214==62ULL))))){
+if(((U)(v3214==60ULL))){
+if(fputs((char[]){60,0},sink)<0)exit(2);
+}
+else{
+if(fputs((char[]){62,0},sink)<0)exit(2);
+}
+if(((U)(sub(v191[checked(v2447,32768)],v185[checked(v2447,32768)])==2ULL))){
+if(fputs((char[]){61,0},sink)<0)exit(2);
+}
+}
+}
+if(((U)(v2439==4ULL))){
+if(fputs((char[]){44,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v1081[checked(v2447,32768)]))<0)exit(2);
+if(fputs((char[]){41,93,0},sink)<0)exit(2);
+}
+if(((U)(v2439==5ULL))){
+if(fputs((char[]){44,40,99,104,97,114,91,93,41,123,0},sink)<0)exit(2);
+U v3412=add(v185[checked(v2447,32768)],1ULL);
+while(((U)(v3412<sub(v191[checked(v2447,32768)],1ULL)))){
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v110[checked(v3412,65536)]))<0)exit(2);
+if(fputs((char[]){44,0},sink)<0)exit(2);
+v3412=add(v3412,1ULL);
+}
+if(fputs((char[]){48,125,41,0},sink)<0)exit(2);
+}
+}
+}
+if(((U)(v1396>0ULL))){
+if(fputs((char[]){44,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v1081[checked(v1396,32768)]))<0)exit(2);
+if(fputs((char[]){41,93,61,0},sink)<0)exit(2);
+v1396=0ULL;
+v1386=v1087;
+v1391=v1386;
+while(((U)(((U)(v1391<v220))&&((U)(v173[checked(v1391,32768)]!=59ULL))))){
+v1391=add(v1391,1ULL);
+}
+if(!(((U)(((U)(v1386<v1391))&&((U)(v1391<v220))))))exit(2);
+v1087=add(v1391,1ULL);
+}
+else{
+v1386=v1391;
+if(v1406){
+if(v3){
+if(fputs((char[]){32,123,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+else{
+if(fputs((char[]){41,123,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+}
+else{
+if(v1421){
+if(fputs((char[]){41,41,101,120,105,116,40,50,41,0},sink)<0)exit(2);
+}
+if(((U)(v1367==v75))){
+if(fputs((char[]){44,50,53,54,41,44,115,105,110,107,41,61,61,69,79,70,41,101,120,105,116,40,50,41,0},sink)<0)exit(2);
+}
+if(v1411){
+if(v3){
+if(((U)(v1342==3ULL))){
+if(fputs((char[]){41,63,0},sink)<0)exit(2);
+v1342=0ULL;
+}
+else{
+if(fputs((char[]){44,0},sink)<0)exit(2);
+}
+}
+else{
+if(fputs((char[]){41,41,60,48,41,101,120,105,116,40,50,41,0},sink)<0)exit(2);
+}
+}
+if(((U)(v1342==0ULL))){
+if(fputs((char[]){59,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+}
+}
+}
+if(v1416){
+if(fputs((char[]){105,102,40,102,112,117,116,99,40,49,48,44,115,105,110,107,41,61,61,69,79,70,41,101,120,105,116,40,50,41,59,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+}
+if(!(((U)(((U)(v1087==sub(v220,1ULL)))&&((U)(v1342==0ULL))))))exit(2);
+if(v3){
+if(fputs((char[]){125,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+else{
+if(fputs((char[]){114,101,116,117,114,110,32,102,102,108,117,115,104,40,115,116,100,111,117,116,41,33,61,48,59,125,0},sink)<0)exit(2);
+if(fputc(10,sink)==EOF)exit(2);
+}
+return fflush(stdout)!=0;}
