@@ -310,6 +310,10 @@ Runtime checks remain.
   every supported target for the requested output kind, even when a tool
   is missing. Omit `--emit` to mix executables and modules. The build
   publishes the directory only after every selected target succeeds.
+- The production compiler defaults to `--backend c` for native builds.
+  Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
+  without `requires`. Its body can use the argument, byte constants and
+  checked `+`, `-`, `*`, `/` and `%`. The build stops if Clang is missing.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`

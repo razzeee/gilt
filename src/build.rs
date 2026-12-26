@@ -2,6 +2,7 @@ use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path};
 
 mod evidence;
+mod llvm;
 
 pub fn runtime(
     source: &str,
@@ -70,6 +71,7 @@ fn list_targets() {
     };
     println!("verification {} {solver}", status(&solver));
     println!("native exe c {} gcc", status("gcc"));
+    println!("native exe llvm {} clang", status("clang"));
     println!("native module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
@@ -81,6 +83,7 @@ struct Build<'a> {
     file: &'a str,
     trusted: &'a str,
     targets: Vec<&'static str>,
+    backend: &'a str,
     out: &'a Path,
     view: Option<&'a str>,
 }
@@ -90,6 +93,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         return Err("expected build SOURCE; see --help".into());
     };
     let mut options = flags;
+    let mut backend = None;
     let (mut trusted, mut emit, mut output, mut view) = (None, None, None, None);
     let mut requested = Vec::new();
     while let [flag, value, rest @ ..] = options {
@@ -99,6 +103,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         }
         let slot = match flag.as_str() {
             "--baseline" => &mut trusted,
+            "--backend" => &mut backend,
             "--target" => {
                 requested.push(value.as_str());
                 continue;
@@ -143,14 +148,21 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
             });
         }
     }
-    let targets = supported
+    let targets: Vec<_> = supported
         .into_iter()
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
+    if let Some(name) = backend
+        && (targets != ["native"] || !matches!(name, "c" | "llvm"))
+    {
+        let target = targets.join(",");
+        return Err(format!("unsupported target {target} with --backend {name}"));
+    }
     Ok(Build {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
         targets,
+        backend: backend.unwrap_or("c"),
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -165,12 +177,16 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         file,
         trusted,
         targets,
+        backend,
         out,
         view,
     } = parse(args)?;
     let selection = targets.join(",");
     eprintln!("targets: {selection}");
-    if targets.contains(&"native") && !available("gcc") {
+    if backend == "llvm" && !available("clang") {
+        return Err("native llvm: missing clang".into());
+    }
+    if backend == "c" && targets.contains(&"native") && !available("gcc") {
         return Err("native: missing gcc".into());
     }
     let solver = symbolic::solver_path();
@@ -228,7 +244,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if targets.contains(&"native") {
+    if backend == "llvm" {
+        artifacts.push(llvm::build(&program, &dir)?);
+    } else if targets.contains(&"native") {
         let c = native::emit(&program)?;
         profile::count("native.c_bytes", c.len());
         let path = dir.join("program.c");

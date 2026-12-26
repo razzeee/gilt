@@ -68,6 +68,25 @@ lists the selected targets on standard error and builds each one once.
 Omit `--emit` with `--target all` to include executables too. A missing
 tool or a failed target leaves the output directory unpublished.
 
+## Build a byte function with LLVM
+
+The production compiler defaults to C for native builds. With Clang 15
+or newer on `PATH`, `--backend llvm` emits `program.ll` and compiles it
+at `-O2`. If Clang is missing, the build fails. Use `--backend c` to
+select C explicitly.
+
+```sh
+echo 'fn half(x: u8) -> u8 ensures result == x / 2; { x / 2 }' > half.gilt
+gilt baseline half.gilt --out half.json
+gilt build half.gilt --baseline half.json --backend llvm --out half-app
+printf '0 255\n' | half-app/program
+```
+
+The runner prints `127` for this input. The source proof covers the
+contract for every byte. LLVM builds accept one `u8 -> u8` function
+without `requires`. Its body can use the argument, byte constants and
+checked `+`, `-`, `*`, `/` and `%`.
+
 ## Select a test
 
 ```sh
