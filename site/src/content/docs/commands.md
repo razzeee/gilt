@@ -90,7 +90,7 @@ QEMU emulates ARM64 and should print `213`. On Linux ARM64 hardware, omit
 `execution: not-run` in `build.json`. Keep the execution mode and result
 with the artifact digest when reporting the run.
 
-## Run a macOS ARM64 executable
+## Run a macOS executable
 
 Use the same `invert.gilt` and baseline as above. The production compiler
 writes an ad hoc signed Mach-O executable without an Apple SDK or linker.
@@ -106,6 +106,19 @@ Run the last two commands on macOS 11 or later on Apple silicon. Restore
 the executable bit with `chmod +x mac-app/program` if the transfer lost it.
 The signature check verifies file integrity. The last command should print
 `213`. A cross-build alone records `execution: not-run`.
+
+For Intel Macs, build the x86-64 version with the same inputs:
+
+```sh
+gilt build invert.gilt --baseline invert.json --target macos-x86_64 --out intel-app
+lipo -archs intel-app/program
+codesign --verify --strict intel-app/program
+printf '0 42\n' | intel-app/program
+```
+
+On macOS 11 or later, expect `x86_64` and `213`. Record the run as `native`
+on Intel or `translated` on Apple silicon with Rosetta. With several targets,
+the Intel executable goes in `macos-x86_64/program`.
 
 ## Build a Windows console program
 

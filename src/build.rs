@@ -120,6 +120,8 @@ fn list_targets() {
     println!("linux-arm64 module unsupported");
     println!("macos-arm64 exe direct available");
     println!("macos-arm64 module unsupported");
+    println!("macos-x86_64 exe direct available");
+    println!("macos-x86_64 module unsupported");
     println!("windows-x86_64 exe direct available");
     let missing = dll::TOOLS
         .into_iter()
@@ -227,6 +229,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         ("wasm", "module", false),
         ("linux-arm64", arm_library.unwrap_or("exe"), false),
         ("macos-arm64", "exe", false),
+        ("macos-x86_64", "exe", false),
         (
             "windows-x86_64",
             if shared { "sharedlib" } else { "exe" },
@@ -268,9 +271,13 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
             (["windows-x86_64"], _) if shared => name == "llvm",
             (_, "direct") if library.is_some() => !targets.contains(&"windows-x86_64"),
             (["native"], "c" | "llvm")
-            | (["linux-arm64" | "macos-arm64" | "windows-x86_64" | "windows-arm64"], "direct") => {
-                true
-            }
+            | (
+                [
+                    "linux-arm64" | "macos-arm64" | "macos-x86_64" | "windows-x86_64"
+                    | "windows-arm64",
+                ],
+                "direct",
+            ) => true,
             (["native"], "direct") => DIRECT,
             _ => false,
         }
@@ -354,6 +361,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         if targets.contains(&"macos-arm64") {
             return Err("macos-arm64 requires scalar gilt source".into());
         }
+        if targets.contains(&"macos-x86_64") {
+            return Err("macos-x86_64 requires scalar gilt source".into());
+        }
         if targets.contains(&"windows-x86_64") {
             return Err("windows-x86_64 requires scalar gilt source".into());
         }
@@ -424,6 +434,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     for (target, abi) in [
         ("linux-arm64", "aarch64-linux"),
         ("macos-arm64", "aarch64-apple-darwin"),
+        ("macos-x86_64", "x86_64-apple-darwin"),
     ] {
         if !targets.contains(&target) {
             continue;
@@ -443,7 +454,11 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             fs::create_dir(dir.join(target))?;
             format!("{target}/program")
         };
-        arm64::emit(&program, &dir.join(&path), target)?;
+        if target == "macos-x86_64" {
+            macos::x86_64::emit(&program, &dir.join(&path))?;
+        } else {
+            arm64::emit(&program, &dir.join(&path), target)?;
+        }
         artifacts.push(evidence::artifact(&dir, &path, target, "direct", abi)?);
     }
     for target in ["windows-x86_64", "windows-arm64"] {

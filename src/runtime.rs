@@ -7,7 +7,7 @@ use std::fmt::{self, Display};
 
 mod emitter;
 mod proof;
-pub use emitter::{DIRECT_ABI, direct, direct_runtime};
+pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
 
 enum Expr {
     Number(u64),
