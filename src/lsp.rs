@@ -8,6 +8,8 @@ use std::{
     io::{self, BufRead, Write},
 };
 
+const DOCUMENT_LIMIT: usize = 1_048_576;
+
 fn send(output: &mut impl Write, value: Value) -> io::Result<()> {
     let body = serde_json::to_vec(&value)?;
     write!(output, "Content-Length: {}\r\n\r\n", body.len())?;
@@ -46,7 +48,7 @@ fn receive(input: &mut impl BufRead) -> io::Result<Option<Value>> {
         }
     }
     let length = length
-        .filter(|n| *n <= 1_048_576)
+        .filter(|n| *n <= DOCUMENT_LIMIT)
         .ok_or_else(|| io::Error::other("missing or oversized Content-Length"))?;
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
@@ -69,7 +71,7 @@ pub fn position(source: &str, byte: usize) -> Value {
     json!({"line":line,"character":character})
 }
 
-fn hover(source: &str, at: &Value) -> Option<Value> {
+fn offset(source: &str, at: &Value) -> Option<usize> {
     let line = usize::try_from(at["line"].as_u64()?).ok()?;
     let column = usize::try_from(at["character"].as_u64()?).ok()?;
     let mut lines = source.split_inclusive('\n');
@@ -81,7 +83,11 @@ fn hover(source: &str, at: &Value) -> Option<Value> {
         units += c.len_utf16();
         found
     })?;
-    let pos = offset + byte;
+    Some(offset + byte)
+}
+
+fn hover(source: &str, at: &Value) -> Option<Value> {
+    let pos = offset(source, at)?;
     let program = syntax::parse(source).ok()?;
     let tokens = syntax::tokenize(source, false, false).ok()?;
     let token = tokens
@@ -102,6 +108,138 @@ fn hover(source: &str, at: &Value) -> Option<Value> {
         .collect::<Vec<_>>()
         .join("\n");
     Some(json!({"contents":{"kind":"plaintext","value":value}}))
+}
+
+fn call_sites(expr: &syntax::Expr, name: &str, sites: &mut Vec<usize>) {
+    use syntax::Kind;
+    match &expr.kind {
+        Kind::Call(callee, args) => {
+            if callee == name {
+                sites.push(expr.start);
+            }
+            for arg in args {
+                call_sites(arg, name, sites);
+            }
+        }
+        Kind::Binary(_, a, b) => {
+            call_sites(a, name, sites);
+            call_sites(b, name, sites);
+        }
+        Kind::If(cond, yes, no) => {
+            for child in [cond, yes, no] {
+                call_sites(child, name, sites);
+            }
+        }
+        Kind::Match(input, arms) => {
+            call_sites(input, name, sites);
+            for arm in arms.iter() {
+                call_sites(&arm.body, name, sites);
+            }
+        }
+        Kind::Not(child) | Kind::Construct(_, Some(child)) => call_sites(child, name, sites),
+        Kind::Name(_) | Kind::Bool(_) | Kind::Number(_) | Kind::Construct(_, None) => {}
+    }
+}
+
+fn function_request(method: &str, source: &str, params: &Value) -> Option<Value> {
+    let mut program = syntax::parse(source).ok()?;
+    if method == "textDocument/completion" {
+        return Some(Value::Array(program.functions.iter().map(|f|
+            json!({"label":f.name,"kind":3,"detail":&source[f.span.start..f.header_end]})
+        ).collect()));
+    }
+    crate::engine::validate(&mut program).ok()?;
+    let pos = offset(source, &params["position"])?;
+    let tokens = syntax::tokenize(source, false, false).ok()?;
+    let token = tokens
+        .iter()
+        .find(|t| t.start <= pos && pos < t.start + t.text.len())?;
+    let name = token.text;
+    let declaration = program
+        .functions
+        .iter()
+        .find(|f| f.name == name)?
+        .name_start;
+    let mut sites = vec![declaration];
+    for f in &program.functions {
+        for expr in f.requires.iter().chain(&f.ensures).chain([&f.body]) {
+            call_sites(expr, name, &mut sites);
+        }
+    }
+    for test in &program.tests {
+        call_sites(&test.body, name, &mut sites);
+    }
+    for start in &mut sites[1..] {
+        let index = tokens.partition_point(|t| t.start < *start);
+        *start = tokens[index..].iter().find(|t| t.text != "(")?.start;
+    }
+    if !sites.contains(&token.start) {
+        return None;
+    }
+    let uri = params["textDocument"]["uri"].as_str()?;
+    if method == "textDocument/definition" {
+        return Some(
+            json!({"uri":uri,"range":{"start":position(source,declaration),"end":position(source,declaration+name.len())}}),
+        );
+    }
+    sites.sort_unstable();
+    let mut previous = 0;
+    let mut line = 0;
+    let mut column = 0;
+    let mut range = |start: usize| {
+        for c in source[previous..start].chars() {
+            if c == '\n' {
+                line += 1;
+                column = 0;
+            } else {
+                column += c.len_utf16();
+            }
+        }
+        previous = start;
+        json!({"start":{"line":line,"character":column},"end":{"line":line,"character":column+name.len()}})
+    };
+    match method {
+        "textDocument/references" => {
+            let include = params["context"]["includeDeclaration"] == true;
+            Some(Value::Array(
+                sites
+                    .into_iter()
+                    .filter(|&start| include || start != declaration)
+                    .map(|start| json!({"uri":uri,"range":range(start)}))
+                    .collect(),
+            ))
+        }
+        "textDocument/rename" => {
+            let new = params["newName"].as_str()?;
+            if new.is_empty()
+                || !new.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || syntax::Case::named(new).is_some()
+                || new == "match"
+            {
+                return None;
+            }
+            let size = (source.len() - sites.len() * name.len())
+                .checked_add(sites.len().checked_mul(new.len())?)?;
+            if size > DOCUMENT_LIMIT {
+                return None;
+            }
+            let mut candidate = String::with_capacity(size);
+            let mut cursor = 0;
+            for &start in &sites {
+                candidate.push_str(&source[cursor..start]);
+                candidate.push_str(new);
+                cursor = start + name.len();
+            }
+            candidate.push_str(&source[cursor..]);
+            crate::engine::validate(&mut syntax::parse(&candidate).ok()?).ok()?;
+            let edits = sites
+                .into_iter()
+                .map(|start| json!({"range":range(start),"newText":new}))
+                .collect::<Vec<_>>();
+            Some(json!({"changes":{(uri):edits}}))
+        }
+        _ => None,
+    }
 }
 
 fn publish(output: &mut impl Write, uri: &str, version: i64, source: &str) -> io::Result<()> {
@@ -153,7 +291,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                 if let Some(id) = id {
                     send(
                         &mut output,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
+                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
                     )?;
                 }
             }
@@ -202,7 +340,13 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                     )?;
                 }
             }
-            "textDocument/documentSymbol" | "textDocument/formatting" | "textDocument/hover" => {
+            "textDocument/documentSymbol"
+            | "textDocument/formatting"
+            | "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/references"
+            | "textDocument/rename"
+            | "textDocument/completion" => {
                 if let Some(id) = id {
                     let source = params["textDocument"]["uri"]
                         .as_str()
@@ -230,6 +374,9 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                                 recovery.symbols(params["textDocument"]["uri"].as_str()?, source)
                             });
                             json!({"jsonrpc":"2.0","id":id,"result":symbols})
+                        }
+                        Some(source) if method != "textDocument/formatting" => {
+                            json!({"jsonrpc":"2.0","id":id,"result":function_request(method,source,params)})
                         }
                         Some(source) => match syntax::format(source) {
                             Ok(text) => {
