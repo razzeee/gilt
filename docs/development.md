@@ -78,9 +78,26 @@ Run `python3 scripts/tickets.py native-builds` to validate the local tickets
 and list available work. Add `--dot` to generate a Graphviz graph from the
 same files. Arrows point from each blocker to the work it enables.
 
+For new specs, give each requirement a stable ID on its own line in
+`spec.md`. Keep the ID when editing or reordering requirements.
+
+```markdown
+- [REQ-host] An omitted target selects the host.
+- [REQ-alias] Selecting the same platform twice produces one artifact.
+```
+
+Add a line such as `**Requirements:** REQ-host, REQ-alias` to each ticket.
+Several tickets can cover the same requirement. Before implementation run
+`python3 scripts/tickets.py FEATURE --check-coverage`. It rejects missing,
+duplicate or unreferenced declarations and unknown ticket references.
+The normal command checks coverage automatically when IDs are present.
+Older specs without IDs still support dependency checks. Reviewers check
+whether the acceptance criteria actually cover the referenced requirements.
+
 Use one numbered Markdown file per ticket. Start `01-build.md` with
 `# 01: Build`. Include `**What to build:**`, `**Blocked by:**` and
 `**Status:**` fields and a checklist of acceptance criteria. Separate blockers
 with semicolons, as in `01: Build; 02: Run`, or write `None`.
 Use `ready-for-agent`, `in-progress`, `blocked` or `done`. Only ready tickets
-whose blockers are all done appear in the work list.
+whose blockers are all done appear in the work list. Check every acceptance
+item before marking a ticket `done`.

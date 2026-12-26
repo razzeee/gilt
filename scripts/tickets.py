@@ -16,7 +16,29 @@ def field(text, label):
     return values[0].strip()
 
 
-def load(directory):
+def requirements(spec, text):
+    ids = set()
+    for line in text.splitlines():
+        declaration = line.strip().removeprefix("- ")
+        if not declaration.startswith("[REQ-"):
+            continue
+        match = re.match(r"\[(REQ-[A-Za-z0-9_-]+)\] \S", declaration)
+        if not match:
+            raise ValueError(f"{spec}: invalid requirement {declaration}")
+        key = match[1]
+        if key in ids:
+            raise ValueError(f"{spec}: duplicate requirement {key}")
+        ids.add(key)
+    if not ids:
+        raise ValueError(f"{spec}: no requirements declared")
+    return ids
+
+
+def load(directory, check_coverage=False):
+    spec = directory.parent / "spec.md"
+    text = spec.read_text() if spec.is_file() else ""
+    required = requirements(spec, text) if check_coverage or "[REQ-" in text else set()
+    covered = set()
     tickets = {}
     for path in sorted(directory.glob("*.md")):
         text = path.read_text()
@@ -31,8 +53,19 @@ def load(directory):
             status = field(text, "Status")
             if status not in STATES:
                 raise ValueError(f"unknown status {status}")
-            if not re.search(r"^- \[[ xX]\] \S", text, re.MULTILINE):
+            checks = re.findall(r"^[ \t]*- \[([ xX])\][ \t]+\S", text, re.MULTILINE)
+            if not checks:
                 raise ValueError("missing acceptance criteria")
+            if status == "done" and " " in checks:
+                raise ValueError("unchecked acceptance criteria on done ticket")
+            if not required and "**Requirements:**" in text:
+                raise ValueError("no requirements declared in spec.md")
+            if required:
+                for item in field(text, "Requirements").split(","):
+                    requirement = item.strip()
+                    if requirement not in required:
+                        raise ValueError(f"unknown requirement {requirement!r}")
+                    covered.add(requirement)
             blocked = field(text, "Blocked by")
             deps = {}
             if blocked not in ("None", "None (can start immediately)"):
@@ -46,6 +79,8 @@ def load(directory):
             raise ValueError(f"{path.name}: {error}") from error
     if not tickets:
         raise ValueError(f"no tickets in {directory}")
+    if required - covered:
+        raise ValueError("uncovered requirements: " + ", ".join(sorted(required - covered)))
     graph = TopologicalSorter()
     for key, (_, _, deps) in tickets.items():
         for number, name in deps.items():
@@ -68,10 +103,12 @@ def ready(tickets):
 def main():
     parser = argparse.ArgumentParser(description="Validate local tickets and list available work")
     parser.add_argument("feature")
+    parser.add_argument("--check-coverage", action="store_true",
+                        help="require every spec requirement to appear in a ticket")
     parser.add_argument("--dot", action="store_true", help="print a Graphviz dependency graph")
     args = parser.parse_args()
     try:
-        tickets = load(ROOT / args.feature / "issues")
+        tickets = load(ROOT / args.feature / "issues", check_coverage=args.check_coverage)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.dot:

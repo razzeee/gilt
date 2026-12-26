@@ -7,9 +7,10 @@ lowercase. Use `.gilt` for new examples and preserve `.proof` compatibility.
 ## Local planning
 
 For specs and tickets, use the [local file tracker](docs/development.md#local-tickets).
-Saving a draft does not authorize implementation. When asked to implement
-approved tickets, run `python3 scripts/tickets.py FEATURE` for available
-work. Publish to GitHub only with explicit approval.
+Saving a draft does not authorize implementation. For new specs, assign
+requirement IDs and run `python3 scripts/tickets.py FEATURE --check-coverage`
+before implementation. For older specs without IDs, omit `--check-coverage`
+to list available work. Publish to GitHub only with explicit approval.
 
 ## What matters most
 
