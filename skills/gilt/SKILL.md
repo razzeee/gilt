@@ -318,7 +318,9 @@ Runtime checks remain.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
   without `requires`. Its body can use the argument, byte constants and
-  checked `+`, `-`, `*`, `/` and `%`. The build stops if Clang is missing.
+  checked `+`, `-`, `*`, `/` and `%`. The function and its branches can
+  return `if` expressions with one byte comparison per condition. The
+  build stops if Clang is missing.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
   one native `u8` to `u8` function without `requires` that returns its
   argument or a byte literal. The build needs Z3 and writes an ELF
