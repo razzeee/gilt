@@ -1,0 +1,59 @@
+name: macOS ARM64 dynamic library
+
+on:
+  push:
+    branches: [native-builds]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tools/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y libpcre2-dev clang lld
+      - run: cargo build --locked --bin gilt
+      - run: |
+          clang --version
+          ld64.lld --version
+          echo 'fn flag(x: bool) -> bool requires x; ensures result; { x }' > flag.gilt
+          target/debug/gilt baseline flag.gilt --out flag.json
+          target/debug/gilt build flag.gilt --baseline flag.json \
+            --target macos-arm64 --emit sharedlib --backend llvm --out mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dylib-build
+          path: mac/
+          if-no-files-found: error
+
+  execute:
+    needs: build
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-dylib-build
+          path: mac
+      - name: Check missing signing tools
+        run: |
+          if PATH=/nonexistent /bin/bash tests/macos_dylib.sh mac 2>missing.log; then
+            exit 1
+          fi
+          grep -Fx 'macos-arm64 sharedlib: missing codesign for signature verification' missing.log
+      - name: Verify exports and call the dylib on Apple silicon
+        shell: bash
+        run: bash tests/macos_dylib.sh mac 2>&1 | tee execution.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-dylib-execution
+          path: |
+            *.log
+            mac/exports.txt
