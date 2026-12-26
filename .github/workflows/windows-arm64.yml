@@ -25,7 +25,7 @@ jobs:
           echo 'fn fixed(x: u8) -> u8 ensures result == 213; { 213 }' > fixed.gilt
           mkdir win
           for name in echo fixed; do
-            target/debug/gilt baseline "$name.gilt" --out "$name.json"
+            target/debug/gilt baseline "tests/$name-reviewed.gilt" --out "$name.json"
             target/debug/gilt build "$name.gilt" --baseline "$name.json" \
               --target windows-arm64 --backend direct --out "win/$name"
             llvm-readobj --file-headers --coff-imports "win/$name/program.exe" \

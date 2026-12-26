@@ -22,7 +22,7 @@ jobs:
       - run: cargo build --locked --bin gilt
       - run: |
           echo 'fn echo(x: u64) -> u64 ensures result == x; { x }' > echo.gilt
-          target/debug/gilt baseline echo.gilt --out echo.json
+          target/debug/gilt baseline tests/echo-reviewed.gilt --out echo.json
           target/debug/gilt build echo.gilt --baseline echo.json \
             --target windows-x86_64 --backend direct --out win
       - uses: actions/upload-artifact@v4

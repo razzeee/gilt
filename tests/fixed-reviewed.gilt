@@ -1,0 +1,5 @@
+fn fixed(x: u8) -> u8
+    ensures result == 213;
+{
+    200 + 13
+}

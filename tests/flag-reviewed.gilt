@@ -1,0 +1,6 @@
+fn flag(x: bool) -> bool
+    requires x;
+    ensures result;
+{
+    true
+}

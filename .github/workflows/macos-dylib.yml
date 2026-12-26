@@ -24,7 +24,7 @@ jobs:
           clang --version
           ld64.lld --version
           echo 'fn flag(x: bool) -> bool requires x; ensures result; { x }' > flag.gilt
-          target/debug/gilt baseline flag.gilt --out flag.json
+          target/debug/gilt baseline tests/flag-reviewed.gilt --out flag.json
           target/debug/gilt build flag.gilt --baseline flag.json \
             --target macos-arm64 --emit sharedlib --backend llvm --out mac
       - uses: actions/upload-artifact@v4
