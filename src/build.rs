@@ -4,11 +4,13 @@ use std::{fs, path::Path, time::Duration};
 mod arm64;
 mod arm64_library;
 mod dll;
+mod dylib;
 mod elf;
 mod evidence;
 mod llvm;
 mod macos;
 mod object;
+mod sharedlib;
 mod staticlib;
 mod windows;
 
@@ -123,17 +125,16 @@ fn list_targets() {
     println!("macos-x86_64 exe direct available");
     println!("macos-x86_64 module unsupported");
     println!("windows-x86_64 exe direct available");
-    let missing = dll::TOOLS
-        .into_iter()
-        .filter(|tool| !available(tool))
-        .collect::<Vec<_>>();
-    if missing.is_empty() {
-        println!("windows-x86_64 sharedlib llvm available clang lld-link");
-    } else {
-        println!(
-            "windows-x86_64 sharedlib llvm missing {}",
-            missing.join(" ")
-        );
+    for (target, tools) in sharedlib::TOOLS {
+        let missing = tools
+            .into_iter()
+            .filter(|tool| !available(tool))
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            println!("{target} sharedlib llvm available {}", tools.join(" "));
+        } else {
+            println!("{target} sharedlib llvm missing {}", missing.join(" "));
+        }
     }
     println!("windows-x86_64 module unsupported");
     println!("windows-arm64 exe direct available");
@@ -228,7 +229,11 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         ("web", "module", false),
         ("wasm", "module", false),
         ("linux-arm64", arm_library.unwrap_or("exe"), false),
-        ("macos-arm64", "exe", false),
+        (
+            "macos-arm64",
+            if shared { "sharedlib" } else { "exe" },
+            false,
+        ),
         ("macos-x86_64", "exe", false),
         (
             "windows-x86_64",
@@ -257,8 +262,14 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .into_iter()
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
+    let uses_llvm = shared
+        && sharedlib::TOOLS
+            .iter()
+            .any(|(target, _)| targets.contains(target));
+    let llvm_library =
+        uses_llvm && !targets.contains(&"native") && !targets.contains(&"linux-arm64");
     if let Some(kind) = library
-        && !targets.contains(&"windows-x86_64")
+        && !uses_llvm
         && backend.is_some_and(|name| name != "direct")
     {
         return Err(format!(
@@ -268,8 +279,8 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     }
     if let Some(name) = backend
         && !match (targets.as_slice(), name) {
-            (["windows-x86_64"], _) if shared => name == "llvm",
-            (_, "direct") if library.is_some() => !targets.contains(&"windows-x86_64"),
+            (_, _) if uses_llvm => llvm_library && name == "llvm",
+            (_, "direct") if library.is_some() => true,
             (["native"], "c" | "llvm")
             | (
                 [
@@ -285,12 +296,11 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         let target = targets.join(",");
         return Err(format!("unsupported target {target} with --backend {name}"));
     }
-    let dll_only = shared && targets == ["windows-x86_64"];
     Ok(Build {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
         targets,
-        backend: backend.unwrap_or(if dll_only {
+        backend: backend.unwrap_or(if llvm_library {
             "llvm"
         } else if library.is_some() {
             "direct"
@@ -321,10 +331,14 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     } = parse(args)?;
     let selection = targets.join(",");
     eprintln!("targets: {selection}");
-    if library == Some("sharedlib") && targets.contains(&"windows-x86_64") {
-        for tool in dll::TOOLS {
-            if !available(tool) {
-                return Err(format!("windows-x86_64 sharedlib llvm: missing {tool}").into());
+    if library == Some("sharedlib") {
+        for (target, tools) in sharedlib::TOOLS {
+            if targets.contains(&target) {
+                for tool in tools {
+                    if !available(tool) {
+                        return Err(format!("{target} sharedlib llvm: missing {tool}").into());
+                    }
+                }
             }
         }
     } else if backend == "llvm" && !available("clang") {
@@ -440,12 +454,16 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             continue;
         }
         if let Some(kind) = library {
-            artifacts.extend(arm64_library::build(
-                &program,
-                &dir,
-                targets.len() > 1,
-                kind,
-            )?);
+            if target == "macos-arm64" {
+                artifacts.extend(dylib::build(&program, &dir, targets.len() > 1)?);
+            } else {
+                artifacts.extend(arm64_library::build(
+                    &program,
+                    &dir,
+                    targets.len() > 1,
+                    kind,
+                )?);
+            }
             continue;
         }
         let path = if targets.len() == 1 {

@@ -327,6 +327,11 @@ Runtime checks remain.
   `u8 -> u8` or `u64 -> u64` function without `requires`. Return the
   argument or a literal. Run `program.exe` on Windows with `0 VALUE`
   on standard input. A cross-build leaves execution marked `not-run`.
+- For an Apple silicon dylib, use `--target macos-arm64 --emit sharedlib`
+  with the production compiler, Clang 15 or newer and `ld64.lld`. LLVM
+  supports one `bool -> bool` or `u8 -> u8` identity or constant function.
+  Include `program.h`, load `libprogram.dylib` and check that
+  `gilt_abi_version()` returns 1 before calling `gilt_v1_NAME`.
 - For a Windows x64 DLL, use `--target windows-x86_64 --emit sharedlib`
   with the production compiler, Clang 15 or newer and `lld-link`. The LLVM
   backend accepts one `bool -> bool` or `u8 -> u8` function that returns

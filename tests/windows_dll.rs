@@ -183,15 +183,17 @@ fn windows_dll_exports_the_checked_c_entry_point() {
         let report: serde_json::Value = serde_json::from_slice(&all.stdout).unwrap();
         assert_eq!(
             report["targets"],
-            serde_json::json!(["native", "linux-arm64", "windows-x86_64"])
+            serde_json::json!(["native", "linux-arm64", "macos-arm64", "windows-x86_64"])
         );
         let artifacts = report["artifacts"].as_array().unwrap();
-        assert_eq!(artifacts.len(), 7);
+        assert_eq!(artifacts.len(), 9);
         for path in [
             "libprogram.so",
             "program.h",
             "linux-arm64/libprogram.so",
             "linux-arm64/program.h",
+            "macos-arm64/libprogram.dylib",
+            "macos-arm64/program.h",
             "windows-x86_64/program.dll",
             "windows-x86_64/program.lib",
             "windows-x86_64/program.h",
@@ -199,6 +201,8 @@ fn windows_dll_exports_the_checked_c_entry_point() {
             let artifact = artifacts.iter().find(|a| a["path"] == path).unwrap();
             let (target, backend) = if path.starts_with("windows-x86_64/") {
                 ("windows-x86_64", "llvm")
+            } else if path.starts_with("macos-arm64/") {
+                ("macos-arm64", "llvm")
             } else if path.starts_with("linux-arm64/") {
                 ("linux-arm64", "direct")
             } else {
