@@ -56,7 +56,7 @@ impl<'a> ByteFunction<'a> {
 }
 
 impl ByteExpr {
-    fn lower(expr: &Expr, argument: &str) -> Option<Self> {
+    pub(crate) fn lower(expr: &Expr, argument: &str) -> Option<Self> {
         if expr.ty != Some(Type::U8) {
             return None;
         }

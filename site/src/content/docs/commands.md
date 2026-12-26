@@ -65,16 +65,19 @@ at `-O2`. If Clang is missing, the build fails. Use `--backend c` to
 select C explicitly.
 
 ```sh
-echo 'fn half(x: u8) -> u8 ensures result == x / 2; { x / 2 }' > half.gilt
-gilt baseline half.gilt --out half.json
-gilt build half.gilt --baseline half.json --backend llvm --out half-app
-printf '0 255\n' | half-app/program
+echo 'fn invert(x: u8) -> u8 ensures result <= 255; { if x == 0 { 0 } else { 255 / x } }' > invert.gilt
+gilt baseline invert.gilt --out invert.json
+gilt build invert.gilt --baseline invert.json --backend llvm --out invert-app
+printf '0 0\n0 2\n' | invert-app/program
 ```
 
-The runner prints `127` for this input. The source proof covers the
+The runner prints `0` and `127` on separate lines. Only the selected branch
+runs, so the first input skips the division. The source proof covers the
 contract for every byte. LLVM builds accept one `u8 -> u8` function
 without `requires`. Its body can use the argument, byte constants and
-checked `+`, `-`, `*`, `/` and `%`.
+checked `+`, `-`, `*`, `/` and `%`. The function or either branch can
+return an `if` expression that compares two byte expressions with `==`,
+`!=`, `<`, `<=`, `>` or `>=`. Compound conditions are unsupported.
 
 ## Select a test
 
