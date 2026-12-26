@@ -54,8 +54,9 @@ produce that output for the target. Check the separate verification line
 for Z3. The standalone compiler also needs Node for JSON baselines.
 
 Use `--target web` or `--target wasm` for a module. Both default to
-`--emit module`. Omit `--emit` when using `--target both` to get a native
-executable and a JavaScript module. You can also repeat `--target`:
+`--emit module`. To build a native executable and a JavaScript module,
+use `--target native --target web` and omit `--emit`. You can also
+select two modules:
 
 ```sh
 gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \

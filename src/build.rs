@@ -116,6 +116,11 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
             "--baseline" => &mut trusted,
             "--backend" => &mut backend,
             "--target" => {
+                if value == "both" {
+                    return Err(
+                        "--target both was removed; use --target native --target web".into(),
+                    );
+                }
                 requested.push(value.as_str());
                 continue;
             }
@@ -144,11 +149,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     for target in requested {
         let mut matched = false;
         for &mut (name, kind, ref mut selected) in &mut supported {
-            let include = match target {
-                "all" => true,
-                "both" => emit.is_none() && matches!(name, "native" | "web"),
-                _ => name == target,
-            };
+            let include = target == "all" || name == target;
             if include && emit.is_none_or(|output| output == kind) {
                 matched = true;
                 *selected = true;
@@ -329,13 +330,8 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         .iter()
         .map(|f| &f.name)
         .collect::<Vec<_>>();
-    let target = if targets == ["native", "web"] {
-        "both"
-    } else {
-        &selection
-    };
     let mut report = serde_json::json!({
-        "target": target, "targets": targets, "source_sha256": baseline::hash(&source),
+        "target": selection, "targets": targets, "source_sha256": baseline::hash(&source),
         "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
         "native_entry_order": entries, "executables_validated": false
     });
