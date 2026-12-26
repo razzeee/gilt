@@ -18,7 +18,7 @@ AUDITOR = ROOT/'scripts/audit_assurance_routing.py'
 class AssuranceAuditTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.storage = tempfile.TemporaryDirectory(prefix='assurance-audit-', dir='/tmp/opencode')
+        cls.storage = tempfile.TemporaryDirectory(prefix='assurance-audit-')
         cls.snapshot = Path(cls.storage.name)/'snapshot'
         # Capture a completed prefix before copying any concurrently growing data.
         progress = json.loads((EVIDENCE/'progress.json').read_text())

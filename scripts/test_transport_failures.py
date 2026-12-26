@@ -34,7 +34,7 @@ class FailureEvidenceTests(unittest.TestCase):
 
         with patch('model_transport.subprocess.run', side_effect=run):
             with self.assertRaises(RuntimeError) as caught:
-                generate('unused', {}, 'proposal')
+                generate('unused', {}, 'proposal', session_root=tempfile.gettempdir())
         self.assertIn('expected exactly one assistant', str(caught.exception))
         evidence = caught.exception.evidence
         self.assertEqual(evidence['session_id'], 'session-test')
@@ -65,7 +65,7 @@ class FailureEvidenceTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, '', '')
             with patch('model_transport.subprocess.run', side_effect=run):
                 with self.assertRaises(TransportFailure) as caught:
-                    generate('unused', {}, 'proposal', evidence_path=path)
+                    generate('unused', {}, 'proposal', evidence_path=path, session_root=directory)
             evidence = json.loads(path.read_text())
             self.assertEqual(evidence, caught.exception.evidence)
             self.assertEqual(evidence['error_type'], 'TimeoutExpired')
