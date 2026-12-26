@@ -195,6 +195,12 @@ to compile after the proof passes. Use numeric `arg(1)`, `arg(2)` and so
 on with literal positive indices. The proof assumes valid u64 arguments.
 File operations and string arguments are outside this subset.
 
+Use `gilt runtime main.gilt --verify --baseline reviewed.gilt` for a repair
+against a separate, trusted source. Only change the right side of existing
+assignments that do not read `arg`. The check pins declarations, targets,
+control flow, assertions, loop contracts and output expressions. It ignores
+whitespace and comments. A proof still covers only the declared properties.
+
 ```gilt
 program {
     let a[16];

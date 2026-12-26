@@ -314,7 +314,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
         );
         println!(
-            "\n  gilt build <source> --baseline <trusted-file> --target <native|web|wasm|both> --out <new-directory> [--view FILE]\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
+            "\n  gilt build <source> --baseline <trusted-file> --target <native|web|wasm|both> --out <new-directory> [--view FILE]\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         return Ok(true);
     }
@@ -333,14 +333,24 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         return build::run(&args);
     }
     if args[0] == "runtime" {
-        let (file,verify,out)=match args.as_slice(){
+        let (args, out) = match args.as_slice() {
+            [rest @ .., flag, out] if flag == "--out" => (rest, Some(out)),
+            args => (args, None),
+        };
+        let (file,verify,baseline)=match args{
             [_,file,v] if v=="--verify"=>(file,true,None),
-            [_,file,flag,out] if flag=="--out"=>(file,false,Some(out)),
-            [_,file,v,flag,out] if v=="--verify" && flag=="--out"=>(file,true,Some(out)),
-            _=>return Err("expected runtime SOURCE --verify [--out DIRECTORY] or runtime SOURCE --out DIRECTORY".into()),
+            [_,file,v,b,path] if v=="--verify" && b=="--baseline"=>(file,true,Some(path)),
+            [_,file] if out.is_some()=>(file,false,None),
+            _=>return Err("expected runtime SOURCE --verify [--baseline REVIEWED_SOURCE] [--out DIRECTORY] or runtime SOURCE --out DIRECTORY".into()),
         };
         let source = fs::read_to_string(file)?;
-        let result = if verify {
+        let result = if let Some(path) = baseline {
+            if fs::canonicalize(file)? == fs::canonicalize(path)? {
+                return Err("runtime baseline must be a separate reviewed source".into());
+            }
+            gilt::runtime::verify_against(&source, &fs::read_to_string(path)?)
+                .map(|(c, proof)| (c, Some(proof)))
+        } else if verify {
             gilt::runtime::verify(&source).map(|(c, proof)| (c, Some(proof)))
         } else {
             gilt::runtime::emit(&source).map(|c| (c, None))

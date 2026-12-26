@@ -107,6 +107,73 @@ pub fn verify(source: &str) -> Parsed<(String, serde_json::Value)> {
     Ok((program.code, report))
 }
 
+fn protected_tokens<'a>(source: &'a str, program: &Block) -> Parsed<Vec<Token<'a>>> {
+    fn assignments(block: &Block, starts: &mut BTreeSet<usize>) {
+        for (start, step) in &block.steps {
+            match step {
+                Step::Assign(..) => {
+                    starts.insert(*start);
+                }
+                Step::Loop(_, _, _, body) | Step::Slice(_, body) => assignments(body, starts),
+                Step::If(_, yes, no) => {
+                    assignments(yes, starts);
+                    if let Some(no) = no {
+                        assignments(no, starts);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut starts = BTreeSet::new();
+    assignments(program, &mut starts);
+    let mut tokens = tokenize(source, false, true)?;
+    for start in starts {
+        let index = tokens.partition_point(|t| t.start < start);
+        let statement = &mut tokens[index..];
+        let end = statement.iter().position(|t| t.text == ";").unwrap();
+        let eq = statement[..end].iter().position(|t| t.text == "=").unwrap();
+        let rhs = &mut statement[eq + 1..end];
+        if !rhs.iter().any(|t| t.text == "arg") {
+            for t in rhs {
+                t.text = "";
+            }
+        }
+    }
+    tokens.retain(|t| !t.text.is_empty() || t.start == source.len());
+    Ok(tokens)
+}
+
+pub fn verify_against(source: &str, reviewed: &str) -> Parsed<(String, serde_json::Value)> {
+    let reference = parse(reviewed).map_err(|d| {
+        Diagnostic::new(
+            "baseline-invalid",
+            format!(
+                "invalid runtime baseline at byte {}: {}",
+                d.start, d.message
+            ),
+            0,
+            0,
+        )
+    })?;
+    let program = parse(source)?;
+    let expected = protected_tokens(reviewed, &reference)?;
+    let actual = protected_tokens(source, &program)?;
+    for (a, b) in actual.iter().zip(&expected) {
+        if a.text != b.text {
+            return Err(Diagnostic::new(
+                "contract-changed",
+                "runtime baseline permits changes only to assignment values; restore the reviewed program structure and contracts",
+                a.start,
+                a.start + a.text.len(),
+            ));
+        }
+    }
+    let mut report = proof::verify(&program)?;
+    report["baseline_sha256"] = crate::baseline::hash(reviewed).into();
+    Ok((program.code, report))
+}
+
 fn parse(source: &str) -> Parsed<Block> {
     let mut p = Parser {
         tokens: tokenize(source, false, true)?,

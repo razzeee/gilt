@@ -529,6 +529,66 @@ fn dialect_boundary() {
 const FILL: &str = include_str!("../examples/array_fill.gilt");
 
 #[test]
+#[ignore = "requires Z3 and GCC"]
+fn reviewed_runtime_contracts_survive_body_repairs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("reviewed.gilt"), FILL).unwrap();
+    let run = |source: &str, out: &str| {
+        fs::write(dir.join("candidate.gilt"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args([
+                "runtime",
+                "candidate.gilt",
+                "--verify",
+                "--baseline",
+                "reviewed.gilt",
+                "--out",
+                out,
+            ])
+            .output()
+            .unwrap()
+    };
+    let edit = |rhs: &str| FILL.replace("values[i] = i + 1;", &format!("values[i] = {rhs};"));
+    let repaired = run(&edit("1 + i"), "accepted");
+    assert!(repaired.status.success(), "{repaired:?}");
+    let report: serde_json::Value = serde_json::from_slice(&repaired.stdout).unwrap();
+    assert_eq!(
+        report["source_proof"]["baseline_sha256"],
+        gilt::baseline::hash(FILL)
+    );
+    let output = Command::new(dir.join("accepted/program"))
+        .args(["3", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"3\n");
+    for bad in [
+        FILL.replace("assert(i == count);", ""),
+        FILL.replace("assert(i == count);", "if 0 { assert(i == count); }"),
+        FILL.replace("invariant i <= count;", "invariant 1;"),
+        FILL.replace("decreases count - i;", "decreases 1;"),
+        FILL.replace("if probe < count", "if 0"),
+        FILL.replace("print(values[probe]);", "print(0);"),
+        FILL.replace("arg(2)", "arg(1)"),
+        edit("arg(3)"),
+        edit("0").replace("probe + 1", "0"),
+    ] {
+        let result = run(&bad, "rejected");
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("runtime baseline"),
+            "{result:?}"
+        );
+        assert!(!dir.join("rejected").exists());
+    }
+    let faulty = run(&edit("0"), "faulty");
+    assert_eq!(faulty.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&faulty.stdout).contains("cannot prove"));
+    assert!(!dir.join("faulty").exists());
+}
+
+#[test]
 fn rejects_unsupported_proofs_before_invoking_solver() {
     for body in [
         "while 1 {}",

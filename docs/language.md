@@ -21,6 +21,16 @@ Run `gilt runtime examples/split_buffer.gilt --verify --out split` and
 `./split/program 3`. The [example](../examples/split_buffer.gilt) prints `23`.
 The proof checks that the two writes reach adjacent bytes for every split
 that passes the guard. Other inputs skip both borrows.
+
+To protect a reviewed runtime program, keep an independent copy and run
+`gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
+`--out app` to build after verification. Both inputs are runtime sources.
+Only assignment values without `arg` calls may change. The compiler compares
+all other tokens, including assertions, loop guards, invariants, measures,
+array indices, declarations and output expressions. A passing proof covers
+the assertions on paths that reach them. It does not establish that every
+path remains reachable or that arbitrary output is unchanged.
+
 A separate Rust journal demo is
 documented in `durable-storage.md`.
 
