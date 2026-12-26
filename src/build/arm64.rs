@@ -5,6 +5,9 @@ use gilt::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
+mod windows;
+pub(super) use windows::windows_console;
+
 pub(super) fn emit(
     program: &Program,
     path: &Path,

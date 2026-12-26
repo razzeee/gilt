@@ -1,0 +1,94 @@
+name: Windows ARM64 console
+
+on:
+  push:
+    branches: [native-builds]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tools/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y libpcre2-dev llvm
+      - run: cargo build --locked --bin gilt
+      - run: |
+          echo 'fn echo(x: u64) -> u64 ensures result == x; { x }' > echo.gilt
+          echo 'fn fixed(x: u8) -> u8 ensures result == 213; { 213 }' > fixed.gilt
+          mkdir win
+          for name in echo fixed; do
+            target/debug/gilt baseline "$name.gilt" --out "$name.json"
+            target/debug/gilt build "$name.gilt" --baseline "$name.json" \
+              --target windows-arm64 --backend direct --out "win/$name"
+            llvm-readobj --file-headers --coff-imports "win/$name/program.exe" \
+              | tee "win/$name/headers.txt"
+            grep 'Machine: IMAGE_FILE_MACHINE_ARM64 ' "win/$name/headers.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-images
+          path: win/
+          if-no-files-found: error
+  execute:
+    needs: build
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-arm64-images
+      - name: Run the production compiler's output on Windows ARM64
+        shell: pwsh
+        run: |
+          $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          if ($arch -ne 'Arm64') { throw "Expected an ARM64 host, got $arch" }
+          function Test-Console($name, $data, $expected, $status) {
+            $image = (Resolve-Path "$name/program.exe").Path
+            $artifact = (Get-Content "$name/build.json" -Raw | ConvertFrom-Json).artifacts[0]
+            $bytes = [IO.File]::ReadAllBytes($image)
+            $pe = [BitConverter]::ToInt32($bytes, 60)
+            $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+            if ($machine -ne 0xaa64 -or $artifact.target -ne 'windows-arm64' -or
+                $artifact.backend -ne 'direct' -or $artifact.execution -ne 'not-run' -or
+                (Get-FileHash $image -Algorithm SHA256).Hash -ne $artifact.sha256) {
+              throw "Unexpected image: $image"
+            }
+            $proc = [Diagnostics.Process]::new()
+            $proc.StartInfo.FileName = $image
+            $proc.StartInfo.UseShellExecute = $false
+            $proc.StartInfo.RedirectStandardInput = $true
+            $proc.StartInfo.RedirectStandardOutput = $true
+            $proc.StartInfo.RedirectStandardError = $true
+            $null = $proc.Start()
+            $proc.StandardInput.Write($data)
+            $proc.StandardInput.Close()
+            if (!$proc.WaitForExit(10000)) { $proc.Kill(); throw "Timeout: $image" }
+            $stdout = $proc.StandardOutput.ReadToEnd()
+            $stderr = $proc.StandardError.ReadToEnd()
+            @{
+              commit = $env:GITHUB_SHA; os = [Environment]::OSVersion.VersionString
+              arch = $arch; machine = $machine; mode = 'native'; stage = 'production'
+              artifact = $artifact; input = $data; expected = $expected; expected_status = $status
+              stdout = $stdout; stderr = $stderr; status = $proc.ExitCode
+            } | ConvertTo-Json -Compress | Add-Content execution.jsonl
+            if ($stdout -cne $expected -or $proc.ExitCode -ne $status) {
+              throw "Unexpected output or exit status for $name with input '$data'"
+            }
+          }
+          Test-Console echo "0 +18446744073709551615`r`n0 0" "18446744073709551615`r`n0`r`n" 0
+          foreach ($bad in '0 18446744073709551616','0 184467440737095516150','0 1x','0 -1','0','1 42') {
+            Test-Console echo $bad '' 4
+          }
+          Test-Console fixed '0 255' "213`r`n" 0
+          Test-Console fixed '0 256' '' 4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-arm64-execution
+          path: execution.jsonl
