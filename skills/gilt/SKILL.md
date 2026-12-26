@@ -321,13 +321,17 @@ Runtime checks remain.
   checked `+`, `-`, `*`, `/` and `%`. The function and its branches can
   return `if` expressions with one byte comparison per condition. The
   build stops if Clang is missing.
-- On Linux x86-64, both compilers accept `--backend direct` for
-  one native `u8` to `u8` function without `requires` that returns its
-  argument or a byte literal. The build needs Z3 and writes an ELF
-  executable without native build tools. The production compiler also
-  accepts one or more parameters and a result of type `bool`, `u8` or
-  `u64`. Use comparisons, `!`, `if`, short-circuit `&&` and `||`, and
-  checked `+`, `-`, `*`, `/` and `%` at either integer width.
+- On Linux x86-64, the production compiler accepts `--backend direct` for
+  nonrecursive functions with `u8` and `bool` parameters and results.
+  Use parameters, literals and nested calls, with simple comparisons in
+  `requires`. Entry numbers start at zero in declaration order. The build
+  needs Z3 and writes an ELF executable without native build tools.
+  For one function without `requires`, use one or more parameters and
+  a result of type `bool`, `u8` or `u64`. This supports comparisons,
+  `!`, `if`, short-circuit `&&` and `||`, and checked `+`, `-`, `*`, `/`
+  and `%` at either integer width.
+  The standalone direct backend accepts one `u8 -> u8` function without
+  `requires` that returns its argument or a byte literal.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8`
   function without `requires` returning the argument or a byte literal.

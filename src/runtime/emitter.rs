@@ -5,19 +5,17 @@ use crate::{
 };
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
+
 mod branches;
+mod calls;
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
-    let [function] = program.functions.as_slice() else {
-        return Err("direct requires one entry function".into());
+    let args = match program.functions.as_slice() {
+        [function] if function.requires.is_empty() && !function.params.is_empty() => {
+            operations(function)?
+        }
+        _ => calls::operations(program)?,
     };
-    if !function.requires.is_empty() {
-        return Err(format!(
-            "direct: unsupported requires clause in {}",
-            function.name
-        ));
-    }
-    let args = operations(function)?;
     let emitter = parse(include_str!("../../bootstrap/elf.gilt"))
         .map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
@@ -36,7 +34,8 @@ fn unary_integer(function: &Function) -> bool {
 }
 
 fn operations(function: &Function) -> Result<Vec<u64>, String> {
-    if function.params.is_empty() || !matches!(function.returns, Type::Bool | Type::U8 | Type::U64)
+    if !matches!(function.returns, Type::Bool | Type::U8 | Type::U64)
+        || function.decreases.is_some()
     {
         return Err(format!(
             "direct: unsupported signature in {}",

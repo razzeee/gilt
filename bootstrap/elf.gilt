@@ -2,6 +2,7 @@ program {
     let operation = arg(1);
     let argument_u8 = 1;
     let constant_u8 = 2;
+    let functions = 50;
     let stream = 10;
     let argument = 11;
     let constant = 12;
@@ -15,14 +16,12 @@ program {
     if operation == stream {
         width = arg(2);
         if width == 64 { buffer = 32; } else { assert(width == 8); }
-    } else {
-        if operation != argument_u8 { assert(operation == constant_u8); }
     }
     let image[65536];
     let branch[65536];
     let label[65536];
-    let read_argument = 30;
-    let load_argument = 31;
+    let read_slot = 30;
+    let load_slot = 31;
     let compare = 32;
     let if_false = 33;
     let jump = 34;
@@ -66,19 +65,91 @@ program {
     image[pc] = 186; image[pc+1] = 1; pc = pc+5;
     image[pc] = 49; image[pc+1] = 237; pc = pc+2;
     image[pc] = call; branch[pc+1] = number; pc = pc+5;
-    if width == 64 { image[pc] = 72; pc = pc+1; }
-    image[pc] = 133; image[pc+1] = 219; pc = pc+2;
-    image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
-    image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
-    image[pc] = call; branch[pc+1] = number; pc = pc+5;
+    if operation == functions {
+        let dispatch = 51;
+        let read_argument = 52;
+        let begin_function = 53;
+        let load_argument = 54;
+        let push_constant = 55;
+        let invoke = 56;
+        let return_value = 57;
+        let require = 58;
+        let print_result = 31;
+        let function = 32;
+        let cases = function + arg(2);
+        let reject[6];
+        reject[0] = unequal; reject[1] = equal;
+        reject[2] = 131; reject[3] = below;
+        reject[4] = 134; reject[5] = above;
+        let cursor = 4;
+        while cursor < 4 + arg(3)*2 {
+            let opcode = arg(cursor);
+            let operand = arg(cursor+1);
+            cursor = cursor+2;
+            if opcode == dispatch {
+                label[cases+operand] = pc;
+                image[pc] = 129; image[pc+1] = 251; image[pc+2] = operand; pc = pc+6;
+                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = cases+operand+1; pc = pc+6;
+                image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
+            }
+            if opcode == read_argument {
+                image[pc] = call; branch[pc+1] = number; pc = pc+5;
+                if operand == 1 {
+                    image[pc] = 131; image[pc+1] = 251; image[pc+2] = 1; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                }
+                image[pc] = 83; pc = pc+1;
+            }
+            if opcode == begin_function {
+                image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
+                image[pc] = 233; branch[pc+1] = print_result; pc = pc+5;
+                label[function+operand] = pc;
+                image[pc] = 85; pc = pc+1;
+                image[pc] = 72; image[pc+1] = 137; image[pc+2] = 229; pc = pc+3;
+            }
+            if opcode == load_argument {
+                let offset = 16 + operand*8;
+                image[pc] = 255; image[pc+1] = 181;
+                image[pc+2] = offset%256; image[pc+3] = (offset/256)%256;
+                image[pc+4] = offset/65536; pc = pc+6;
+            }
+            if opcode == push_constant {
+                image[pc] = 104; image[pc+1] = operand; pc = pc+5;
+            }
+            if opcode == invoke {
+                image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
+                image[pc] = 80; pc = pc+1;
+            }
+            if opcode == return_value {
+                image[pc] = 88; image[pc+1] = 93; pc = pc+2;
+                image[pc] = 194; image[pc+1] = (8*operand)%256; image[pc+2] = (8*operand)/256; pc = pc+3;
+            }
+            if opcode == require {
+                image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                image[pc] = 57; image[pc+1] = 200; pc = pc+2;
+                image[pc] = 15; image[pc+1] = reject[operand]; branch[pc+2] = invalid; pc = pc+6;
+            }
+        }
+        label[cases+arg(2)] = pc;
+        image[pc] = 233; branch[pc+1] = invalid; pc = pc+5;
+        label[print_result] = pc;
+    } else {
+        if width == 64 { image[pc] = 72; pc = pc+1; }
+        image[pc] = 133; image[pc+1] = 219; pc = pc+2;
+        image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
+        image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
+        image[pc] = call; branch[pc+1] = number; pc = pc+5;
 
-    if operation == argument_u8 {
-        image[pc] = 137; image[pc+1] = mov_eax_ebx; pc = pc+2;
-    }
-    if operation == constant_u8 {
-        let literal = arg(2);
-        assert(literal < 256);
-        image[pc] = mov_eax; image[pc+1] = literal; pc = pc+5;
+        if operation == argument_u8 {
+            image[pc] = 137; image[pc+1] = mov_eax_ebx; pc = pc+2;
+        }
+        if operation == constant_u8 {
+            let literal = arg(2);
+            assert(literal < 256);
+            image[pc] = mov_eax; image[pc+1] = literal; pc = pc+5;
+        } else {
+            if operation != argument_u8 { assert(operation == stream); }
+        }
     }
     if operation == stream {
         let cursor = 4;
@@ -90,10 +161,10 @@ program {
             cursor = cursor+2;
             assert(op > stream);
             if op > remainder {
-                assert(op > read_argument-1);
+                assert(op > read_slot-1);
                 assert(op < bind+1);
             }
-            if op == read_argument {
+            if op == read_slot {
                 if slots > 0 {
                     image[pc] = call; branch[pc+1] = number; pc = pc+5;
                 }
@@ -106,13 +177,13 @@ program {
                 image[pc] = 83; pc = pc+1;
                 slots = slots+1;
             }
-            if op == load_argument {
+            if op == load_slot {
                 assert(operand < slots);
                 image[pc] = 255; image[pc+1] = 182; pc = pc+2;
-                let offset = 4294967296 - (operand+1)*8;
+                let slot_offset = 4294967296 - (operand+1)*8;
                 let after = pc+4;
                 while pc < after {
-                    image[pc] = offset%256; offset = offset/256; pc = pc+1;
+                    image[pc] = slot_offset%256; slot_offset = slot_offset/256; pc = pc+1;
                 }
             }
             if op == compare {
