@@ -3,6 +3,7 @@ use std::{fs, path::Path};
 
 mod evidence;
 mod llvm;
+mod object;
 
 pub fn runtime(
     source: &str,
@@ -74,6 +75,7 @@ fn list_targets() {
     println!("native exe llvm {} clang", status("clang"));
     if DIRECT {
         println!("native exe direct available linux-x86_64");
+        println!("native object direct available linux-x86_64");
     }
     println!("native module unsupported");
     println!("web module javascript available");
@@ -89,6 +91,7 @@ struct Build<'a> {
     trusted: &'a str,
     targets: Vec<&'static str>,
     backend: &'a str,
+    object: bool,
     out: &'a Path,
     view: Option<&'a str>,
 }
@@ -128,8 +131,9 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     if requested.is_empty() {
         requested.push("native");
     }
+    let object = DIRECT && emit == Some("object");
     let mut supported = [
-        ("native", "exe", false),
+        ("native", if object { "object" } else { "exe" }, false),
         ("web", "module", false),
         ("wasm", "module", false),
     ];
@@ -157,6 +161,9 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .into_iter()
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
+    if object && backend.is_some_and(|name| name != "direct") {
+        return Err("native --emit object requires --backend direct".into());
+    }
     if let Some(name) = backend
         && (targets != ["native"] || !(matches!(name, "c" | "llvm") || DIRECT && name == "direct"))
     {
@@ -167,7 +174,8 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
         targets,
-        backend: backend.unwrap_or("c"),
+        backend: backend.unwrap_or(if object { "direct" } else { "c" }),
+        object,
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -183,6 +191,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         trusted,
         targets,
         backend,
+        object,
         out,
         view,
     } = parse(args)?;
@@ -249,7 +258,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if backend == "llvm" {
+    if object {
+        artifacts.extend(object::build(&program, &dir)?);
+    } else if backend == "llvm" {
         artifacts.push(llvm::build(&program, &dir)?);
     } else if backend == "direct" {
         let bytes = gilt::runtime::direct(&program)?;
