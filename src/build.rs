@@ -2,6 +2,7 @@ use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path};
 
 mod evidence;
+mod linux_arm64;
 mod llvm;
 
 pub fn runtime(
@@ -76,6 +77,8 @@ fn list_targets() {
         println!("native exe direct available linux-x86_64");
     }
     println!("native module unsupported");
+    println!("linux-arm64 exe direct available");
+    println!("linux-arm64 module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
     println!("wasm module wasm available");
@@ -137,6 +140,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         ("native", "exe", false),
         ("web", "module", false),
         ("wasm", "module", false),
+        ("linux-arm64", "exe", false),
     ];
     for target in requested {
         let mut matched = false;
@@ -159,7 +163,11 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .filter_map(|(name, _, selected)| selected.then_some(name))
         .collect();
     if let Some(name) = backend
-        && (targets != ["native"] || !(matches!(name, "c" | "llvm") || DIRECT && name == "direct"))
+        && !match (targets.as_slice(), name) {
+            (["native"], "c" | "llvm") | (["linux-arm64"], "direct") => true,
+            (["native"], "direct") => DIRECT,
+            _ => false,
+        }
     {
         let target = targets.join(",");
         return Err(format!("unsupported target {target} with --backend {name}"));
@@ -217,6 +225,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         if targets.contains(&"wasm") {
             return Err("wasm requires scalar gilt source".into());
         }
+        if targets.contains(&"linux-arm64") {
+            return Err("linux-arm64 requires scalar gilt source".into());
+        }
         let _frontend = profile::span("web.frontend");
         compiled = web::compile(&source).map_err(|e| e.message)?;
         if compiled.protected != serde_json::from_str::<serde_json::Value>(&protected)? {
@@ -252,7 +263,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     }
     if backend == "llvm" {
         artifacts.push(llvm::build(&program, &dir)?);
-    } else if backend == "direct" {
+    } else if backend == "direct" && targets.contains(&"native") {
         let bytes = gilt::runtime::direct(&program)?;
         profile::count("native.binary_bytes", bytes.len());
         let binary = dir.join("program");
@@ -286,6 +297,22 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         profile::count("web.wasm_bytes", bytes.len());
         fs::write(dir.join("program.wasm"), bytes)?;
         artifacts.push(evidence::wasm(&dir)?);
+    }
+    if targets.contains(&"linux-arm64") {
+        let path = if targets.len() == 1 {
+            "program"
+        } else {
+            fs::create_dir(dir.join("linux-arm64"))?;
+            "linux-arm64/program"
+        };
+        linux_arm64::emit(&program, &dir.join(path))?;
+        artifacts.push(evidence::artifact(
+            &dir,
+            path,
+            "linux-arm64",
+            "direct",
+            "aarch64-linux",
+        )?);
     }
     let entries = program
         .functions
