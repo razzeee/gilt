@@ -17,8 +17,10 @@ and a C linker. Install the Z3 command-line solver separately. On Ubuntu,
 `sudo apt install build-essential z3` supplies the linker and solver.
 Run these commands in a terminal:
 
-```sh
-cargo install --locked --git https://github.com/razzeee/gilt --bin gilt gilt
+```sh wrap
+cargo install --locked \
+  --git https://github.com/razzeee/gilt \
+  --bin gilt gilt
 gilt help
 z3 --version
 ```

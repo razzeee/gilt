@@ -29,8 +29,9 @@ and check out the full history with `fetch-depth: 0`.
 Pin the compiler separately. Set `compiler_rev` to a reviewed commit of
 the gilt repository and install it with:
 
-```sh
-cargo install --locked --git https://github.com/razzeee/gilt \
+```sh wrap
+cargo install --locked \
+  --git https://github.com/razzeee/gilt \
   --rev "$compiler_rev" --bin gilt gilt
 ```
 
