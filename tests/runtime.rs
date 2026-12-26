@@ -641,6 +641,28 @@ fn rejects_unsupported_proofs_before_invoking_solver() {
 }
 
 #[test]
+fn runtime_never_consumes_verify_as_a_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("bad.gilt"), "program { assert(0); }").unwrap();
+    for flag in ["--out", "--baseline"] {
+        for value in [Some("--verify"), Some(""), Some("-x"), None] {
+            let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+                .current_dir(tmp.path())
+                .args(["runtime", "bad.gilt", flag])
+                .args(value)
+                .output()
+                .unwrap();
+            assert!(!result.status.success(), "{result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stderr)
+                    .contains(&format!("expected a value for {flag}"))
+            );
+            assert_eq!(tmp.path().read_dir().unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires Z3"]
 fn verified_build_preserves_runtime_checks_and_blocks_bad_output() {
     let tmp = tempfile::tempdir().unwrap();

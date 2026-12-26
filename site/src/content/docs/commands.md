@@ -349,7 +349,9 @@ Only use cache files you trust. Unset `GILT_NATIVE_CACHE` for a clean build.
 
 The standalone direct backend accepts one `u8 -> u8` function without
 `requires` that returns its argument or a byte literal. Use a separate
-reviewed source file to build without Node. Only the rebuild needs GCC.
+reviewed source file to build without Node. The initial C bootstrap and C
+rebuilds need GCC. An installed Linux x86-64 stage can rebuild without
+GCC with `rebuild NEW_DIRECTORY --backend direct`.
 
 ```sh
 echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt

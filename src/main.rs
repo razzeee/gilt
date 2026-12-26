@@ -350,18 +350,20 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         let mut flags = args[2..].iter();
         let (mut verify, mut baseline, mut out, mut backend) = (false, None, None, None);
         while let Some(flag) = flags.next() {
+            let mut value = || {
+                flags
+                    .next()
+                    .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                    .ok_or_else(|| format!("expected a value for {flag}"))
+            };
             match flag.as_str() {
                 "--verify" if !verify => verify = true,
-                "--baseline" if baseline.is_none() => {
-                    baseline = Some(flags.next().ok_or("expected reviewed source")?)
-                }
-                "--out" if out.is_none() => {
-                    out = Some(flags.next().ok_or("expected output directory")?)
-                }
+                "--baseline" if baseline.is_none() => baseline = Some(value()?),
+                "--out" if out.is_none() => out = Some(value()?),
                 "--backend" if backend.is_none() => {
-                    backend = Some(match flags.next().map(String::as_str) {
-                        Some("direct") => true,
-                        Some("c") => false,
+                    backend = Some(match value()?.as_str() {
+                        "direct" => true,
+                        "c" => false,
                         _ => return Err("expected runtime --backend c|direct".into()),
                     });
                 }
