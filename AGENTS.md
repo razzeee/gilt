@@ -1,36 +1,86 @@
-# Working on gilt
+# gilt
 
-Spell `gilt` in lowercase. Use `.gilt` for new examples and preserve `.proof`
-compatibility.
+gilt is a language for agent-written software. Its compiler checks whether a
+change preserves the guarantees the developer declared. Spell `gilt` in
+lowercase. Use `.gilt` for new examples and preserve `.proof` compatibility.
 
+## What matters most
+
+1. **Trust the requirement.** Keep trusted contracts and expected results
+   independent of the candidate. Never refresh a baseline to make a check
+   pass. Derive a negative case from the requirement, especially when the
+   implementation and contract change together.
+2. **Make failures easy to repair.** Give people and agents the same evidence.
+   A diagnostic should identify the failing expression and show the input
+   that exposes it when one is available.
+3. **Keep the edit cycle cheap.** Measure cold builds and repeated edits
+   separately. When changing a cache, compare the edited result with a clean
+   run, including diagnostics. Check time and memory as well as cache hits.
+
+## Mistakes that can hide a bug
+
+- **Proving a weaker claim.** Preserve the verification scope of existing
+  scripts. A passing example says nothing about untested inputs. A solver
+  timeout or `unknown` leaves the proof incomplete.
+- **Trusting the emitter to check itself.** A source proof covers the source
+  contract. A backend can make the same mistake in a function and its runtime
+  check. Compare executable results with an independent oracle.
+- **Testing only the happy path.** For a repair, reproduce the original
+  failure, check the fix and confirm that the faulty variant still fails
+  under the same trusted inputs.
+
+## Check every affected path
+
+| Change | What to check |
+| --- | --- |
+| Scalar semantics | Start with the [language reference](docs/language.md). Compare the interpreter, exhaustive checks and symbolic proofs on a small domain, including boundary values. |
+| Syntax | Check parsing, formatting, diagnostics and editor support. The [Tree-sitter grammar](https://github.com/razzeee/tree-sitter-gilt) lives separately. |
+| Verification | Check [contract baselines](docs/language.md#contract-baselines), [modular proofs](docs/modular-verification.md) and [edit previews](skills/gilt/SKILL.md#preview-a-body-change) where applicable. |
+| CLI | Exercise single-file and project commands where both apply. Check human output, JSON, supported JSONL streams and exit status on success and failure. |
+| Code generation | Check each affected target: native, JavaScript and Wasm. For unsupported inputs, check that the compiler rejects them explicitly. |
+| Native runtime | Exercise ordinary and verified builds where supported. Confirm that verified executables retain runtime checks. |
+
+## Verification
+
+For compiler changes, run the focused regression first, then the full suite.
+Integration tests need Z3, GCC, PCRE2 development files and Node.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked -- --include-ignored
+```
+
+For scanner changes, edit the sources in `bootstrap/` and regenerate stale
+tables. Run `python3 bootstrap/generate.py PATH_TO_GILT --check` with the
+rebuilt compiler.
+
+For script changes, run `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+Report skipped checks, missing tools, solver timeouts and unsupported inputs.
+
+## Benchmarks and research
+
+After each change, run Split's basic benchmark before starting the next
+change. Put the current release build of `gilt` on `PATH`. Run this in the
+[Split checkout](https://github.com/razzeee/language-benchmarks):
+
+```sh
+python3 bench.py "$(mktemp -d)/policy.json" --tasks publish --languages gilt blood rust c --rounds 3
+```
+
+Confirm that all four languages match the expected output in all three
+rounds. Report any failures. Run agent or token trials only when explicitly
+requested.
+
+Publish cross-language comparisons in Split. Preserve frozen study protocols.
+Keep raw trial responses and local experiment files out of commits.
+
+## Documentation and comments
+
+- Update the [bundled skill](skills/gilt/SKILL.md) when syntax, commands or
+  verification behavior change. The compiler embeds it in `gilt skills`.
+- Check the [user guides](site/src/content/docs/) when a documented workflow
+  changes. Show a runnable example and explain what the result establishes.
 - Agents must not add implementation notes or disguise them as documentation.
-  Leave existing human comments intact. Put invariants in contracts and
-  regression cases in tests. For changes to gilt source, follow the comment
-  policy in [the bundled skill](skills/gilt/SKILL.md#comment-policy).
-- When changing syntax, commands or verification behavior, update
-  [the bundled skill](skills/gilt/SKILL.md). The compiler embeds it in
-  `gilt skills`. For scalar semantics, consult [the language reference](docs/language.md).
-- Keep trusted contracts independent of the candidate. Never refresh a
-  baseline to make a failing check pass. Add a negative case derived from the
-  requirement, especially when the implementation and contract changed together.
-- For CLI changes, test the human output, JSON and exit status on success and
-  failure. Preserve existing scripts' verification scope. Report skipped checks,
-  solver timeouts and unsupported inputs explicitly.
-- For backend changes, compare executable results with an independent oracle.
-  A source proof covers the source contract. It cannot certify emitted code.
-- After scanner changes, run `python3 bootstrap/generate.py PATH_TO_GILT --check`
-  with the rebuilt compiler. Edit the sources in `bootstrap/` and regenerate
-  stale tables. The Tree-sitter grammar lives in `razzeee/tree-sitter-gilt`.
-- Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`
-  and `cargo test --locked -- --include-ignored` for compiler changes. The
-  integration tests need Z3, GCC, PCRE2 development files and Node. For script
-  changes run `python3 -m unittest discover -s scripts -p 'test_*.py'`.
-- Keep raw trial responses and local experiment files out of commits. Preserve
-  frozen study protocols. Publish cross-language comparisons in
-  `razzeee/language-benchmarks`.
-- After each change, run Split's basic benchmark before starting the next
-  change. Put the current release build of `gilt` on `PATH`. In the
-  `razzeee/language-benchmarks` checkout, run
-  `python3 bench.py "$(mktemp -d)/policy.json" --tasks publish --languages gilt blood rust c --rounds 3`.
-  Check output parity and report missing tools or failures. Skip agent and
-  token trials unless explicitly requested.
+  Leave human comments intact. Put invariants in contracts and regression
+  cases in tests. For gilt source, follow the [comment policy](skills/gilt/SKILL.md#comment-policy).

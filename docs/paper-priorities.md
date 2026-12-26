@@ -2,10 +2,10 @@
 
 ## Next experiments
 
-1. Replay cvc5 counterexamples in the interpreter. Compare both solvers on
-   paired queries, modular calls and quantified loops before choosing a solver.
-2. Give the [scanner](../bootstrap/skip.gilt) a caller-supplied byte buffer.
-   Compare stop positions on real source files before replacing the Rust loop.
+1. Compare solver timeouts and memory on larger quantified proofs. Test
+   counterexamples that combine union payloads and multiple arguments.
+2. Compare the [standalone scanner](../bootstrap/scan.gilt) with Rust on
+   malformed input diagnostics and the web and runtime dialects.
 3. Measure [tagged union](union-types.md) call costs and allocation against
    the original scalar functions, especially for immediate matches in JavaScript.
 
@@ -42,13 +42,25 @@ of per-query medians was 16.92 ms for Z3 and 6.50 ms for cvc5. cvc5 had the
 lower median on 36 queries. The script checks the original replay status.
 It cannot establish that a model returned by cvc5 reproduces the failure.
 
+With `--mode paired`, the script sends both checks for each function to one
+process. `--mode modular` checks separate queries and includes the concrete
+classification of an abstract violation. On transfer, recovery, broken and
+unions, both solvers agreed on 13 pairs and 27 modular queries in four rounds.
+
+Run `GILT_TEST_CVC5=cvc5 cargo test --locked --lib -- --ignored replay_solver quantified_fill`
+to check the models and array proofs. The interpreter reproduced failures
+at 255 and 18446744073709551615. Both solvers proved a four-element fill
+and rejected a version that always wrote to slot zero. cvc5 1.5.0 required
+`--arrays-exp` for constant arrays. Production proofs still use Z3.
+
 ### Scanner and executable checks
 
 The four-byte contract now rejects skipping the whole input. A separate
 [shared cursor](../tests/bootstrap.rs) discharged 83 obligations across two
 loops. Four faulty variants failed proof. The executable matched Rust in 48
 cases. The [borrow tests](../tests/runtime.rs) compare 5,184 pairs of shared
-and exclusive views with sets of byte positions. Bounds remain literal.
+and exclusive views with sets of byte positions. A separate executable test
+checks 100 dynamic range pairs, including empty and overflowing ranges.
 
 The [symbolic tests](../src/symbolic/tests.rs) compare guards and values for
 all 256 bytes. Changing `<` to `<=` exposed the boundary at 128. Eight

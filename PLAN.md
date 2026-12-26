@@ -1,4 +1,9 @@
-# End-to-end plan: prove a change-safe transfer policy
+# Historical plan: prove a change-safe transfer policy
+
+This document records the original experiments. The team completed the
+[transfer demonstration](docs/proof-results.md). Later sections record work
+that earlier sections still describe as open. For current capabilities, see
+the [README](README.md). The [roadmap](ROADMAP.md) tracks remaining work.
 
 ## Open research objective
 
