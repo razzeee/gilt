@@ -1,0 +1,27 @@
+fn successor_present(x: u8) -> bool
+    ensures result == (x < 255);
+{
+    x != 255
+}
+
+fn successor_payload(x: u8) -> u8
+    ensures if x == 255 { result == 0 } else { result == x + 1 };
+{
+    if successor_present(x) { x + 1 } else { 0 }
+}
+
+fn quotient_error(x: u8, d: u8) -> bool
+    ensures result == (d == 0);
+{
+    !(d > 0)
+}
+
+fn quotient_payload(x: u8, d: u8) -> u8
+    ensures if d == 0 { result == 1 } else { result == x / d };
+{
+    if quotient_error(x, d) { 1 } else { x / d }
+}
+
+test equal_payloads {
+    quotient_payload(7, 0) == quotient_payload(7, 7) && quotient_error(7, 0) != quotient_error(7, 7)
+}

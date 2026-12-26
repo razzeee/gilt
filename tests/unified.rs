@@ -119,6 +119,78 @@ fn node_results(out: &Path) -> String {
 
 #[test]
 #[ignore = "requires Z3, GCC and Node"]
+fn generated_guards_detect_shared_truncation_in_web_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("guards.gilt");
+    let trusted = temp.path().join("trusted.json");
+    let out = temp.path().join("out");
+    let mut text = String::new();
+    let mut cases = Vec::new();
+    let mut oracle = String::new();
+    let mut truncated = String::new();
+    let limits = [
+        1u64,
+        255,
+        256,
+        1 << 32,
+        1 << 53,
+        1 << 63,
+        u64::MAX - 1,
+        u64::MAX,
+    ];
+    for (index, limit) in limits.into_iter().enumerate() {
+        text.push_str(&format!(
+            "fn guard_{index}(x:u64) -> u64
+                ensures if x == 0 {{ result == 0 }} else {{
+                    if x < {limit} {{ result == {limit} / x }} else {{ result + {limit} == x }}
+                }};
+                {{ if x >= {limit} {{ x - {limit} }} else {{ if x == 0 {{ 0 }} else {{ {limit} / x }} }} }}\n"
+        ));
+        let expected = |x: u64| match x.checked_sub(limit) {
+            Some(delta) => delta,
+            None => limit.checked_div(x).unwrap_or_default(),
+        };
+        for x in limits
+            .into_iter()
+            .flat_map(|v| [v - 1, v, v.saturating_add(1)])
+        {
+            cases.push((index, vec![x]));
+            oracle.push_str(&format!("{}\n", expected(x)));
+            truncated.push_str(&format!("{}\n", expected(x & 0xffff_ffff)));
+        }
+    }
+    let mut p = syntax::parse(&text).unwrap();
+    engine::validate(&mut p).unwrap();
+    fs::write(&source, &text).unwrap();
+    fs::write(
+        &trusted,
+        serde_json::to_vec(&gilt::baseline::snapshot(&p)).unwrap(),
+    )
+    .unwrap();
+    let result = build(source.to_str().unwrap(), trusted.to_str().unwrap(), &out);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let (actual, js) = compare_targets(&out, &p, &cases);
+    assert_eq!(actual, oracle);
+    let mutant = js.replace("(v_x) {\n", "(v_x) {\n  v_x = BigInt.asUintN(32, v_x);\n");
+    fs::write(out.join("program.mjs"), mutant).unwrap();
+    let broken = node_results(&out);
+    assert_eq!(broken, truncated);
+    for (i, chunk) in broken.lines().collect::<Vec<_>>().chunks(24).enumerate() {
+        assert!(
+            chunk
+                .iter()
+                .copied()
+                .ne(oracle.lines().skip(i * 24).take(24))
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Z3, GCC and Node"]
 fn equivalent_edits_and_shared_emitter_errors() {
     let temp = tempfile::tempdir().unwrap();
     let values = [0, 1 << 63, u64::MAX];
