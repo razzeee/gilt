@@ -348,11 +348,18 @@ fn private_proof_cache_reuses_only_verified_obligations() {
         serde_json::to_vec(&baseline).unwrap(),
     )
     .unwrap();
+    let budget = Cell::new("1024");
+    let solver = Cell::new(false);
     let run = |source: &str, name: &str, success: bool| {
         fs::write(dir.join("source.gilt"), source).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
+        if solver.get() {
+            command.env("GILT_Z3", dir.join("solver"));
+        }
+        let output = command
             .current_dir(dir)
             .env("GILT_PROOF_CACHE", &cache)
+            .env("GILT_PROOF_CACHE_BYTES", budget.get())
             .args([
                 "build",
                 "source.gilt",
@@ -394,6 +401,20 @@ fn private_proof_cache_reuses_only_verified_obligations() {
         fs::write(entry.unwrap().path(), b"corrupt").unwrap();
     }
     assert_eq!(run(reviewed, "repaired", true)["solver_queries"], 4);
+    let tool = dir.join("solver");
+    fs::write(&tool,"#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version test'; else cat >/dev/null; printf 'sat\\nunknown\\n'; fi\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+    solver.set(true);
+    for name in ["unknown", "retry"] {
+        assert_eq!(run(reviewed, name, false)["cache_hits"], 0);
+    }
+    solver.set(false);
+    budget.set("invalid");
+    assert_eq!(run(reviewed, "invalid-limit", true)["solver_queries"], 4);
+    assert_eq!(fs::read_dir(cache.join("proof-v1")).unwrap().count(), 0);
+    budget.set("64");
+    assert_eq!(run(reviewed, "bounded", true)["solver_queries"], 4);
+    assert_eq!(run(reviewed, "bounded-warm", true)["solver_queries"], 2);
     fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(run(reviewed, "public", true)["solver_queries"], 4);
 }

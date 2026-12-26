@@ -29,6 +29,28 @@ struct Fragment {
 }
 
 impl Fragment {
+    fn capture(machine: &Emitter<'_>, pc: usize, start: usize, first_label: usize) -> Option<Self> {
+        let next = machine.vars["pc"][0] as usize;
+        let local = |id: usize| if id >= first_label { id - start } else { id };
+        Some(Self {
+            image: machine.vars["image"].get(pc..next)?.to_vec(),
+            branch: machine.vars["branch"]
+                .get(pc..next)?
+                .iter()
+                .map(|&id| local(id as usize) as u64)
+                .collect(),
+            labels: machine.vars["label"]
+                .iter()
+                .enumerate()
+                .filter_map(|(id, &pos)| {
+                    (pos as usize)
+                        .checked_sub(pc)
+                        .map(|offset| (local(id), offset))
+                })
+                .collect(),
+        })
+    }
+
     fn read(path: &Path, key: &str) -> Option<Self> {
         let metadata = path.symlink_metadata().ok()?;
         if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
@@ -149,25 +171,7 @@ impl Emitter<'_> {
             for _ in (start..end).step_by(2) {
                 self.run(body)?;
             }
-            let next = self.vars["pc"][0] as usize;
-            if next <= self.vars["image"].len() {
-                let local = |id: usize| if id >= first_label { id - start } else { id };
-                let fragment = Fragment {
-                    image: self.vars["image"][pc..next].to_vec(),
-                    branch: self.vars["branch"][pc..next]
-                        .iter()
-                        .map(|&id| local(id as usize) as u64)
-                        .collect(),
-                    labels: self.vars["label"]
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(id, &pos)| {
-                            (pos as usize)
-                                .checked_sub(pc)
-                                .map(|offset| (local(id), offset))
-                        })
-                        .collect(),
-                };
+            if let Some(fragment) = Fragment::capture(self, pc, start, first_label) {
                 let _ = fragment.write(&store, &path, &key);
             }
         }
