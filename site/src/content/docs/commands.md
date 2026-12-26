@@ -112,7 +112,7 @@ checked `+`, `-`, `*`, `/` and `%`. The function or either branch can
 return an `if` expression that compares two byte expressions with `==`,
 `!=`, `<`, `<=`, `>` or `>=`. Compound conditions are unsupported.
 
-## Build an integer function without native build tools
+## Build a scalar function without native build tools
 
 On Linux x86-64, both compilers can write an ELF executable
 directly. Both still need Z3. Both accept one function
@@ -139,9 +139,11 @@ second/gilt build echo.gilt --baseline reviewed.gilt --backend direct --out stan
 printf '0 255\n' | standalone-app/program
 ```
 
-The production compiler also accepts `u64 -> u64` functions and checked
-`+`, `-`, `*`, `/` and `%` at either width. It rejects a build if any
-input can cause overflow, underflow, division by zero or remainder by zero.
+The production compiler accepts one or more parameters and a result of
+type `bool`, `u8` or `u64`. It supports comparisons, `!`, `if`, `&&`, `||`
+and checked `+`, `-`, `*`, `/` and `%` at either integer width. It rejects
+a build if any input can cause overflow, underflow, division by zero or
+remainder by zero.
 
 ```sh
 echo 'fn digit(x: u64) -> u64 ensures result < 10; { x % 10 }' > digit.gilt
@@ -152,6 +154,19 @@ printf '0 18446744073709551615\n' | digit-app/program
 
 The runner prints `5` for the largest `u64`. It exits with status 3 if
 a runtime arithmetic check fails.
+
+Only the selected branch executes. Here `&&` skips the division when
+`x` is zero. The runner reads and writes booleans as `0` or `1`.
+
+```sh
+echo 'fn guarded(x: u8) -> bool ensures result == (x != 0); { x != 0 && x / x == 1 }' > guarded.gilt
+gilt baseline guarded.gilt --out guarded.json
+gilt build guarded.gilt --baseline guarded.json --backend direct --out guarded-app
+printf '0 0\n0 7\n' | guarded-app/program
+```
+
+The runner prints `0` then `1`. Reversing the operands of `&&` makes
+the proof fail for `x = 0`.
 
 ## Link a byte function from C
 

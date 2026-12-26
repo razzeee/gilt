@@ -325,8 +325,9 @@ Runtime checks remain.
   one native `u8` to `u8` function without `requires` that returns its
   argument or a byte literal. The build needs Z3 and writes an ELF
   executable without native build tools. The production compiler also
-  accepts `u64 -> u64` functions and checked `+`, `-`, `*`, `/` and `%`
-  at either width.
+  accepts one or more parameters and a result of type `bool`, `u8` or
+  `u64`. Use comparisons, `!`, `if`, short-circuit `&&` and `||`, and
+  checked `+`, `-`, `*`, `/` and `%` at either integer width.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8`
   function without `requires` returning the argument or a byte literal.

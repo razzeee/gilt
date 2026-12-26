@@ -5,6 +5,7 @@ use crate::{
 };
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
+mod branches;
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let [function] = program.functions.as_slice() else {
@@ -30,18 +31,25 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     Ok(machine.bytes)
 }
 
+fn unary_integer(function: &Function) -> bool {
+    matches!(function.params.as_slice(), [(_, ty @ (Type::U8 | Type::U64))] if *ty == function.returns)
+}
+
 fn operations(function: &Function) -> Result<Vec<u64>, String> {
-    let width = match function.params.as_slice() {
-        [(_, Type::U8)] if function.returns == Type::U8 => 8,
-        [(_, Type::U64)] if function.returns == Type::U64 => 64,
-        _ => {
-            return Err(format!(
-                "direct: unsupported signature in {}",
-                function.name
-            ));
-        }
-    };
+    if function.params.is_empty() || !matches!(function.returns, Type::Bool | Type::U8 | Type::U64)
+    {
+        return Err(format!(
+            "direct: unsupported signature in {}",
+            function.name
+        ));
+    }
+    let wide =
+        function.returns == Type::U64 || function.params.iter().any(|(_, ty)| *ty == Type::U64);
+    let width = if wide { 64 } else { 8 };
     let mut words = vec![10, width, 0];
+    if !unary_integer(function) {
+        branches::parameters(function, &mut words)?;
+    }
     expression(function, &function.body, &mut words)?;
     words[2] = ((words.len() - 3) / 2) as u64;
     match words.as_slice() {
@@ -62,13 +70,10 @@ fn expression(
             function.name, expr.start, expr.end
         )
     };
-    if expr.ty != Some(function.returns) {
-        return Err(unsupported());
-    }
     let instruction = match &expr.kind {
-        Kind::Name(name) if name == &function.params[0].0 => [11, 0],
+        Kind::Name(name) if unary_integer(function) && name == &function.params[0].0 => [11, 0],
         Kind::Number(n) => [12, n.to_u64().ok_or_else(unsupported)?],
-        Kind::Binary(op, left, right) => {
+        Kind::Binary(op, left, right) if matches!(expr.ty, Some(Type::U8 | Type::U64)) => {
             let opcode = match Arithmetic::parse(op).ok_or_else(unsupported)? {
                 Arithmetic::Add => 13,
                 Arithmetic::Subtract => 14,
@@ -78,9 +83,9 @@ fn expression(
             };
             expression(function, left, words)?;
             expression(function, right, words)?;
-            [opcode, 0]
+            [opcode, if expr.ty == Some(Type::U8) { 8 } else { 64 }]
         }
-        _ => return Err(unsupported()),
+        _ => return branches::lower(function, expr, words),
     };
     words.extend(instruction);
     Ok(())

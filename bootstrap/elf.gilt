@@ -20,7 +20,14 @@ program {
     }
     let image[65536];
     let branch[65536];
-    let label[32];
+    let label[65536];
+    let read_argument = 30;
+    let load_argument = 31;
+    let compare = 32;
+    let if_false = 33;
+    let jump = 34;
+    let bind = 35;
+    let first_label = 32;
     let entry = 1;
     let number = 2;
     let digit = 3;
@@ -76,11 +83,57 @@ program {
     if operation == stream {
         let cursor = 4;
         let limit = cursor + arg(3)*2;
+        let slots = 0;
         while cursor < limit {
             let op = arg(cursor);
             let operand = arg(cursor+1);
             cursor = cursor+2;
             assert(op > stream);
+            if op > remainder {
+                assert(op > read_argument-1);
+                assert(op < bind+1);
+            }
+            if op == read_argument {
+                if slots > 0 {
+                    image[pc] = call; branch[pc+1] = number; pc = pc+5;
+                }
+                if operand < 64 {
+                    let maximum = 255;
+                    if operand == 1 { maximum = 1; }
+                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = maximum; pc = pc+7;
+                    image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                }
+                image[pc] = 83; pc = pc+1;
+                slots = slots+1;
+            }
+            if op == load_argument {
+                assert(operand < slots);
+                image[pc] = 255; image[pc+1] = 182; pc = pc+2;
+                let offset = 4294967296 - (operand+1)*8;
+                let after = pc+4;
+                while pc < after {
+                    image[pc] = offset%256; offset = offset/256; pc = pc+1;
+                }
+            }
+            if op == compare {
+                assert(operand > 1);
+                assert(operand < 8);
+                image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                image[pc] = 72; image[pc+1] = 57; image[pc+2] = 200; pc = pc+3;
+                image[pc] = 15; image[pc+1] = 144+operand; image[pc+2] = 192; pc = pc+3;
+                image[pc] = 15; image[pc+1] = 182; image[pc+2] = 192; pc = pc+3;
+                image[pc] = 80; pc = pc+1;
+            }
+            if op == if_false {
+                image[pc] = 88; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
+                image[pc] = 15; image[pc+1] = equal; branch[pc+2] = first_label+operand; pc = pc+6;
+            }
+            if op == jump {
+                image[pc] = 233; branch[pc+1] = first_label+operand; pc = pc+5;
+            }
+            if op == bind {
+                label[first_label+operand] = pc;
+            }
             if op == argument {
                 image[pc] = 83; pc = pc+1;
             }
@@ -95,7 +148,9 @@ program {
                 }
                 image[pc] = 80; pc = pc+1;
             }
-            if op > constant {
+            let arithmetic = op > constant;
+            if op > remainder { arithmetic = 0; }
+            if arithmetic {
                 image[pc] = 89; image[pc+1] = 88; pc = pc+2;
                 if op < divide {
                     if op == add {
@@ -108,7 +163,8 @@ program {
                         image[pc] = 72; image[pc+1] = 247; image[pc+2] = 225; pc = pc+3;
                     }
                     image[pc] = 15; image[pc+1] = below; branch[pc+2] = trap; pc = pc+6;
-                    if width == 8 {
+                    if operand == 0 { operand = width; }
+                    if operand == 8 {
                         image[pc] = 72; image[pc+1] = 61; image[pc+2] = 255; pc = pc+6;
                         image[pc] = 15; image[pc+1] = above; branch[pc+2] = trap; pc = pc+6;
                     }
@@ -126,6 +182,9 @@ program {
             }
         }
         image[pc] = 88; pc = pc+1;
+        if slots > 0 {
+            image[pc] = 72; image[pc+1] = 137; image[pc+2] = 244; pc = pc+3;
+        }
     }
 
     image[pc] = 72; image[pc+1] = 131; image[pc+2] = 198; image[pc+3] = buffer-1; pc = pc+4;
