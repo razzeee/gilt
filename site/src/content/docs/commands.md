@@ -211,13 +211,14 @@ Both programs should print `18446744073709551614` for the debit and `1`
 for the credit. Each `build.json` identifies the backend. The source proof
 and these two calls leave translation validation unchecked.
 
-## Build an integer function without native build tools
+## Build a scalar function without native build tools
 
 On Linux x86-64, both compilers can write an ELF executable directly.
-Both need Z3. With the production compiler, functions can take several `u8` and `bool`
-parameters and return a byte or boolean. Use parameters, literals and
-nested calls in the body and simple comparisons in `requires`. The compiler
-checks each caller against the callee's preconditions.
+Both need Z3. With the production compiler, functions can take several
+`u8` and `bool` parameters and return a byte or boolean. You can combine
+nested calls with checked byte arithmetic, comparisons, `if`, `!`, `&&`
+and `||`. Use simple comparisons in `requires`. The compiler checks each
+caller against the callee's preconditions.
 
 ```sh
 cat > echo.gilt <<'EOF'
@@ -248,9 +249,12 @@ second/gilt build single.gilt --baseline reviewed.gilt --backend direct --out st
 printf '0 255\n' | standalone-app/program
 ```
 
-For a single `u8 -> u8` or `u64 -> u64` function without `requires`, the
-production compiler supports checked `+`, `-`, `*`, `/` and `%`. It rejects a build if any
-input can cause overflow, underflow, division by zero or remainder by zero.
+For a single function without `requires`, the production compiler
+accepts one or more parameters and a result of
+type `bool`, `u8` or `u64`. It supports comparisons, `!`, `if`, `&&`, `||`
+and checked `+`, `-`, `*`, `/` and `%` at either integer width. It rejects
+a build if any input can cause overflow, underflow, division by zero or
+remainder by zero.
 
 ```sh
 echo 'fn digit(x: u64) -> u64 ensures result < 10; { x % 10 }' > digit.gilt
@@ -261,6 +265,19 @@ printf '0 18446744073709551615\n' | digit-app/program
 
 The runner prints `5` for the largest `u64`. It exits with status 3 if
 a runtime arithmetic check fails.
+
+Only the selected branch executes. Here `&&` skips the division when
+`x` is zero. The runner reads and writes booleans as `0` or `1`.
+
+```sh
+echo 'fn guarded(x: u8) -> bool ensures result == (x != 0); { x != 0 && x / x == 1 }' > guarded.gilt
+gilt baseline guarded.gilt --out guarded.json
+gilt build guarded.gilt --baseline guarded.json --backend direct --out guarded-app
+printf '0 0\n0 7\n' | guarded-app/program
+```
+
+The runner prints `0` then `1`. Reversing the operands of `&&` makes
+the proof fail for `x = 0`.
 
 ## Check the final Linux x86-64 executable
 

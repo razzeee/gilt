@@ -6,10 +6,16 @@ use crate::{
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
+mod branches;
 mod calls;
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
-    let args = operations(program)?;
+    let args = match program.functions.as_slice() {
+        [function] if function.requires.is_empty() && !function.params.is_empty() => {
+            operations(function)?
+        }
+        _ => calls::operations(program)?,
+    };
     let emitter = parse(include_str!("../../bootstrap/elf.gilt"))
         .map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
@@ -23,21 +29,27 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     Ok(machine.bytes)
 }
 
-fn operations(program: &Program) -> Result<Vec<u64>, String> {
-    let [function] = program.functions.as_slice() else {
-        return calls::operations(program);
-    };
-    let width = match (
-        function.params.as_slice(),
-        function.returns,
-        function.requires.as_slice(),
-    ) {
-        ([(_, Type::U8)], Type::U8, []) => 8,
-        ([(_, Type::U64)], Type::U64, []) => 64,
-        _ => return calls::operations(program),
-    };
+fn unary_integer(function: &Function) -> bool {
+    matches!(function.params.as_slice(), [(_, ty @ (Type::U8 | Type::U64))] if *ty == function.returns)
+}
+
+fn operations(function: &Function) -> Result<Vec<u64>, String> {
+    if !matches!(function.returns, Type::Bool | Type::U8 | Type::U64)
+        || function.decreases.is_some()
+    {
+        return Err(format!(
+            "direct: unsupported signature in {}",
+            function.name
+        ));
+    }
+    let wide =
+        function.returns == Type::U64 || function.params.iter().any(|(_, ty)| *ty == Type::U64);
+    let width = if wide { 64 } else { 8 };
     let mut words = vec![10, width, 0];
-    expression(function, &function.body, &mut words)?;
+    if !unary_integer(function) {
+        branches::parameters(function, &mut words)?;
+    }
+    expression(None, function, &function.body, &mut words)?;
     words[2] = ((words.len() - 3) / 2) as u64;
     match words.as_slice() {
         [10, 8, 1, 11, 0] => Ok(vec![1, 0]),
@@ -47,6 +59,7 @@ fn operations(program: &Program) -> Result<Vec<u64>, String> {
 }
 
 fn expression(
+    program: Option<&Program>,
     function: &Function,
     expr: &syntax::Expr,
     words: &mut Vec<u64>,
@@ -57,13 +70,18 @@ fn expression(
             function.name, expr.start, expr.end
         )
     };
-    if expr.ty != Some(function.returns) {
-        return Err(unsupported());
+    if let Some(program) = program
+        && matches!(
+            expr.kind,
+            Kind::Name(_) | Kind::Call(..) | Kind::Bool(_) | Kind::Number(_)
+        )
+    {
+        return calls::expression(program, function, expr, words);
     }
     let instruction = match &expr.kind {
-        Kind::Name(name) if name == &function.params[0].0 => [11, 0],
+        Kind::Name(name) if unary_integer(function) && name == &function.params[0].0 => [11, 0],
         Kind::Number(n) => [12, n.to_u64().ok_or_else(unsupported)?],
-        Kind::Binary(op, left, right) => {
+        Kind::Binary(op, left, right) if matches!(expr.ty, Some(Type::U8 | Type::U64)) => {
             let opcode = match Arithmetic::parse(op).ok_or_else(unsupported)? {
                 Arithmetic::Add => 13,
                 Arithmetic::Subtract => 14,
@@ -71,11 +89,11 @@ fn expression(
                 Arithmetic::Divide => 16,
                 Arithmetic::Remainder => 17,
             };
-            expression(function, left, words)?;
-            expression(function, right, words)?;
-            [opcode, 0]
+            expression(program, function, left, words)?;
+            expression(program, function, right, words)?;
+            [opcode, if expr.ty == Some(Type::U8) { 8 } else { 64 }]
         }
-        _ => return Err(unsupported()),
+        _ => return branches::lower(program, function, expr, words),
     };
     words.extend(instruction);
     Ok(())
