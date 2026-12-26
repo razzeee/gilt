@@ -310,13 +310,13 @@ Runtime checks remain.
   every supported target for the requested output kind, even when a tool
   is missing. Omit `--emit` to mix executables and modules. The build
   publishes the directory only after every selected target succeeds.
-- The production compiler writes ARM64 executables directly with
-  `--target linux-arm64` or `--target macos-arm64`. The macOS executable
+- The production compiler writes executables directly with `--target linux-arm64`,
+  `--target macos-arm64` or `--target macos-x86_64`. The macOS executable
   has an ad hoc signature. Check it with `codesign --verify --strict program`
-  on Apple silicon. Use one `u8` to `u8` function with
+  on macOS. Use one `u8` to `u8` function with
   byte literals, the argument and arithmetic only. Omit `requires`.
   The build records `execution: not-run`. Record whether you ran `program`
-  on ARM64 hardware or under emulation.
+  natively, under emulation or under Rosetta. Record Rosetta as `translated`.
 - Use `--target windows-x86_64` or `--target windows-arm64` with the
   production compiler for one
   `u8 -> u8` or `u64 -> u64` function without `requires`. Return the
