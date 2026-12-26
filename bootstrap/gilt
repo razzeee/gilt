@@ -16,7 +16,7 @@ gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON]
 gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT
-gilt runtime SOURCE --out OUTPUT
+gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 EOF
 }
 stage() {
@@ -42,7 +42,7 @@ bootstrap() {
     fi
     dir=$tmp/out
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
-       "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/scalar.h" "$root/scalar.mjs" \
+       "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.mjs" "$runtime" "$io" "$dir/"
     if [ "$#" = 0 ]; then
         "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" -x c "$root/compiler.in" -o "$tmp/seed"
@@ -54,7 +54,7 @@ bootstrap() {
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     cmp "$root/compiler.in" "$tmp/next.c" || die "stale compiler seed"
     cp "$tmp/next.c" "$dir/compiler.in"
-    for tool in scan rules tables pure elf; do
+    for tool in scan rules tables pure elf lower; do
         compile "$dir/compiler" "$dir/$tool.gilt" "$dir/$tool"
         "$tmp/first" "$dir/$tool.gilt" c > "$tmp/first.c"
         cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
@@ -315,10 +315,35 @@ case ${1:-} in
         publish
         ;;
     runtime)
-        [ "$#" = 4 ] && [ "$3" = --out ] || die "expected SOURCE --out OUTPUT"
-        stage "$4"
-        runtime=$root/runtime.c
-        compile "$root/compiler" "$2" "$tmp/out/program"
+        shift
+        source=${1:?expected SOURCE}
+        shift
+        backend=c
+        if [ "${1:-}" = --backend ]; then
+            backend=${2:?expected backend}
+            shift 2
+        fi
+        [ "$#" = 2 ] && [ "$1" = --out ] || die "expected --out OUTPUT"
+        stage "$2"
+        case "$backend" in
+            direct)
+                direct_host || die "direct requires Linux x86-64"
+                cp -- "$source" "$tmp/input"
+                "$root/scan" "$tmp/input" 0 1 > "$tmp/events"
+                "$root/lower" "$tmp/input" "$tmp/events" > "$tmp/words" ||
+                    die "direct: invalid or unsupported runtime program"
+                read -r words < "$tmp/words"
+                "$root/elf" 200 $words > "$tmp/out/program" ||
+                    die "direct: cannot emit runtime program"
+                chmod +x "$tmp/out/program"
+                echo "backend: direct" >&2
+                ;;
+            c)
+                runtime=$root/runtime.c
+                compile "$root/compiler" "$source" "$tmp/out/program"
+                ;;
+            *) die "unsupported backend $backend" ;;
+        esac
         publish
         ;;
     --help|-h) usage ;;

@@ -198,6 +198,10 @@ values, checked arithmetic, comparisons, `&&`, `||`, `if`, `while`,
 Ordinary direct builds also support `arg_is` and `lines` with `length`
 and `byte(i)`. Use the C backend for `find` and `emit;`.
 Both modes check arguments, arithmetic, indices and byte values at runtime.
+An installed standalone stage also accepts `runtime SOURCE --backend direct
+--out NEW_DIRECTORY` on Linux x86-64 for the bootstrap language, including
+`bootstrap/compiler.gilt`. It supports fixed u64 arrays, file input and raw
+byte output. It does not support `bytes` buffers or `--verify`.
 Keep verified policies in separate files. The policy tools, formatter
 and LSP currently accept only their existing dialects.
 

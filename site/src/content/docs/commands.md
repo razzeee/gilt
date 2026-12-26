@@ -464,6 +464,25 @@ An unreadable file or an index at or beyond `length` causes exit status 2.
 `--verify` rejects file input and `arg_is`. Use the C backend for `find`,
 `emit;` and regular expressions.
 
+## Build the imperative compiler with an installed stage
+
+On Linux x86-64, an installed standalone stage can build the imperative
+compiler without a C compiler, assembler or linker. Run these commands
+from the repository root with the installed stage at `stage`:
+
+```sh
+stage/gilt runtime bootstrap/compiler.gilt --backend direct --out imperative
+imperative/program bootstrap/compiler.gilt c > compiler.c
+cmp bootstrap/compiler.in compiler.c
+```
+
+`cmp` exits with status 0 when the new compiler translates its own source
+to the exact bytes of the reviewed C seed. This checks one translation.
+The standalone command retains runtime checks and skips source proofs.
+It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
+`arg_is`, `write`, `print` and `emit(value)`. The source and generated
+ELF must each fit in 64 KiB. Omit `--backend direct` to use GCC.
+
 ## Check the final Linux x86-64 executable
 
 ```sh

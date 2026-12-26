@@ -38,6 +38,39 @@ class SelfHost(unittest.TestCase):
         run(first / "gilt", "rebuild", second, cwd=cls.root, check=True)
         cls.tool = second / "gilt"
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_bootstrap_compiler(self):
+        for tool in "dirname mktemp mkdir cp chmod mv rm uname".split():
+            (self.work / tool).symlink_to(shutil.which(tool))
+        env = {"PATH": str(self.work)}
+        source = self.tool.parent / "compiler.gilt"
+        built = run(self.tool, "runtime", source, "--backend", "direct", "--out", self.out,
+                    env=env, check=True)
+        self.assertIn("backend: direct", built.stderr)
+        compiler = self.out / "program"
+        for name, mode, expected in [(source, "c", "compiler.in"),
+                                     (source.with_name("scan.gilt"), "scanner", "scan.in")]:
+            result = subprocess.check_output([compiler, name, mode], env=env, timeout=10)
+            self.assertEqual(result, (ROOT / "bootstrap" / expected).read_bytes())
+        self.source.write_text("program { let x = x; }")
+        self.assertEqual(run(compiler, self.source, "c", env=env).returncode, 2)
+        command = [self.tool, "runtime", self.source, "--backend", "direct", "--out", self.work / "other"]
+        self.assertEqual(run(*command, env=env).returncode, 2)
+        self.assertFalse((self.work / "other").exists())
+        self.source.write_text("""program {
+            let a[2];
+            a[1] = arg(1);
+            assert(a[1] == 0 || 12 / a[1] == 3);
+            emit(65 + a[1]);
+            print(a[1] % 3);
+        }""")
+        run(*command, env=env, check=True)
+        other = self.work / "other/program"
+        self.assertEqual(run(other, "0", env=env, check=True).stdout, "A0\n")
+        self.assertEqual(run(other, "4", env=env, check=True).stdout, "E1\n")
+        self.assertEqual(run(other, "5", env=env).returncode, 2)
+
     def test_scanner_rules_without_compiler(self):
         stage = self.tool.parent
         events = self.work / "events"
