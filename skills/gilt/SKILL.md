@@ -379,8 +379,13 @@ Runtime checks remain.
 - In `build.json`, compare `compiler_sha256` with the gilt executable and
   each `artifacts` entry's `sha256` with the file at its relative `path`.
   Each entry names the target, backend and ABI. A null `baseline_sha256`
-  means the build used no reviewed baseline. A passing `source_proof` leaves
-  `execution` and `translation_validation` at `not-run`.
+  means the build used no reviewed baseline. By default, `execution` and
+  `translation_validation` stay at `not-run` even when `source_proof` passes.
+- Add `--require-translation-validation` to a production `build` with
+  `--backend direct` to check the staged Linux x86-64 executable before
+  publication. All artifacts must pass. `--translation-timeout-ms N` limits
+  each check. Inspect `artifacts` in stdout on failure. Simulation leaves
+  `execution` at `not-run`.
 - `gilt audit FILE` gives advisory examples of behavior permitted by simple
   `u8` contracts. Review intent before suggesting any contract change.
 - For `.vts`, run `gilt-web build FILE TRUSTED.json NEW_OUTPUT.mjs`.
