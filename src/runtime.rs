@@ -7,7 +7,7 @@ use std::fmt::{self, Display};
 
 mod emitter;
 mod proof;
-pub use emitter::direct;
+pub use emitter::{direct, direct_runtime};
 
 enum Expr {
     Number(u64),
@@ -59,11 +59,17 @@ enum Step {
     Assign(Expr, Expr, bool),
     Slice(Box<Slice>, Block),
     Assert(Expr),
-    Output(Option<Expr>),
+    Output(Option<Expr>, Output),
     EmitByte(Expr),
     File,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
+}
+
+enum Output {
+    Print,
+    Write,
+    Hex,
 }
 
 struct Slice {
@@ -660,7 +666,7 @@ Walk tree=walk({i}ULL);
                 format!(
                     "if(fprintf(sink,\"%016llx\",(unsigned long long)({e}))<0) fail(\"write failed\");"
                 ),
-                Step::Output(Some(e)),
+                Step::Output(Some(e), Output::Hex),
             )
         } else if self.eat("path") {
             if !self.walking {
@@ -688,6 +694,11 @@ Walk tree=walk({i}ULL);
             )
         } else if self.eat("print") || self.eat("write") || self.eat("assert") {
             self.expect("(")?;
+            let output = if op == "print" {
+                Output::Print
+            } else {
+                Output::Write
+            };
             let (mut s, step) = if op == "assert" {
                 let e = self.expr(1)?;
                 (
@@ -700,7 +711,7 @@ Walk tree=walk({i}ULL);
                         "if(fputs({},sink)<0) fail(\"write failed\");",
                         self.string()?
                     ),
-                    Step::Output(None),
+                    Step::Output(None, output),
                 )
             } else {
                 let e = self.expr(1)?;
@@ -708,7 +719,7 @@ Walk tree=walk({i}ULL);
                     format!(
                         "if(fprintf(sink,\"%llu\",(unsigned long long)({e}))<0) fail(\"write failed\");"
                     ),
-                    Step::Output(Some(e)),
+                    Step::Output(Some(e), output),
                 )
             };
             self.expect(")")?;

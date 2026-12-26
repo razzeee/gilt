@@ -14,6 +14,7 @@ pub fn runtime(
     c: &str,
     proof: Option<serde_json::Value>,
     out: &Path,
+    direct: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if out.try_exists()? {
         return Err("runtime output must be a new directory".into());
@@ -24,11 +25,19 @@ pub fn runtime(
         .unwrap_or(Path::new("."));
     let tmp = tempfile::tempdir_in(parent)?;
     let dir = tmp.path().canonicalize()?;
-    let path = dir.join("program.c");
-    fs::write(&path, c)?;
-    let log = dir.join("compiler.log");
-    native::compile_runtime(&path, &dir.join("program"), &log)
-        .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
+    let artifact = if direct {
+        if !DIRECT {
+            return Err("runtime --backend direct requires Linux x86-64".into());
+        }
+        direct_program(&dir, gilt::runtime::direct_runtime(source)?)?
+    } else {
+        let path = dir.join("program.c");
+        fs::write(&path, c)?;
+        let log = dir.join("compiler.log");
+        native::compile_runtime(&path, &dir.join("program"), &log)
+            .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
+        evidence::native(&dir)?
+    };
     let kind = if proof.is_some() {
         "inductive-source-proof"
     } else {
@@ -39,10 +48,22 @@ pub fn runtime(
         "baseline_sha256": proof.as_ref().and_then(|p| p.get("baseline_sha256")),
         "evidence_kind": kind, "source_proof": proof, "executables_validated": false
     });
-    evidence::write(&dir, &mut report, vec![evidence::native(&dir)?])?;
+    evidence::write(&dir, &mut report, vec![artifact])?;
     fs::rename(dir, out)?;
     println!("{report}");
     Ok(())
+}
+
+fn direct_program(dir: &Path, bytes: Vec<u8>) -> std::io::Result<serde_json::Value> {
+    profile::count("native.binary_bytes", bytes.len());
+    let binary = dir.join("program");
+    fs::write(&binary, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(binary, fs::Permissions::from_mode(0o755))?;
+    }
+    evidence::artifact(dir, "program", "native", "direct", "x86_64-linux")
 }
 
 fn available(tool: &str) -> bool {
@@ -296,22 +317,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     } else if backend == "llvm" {
         artifacts.push(llvm::build(&program, &dir)?);
     } else if backend == "direct" && targets.contains(&"native") {
-        let bytes = gilt::runtime::direct(&program)?;
-        profile::count("native.binary_bytes", bytes.len());
-        let binary = dir.join("program");
-        fs::write(&binary, bytes)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(binary, fs::Permissions::from_mode(0o755))?;
-        }
-        artifacts.push(evidence::artifact(
-            &dir,
-            "program",
-            "native",
-            "direct",
-            "x86_64-linux",
-        )?);
+        artifacts.push(direct_program(&dir, gilt::runtime::direct(&program)?)?);
     } else if targets.contains(&"native") {
         let c = native::emit(&program)?;
         profile::count("native.c_bytes", c.len());

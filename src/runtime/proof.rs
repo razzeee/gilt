@@ -427,7 +427,7 @@ impl Proof {
                     self.check(s, &holds, "assertion");
                     self.assume(s, &holds);
                 }
-                Step::Output(Some(e)) => {
+                Step::Output(Some(e), _) => {
                     self.eval(s, e)?;
                 }
                 Step::EmitByte(e) => {
@@ -438,7 +438,7 @@ impl Proof {
                         "byte value in range",
                     );
                 }
-                Step::Output(None) => (),
+                Step::Output(None, _) => (),
                 Step::File => {
                     return Err(diagnostic(
                         *at,

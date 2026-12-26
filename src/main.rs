@@ -315,7 +315,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt validate-translation <source> <executable>  Check a direct Linux x86-64 byte function\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
         );
         println!(
-            "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-arm64|macos-arm64|windows-x86_64|web|wasm|all]... [--emit exe|module|object|staticlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE]\n  gilt runtime <source> --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [--out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
+            "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-arm64|macos-arm64|windows-x86_64|web|wasm|all]... [--emit exe|module|object|staticlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [--backend c|direct --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         return Ok(true);
     }
@@ -337,16 +337,34 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         return build::run(&args);
     }
     if args[0] == "runtime" {
-        let (args, out) = match args.as_slice() {
-            [rest @ .., flag, out] if flag == "--out" => (rest, Some(out)),
-            args => (args, None),
-        };
-        let (file,verify,baseline)=match args{
-            [_,file,v] if v=="--verify"=>(file,true,None),
-            [_,file,v,b,path] if v=="--verify" && b=="--baseline"=>(file,true,Some(path)),
-            [_,file] if out.is_some()=>(file,false,None),
-            _=>return Err("expected runtime SOURCE --verify [--baseline REVIEWED_SOURCE] [--out DIRECTORY] or runtime SOURCE --out DIRECTORY".into()),
-        };
+        let file = args.get(1).ok_or("expected runtime SOURCE")?;
+        let mut flags = args[2..].iter();
+        let (mut verify, mut baseline, mut out, mut backend) = (false, None, None, None);
+        while let Some(flag) = flags.next() {
+            match flag.as_str() {
+                "--verify" if !verify => verify = true,
+                "--baseline" if baseline.is_none() => {
+                    baseline = Some(flags.next().ok_or("expected reviewed source")?)
+                }
+                "--out" if out.is_none() => {
+                    out = Some(flags.next().ok_or("expected output directory")?)
+                }
+                "--backend" if backend.is_none() => {
+                    backend = Some(match flags.next().map(String::as_str) {
+                        Some("direct") => true,
+                        Some("c") => false,
+                        _ => return Err("expected runtime --backend c|direct".into()),
+                    });
+                }
+                _ => return Err(format!("unexpected runtime option {flag}").into()),
+            }
+        }
+        if baseline.is_some() && !verify {
+            return Err("runtime --baseline requires --verify".into());
+        }
+        if out.is_none() && (!verify || backend.is_some()) {
+            return Err("expected runtime --out DIRECTORY".into());
+        }
         let source = fs::read_to_string(file)?;
         let result = if let Some(path) = baseline {
             if fs::canonicalize(file)? == fs::canonicalize(path)? {
@@ -367,7 +385,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             }
         };
         if let Some(out) = out {
-            build::runtime(&source, &c, proof, Path::new(out))?;
+            build::runtime(&source, &c, proof, Path::new(out), backend.unwrap_or(false))?;
         } else {
             println!("{}", serde_json::to_string(&proof)?);
         }

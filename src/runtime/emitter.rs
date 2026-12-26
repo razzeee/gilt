@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 
 mod branches;
 mod calls;
+mod imperative;
+
+pub use imperative::direct_runtime;
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let args = match program.functions.as_slice() {
@@ -16,6 +19,10 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
         }
         _ => calls::operations(program)?,
     };
+    emit(args)
+}
+
+fn emit(args: Vec<u64>) -> Result<Vec<u8>, String> {
     let emitter = parse(include_str!("../../bootstrap/elf.gilt"))
         .map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
