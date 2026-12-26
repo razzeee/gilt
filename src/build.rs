@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 mod evidence;
 mod linux_arm64;
 mod llvm;
+mod windows;
 
 pub fn runtime(
     source: &str,
@@ -79,6 +80,8 @@ fn list_targets() {
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
     println!("linux-arm64 module unsupported");
+    println!("windows-x86_64 exe direct available");
+    println!("windows-x86_64 module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
     println!("wasm module wasm available");
@@ -136,6 +139,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         ("web", "module", false),
         ("wasm", "module", false),
         ("linux-arm64", "exe", false),
+        ("windows-x86_64", "exe", false),
     ];
     for target in requested {
         let mut matched = false;
@@ -163,7 +167,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .collect();
     if let Some(name) = backend
         && !match (targets.as_slice(), name) {
-            (["native"], "c" | "llvm") | (["linux-arm64"], "direct") => true,
+            (["native"], "c" | "llvm") | (["linux-arm64" | "windows-x86_64"], "direct") => true,
             (["native"], "direct") => DIRECT,
             _ => false,
         }
@@ -226,6 +230,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         }
         if targets.contains(&"linux-arm64") {
             return Err("linux-arm64 requires scalar gilt source".into());
+        }
+        if targets.contains(&"windows-x86_64") {
+            return Err("windows-x86_64 requires scalar gilt source".into());
         }
         let _frontend = profile::span("web.frontend");
         compiled = web::compile(&source).map_err(|e| e.message)?;
@@ -312,6 +319,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             "direct",
             "aarch64-linux",
         )?);
+    }
+    if targets.contains(&"windows-x86_64") {
+        artifacts.push(windows::build(&program, &dir, targets.len() > 1)?);
     }
     let entries = program
         .functions

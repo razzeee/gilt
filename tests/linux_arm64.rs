@@ -34,7 +34,7 @@ fn all_publishes_separate_host_and_arm64_executables() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         report["targets"],
-        json!(["native", "web", "wasm", "linux-arm64"])
+        json!(["native", "web", "wasm", "linux-arm64", "windows-x86_64"])
     );
     let dir = temp.path().join("app");
     for artifact in report["artifacts"].as_array().unwrap() {
@@ -46,6 +46,7 @@ fn all_publishes_separate_host_and_arm64_executables() {
     }
     assert!(dir.join("program").is_file());
     assert!(dir.join("linux-arm64/program").is_file());
+    assert!(dir.join("windows-x86_64/program.exe").is_file());
 }
 
 #[test]

@@ -89,6 +89,32 @@ QEMU emulates ARM64 and should print `213`. On Linux ARM64 hardware, omit
 `execution: not-run` in `build.json`. Keep the execution mode and result
 with the artifact digest when reporting the run.
 
+## Build a Windows x86-64 console program
+
+The production compiler needs Z3 to verify the source. It writes a PE
+executable without a Windows SDK or linker. Use one `u64 -> u64` or
+`u8 -> u8` function without `requires` that returns its argument or a
+literal.
+
+```sh
+echo 'fn echo(x: u64) -> u64 ensures result == x; { x }' > echo.gilt
+gilt baseline echo.gilt --out echo.json
+gilt build echo.gilt --baseline echo.json --target windows-x86_64 --out win
+```
+
+Copy `win` to Windows and run these commands in PowerShell:
+
+```powershell
+"0 18446744073709551615" | .\win\program.exe
+"0 18446744073709551616" | .\win\program.exe
+$LASTEXITCODE
+```
+
+The first call prints `18446744073709551615`. The second exceeds the
+`u64` range and exits with status 4. The build report records the source
+proof and marks execution as `not-run`. For multiple targets, find the
+executable under `windows-x86_64/program.exe`.
+
 ## Build a byte function with LLVM
 
 The production compiler defaults to C for native builds. With Clang 15
