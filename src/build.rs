@@ -3,6 +3,7 @@ use std::{fs, path::Path};
 
 mod evidence;
 mod linux_arm64;
+mod llvm;
 
 pub fn runtime(
     source: &str,
@@ -71,6 +72,7 @@ fn list_targets() {
     };
     println!("verification {} {solver}", status(&solver));
     println!("native exe c {} gcc", status("gcc"));
+    println!("native exe llvm {} clang", status("clang"));
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
     println!("linux-arm64 module unsupported");
@@ -84,6 +86,7 @@ struct Build<'a> {
     file: &'a str,
     trusted: &'a str,
     target: &'a str,
+    backend: &'a str,
     out: &'a Path,
     view: Option<&'a str>,
 }
@@ -93,11 +96,13 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         return Err("expected build SOURCE; see --help".into());
     };
     let mut options = flags;
+    let mut backend = None;
     let (mut trusted, mut target, mut emit, mut output, mut view) = (None, None, None, None, None);
     while let [flag, value, rest @ ..] = options {
         let slot = match flag.as_str() {
             "--baseline" => &mut trusted,
             "--target" => &mut target,
+            "--backend" => &mut backend,
             "--emit" => &mut emit,
             "--out" => &mut output,
             "--view" => &mut view,
@@ -112,6 +117,14 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         return Err(format!("expected a value for {flag}"));
     }
     let target = target.unwrap_or("native");
+    if let Some(name) = backend
+        && !matches!(
+            (target, name),
+            ("native", "c" | "llvm") | ("linux-arm64", "direct")
+        )
+    {
+        return Err(format!("unsupported target {target} with --backend {name}"));
+    }
     match (target, emit) {
         ("native" | "linux-arm64", None | Some("exe"))
         | ("web" | "wasm", None | Some("module"))
@@ -123,6 +136,11 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
         target,
+        backend: backend.unwrap_or(if target == "linux-arm64" {
+            "direct"
+        } else {
+            "c"
+        }),
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -137,10 +155,14 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         file,
         trusted,
         target,
+        backend,
         out,
         view,
     } = parse(args)?;
-    if matches!(target, "native" | "both") && !available("gcc") {
+    if backend == "llvm" && !available("clang") {
+        return Err("native llvm: missing clang".into());
+    }
+    if backend == "c" && matches!(target, "native" | "both") && !available("gcc") {
         return Err("native: missing gcc".into());
     }
     let solver = symbolic::solver_path();
@@ -195,7 +217,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             &dir,
             "program",
             target,
-            "direct",
+            backend,
             "aarch64-linux",
         )?);
     } else if target == "wasm" {
@@ -212,7 +234,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if matches!(target, "native" | "both") {
+    if backend == "llvm" {
+        artifacts.push(llvm::build(&program, &dir)?);
+    } else if matches!(target, "native" | "both") {
         let c = native::emit(&program)?;
         profile::count("native.c_bytes", c.len());
         let path = dir.join("program.c");

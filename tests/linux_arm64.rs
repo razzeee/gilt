@@ -21,6 +21,8 @@ fn build(dir: &Path, source: &str) -> std::process::Output {
             "trusted.json",
             "--target",
             "linux-arm64",
+            "--backend",
+            "direct",
             "--emit",
             "exe",
             "--out",
