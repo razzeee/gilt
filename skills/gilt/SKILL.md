@@ -314,7 +314,7 @@ Runtime checks remain.
   Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
   without `requires`. Its body can use the argument, byte constants and
   checked `+`, `-`, `*`, `/` and `%`. The build stops if Clang is missing.
-- On Linux x86-64, the production compiler accepts `--backend direct` for
+- On Linux x86-64, both compilers accept `--backend direct` for
   one native `u8` to `u8` function without `requires` that returns its
   argument or a byte literal. The build needs Z3 and writes an ELF
   executable without native build tools.

@@ -15,7 +15,7 @@ gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON]
 gilt build --list-targets
-gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|both|all]... [--emit exe|module] --out OUTPUT
+gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|both|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT
 gilt runtime SOURCE --out OUTPUT
 EOF
 }
@@ -42,7 +42,7 @@ bootstrap() {
     fi
     dir=$tmp/out
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
-       "$root/tables.gilt" "$root/pure.gilt" "$root/scalar.h" "$root/scalar.mjs" \
+       "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.mjs" "$runtime" "$io" "$dir/"
     if [ "$#" = 0 ]; then
         "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" -x c "$root/compiler.in" -o "$tmp/seed"
@@ -54,7 +54,7 @@ bootstrap() {
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     cmp "$root/compiler.in" "$tmp/next.c" || die "stale compiler seed"
     cp "$tmp/next.c" "$dir/compiler.in"
-    for tool in scan rules tables pure; do
+    for tool in scan rules tables pure elf; do
         compile "$dir/compiler" "$dir/$tool.gilt" "$dir/$tool"
         "$tmp/first" "$dir/$tool.gilt" c > "$tmp/first.c"
         cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
@@ -145,10 +145,14 @@ tool_status() {
         echo "missing $1"
     fi
 }
+direct_host() {
+    [ "$(uname -sm)" = "Linux x86_64" ]
+}
 list_targets() {
     echo "verification $(tool_status "${GILT_Z3:-z3}")"
     echo "JSON baseline $(tool_status node)"
     echo "native exe c $(tool_status "${CC:-gcc}")"
+    if direct_host; then echo "native exe direct available x86_64-linux"; fi
     echo "native module unsupported"
     echo "web module javascript $(tool_status node)"
     echo "web exe unsupported"
@@ -162,7 +166,7 @@ build_options() {
     [ "$#" -ge 1 ] || die "expected build SOURCE"
     source=$1
     shift
-    reviewed= requested= emit= output=
+    reviewed= requested= emit= output= backend=
     while [ "$#" -gt 0 ]; do
         [ "$#" -ge 2 ] || die "expected a value for $1"
         case "$2" in ''|--*) die "expected a value for $1" ;; esac
@@ -174,6 +178,7 @@ build_options() {
                     *) die "unsupported target $2" ;;
                 esac ;;
             --emit) [ -z "$emit" ] || die "repeated $1"; emit=$2 ;;
+            --backend) [ -z "$backend" ] || die "repeated $1"; backend=$2 ;;
             --out) [ -z "$output" ] || die "repeated $1"; output=$2 ;;
             *) die "unknown build option $1" ;;
         esac
@@ -193,6 +198,11 @@ build_options() {
     done
     targets=${native:+,native}${web:+,web}${wasm:+,wasm}
     targets=${targets#,}
+    case "$backend:$targets" in
+        :*|c:native) ;;
+        direct:native) direct_host || die "direct requires Linux x86-64" ;;
+        *) die "unsupported backend $backend for $targets" ;;
+    esac
     [ -n "$reviewed" ] || die "expected --baseline FILE"
     [ -n "$output" ] || die "expected --out DIRECTORY"
 }
@@ -267,7 +277,7 @@ case ${1:-} in
         shift
         build_options "$@"
         echo "targets: $targets" >&2
-        if [ -n "$native" ]; then require_tool native "${CC:-gcc}"; fi
+        if [ -n "$native" ] && [ "$backend" != direct ]; then require_tool native "${CC:-gcc}"; fi
         if [ -n "$web" ]; then require_tool web node; fi
         if [ -n "$wasm" ]; then require_tool wasm clang; require_tool wasm wasm-ld; fi
         case "$reviewed" in *.json) require_tool "$targets JSON baseline" node ;; esac
@@ -275,7 +285,13 @@ case ${1:-} in
         stage "$output"
         verify
         cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
-        if [ -n "$native" ]; then
+        if [ "$backend" = direct ]; then
+            translate direct > "$tmp/operation" || { cat "$tmp/operation" >&2; exit 2; }
+            read -r op value < "$tmp/operation"
+            "$root/elf" "$op" "$value" > "$tmp/out/program"
+            chmod +x "$tmp/out/program"
+            echo "backend: direct" >&2
+        elif [ -n "$native" ]; then
             echo '#define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>
@@ -283,8 +299,8 @@ case ${1:-} in
             cat "$root/scalar.h" "$root/native_io.c" >> "$tmp/out/program.c"
             translate c >> "$tmp/out/program.c"
             "${CC:-gcc}" -std=c11 -O2 "$tmp/out/program.c" -o "$tmp/out/program"
-            timeout 10 "$tmp/out/program" < /dev/null
         fi
+        if [ -n "$native" ]; then timeout 10 "$tmp/out/program" < /dev/null; fi
         if [ -n "$web" ]; then
             cp "$root/scalar.mjs" "$tmp/out/program.mjs"
             translate js >> "$tmp/out/program.mjs"
