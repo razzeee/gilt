@@ -325,6 +325,12 @@ Runtime checks remain.
   one native `u8` to `u8` function without `requires` that returns its
   argument or a byte literal. The build needs Z3 and writes an ELF
   executable without native build tools.
+- On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
+  --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8`
+  function without `requires` returning the argument or a byte literal.
+  Link `program.o` and include `program.h`. The direct backend exports
+  `int32_t gilt_v1_NAME(uint8_t, uint8_t *)` using System V AMD64.
+  Pass a writable output byte. Success returns 0 and a null pointer returns 1.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`

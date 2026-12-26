@@ -140,6 +140,38 @@ second/gilt build echo.gilt --baseline reviewed.gilt --backend direct --out stan
 printf '0 255\n' | standalone-app/program
 ```
 
+## Link a byte function from C
+
+On Linux x86-64, `--emit object` selects the production compiler's direct
+backend. It requires Z3 and accepts one `u8 -> u8` function without
+`requires`. The body must return the argument or a byte literal.
+
+```sh
+echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
+gilt baseline echo.gilt --out echo.json
+gilt build echo.gilt --baseline echo.json --emit object --out echo-lib
+cat > client.c <<'EOF'
+#include "program.h"
+int main(void) {
+    uint8_t result;
+    return gilt_v1_echo(255, &result) != 0 || result != 255;
+}
+EOF
+cc -Iecho-lib client.c echo-lib/program.o -o client
+./client
+```
+
+The relocatable ELF object exports one global function, `gilt_v1_`
+followed by the source name. ABI version 1 uses the System V AMD64
+calling convention. The generated `program.h` declares an `int32_t`
+status, a `uint8_t` input and a `uint8_t *` output. The caller owns the
+output byte and must supply writable storage. A null pointer returns 1
+without writing. Success writes one byte and returns 0. The function
+never retains the pointer.
+
+The client exits with status 0 if the call succeeds and returns 255.
+The source proof covers all byte inputs. It does not validate the object.
+
 ## Select a test
 
 ```sh
