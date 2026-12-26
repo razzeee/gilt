@@ -306,7 +306,10 @@ Runtime checks remain.
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.
   `--target web` and `--target wasm` default to `--emit module`.
-  Omit `--emit` for `--target both`.
+  Repeat `--target` to select several targets. `--target all` includes
+  every supported target for the requested output kind, even when a tool
+  is missing. Omit `--emit` to mix executables and modules. The build
+  publishes the directory only after every selected target succeeds.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
   without `requires`. Its body can use the argument, byte constants and

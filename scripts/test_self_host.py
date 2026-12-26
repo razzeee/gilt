@@ -93,6 +93,27 @@ class SelfHost(unittest.TestCase):
             self.assertIn(diagnostic, result.stderr)
             self.assertFalse(self.out.exists())
 
+    def test_repeated_targets_and_atomic_publication(self):
+        self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        command = [self.tool, "build", self.source, "--baseline", self.trusted, "--out", self.out]
+        flags = ["--target", "web", "--target", "both", "--target", "native"]
+        missing = run(*command, "--target", "all", env=dict(os.environ, CC="missing-cc"))
+        self.assertIn("targets: native,web,wasm", missing.stderr)
+        self.assertIn("native: missing missing-cc", missing.stderr)
+        self.assertFalse(self.out.exists())
+        (self.work / "node").symlink_to(shutil.which("false"))
+        failed = run(*command, *flags, env=dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}"))
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("targets: native,web\n", failed.stderr)
+        self.assertFalse(self.out.exists())
+        result = run(*command, *flags, check=True)
+        self.assertIn("targets: native,web\n", result.stderr)
+        self.assertTrue((self.out / "program.mjs").is_file())
+        self.assertFalse((self.out / "program.wasm").exists())
+        self.assertNotEqual(run(*command, *flags).returncode, 0)
+        self.assertEqual(run(self.out / "program", input="0 42\n", check=True).stdout, "42\n")
+
     def test_backend_coverage(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         self.trusted.write_bytes(self.source.read_bytes())
