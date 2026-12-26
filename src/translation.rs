@@ -5,6 +5,8 @@ use gilt::{
 use serde_json::{Value, json};
 use std::fs;
 
+mod scalar;
+
 pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let [_, source, path] = args else {
         return Err("expected validate-translation SOURCE EXECUTABLE".into());
@@ -35,7 +37,7 @@ type Failure = (&'static str, &'static str);
 fn check(program: &syntax::Program, elf: &[u8], report: &mut Value) -> Result<(), Failure> {
     let unsupported = (
         "unsupported",
-        "expected a single total u8 identity or literal function",
+        "expected one u8 argument, a u8 or bool result and no preconditions or calls",
     );
     let [f] = program.functions.as_slice() else {
         return Err(unsupported);
@@ -43,9 +45,9 @@ fn check(program: &syntax::Program, elf: &[u8], report: &mut Value) -> Result<()
     let [(arg, Type::U8)] = f.params.as_slice() else {
         return Err(unsupported);
     };
-    if f.returns != Type::U8
+    if !matches!(f.returns, Type::U8 | Type::Bool)
         || !f.requires.is_empty()
-        || !matches!(f.body.kind, Kind::Name(_) | Kind::Number(_))
+        || !scalar::supported(&f.body)
     {
         return Err(unsupported);
     }
@@ -55,21 +57,40 @@ fn check(program: &syntax::Program, elf: &[u8], report: &mut Value) -> Result<()
         "unsupported",
         "expected a single executable Linux x86-64 ELF segment",
     ))?;
+    let mut traps = 0;
     for input in 0..=u8::MAX {
         let env = engine::Env::from([(arg.clone(), engine::Value::Number(input.into()))]);
-        let expected = engine::eval(&f.body, &env, program, false)
-            .map_err(|_| ("incomplete", "source evaluation failed"))?;
-        let expected = json!(expected);
+        let (expected, stdout, status) = match engine::eval(&f.body, &env, program, false) {
+            Ok(value) => {
+                let expected = json!(value);
+                let text = match value {
+                    engine::Value::Bool(b) => u8::from(b).to_string(),
+                    _ => expected.to_string(),
+                };
+                (expected, format!("{text}\n"), 0)
+            }
+            Err(error) if error.code == "arithmetic" => {
+                traps += 1;
+                (json!("arithmetic trap"), String::new(), 3)
+            }
+            Err(_) => return Err(("incomplete", "source evaluation failed")),
+        };
         report["input"] = input.into();
-        let (output, exit) = simulate(code, format!("0 {input}\n").as_bytes())?;
+        let mut trace = Vec::new();
+        let (output, exit) = simulate(code, format!("0 {input}\n").as_bytes(), &mut trace)?;
         report["inputs_checked"] = (u16::from(input) + 1).into();
-        if exit != 0 || output != format!("{expected}\n").as_bytes() {
+        if exit != status || output != stdout.as_bytes() {
+            let expr = scalar::divergence(&f.body, &env, program, &mut trace.into_iter())
+                .unwrap_or(&f.body);
+            report["expression"] = json!({"start": expr.start, "end": expr.end});
             report["expected"] = expected;
+            report["expected_exit"] = status.into();
             report["actual"] = json!(String::from_utf8_lossy(&output));
             report["exit"] = exit.into();
             return Err(("failed", "output or exit status differs from source"));
         }
     }
+    report["arithmetic_traps"] = traps.into();
     report.as_object_mut().unwrap().remove("input");
     Ok(())
 }
@@ -94,7 +115,11 @@ fn load(elf: &[u8]) -> Option<&[u8]> {
     elf[120..].strip_prefix(&[0x48, 0x83, 0xec, 16])
 }
 
-fn simulate(code: &[u8], input: &[u8]) -> Result<(Vec<u8>, u32), Failure> {
+fn simulate(
+    code: &[u8],
+    input: &[u8],
+    trace: &mut Vec<scalar::Event>,
+) -> Result<(Vec<u8>, u32), Failure> {
     const SETUP_STDIN: &[u8] = &[0x48, 0x89, 0xe6, 0x31, 0xff, 0xba, 1, 0, 0, 0, 0x31, 0xed];
     const READ_AND_TEST: &[u8] = &[0x31, 0xc0, 0x0f, 5, 0x85, 0xc0, 0x0f, 0x88];
     const WRITE_AND_COMPARE: &[u8] = &[
@@ -115,7 +140,8 @@ fn simulate(code: &[u8], input: &[u8]) -> Result<(Vec<u8>, u32), Failure> {
     let mut cursor = None::<usize>;
     let mut divisor = None::<u32>;
     let mut remainder = None::<u8>;
-    for _ in 0..1024 {
+    let mut budget = 0..1024;
+    while budget.next().is_some() {
         let bytes = code.get(pc..).ok_or(unknown)?;
         let imm = |n| -> Result<u32, Failure> {
             Ok(u32::from_le_bytes(
@@ -128,6 +154,13 @@ fn simulate(code: &[u8], input: &[u8]) -> Result<(Vec<u8>, u32), Failure> {
                 .ok_or(unknown)
         };
         pc += match bytes {
+            [0x53, ..] | [0x48, 0xb8 | 0x81, ..] if reading && calls.is_empty() => {
+                let (next, result) =
+                    scalar::decode(code, pc, ebx.ok_or(unknown)?, trace, &mut budget)?;
+                pc = next;
+                eax = result;
+                continue;
+            }
             _ if calls.is_empty() && bytes.starts_with(SETUP_STDIN) => {
                 reading = true;
                 divisor = None;
