@@ -6,6 +6,9 @@ gilt is a programming language for agent-written software. The compiler checks
 that changes preserve the guarantees you declare. The name comes from the
 German phrase "die Bedingung gilt", meaning "the condition holds".
 
+[Catch a broken change](https://razzeee.github.io/gilt/) walks through
+installation, a failing proof and the repair.
+
 The commands are now `gilt` and `gilt-web`. Run `gilt skills` for the bundled
 agent instructions. Existing `.proof` files and contract baselines still work.
 `GILT_Z3` and `GILT_PROFILE` take precedence over `PROOF_Z3` and `PROOF_PROFILE`.

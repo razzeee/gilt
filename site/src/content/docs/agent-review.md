@@ -1,0 +1,62 @@
+---
+title: Review an agent's change
+description: Keep the reviewed requirements independent of a patch and check them against a Git commit.
+---
+
+An agent can make a broken function pass by changing what the function
+promises. Preserve a reviewed copy of the requirement before work starts.
+
+## Choose a trusted revision
+
+Start with a committed project that passes `gilt verify`. If you're following
+the [starter guide](/gilt/), commit the working project and save its revision
+before you break the function. Review `gilt.json`,
+the contract snapshots in `verify.contracts` and the test files listed under
+`verify.examples`. Check that the examples include inputs on both sides
+of each boundary.
+
+In the project root, save the commit before the agent edits anything:
+
+```sh
+base=$(git rev-parse HEAD)
+```
+
+Keep this value in your review shell. In CI, take the base commit from the
+trusted review system and make sure the checkout includes that commit.
+For example, on a GitHub pull request, use the base SHA from the event
+and check out the full history with `fetch-depth: 0`.
+
+Pin the compiler separately. Set `compiler_rev` to a reviewed commit of
+the gilt repository and install it with:
+
+```sh
+cargo install --locked --git https://github.com/razzeee/gilt \
+  --rev "$compiler_rev" --bin gilt gilt
+```
+
+## Give the agent a task
+
+Run `gilt skills` for the compiler's bundled instructions. For the
+[starter project](/gilt/), a repair request could read:
+
+> Repair `matches_byte` so that it accepts only 7. Keep the existing
+> contracts and independent examples. Run `gilt verify` and report which
+> input exposed the bug.
+
+## Check the patch
+
+In the same review shell, use a trusted installation of gilt:
+
+```sh
+git diff "$base" -- .
+gilt verify --trusted-ref "$base" --reviewed-comments "$base"
+```
+
+`--trusted-ref` checks the manifest, protected contracts and selected
+independent examples against the saved commit. `--reviewed-comments`
+rejects new implementation notes and changes to attached documentation.
+Review the wording of proposed documentation separately.
+
+If a requirement changes, review the new contract and examples separately
+before accepting them as the next baseline. Regenerating a baseline from a
+failing patch can hide the bug you asked the agent to fix.
