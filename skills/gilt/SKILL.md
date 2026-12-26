@@ -359,8 +359,10 @@ Runtime checks remain.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
-  x86-64 byte identity or literal function without `requires`. The checker
-  simulates one decimal record for each byte. Require `translation_validation`
+  x86-64 executable with one `u8` argument and a `u8` or `bool` result.
+  Use one function without calls or `requires`. The checker compares branches,
+  checked arithmetic and traps for one decimal record per byte. Inspect
+  `function`, `expression` and `input` on failure. Require `translation_validation`
   to be `passed` and match both digests to the build. Keep the JSON report
   separate from source proof and execution results.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
