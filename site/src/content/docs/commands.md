@@ -197,6 +197,22 @@ the precondition of `second` and exits with
 status 4. The production build report records the source proof and leaves
 executable validation marked `not-run`.
 
+To reuse machine code across production builds of the example, use a
+private cache directory. Each build still proves the source against
+`echo.json` and resolves calls at their new addresses.
+
+```sh
+export GILT_NATIVE_CACHE="$(mktemp -d)"
+export GILT_PROFILE="$(mktemp -d)"
+gilt build echo.gilt --baseline echo.json --backend direct --out first-app
+sed 's/echo(42)/42/' echo.gilt > edited.gilt
+gilt build edited.gilt --baseline echo.json --backend direct --out edited-app
+grep 'native.functions_' "$GILT_PROFILE"/*.json
+```
+
+The second profile reports two functions reused and one compiled.
+Only use cache files you trust. Unset `GILT_NATIVE_CACHE` for a clean build.
+
 The standalone direct backend accepts one `u8 -> u8` function without
 `requires` that returns its argument or a byte literal. Use a separate
 reviewed source file to build without Node. Only the rebuild needs GCC.

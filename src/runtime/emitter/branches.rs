@@ -8,6 +8,10 @@ pub(super) const IF_FALSE: u64 = 33;
 pub(super) const JUMP: u64 = 34;
 pub(super) const LABEL: u64 = 35;
 
+pub(super) fn local_label(opcode: u64) -> bool {
+    matches!(opcode, IF_FALSE | JUMP | LABEL)
+}
+
 pub(super) fn parameters(function: &Function, words: &mut Vec<u64>) -> Result<(), String> {
     for (_, ty) in &function.params {
         let width = match ty {

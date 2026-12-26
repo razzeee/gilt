@@ -339,6 +339,10 @@ Runtime checks remain.
   and `%` at either integer width. A single function without `requires`
   can also make a tail call with `decreases`. Each step evaluates all
   arguments before replacing any parameter and reuses the same stack space.
+  For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
+  private directory and `GILT_PROFILE` to an existing profile directory.
+  Check `native.functions_reused` and `native.functions_compiled` under
+  `measurements.counters` in the profile. Each build reruns proof.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
