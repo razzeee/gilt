@@ -14,12 +14,18 @@ const ASSERT: u64 = 203;
 const WRITE: u64 = 204;
 const PRINT: u64 = 205;
 const WRAPPING_ADD: u64 = 206;
+const ARRAY: u64 = 207;
+const READ_ELEMENT: u64 = 208;
+const WRITE_ELEMENT: u64 = 209;
+const BYTES: u64 = 210;
+const EMIT: u64 = 211;
 
 pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     let block = parse(source).map_err(|d| d.message)?;
     let mut program = Program {
         words: vec![RUNTIME, 0, 0],
         slots: BTreeMap::new(),
+        arrays: BTreeMap::new(),
     };
     program.block(&block)?;
     program.words[1] = program.slots.len() as u64;
@@ -30,22 +36,37 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
 struct Program {
     words: Vec<u64>,
     slots: BTreeMap<String, u64>,
+    arrays: BTreeMap<String, u64>,
 }
 
 impl Program {
     fn block(&mut self, block: &Block) -> Result<(), String> {
         for (at, step) in &block.steps {
             match step {
+                Step::Array(name, len, byte) => {
+                    self.arrays
+                        .insert(name.clone(), self.words.len() as u64 + 1);
+                    self.words
+                        .extend([if *byte { BYTES } else { ARRAY }, *len as u64]);
+                }
+                Step::Assign(Expr::Index(name, index, _), value, _) => {
+                    self.expr(index, *at)?;
+                    self.expr(value, *at)?;
+                    self.words.extend([WRITE_ELEMENT, self.arrays[name]]);
+                }
                 Step::Init(name, value) | Step::Assign(Expr::Var(name), value, false) => {
                     self.expr(value, *at)?;
                     let next = self.slots.len() as u64;
                     let slot = *self.slots.entry(name.clone()).or_insert(next);
                     self.words.extend([STORE, slot]);
                 }
-                Step::Assert(value) | Step::Output(Some(value), Output::Write | Output::Print) => {
+                Step::Assert(value)
+                | Step::EmitByte(value)
+                | Step::Output(Some(value), Output::Write | Output::Print) => {
                     self.expr(value, *at)?;
                     let op = match step {
                         Step::Assert(_) => ASSERT,
+                        Step::EmitByte(_) => EMIT,
                         Step::Output(_, Output::Print) => PRINT,
                         _ => WRITE,
                     };
@@ -87,6 +108,10 @@ impl Program {
         match expr {
             Expr::Number(n) => self.words.extend([CONSTANT, *n]),
             Expr::Var(name) => self.words.extend([LOAD, self.slots[name]]),
+            Expr::Index(name, index, _) => {
+                self.expr(index, at)?;
+                self.words.extend([READ_ELEMENT, self.arrays[name]]);
+            }
             Expr::Call(op, index, _) if op == "arg" => {
                 self.expr(index, at)?;
                 self.words.extend([ARG, 0]);

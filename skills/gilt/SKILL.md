@@ -193,8 +193,9 @@ loop annotations. Runtime programs require the native backend.
 With the Cargo compiler on Linux x86-64, add `--backend direct` before
 `--out` to build without GCC. This supports numeric `arg`, mutable u64
 values, checked arithmetic, comparisons, `&&`, `||`, `if`, `while`,
-`assert` and decimal `write` and `print`. Add `--verify` to prove the
-source with Z3. Both modes check arguments and arithmetic at runtime.
+`assert`, fixed arrays, `bytes` buffers, decimal `write` and `print`,
+and raw `emit(value)`. Add `--verify` to prove the source with Z3.
+Both modes check arguments, arithmetic, indices and byte values at runtime.
 Keep verified policies in separate files. The policy tools, formatter
 and LSP currently accept only their existing dialects.
 

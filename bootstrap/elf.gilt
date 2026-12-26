@@ -10,6 +10,11 @@ program {
     let write_decimal = 204;
     let print_decimal = 205;
     let add_modulo = 206;
+    let array = 207;
+    let read_element = 208;
+    let write_element = 209;
+    let byte_array = 210;
+    let emit_byte = 211;
     let stream = 10;
     let darwin_stream = 20;
     let darwin = operation == darwin_stream;
@@ -58,6 +63,8 @@ program {
     let trap = 11;
     let output = 12;
     let convert = 13;
+    let send = 14;
+    let newline = 15;
 
     let call = 232;
     let equal = 132;
@@ -77,6 +84,9 @@ program {
 
     let header = 64;
     let start = header + 56;
+    let data_start = 4259840;
+    let data_end = data_start;
+    if operation == runtime { start = start+56; }
     let pc = start;
     if operation == runtime {
         width = 64;
@@ -144,6 +154,7 @@ program {
         let cursor = 4;
         let limit = cursor + arg(3)*2;
         let slots = 0;
+        let address[65536];
         if operation == runtime { slots = arg(2); }
         while cursor < limit {
             let op = arg(cursor);
@@ -153,7 +164,7 @@ program {
             if op > return_tagged {
                 if operation == runtime {
                     assert(op > runtime);
-                    assert(op < add_modulo+1);
+                    assert(op < emit_byte+1);
                     if op == assign_slot { op = store_slot; }
                 } else {
                     assert(operation == stream);
@@ -280,6 +291,75 @@ program {
                 image[pc] = 83; pc = pc+1;
                 slots = slots+1;
             }
+            let check_byte = op == emit_byte;
+            if op == write_element {
+                check_byte = arg(operand) == byte_array;
+            }
+            if check_byte {
+                image[pc] = 72; image[pc+1] = 129; image[pc+2] = 60; image[pc+3] = 36;
+                image[pc+4] = 255; pc = pc+8;
+                image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+            }
+            let declare = op == array;
+            if op == byte_array { declare = 1; }
+            let array_access = declare;
+            if op == read_element { array_access = 1; }
+            if op == write_element { array_access = 1; }
+            if declare {
+                operand = cursor-2;
+                address[operand] = data_end;
+                let stride = 8;
+                if op == byte_array { stride = 1; }
+                data_end = data_end + arg(operand+1)*stride;
+                assert(data_end < 2147483648);
+            }
+            if array_access {
+                let count = arg(operand+1);
+                let base = address[operand];
+                assert(base > 0);
+                image[pc] = 185; pc = pc+1;
+                let count_end = pc+4;
+                while pc < count_end {
+                    image[pc] = count%256; count = count/256; pc = pc+1;
+                }
+                if declare {
+                    image[pc] = 191; pc = pc+1;
+                } else {
+                    if op == write_element { image[pc] = 90; pc = pc+1; }
+                    image[pc] = 88; pc = pc+1;
+                    image[pc] = 72; image[pc+1] = 57; image[pc+2] = 200; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = 131; branch[pc+2] = invalid; pc = pc+6;
+                    if arg(operand) == byte_array {
+                        if op == read_element {
+                            image[pc] = 15; image[pc+1] = 182; image[pc+2] = 128; pc = pc+3;
+                        } else {
+                            image[pc] = 136; image[pc+1] = 144; pc = pc+2;
+                        }
+                    } else {
+                        if op == read_element {
+                            image[pc] = 255; image[pc+1] = 52; pc = pc+2;
+                        } else {
+                            image[pc] = 72; image[pc+1] = 137; image[pc+2] = 20; pc = pc+3;
+                        }
+                        image[pc] = 197; pc = pc+1;
+                    }
+                }
+                let base_end = pc+4;
+                while pc < base_end {
+                    image[pc] = base%256; base = base/256; pc = pc+1;
+                }
+                if declare {
+                    image[pc] = 49; image[pc+1] = 192; pc = pc+2;
+                    if op == array {
+                        image[pc] = 243; image[pc+1] = 72; image[pc+2] = 171; pc = pc+3;
+                    } else {
+                        image[pc] = 243; image[pc+1] = 170; pc = pc+2;
+                    }
+                }
+                if op == read_element {
+                    if arg(operand) == byte_array { image[pc] = 80; pc = pc+1; }
+                }
+            }
             if op == cli_argument {
                 image[pc] = 88; pc = pc+1;
                 image[pc] = 72; image[pc+1] = 59; image[pc+2] = 6; pc = pc+3;
@@ -299,11 +379,13 @@ program {
                 image[pc] = 72; image[pc+1] = 1; image[pc+2] = 200; pc = pc+3;
                 image[pc] = 80; pc = pc+1;
             }
-            let decimal_output = op == write_decimal;
-            if op == print_decimal { decimal_output = 1; }
-            if decimal_output {
+            let output_mode = 0;
+            if op == write_decimal { output_mode = 1; }
+            if op == print_decimal { output_mode = 2; }
+            if op == emit_byte { output_mode = 3; }
+            if output_mode {
                 image[pc] = 88; pc = pc+1;
-                image[pc] = 191; image[pc+1] = op-write_decimal; pc = pc+5;
+                image[pc] = 191; image[pc+1] = output_mode-1; pc = pc+5;
                 image[pc] = call; branch[pc+1] = output; pc = pc+5;
             }
             let slot_access = op == load_slot;
@@ -408,6 +490,11 @@ program {
             image[pc] = 133; image[pc+1] = 255; pc = pc+2;
             image[pc] = 15; image[pc+1] = equal; branch[pc+2] = convert; pc = pc+6;
             image[pc] = 72; image[pc+1] = 255; image[pc+2] = 206; pc = pc+3;
+            image[pc] = 131; image[pc+1] = 255; image[pc+2] = 1; pc = pc+3;
+            image[pc] = 15; image[pc+1] = equal; branch[pc+2] = newline; pc = pc+6;
+            image[pc] = 136; image[pc+1] = 6; pc = pc+2;
+            image[pc] = 233; branch[pc+1] = send; pc = pc+5;
+            label[newline] = pc;
         } else {
             if operation == functions {
                 label[cases+arg(2)] = pc;
@@ -448,6 +535,7 @@ program {
         image[pc] = 198; image[pc+1] = 70; image[pc+2] = 1; image[pc+3] = space; pc = pc+4;
         label[scalar_output] = pc;
     }
+    label[send] = pc;
     image[pc] = 72; image[pc+1] = 141; image[pc+2] = 84; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
     image[pc] = 72; image[pc+1] = 41; image[pc+2] = 242; pc = pc+3;
     image[pc] = 191; image[pc+1] = 1; pc = pc+5;
@@ -570,6 +658,18 @@ program {
     image[header+32] = pc%256; image[header+33] = pc/256;
     image[header+40] = pc%256; image[header+41] = pc/256;
     image[header+49] = 16;
+    if data_end > data_start {
+        let data_header = header+56;
+        image[56] = 2;
+        image[data_header] = 1; image[data_header+4] = 6;
+        image[data_header+18] = data_start/65536;
+        image[data_header+49] = 16;
+        let memory = data_end-data_start;
+        let pos = data_header+40;
+        while memory > 0 {
+            image[pos] = memory%256; memory = memory/256; pos = pos+1;
+        }
+    }
     let i = 0;
     if darwin != 0 { i = start; }
     while i < pc {
