@@ -306,13 +306,20 @@ Runtime checks remain.
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.
   `--target web` and `--target wasm` default to `--emit module`.
-  Omit `--emit` for `--target both`.
+  Repeat `--target` to select several targets. `--target all` includes
+  every supported target for the requested output kind, even when a tool
+  is missing. Omit `--emit` to mix executables and modules. The build
+  publishes the directory only after every selected target succeeds.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
   without `requires`. Its body can use the argument, byte constants and
   checked `+`, `-`, `*`, `/` and `%`. The function and its branches can
   return `if` expressions with one byte comparison per condition. The
   build stops if Clang is missing.
+- On Linux x86-64, the production compiler accepts `--backend direct` for
+  one native `u8` to `u8` function without `requires` that returns its
+  argument or a byte literal. The build needs Z3 and writes an ELF
+  executable without native build tools.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`

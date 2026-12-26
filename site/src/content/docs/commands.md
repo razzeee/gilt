@@ -55,7 +55,18 @@ for Z3. The standalone compiler also needs Node for JSON baselines.
 
 Use `--target web` or `--target wasm` for a module. Both default to
 `--emit module`. Omit `--emit` when using `--target both` to get a native
-executable and a JavaScript module.
+executable and a JavaScript module. You can also repeat `--target`:
+
+```sh
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --target web --target wasm --out transfer-modules
+```
+
+This publishes `program.mjs` and `program.wasm` together. The compiler
+lists the selected targets on standard error and builds each one once.
+`--target all --emit module` selects every supported module target.
+Omit `--emit` with `--target all` to include executables too. A missing
+tool or a failed target leaves the output directory unpublished.
 
 ## Build a byte function with LLVM
 
@@ -78,6 +89,25 @@ without `requires`. Its body can use the argument, byte constants and
 checked `+`, `-`, `*`, `/` and `%`. The function or either branch can
 return an `if` expression that compares two byte expressions with `==`,
 `!=`, `<`, `<=`, `>` or `>=`. Compound conditions are unsupported.
+
+## Build a byte function without native build tools
+
+On Linux x86-64, the production compiler can write an ELF executable
+directly. It still needs Z3. The direct backend accepts one function
+with a single `u8` parameter, a `u8` return type and no `requires` clause.
+The body can return the parameter or a byte literal. Use the default C
+backend for other native programs.
+
+```sh
+echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
+gilt baseline echo.gilt --out echo.json
+gilt build echo.gilt --baseline echo.json --backend direct --out echo-app
+printf '0 255\n' | echo-app/program
+```
+
+The runner prints `255` for entry zero. An input of `0 256` exits with
+status 4. The build report records the source proof and leaves executable
+validation marked `not-run`.
 
 ## Select a test
 

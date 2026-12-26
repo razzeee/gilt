@@ -72,6 +72,9 @@ fn list_targets() {
     println!("verification {} {solver}", status(&solver));
     println!("native exe c {} gcc", status("gcc"));
     println!("native exe llvm {} clang", status("clang"));
+    if DIRECT {
+        println!("native exe direct available linux-x86_64");
+    }
     println!("native module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
@@ -79,10 +82,12 @@ fn list_targets() {
     println!("wasm exe unsupported");
 }
 
+const DIRECT: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
 struct Build<'a> {
     file: &'a str,
     trusted: &'a str,
-    target: &'a str,
+    targets: Vec<&'static str>,
     backend: &'a str,
     out: &'a Path,
     view: Option<&'a str>,
@@ -94,42 +99,74 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     };
     let mut options = flags;
     let mut backend = None;
-    let (mut trusted, mut target, mut emit, mut output, mut view) = (None, None, None, None, None);
+    let (mut trusted, mut emit, mut output, mut view) = (None, None, None, None);
+    let mut requested = Vec::new();
     while let [flag, value, rest @ ..] = options {
+        options = rest;
+        if value.is_empty() || value.starts_with("--") {
+            return Err(format!("expected a value for {flag}"));
+        }
         let slot = match flag.as_str() {
             "--baseline" => &mut trusted,
-            "--target" => &mut target,
             "--backend" => &mut backend,
+            "--target" => {
+                requested.push(value.as_str());
+                continue;
+            }
             "--emit" => &mut emit,
             "--out" => &mut output,
             "--view" => &mut view,
             _ => return Err(format!("unknown build option {flag}")),
         };
-        if value.is_empty() || value.starts_with("--") || slot.replace(value.as_str()).is_some() {
+        if slot.replace(value.as_str()).is_some() {
             return Err(format!("invalid or repeated {flag}"));
         }
-        options = rest;
     }
     if let [flag] = options {
         return Err(format!("expected a value for {flag}"));
     }
-    let target = target.unwrap_or("native");
-    if let Some(name) = backend
-        && (target != "native" || !matches!(name, "c" | "llvm"))
-    {
-        return Err(format!("unsupported target {target} with --backend {name}"));
+    if requested.is_empty() {
+        requested.push("native");
     }
-    match (target, emit) {
-        ("native", None | Some("exe"))
-        | ("web" | "wasm", None | Some("module"))
-        | ("both", None) => {}
-        (_, Some(kind)) => return Err(format!("unsupported target {target} with --emit {kind}")),
-        _ => return Err(format!("unsupported target {target}")),
+    let mut supported = [
+        ("native", "exe", false),
+        ("web", "module", false),
+        ("wasm", "module", false),
+    ];
+    for target in requested {
+        let mut matched = false;
+        for &mut (name, kind, ref mut selected) in &mut supported {
+            let include = match target {
+                "all" => true,
+                "both" => emit.is_none() && matches!(name, "native" | "web"),
+                _ => name == target,
+            };
+            if include && emit.is_none_or(|output| output == kind) {
+                matched = true;
+                *selected = true;
+            }
+        }
+        if !matched {
+            return Err(match emit {
+                Some(kind) => format!("unsupported target {target} with --emit {kind}"),
+                None => format!("unsupported target {target}"),
+            });
+        }
+    }
+    let targets: Vec<_> = supported
+        .into_iter()
+        .filter_map(|(name, _, selected)| selected.then_some(name))
+        .collect();
+    if let Some(name) = backend
+        && (targets != ["native"] || !(matches!(name, "c" | "llvm") || DIRECT && name == "direct"))
+    {
+        let target = targets.join(",");
+        return Err(format!("unsupported target {target} with --backend {name}"));
     }
     Ok(Build {
         file,
         trusted: trusted.ok_or("expected --baseline FILE")?,
-        target,
+        targets,
         backend: backend.unwrap_or("c"),
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
@@ -144,26 +181,28 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let Build {
         file,
         trusted,
-        target,
+        targets,
         backend,
         out,
         view,
     } = parse(args)?;
+    let selection = targets.join(",");
+    eprintln!("targets: {selection}");
     if backend == "llvm" && !available("clang") {
         return Err("native llvm: missing clang".into());
     }
-    if backend == "c" && matches!(target, "native" | "both") && !available("gcc") {
+    if backend == "c" && targets.contains(&"native") && !available("gcc") {
         return Err("native: missing gcc".into());
     }
     let solver = symbolic::solver_path();
     if !available(&solver) {
-        return Err(format!("{target}: verification missing {solver}").into());
+        return Err(format!("{selection}: verification missing {solver}").into());
     }
-    if out.try_exists()? {
+    if out.is_symlink() || out.try_exists()? {
         return Err("build output must be a new directory".into());
     }
     let source = fs::read_to_string(file)?;
-    if view.is_some() && (file.ends_with(".vts") || !matches!(target, "web" | "both")) {
+    if view.is_some() && (file.ends_with(".vts") || !targets.contains(&"web")) {
         return Err("--view requires a scalar web build".into());
     }
     let view = view.map(fs::read_to_string).transpose()?;
@@ -174,7 +213,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let verification;
     let mut javascript = None;
     if file.ends_with(".vts") {
-        if target == "wasm" {
+        if targets.contains(&"wasm") {
             return Err("wasm requires scalar gilt source".into());
         }
         let _frontend = profile::span("web.frontend");
@@ -201,12 +240,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir_in(parent)?;
     let dir = temp.path().canonicalize()?;
     let mut artifacts = Vec::new();
-    if target == "wasm" {
-        let bytes = crate::wasm::emit(&program)?;
-        profile::count("web.wasm_bytes", bytes.len());
-        fs::write(dir.join("program.wasm"), bytes)?;
-        artifacts.push(evidence::wasm(&dir)?);
-    } else if target != "native" {
+    if targets.contains(&"web") {
         let mut js = javascript.unwrap_or_else(|| web::emit(&program));
         if let Some(view) = &view {
             js.push_str(&web::views(&program, view)?)
@@ -217,7 +251,24 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     }
     if backend == "llvm" {
         artifacts.push(llvm::build(&program, &dir)?);
-    } else if matches!(target, "native" | "both") {
+    } else if backend == "direct" {
+        let bytes = gilt::runtime::direct(&program)?;
+        profile::count("native.binary_bytes", bytes.len());
+        let binary = dir.join("program");
+        fs::write(&binary, bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(binary, fs::Permissions::from_mode(0o755))?;
+        }
+        artifacts.push(evidence::artifact(
+            &dir,
+            "program",
+            "native",
+            "direct",
+            "x86_64-linux",
+        )?);
+    } else if targets.contains(&"native") {
         let c = native::emit(&program)?;
         profile::count("native.c_bytes", c.len());
         let path = dir.join("program.c");
@@ -229,13 +280,24 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         profile::count("native.binary_bytes", fs::metadata(binary)?.len() as usize);
         artifacts.push(evidence::native(&dir)?);
     }
+    if targets.contains(&"wasm") {
+        let bytes = crate::wasm::emit(&program)?;
+        profile::count("web.wasm_bytes", bytes.len());
+        fs::write(dir.join("program.wasm"), bytes)?;
+        artifacts.push(evidence::wasm(&dir)?);
+    }
     let entries = program
         .functions
         .iter()
         .map(|f| &f.name)
         .collect::<Vec<_>>();
+    let target = if targets == ["native", "web"] {
+        "both"
+    } else {
+        &selection
+    };
     let mut report = serde_json::json!({
-        "target": target, "source_sha256": baseline::hash(&source),
+        "target": target, "targets": targets, "source_sha256": baseline::hash(&source),
         "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
         "native_entry_order": entries, "executables_validated": false
     });
@@ -243,11 +305,13 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         report["view_sha256"] = serde_json::json!(baseline::hash(view));
     }
     evidence::write(&dir, &mut report, artifacts)?;
-    fs::create_dir(out)?;
-    if let Err(e) = fs::rename(&dir, out) {
-        let _ = fs::remove_dir(out);
-        return Err(e.into());
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, &dir, CWD, out, RenameFlags::NOREPLACE)?;
     }
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+    fs::rename(&dir, out)?;
     println!("{report}");
     Ok(true)
 }
