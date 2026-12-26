@@ -3,10 +3,52 @@ use num_bigint::BigInt;
 use std::fmt::{self, Display};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scalar {
+    U8,
+    U64,
+    Bool,
+}
+
+impl From<Scalar> for Type {
+    fn from(s: Scalar) -> Self {
+        match s {
+            Scalar::U8 => Self::U8,
+            Scalar::U64 => Self::U64,
+            Scalar::Bool => Self::Bool,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Case {
+    None,
+    Some,
+    Ok,
+    Err,
+}
+
+impl Case {
+    pub fn tag(self) -> usize {
+        usize::from(matches!(self, Self::Some | Self::Err))
+    }
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "None" => Self::None,
+            "Some" => Self::Some,
+            "Ok" => Self::Ok,
+            "Err" => Self::Err,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
     U8,
     U64,
     Bool,
+    Option(Scalar),
+    Result(Scalar, Scalar),
     /// Internal type for specification integers and unresolved numeric literals.
     Int,
 }
@@ -17,12 +59,24 @@ impl Display for Type {
             Self::U8 => "u8",
             Self::U64 => "u64",
             Self::Bool => "bool",
+            Self::Option(t) => return write!(f, "Option<{}>", Type::from(*t)),
+            Self::Result(t, e) => {
+                return write!(f, "Result<{}, {}>", Type::from(*t), Type::from(*e));
+            }
             Self::Int => "int",
         })
     }
 }
 
 impl Type {
+    pub fn cases(self) -> Option<[(Case, Option<Type>); 2]> {
+        Some(match self {
+            Self::Option(t) => [(Case::None, None), (Case::Some, Some(t.into()))],
+            Self::Result(t, e) => [(Case::Ok, Some(t.into())), (Case::Err, Some(e.into()))],
+            _ => return None,
+        })
+    }
+
     pub fn maximum(self) -> Option<BigInt> {
         match self {
             Self::U8 => Some(255.into()),
@@ -49,6 +103,15 @@ pub enum Kind {
     Binary(String, Box<Expr>, Box<Expr>),
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
+    Construct(Case, Option<Box<Expr>>),
+    Match(Box<Expr>, Box<[Arm; 2]>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub case: Case,
+    pub binding: Option<String>,
+    pub body: Expr,
 }
 
 #[derive(Clone, Debug)]
@@ -258,13 +321,99 @@ impl Parser {
         Ok(self.take().text)
     }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
-        match self.take().text.as_str() {
-            "boolean" if self.web => Ok(Type::Bool),
-            "u8" => Ok(Type::U8),
-            "u64" => Ok(Type::U64),
-            "bool" if !self.web => Ok(Type::Bool),
-            _ => Err(self.error("expected `u8`, `u64`, or `bool`")),
+        if !self.web && (self.at("Option") || self.at("Result")) {
+            let option = self.take().text == "Option";
+            self.expect("<")?;
+            let first = self.scalar()?;
+            let ty = if option {
+                Type::Option(first)
+            } else {
+                self.expect(",")?;
+                Type::Result(first, self.scalar()?)
+            };
+            self.expect(">")?;
+            return Ok(ty);
         }
+        self.scalar().map(Type::from)
+    }
+    fn scalar(&mut self) -> Result<Scalar, Diagnostic> {
+        let ty = match self.token().text.as_str() {
+            "boolean" if self.web => Scalar::Bool,
+            "u8" => Scalar::U8,
+            "u64" => Scalar::U64,
+            "bool" if !self.web => Scalar::Bool,
+            _ => return Err(self.error("expected `u8`, `u64`, or `bool`")),
+        };
+        self.take();
+        Ok(ty)
+    }
+    fn starts_match(&self) -> bool {
+        if !self.at("(") {
+            return self
+                .token()
+                .text
+                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        }
+        let mut depth = 0;
+        for (i, t) in self.tokens.iter().enumerate().skip(self.index) {
+            match t.text.as_str() {
+                "(" => depth += 1,
+                ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let mut following = self.tokens[i + 1..].iter().map(|t| t.text.as_str());
+                        return following.next() == Some("{")
+                            && match following.next() {
+                                Some("None") => following.next() == Some("=>"),
+                                Some("Some" | "Ok" | "Err") => {
+                                    following.next() == Some("(")
+                                        && following.nth(1) == Some(")")
+                                        && following.next() == Some("=>")
+                                }
+                                _ => false,
+                            };
+                    }
+                }
+                _ => (),
+            }
+        }
+        false
+    }
+    fn match_expr(&mut self) -> Result<Kind, Diagnostic> {
+        let input = self.expr(0)?;
+        self.expect("{")?;
+        let mut arms: [Option<Arm>; 2] = [None, None];
+        while !self.at("}") {
+            let case = Case::named(&self.token().text)
+                .ok_or_else(|| self.error("expected `None`, `Some`, `Ok` or `Err`"))?;
+            if arms[case.tag()].is_some() {
+                return Err(self.error("duplicate or incompatible match arm"));
+            }
+            self.take();
+            let binding = if case == Case::None {
+                None
+            } else {
+                self.expect("(")?;
+                let name = self.name()?;
+                self.expect(")")?;
+                Some(name)
+            };
+            self.expect("=>")?;
+            arms[case.tag()] = Some(Arm {
+                case,
+                binding,
+                body: self.expr(0)?,
+            });
+            if !self.at(",") {
+                break;
+            }
+            self.take();
+        }
+        let [Some(a), Some(b)] = arms else {
+            return Err(self.error("non-exhaustive match: provide both cases"));
+        };
+        self.expect("}")?;
+        Ok(Kind::Match(Box::new(input), Box::new([a, b])))
     }
     fn program(mut self) -> Result<Program, Diagnostic> {
         let mut program = Program::default();
@@ -358,6 +507,7 @@ impl Parser {
             "true" => Kind::Bool(true),
             "false" => Kind::Bool(false),
             "!" => Kind::Not(Box::new(self.expr(7)?)),
+            "match" if !self.web && self.starts_match() => self.match_expr()?,
             "(" => {
                 let expr = self.expr(0)?;
                 self.expect(")")?;
@@ -472,6 +622,26 @@ impl Display for Expr {
             Kind::Number(n) => write!(f, "{n}"),
             Kind::Bool(b) => write!(f, "{b}"),
             Kind::Name(n) => f.write_str(n),
+            Kind::Construct(case, Some(value)) => write!(f, "{case:?}({value})"),
+            Kind::Construct(case, None) => write!(f, "{case:?}"),
+            Kind::Match(input, arms) => {
+                if matches!(&input.kind, Kind::Call(name, _) if name == "match") {
+                    write!(f, "match ({input}) {{ ")?;
+                } else {
+                    write!(f, "match {input} {{ ")?;
+                }
+                for (i, arm) in arms.iter().enumerate() {
+                    if i != 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{:?}", arm.case)?;
+                    if let Some(name) = &arm.binding {
+                        write!(f, "({name})")?;
+                    }
+                    write!(f, " => {}", arm.body)?;
+                }
+                f.write_str(" }")
+            }
             Kind::Not(e) => write!(f, "!({e})"),
             Kind::Binary(op, a, b) => write!(f, "({a} {op} {b})"),
             Kind::If(c, a, b) => write!(f, "if {c} {{ {a} }} else {{ {b} }}"),

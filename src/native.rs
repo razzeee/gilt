@@ -28,6 +28,29 @@ fn expression(
         ),
         Kind::Bool(v) => if *v { "1" } else { "0" }.into(),
         Kind::Name(n) => names.get(n).ok_or("unbound native name")?.clone(),
+        Kind::Construct(case, payload) => {
+            let value = match payload {
+                Some(v) => expression(v, program, names)?,
+                None => "0".into(),
+            };
+            format!("((Tagged){{{},{value}}})", case.tag())
+        }
+        Kind::Match(input, arms) => {
+            let var = format!("m{}", expr.start);
+            let value = expression(input, program, names)?;
+            let arm = |i: usize| {
+                let mut local = names.clone();
+                if let Some(name) = &arms[i].binding {
+                    local.insert(name.clone(), format!("{var}.payload"));
+                }
+                expression(&arms[i].body, program, &local)
+            };
+            format!(
+                "({{ Tagged {var}={value}; {var}.tag ? {} : {}; }})",
+                arm(1)?,
+                arm(0)?
+            )
+        }
         Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
@@ -68,6 +91,24 @@ fn expression(
     })
 }
 
+fn c_type(t: Type) -> &'static str {
+    if t.cases().is_some() {
+        "Tagged"
+    } else {
+        "uint64_t"
+    }
+}
+
+fn limit(t: Option<Type>) -> &'static str {
+    match t {
+        None => "0",
+        Some(Type::Bool) => "1",
+        Some(Type::U8) => "255",
+        Some(Type::U64) => "UINT64_MAX",
+        _ => unreachable!(),
+    }
+}
+
 pub fn emit(program: &Program) -> Result<String, String> {
     let _emit = profile::span("native.emit");
     let mut c = String::from(
@@ -75,15 +116,17 @@ pub fn emit(program: &Program) -> Result<String, String> {
     );
     c.insert_str(0, "#define _POSIX_C_SOURCE 200809L\n");
     c.push_str(include_str!("native_io.c"));
+    c.push_str("typedef struct { uint64_t tag, payload; } Tagged;\n");
     for (i, f) in program.functions.iter().enumerate() {
         c.push_str(&format!(
-            "static uint64_t f{i}({});\n",
+            "static {} f{i}({});\n",
+            c_type(f.returns),
             if f.params.is_empty() {
                 "void".into()
             } else {
                 f.params
                     .iter()
-                    .map(|_| "uint64_t")
+                    .map(|(_, ty)| c_type(*ty))
                     .collect::<Vec<_>>()
                     .join(",")
             }
@@ -102,12 +145,13 @@ pub fn emit(program: &Program) -> Result<String, String> {
             f.params
                 .iter()
                 .enumerate()
-                .map(|(i, _)| format!("uint64_t a{i}"))
+                .map(|(i, (_, ty))| format!("{} a{i}", c_type(*ty)))
                 .collect::<Vec<_>>()
                 .join(",")
         };
         c.push_str(&format!(
-            "static uint64_t f{i}({args}) {{ return {}; }}\n",
+            "static {} f{i}({args}) {{ return {}; }}\n",
+            c_type(f.returns),
             expression(&f.body, program, &names)?
         ));
     }
@@ -115,23 +159,27 @@ pub fn emit(program: &Program) -> Result<String, String> {
     for (i, f) in program.functions.iter().enumerate() {
         c.push_str(&format!("case {i}: {{\n"));
         for (j, (_, ty)) in f.params.iter().enumerate() {
-            let max = match ty {
-                Type::Bool => "1",
-                Type::U8 => "255",
-                Type::U64 => "UINT64_MAX",
-                Type::Int => return Err("unresolved native parameter".into()),
-            };
+            if let Some([(_, a), (_, b)]) = ty.cases() {
+                c.push_str(&format!("Tagged a{j}; if(!number(&a{j}.tag) || a{j}.tag>1 || !number(&a{j}.payload) || a{j}.payload>(a{j}.tag ? {} : {})) return 4;\n",limit(b),limit(a)));
+                continue;
+            }
+            if *ty == Type::Int {
+                return Err("unresolved native parameter".into());
+            }
+            let max = limit(Some(*ty));
             c.push_str(&format!(
                 "uint64_t a{j}; if(!number(&a{j}) || a{j}>{max}) return 4;\n"
             ));
         }
-        c.push_str(&format!(
-            "result=f{i}({}); break; }}\n",
-            (0..f.params.len())
-                .map(|j| format!("a{j}"))
-                .collect::<Vec<_>>()
-                .join(",")
-        ));
+        let args = (0..f.params.len())
+            .map(|j| format!("a{j}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        if f.returns.cases().is_some() {
+            c.push_str(&format!("Tagged r=f{i}({args}); putchar_unlocked('0'+r.tag); putchar_unlocked(' '); result=r.payload; break; }}\n"));
+        } else {
+            c.push_str(&format!("result=f{i}({args}); break; }}\n"));
+        }
     }
     c.push_str("default: return 4; } answer(result); } return ferror(stdin) || fflush(stdout) || ferror(stdout); }\n");
     Ok(c)
@@ -208,6 +256,18 @@ fn compile_with(
     run(compile)
 }
 
+fn wire(value: &Value) -> String {
+    match value {
+        Value::Bool(v) => u8::from(*v).to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Tagged(case, payload) => format!(
+            "{} {}",
+            case.tag(),
+            payload.as_deref().map_or_else(|| "0".into(), wire)
+        ),
+    }
+}
+
 /// Candidate override is for mutation validation of trusted generated C, not untrusted code.
 pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<NativeReport, String> {
     profile::count("native.source_bytes", source.len());
@@ -234,11 +294,7 @@ pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<Nat
         let sizes = function
             .params
             .iter()
-            .map(|(_, t)| match t {
-                Type::Bool => Ok(2usize),
-                Type::U8 => Ok(256),
-                _ => Err("unsupported native domain"),
-            })
+            .map(|(_, t)| engine::cardinality(*t).ok_or("unsupported native domain"))
             .collect::<Result<Vec<_>, _>>()?;
         let count = sizes
             .iter()
@@ -251,26 +307,16 @@ pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<Nat
             let mut env = BTreeMap::new();
             let mut args = Vec::new();
             for ((name, ty), size) in function.params.iter().zip(&sizes) {
-                let value = ordinal % size;
+                let value = engine::enumerate(*ty, ordinal % size);
                 ordinal /= size;
-                env.insert(
-                    name.clone(),
-                    if *ty == Type::Bool {
-                        Value::Bool(value != 0)
-                    } else {
-                        Value::Number(value.into())
-                    },
-                );
-                args.push(value.to_string());
+                args.push(wire(&value));
+                env.insert(name.clone(), value);
             }
             if !engine::admitted(function, &env, &program).map_err(|e| e.message)? {
                 continue;
             }
             let result = engine::execute(function, &mut env, &program).map_err(|e| e.message)?;
-            let value = match result {
-                Value::Bool(v) => u64::from(v),
-                Value::Number(n) => n.to_u64().ok_or("result out of native range")?,
-            };
+            let value = wire(&result);
             inputs.push_str(&format!("{index} {}\n", args.join(" ")));
             expected.push_str(&format!("{value}\n"));
             admitted_cases += 1;

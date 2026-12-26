@@ -3,8 +3,8 @@
 Use `.gilt` for new gilt source files. The compiler also reads `.proof`
 files. Both extensions use the same semantics and protected contracts.
 
-The current subset is pure expression functions with `u8`, `u64`, and `bool`
-parameters and results, executable tests, and contracts. A bounded checked-C
+Pure functions accept and return `u8`, `u64`, `bool`, `Option<T>` and
+`Result<T, E>`. They support executable tests and contracts. A bounded checked-C
 backend now supports exhaustive native validation for finite entry domains; see
 `native-validation.md`. Pure functions have no I/O or mutable ownership.
 The [native program dialect](../skills/gilt/SKILL.md#native-programs-with-runtime-checks)
@@ -52,6 +52,19 @@ and booleans; arithmetic mixing different concrete widths is rejected.
 All body/contract calls must form an acyclic dependency graph, with at most 64
 edges on any call path. Recursion, including cycles through contracts, is rejected.
 
+### Tagged unions
+
+`Option<T>` has cases `None` and `Some(value)`. `Result<T, E>` has cases
+`Ok(value)` and `Err(error)`. Each type argument must be `u8`, `u64` or
+`bool`. A function return or argument supplies the constructor's type,
+including inside `if` branches and `match` arms.
+
+Use `match x { None => 0, Some(n) => n }` to inspect an `Option<u8>`.
+The input runs once. Each case must occur once, in either order. Each
+payload needs a fresh name visible only in its arm. Both arms must have
+compatible types. Only the selected arm runs. Whole unions have no equality
+or arithmetic operators. See [examples and target conventions](union-types.md).
+
 ## Execution and specification arithmetic
 
 Executable integers use checked unsigned arithmetic at **every intermediate
@@ -87,7 +100,8 @@ Tests are statically checked even when not executed.
 ### Exhaustive (`check`, `test`)
 
 The enumerator visits the complete Cartesian product of each function's input
-types. `u8` has 256 values and `bool` has two. Zero-argument functions have one
+types. `u8` has 256 values and `bool` has two. A union adds the sizes of its
+cases, counting `None` once. Zero-argument functions have one
 assignment. More than 65,536 combinations, including any `u64` parameter, is
 inconclusive and makes the command fail. The limit applies before filtering by
 preconditions. There is no sampling.

@@ -1,5 +1,6 @@
 fn operator_pair(first: u8, second: u8) -> bool
     ensures result == ((first == 45 && second == 62)
+        || (first == 61 && second == 62)
         || (first == 61 && second == 61)
         || (first == 33 && second == 61)
         || (first == 60 && second == 61)
@@ -10,7 +11,7 @@ fn operator_pair(first: u8, second: u8) -> bool
     if second == 61 {
         first == 33 || (first >= 60 && first <= 62)
     } else {
-        (first == 45 && second == 62)
+        ((first == 45 || first == 61) && second == 62)
             || (first == second && (first == 38 || first == 124))
     }
 }

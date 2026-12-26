@@ -6,9 +6,8 @@
    paired queries, modular calls and quantified loops before choosing a solver.
 2. Give the [scanner](../bootstrap/skip.gilt) a caller-supplied byte buffer.
    Compare stop positions on real source files before replacing the Rust loop.
-3. Implement [closed tagged unions](union-types.md) in the interpreter first.
-   Check enumeration, rejected matches and counterexamples before choosing
-   a calling convention.
+3. Measure [tagged union](union-types.md) call costs and allocation against
+   the original scalar functions, especially for immediate matches in JavaScript.
 
 Try [delta debugging](papers-to-implement-5.md#isolate-the-edit-that-caused-a-failure)
 when a failed preview contains several changes. First measure how often

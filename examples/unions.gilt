@@ -1,0 +1,15 @@
+fn successor(x: u8) -> Option<u8>
+    ensures match result { None => (x == 255), Some(y) => (y == (x + 1)) };
+{
+    if (x == 255) { None } else { Some((x + 1)) }
+}
+
+fn quotient(x: u8, d: u8) -> Result<u8, u8>
+    ensures match result { Ok(q) => ((d != 0) && (q == (x / d))), Err(e) => ((d == 0) && (e == 1)) };
+{
+    if (d == 0) { Err(1) } else { Ok((x / d)) }
+}
+
+test division_by_zero {
+    match quotient(7, 0) { Ok(q) => false, Err(e) => (e == 1) }
+}

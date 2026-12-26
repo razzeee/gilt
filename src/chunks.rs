@@ -2,7 +2,7 @@
 use crate::{
     Diagnostic, baseline, engine,
     symbolic::{ProofReport, Verifier},
-    syntax::{self, Expr, Kind, Program},
+    syntax::{self, Program},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -128,38 +128,12 @@ fn draft(base: &str, candidate: &str, protected: &str) -> Result<Chunk, Diagnost
     })
 }
 
-fn calls(expr: &Expr, result: &mut BTreeSet<String>) {
-    match &expr.kind {
-        Kind::Call(name, args) => {
-            result.insert(name.clone());
-            for arg in args {
-                calls(arg, result);
-            }
-        }
-        Kind::Binary(_, a, b) => {
-            calls(a, result);
-            calls(b, result);
-        }
-        Kind::If(c, a, b) => {
-            calls(c, result);
-            calls(a, result);
-            calls(b, result);
-        }
-        Kind::Not(e) => calls(e, result),
-        _ => (),
-    }
-}
-
 pub fn impacted(program: &Program, changed: &[String]) -> Vec<String> {
     let mut result: BTreeSet<String> = changed.iter().cloned().collect();
     loop {
         let before = result.len();
         for function in &program.functions {
-            let mut dependencies = BTreeSet::new();
-            calls(&function.body, &mut dependencies);
-            for expr in function.requires.iter().chain(&function.ensures) {
-                calls(expr, &mut dependencies);
-            }
+            let dependencies = engine::dependencies(function);
             if !dependencies.is_disjoint(&result) {
                 result.insert(function.name.clone());
             }

@@ -104,6 +104,26 @@ fn js(e: &Expr) -> String {
         Kind::Number(n) => format!("{n}n"),
         Kind::Bool(b) => b.to_string(),
         Kind::Name(n) => format!("v_{n}"),
+        Kind::Construct(case, payload) => format!(
+            "[{}, {}]",
+            case.tag(),
+            payload.as_deref().map_or_else(|| "0n".into(), js)
+        ),
+        Kind::Match(input, arms) => {
+            let arm = |i: usize| {
+                let body = js(&arms[i].body);
+                match &arms[i].binding {
+                    Some(n) => format!("((v_{n}) => {body})(pair[1])"),
+                    None => body,
+                }
+            };
+            format!(
+                "((pair) => pair[0] === 0 ? {} : {})({})",
+                arm(0),
+                arm(1),
+                js(input)
+            )
+        }
         Kind::Not(a) => format!("(!{})", js(a)),
         Kind::Binary(op, a, b) => format!(
             "({} {} {})",
@@ -124,7 +144,17 @@ fn js(e: &Expr) -> String {
 }
 
 fn domain(name: &str, ty: Type) -> String {
-    if ty == Type::Bool {
+    if let Some([(_, a), (_, b)]) = ty.cases() {
+        let payload = format!("{name}[1]");
+        let check = |t: Option<Type>| {
+            t.map_or_else(|| format!("{payload} === 0n"), |t| domain(&payload, t))
+        };
+        format!(
+            "Array.isArray({name}) && {name}.length === 2 && (({name}[0] === 0 && {}) || ({name}[0] === 1 && {}))",
+            check(a),
+            check(b)
+        )
+    } else if ty == Type::Bool {
         format!("typeof {name} === 'boolean'")
     } else {
         format!(
@@ -148,6 +178,9 @@ pub fn emit(program: &Program) -> String {
             .join(", ");
         out.push_str(&format!("function f_{}({params}) {{\n", f.name));
         for (n, t) in &f.params {
+            if t.cases().is_some() {
+                out.push_str(&format!("  if (Array.isArray(v_{n}) && v_{n}.length === 2) v_{n} = [v_{n}[0], v_{n}[1]];\n"));
+            }
             out.push_str(&format!(
                 "  if (!({})) throw new TypeError('invalid argument: {n}');\n",
                 domain(&format!("v_{n}"), *t)

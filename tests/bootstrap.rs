@@ -186,7 +186,10 @@ fn operator_pairs_match_the_grammar() {
             let pair = [a, b];
             assert_eq!(
                 operator((a, b)),
-                matches!(&pair, b"->" | b"==" | b"!=" | b"<=" | b">=" | b"&&" | b"||"),
+                matches!(
+                    &pair,
+                    b"->" | b"=>" | b"==" | b"!=" | b"<=" | b">=" | b"&&" | b"||"
+                ),
                 "{pair:?}"
             );
         }

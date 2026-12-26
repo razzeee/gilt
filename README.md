@@ -40,10 +40,11 @@ describes the manifest and responses. Run proof separately before accepting a ch
 
 ## Build the same source for native and web
 
-`--target wasm` emits `program.wasm` directly for proved scalar functions
+`--target wasm` emits `program.wasm` directly for proved pure functions
 without preconditions. Use `i32` arguments for booleans and bytes, and `i64`
 for unsigned 64-bit values. The proof covers the source. The emitter has
-separate differential tests.
+separate differential tests. See [tagged unions](docs/union-types.md) for
+the native, JavaScript and Wasm conventions for `Option` and `Result`.
 
 Use `.gilt` for new scalar policies. With Z3 and GCC installed, build the
 compiler once and run:
@@ -125,7 +126,7 @@ compares a fixed operator search with and without these ranges on three faults.
 
 Build with `cargo build --locked --features editor` to enable incremental
 Tree-sitter symbol recovery in `gilt lsp`. The [grammar and highlight queries](https://github.com/razzeee/tree-sitter-gilt)
-cover scalar `.gilt` and `.proof` files. The compiler includes the
+cover pure `.gilt` and `.proof` files. The compiler includes the
 [generated parser](vendor/tree-sitter-gilt/README.md) for offline builds.
 Only the compiler parser can admit a file for verification.
 
@@ -228,8 +229,9 @@ over their entire input domains and runs two boundary tests.
 
 Implemented today:
 
-- A Rust-written parser, type checker, and interpreter for pure `u8`/`u64`/`bool`
-  functions, acyclic calls, contracts, and arbitrary-precision specification integers.
+- A Rust-written parser, type checker and interpreter for pure functions with
+  `u8`, `u64`, `bool`, `Option`, `Result`, exhaustive `match`, acyclic calls,
+  contracts and arbitrary-precision specification integers.
 - Exhaustive small-domain verification plus symbolic verification through Z3.
 - One CLI with `prove`, `baseline`, `check`, `test`, `fmt`, `lint`, `bench`, and
   `lsp` entry points. `gilt skills` prints the bundled [agent skill](skills/gilt/SKILL.md).

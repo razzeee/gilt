@@ -27,10 +27,12 @@ fn signatures(source: &str, imports: impl Iterator<Item = String>) -> Result<Str
             .map(|(i, (_, ty))| format!("a{i}:{ty}"))
             .collect::<Vec<_>>()
             .join(",");
-        let value = if f.returns == syntax::Type::Bool {
-            "false"
-        } else {
-            "0"
+        let value = match f.returns {
+            syntax::Type::Bool => "false",
+            syntax::Type::Option(_) => "None",
+            syntax::Type::Result(syntax::Scalar::Bool, _) => "Ok(false)",
+            syntax::Type::Result(..) => "Ok(0)",
+            _ => "0",
         };
         public.push_str(&format!(
             "fn {}({args})->{} {{ {value} }}\n",

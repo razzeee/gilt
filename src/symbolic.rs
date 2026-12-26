@@ -58,7 +58,21 @@ fn and(terms: impl IntoIterator<Item = String>) -> String {
     }
 }
 
+fn case_size(payload: Option<Type>) -> BigInt {
+    match payload {
+        None => 1.into(),
+        Some(Type::Bool) => 2.into(),
+        Some(t) => t.maximum().unwrap() + 1,
+    }
+}
+
 fn range(value: &str, ty: Type) -> String {
+    if let Some([(_, a), (_, b)]) = ty.cases() {
+        return format!(
+            "(and (<= 0 {value}) (< {value} {}))",
+            case_size(a) + case_size(b)
+        );
+    }
     ty.maximum().map_or_else(
         || "true".into(),
         |max| format!("(and (<= 0 {value}) (<= {value} {max}))"),
@@ -88,6 +102,55 @@ impl Encoder<'_> {
             ));
         }
         let result = match &expr.kind {
+            Kind::Construct(case, payload) => {
+                let cases = expr.ty.unwrap().cases().unwrap();
+                let mut term = if let Some(e) = payload {
+                    let mut t = self.term(e, env, spec)?;
+                    let ty = cases[case.tag()].1.unwrap();
+                    if ty == Type::Bool {
+                        t.value = format!("(ite {} 1 0)", t.value);
+                    } else {
+                        t.safe = and([t.safe, range(&t.value, ty)]);
+                    }
+                    t
+                } else {
+                    Term {
+                        value: "0".into(),
+                        safe: "true".into(),
+                    }
+                };
+                if case.tag() == 1 {
+                    term.value = format!("(+ {} {})", case_size(cases[0].1), term.value);
+                }
+                term
+            }
+            Kind::Match(input, arms) => {
+                let cases = input.ty.unwrap().cases().unwrap();
+                let split = case_size(cases[0].1);
+                let v = self.term(input, env, spec)?;
+                let first = format!("(< {} {split})", v.value);
+                let mut arm = |i: usize| {
+                    let mut local = env.clone();
+                    if let Some(name) = &arms[i].binding {
+                        let mut payload = if i == 0 {
+                            v.value.clone()
+                        } else {
+                            format!("(- {} {split})", v.value)
+                        };
+                        if cases[i].1 == Some(Type::Bool) {
+                            payload = format!("(= {payload} 1)");
+                        }
+                        local.insert(name.clone(), payload);
+                    }
+                    self.term(&arms[i].body, &local, spec)
+                };
+                let a = arm(0)?;
+                let b = arm(1)?;
+                Term {
+                    value: format!("(ite {first} {} {})", a.value, b.value),
+                    safe: and([v.safe, format!("(ite {first} {} {})", a.safe, b.safe)]),
+                }
+            }
             Kind::Number(n) => Term {
                 value: n.to_string(),
                 safe: "true".into(),
@@ -430,11 +493,32 @@ fn model(solver: &str, query: &str, function: &Function) -> Result<(Env, String)
                 _ => return Err("invalid model boolean".into()),
             })
         } else {
-            let value: BigInt = raw.parse().map_err(|_| "invalid model integer")?;
-            if value < BigInt::zero() || value > ty.maximum().unwrap() {
+            let mut value: BigInt = raw.parse().map_err(|_| "invalid model integer")?;
+            if let Some(cases) = ty.cases() {
+                let split = case_size(cases[0].1);
+                let tag = usize::from(value >= split);
+                if tag == 1 {
+                    value -= split;
+                }
+                let (case, t) = cases[tag];
+                if value < BigInt::zero() || value >= case_size(t) {
+                    return Err("model input outside declared domain".into());
+                }
+                Value::Tagged(
+                    case,
+                    t.map(|ty| {
+                        Box::new(if ty == Type::Bool {
+                            Value::Bool(!value.is_zero())
+                        } else {
+                            Value::Number(value)
+                        })
+                    }),
+                )
+            } else if value < BigInt::zero() || value > ty.maximum().unwrap() {
                 return Err("model input outside declared domain".into());
+            } else {
+                Value::Number(value)
             }
-            Value::Number(value)
         };
         env.insert(name.clone(), value);
     }

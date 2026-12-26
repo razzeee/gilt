@@ -16,7 +16,7 @@ separate contract review.
 Start with `gilt init DIRECTORY`. Run commands inside that directory.
 `gilt help --json` lists project options. The nearest `gilt.json` up to
 the Git root defines edition 1. Its `sources` and `benchmarks` list
-relative paths. Each `.gilt` or `.proof` file is a separate scalar program.
+relative paths. Each `.gilt` or `.proof` file is a separate pure program.
 Use `gilt workspace` for modules with imports.
 
 - `gilt check` checks types. `gilt test` runs examples. Neither proves
@@ -90,6 +90,32 @@ Use `gilt verify --reviewed-comments REF` or `gilt lint --reviewed-comments REF`
 to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
+
+## Handle missing values and errors
+
+Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
+or `Err(error)`. Each payload type must be `bool`, `u8` or `u64`. Construct
+values where a function return or argument supplies the union type. Inspect
+them with `match` in bodies, contracts and tests. Write both cases exactly
+once and give each payload a fresh name scoped to its arm.
+
+```text
+fn next(x: u8) -> Option<u8>
+    ensures match result { None => x == 255, Some(n) => n == x + 1 };
+{
+    if x == 255 { None } else { Some(x + 1) }
+}
+```
+
+`Option<u8>` has 257 inputs. Two such parameters exceed the exhaustive
+limit. Use `gilt prove` for that domain. Counterexamples report `case` and
+`payload`, with `null` for `None`.
+
+Native arguments and results use two decimal fields, tag then payload.
+JavaScript uses `[tag, payload]` with a numeric tag and a boolean or BigInt
+payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
+`u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
+`Err`. Supply zero for the empty payload, `0n` in JavaScript.
 
 ## Browser views
 
@@ -247,7 +273,7 @@ all slice blocks end before writing through the owner.
   when the implementation and its contract share the same off-by-one error.
 - For native validation, `gilt native-check FILE --out NEW_DIRECTORY`
   compares GCC output with the interpreter for supported finite inputs.
-- For total scalar functions without `requires`, `--target wasm` emits
+- For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
   in JavaScript. Check argument ranges before JavaScript coerces to Wasm.

@@ -1,19 +1,10 @@
 # Union types for gilt
 
-## Current behavior
-
-The [pure language](language.md#syntax-and-types) accepts `bool`, `u8` and
-`u64`. It checks both branches of `if` and executes one. [Executable
-arithmetic](language.md#execution-and-specification-arithmetic) checks every
-intermediate result. Contracts use mathematical integers, but arguments to
-checked functions must fit their declared types. The syntax below is a proposal.
-
-## Proposed first step
-
-Add two closed tagged unions, `Option<T>` and `Result<T, E>`. Each type
-argument must be a scalar. Defer user declarations, generic functions,
-nested unions and implicit conversions. The tradeoff is that callers must
-still encode application-specific errors as scalars.
+Use `Option<T>` when a value can be absent. Use `Result<T, E>` when the
+caller needs a reason for failure. The [pure language](language.md#syntax-and-types)
+accepts `bool`, `u8` and `u64` as payload types. Unions cannot nest.
+Run `gilt test examples/unions.gilt` or `gilt prove examples/unions.gilt`
+to check the [examples](../examples/unions.gilt).
 
 ```text
 fn successor(x: u8) -> Option<u8>
@@ -53,33 +44,25 @@ same result type and execute only the selected arm. Report missing, repeated
 and foreign cases even under restrictive preconditions. With no guards,
 wildcards or nested patterns, a set of seen constructors suffices for
 [exhaustiveness and reachability](https://rustc-dev-guide.rust-lang.org/pat-exhaustive-checking.html).
-Allow payload access only through `match`. Defer whole-union operators.
+Use `match` to access a payload. Whole unions have no operators.
 
 ## Verification
 
-Use one [SMT datatype](https://microsoft.github.io/z3guide/docs/theories/Datatypes/)
-per concrete union type, with distinct names for constructors and selectors.
-Use `Int` for unsigned payloads and `Bool` for booleans. For `Option<u8>`,
-constrain each input `v` by `isSome(v) implies 0 <= value(v) <= 255`.
-Generate the corresponding predicate for each numeric case of `Result`.
-Check constructed payload bounds as safety obligations. Assuming them could
-hide a failing construction.
+Each case occupies a disjoint range of mathematical integers in the proof.
+For `Option<u8>`, zero denotes `None` and `1 + x` denotes `Some(x)`. For
+`Result<u64, bool>`, the two error values follow all 2^64 success values.
+This encoding keeps every payload representable. It uses the same order as
+exhaustive enumeration. The verifier checks the payload bounds before
+adding the offset and guards each arm's safety obligations by its case.
+It decodes [counterexamples for interpreter replay](language.md#symbolic-prove).
 
-Z3 leaves a selector on the wrong case underspecified. Branch on the
-constructor tester, bind its selector inside that arm and guard the arm's
-safety obligations with the same tester. Charge input evaluation to the
-enclosing path. Otherwise `quotient(7, 0)` could demand a safe division.
-Keep [both proof queries and interpreter replay](language.md#symbolic).
-Decode the tag and only its active payload. Reject unsupported verification
-modes explicitly until they enforce the same domain rules.
-
-## Proposed representations
+## Calling conventions
 
 | Target | Representation and cost |
 | --- | --- |
-| Native C | Pass a tag and a union of scalar payloads by value, as in [Rust's C layout](https://doc.rust-lang.org/reference/type-layout.html). Read only the active member. Alignment can add padding. Measure size on each target. |
-| JavaScript | Keep the tag and payload in separate locals for an immediate match. Return `[tag, payload]` across module boundaries at the cost of an array. Keep [gilt's integer ABI](../src/web.rs#L131-L141) for payloads. [BigInt](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-ecmascript-language-types-bigint-type) covers the full `u64` range. |
-| WebAssembly | Use an `i32` tag and one payload slot as parameters or [multiple results](https://webassembly.github.io/spec/core/syntax/types.html). Use `i64` if either case needs it, otherwise `i32`. Zero-extend narrower values. This needs no linear memory but changes the [scalar calling convention](../skills/gilt/SKILL.md#L239-L242). |
+| Native C | A pair of `uint64_t` fields passed by value. The runner reads and prints two decimal fields separated by a space. Booleans use 0 and 1. |
+| JavaScript | `[tag, payload]` with a numeric tag. Use a boolean or BigInt payload. `None` is `[0, 0n]`. |
+| WebAssembly | An `i32` tag and one payload slot as parameters or [multiple results](https://webassembly.github.io/spec/core/syntax/types.html). The slot is `i64` if either case needs it, otherwise `i32`. Narrower values are zero-extended. |
 
 Use tag 0 for `None` or `Ok` and 1 for `Some` or `Err`. Encode an empty
 slot as zero. Validate external tags and payloads before narrowing. A `u64`
@@ -93,17 +76,16 @@ native, JavaScript and Wasm results with Rust's checked arithmetic for all
 256 byte successors and 65,536 dividend and divisor pairs. All agreed.
 Changing only the error tag produced a counterexample at divisor zero.
 
-This tests the case distinctions and arithmetic. It leaves construction,
-exhaustive matching, layout and call costs open. The compiler still accepts
-only scalar values in these functions.
+The same tests now cover the first-class union functions on all three
+targets. Allocation and call costs remain unmeasured.
 
 ## Acceptance criteria
 
 - Reject missing and duplicate arms, escaped bindings and `Some(256)` in
   an unreachable `Option<u8>` branch. Preserve existing scalar programs,
-  including identifiers that coincide with proposed syntax.
+   including identifiers that coincide with union syntax.
 - Count cases by addition. Enumerate 257 inputs for `Option<u8>` and 512
-  for `Result<u8, u8>`. Apply the [65,536 limit](language.md#exhaustive)
+   for `Result<u8, u8>`. Apply the [65,536 limit](language.md#exhaustive-check-test)
   before preconditions, so two `Option<u8>` inputs exceed it.
 - Cross-check enumeration and proof on both examples. Swap `Err(1)` for
   `Ok(1)` without changing the contract. Require a replayable failure at

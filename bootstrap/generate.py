@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as work:
     if len(operators) != 65536 or set(operators) != {"0", "1"}:
         raise SystemExit("expected operator results for all byte pairs")
     pairs = [(i % 256, i // 256) for i, bit in enumerate(operators) if bit == "1"]
-    if {bytes(pair) for pair in pairs} != set(b"-> == != <= >= && ||".split()):
+    if {bytes(pair) for pair in pairs} != set(b"-> => == != <= >= && ||".split()):
         raise SystemExit("operator scan disagrees with grammar")
     pattern = " | ".join(f"({a}, {b})" for a, b in pairs)
     pattern = f"|pair| matches!(pair, {pattern})\n"
