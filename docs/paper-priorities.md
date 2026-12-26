@@ -2,30 +2,76 @@
 
 ## Next experiments
 
-First strengthen the [scanner contract](papers-to-implement-5.md#2-prove-the-scanner-stops-at-the-first-non-whitespace-byte).
-The current proof accepts a scanner that skips the entire input. Four
-clauses ruled out this shortcut in a local test. Then try
-[checked buffer reads](papers-to-implement-5.md#1-check-each-byte-read-against-its-buffer)
-before generalizing the scanner to a loop.
-
-For compiler performance, start with the [KLEE experiment](papers-to-implement-5.md#reuse-admission-checks-across-body-edits).
-gilt repeats the check for an admitted input after a body edit. I reproduced
-this on two equivalent implementations. In the three-candidate preview,
-replay rejected one candidate, but the solver cache recorded zero hits.
-Keep the change only if it preserves the proof results and improves time or
-memory without slowing cold proofs.
-
-Use the [Csmith experiment](papers-to-implement-5.md#generate-programs-for-both-targets)
-to test new language constructs as they arrive. Eight generated functions
-already agreed on all 2,048 inputs across the interpreter and both targets.
-The next test should include faulty emitters. Agreement alone gives no
-measure of how often the generator exposes compiler mistakes.
+1. Replay cvc5 counterexamples in the interpreter. Compare both solvers on
+   paired queries, modular calls and quantified loops before choosing a solver.
+2. Give the [scanner](../bootstrap/skip.gilt) a caller-supplied byte buffer.
+   Compare stop positions on real source files before replacing the Rust loop.
+3. Implement [closed tagged unions](union-types.md) in the interpreter first.
+   Check enumeration, rejected matches and counterexamples before choosing
+   a calling convention.
 
 Try [delta debugging](papers-to-implement-5.md#isolate-the-edit-that-caused-a-failure)
 when a failed preview contains several changes. First measure how often
 agents submit such edits. A single operator change needs no reduction.
 
 ## Implementation results
+
+The [eighth review](papers-to-implement-8.md) covers 50 papers. These local
+measurements describe individual workloads. They exclude agent trials.
+
+### Proof reuse and memory
+
+The [admission test](../tests/chunks.rs) checks that a body edit can reuse
+the proof that some input meets the precondition. Changing a helper in the
+precondition still invalidates that proof. On transfer, admission queries
+shrank from 63,135 to 1,460 bytes. The cache stored 64,994 bytes instead of
+126,665. The three-candidate preview made four solver queries instead of five.
+
+Sending paired queries in parts and avoiding copies reduced median compiler
+peak RSS from 15,130 to 11,122 KiB on a nested proof. Ten alternating pairs
+gave median proof times of 449.32 and 443.62 ms. The saved queries matched
+byte for byte across the memory change. Transfer showed little difference
+at 5,306 and 5,294 KiB. These figures exclude solver memory.
+
+Run `python3 scripts/compare_solvers.py examples/transfer.proof --rounds 4`
+with gilt, Z3 and cvc5 on `PATH`. The [script](../scripts/compare_solvers.py)
+checks query hashes, removes the Z3 timeout option from both copies and
+sets five-second limits on the command line. Each query starts a new process.
+Across the scanner, transfer, recovery and broken fixtures, Z3 4.16.0 and
+cvc5 1.5.0 agreed on all 38 queries in four alternating rounds. The median
+of per-query medians was 16.92 ms for Z3 and 6.50 ms for cvc5. cvc5 had the
+lower median on 36 queries. The script checks the original replay status.
+It cannot establish that a model returned by cvc5 reproduces the failure.
+
+### Scanner and executable checks
+
+The four-byte contract now rejects skipping the whole input. A separate
+[shared cursor](../tests/bootstrap.rs) discharged 83 obligations across two
+loops. Four faulty variants failed proof. The executable matched Rust in 48
+cases. The [borrow tests](../tests/runtime.rs) compare 5,184 pairs of shared
+and exclusive views with sets of byte positions. Bounds remain literal.
+
+The [symbolic tests](../src/symbolic/tests.rs) compare guards and values for
+all 256 bytes. Changing `<` to `<=` exposed the boundary at 128. Eight
+generated `u64` functions agreed with Rust on 192 calls. Truncating values
+to 32 bits in both JavaScript code and its contracts escaped those contracts.
+The [independent checks](../tests/unified.rs) caught it in every function.
+
+### Measurement and search
+
+`gilt bench` method 2 records five warmups separately and prints timings
+after the run. Across ten launches of 500 samples, the median times for
+the first and last 50 calls were 250 and 250 ns in the interpreter, 20 and
+20 ns in native code and 160 and 110 ns in Wasm. Five warmups did not
+eliminate the difference in Wasm. Save a fresh baseline for method 2.
+
+Probing every block for dense literal candidates slowed sparse searches.
+The AVX2 matcher now probes the first block once. Repeating-byte cases
+improved for lengths 31 through 64, with some overhead on sparse 31- and
+32-byte cases. All six search workloads matched their expected output in
+five randomized rounds. These runs do not establish an overall ranking.
+
+### Earlier results
 
 The [modular test](../tests/modular.rs) preserves all eight lexer queries
 after adding an unrelated function. Breaking `digit` still blocks its caller.
