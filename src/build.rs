@@ -1,5 +1,5 @@
 use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 mod arm64;
 mod evidence;
@@ -124,6 +124,7 @@ struct Build<'a> {
     targets: Vec<&'static str>,
     backend: &'a str,
     library: Option<&'a str>,
+    validation: Option<Duration>,
     out: &'a Path,
     view: Option<&'a str>,
 }
@@ -136,7 +137,20 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
     let mut backend = None;
     let (mut trusted, mut emit, mut output, mut view) = (None, None, None, None);
     let mut requested = Vec::new();
-    while let [flag, value, rest @ ..] = options {
+    let mut require_validation = false;
+    let mut timeout = None;
+    while let [flag, tail @ ..] = options {
+        if flag == "--require-translation-validation" {
+            if require_validation {
+                return Err(format!("repeated {flag}"));
+            }
+            require_validation = true;
+            options = tail;
+            continue;
+        }
+        let [value, rest @ ..] = tail else {
+            return Err(format!("expected a value for {flag}"));
+        };
         options = rest;
         if value.is_empty() || value.starts_with("--") {
             return Err(format!("expected a value for {flag}"));
@@ -144,6 +158,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         let slot = match flag.as_str() {
             "--baseline" => &mut trusted,
             "--backend" => &mut backend,
+            "--translation-timeout-ms" => &mut timeout,
             "--target" => {
                 if value == "both" {
                     return Err(
@@ -162,9 +177,18 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
             return Err(format!("invalid or repeated {flag}"));
         }
     }
-    if let [flag] = options {
-        return Err(format!("expected a value for {flag}"));
-    }
+    let validation = match (require_validation, timeout) {
+        (false, None) => None,
+        (false, Some(_)) => {
+            return Err(
+                "--translation-timeout-ms requires --require-translation-validation".into(),
+            );
+        }
+        (true, None) => Some(Duration::MAX),
+        (true, Some(ms)) => Some(Duration::from_millis(
+            ms.parse().map_err(|_| "invalid --translation-timeout-ms")?,
+        )),
+    };
     if requested.is_empty() {
         requested.push("native");
     }
@@ -219,6 +243,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         targets,
         backend: backend.unwrap_or(if library.is_some() { "direct" } else { "c" }),
         library,
+        validation,
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -235,6 +260,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         targets,
         backend,
         library,
+        validation,
         out,
         view,
     } = parse(args)?;
@@ -368,7 +394,19 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if let Some(view) = view {
         report["view_sha256"] = serde_json::json!(baseline::hash(view));
     }
+    let mut passed = true;
+    if let Some(timeout) = validation {
+        for artifact in &mut artifacts {
+            let bytes = fs::read(dir.join(artifact["path"].as_str().unwrap()))?;
+            passed &= crate::translation::validate(&program, &bytes, artifact, timeout);
+        }
+        report["executables_validated"] = passed.into();
+    }
     evidence::write(&dir, &mut report, artifacts)?;
+    if !passed {
+        println!("{report}");
+        return Ok(false);
+    }
     #[cfg(any(target_os = "linux", target_vendor = "apple"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
