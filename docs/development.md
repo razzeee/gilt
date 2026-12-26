@@ -14,7 +14,37 @@ The diagnostic checks tool discovery. The tests execute the result.
 Keep local tool paths there. Set `GILT_Z3` and `GILT_TEST_CVC5` to solver
 executables, `SPLIT_ROOT` to a non-sibling Split checkout, and `TMPDIR`
 and `CARGO_TARGET_DIR` to absolute paths on a writable filesystem.
-The release directory comes first on `PATH`.
+The release directory comes first on `PATH`. By default, temporary files
+go under the Cargo target directory in `tmp/`.
+
+### Parallel worktrees
+
+`GILT_ROOT` names the active checkout. `GILT_MAIN_ROOT` names the primary
+checkout, so a linked worktree can find shared tools and the adjacent Split
+repository. If you configure a common `CARGO_TARGET_DIR`, each linked
+worktree gets a separate `worktrees/<path hash>` directory beneath it for
+Cargo builds and artifacts. These directories persist after worktree removal.
+Run `scripts/dev` in a checkout to see its paths.
+
+On a host with limited space, set `GILT_BUILD_LOCK` to the same absolute
+lock file in every checkout. Its parent must exist and `flock` must be on
+`PATH`. The wrapper holds the lock for the command, including `smoke`.
+Avoid nesting wrappers that use the same lock.
+
+Define `gilt_preflight` in `dev.sh` to check storage before a command.
+It receives the command and arguments after the lock is acquired. A nonzero
+exit stops the command. For example:
+
+```bash
+GILT_BUILD_LOCK="$HOME/.gilt-build.lock"
+gilt_preflight() {
+    case "$1" in
+        cargo|smoke) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
+    esac
+}
+```
+
+### Running checks
 
 ```sh
 scripts/dev cargo build --locked --bin gilt
