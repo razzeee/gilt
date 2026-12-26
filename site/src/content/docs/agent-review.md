@@ -8,9 +8,9 @@ promises. Preserve a reviewed copy of the requirement before work starts.
 
 ## Choose a trusted revision
 
-Start with a committed project that passes `gilt verify`. If you're following
-the [starter guide](/gilt/), commit the working project and save its revision
-before you break the function. Review `gilt.json`,
+Start with a committed [gilt project](/gilt/commands/) that passes
+`gilt verify`. The single file in the [checkout guide](/gilt/) has no
+project manifest or protected examples. In a project, review `gilt.json`,
 the contract snapshots in `verify.contracts` and the test files listed under
 `verify.examples`. Check that the examples include inputs on both sides
 of each boundary.
@@ -37,10 +37,10 @@ cargo install --locked \
 
 ## Give the agent a task
 
-Run `gilt skills` for the compiler's bundled instructions. For the
-[starter project](/gilt/), a repair request could read:
+Run `gilt skills` for the compiler's bundled instructions. For a project
+that includes the checkout rule, a repair request could read:
 
-> Repair `matches_byte` so that it accepts only 7. Keep the existing
+> Repair `free_shipping` so orders of $50 or more qualify. Keep the existing
 > contracts and independent examples. Run `gilt verify` and report which
 > input exposed the bug.
 
