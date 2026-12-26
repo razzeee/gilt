@@ -336,7 +336,9 @@ Runtime checks remain.
   For one function without `requires`, use one or more parameters and
   a result of type `bool`, `u8` or `u64`. This supports comparisons,
   `!`, `if`, short-circuit `&&` and `||`, and checked `+`, `-`, `*`, `/`
-  and `%` at either integer width.
+  and `%` at either integer width. A single function without `requires`
+  can also make a tail call with `decreases`. Each step evaluates all
+  arguments before replacing any parameter and reuses the same stack space.
   The standalone direct backend accepts one `u8 -> u8` function without
   `requires` that returns its argument or a byte literal.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux

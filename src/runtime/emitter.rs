@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 mod branches;
 mod calls;
+mod tail;
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let args = match program.functions.as_slice() {
@@ -30,13 +31,12 @@ pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
 }
 
 fn unary_integer(function: &Function) -> bool {
-    matches!(function.params.as_slice(), [(_, ty @ (Type::U8 | Type::U64))] if *ty == function.returns)
+    function.decreases.is_none()
+        && matches!(function.params.as_slice(), [(_, ty @ (Type::U8 | Type::U64))] if *ty == function.returns)
 }
 
 fn operations(function: &Function) -> Result<Vec<u64>, String> {
-    if !matches!(function.returns, Type::Bool | Type::U8 | Type::U64)
-        || function.decreases.is_some()
-    {
+    if !matches!(function.returns, Type::Bool | Type::U8 | Type::U64) {
         return Err(format!(
             "direct: unsupported signature in {}",
             function.name
@@ -49,7 +49,11 @@ fn operations(function: &Function) -> Result<Vec<u64>, String> {
     if !unary_integer(function) {
         branches::parameters(function, &mut words)?;
     }
-    expression(None, function, &function.body, &mut words)?;
+    if let Some(step) = crate::engine::tail(function) {
+        tail::lower(function, step, &mut words)?;
+    } else {
+        expression(None, function, &function.body, &mut words)?;
+    }
     words[2] = ((words.len() - 3) / 2) as u64;
     match words.as_slice() {
         [10, 8, 1, 11, 0] => Ok(vec![1, 0]),

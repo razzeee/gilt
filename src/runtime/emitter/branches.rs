@@ -4,9 +4,9 @@ use crate::syntax::{Expr, Function, Kind, Program, Type};
 const READ: u64 = 30;
 const LOAD: u64 = 31;
 const COMPARE: u64 = 32;
-const IF_FALSE: u64 = 33;
-const JUMP: u64 = 34;
-const LABEL: u64 = 35;
+pub(super) const IF_FALSE: u64 = 33;
+pub(super) const JUMP: u64 = 34;
+pub(super) const LABEL: u64 = 35;
 
 pub(super) fn parameters(function: &Function, words: &mut Vec<u64>) -> Result<(), String> {
     for (_, ty) in &function.params {
