@@ -137,8 +137,8 @@ payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 
 ## Browser views
 
-Append `--view views.gilt` to `gilt build` with `--target web` or `both`
-for a scalar source. Each declaration exports a function that takes a DOM
+Append `--view views.gilt` to `gilt build` for a scalar source when the
+selected targets include `web`. Each declaration exports a function that takes a DOM
 element followed by the policy arguments and returns the policy result.
 
 ```gilt
@@ -310,10 +310,17 @@ Runtime checks remain.
   every supported target for the requested output kind, even when a tool
   is missing. Omit `--emit` to mix executables and modules. The build
   publishes the directory only after every selected target succeeds.
+- The production compiler writes a Linux ARM64 executable directly with
+  `--target linux-arm64 --emit exe`. Use one `u8` to `u8` function with
+  byte literals, the argument and arithmetic only. Omit `requires`.
+  The build records `execution: not-run`. Record whether you ran `program`
+  on ARM64 hardware or under emulation.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for one `u8 -> u8` function
   without `requires`. Its body can use the argument, byte constants and
-  checked `+`, `-`, `*`, `/` and `%`. The build stops if Clang is missing.
+  checked `+`, `-`, `*`, `/` and `%`. The function and its branches can
+  return `if` expressions with one byte comparison per condition. The
+  build stops if Clang is missing.
 - On Linux x86-64, both compilers accept `--backend direct` for
   one native `u8` to `u8` function without `requires` that returns its
   argument or a byte literal. The build needs Z3 and writes an ELF
@@ -322,7 +329,7 @@ Runtime checks remain.
   `program.wasm` directly after proof. Exports take and return `i32` for
   booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
   in JavaScript. Check argument ranges before JavaScript coerces to Wasm.
-- `gilt build FILE --baseline TRUSTED.json --target both --out NEW_DIRECTORY`
+- `gilt build FILE --baseline TRUSTED.json --target native --target web --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a
   decimal function index followed by whitespace-separated unsigned arguments.

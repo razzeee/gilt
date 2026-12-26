@@ -15,7 +15,7 @@ gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON]
 gilt build --list-targets
-gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|both|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT
+gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT
 gilt runtime SOURCE --out OUTPUT
 EOF
 }
@@ -174,7 +174,8 @@ build_options() {
             --baseline) [ -z "$reviewed" ] || die "repeated $1"; reviewed=$2 ;;
             --target)
                 case "$2" in
-                    native|web|wasm|both|all) requested="$requested $2" ;;
+                    native|web|wasm|all) requested="$requested $2" ;;
+                    both) die "--target both was removed; use --target native --target web" ;;
                     *) die "unsupported target $2" ;;
                 esac ;;
             --emit) [ -z "$emit" ] || die "repeated $1"; emit=$2 ;;
@@ -190,7 +191,6 @@ build_options() {
             native:|native:exe|all:exe) native=1 ;;
             web:|web:module) web=1 ;;
             wasm:|wasm:module) wasm=1 ;;
-            both:) native=1 web=1 ;;
             all:) native=1 web=1 wasm=1 ;;
             all:module) web=1 wasm=1 ;;
             *) die "unsupported target $target with --emit $emit" ;;
