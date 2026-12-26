@@ -1,9 +1,10 @@
 use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path};
 
+mod arm64;
 mod evidence;
-mod linux_arm64;
 mod llvm;
+mod macos;
 
 pub fn runtime(
     source: &str,
@@ -79,6 +80,8 @@ fn list_targets() {
     println!("native module unsupported");
     println!("linux-arm64 exe direct available");
     println!("linux-arm64 module unsupported");
+    println!("macos-arm64 exe direct available");
+    println!("macos-arm64 module unsupported");
     println!("web module javascript available");
     println!("web exe unsupported");
     println!("wasm module wasm available");
@@ -136,6 +139,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         ("web", "module", false),
         ("wasm", "module", false),
         ("linux-arm64", "exe", false),
+        ("macos-arm64", "exe", false),
     ];
     for target in requested {
         let mut matched = false;
@@ -163,7 +167,7 @@ fn parse(args: &[String]) -> Result<Build<'_>, String> {
         .collect();
     if let Some(name) = backend
         && !match (targets.as_slice(), name) {
-            (["native"], "c" | "llvm") | (["linux-arm64"], "direct") => true,
+            (["native"], "c" | "llvm") | (["linux-arm64" | "macos-arm64"], "direct") => true,
             (["native"], "direct") => DIRECT,
             _ => false,
         }
@@ -226,6 +230,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         }
         if targets.contains(&"linux-arm64") {
             return Err("linux-arm64 requires scalar gilt source".into());
+        }
+        if targets.contains(&"macos-arm64") {
+            return Err("macos-arm64 requires scalar gilt source".into());
         }
         let _frontend = profile::span("web.frontend");
         compiled = web::compile(&source).map_err(|e| e.message)?;
@@ -297,21 +304,21 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         fs::write(dir.join("program.wasm"), bytes)?;
         artifacts.push(evidence::wasm(&dir)?);
     }
-    if targets.contains(&"linux-arm64") {
+    for (target, abi) in [
+        ("linux-arm64", "aarch64-linux"),
+        ("macos-arm64", "aarch64-apple-darwin"),
+    ] {
+        if !targets.contains(&target) {
+            continue;
+        }
         let path = if targets.len() == 1 {
-            "program"
+            "program".to_string()
         } else {
-            fs::create_dir(dir.join("linux-arm64"))?;
-            "linux-arm64/program"
+            fs::create_dir(dir.join(target))?;
+            format!("{target}/program")
         };
-        linux_arm64::emit(&program, &dir.join(path))?;
-        artifacts.push(evidence::artifact(
-            &dir,
-            path,
-            "linux-arm64",
-            "direct",
-            "aarch64-linux",
-        )?);
+        arm64::emit(&program, &dir.join(&path), target)?;
+        artifacts.push(evidence::artifact(&dir, &path, target, "direct", abi)?);
     }
     let entries = program
         .functions
