@@ -10,7 +10,7 @@ command -v codesign >/dev/null || fail "missing codesign for signature verificat
 xcrun --show-sdk-path || fail "missing macOS SDK for inspection"
 uname -a
 file "$1/program"
-lipo -verify_arch arm64 "$1/program" || fail "expected an ARM64 Mach-O executable"
+lipo "$1/program" -verify_arch arm64 || fail "expected an ARM64 Mach-O executable"
 otool -L "$1/program"
 codesign --verify --strict --verbose=2 "$1/program" || fail "invalid or missing ad hoc signature"
 python3 - "$1" <<'PY'
