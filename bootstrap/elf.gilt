@@ -4,6 +4,8 @@ program {
     let parameter = 0;
     let pairs = 0;
     let words[65536];
+    let integer_start = 0;
+    let integer_slots = 0;
     if from_file {
         let field = 1;
         let complete_stream = 0;
@@ -12,7 +14,11 @@ program {
             assert(length > 0);
             if byte(0) == 46 {
                 assert(length == 1);
-                complete_stream = 1;
+                if operation == 110 && integer_start == 0 {
+                    assert(field == 4+pairs*2);
+                    integer_start = field;
+                    field = 1;
+                } else { complete_stream = 1; }
             } else {
                 let i = 0;
                 let value = 0;
@@ -22,15 +28,23 @@ program {
                     value = value*10+digit_value;
                     i = i+1;
                 }
-                if field == 1 { operation = value; }
-                if field == 2 { parameter = value; }
-                if field == 3 { pairs = value; }
-                if field > 3 { words[field-4] = value; }
+                if integer_start {
+                    if field == 1 { assert(value == 200); }
+                    if field == 2 { integer_slots = value; }
+                    if field == 3 { pairs = pairs+value; }
+                    if field > 3 { words[integer_start-4+field-4] = value; }
+                } else {
+                    if field == 1 { operation = value; }
+                    if field == 2 { parameter = value; }
+                    if field == 3 { pairs = value; }
+                    if field > 3 { words[field-4] = value; }
+                }
                 field = field+1;
             }
         }
         assert(complete_stream);
         assert(operation > 0);
+        if integer_start { field = field+integer_start-4; operation = 100; }
         if operation > 2 { assert(field == 4+pairs*2); } else { assert(field == 3); }
     } else {
         parameter = arg(2);
@@ -119,6 +133,7 @@ program {
     let append = 20;
     let complete = 21;
     let last_line = 22;
+    let integer_call = 23;
 
     let call = 232;
     let equal = 132;
@@ -140,6 +155,7 @@ program {
     let start = header + 56;
     let data_start = 4325376;
     if operation == runtime { start = start+56; }
+    if integer_start { start = start+56; }
     let size = 0;
     let writing = 0;
     let done = 0;
@@ -201,6 +217,8 @@ program {
         let invoke_tagged = 104;
         let return_tagged = 105;
         let tail_call = 106;
+        let integer = 107;
+        let helper = 0;
         let arguments = 0;
         let loop_label = 0;
         let frame_size = 0;
@@ -233,10 +251,21 @@ program {
                     op = arg(cursor);
                     operand = arg(cursor+1);
                 }
+                if cursor == integer_start {
+                    helper = 1;
+                    slots = integer_slots;
+                    first_label = first_label+integer_start;
+                    label[integer_call] = saved+pc;
+                    image[pc] = 86; pc = pc+1;
+                    image[pc] = 72; image[pc+1] = 137; image[pc+2] = 230; pc = pc+3;
+                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236;
+                    assert(slots < 8192);
+                    image[pc+3] = (slots*8)%256; image[pc+4] = slots*8/256; pc = pc+7;
+                }
                 cursor = cursor+2;
                 assert(op > stream);
-                if op > tail_call {
-                    if operation == runtime {
+                if op > integer {
+                    if (operation == runtime)+helper {
                         assert(op > runtime);
                         assert(op < static_array+1);
                         if op == assign_slot { op = store_slot; }
@@ -255,6 +284,28 @@ program {
                         }
                     } else {
                         if op > remainder { assert(op > read_slot-1); }
+                    }
+                }
+                if op == integer {
+                    assert(integer_start);
+                    if operand != constant { image[pc] = 106; pc = pc+2; }
+                    image[pc] = 106; image[pc+1] = operand; pc = pc+2;
+                    image[pc] = call; branch[pc+1] = integer_call; pc = pc+5;
+                    if (operand < constant)+(operand == 64) { image[pc] = 80; pc = pc+1; }
+                }
+                if helper {
+                    if (op == read_element)+(op == write_element) { operand = operand+integer_start-4; }
+                    if op == cli_argument {
+                        image[pc] = 88; pc = pc+1;
+                        image[pc] = 255; image[pc+1] = 116; image[pc+2] = 198; image[pc+3] = 8; pc = pc+4;
+                        op = 0;
+                    }
+                    if op == print_decimal {
+                        assert(cursor == end_words);
+                        image[pc] = 88; pc = pc+1;
+                        image[pc] = 72; image[pc+1] = 137; image[pc+2] = 244; pc = pc+3;
+                        image[pc] = 94; image[pc+1] = 194; image[pc+2] = 16; pc = pc+4;
+                        op = 0;
                     }
                 }
                 if op == dispatch {
@@ -565,7 +616,7 @@ program {
                 if op == check {
                     image[pc] = 88; pc = pc+1;
                     image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
-                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = invalid; pc = pc+6;
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = trap; pc = pc+6;
                 }
                 if op == add_modulo {
                     image[pc] = 89; image[pc+1] = 88; pc = pc+2;
@@ -616,7 +667,7 @@ program {
                 }
                 if op == if_false {
                     image[pc] = 88; pc = pc+1;
-                    if operation == runtime { image[pc] = 72; pc = pc+1; }
+                    if (operation == runtime)+helper { image[pc] = 72; pc = pc+1; }
                     image[pc] = 133; image[pc+1] = 192; pc = pc+2;
                     image[pc] = 15; image[pc+1] = equal; branch[pc+2] = first_label+operand; pc = pc+6;
                 }

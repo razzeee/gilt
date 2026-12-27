@@ -1,0 +1,151 @@
+program {
+    let op = arg(1);
+    let lift = 12;
+    let add = 13;
+    let subtract = 14;
+    let multiply = 15;
+    let divide = 16;
+    let remainder = 17;
+    let base = 4294967296;
+    let stack[65536];
+    let top = stack[0];
+    let answer = 0;
+    if op == lift {
+        let value = arg(2);
+        stack[top+1] = value%base;
+        stack[top+2] = value/base;
+        let end = top+1+(value>=base);
+        stack[end+1] = 0;
+        stack[end+2] = top+1;
+        stack[0] = end+2;
+    } else {
+        let b = stack[top];
+        let nb = top-1-b;
+        let sb = stack[top-1];
+        stack[0] = b-1;
+        if op == 8 || op == 64 {
+            assert(sb == 0 && nb <= 2);
+            answer = stack[b];
+            if nb == 2 { answer = answer+base*stack[b+1]; }
+            if op == 8 { assert(answer <= 255); }
+        } else {
+            let a = stack[b-1];
+            let na = b-2-a;
+            let sa = stack[b-2];
+            let dest = a;
+            let less = na < nb;
+            let same = na == nb;
+            let i = na;
+            while op <= subtract && same && i > 0 {
+                i = i-1;
+                less = stack[a+i] < stack[b+i];
+                same = stack[a+i] == stack[b+i];
+            }
+            if op < 8 {
+                stack[0] = dest-1;
+                if sa != sb { less = sa; same = 0; }
+                else { if sa { less = less == 0 && same == 0; } }
+                if op == 2 { answer = less; }
+                if op == 3 { answer = less == 0; }
+                if op == 4 { answer = same; }
+                if op == 5 { answer = same == 0; }
+                if op == 6 { answer = less || same; }
+                if op == 7 { answer = less == 0 && same == 0; }
+            } else {
+                let result = top+1;
+                let size = na+nb;
+                let sign = sa != sb;
+                assert(op >= add && op <= remainder);
+                if op == add || op == subtract {
+                    if op == subtract { sb = sb == 0; }
+                    sign = sa;
+                    if less {
+                        sign = sb;
+                        let swap = a; a = b; b = swap;
+                        swap = na; na = nb; nb = swap;
+                    }
+                    let carry = sa != sb;
+                    i = 0;
+                    while i < na {
+                        let digit = 0;
+                        if i < nb { digit = stack[b+i]; }
+                        if sa != sb { digit = base-1-digit; }
+                        let sum = stack[a+i]+digit+carry;
+                        stack[result+i] = sum%base;
+                        carry = sum/base;
+                        i = i+1;
+                    }
+                    size = na;
+                    if sa == sb && carry { stack[result+size] = carry; size = size+1; }
+                }
+                if op == multiply {
+                    i = 0;
+                    while i < size { stack[result+i] = 0; i = i+1; }
+                    i = 0;
+                    while i < na {
+                        let carry = 0;
+                        let j = 0;
+                        while j < nb {
+                            let product = stack[a+i]*stack[b+j]+stack[result+i+j]+carry;
+                            stack[result+i+j] = product%base;
+                            carry = product/base;
+                            j = j+1;
+                        }
+                        stack[result+i+nb] = carry;
+                        i = i+1;
+                    }
+                }
+                if op == divide || op == remainder {
+                    assert(nb > 1 || stack[b] != 0);
+                    let rem = result+na;
+                    i = 0;
+                    while i < nb { stack[rem+i] = 0; i = i+1; }
+                    i = na;
+                    while i > 0 {
+                        i = i-1;
+                        let bit = base/2;
+                        let quotient = 0;
+                        while bit {
+                            let carry = stack[a+i]/bit%2;
+                            let j = 0;
+                            while j < nb {
+                                let shifted = stack[rem+j]*2+carry;
+                                stack[rem+j] = shifted%base;
+                                carry = shifted/base;
+                                j = j+1;
+                            }
+                            let take = carry;
+                            if carry == 0 {
+                                while j && stack[rem+j-1] == stack[b+j-1] { j = j-1; }
+                                take = j == 0 || stack[rem+j-1] > stack[b+j-1];
+                            }
+                            if take {
+                                quotient = quotient+bit;
+                                carry = 1;
+                                j = 0;
+                                while j < nb {
+                                    let diff = stack[rem+j]+(base-1-stack[b+j])+carry;
+                                    stack[rem+j] = diff%base;
+                                    carry = diff/base;
+                                    j = j+1;
+                                }
+                            }
+                            bit = bit/2;
+                        }
+                        stack[result+i] = quotient;
+                    }
+                    size = na;
+                    if op == remainder { result = rem; size = nb; sign = sa; }
+                }
+                while size > 1 && stack[result+size-1] == 0 { size = size-1; }
+                if size == 1 && stack[result] == 0 { sign = 0; }
+                i = 0;
+                while i < size { stack[dest+i] = stack[result+i]; i = i+1; }
+                stack[dest+size] = sign;
+                stack[dest+size+1] = dest;
+                stack[0] = dest+size+1;
+            }
+        }
+    }
+    print(answer);
+}

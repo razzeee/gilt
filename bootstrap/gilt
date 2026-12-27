@@ -76,8 +76,8 @@ Helpers may follow callers. Entry indices follow source order, start at zero and
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
 Option<T> accepts those scalar types. Use match, None (0 0) and Some(x) (1 x).
 Result<T,E> accepts any two scalar types. Encode Ok(x) as 0 x and Err(e) as 1 e.
-The executable checks requires in order. For +, - and * the compiler must
-bound every intermediate result within u64 using literals and parameter ranges.
+The executable checks requires in order using signed mathematical integers.
+Function bodies still check each operation against its unsigned type.
 Scalar functions can use decreases with one self-call as a whole branch of the outer if.
 Send a decimal index and its arguments separated by whitespace. Clean EOF exits 0.
 Bad input or a failed precondition exits 4 and preserves earlier replies.
@@ -112,6 +112,9 @@ evidence() {
     case "$checksum" in /*) ;; *) checksum=$PWD/$checksum ;; esac
     (cd "$root" && "$checksum" gilt compiler scan pure elf lower scalar.h scalar.mjs \
         scalar.smt2 baseline native_io.c runtime.c) > "$tmp/components"
+    if [ -f "$tmp/integer.events" ]; then
+        (cd "$root" && "$checksum" integer.gilt) >> "$tmp/components"
+    fi
     if [ -n "$build_source" ]; then
         (cd "$root" && "$checksum" project samples) >> "$tmp/components"
     elif [ "$1" = runtime ] && [ "$backend" = c ]; then
@@ -193,7 +196,8 @@ bootstrap() {
     dir=$tmp/out
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
-       "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" "$runtime" "$io" "$dir/"
+       "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
+       "$root/integer.gilt" "$runtime" "$io" "$dir/"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         for tool in compiler scan rules tables pure elf lower baseline samples project; do
@@ -1543,6 +1547,11 @@ case ${1:-} in
                 read -r start end reason < "$tmp/operation" || die "$source: direct lowering failed"
                 diagnostic "$source" "$tmp/input" "$start" "$end" "$reason"
             }
+            read -r mode < "$tmp/operation"
+            if [ "$mode" = 110 ]; then
+                "$root/scan" "$root/integer.gilt" 0 1 > "$tmp/integer.events"
+                "$root/lower" "$root/integer.gilt" "$tmp/integer.events" >> "$tmp/operation"
+            fi
             "$root/elf" 0 "$tmp/operation" > "$tmp/out/program" || die "direct: cannot emit program: $source"
             chmod +x "$tmp/out/program"
             echo "backend: direct" >&2

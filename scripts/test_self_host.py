@@ -828,31 +828,69 @@ test exhausted { remaining(5,6)==0 }
         for x in range(128):
             rejected = run(program, input=f"0 {x}\n")
             self.assertEqual((rejected.returncode, rejected.stdout), (4, ""))
-        for condition in ["x-1<x", "x*2>=x", "x+1>0"]:
-            self.trusted.write_text(f"fn echo(x:u64)->u64 requires {condition}; {{x}}")
-            self.source.write_bytes(self.trusted.read_bytes())
-            out = self.work / "unsafe"
-            failed = run(self.tool, "build", self.source, "--baseline", self.trusted,
-                         "--backend", "direct", "--out", out)
-            self.assertIn("unsupported arithmetic in requires", failed.stderr)
-            self.assertFalse(out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
-    def test_direct_rejects_unbounded_precondition_arithmetic(self):
-        self.trusted.write_text("fn echo(x:u64)->u64 requires x+1>x; {x}")
+    def test_direct_mathematical_preconditions(self):
+        self.trusted.write_text(f"""
+fn echo(x:u64)->u64 requires x-1<x && x+1>x && x*2>=x; {{x}}
+fn beyond(x:u64)->u64 requires x+1>{MAX}; {{x}}
+fn negative(x:u64)->u64 requires x-1<0; {{x}}
+""")
         self.source.write_bytes(self.trusted.read_bytes())
-        failed = self.build(("--backend", "direct"), env=self.direct_env())
-        self.assertIn("unsupported arithmetic in requires", failed.stderr)
-        self.assertIn(f"{self.source}: direct:", failed.stderr)
-        self.assertIn("bytes 29..32: x+1", failed.stderr)
-        report = self.build(("--backend", "direct", "--json"))
-        self.assertEqual(report.returncode, 2)
-        error, = json.loads(report.stdout)["diagnostics"]
-        self.assertEqual(error["source"], str(self.source))
-        self.assertEqual(error["expression"], "x+1")
-        self.assertNotIn(".gilt.", report.stderr + report.stdout)
-        self.assertNotEqual(failed.returncode, 0)
+        self.build(("--backend", "direct"), env=self.direct_env(), check=True)
+        program = self.out / "program"
+        for bad in [f"1 {MAX-1}", "2 1"]:
+            result = run(program, input=f"0 0\n0 {MAX}\n1 {MAX}\n2 0\n{bad}\n")
+            self.assertEqual((result.returncode, result.stdout), (4, f"0\n{MAX}\n{MAX}\n0\n"))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_signed_products_and_division(self):
+        self.trusted.write_text(f"""
+fn product(x:u64,y:u64)->u64
+  requires (0-x)*y*x < (0-{MAX})*{MAX};
+{{y}}
+fn divide(x:u64,y:u64)->u64
+  requires y!=0;
+  requires (0-x)/(0-y)==2 && (0-x)%y==0-1;
+{{x}}
+fn wide(x:u64)->u64
+  requires x==0 || (x*x+x)/x==x+1 && (x*x+x)%(x+1)==0;
+{{x}}
+""")
+        self.source.write_bytes(self.trusted.read_bytes())
+        self.build(("--backend", "direct"), env=self.direct_env(), check=True)
+        program = self.out / "program"
+        for x, y in [(MAX, MAX), (MAX, 1), (MAX, 2), (2**32, MAX-1),
+                     (2**32+1, MAX-1), (0, MAX), (2**48+7, 2**32+1)]:
+            result = run(program, input=f"0 {x} {y}\n")
+            expected = (0, f"{y}\n") if x*x*y > MAX*MAX else (4, "")
+            self.assertEqual((result.returncode, result.stdout), expected, (x, y))
+        for bad in ["1 1 0", "1 4 2", "1 7 2"]:
+            result = run(program, input=f"2 0\n2 {MAX}\n1 {MAX} {MAX//2}\n1 5 2\n{bad}\n")
+            self.assertEqual((result.returncode, result.stdout), (4, f"0\n{MAX}\n{MAX}\n5\n"))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_large_contract_literals_and_calls(self):
+        reviewed = f"""
+fn echo(x:u64)->u64 requires x+1<=18446744073709551616; {{x}}
+fn check(x:u64)->u64
+  requires x*x*x>={MAX**3};
+  requires (0-x)+echo((x+1)-1)==0;
+{{x}}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        env = self.direct_env()
+        self.build(("--backend", "direct"), env=env, check=True)
+        result = run(self.out / "program", input=f"1 {MAX}\n1 {MAX-1}\n")
+        self.assertEqual((result.returncode, result.stdout), (4, f"{MAX}\n"))
+        shutil.rmtree(self.out)
+        self.source.write_text(reviewed.replace("{x}", "{(x+1)-1}"))
+        failed = self.build(("--backend", "direct"), env=env)
+        self.assertIn("solver: sat", failed.stderr)
         self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",

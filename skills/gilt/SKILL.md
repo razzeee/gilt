@@ -468,8 +468,9 @@ Runtime checks remain.
   results, use `decreases` on an unsigned parameter and one self-call as
   a whole branch of the outer `if`. Arguments can call nonrecursive helpers.
   The executable checks the decrease and updates all arguments together.
-  It checks `requires` in source order. For `+`, `-` and `*` in these clauses,
-  parameter ranges and literals must bound each intermediate result within `u64`.
+  It checks `requires` in source order using signed mathematical integers.
+  Intermediate values can be negative or exceed `u64`. Arguments must fit
+  the callee's parameter types. Function bodies still use checked arithmetic.
   Send the decimal index and arguments separated by whitespace. Clean EOF
   exits 0. Invalid or incomplete input and failed preconditions exit 4,
   with only earlier replies on stdout.

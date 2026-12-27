@@ -630,21 +630,21 @@ argument or failed precondition stops the program with status 4. Earlier
 replies remain on stdout. The failing record produces no reply.
 
 The executable checks `requires` in source order before it runs the body,
-even after proof. You can guard a division with an earlier clause. The
-standalone direct backend accepts `+`, `-` and `*` in preconditions when
-literal values and parameter ranges establish that every intermediate
-result fits `u64`. For example, `x * 2 + 1 > 255` works for `x: u8`.
-The same expression with `x: u64` fails to build because the multiplication
-can exceed `u64`.
+even after proof. You can guard a division with an earlier clause.
+Preconditions use signed mathematical integers. For `x: u64`, `x - 1`
+can be negative and `x + 1` can exceed `u64`. Function arguments must
+still fit the declared parameter types. The body checks each operation
+against its unsigned type.
 
 ```sh
-echo 'fn ratio(x:u8)->u8 requires x!=0; requires 100/x>=2; {100/x}' > ratio-review.gilt
+echo 'fn ratio(x:u64)->u64 requires x!=0; requires (x+1)/x>=1; {100/x}' > ratio-review.gilt
 cp ratio-review.gilt ratio.gilt
 gilt build ratio.gilt --baseline ratio-review.gilt --backend direct --out ratio
-printf '0 50\n0 0\n' | ratio/program
+printf '0 18446744073709551615\n0 0\n' | ratio/program
 ```
 
-The first record prints `2`. The second fails the first precondition
+The first record prints `0`. Its precondition adds one to the largest
+`u64` without wrapping. The second record fails the first precondition
 and exits with status 4 before dividing by zero.
 
 `if` evaluates only the selected branch. `&&` and `||` skip the right
