@@ -498,6 +498,14 @@ Runtime checks remain.
   `function`, `expression` and `input` on failure. Require `translation_validation`
   to be `passed` and match both digests to the build. Keep the JSON report
   separate from source proof and execution results.
+- For a linked Linux x86-64 LLVM comparison such as `x < 42` in one
+  `u8 -> bool` function without `requires`, use `--backend llvm` with
+  `--require-translation-validation`. Check the unoptimized image with
+  `clang -O0 OUT/program.ll -o debug` and `gilt validate-translation SOURCE debug`.
+  The checker covers all 256 inputs for two fixed Clang 21.1.8 layouts.
+  Inspect `entry_linkage` for `call` or `inline` and `translation_trust`
+  for startup, decimal input and libc assumptions. Other layouts can
+  return `unsupported`. Execution and certificate replay remain separate.
 - For one `u64` argument and a `u64` result, the same commands check
   straight-line expressions of up to 256 nodes with literals, the argument
   and checked `+`, `-`, `*`, `/` and `%`. Omit calls and `requires`.

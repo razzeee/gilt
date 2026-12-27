@@ -952,6 +952,47 @@ and decoded instructions. A pass trusts Z3's `unsat` answer and covers all
 Missing or inconclusive solver results block validation. The `u64` check
 has a 10-second limit even if the build allows more time.
 
+### Check a linked LLVM comparison
+
+```sh
+echo 'fn small(x: u8) -> bool ensures result == (x < 42); { x < 42 }' > small.gilt
+gilt baseline small.gilt --out small.json
+gilt build small.gilt --baseline small.json --backend llvm --out small-app \
+  --require-translation-validation
+gilt validate-translation small.gilt small-app/program
+clang -O0 small-app/program.ll -o small-debug
+gilt validate-translation small.gilt small-debug
+```
+
+The LLVM build uses `-O2`. The last two commands link and check the same
+IR at `-O0`. Validation reads only the source and final executable. It
+checks one `u8 -> bool` function without calls or preconditions. The body
+must compare the argument with a literal. The decoder accepts a 64-bit
+`cmp` with a sign-extended byte immediate followed by `setb`, `setae`,
+`sete`, `setne`, `setbe` or `seta`. It compares the result with the
+interpreter for all 256 inputs.
+
+`llvm-linux-x86_64-u8-v1` accepts two fixed Linux PIE layouts produced
+with Clang 21.1.8 and GNU ld 2.47.20260726. The checker follows the ELF
+entry to `main`. For entry zero, `entry_linkage` identifies the call
+through `%rdi` and `%rax` at `-O0` or the inline comparison of `%r14`
+that sets `%sil` at `-O2`. `runner_sha256` pins the bytes through the
+last file-backed load segment except the GNU build ID and the decoded
+instructions. To audit that digest, concatenate the file ranges
+`0..0x328`, `0x33c..start` and `end..0x2034` with exclusive ends.
+The decoded range `start..end` is `0x1350..0x135d` for the call and
+`0x12a9..0x12b3` for the inline comparison. Other layouts, including different startup code, return
+`unsupported`. The artifact digest covers the entire file.
+
+The check trusts Linux startup, the dynamic linker, the fixed decimal
+runner and libc `getchar`, `printf`, `ferror`, `fflush` and `exit`.
+It assumes successful I/O for one record such as `0 42` followed by LF
+and EOF. To replay this input on a trusted build, run
+`printf '0 42\n' | small-app/program`. Expect `0` and exit status 0.
+Translation validation leaves execution and certificate replay at `not-run`.
+
+### Require validation before publication
+
 With `--require-translation-validation`, the production compiler publishes
 the output directory only if every artifact passes. The build JSON keeps
 `source_proof` separate and records each artifact's path, digest and
