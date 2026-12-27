@@ -939,31 +939,82 @@ counts these inputs on success. Each simulation starts at the entry point with o
 such as `0 255` followed by EOF. It assumes successful reads and full
 writes. It does not cover malformed input or multiple records.
 
-For a single `u64` argument and a `u64` result, use the same commands:
+For `u64` arguments, check a division with an entry condition:
 
 ```sh
-echo 'fn half(x: u64) -> u64 ensures result > 0; { x / 2 + 1 }' > half.gilt
-gilt baseline half.gilt --out half.json
-gilt build half.gilt --baseline half.json --backend direct --out half-app \
+echo 'fn ratio(x: u64, d: u64) -> u64 requires d != 0; ensures true; { x / d }' > ratio.gilt
+gilt baseline ratio.gilt --out ratio.json
+gilt build ratio.gilt --baseline ratio.json --backend direct --out ratio-app \
   --require-translation-validation
-gilt validate-translation half.gilt half-app/program
+gilt validate-translation ratio.gilt ratio-app/program
 ```
 
-The checker accepts one function without preconditions or calls. Its body
-can contain the argument, `u64` literals and checked `+`, `-`, `*`, `/`
-and `%`. Both the source and decoded computation have a limit of 256
-operations each, including each literal and argument use.
+The checker accepts one function with 1 to 16 `u64` arguments and a `u64`
+or `bool` result. Use comparisons, `!`, `if`, `&&` and `||`. The body
+can also use checked `+`, `-`, `*`, `/` and `%`. Omit calls and arithmetic
+in `requires`. The source and decoded computation each have a limit of
+256 operations, including literals and argument uses.
+
+The checker asks Z3 separately whether the preconditions admit an input.
+An impossible entry condition fails validation. For `ratio`, `0 9 2`
+prints `4`, while `0 9 0` exits 4 without output. An arithmetic trap on
+an admitted input must exit 3. Standalone validation checks that the
+executable preserves such traps. The build also requires a source proof
+that no admitted input traps.
 
 The checker matches the fixed decimal input and output routines byte for
 byte and checks the branch targets that connect them to the computation.
-It trusts these routines for one record such as `0 18446744073709551615`
+It trusts these routines for one record such as `0 18446744073709551615 2`
 followed by LF and EOF, with successful reads and full writes. It asks Z3
-whether any input gives different results or arithmetic traps in the source
-and decoded instructions. A pass trusts Z3's `unsat` answer and covers all
-`2^64` inputs. The report gives `inputs_checked` as the decimal string
-`"18446744073709551616"` and records `certificate_replay: not-run`.
+whether any input gives different results or exit statuses in the source
+and decoded instructions. A pass trusts Z3's answers and records
+`translation_admission: sat` and `certificate_replay: not-run`.
+`inputs_checked` counts all input tuples as a decimal string, including
+rejected inputs. For `ratio` this is `2^128`. A disagreement reports
+multiple arguments as an array in declaration order.
 Missing or inconclusive solver results block validation. The `u64` check
 has a 10-second limit even if the build allows more time.
+
+### Check a linked LLVM comparison
+
+```sh
+echo 'fn small(x: u8) -> bool ensures result == (x < 42); { x < 42 }' > small.gilt
+gilt baseline small.gilt --out small.json
+gilt build small.gilt --baseline small.json --backend llvm --out small-app \
+  --require-translation-validation
+gilt validate-translation small.gilt small-app/program
+clang -O0 small-app/program.ll -o small-debug
+gilt validate-translation small.gilt small-debug
+```
+
+The LLVM build uses `-O2`. The last two commands link and check the same
+IR at `-O0`. Validation reads only the source and final executable. It
+checks one `u8 -> bool` function without calls or preconditions. The body
+must compare the argument with a literal. The decoder accepts a 64-bit
+`cmp` with a sign-extended byte immediate followed by `setb`, `setae`,
+`sete`, `setne`, `setbe` or `seta`. It compares the result with the
+interpreter for all 256 inputs.
+
+`llvm-linux-x86_64-u8-v1` accepts two fixed Linux PIE layouts produced
+with Clang 21.1.8 and GNU ld 2.47.20260726. The checker follows the ELF
+entry to `main`. For entry zero, `entry_linkage` identifies the call
+through `%rdi` and `%rax` at `-O0` or the inline comparison of `%r14`
+that sets `%sil` at `-O2`. `runner_sha256` pins the bytes through the
+last file-backed load segment except the GNU build ID and the decoded
+instructions. To audit that digest, concatenate the file ranges
+`0..0x328`, `0x33c..start` and `end..0x2034` with exclusive ends.
+The decoded range `start..end` is `0x1350..0x135d` for the call and
+`0x12a9..0x12b3` for the inline comparison. Other layouts, including different startup code, return
+`unsupported`. The artifact digest covers the entire file.
+
+The check trusts Linux startup, the dynamic linker, the fixed decimal
+runner and libc `getchar`, `printf`, `ferror`, `fflush` and `exit`.
+It assumes successful I/O for one record such as `0 42` followed by LF
+and EOF. To replay this input on a trusted build, run
+`printf '0 42\n' | small-app/program`. Expect `0` and exit status 0.
+Translation validation leaves execution and certificate replay at `not-run`.
+
+### Require validation before publication
 
 With `--require-translation-validation`, the production compiler publishes
 the output directory only if every artifact passes. The build JSON keeps

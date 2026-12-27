@@ -503,12 +503,22 @@ Runtime checks remain.
   `function`, `expression` and `input` on failure. Require `translation_validation`
   to be `passed` and match both digests to the build. Keep the JSON report
   separate from source proof and execution results.
-- For one `u64` argument and a `u64` result, the same commands check
-  straight-line expressions of up to 256 nodes with literals, the argument
-  and checked `+`, `-`, `*`, `/` and `%`. Omit calls and `requires`.
-  The checker matches the fixed decimal runner and compares decoded effects
-  with source bit-vectors for all `2^64` inputs. It trusts Z3 and reports
-  `certificate_replay: not-run`. The time limit is at most 10 seconds.
+- For 1 to 16 `u64` arguments and a `u64` or `bool` result, use comparisons,
+  `!`, `if`, `&&`, `||` and checked `+`, `-`, `*`, `/` and `%`. Omit calls
+  and arithmetic in `requires`. The checker trusts the fixed decimal runner
+  and Z3. It checks admission separately and compares results, rejected
+  inputs with exit 4 and arithmetic traps with exit 3 across all input tuples.
+  Expect `translation_admission: sat` and `certificate_replay: not-run`.
+  Allow up to 256 operations each for source and decoded code and 10 seconds
+  for the whole check.
+- For a linked Linux x86-64 LLVM comparison such as `x < 42` in one
+  `u8 -> bool` function without `requires`, use `--backend llvm` with
+  `--require-translation-validation`. Check the unoptimized image with
+  `clang -O0 OUT/program.ll -o debug` and `gilt validate-translation SOURCE debug`.
+  The checker covers all 256 inputs for two fixed Clang 21.1.8 layouts.
+  Inspect `entry_linkage` for `call` or `inline` and `translation_trust`
+  for startup, decimal input and libc assumptions. Other layouts can
+  return `unsupported`. Execution and certificate replay remain separate.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8` or
   `bool -> bool` function returning the argument or a literal of the same

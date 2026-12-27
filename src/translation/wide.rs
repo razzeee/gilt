@@ -23,10 +23,10 @@ const SOLVER: Failure = (
 const MAX_OPS: usize = 256;
 
 const PRINT: &[u8] = &[
-    0x58, 0x48, 0x83, 0xc6, 31, 0xc6, 6, 10, 0xb9, 10, 0, 0, 0, 0x31, 0xd2, 0x48, 0xf7, 0xf1, 0x80,
-    0xc2, 48, 0x48, 0xff, 0xce, 0x88, 0x16, 0x48, 0x85, 0xc0, 0x0f, 0x85, 0xea, 0xff, 0xff, 0xff,
-    0x48, 0x8d, 0x54, 0x24, 32, 0x48, 0x29, 0xf2, 0xbf, 1, 0, 0, 0, 0x89, 0xf8, 0x0f, 5, 0x39,
-    0xd0, 0x0f, 0x84,
+    0x48, 0x83, 0xc6, 31, 0xc6, 6, 10, 0xb9, 10, 0, 0, 0, 0x31, 0xd2, 0x48, 0xf7, 0xf1, 0x80, 0xc2,
+    48, 0x48, 0xff, 0xce, 0x88, 0x16, 0x48, 0x85, 0xc0, 0x0f, 0x85, 0xea, 0xff, 0xff, 0xff, 0x48,
+    0x8d, 0x54, 0x24, 32, 0x48, 0x29, 0xf2, 0xbf, 1, 0, 0, 0, 0x89, 0xf8, 0x0f, 5, 0x39, 0xd0,
+    0x0f, 0x84,
 ];
 const INVALID: &[u8] = &[0xbd, 4, 0, 0, 0, 0xe9, 5, 0, 0, 0];
 const TRAP_AND_EXIT: &[u8] = &[0xbd, 3, 0, 0, 0, 0x89, 0xef, 0xb8, 60, 0, 0, 0, 0x0f, 5];
@@ -41,16 +41,22 @@ const READ_DECIMAL: &[u8] = &[
     2, 0, 0, 0, 0xb0, 32, 0xc3, 0xff, 0xc8, 0xc3,
 ];
 
-fn branch(code: &[u8], at: usize, target: usize) -> Result<(), Failure> {
+fn destination(code: &[u8], at: usize) -> Result<usize, Failure> {
     let rel = i32::from_le_bytes(code.get(at..at + 4).ok_or(UNKNOWN)?.try_into().unwrap());
-    if (at + 4).checked_add_signed(rel as isize) != Some(target) {
+    (at + 4).checked_add_signed(rel as isize).ok_or(UNKNOWN)
+}
+
+fn branch(code: &[u8], at: usize, target: usize) -> Result<(), Failure> {
+    if destination(code, at)? != target {
         return Err(UNKNOWN);
     }
     Ok(())
 }
 
 enum Op {
-    Input,
+    Input(usize),
+    Select(Vec<Op>, Vec<Op>, bool),
+    Check { normal: bool, exit: u8 },
     Literal(u64),
     Binary(Arithmetic),
 }
@@ -62,15 +68,21 @@ enum Arithmetic {
     Multiply,
     Divide,
     Remainder,
+    Compare(u8),
 }
 
-fn decode(code: &[u8]) -> Result<Vec<Op>, Failure> {
+fn decode(code: &[u8], arity: usize) -> Result<Vec<Op>, Failure> {
     let before_read = code.strip_suffix(READ_DECIMAL).ok_or(UNKNOWN)?;
     let before_trap = before_read.strip_suffix(TRAP_AND_EXIT).ok_or(UNKNOWN)?;
     let before_invalid = before_trap.strip_suffix(INVALID).ok_or(UNKNOWN)?;
     let restart = before_invalid.len().checked_sub(4).ok_or(UNKNOWN)?;
     branch(code, restart, 0)?;
-    let body = code[..restart].strip_suffix(PRINT).ok_or(UNKNOWN)?;
+    let tail = code[..restart].strip_suffix(PRINT).ok_or(UNKNOWN)?;
+    let (body, slots) = match tail.strip_suffix(&[0x58, 0x48, 0x89, 0xf4]) {
+        Some(body) => (body, arity),
+        None if arity == 1 => (tail.strip_suffix(&[0x58]).ok_or(UNKNOWN)?, 0),
+        _ => return Err(UNKNOWN),
+    };
     if !body.starts_with(&[
         0x48, 0x89, 0xe6, 0x31, 0xff, 0xba, 1, 0, 0, 0, 0x31, 0xed, 0xe8,
     ]) || body.get(17..22) != Some(&[0x48, 0x85, 0xdb, 0x0f, 0x85])
@@ -82,19 +94,84 @@ fn decode(code: &[u8]) -> Result<Vec<Op>, Failure> {
     branch(body, 22, before_invalid.len())?;
     branch(body, 32, before_read.len())?;
     let mut pc = 36;
+    for slot in 0..slots {
+        if slot > 0 {
+            if body.get(pc) != Some(&0xe8) {
+                return Err(UNKNOWN);
+            }
+            branch(body, pc + 1, before_read.len())?;
+            pc += 5;
+        }
+        if body.get(pc) != Some(&0x53) {
+            return Err(UNKNOWN);
+        }
+        pc += 1;
+    }
+    let mut budget = MAX_OPS;
+    block(body, pc, slots, before_trap.len(), &mut budget)
+}
+
+fn block(
+    body: &[u8],
+    mut pc: usize,
+    slots: usize,
+    trap: usize,
+    budget: &mut usize,
+) -> Result<Vec<Op>, Failure> {
     let mut ops = Vec::new();
     while pc < body.len() {
-        if ops.len() == MAX_OPS {
-            return Err(LIMIT);
-        }
+        *budget = budget.checked_sub(1).ok_or(LIMIT)?;
         let (op, size) = match &body[pc..] {
-            [0x53, ..] => (Op::Input, 1),
+            [0x53, ..] => (Op::Input(slots.saturating_sub(1)), 1),
+            [0xff, 0xb6, offset @ ..] if offset.len() >= 4 => {
+                let displacement = i32::from_le_bytes(offset[..4].try_into().unwrap());
+                let slot = (0..slots)
+                    .find(|i| displacement == -8 * (*i as i32 + 1))
+                    .ok_or(UNKNOWN)?;
+                (Op::Input(slot), 6)
+            }
+            [
+                0x59,
+                0x58,
+                0x48,
+                0x39,
+                0xc8,
+                0x0f,
+                cc @ 0x92..=0x97,
+                0xc0,
+                0x0f,
+                0xb6,
+                0xc0,
+                0x50,
+                ..,
+            ] => (Op::Binary(Compare(cc - 0x90)), 12),
+            [0x58, 0x85, 0xc0, 0x0f, cc @ (0x84 | 0x85), ..] => {
+                let other = destination(body, pc + 5)?;
+                if other == trap || other == trap - INVALID.len() {
+                    ops.push(Op::Check {
+                        normal: *cc == 0x84,
+                        exit: if other == trap { 3 } else { 4 },
+                    });
+                    pc += 9;
+                    continue;
+                }
+                if other < pc + 14 || other > body.len() || body[other - 5] != 0xe9 {
+                    return Err(UNKNOWN);
+                }
+                let end = destination(body, other - 4)?;
+                if end < other || end > body.len() {
+                    return Err(UNKNOWN);
+                }
+                let yes = block(&body[..other - 5], pc + 9, slots, trap, budget)?;
+                let no = block(&body[..end], other, slots, trap, budget)?;
+                (Op::Select(yes, no, *cc == 0x84), end - pc)
+            }
             [0x48, 0xb8, imm @ ..] if imm.get(8) == Some(&0x50) => (
                 Op::Literal(u64::from_le_bytes(imm[..8].try_into().unwrap())),
                 11,
             ),
             [0x59, 0x58, 0x48, op, reg, 0x0f, 0x82, _, _, _, _, 0x50, ..] => {
-                branch(body, pc + 7, before_trap.len())?;
+                branch(body, pc + 7, trap)?;
                 let arithmetic = match (*op, *reg) {
                     (1, 0xc8) => Add,
                     (0x29, 0xc8) => Subtract,
@@ -122,7 +199,7 @@ fn decode(code: &[u8]) -> Result<Vec<Op>, Failure> {
                 0xf1,
                 tail @ ..,
             ] => {
-                branch(body, pc + 7, before_trap.len())?;
+                branch(body, pc + 7, trap)?;
                 match tail {
                     [0x50, ..] => (Op::Binary(Divide), 17),
                     [0x48, 0x89, 0xd0, 0x50, ..] => (Op::Binary(Remainder), 20),
@@ -140,14 +217,24 @@ fn decode(code: &[u8]) -> Result<Vec<Op>, Failure> {
 #[derive(Default)]
 struct Formula {
     declarations: String,
-    traps: Vec<String>,
+    exits: Vec<(String, u8)>,
     count: usize,
 }
 
 impl Formula {
-    fn source(&mut self, expr: &syntax::Expr, arg: &str) -> Result<String, Failure> {
-        let unsupported = ("unsupported", "expected straight-line u64 arithmetic");
-        if expr.ty != Some(Type::U64) {
+    fn source(
+        &mut self,
+        expr: &syntax::Expr,
+        f: &syntax::Function,
+        path: &str,
+    ) -> Result<String, Failure> {
+        let unsupported = (
+            "unsupported",
+            "expected guarded u64 arithmetic without calls",
+        );
+        if !matches!(expr.ty, Some(Type::U64 | Type::Bool))
+            && !matches!(expr.kind, Kind::Number(_) | Kind::Name(_))
+        {
             return Err(unsupported);
         }
         self.count += 1;
@@ -155,16 +242,39 @@ impl Formula {
             return Err(LIMIT);
         }
         let id = self.count;
-        match &expr.kind {
-            Kind::Name(name) if name == arg => Ok("x".into()),
-            Kind::Number(n) => Ok(format!(
-                "(_ bv{} 64)",
-                u64::try_from(n).map_err(|_| unsupported)?
-            )),
+        let value = match &expr.kind {
+            Kind::Name(name) => {
+                return f
+                    .params
+                    .iter()
+                    .position(|(arg, _)| arg == name)
+                    .map(|i| format!("x{i}"))
+                    .ok_or(unsupported);
+            }
+            Kind::Bool(b) => return Ok(format!("(_ bv{} 64)", u8::from(*b))),
+            Kind::Number(n) => {
+                return Ok(format!(
+                    "(_ bv{} 64)",
+                    u64::try_from(n).map_err(|_| unsupported)?
+                ));
+            }
+            Kind::Not(x) => format!("(bvxor {} (_ bv1 64))", self.source(x, f, path)?),
+            Kind::If(c, a, b) => {
+                let c = self.source(c, f, path)?;
+                let yes = self.source(a, f, &format!("(and {path} (= {c} (_ bv1 64)))"))?;
+                let no = self.source(b, f, &format!("(and {path} (= {c} (_ bv0 64)))"))?;
+                format!("(ite (= {c} (_ bv1 64)) {yes} {no})")
+            }
+            Kind::Binary(op, a, b) if op == "&&" || op == "||" => {
+                let a = self.source(a, f, path)?;
+                let take = format!("(= {a} (_ bv{} 64))", u8::from(op == "&&"));
+                let b = self.source(b, f, &format!("(and {path} {take})"))?;
+                format!("(ite {take} {b} {a})")
+            }
             Kind::Binary(op, a, b) => {
-                let a = self.source(a, arg)?;
-                let b = self.source(b, arg)?;
-                let value = match op.as_str() {
+                let a = self.source(a, f, path)?;
+                let b = self.source(b, f, path)?;
+                match op.as_str() {
                     "+" | "-" | "*" => {
                         let op = match op.as_str() {
                             "+" => "bvadd",
@@ -172,30 +282,63 @@ impl Formula {
                             _ => "bvmul",
                         };
                         self.declarations.push_str(&format!("(define-fun w{id} () (_ BitVec 128) ({op} ((_ zero_extend 64) {a}) ((_ zero_extend 64) {b})))\n"));
-                        self.traps
-                            .push(format!("(bvugt w{id} (_ bv18446744073709551615 128))"));
+                        self.exits.push((
+                            format!("(and {path} (bvugt w{id} (_ bv18446744073709551615 128)))"),
+                            3,
+                        ));
                         format!("((_ extract 63 0) w{id})")
                     }
                     "/" | "%" => {
                         let op = if op == "/" { "bvudiv" } else { "bvurem" };
-                        self.traps.push(format!("(= {b} (_ bv0 64))"));
+                        self.exits
+                            .push((format!("(and {path} (= {b} (_ bv0 64)))"), 3));
                         format!("({op} {a} {b})")
                     }
-                    _ => return Err(unsupported),
-                };
-                self.declarations
-                    .push_str(&format!("(define-fun s{id} () (_ BitVec 64) {value})\n"));
-                Ok(format!("s{id}"))
+                    cmp => {
+                        let pred = match cmp {
+                            "==" => "=",
+                            "!=" => "distinct",
+                            "<" => "bvult",
+                            ">" => "bvugt",
+                            "<=" => "bvule",
+                            ">=" => "bvuge",
+                            _ => return Err(unsupported),
+                        };
+                        format!("(ite ({pred} {a} {b}) (_ bv1 64) (_ bv0 64))")
+                    }
+                }
             }
-            _ => Err(unsupported),
-        }
+            _ => return Err(unsupported),
+        };
+        self.declarations
+            .push_str(&format!("(define-fun s{id} () (_ BitVec 64) {value})\n"));
+        Ok(format!("s{id}"))
     }
 
-    fn machine(&mut self, ops: &[Op]) -> Result<String, Failure> {
+    fn machine(&mut self, ops: &[Op], path: &str) -> Result<String, Failure> {
         let mut stack = Vec::new();
-        for (i, op) in ops.iter().enumerate() {
+        for op in ops {
+            self.count += 1;
+            let i = self.count;
             let value = match op {
-                Op::Input => "x".to_string(),
+                Op::Input(slot) => format!("x{slot}"),
+                Op::Check { normal, exit } => {
+                    let c = stack.pop().ok_or(UNKNOWN)?;
+                    let pred = if *normal { "=" } else { "distinct" };
+                    self.exits.push((
+                        format!("(and {path} ({pred} ((_ extract 31 0) {c}) (_ bv0 32)))"),
+                        *exit,
+                    ));
+                    continue;
+                }
+                Op::Select(yes, no, normal) => {
+                    let c = stack.pop().ok_or(UNKNOWN)?;
+                    let pred = if *normal { "distinct" } else { "=" };
+                    let take = format!("({pred} ((_ extract 31 0) {c}) (_ bv0 32))");
+                    let a = self.machine(yes, &format!("(and {path} {take})"))?;
+                    let b = self.machine(no, &format!("(and {path} (not {take}))"))?;
+                    format!("(ite {take} {a} {b})")
+                }
                 Op::Literal(n) => format!("(_ bv{n} 64)"),
                 Op::Binary(arithmetic) => {
                     let b = stack.pop().ok_or(UNKNOWN)?;
@@ -211,8 +354,16 @@ impl Formula {
                         ),
                         Divide => (format!("(bvudiv {a} {b})"), format!("(= {b} (_ bv0 64))")),
                         Remainder => (format!("(bvurem {a} {b})"), format!("(= {b} (_ bv0 64))")),
+                        Compare(cc) => {
+                            let pred = ["bvult", "bvuge", "=", "distinct", "bvule", "bvugt"]
+                                [usize::from(cc - 2)];
+                            (
+                                format!("(ite ({pred} {a} {b}) (_ bv1 64) (_ bv0 64))"),
+                                "false".into(),
+                            )
+                        }
                     };
-                    self.traps.push(trap);
+                    self.exits.push((format!("(and {path} {trap})"), 3));
                     value
                 }
             };
@@ -228,12 +379,18 @@ impl Formula {
     }
 
     fn outcome(&self, result: &str) -> String {
-        format!(
-            "(ite (or false {}) (_ bv18446744073709551616 65) ((_ zero_extend 1) {result}))",
-            self.traps.join(" ")
+        self.exits.iter().rev().fold(
+            format!("((_ zero_extend 1) {result})"),
+            |next, (test, exit)| {
+                let status = if *exit == 3 { TRAP } else { REJECT };
+                format!("(ite {test} {status} {next})")
+            },
         )
     }
 }
+
+const TRAP: &str = "(_ bv18446744073709551616 65)";
+const REJECT: &str = "(_ bv18446744073709551617 65)";
 
 fn solve(query: &str, start: Instant, timeout: Duration) -> Result<String, Failure> {
     let mut input = tempfile::tempfile().map_err(|_| SOLVER)?;
@@ -260,14 +417,14 @@ fn solve(query: &str, start: Instant, timeout: Duration) -> Result<String, Failu
         .stdout
         .take()
         .unwrap()
-        .take(129)
+        .take(1025)
         .read_to_string(&mut answer)
         .map_err(|_| SOLVER)?;
     let output = child.wait_with_output().map_err(|_| SOLVER)?;
     if start.elapsed() >= timeout {
         return Err(TIMEOUT);
     }
-    if !output.status.success() || !output.stderr.is_empty() || answer.len() > 128 {
+    if !output.status.success() || !output.stderr.is_empty() || answer.len() > 1024 {
         return Err(SOLVER);
     }
     answer
@@ -276,29 +433,44 @@ fn solve(query: &str, start: Instant, timeout: Duration) -> Result<String, Failu
         .ok_or(SOLVER)
 }
 
-fn replay(ops: &[Op], x: u64, trace: &mut Vec<scalar::Event>) -> Option<u64> {
+fn replay(ops: &[Op], x: &[u64], trace: &mut Vec<scalar::Event>) -> Result<u64, u8> {
     let mut stack = Vec::new();
     for op in ops {
         let n = match op {
-            Op::Input => x,
+            Op::Input(slot) => x[*slot],
+            Op::Check { normal, exit } => {
+                let accepted = (stack.pop().unwrap() as u32 != 0) == *normal;
+                trace.push(scalar::Event::Decision(accepted));
+                if !accepted {
+                    return Err(*exit);
+                }
+                continue;
+            }
+            Op::Select(yes, no, normal) => {
+                let take = (stack.pop().unwrap() as u32 != 0) == *normal;
+                trace.push(scalar::Event::Decision(take));
+                replay(if take { yes } else { no }, x, trace)?
+            }
             Op::Literal(n) => *n,
             Op::Binary(arithmetic) => {
-                let b = stack.pop()?;
-                let a: u64 = stack.pop()?;
+                let b = stack.pop().unwrap();
+                let a: u64 = stack.pop().unwrap();
                 let n = match arithmetic {
                     Add => a.checked_add(b),
                     Subtract => a.checked_sub(b),
                     Multiply => a.checked_mul(b),
                     Divide => a.checked_div(b),
                     Remainder => a.checked_rem(b),
-                }?;
+                    Compare(cc) => Some(u64::from(scalar::condition(*cc, a, b).unwrap())),
+                }
+                .ok_or(3)?;
                 trace.push(scalar::Event::Result(n));
                 n
             }
         };
         stack.push(n);
     }
-    stack.pop()
+    Ok(stack.pop().unwrap())
 }
 
 pub(super) fn check(
@@ -310,29 +482,54 @@ pub(super) fn check(
     timeout: Duration,
 ) -> Result<(), Failure> {
     let timeout = timeout.min(Duration::from_secs(10));
-    report["translation_checker"] = "linux-x86-64-u64-bv-v1".into();
+    report["translation_checker"] = "linux-x86-64-u64-bv-v2".into();
     report["translation_timeout_ms"] = json!(timeout.as_millis());
     report["translation_solver"] = "z3".into();
     report["translation_trust"] = json!([
         "source parser and type checker",
         "bit-vector translation and x86-64 decoder",
         "fixed decimal I/O routines with successful reads and full writes",
-        "Z3 unsatisfiability answer"
+        "Z3 admission and equivalence answers"
     ]);
     report["translation_operation_limit"] = MAX_OPS.into();
     report["certificate_replay"] = "not-run".into();
     if start.elapsed() >= timeout {
         return Err(TIMEOUT);
     }
-    let arg = &f.params[0].0;
+    let arity = f.params.len();
+    let mut query = String::from("(set-logic QF_BV)\n");
+    for i in 0..arity {
+        query.push_str(&format!("(declare-const x{i} (_ BitVec 64))\n"));
+    }
     let mut spec = Formula::default();
-    let result = spec.source(&f.body, arg)?;
+    for pre in &f.requires {
+        let value = spec.source(pre, f, "true")?;
+        spec.exits.push((format!("(= {value} (_ bv0 64))"), 4));
+    }
+    if !f.requires.is_empty() {
+        let admission = spec.outcome("(_ bv0 64)");
+        let checks = format!(
+            "{query}{}(assert (= {admission} (_ bv0 65)))\n(check-sat)\n",
+            spec.declarations
+        );
+        report["translation_admission_sha256"] = gilt::baseline::hash(&checks).into();
+        report["translation_admission"] = "incomplete".into();
+        match solve(&checks, start, timeout)?.as_str() {
+            "sat\n" => (),
+            "unsat\n" => {
+                report["translation_admission"] = "unsat".into();
+                return Err(("failed", "preconditions admit no input"));
+            }
+            _ => return Err(SOLVER),
+        }
+    }
+    report["translation_admission"] = "sat".into();
+    let result = spec.source(&f.body, f, "true")?;
     let expected = spec.outcome(&result);
-    let machine = decode(code)?;
+    let machine = decode(code, arity)?;
     let mut decoded = Formula::default();
-    let result = decoded.machine(&machine)?;
+    let result = decoded.machine(&machine, "true")?;
     let actual = decoded.outcome(&result);
-    let mut query = String::from("(set-logic QF_BV)\n(declare-const x (_ BitVec 64))\n");
     query.push_str(&spec.declarations);
     query.push_str(&decoded.declarations);
     query.push_str(&format!(
@@ -341,38 +538,90 @@ pub(super) fn check(
     report["translation_query_sha256"] = gilt::baseline::hash(&query).into();
     match solve(&query, start, timeout)?.as_str() {
         "unsat\n" => {
-            report["inputs_checked"] = (1u128 << 64).to_string().into();
+            report["inputs_checked"] = (num_bigint::BigUint::from(1u8) << (64 * arity))
+                .to_string()
+                .into();
             return Ok(());
         }
         "sat\n" => (),
         _ => return Err(SOLVER),
     }
-    query.push_str("(get-value (x))\n");
+    for i in 0..arity {
+        query.push_str(&format!("(get-value (x{i}))\n"));
+    }
     let answer = solve(&query, start, timeout)?;
-    let hex = answer
-        .strip_prefix("sat\n((x #x")
-        .and_then(|v| v.strip_suffix("))\n"))
-        .filter(|v| v.len() == 16)
-        .ok_or(SOLVER)?;
-    let x = u64::from_str_radix(hex, 16).map_err(|_| SOLVER)?;
-    let env = engine::Env::from([(arg.clone(), engine::Value::Number(x.into()))]);
-    let expected = match engine::eval(&f.body, &env, program, false) {
-        Ok(engine::Value::Number(n)) => Some(u64::try_from(n).map_err(|_| SOLVER)?),
-        Err(e) if e.code == "arithmetic" => None,
-        _ => return Err(("incomplete", "source evaluation failed")),
-    };
+    let mut lines = answer.strip_prefix("sat\n").ok_or(SOLVER)?.lines();
+    let mut inputs = Vec::new();
+    let mut env = engine::Env::new();
+    for (i, (arg, _)) in f.params.iter().enumerate() {
+        let hex = lines
+            .next()
+            .ok_or(SOLVER)?
+            .strip_prefix(&format!("((x{i} #x"))
+            .and_then(|v| v.strip_suffix("))"))
+            .filter(|v| v.len() == 16)
+            .ok_or(SOLVER)?;
+        let x = u64::from_str_radix(hex, 16).map_err(|_| SOLVER)?;
+        inputs.push(x);
+        env.insert(arg.clone(), engine::Value::Number(x.into()));
+    }
+    if lines.next().is_some() {
+        return Err(SOLVER);
+    }
     let mut trace = Vec::new();
-    let actual = replay(&machine, x, &mut trace);
+    let actual = replay(&machine, &inputs, &mut trace);
+    let mut events = trace.into_iter();
+    let mut divergence = None;
+    let mut admitted = true;
+    for pre in &f.requires {
+        let Ok(engine::Value::Bool(pass)) = engine::eval(pre, &env, program, true) else {
+            return Err(SOLVER);
+        };
+        divergence = divergence.or_else(|| scalar::divergence(pre, &env, program, &mut events));
+        if events.next() != Some(scalar::Event::Decision(pass)) || !pass {
+            divergence.get_or_insert(pre);
+        }
+        if !pass {
+            admitted = false;
+            break;
+        }
+    }
+    let expected = if !admitted {
+        Err(4)
+    } else {
+        match engine::eval(&f.body, &env, program, false) {
+            Ok(engine::Value::Number(n)) => Ok(u64::try_from(n).map_err(|_| SOLVER)?),
+            Ok(engine::Value::Bool(b)) => Ok(u64::from(b)),
+            Err(e) if e.code == "arithmetic" => Err(3),
+            _ => return Err(("incomplete", "source evaluation failed")),
+        }
+    };
     if expected == actual {
         return Err(("incomplete", "translation witness did not reproduce"));
     }
-    let expr =
-        scalar::divergence(&f.body, &env, program, &mut trace.into_iter()).unwrap_or(&f.body);
+    let expr = divergence
+        .or_else(|| scalar::divergence(&f.body, &env, program, &mut events))
+        .unwrap_or(&f.body);
     report["expression"] = json!({"start":expr.start,"end":expr.end});
-    report["input"] = x.into();
-    report["expected"] = expected.map_or(json!("arithmetic trap"), Value::from);
-    report["expected_exit"] = json!(if expected.is_some() { 0 } else { 3 });
-    report["actual"] = actual.map_or_else(String::new, |n| format!("{n}\n")).into();
-    report["exit"] = json!(if actual.is_some() { 0 } else { 3 });
+    report["input"] = if arity == 1 {
+        inputs[0].into()
+    } else {
+        json!(inputs)
+    };
+    report["expected"] = expected.map_or_else(
+        |exit| {
+            if exit == 4 {
+                json!("rejected")
+            } else {
+                json!("arithmetic trap")
+            }
+        },
+        Value::from,
+    );
+    report["expected_exit"] = json!(expected.err().unwrap_or(0));
+    report["actual"] = actual
+        .map_or_else(|_| String::new(), |n| format!("{n}\n"))
+        .into();
+    report["exit"] = json!(actual.err().unwrap_or(0));
     Err(("failed", "output or exit status differs from source"))
 }

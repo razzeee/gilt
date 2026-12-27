@@ -20,7 +20,13 @@ pub const DIRECT_ABI: &str = "x86_64-linux";
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
     let args = match program.functions.as_slice() {
         functions if functions.iter().any(tagged::signature) => calls::operations(program)?,
-        [function] if function.requires.is_empty() && !function.params.is_empty() => {
+        [function]
+            if !function.params.is_empty()
+                && (function.requires.is_empty()
+                    || (function.params.iter().all(|(_, ty)| *ty == Type::U64)
+                        && matches!(function.returns, Type::U64 | Type::Bool)
+                        && function.decreases.is_none())) =>
+        {
             let words = operations(function)?;
             match words.as_slice() {
                 [10, 8, 1, 11, 0] => vec![1, 0],
@@ -74,6 +80,10 @@ fn operations(function: &Function) -> Result<Vec<u64>, String> {
     let mut words = vec![10, width, 0];
     if !unary_integer(function) {
         branches::parameters(function, &mut words)?;
+    }
+    for requirement in &function.requires {
+        expression(None, function, requirement, &mut words)?;
+        words.extend([branches::CHECK_ENTRY, 0]);
     }
     if let Some(step) = ir::tail(function) {
         tail::lower(function, step, &mut words)?;

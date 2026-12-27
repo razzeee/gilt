@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod llvm;
 mod scalar;
 mod wide;
 
@@ -63,19 +64,22 @@ fn check(
     );
     let unsupported = (
         "unsupported",
-        "expected one u8 -> u8 or bool, or straight-line u64 -> u64, without preconditions or calls",
+        "expected one function with one u8 or 1 to 16 u64 arguments and a matching integer or bool result",
     );
     let [f] = program.functions.as_slice() else {
         return Err(unsupported);
     };
-    if matches!(f.params.as_slice(), [(_, Type::U64)]) && f.returns == Type::U64 {
-        report["protocol"] =
-            "one decimal record per process: 0 <u64> followed by LF and EOF".into();
+    if (1..=16).contains(&f.params.len())
+        && f.params.iter().all(|(_, ty)| *ty == Type::U64)
+        && matches!(f.returns, Type::U64 | Type::Bool)
+    {
+        report["protocol"] = format!(
+            "one decimal record per process: 0{} followed by LF and EOF",
+            " <u64>".repeat(f.params.len())
+        )
+        .into();
         report["function"] = json!(f.name);
         report["expression"] = json!({"start": f.body.start, "end": f.body.end});
-        if !f.requires.is_empty() {
-            return Err(unsupported);
-        }
         return wide::check(
             program,
             f,
@@ -96,10 +100,22 @@ fn check(
     }
     report["function"] = json!(f.name);
     report["expression"] = json!({"start": f.body.start, "end": f.body.end});
-    let code = load(elf, 16).ok_or((
-        "unsupported",
-        "expected a single executable Linux x86-64 ELF segment",
-    ))?;
+    enum Runner<'a> {
+        Direct(&'a [u8]),
+        Linked(llvm::Comparison),
+    }
+    let runner = match load(elf, 16) {
+        Some(code) => Runner::Direct(code),
+        None if elf.get(16..18) == Some(&[3, 0]) => {
+            Runner::Linked(llvm::decode(elf, f, report, timeout)?)
+        }
+        None => {
+            return Err((
+                "unsupported",
+                "expected a single executable Linux x86-64 ELF segment",
+            ));
+        }
+    };
     let mut traps = 0;
     for input in 0..=u8::MAX {
         if start.elapsed() >= timeout {
@@ -123,7 +139,11 @@ fn check(
         };
         report["input"] = input.into();
         let mut trace = Vec::new();
-        let failure = match simulate(code, format!("0 {input}\n").as_bytes(), &mut trace) {
+        let result = match &runner {
+            Runner::Direct(code) => simulate(code, format!("0 {input}\n").as_bytes(), &mut trace),
+            Runner::Linked(cmp) => cmp.simulate(input),
+        };
+        let failure = match result {
             Ok((output, exit)) => {
                 report["inputs_checked"] = (u16::from(input) + 1).into();
                 if exit == status && output == stdout.as_bytes() {

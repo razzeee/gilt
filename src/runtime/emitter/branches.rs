@@ -10,6 +10,7 @@ pub(super) const COMPARE: u64 = 32;
 pub(super) const IF_FALSE: u64 = 33;
 pub(super) const JUMP: u64 = 34;
 pub(super) const LABEL: u64 = 35;
+pub(super) const CHECK_ENTRY: u64 = 36;
 
 pub(super) fn local_label(opcode: u64) -> bool {
     matches!(opcode, IF_FALSE | JUMP | LABEL)

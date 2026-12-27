@@ -72,7 +72,7 @@ pub(super) fn divergence<'a>(
 
 const UNKNOWN: Failure = ("unsupported", "unsupported scalar instruction or operand");
 
-fn condition(cc: u8, a: u64, b: u64) -> Result<bool, Failure> {
+pub(super) fn condition(cc: u8, a: u64, b: u64) -> Result<bool, Failure> {
     Ok(match cc {
         2 => a < b,
         3 => a >= b,
