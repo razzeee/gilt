@@ -20,7 +20,8 @@ program {
     let single = modular || admission || concrete;
     let needed[16384];
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
-    let check = arg_is(3,"check") || arg_is(3,"tests") || format || contracts;
+    let identities = arg_is(3,"test-ids");
+    let check = arg_is(3,"check") || arg_is(3,"tests") || identities || format || contracts;
     assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review);
     let data[65536];
     let budget = arg(5);
@@ -465,6 +466,16 @@ program {
                 print("");
                 j = j+1;
             }
+        }
+        if identities && test {
+            lines(4) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+            }
+            write("::");
+            let i = text[label];
+            while i < text[label+1] { emit(data[i]); i = i+1; }
+            emit(10);
         }
         if samples {
             write("6 "); write(begin); write(" "); write(measure); write(" "); write(before); write(" "); print(after);

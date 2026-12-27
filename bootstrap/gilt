@@ -925,6 +925,62 @@ project_proof() {
         phase proof passed
     fi
 }
+run_examples() {
+    timeout 10 "$root/samples" "$2" "$tmp/examples" project "$4" "$5" "$tmp/filter" "$6" > "$tmp/tests" ||
+        check_finish 3 "cannot run $1 examples for $id"
+    : > "$tmp/identities"
+    if [ "$cmd" = verify ]; then
+        pure "$2" "$3" test-ids "$4" > "$tmp/identities" || check_finish 3 "cannot list examples for $id"
+        LC_ALL=C awk '{print}' "$tmp/tests" > "$tmp/normalized"
+        cmp -s "$tmp/tests" "$tmp/normalized" || check_finish 3 "truncated example result for $id"
+    fi
+    exec 4< "$tmp/identities"
+    while IFS= read -r outcome; do
+        IFS= read -r name || check_finish 3 "missing example ID for $id"
+        if [ "$cmd" = verify ]; then
+            IFS= read -r identity <&4 && [ "$identity" = "$name" ] ||
+                check_finish 3 "unexpected example ID for $id: $name"
+            case "$outcome" in success|failure) ;; *) check_finish 3 "invalid example result for $name" ;; esac
+        fi
+        if [ "$outcome" = filtered ]; then
+            if [ "$1" = candidate ]; then filtered=$((filtered+1)); fi
+            continue
+        fi
+        if [ "$1" = candidate ]; then
+            selected=$((selected+1))
+            if [ "$cmd" = verify ]; then
+                if [ "$outcome" = success ]; then passed=$((passed+1)); continue; fi
+                tests=failed
+            fi
+            printf '%s\n%s\n' "$outcome" "$name" >> "$tmp/rows"
+        else
+            if [ "$selector" = --failed ]; then selected=$((selected+1)); fi
+            printf 'trusted\n%s::%s\n%s\n%s\n' "$id" "${name##*::}" "$expected" "$outcome" >> "$tmp/rows"
+        fi
+        printf '%s\n' "$name" >> "$tmp/ran"
+        if [ "$outcome" = shown ]; then
+            read -r count || check_finish 3 "incomplete test result"
+            printf '%s\n' "$count" >> "$tmp/rows"
+            while [ "$count" -gt 0 ]; do
+                IFS= read -r text || check_finish 3 "incomplete test output"
+                printf '%s\n' "$text" >> "$tmp/rows"
+                count=$((count-1))
+            done
+        fi
+        if [ "$outcome" = failure ]; then
+            status=1
+            printf '%s\n' "$name" >> "$tmp/failed"
+            IFS= read -r span || check_finish 3 "incomplete test result"
+            printf '%s\n' "$span" | awk '!/^[0-9]+ [0-9]+ [1-9][0-9]* [1-9][0-9]* [01]$/ {exit 1}' ||
+                check_finish 3 "invalid test result"
+            printf '%s\n' "$span" >> "$tmp/rows"
+        fi
+    done < "$tmp/tests"
+    if IFS= read -r identity <&4; then
+        check_finish 3 "incomplete examples for $id"
+    fi
+    exec 4<&-
+}
 trusted_tests() {
     [ -s "$tmp/mappings" ] || return 0
     expected=
@@ -963,20 +1019,7 @@ trusted_tests() {
     trusted_selector=all
     if [ "$selector" = --failed ]; then trusted_selector=--failed; fi
     printf '%s::trusted\n' "$id" > "$tmp/trusted-id"
-    timeout 10 "$root/samples" "$tmp/cases" "$tmp/examples" project "$tmp/trusted-id" "$trusted_selector" "$tmp/filter" "$action" > "$tmp/tests" ||
-        check_finish 3 "cannot run $expected"
-    while IFS= read -r outcome && IFS= read -r name; do
-        [ "$outcome" != filtered ] || continue
-        printf '%s\n' "$name" >> "$tmp/ran"
-        if [ "$selector" = --failed ]; then selected=$((selected+1)); fi
-        printf 'trusted\n%s::%s\n%s\n%s\n' "$id" "${name##*::}" "$expected" "$outcome" >> "$tmp/rows"
-        if [ "$outcome" = failure ]; then
-            status=1
-            printf '%s\n' "$name" >> "$tmp/failed"
-            IFS= read -r span || check_finish 3 "incomplete trusted result"
-            printf '%s\n' "$span" >> "$tmp/rows"
-        fi
-    done < "$tmp/tests"
+    run_examples trusted "$tmp/cases" "$tmp/tokens" "$tmp/trusted-id" "$trusted_selector" "$action"
 }
 project_check() {
     mode=human
@@ -1150,33 +1193,7 @@ project_check() {
                 fi
                 run_mode=$action
                 if [ "$action" = run ] && [ -n "$show" ]; then run_mode=show; fi
-                timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" project "$tmp/id" "$selector" "$tmp/filter" "$run_mode" > "$tmp/tests" ||
-                    check_finish 3 "cannot run $id"
-                while IFS= read -r outcome && IFS= read -r name; do
-                    if [ "$outcome" = filtered ]; then filtered=$((filtered+1)); continue; fi
-                    selected=$((selected+1))
-                    if [ "$cmd" = verify ]; then
-                        if [ "$outcome" = success ]; then passed=$((passed+1)); continue; fi
-                        tests=failed
-                    fi
-                    printf '%s\n' "$name" >> "$tmp/ran"
-                    printf '%s\n%s\n' "$outcome" "$name" >> "$tmp/rows"
-                    if [ "$outcome" = shown ]; then
-                        read -r count || check_finish 3 "incomplete test result"
-                        printf '%s\n' "$count" >> "$tmp/rows"
-                        while [ "$count" -gt 0 ]; do
-                            IFS= read -r text || check_finish 3 "incomplete test output"
-                            printf '%s\n' "$text" >> "$tmp/rows"
-                            count=$((count-1))
-                        done
-                    fi
-                    if [ "$outcome" = failure ]; then
-                        status=1
-                        printf '%s\n' "$name" >> "$tmp/failed"
-                        IFS= read -r span || check_finish 3 "incomplete test result"
-                        printf '%s\n' "$span" >> "$tmp/rows"
-                    fi
-                done < "$tmp/tests"
+                run_examples candidate "$tmp/input" "$tmp/events" "$tmp/id" "$selector" "$run_mode"
                 if [ "$cmd" = verify ]; then phase test "$tests $passed"; fi
                 trusted_tests
                 if [ "$cmd" = verify ]; then project_proof; fi

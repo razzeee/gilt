@@ -1581,6 +1581,27 @@ process.on('beforeExit', () => {
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_project_requires_complete_examples(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        main = self.work / "src/main.gilt"
+        main.write_text(main.read_text() + "\ntest one {\n    true\n}\n\ntest two {\n    true\n}\n")
+        run(self.tool, "verify", cwd=self.work, check=True)
+        tool = shutil.copytree(self.tool.parent, self.work / "stage") / "gilt"
+        samples = tool.with_name("samples")
+        samples.rename(tool.with_name("runner"))
+        for prefix, example in [("", "one"), ("::trusted", "lower_neighbor")]:
+            record = f"success\nsrc/main.gilt{prefix}::{example}\n"
+            for output in ["", record, record * 3, record.rstrip(), "filtered\nwrong\n"]:
+                with self.subTest(prefix=prefix, output=output):
+                    samples.write_text('#!/bin/sh\ncase "$(cat "$4")" in\n'
+                                       f"src/main.gilt{prefix}) printf '%s' '{output}' ;;\n"
+                                       '*) exec "$(dirname "$0")/runner" "$@" ;;\nesac\n')
+                    samples.chmod(0o755)
+                    result = run(tool, "build", "--source", "src/main.gilt", "--out", self.out,
+                                 "--backend", "direct", "--json", cwd=self.work)
+                    self.assertEqual(result.returncode, 3, result)
+                    self.assertFalse(self.out.exists())
+
     def test_project_build(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         sibling = self.work / "src/main.gilt"
