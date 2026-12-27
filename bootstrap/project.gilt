@@ -34,11 +34,11 @@ program {
     let trusted = arg_is(1,"trusted");
     let functions = arg_is(1,"functions");
     if pack || lint || format || signatures || trusted || functions {
-        let start[65536];
-        let end[65536];
-        let text[65536];
+        let start[];
+        let end[];
+        let text[];
         let size = 0;
-        let word[65536];
+        let word[];
         let count = 0;
         let field = 0;
         let first = 0;
@@ -51,7 +51,7 @@ program {
             if field == 1 { last = v; }
             if field == 2 {
                 assert(pack || v <= 1);
-                if v != 1 && count < 65536 {
+                if v != 1 {
                     assert(last > first);
                     start[count] = first;
                     end[count] = last;
@@ -241,7 +241,7 @@ program {
         }
     }
     if arg_is(1,"proof") {
-        let failed[16384];
+        let failed[];
         let count = 0;
         lines(3) {
             let sat = length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
@@ -434,7 +434,7 @@ program {
         let line = 1;
         let column = 1;
         let pos = 0;
-        let name[65536];
+        let name[];
         let count = 0;
         lines(3) {
             let i = 0;

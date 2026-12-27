@@ -1,22 +1,22 @@
 program {
-    let op[65536];
-    let operand[65536];
-    let child[65536];
-    let degree[65536];
-    let limit[65536];
-    let owner[65536];
-    let entry[16384];
-    let measure[65536];
-    let body[65536];
-    let end[65536];
-    let next[65536];
-    let bound[16384];
-    let second[16384];
-    let tests[16384];
-    let start[65536];
-    let stop[65536];
-    let lo[65536];
-    let hi[65536];
+    let op[];
+    let operand[];
+    let child[];
+    let degree[];
+    let limit[];
+    let owner[];
+    let entry[];
+    let measure[];
+    let body[];
+    let end[];
+    let next[];
+    let bound[];
+    let second[];
+    let tests[];
+    let start[];
+    let stop[];
+    let lo[];
+    let hi[];
     let count = 0;
     let functions = 0;
     let params = 0;
@@ -77,23 +77,27 @@ program {
             }
         }
     }
-    let stack[65536];
-    let cursor[65536];
-    let clause[65536];
-    let stepped[65536];
-    let replay[65536];
-    let pending[65536];
-    let mark[65536];
-    let arg_value[16384];
-    let arg_tag[16384];
-    let value[65536];
-    let tag[65536];
-    let big[65536];
-    let digits[65536];
+    let stack[];
+    let cursor[];
+    let clause[];
+    let stepped[];
+    let replay[];
+    let pending[];
+    let mark[];
+    let arg_value[];
+    let arg_tag[];
+    let value[];
+    let tag[];
+    let big[];
+    let digits[];
     let used = 1;
     let maximum = 18446744073709551615;
     let confirm = arg_is(3,"replay");
-    let data[65536];
+    let budget = 0;
+    if confirm { budget = arg(6); } else {
+        if arg_is(3,"project") { budget = arg(8); } else { budget = arg(4); }
+    }
+    let data[];
     if confirm == 0 && count {
         let index = 0;
         let size = 0;
@@ -148,7 +152,7 @@ program {
         assert(p == stop_at);
     }
     let project = arg_is(3,"project");
-    let name[65536];
+    let name[];
     let prefix = 0;
     if project {
         lines(4) {
@@ -301,13 +305,13 @@ program {
                             let j = a;
                             while j <= b {
                                 if big[j] == 0 {
-                                    if used > 65534 { print("arithmetic storage exhausted"); assert(0); }
+                                    if budget && used+2 > budget { print("arithmetic storage exhausted"); assert(0); }
                                     big[j] = used;
                                     let v = value[j];
                                     digits[used] = 0;
                                     used = used+2;
                                     while v > 0 {
-                                        if used >= 65536 { print("arithmetic storage exhausted"); assert(0); }
+                                        if budget && used >= budget { print("arithmetic storage exhausted"); assert(0); }
                                         digits[used] = v%10; used = used+1; v = v/10;
                                     }
                                     digits[big[j]+1] = used-(big[j]+2);
@@ -335,7 +339,7 @@ program {
                                 let out = used;
                                 let z = out+2;
                                 let len = m+h+1;
-                                if z+len > 65536 { print("arithmetic storage exhausted"); assert(0); }
+                                if budget && z+len > budget { print("arithmetic storage exhausted"); assert(0); }
                                 j = 0;
                                 while j < len { digits[z+j] = 0; j = j+1; }
                                 if code == 43 || code == 45 {

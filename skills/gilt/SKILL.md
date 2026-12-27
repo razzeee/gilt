@@ -260,9 +260,12 @@ An installed standalone stage also accepts `runtime SOURCE --backend direct
 `bootstrap/compiler.gilt`. It supports fixed u64 arrays, file input and raw
 byte output. It does not support `bytes` buffers or `--verify`.
 Standalone pure builds and direct runtime builds accept more than 64 KiB
-of token text. Reviewed JSON can also exceed 64 KiB. Pure builds accept
-up to 65,535 tokens. Set `GILT_TOKEN_BYTES` to cap their total byte count,
-excluding whitespace and comments.
+of token text. Reviewed JSON can also exceed 64 KiB. Token and expression
+tables grow on demand. Set `GILT_TOKEN_BYTES` to cap token text in either
+route, excluding whitespace and comments. `GILT_ARITHMETIC_WORDS` caps
+mathematical integer storage during example execution. Both limits take
+positive integers. Only the standalone direct runtime accepts `let a[];`
+for a growing zeroed table outside loops.
 Standalone direct builds can emit executables larger than 128 KiB. Each
 instruction and its literal data must fit in one 64 KiB buffer.
 Keep verified policies in separate files. The policy tools, formatter

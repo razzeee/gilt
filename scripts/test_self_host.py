@@ -265,6 +265,8 @@ class SelfHost(unittest.TestCase):
         self.check_large_source(second / "gilt", env)
         self.check_large_contract_map(second / "gilt", env)
         self.check_expression_capacity(second / "gilt", env)
+        self.check_sample_storage(second / "gilt", env)
+        self.check_runtime_storage(second / "gilt", env)
         demo = self.work / "demo"
         demo.mkdir()
         (demo / transfer.name).write_bytes(transfer.read_bytes())
@@ -2204,14 +2206,38 @@ process.on('beforeExit', () => {
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("e127 failed", failed.stderr)
 
-    def test_sample_arithmetic_exhaustion(self):
+    def test_sample_storage(self):
+        self.check_sample_storage(self.tool)
+
+    def check_sample_storage(self, tool, env=None):
+        project = self.work / "capacity"
+        project.mkdir()
+        (project / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["sum.gilt"],
+            "verify": {"contracts": "contracts.json", "proof": "required"},
+        }))
+        source = project / "sum.gilt"
         term = str(MAX)
         for _ in range(11):
             term = f"({term}+{term})"
-        self.source.write_text(f"fn yes()->bool ensures {term} > 0; {{true}} test sum {{ yes() }}")
-        failed = run(self.tool, "samples", self.source)
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertIn("arithmetic storage exhausted", failed.stderr)
+        source.write_text(f"fn yes()->bool ensures {term} == 2048*{MAX}; {{true}} test sum {{ yes() }}")
+        limited = dict(os.environ if env is None else env, GILT_ARITHMETIC_WORDS="65536")
+        for args, status in [(("samples", source), 2), (("test",), 3)]:
+            run(tool, *args, cwd=project, env=env, check=True)
+            failed = run(tool, *args, cwd=project, env=limited)
+            self.assertEqual(failed.returncode, status, failed.stderr)
+            self.assertIn("arithmetic storage exhausted", failed.stdout + failed.stderr)
+        limited = dict(os.environ if env is None else env, GILT_TOKEN_BYTES="16360")
+        failed = run(tool, "check", cwd=project, env=limited)
+        self.assertEqual(failed.returncode, 3, failed.stderr)
+        self.assertIn("sum.gilt: token storage exhausted", failed.stdout)
+        deep = "fn yes()->bool {true} test deep {" + "!" * 65537
+        source.write_text(deep + "false}")
+        run(tool, "test", cwd=project, env=env, check=True)
+        source.write_text(deep + "true}")
+        failed = run(tool, "samples", source, env=env)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("deep failed", failed.stderr)
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -2234,7 +2260,7 @@ process.on('beforeExit', () => {
             self.assertEqual(run(output / "program", input="0 0\n1 0\n", env=env, check=True).stdout,
                              "1\n1\n")
 
-        for tokens in (16359, 16360, 16361, 32769):
+        for tokens in (16359, 16360, 16361, 32769, 65535, 65536, 65537):
             pairs, negate = divmod(tokens - 16 - 19 - 2*128 - 1, 2)
             terms = []
             for i in range(128):
@@ -2243,7 +2269,7 @@ process.on('beforeExit', () => {
             last = "!false" if negate else "true"
             execute(f"tokens-{tokens}", "||".join([*terms, last]))
         original = self.source.read_text()
-        published = self.work / "tokens-32769"
+        published = self.work / "tokens-65537"
         rejected = self.work / "failed-expression"
 
         def contents():
@@ -2331,19 +2357,34 @@ process.on('beforeExit', () => {
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_runtime_lowering_capacity(self):
-        args = (self.tool, "runtime", self.source, "--backend", "direct", "--out", self.out)
+        self.check_runtime_storage(self.tool)
+
+    def check_runtime_storage(self, tool, env=None):
+        args = (tool, "runtime", self.source, "--backend", "direct", "--out", self.work / "depth")
+        self.source.write_text("program { let a[]; a[511]=17; a[65536]=25; "
+                               "print(a[511]+a[512]+a[65536]); print(a[arg(1)]); }")
+        table = self.work / "table"
+        run(*args[:-1], table, env=env, check=True)
+        self.assertEqual(run(table / "program", "65536", check=True).stdout, "42\n25\n")
+        exhausted = run(table / "program", str(MAX))
+        self.assertEqual((exhausted.returncode, exhausted.stdout), (2, "42\n"))
+        self.assertIn("table storage exhausted", exhausted.stderr)
         expression = "(" * 600 + "+".join(["1"] * 400) + ")" * 600
         self.source.write_text(f"program {{ print({expression}); }}")
-        run(*args, check=True)
-        self.assertEqual(run(self.out / "program", check=True).stdout, "400\n")
-        self.source.write_text("program {" + "print(1);" * 6600 + "}")
-        failed = run(*args[:-1], self.work / "failed")
-        self.assertIn("token storage exhausted", failed.stderr)
-        self.assertFalse((self.work / "failed").exists())
-        self.source.write_text("program {" + "print(1||1);" * 2800 + "}")
-        failed = run(*args[:-1], self.work / "failed")
-        self.assertIn("instruction storage exhausted", failed.stderr)
-        self.assertFalse((self.work / "failed").exists())
+        run(*args, env=env, check=True)
+        self.assertEqual(run(args[-1] / "program", check=True).stdout, "400\n")
+        limited = dict(os.environ if env is None else env, GILT_TOKEN_BYTES="16360")
+        for count, term in [(13200, "1"), (2800, "1||1")]:
+            self.source.write_text("program {" + f"print({term});" * count + "print(73);}")
+            out = self.work / str(count)
+            run(*args[:-1], out, env=env, check=True)
+            self.assertEqual(run(out / "program", check=True).stdout, "1\n"*count + "73\n")
+            published = (out / "program").read_bytes()
+            failed = run(*args[:-1], self.work / "failed-storage", env=limited)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            self.assertIn("token storage exhausted", failed.stderr)
+            self.assertFalse((self.work / "failed-storage").exists())
+            self.assertEqual((out / "program").read_bytes(), published)
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")

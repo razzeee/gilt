@@ -17,13 +17,14 @@ program {
     let string = 257;
     let identifier = 258;
     let size = 0;
-    let original[32768];
-    let begin[32768];
-    let end[32768];
-    let kind[32768];
-    let value[32768];
-    let rank[32768];
-    let close[32768];
+    let budget = arg(3);
+    let original[];
+    let begin[];
+    let end[];
+    let kind[];
+    let value[];
+    let rank[];
+    let close[];
     let opening = 0;
     let tokens = 0;
     let field = 0;
@@ -38,7 +39,8 @@ program {
         if field == 1 { end[tokens] = n; }
         if field == 2 {
             if n != 1 {
-                if tokens >= 32760 { print("token storage exhausted"); assert(0); }
+                if budget && end[tokens]-original[tokens] > budget-size { print("token storage exhausted"); assert(0); }
+                size = size+(end[tokens]-original[tokens]);
                 kind[tokens] = n;
                 tokens = tokens+1;
             }
@@ -47,14 +49,15 @@ program {
     }
     assert(field == 0);
     let total_tokens = tokens;
-    let binding[32768];
-    let words[65536];
-    let slot[32768];
-    let address[32768];
-    let block[32768];
-    let action[65536];
-    let left[65536];
-    let right[65536];
+    size = 0;
+    let binding[];
+    let words[];
+    let slot[];
+    let address[];
+    let block[];
+    let action[];
+    let left[];
+    let right[];
     let loaded = 0;
     tokens = 0;
     lines(1) {
@@ -184,6 +187,7 @@ program {
         let text = 217;
         let argument_is = 218;
         let static_array = 219;
+        let table = 220;
         let repeat_until = 0;
         let count = 4;
         let slots = 0;
@@ -199,9 +203,6 @@ program {
             if op == 125 {
                 let start = block[pos];
                 let loop = kind[start] == kw_while || kind[start] == kw_lines;
-                if count+2+2*loop+2*(kind[pos+1] == kw_else)+2*(kind[start] == kw_lines) > 65536 {
-                    print("instruction storage exhausted"); assert(0);
-                }
                 if loop {
                     words[count] = jump; words[count+1] = start*2;
                     count = count+2;
@@ -223,7 +224,6 @@ program {
                 pos = pos+1;
             } else {
                 if op == kw_lines {
-                    if count > 65528 { print("instruction storage exhausted"); assert(0); }
                     assert(reader == 0 && kind[pos+1] == 40 && kind[pos+2] == number && kind[pos+3] == 41 && kind[pos+4] == 123);
                     reader = 1;
                     if pos > repeat_until { repeat_until = close[pos+4]; }
@@ -237,7 +237,6 @@ program {
                 } else {
                     if op == kw_if || op == kw_while {
                         if op == kw_while {
-                            if count > 65534 { print("instruction storage exhausted"); assert(0); }
                             words[count] = label; words[count+1] = pos*2;
                             count = count+2;
                         }
@@ -283,14 +282,19 @@ program {
                             let id = binding[pos];
                             pos = pos+1;
                             if init && kind[pos] == 91 {
-                                if count > 65534 { print("instruction storage exhausted"); assert(0); }
-                                assert(kind[pos+1] == number && kind[pos+2] == 93 && kind[pos+3] == 59);
-                                assert(value[pos+1] > 0 && value[pos+1] <= 65536);
                                 address[id] = count;
-                                words[count] = array; words[count+1] = value[pos+1];
-                                if pos > repeat_until { words[count] = static_array; }
+                                if kind[pos+1] == 93 {
+                                    assert(pos > repeat_until && kind[pos+2] == 59);
+                                    words[count] = table;
+                                    pos = pos+3;
+                                } else {
+                                    assert(kind[pos+1] == number && kind[pos+2] == 93 && kind[pos+3] == 59);
+                                    assert(value[pos+1] > 0 && value[pos+1] <= 65536);
+                                    words[count] = array; words[count+1] = value[pos+1];
+                                    if pos > repeat_until { words[count] = static_array; }
+                                    pos = pos+4;
+                                }
                                 count = count+2;
-                                pos = pos+4;
                             } else {
                                 top = 2;
                                 if address[id] {
@@ -319,10 +323,6 @@ program {
                 let task = action[top];
                 let a = left[top];
                 let b = right[top];
-                let needed = 2;
-                if task == short_branch && rank[a] == 1 { needed = 6; }
-                if task == short_result { needed = 12; }
-                if count+needed > 65536 { print("instruction storage exhausted"); assert(0); }
                 if task == expression {
                     assert(a < b);
                     let split = 0;
@@ -427,7 +427,6 @@ program {
                     }
                     if task == text || task == argument_is {
                         let n = end[a]-begin[a]-2+b;
-                        if n+2 > 65536-count { print("instruction storage exhausted"); assert(0); }
                         words[count] = task; words[count+1] = n;
                         count = count+2;
                         let j = begin[a]+1;

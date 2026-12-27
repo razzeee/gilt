@@ -176,7 +176,7 @@ source bytes including line terminators, 32,760 tokens and 1,024 active
 variables. The installed C route streams runtime source through a compactor
 before this step. It discards comments and collapses whitespace outside
 strings. The direct route reads token text into a growing line buffer
-and keeps the original byte offsets. Both routes still use fixed stacks.
+and keeps the original byte offsets. Its lowering stack grows with the expression.
 
 The scanner target compiles the scanner loop into the Rust expression
 included in the production parser. Each group of three numeric prints
@@ -244,13 +244,15 @@ the directory. Neither build needs Rust or Python. Equal output shows
 that these stages reproduce themselves. Keep running the independent
 checks above when you edit the compiler.
 
-The [pure compiler](../bootstrap/pure.gilt) reads up to 65,535 tokens.
-Token text and decoded JSON use growing line buffers. Set `GILT_TOKEN_BYTES`
-to a positive byte count to test exhaustion. Whitespace and comments do
-not count. The compiler links matching
+The [pure compiler](../bootstrap/pure.gilt) grows its token and expression
+tables on demand. The C stage allocates pages of 512 words. The direct
+stage doubles each mapping when an index exceeds its capacity. Token text
+and decoded JSON use growing line buffers. Set `GILT_TOKEN_BYTES` to a
+positive byte count to limit pure or direct runtime token text. Whitespace
+and comments do not count. `GILT_ARITHMETIC_WORDS` limits the words used
+for mathematical integers during example execution. The compiler links matching
 delimiters and follows parent nodes when it emits an expression. Neither
-operation needs a separate nesting limit. The direct stage reserves space
-for token and expression tables and touches memory pages as it fills them.
+operation needs a separate nesting limit.
 Bodies, contracts and examples can call functions
 declared later. Proofs follow dependency order. Entry indices and reviewed
 source comparisons follow declaration order. It supports scalar

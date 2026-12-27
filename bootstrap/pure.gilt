@@ -18,17 +18,17 @@ program {
     let admission = arg_is(3,"admission");
     let concrete = arg_is(3,"concrete");
     let single = modular || admission || concrete;
-    let needed[16384];
+    let needed[];
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
     let check = arg_is(3,"check") || arg_is(3,"tests") || identities || format || contracts;
     assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review);
     let budget = arg(5);
     let size = 0;
-    let text[65536];
-    let word[65536];
-    let decreases[65536];
-    let spelling[65536];
+    let text[];
+    let word[];
+    let decreases[];
+    let spelling[];
     let option_kw = 87344407998318;
     let result_type_kw = 90595682249844;
     let match_kw = 469786452840;
@@ -36,10 +36,10 @@ program {
     let some_kw = 1399811429;
     let ok_kw = 20331;
     let err_kw = 4551282;
-    let first[65536];
-    let last[65536];
-    let prec[65536];
-    let close[65536];
+    let first[];
+    let last[];
+    let prec[];
+    let close[];
     let opening = 0;
     let tokens = 0;
     let field = 0;
@@ -76,7 +76,7 @@ program {
             assert(v <= 1 && start < end);
             assert(v == 0 || (format == 0 && arg_is(3,"diagnose-fmt") == 0));
             if v == 0 {
-                if tokens >= 65535 || (budget && end-start > budget-size) {
+                if budget && end-start > budget-size {
                     if diagnose { write(start); write(" "); write(end); print(" token storage exhausted"); }
                     assert(0);
                 }
@@ -100,55 +100,58 @@ program {
             while prefix_size < length { prefix[prefix_size] = byte(prefix_size); prefix_size = prefix_size+1; }
         }
     }
-    let declared[65536];
-    let width[65536];
+    let declared[];
+    let width[];
     let scalar[4];
     let sizes[4];
     let bound[4];
-    let functions[65536];
-    let recursive[16384];
-    let tests[65536];
-    let arity[16384];
-    let ret[16384];
-    let params[16384];
-    let arg_at[16384];
-    let offset[16384];
-    let limits[16384];
-    let second[16384];
-    let param_name[16384];
-    let left[65536];
-    let right[65536];
-    let operator[65536];
-    let token[65536];
-    let child[65536];
-    let degree[65536];
-    let ty[65536];
-    let want[65536];
-    let literal[65536];
-    let suffix[65536];
-    let index[65536];
-    let context[65536];
-    let arm_name[65536];
-    let enclosing[65536];
-    let arm_owner[65536];
-    let family[65536];
-    let branch_tag[65536];
-    let parent[65536];
-    let cursor[65536];
-    let ir[65536];
-    let branch_at[65536];
-    let ordinal[16384];
-    let entry[16384];
-    let is_test[16384];
-    let header_at[16384];
-    let body_at[16384];
-    let pre_at[16384];
-    let post_at[16384];
-    let requires_count[16384];
-    let ensures_count[16384];
-    let measures[16384];
-    let calls[65536];
-    let order[16384];
+    let functions[];
+    let recursive[];
+    let tests[];
+    let arity[];
+    let ret[];
+    let params[];
+    let arg_at[];
+    let offset[];
+    let limits[];
+    let second[];
+    let param_name[];
+    let left[];
+    let right[];
+    let operator[];
+    let token[];
+    let child[];
+    let degree[];
+    let ty[];
+    let want[];
+    let literal[];
+    let suffix[];
+    let index[];
+    let context[];
+    let arm_name[];
+    let enclosing[];
+    let arm_owner[];
+    let family[];
+    let branch_tag[];
+    let parent[];
+    let cursor[];
+    let ir[];
+    let branch_at[];
+    let ordinal[];
+    let entry[];
+    let is_test[];
+    let header_at[];
+    let body_at[];
+    let pre_at[];
+    let post_at[];
+    let requires_count[];
+    let ensures_count[];
+    let measures[];
+    let calls[];
+    let order[];
+    let state[];
+    let height[];
+    let path[];
     let loaded = 0;
     lines(1) {
         assert(loaded == 0 && length == size);
@@ -311,7 +314,8 @@ program {
                 let req = word[pos] == requires_kw;
                 if req && arg_is(3,"diagnose-wasm") {
                     j = pos+1;
-                    while word[j] != 59 { j = j+1; }
+                    while j < tokens && word[j] != 59 { j = j+1; }
+                    assert(j < tokens);
                     write(first[pos+1]); write(" "); write(last[j-1]); print(" wasm: unsupported precondition");
                     assert(0);
                 }
@@ -692,6 +696,7 @@ program {
                     let split = 0;
                     let best = 7;
                     let arms_at = 0;
+                    if n && operator[parent[n]] == 33 && a == left[n] && word[a] == 33 { i = b; }
                     while i < b {
                         if spelling[i] == match_kw && i+1 < b && prec[i+1] == 0 &&
                            (word[i+1] != 40 || (close[i+1]+1 < b && word[close[i+1]+1] == 123)) {
@@ -1501,9 +1506,6 @@ program {
             pass = pass+1;
             }
             if next == seq && resolved == 0 {
-                let state[16384];
-                let path[16384];
-                let height[16384];
                 let root = 0;
                 let out = 0;
                 while root < seq {

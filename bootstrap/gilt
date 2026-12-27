@@ -69,7 +69,8 @@ Use --json for source diagnostics with zero-based byte ranges (end excluded).
 Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
 Pure and direct runtime token text and reviewed JSON can exceed 64 KiB.
-Set GILT_TOKEN_BYTES to cap pure token text. Whitespace and comments are free.
+Set GILT_TOKEN_BYTES to cap pure and direct runtime token text.
+Set GILT_ARITHMETIC_WORDS to cap example arithmetic storage.
 
 Direct builds on Linux x86-64 accept up to 256 functions.
 Helpers may follow callers. Entry indices follow source order, start at zero and skip tests.
@@ -153,11 +154,18 @@ evidence() {
 }
 compile() {
     "$1" "$2" c > "$tmp/code.c"
-    "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" "$tmp/code.c" -o "$3"
+    translation=$tmp/code.c
+    if [ "${4:-}" = tables ]; then
+        sed -En 's/^static U (v[0-9]+)\[65535\];.*/s@\1\\[checked(@(*cell(\\\&\1,@g/p' "$translation" > "$tmp/tables.sed"
+        sed -E 's/^static U (v[0-9]+)\[65535\];.*/Table \1={0};/;s/,65535\)\]/))/g' "$translation" > "$tmp/arrays.c"
+        translation=$tmp/tables.c
+        sed -f "$tmp/tables.sed" "$tmp/arrays.c" > "$translation"
+    fi
+    "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -DGILT_TABLES -include "$runtime" "$translation" -o "$3"
 }
 lower() {
     "$root/project" tokens "$1" "$2" > "$tmp/text" || return 2
-    "$root/lower" "$tmp/text" "$2"
+    "$root/lower" "$tmp/text" "$2" "${3:-$token_bytes}"
 }
 compile_direct() {
     "$root/scan" "$1" 0 1 > "$tmp/events"
@@ -181,11 +189,19 @@ bootstrap_c() {
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     for tool in project scan rules tables pure elf lower baseline samples; do
         code=$dir/$tool.gilt
+        if [ "$tool" = elf ]; then code=$tmp/emitter; fi
+        tables=
+        case "$tool" in
+            pure|lower|samples|project|elf)
+                sed -E 's/^([[:space:]]*let [a-z_]+)\[\];/\1[65535];/' "$code" > "$tmp/sized"
+                code=$tmp/sized
+                tables=tables ;;
+        esac
         if [ "$tool" != project ]; then
             "$dir/project" compact "$code" > "$tmp/compact" || die "cannot compact $tool"
             code=$tmp/compact
         fi
-        compile "$dir/compiler" "$code" "$dir/$tool"
+        compile "$dir/compiler" "$code" "$dir/$tool" "$tables"
         "$tmp/first" "$code" c > "$tmp/first.c"
         cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
     done
@@ -202,10 +218,13 @@ bootstrap() {
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$runtime" "$io" "$dir/"
+    sed -E 's/let (words|frames|label|address)\[65536\];/let \1[];/' "$dir/elf.gilt" > "$tmp/emitter"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         for tool in compiler scan rules tables pure elf lower baseline samples project; do
-            compile_direct "$dir/$tool.gilt" "$dir/$tool"
+            code=$dir/$tool.gilt
+            if [ "$tool" = elf ]; then code=$tmp/emitter; fi
+            compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
         "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
         echo "backend: direct" >&2
@@ -283,15 +302,14 @@ diagnostic() {
         }' "$2" >&3
     if [ "$json" != expression ]; then exit 2; fi
 }
+check_budget() {
+    [ -n "$2" ] || return 0
+    case "$2" in *[!0-9]*) die "invalid $1" ;; esac
+    [ "${#2}" -le 18 ] && [ "$2" -gt 0 ] || die "invalid $1"
+}
 pure() {
-    budget=0
-    if [ -n "${GILT_TOKEN_BYTES:-}" ]; then
-        budget=$GILT_TOKEN_BYTES
-        case "$budget" in *[!0-9]*) die "invalid GILT_TOKEN_BYTES" ;; esac
-        [ "${#budget}" -le 18 ] && [ "$budget" -gt 0 ] || die "invalid GILT_TOKEN_BYTES"
-    fi
     "$root/project" tokens "$1" "$2" > "$tmp/text" || return 2
-    "$root/pure" "$tmp/text" "$2" "$3" "${4:-0}" "$budget"
+    "$root/pure" "$tmp/text" "$2" "$3" "${4:-0}" "$token_bytes"
 }
 translate() {
     input=${2:-$tmp/input}
@@ -422,7 +440,7 @@ classify_failure() {
         cmp -s "$tmp/canonical" "$tmp/values" || return 0
     fi
     translate samples > "$tmp/examples"
-    timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" replay "$id" "$tmp/args" \
+    timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" replay "$id" "$tmp/args" "$arithmetic_words" \
         > "$tmp/span" || return 0
     {
         for param in $params; do
@@ -472,7 +490,7 @@ modular_proof() {
     [ "$((checks+tests))" -eq "$(wc -l < "$tmp/expected")" ] || die "incomplete proof"
     translate samples > "$tmp/examples"
     printf 'examples passed: %s\n' "$tests" > "$tmp/count"
-    if ! timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples > "$tmp/tests" ||
+    if ! timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples "$arithmetic_words" > "$tmp/tests" ||
         ! cmp -s "$tmp/count" "$tmp/tests"; then
         while read -r id start end kind fn params; do
             if [ "$kind" = test ]; then
@@ -1003,8 +1021,12 @@ project_proof() {
     fi
 }
 run_examples() {
-    timeout 10 "$root/samples" "$2" "$tmp/examples" project "$4" "$5" "$tmp/filter" "$6" > "$tmp/tests" ||
+    if ! timeout 10 "$root/samples" "$2" "$tmp/examples" project "$4" "$5" "$tmp/filter" "$6" "$arithmetic_words" > "$tmp/tests"; then
+        if [ "$(awk 'END {print}' "$tmp/tests")" = "arithmetic storage exhausted" ]; then
+            check_finish 3 "$id: arithmetic storage exhausted"
+        fi
         check_finish 3 "cannot run $1 examples for $id"
+    fi
     pure "$2" "$3" test-ids "$4" > "$tmp/identities" || check_finish 3 "cannot list examples for $id"
     "$root/project" results "$tmp/tests" > "$tmp/normalized" && cmp -s "$tmp/tests" "$tmp/normalized" ||
         check_finish 3 "malformed example result for $id"
@@ -1286,10 +1308,13 @@ project_check() {
             fi
         else
             [ "$?" = 2 ] || check_finish 3 "cannot check $id"
+            pure "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
+            if [ "$token_bytes" != 0 ] && [ "$(awk 'END {print $3,$4,$5}' "$tmp/trace")" = "token storage exhausted" ]; then
+                check_finish 3 "$id: token storage exhausted"
+            fi
             complete=0
             status=1
             printf 'failed\n%s\n' "$id" >> "$tmp/rows"
-            pure "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
             "$root/project" diagnostic "$tmp/trace" "$tmp/input" >> "$tmp/rows"
             if [ "$cmd" = verify ]; then
                 for part in lint test proof; do phase "$part" blocked; done
@@ -1415,6 +1440,10 @@ workspace_module() {
     fi
 }
 tmp= json= build_source= modular=
+check_budget GILT_TOKEN_BYTES "${GILT_TOKEN_BYTES:-}"
+check_budget GILT_ARITHMETIC_WORDS "${GILT_ARITHMETIC_WORDS:-}"
+token_bytes=${GILT_TOKEN_BYTES:-0}
+arithmetic_words=${GILT_ARITHMETIC_WORDS:-0}
 exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
@@ -1451,8 +1480,9 @@ case ${1:-} in
         tmp=$(mktemp -d)
         scan
         translate samples > "$tmp/examples"
-        result=$(timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples) || {
+        result=$(timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples "$arithmetic_words") || {
             [ -n "$result" ] || die "$source: example execution failed or timed out"
+            if [ "$result" = "arithmetic storage exhausted" ]; then die "$source: $result"; fi
             echo "gilt: $source: $result" >&2
             exit 1
         }
@@ -1567,7 +1597,7 @@ case ${1:-} in
             read -r mode < "$tmp/operation"
             if [ "$mode" = 110 ]; then
                 "$root/scan" "$root/integer.gilt" 0 1 > "$tmp/integer.events"
-                lower "$root/integer.gilt" "$tmp/integer.events" >> "$tmp/operation"
+                lower "$root/integer.gilt" "$tmp/integer.events" 0 >> "$tmp/operation"
             fi
             "$root/elf" 0 "$tmp/operation" > "$tmp/out/program" || die "direct: cannot emit program: $source"
             chmod +x "$tmp/out/program"

@@ -9,6 +9,29 @@ static char **args;
 static U nargs;
 static _Noreturn void fail(const char *msg) { fprintf(stderr,"gilt: %s\n",msg); exit(2); }
 static U checked(U i,U n) { if(i>=n) fail("index out of range"); return i; }
+#ifdef GILT_TABLES
+typedef struct { U **pages; size_t count; } Table;
+static U *cell(Table *table,U i) {
+    size_t page=i/512;
+    if(page>=table->count) {
+        size_t count=table->count?table->count:1;
+        while(count<=page) {
+            if(count>SIZE_MAX/2/sizeof(U *)) fail("table storage exhausted");
+            count*=2;
+        }
+        U **pages=realloc(table->pages,count*sizeof *pages);
+        if(!pages) fail("table storage exhausted");
+        memset(pages+table->count,0,(count-table->count)*sizeof *pages);
+        table->pages=pages;
+        table->count=count;
+    }
+    if(!table->pages[page]) {
+        table->pages[page]=calloc(512,sizeof(U));
+        if(!table->pages[page]) fail("table storage exhausted");
+    }
+    return &table->pages[page][i%512];
+}
+#endif
 static U nonzero(U n) { if(!n) fail("division by zero"); return n; }
 static U add(U a,U b) { U r; if(__builtin_add_overflow(a,b,&r)) fail("overflow"); return r; }
 static U sub(U a,U b) { if(a<b) fail("underflow"); return a-b; }

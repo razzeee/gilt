@@ -845,9 +845,20 @@ The standalone command retains runtime checks and skips source proofs.
 It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
 `arg_is`, `write`, `print` and `emit(value)`. Both direct runtime builds
 and pure builds accept more than 64 KiB of token text. Reviewed JSON
-snapshots and project contract maps can also exceed 64 KiB. Pure builds
-accept up to 65,535 tokens. Set `GILT_TOKEN_BYTES` to a positive byte
-count to limit pure token text. Comments and whitespace do not count.
+snapshots and project contract maps can also exceed 64 KiB. Token and
+expression tables grow on demand. The direct runtime also accepts
+`let a[];` outside loops for a zeroed table that grows on access.
+Set `GILT_TOKEN_BYTES` to a positive byte count to limit pure or direct
+runtime token text. Comments and whitespace do not count. To exercise
+exhaustion during example execution, set `GILT_ARITHMETIC_WORDS` to a
+positive word count. For example, this command stops before it can store
+the sum and exits with status 2:
+
+```sh
+printf '%s\n' 'fn f()->bool ensures 1+2==3; {true} test sum {f()}' > sum.gilt
+GILT_ARITHMETIC_WORDS=1 second/gilt samples sum.gilt
+```
+
 The GCC route for `runtime` fits 65,535
 bytes after removing comments and collapsing whitespace outside strings.
 
