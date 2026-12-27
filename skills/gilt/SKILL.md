@@ -40,6 +40,8 @@ commit. From a project created with `gilt init`, run
 on Linux x86-64. Use one project-relative file ID and omit `--baseline`.
 The installed stage verifies the whole project first. Check the `source`
 and `scope` IDs in `verification.results` for `src/main.gilt` and `project`.
+Use `project_inputs` to check the digests of the manifest, contract map,
+trusted examples and all verified sources.
 Project builds also accept `--trusted-ref REF`.
 Use the Cargo build for other project commands and `runtime --verify`.
 

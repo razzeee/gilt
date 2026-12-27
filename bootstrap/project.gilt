@@ -283,11 +283,18 @@ program {
         if failed { write("false"); } else { write("true"); }
         emit(44); emit(34); write("proved"); emit(34); print(":false}");
     }
-    if arg_is(1,"failures") {
+    let inputs = arg_is(1,"inputs");
+    if arg_is(1,"failures") || inputs {
         emit(91);
         let comma = 0;
+        let hash = 0;
         lines(2) {
-            if comma { emit(44); }
+            if comma && hash == 0 { emit(44); }
+            if inputs {
+                if hash { emit(44); emit(34); write("sha256"); }
+                else { emit(123); emit(34); write("path"); }
+                emit(34); emit(58);
+            }
             comma = 1;
             emit(34);
             let i = 0;
@@ -299,7 +306,12 @@ program {
                 i = i+1;
             }
             emit(34);
+            if inputs {
+                if hash { emit(125); }
+                hash = hash == 0;
+            }
         }
+        assert(hash == 0);
         emit(93);
     }
     if arg_is(1,"utf8") {

@@ -31,7 +31,7 @@ samples runs named examples without Node or Z3. Use prove for symbolic proof.
 Prove inlines calls by default. --modular checks callers against proved contracts.
 It replays concrete failures. contract-insufficient means the callee guarantees
 are too weak. An incomplete proof blocks callers and reports no confirmed input.
---recheck checks a second revision with the same baseline and a private query cache.
+--recheck compares exactly two revisions with one baseline and a command-local cache.
 Workspace replies once initially and once per JSON line of changed indices, e.g. [0].
 It needs cat, cmp, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
 Exhaustive check and test require the production compiler.
@@ -41,7 +41,7 @@ Check uses cp, dirname, mktemp, rm, realpath, sort and awk. JSONL ends with a su
 Project test runs named examples without proof. Use --list to find file::name IDs.
 Filters select candidate tests. Separate verify.examples files must contain tests.
 Use --failed to retry the last completed selection's failures, including trusted cases.
-Test also uses cat, mkdir, mv and timeout.
+Test also uses cat, cmp, mkdir, mv and timeout.
 Verify checks format, types, lint, examples and reviewed contracts with cmp and Z3.
 Only --trusted-ref needs Git to compare the manifest, contracts and examples with REF.
 Omit PATH for project scope. A selected file or subdirectory verifies only that selection.
@@ -51,7 +51,8 @@ Both preserve parameter and contract clause order.
 Build defaults to a native C executable. Repeat --target to combine outputs.
 For all, --emit exe selects native and --emit module selects web and wasm.
 Use a new output directory. Publication waits for every selected target.
-build.json records source proof and startup separately. Single-file builds skip examples.
+Single-file builds prove named examples. Native startup uses empty input.
+Web startup runs examples. Wasm builds skip startup. See build.json for each target.
 For a project, use one exact listed source ID. Build verifies the whole project first.
 Project builds also need realpath, sort and awk. See verification.results for source and scope.
 Run these commands from the project root after gilt init with the production compiler:
@@ -111,6 +112,8 @@ evidence() {
         scalar.smt2 baseline native_io.c runtime.c) > "$tmp/components"
     if [ -n "$build_source" ]; then
         (cd "$root" && "$checksum" project samples) >> "$tmp/components"
+    elif [ "$1" = runtime ] && [ "$backend" = c ]; then
+        (cd "$root" && "$checksum" project) >> "$tmp/components"
     fi
     compiler_hash=$(digest "$tmp/components")
     source_hash=$(digest "$tmp/input")
@@ -135,6 +138,8 @@ evidence() {
         if [ -n "$wasm" ]; then artifact program.wasm wasm c wasm32 not-run; fi
         printf ']'
         if [ -n "$build_source" ]; then
+            printf ',"project_inputs":'
+            "$root/project" inputs "$tmp/verify/inputs"
             printf ',"verification":'
             cat "$tmp/verification.json"
         fi
@@ -782,6 +787,12 @@ phase() {
     printf 'phase %s %s\n%s\n' "$1" "$2" "${3-$id}" >> "$tmp/rows"
     if [ "$2" = failed ]; then status=1; fi
 }
+record_input() {
+    if [ -n "$build_source" ]; then
+        hash=$(digest "$2") || check_finish 3 "cannot hash $1"
+        printf '%s\n%s\n' "$1" "$hash" >> "$tmp/inputs"
+    fi
+}
 protected_copy() {
     if [ -n "$tree" ]; then
         canonical=$(realpath -e -- "$project/$1") || check_finish 3 "cannot resolve $1"
@@ -793,6 +804,7 @@ protected_copy() {
     else
         cp -- "$project/$1" "$2" || check_finish 3 "cannot read $1"
     fi
+    record_input "$1" "$2"
 }
 read_policy() {
     "$root/baseline" "$tmp/manifest" policy > "$tmp/policy" || check_finish 2 "invalid policy"
@@ -1057,6 +1069,7 @@ trusted_tests() {
 }
 project_check() {
     mode=human
+    if [ -n "$build_source" ]; then checksum=sha256sum; fi
     if [ -z "$tmp" ]; then tmp=$(mktemp -d); fi
     : > "$tmp/args"
     : > "$tmp/rows"
@@ -1209,6 +1222,7 @@ project_check() {
     while IFS= read -r source; do
         id=${source#"${project%/}"/}
         cp -- "$source" "$tmp/input" || check_finish 3 "cannot read $id"
+        record_input "$id" "$tmp/input"
         "$root/project" utf8 "$tmp/input" 2>/dev/null || check_finish 3 "cannot read $id as UTF-8"
         "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || check_finish 3 "cannot scan $id"
         if [ "$cmd" = verify ]; then

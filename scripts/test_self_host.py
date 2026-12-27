@@ -1624,6 +1624,18 @@ process.on('beforeExit', () => {
                     self.assertEqual(result.returncode, 3, result)
                     self.assertFalse(self.out.exists())
 
+    def test_runtime_c_identity_includes_compactor(self):
+        tool = shutil.copytree(self.tool.parent, self.work / "stage") / "gilt"
+        self.source.write_text("program { print(7); }")
+        hashes = []
+        for i in range(2):
+            out = self.work / f"out{i}"
+            run(tool, "runtime", self.source, "--out", out, check=True)
+            hashes.append(json.loads((out / "build.json").read_text())["compiler_sha256"])
+            with tool.with_name("project").open("ab") as stream:
+                stream.write(b"\0")
+        self.assertNotEqual(*hashes)
+
     def test_project_build(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         sibling = self.work / "src/main.gilt"
@@ -1655,6 +1667,10 @@ process.on('beforeExit', () => {
                       verification["results"])
         self.assertEqual(report["source_sha256"], hashlib.sha256(entry.read_bytes()).hexdigest())
         self.assertEqual(report["baseline_sha256"], hashlib.sha256(protected).hexdigest())
+        self.assertEqual({row["path"]: row["sha256"] for row in report["project_inputs"]}, {
+            name: hashlib.sha256((self.work / name).read_bytes()).hexdigest()
+            for name in ("gilt.json", "contracts.json", "src/main.gilt", "src/answer.proof",
+                         "expected.gilt", "answer.gilt")})
         program = self.out / "program"
         self.assertEqual(run(program, input="0 42\n", check=True).stdout, "42\n")
         previous = program.read_bytes()

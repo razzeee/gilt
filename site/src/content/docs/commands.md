@@ -136,7 +136,9 @@ this workflow, use `build SOURCE --baseline FILE`.
 
 In `app/build.json`, look under `verification.results` for the `source`
 and `scope` rows. Their IDs should be `src/transfer.proof` and `project`.
-`baseline_sha256` covers the entire contract map. If verification fails,
+`baseline_sha256` covers the entire contract map. `project_inputs` lists
+the path and SHA-256 digest of every verified source, the manifest, the
+contract map and the trusted example files. If verification fails,
 `--json` prints the verification report and the stage publishes nothing.
 
 Run `second/gilt build --list-targets` to check the installed tools.
@@ -669,10 +671,11 @@ Standalone `build` and `runtime` write `build.json` with the source,
 baseline and artifact digests. `compiler_sha256` hashes the stage's
 component checksum list.
 `source_proof.status: passed` covers the source under the reviewed contracts.
+Single-file builds include named examples in the source proof.
 `startup: passed` means the native program accepted empty input or Node
-loaded the module. Wasm and `runtime` artifacts skip startup. `runtime`
-also skips source proof. Standalone builds run no application inputs and
-perform no independent translation validation, so `execution` and
+loaded the module and ran its examples. Wasm and `runtime` artifacts skip
+startup. `runtime` also skips source proof. Standalone builds run no
+external application requests or independent translation checks, so `execution` and
 `translation_validation` both read `not-run`. The standalone compiler
 rejects `--require-translation-validation` before publication.
 

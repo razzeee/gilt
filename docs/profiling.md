@@ -266,8 +266,12 @@ From a project root, `second/gilt build --source src/main.gilt --out app`
 verifies the entire project and compiles the selected program with GCC.
 Use the exact project-relative source ID. Check the `source` and `scope`
 rows in `app/build.json` under `verification.results`.
-Use the Rust compiler for other project commands,
-modular proofs, editor commands and `runtime --verify`.
+`project_inputs` lists the paths and SHA-256 digests of the manifest,
+contract map, trusted examples and all selected sources.
+Run `second/gilt prove examples/transfer.proof --modular` to prove callers
+against callee contracts. Add `--recheck edited.gilt` for a second revision.
+Only those two revisions share cached queries. Use the Rust compiler for
+other project commands, editor commands and `runtime --verify`.
 
 Run the named examples without Node, Z3 or a native toolchain:
 
