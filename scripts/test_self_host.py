@@ -154,6 +154,17 @@ class SelfHost(unittest.TestCase):
             self.assertFalse(rejected.exists())
         for name in ("realpath", "sort", "awk"):
             (tools / name).symlink_to(shutil.which(name))
+        demo = self.work / "demo"
+        demo.mkdir()
+        (demo / transfer.name).write_bytes(transfer.read_bytes())
+        (demo / "review.json").write_text(json.dumps({transfer.name: json.loads(original)}))
+        (demo / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": [transfer.name],
+            "verify": {"contracts": "review.json", "proof": "required"}}))
+        verified = run(second / "gilt", "verify", "--json", cwd=demo, env=env, check=True)
+        rows = json.loads(verified.stdout)["results"]
+        self.assertEqual([r["count"] for r in rows if r["phase"] == "test"], [7])
+        self.assertEqual(sum(r["status"] == "verified" for r in rows), 4)
         nested = self.project_fixture()
         checked = run(second / "gilt", "check", "--json", cwd=nested, env=env)
         self.assertEqual(checked.returncode, 1, checked.stderr)
@@ -1072,6 +1083,154 @@ process.on('beforeExit', () => {
         self.assertIn("lower_neighbor", retry.stdout)
         trusted.write_bytes(original)
         run(*command, "--failed", cwd=self.work, check=True)
+
+    def test_project_verify_reports(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        plain = self.work / "plain"
+        plain.mkdir()
+        (plain / "one.gilt").write_text("test one { true }")
+        (plain / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["one.gilt"],
+            "verify": {"contracts": "review.json", "proof": "required"}}))
+        for cmd in ("verify", "check", "test"):
+            cwd = plain if cmd == "test" else self.work / "src"
+            outputs = []
+            for tool in (self.reference(), self.tool):
+                def invoke(*args):
+                    return run(tool, cmd, *args, cwd=cwd, check=True).stdout
+
+                report = json.loads(invoke("--json"))
+                stream = [json.loads(line) for line in invoke("--jsonl").splitlines()]
+                summary = dict(report, rerun=["gilt", cmd, "--jsonl"])
+                rows = summary.pop("results")
+                self.assertEqual(stream[:-1], [
+                    {"schema_version": 2, "event": "result", "result": row} for row in rows])
+                self.assertEqual(stream[-1], summary)
+                self.assertEqual((summary["event"], summary["exit"]), ("summary", 0))
+                if cmd == "verify":
+                    def certified(events):
+                        return bool(events and events[-1] == summary and
+                                    events[0]["result"] == {"phase": "scope", "id": "project",
+                                                            "status": "selected"})
+
+                    self.assertTrue(certified(stream))
+                    self.assertFalse(certified(stream[:-1]))
+                    self.assertEqual([r["phase"] for r in rows], [
+                        "scope", "fmt", "types", "lint", "test", "trusted-example",
+                        "trusted-example", "trusted-example", "function", "proof"])
+                    self.assertIn("selected  scope  selection", invoke("main.gilt"))
+                outputs.append((report, invoke()))
+            self.assertEqual(*outputs)
+
+    def test_project_verify_lint(self):
+        source = self.work / "one.gilt"
+        source.write_text("fn same(x: u8) -> u8\n{\n    x\n}\n")
+        snapshot = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": {
+            "same": {"parameters": [["x", "u8"]], "returns": "u8", "requires": [], "ensures": []}}}
+        (self.work / "review.json").write_text(json.dumps({source.name: snapshot}))
+        for deny in (True, False):
+            manifest = {"edition": 1, "sources": [source.name], "verify": {
+                "contracts": "review.json", "proof": "required", "denyWarnings": deny}}
+            (self.work / "gilt.json").write_text(json.dumps(manifest))
+            for tool in (self.reference(), self.tool):
+                result = run(tool, "verify", "--json", cwd=self.work)
+                self.assertEqual(result.returncode, int(deny), result.stdout)
+                rows = json.loads(result.stdout)["results"]
+                self.assertEqual(rows[3]["status"], "error" if deny else "warning")
+                self.assertEqual(rows[3]["diagnostic"]["code"], "missing-postcondition")
+                self.assertEqual(rows[4]["status"], "failed" if deny else "passed")
+                self.assertEqual(rows[-1]["status"], "passed")
+
+    def test_project_verify_comments(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        source = self.work / "src/main.gilt"
+        original = source.read_text()
+        manifest = self.work / "gilt.json"
+        config = json.loads(manifest.read_text())
+        for policy, text, code in [
+                ("denyImplementationComments", "//! Module\n\n/// Check seven.\n", None),
+                ("denyImplementationComments", "// Note\n", "implementation-comment"),
+                ("denyComments", "/// Check seven.\n", "comment-forbidden")]:
+            manifest.write_text(json.dumps(config | {"lint": {policy: True}}))
+            source.write_text(text + original)
+            for tool in (self.reference(), self.tool):
+                result = run(tool, "verify", "--json", cwd=self.work)
+                self.assertEqual(result.returncode, int(bool(code)), result.stdout)
+                if code:
+                    self.assertIn(code, result.stdout)
+
+    def test_project_verify_gates(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        protected = {p: p.read_bytes() for p in self.work.iterdir() if p.is_file()}
+        source = self.work / "src/main.gilt"
+        original = source.read_text()
+        for tool in (self.reference(), self.tool):
+            source.write_text(original)
+            for args in [("--exact", "src/main.gilt::seven"), ("--filter", "seven"),
+                         ("--failed",), ("--list",), ("expected.gilt",)]:
+                rejected = run(tool, "verify", *args, "--json", cwd=self.work)
+                self.assertEqual(rejected.returncode, 2, rejected.stdout)
+                self.assertEqual([r["phase"] for r in json.loads(rejected.stdout)["results"]], ["command"])
+            for edit, gate in [(original.rstrip(), "fmt"),
+                               (original.replace("matches_byte(7)", "matches_byte(8)"), "test"),
+                               (original.replace("(x == 7));", "(7 == x));"), "proof"),
+                               (original.replace("{\n    (x == 7)", "{\n    (x >= 7)"), "trusted-example")]:
+                source.write_text(edit)
+                result = run(tool, "verify", "--jsonl", cwd=self.work)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                self.assertEqual((events[-1]["event"], events[-1]["exit"]), ("summary", 1))
+                rows = [e["result"] for e in events[:-1]]
+                failed = {r["phase"] for r in rows if r["status"] == "failed"}
+                if gate == "trusted-example":
+                    self.assertEqual(failed, {"trusted-example", "function", "proof"})
+                    witness = next(r["diagnostic"] for r in rows
+                                   if r.get("diagnostic", {}).get("code") == "postcondition")
+                    self.assertGreater(int(witness["counterexample"]["x"]), 7)
+                    self.assertIsInstance(witness["counterexample"]["x"], str)
+                else:
+                    self.assertEqual(failed, {gate})
+                if gate == "proof":
+                    self.assertIn("contract-changed", result.stdout)
+                self.assertEqual(source.read_text(), edit)
+            for path, data in protected.items():
+                self.assertEqual(path.read_bytes(), data)
+
+    def test_project_verify_incomplete(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        solver = self.work / "solver"
+        for answer in ("unknown", "", "unexpected", "unsat\\nunsat"):
+            solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
+                              f"else cat >/dev/null; printf 'sat\\n{answer}\\n'; fi\n")
+            solver.chmod(0o700)
+            for tool in (self.reference(), self.tool) if answer == "unknown" else (self.tool,):
+                result = run(tool, "verify", "--json", env=dict(os.environ, GILT_Z3=str(solver)),
+                             cwd=self.work)
+                self.assertEqual(result.returncode, 3, result.stdout)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "incomplete")
+                self.assertEqual(report["results"][-1]["status"], "unknown")
+                if answer == "unknown":
+                    self.assertIn("proof-inconclusive", result.stdout)
+
+    def test_project_verify_map(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        source = self.work / "tests/added.proof"
+        source.write_text("test more {\n    true\n}\n")
+        for tool in (self.reference(), self.tool):
+            full = run(tool, "verify", "--json", cwd=self.work)
+            self.assertEqual(full.returncode, 1, full.stdout)
+            rows = json.loads(full.stdout)["results"]
+            self.assertEqual([(r["phase"], r["status"]) for r in rows[-3:]],
+                             [("missing-trusted-examples", "failed"), ("missing-contract", "failed"),
+                              ("proof", "blocked")])
+            partial = run(tool, "verify", "src", "--json", cwd=self.work, check=True)
+            self.assertEqual(json.loads(partial.stdout)["results"][0]["id"], "selection")
+        (self.work / "src/main.gilt").unlink()
+        for tool in (self.reference(), self.tool):
+            missing = run(tool, "verify", "--json", cwd=self.work)
+            self.assertEqual(missing.returncode, 1, missing.stdout)
+            self.assertIn("missing-source", missing.stdout)
 
     def test_project_check(self):
         nested = self.project_fixture()

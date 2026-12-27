@@ -13,8 +13,10 @@ program {
     let format = arg_is(3,"fmt");
     let samples = arg_is(3,"samples") || arg_is(3,"tests");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-fmt");
-    let ordered = arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
-    assert(ordered || js || direct || baseline || contracts || format || samples || diagnose || locate || review || arg_is(3,"check"));
+    let proof = arg_is(3,"proof");
+    let ordered = proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
+    let check = arg_is(3,"check") || arg_is(3,"tests") || format || contracts;
+    assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review);
     let data[65536];
     let size = 0;
     lines(1) {
@@ -307,7 +309,7 @@ program {
         order[id] = id;
         pos = close[pos]+1;
     }
-    assert(total > 0 || arg_is(3,"check") || arg_is(3,"tests"));
+    assert(total || check || arg_is(3,"locations"));
     let framed = total > 1;
     let next = 0;
     let resolved = 0;
@@ -1305,7 +1307,7 @@ program {
                 print(")))");
             }
         }
-        if smt && locate == 0 && pass == 1 {
+        if smt && locate == 0 && pass == 1 && (test == 0 || proof == 0) {
             print("(push)");
             j = 0;
             while j < count {
@@ -1388,7 +1390,7 @@ program {
             resolved = 1;
             if ordered {
                 next = 0;
-                smt = arg_is(3,"smt");
+                smt = proof || arg_is(3,"smt");
                 expected = arg_is(3,"expected");
                 locations = arg_is(3,"locations");
                 native = arg_is(3,"c") || wasm;

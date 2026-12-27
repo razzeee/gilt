@@ -1,4 +1,153 @@
 program {
+    if arg_is(1,"lint") || arg_is(1,"documented") {
+        let format = arg_is(1,"documented");
+        let source[65536];
+        let size = 0;
+        lines(2) {
+            let i = 0;
+            while i < length { source[size] = byte(i); size = size+1; i = i+1; }
+            source[size] = 10;
+            size = size+1;
+        }
+        let start[16384];
+        let end[16384];
+        let word[16384];
+        let count = 0;
+        let field = 0;
+        let offset = 0;
+        let module = 0;
+        let docs = 0;
+        let tests = 0;
+        lines(3) {
+            let i = 0;
+            let v = 0;
+            while i < length { v = v*10+(byte(i)-48); i = i+1; }
+            if field == 0 { start[count] = v; }
+            if field == 1 { end[count] = v; }
+            if field == 2 {
+                let a = start[count];
+                let b = end[count];
+                if v == 0 {
+                    i = a;
+                    while b-a <= 8 && i < b { word[count] = word[count]*256+source[i]; i = i+1; }
+                    if format {
+                        if word[count] == 1952805748 { tests = 1; }
+                        if word[count] == 26222 { assert(tests == 0); }
+                        if docs { assert(word[count] == 26222 && a == offset); docs = 0; }
+                    }
+                    count = count+1;
+                } else {
+                    let api = b-a >= 3 && source[a+2] == 47 && source[a+3] != 47;
+                    let header = b-a >= 3 && source[a+2] == 33;
+                    i = a+3;
+                    while i < b && source[i] <= 32 { i = i+1; }
+                    let valid = i < b && (a == 0 || source[a-1] == 10);
+                    if header { valid = valid && count == 0; }
+                    if api {
+                        let next = b+1;
+                        while next < size && (source[next] == 32 || source[next] == 9) { next = next+1; }
+                        valid = valid && next+2 < size && ((source[next] == 102 && source[next+1] == 110 && source[next+2] <= 32) || (source[next] == 47 && source[next+1] == 47 && source[next+2] == 47));
+                    }
+                    if format {
+                        assert((header || api) && valid);
+                        if header { assert(a == offset && docs == 0); module = 1; }
+                        if api {
+                            if docs { assert(a == offset); }
+                            docs = 1;
+                        }
+                        if module && api { assert(source[offset] == 10); offset = offset+1; module = 0; }
+                        while offset < a { emit(source[offset]); offset = offset+1; }
+                        offset = b+1;
+                    } else {
+                        let all = arg_is(4,"2") || arg_is(4,"3");
+                        if all || ((api || header) && valid == 0) || (api == 0 && header == 0 && arg_is(4,"1")) {
+                            write("error "); write(a); write(" "); write(b);
+                            if all { print(" comment-forbidden"); }
+                            else {
+                                if api || header { print(" misplaced-documentation"); }
+                                else { print(" implementation-comment"); }
+                            }
+                        }
+                    }
+                }
+            }
+            field = (field+1)%3;
+        }
+        if format {
+            if module { assert(source[offset] == 10); offset = offset+1; }
+            assert(docs == 0);
+            while offset < size { emit(source[offset]); offset = offset+1; }
+        } else {
+            let deny = arg_is(5,"1");
+            let i = 0;
+            while i < count {
+                if word[i] == 26222 {
+                    let name = i+1;
+                    let ensures = 0;
+                    while word[i] != 123 {
+                        if word[i] == 8243119442065778035 {
+                            while word[i] != 59 { i = i+1; }
+                        }
+                        if word[i] == 28550414818502003 {
+                            ensures = 1;
+                            let lo = i+1;
+                            while word[i] != 59 { i = i+1; }
+                            let hi = i-1;
+                            let j = lo;
+                            while j < hi && word[j] == 40 && word[hi] == 41 { j = j+1; hi = hi-1; }
+                            if j == hi && word[j] == 1953658213 {
+                                if deny { write("error "); } else { write("warning "); }
+                                write(start[lo]); write(" "); write(end[i-1]); print(" trivial-postcondition");
+                            }
+                        }
+                        i = i+1;
+                    }
+                    if ensures == 0 {
+                        if deny { write("error "); } else { write("warning "); }
+                        write(start[i+1]); write(" ");
+                        let depth = 1;
+                        while depth {
+                            i = i+1;
+                            if word[i] == 123 { depth = depth+1; }
+                            if word[i] == 125 { depth = depth-1; }
+                        }
+                        write(end[i-1]); write(" missing-postcondition ");
+                        let j = start[name];
+                        while j < end[name] { emit(source[j]); j = j+1; }
+                        emit(10);
+                    }
+                }
+                i = i+1;
+            }
+        }
+    }
+    if arg_is(1,"proof") {
+        let failed[16384];
+        let count = 0;
+        lines(3) {
+            let sat = length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
+            assert(sat || (length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116));
+            failed[count] = sat == count%2;
+            count = count+1;
+        }
+        let row = 0;
+        lines(2) {
+            assert(row < count);
+            if row%2 {
+                if failed[row-1] || failed[row] { write("failed "); } else { write("verified "); }
+                let i = 0;
+                let spaces = 0;
+                while spaces < 4 {
+                    if byte(i) == 32 { spaces = spaces+1; }
+                    i = i+1;
+                }
+                while i < length && byte(i) != 32 { emit(byte(i)); i = i+1; }
+                write(" "); print(row+1-failed[row-1]);
+            }
+            row = row+1;
+        }
+        assert(row == count && row%2 == 0);
+    }
     if arg_is(1,"functions") || arg_is(1,"trusted") {
         let trusted = arg_is(1,"trusted");
         let source[65536];

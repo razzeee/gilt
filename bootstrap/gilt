@@ -17,6 +17,7 @@ gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
 gilt check [PATH] [--edition 1] [--json | --jsonl]
 gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]
+gilt verify [PATH] [--edition 1] [--json | --jsonl]
 gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]
@@ -33,6 +34,8 @@ Project test runs named examples without proof. Use --list to find file::name ID
 Filters select candidate tests. Separate verify.examples files must contain tests.
 Use --failed to retry the last completed selection's failures, including trusted cases.
 Test also uses cat, mkdir, mv and timeout.
+Verify checks format, types, lint, examples and reviewed contracts with cmp and Z3.
+Omit PATH for project scope. A selected file or subdirectory verifies only that selection.
 Reviewed source pins declaration order. JSON matches functions by name.
 Both preserve parameter and contract clause order.
 
@@ -288,6 +291,31 @@ changed() {
     read -r start end reason < "$tmp/location"
     diagnostic "$source" "$tmp/input" "$start" "$end" "${reason:-$1}"
 }
+proof_witness() {
+    awk -v stop="$row" '/^\(check-sat\)$/ && ++n==stop {exit} {print}' \
+        "$tmp/query.smt2" > "$tmp/model" || return 1
+    "$root/pure" "$tmp/input" "$tmp/events" locate "$1" >> "$tmp/model" || return 1
+    echo '(check-sat)' >> "$tmp/model"
+    echo '(get-value (location))' >> "$tmp/model"
+    index=0
+    for param in $params; do
+        echo "(get-value (x$index))" >> "$tmp/model"
+        index=$((index+1))
+    done
+    timeout 10 "$solver" -in < "$tmp/model" > "$tmp/values" || return 1
+    awk -v row="$row" -v names="$params" '
+        BEGIN {count=split(names,p," ")}
+        NR==row {sat=$0=="sat"}
+        NR==row+1 && /^\(\(location [0-9]+\)\)$/ {span=substr($2,1,length($2)-2)}
+        NR>row+1 && /^\(\(x[0-9]+ [0-9]+\)\)$/ && $1=="((x" n+0 {
+            args=args " " p[++n] "=" substr($2,1,length($2)-2)
+        }
+        END {
+            if (!sat || !span || n+0!=count || NR!=row+1+count) exit 1
+            print int(span/65537),span%65537,args
+        }' "$tmp/values" > "$tmp/witness" || return 1
+    read -r start end inputs < "$tmp/witness"
+}
 verify() {
     scan
     if [ -n "$reviewed" ]; then
@@ -331,31 +359,8 @@ verify() {
             inputs=
             if [ "$kind" = safety ]; then kind="safety or postcondition"; fi
             if [ "$status" = sat ] && [ "$kind" = "safety or postcondition" ]; then
-                awk -v stop="$row" '/^\(check-sat\)$/ && ++n==stop {exit} {print}' \
-                    "$tmp/query.smt2" > "$tmp/model"
-                "$root/pure" "$tmp/input" "$tmp/events" locate "$id" >> "$tmp/model"
-                echo '(check-sat)' >> "$tmp/model"
-                echo '(get-value (location))' >> "$tmp/model"
-                index=0
-                for param in $params; do
-                    echo "(get-value (x$index))" >> "$tmp/model"
-                    index=$((index+1))
-                done
-                if timeout 10 "$solver" -in < "$tmp/model" > "$tmp/values"; then
-                    if awk -v row="$row" -v names="$params" '
-                        BEGIN {count=split(names,p," ")}
-                        NR==row {sat=$0=="sat"}
-                        NR==row+1 && /^\(\(location [0-9]+\)\)$/ {span=substr($2,1,length($2)-2)}
-                        NR>row+1 && /^\(\(x[0-9]+ [0-9]+\)\)$/ && $1=="((x" n+0 {
-                            args=args " " p[++n] "=" substr($2,1,length($2)-2)
-                        }
-                        END {
-                            if (!sat || !span || n+0!=count || NR!=row+1+count) exit 1
-                            print int(span/65537),span%65537,args
-                        }' "$tmp/values" > "$tmp/witness"; then
-                        read -r start end inputs < "$tmp/witness"
-                        if [ -z "$json" ]; then sed "1,$((row+1))d" "$tmp/values" >&2; fi
-                    fi
+                if proof_witness "$id" && [ -z "$json" ]; then
+                    sed "1,$((row+1))d" "$tmp/values" >&2
                 fi
             fi
             diagnostic "$source" "$tmp/input" "$start" "$end" "proof failed or incomplete: $kind $fn" "$fn" "$inputs"
@@ -477,6 +482,29 @@ check_finish() {
         {
             status=$0
             getline id
+            if (status ~ /^phase /) {
+                split(status,a," ")
+                if (mode=="human") print a[3] "  " a[2] "  " id
+                detail=a[4]==""?"":",\"count\":" a[4]
+                event("result","{\"phase\":" quote(a[2]) ",\"id\":" quote(id) ",\"status\":" quote(a[3]) detail "}")
+                next
+            }
+            if (status ~ /^issue /) {
+                n=split(status,a," ")
+                getline message
+                inputs=""
+                for (i=8;i<=n;i++) {
+                    split(a[i],pair,"=")
+                    inputs=inputs (i==8?"":",") quote(pair[1]) ":" quote(pair[2])
+                }
+                if (mode=="human") {
+                    print a[2] "[" a[3] "]: " message
+                    if (inputs!="") print "  counterexample: {" inputs "}"
+                    print " --> " id (a[5]?":" a[6] ":" a[7]:"")
+                }
+                event("diagnostic","{\"phase\":\"diagnostic\",\"status\":" quote(a[2]) ",\"id\":" quote(id) ",\"line\":" a[6] ",\"column\":" a[7] ",\"diagnostic\":{\"code\":" quote(a[3]) ",\"message\":" quote(message) ",\"start\":" a[4] ",\"end\":" a[5] ",\"counterexample\":" (inputs==""?"null":"{" inputs "}") "}}")
+                next
+            }
             if (status=="error") {
                 if (mode=="human") print "error  command  " cmd "\n" id
                 event("result","{\"phase\":\"command\",\"id\":" quote(cmd) ",\"status\":\"error\",\"detail\":" quote(id) "}")
@@ -573,6 +601,128 @@ collect() {
         printf '%s\n' "$1" >> "$tmp/files"
     fi
 }
+phase() {
+    printf 'phase %s %s\n%s\n' "$1" "$2" "${3-$id}" >> "$tmp/rows"
+    if [ "$2" = failed ]; then status=1; fi
+}
+project_policy() {
+    command -v cmp >/dev/null 2>&1 || check_finish 3 "verify: missing cmp"
+    "$root/baseline" "$tmp/manifest" policy > "$tmp/policy" || check_finish 2 "invalid policy"
+    { read -r deny comments; IFS= read -r map; } < "$tmp/policy"
+    printf '%s\n' "$map" > "$tmp/path"
+    "$root/project" paths "$tmp/path" 2>/dev/null || check_finish 2 "unsafe contract path"
+    [ -f "$project/$map" ] && [ ! -L "$project/$map" ] || check_finish 2 "missing trusted project contracts"
+    resolved=$(realpath -e -- "$project/$map") || check_finish 3 "cannot resolve $map"
+    case "$resolved" in "${project%/}"/*) ;; *) check_finish 2 "unsafe contract path" ;; esac
+    cp -- "$resolved" "$tmp/contracts" || check_finish 3 "cannot read $map"
+    "$root/project" utf8 "$tmp/contracts" 2>/dev/null || check_finish 3 "cannot read $map as UTF-8"
+    "$root/baseline" "$tmp/contracts" keys > "$tmp/keys" 2>/dev/null || check_finish 2 "invalid contract map"
+    if [ "$selection" != "$project" ]; then
+        phase scope selected selection
+        return
+    fi
+    phase scope selected project
+    awk 'NR%2==0' "$tmp/mappings" >> "$tmp/keys"
+    while IFS= read -r file; do printf '%s\n' "${file#"${project%/}"/}"; done < "$tmp/selected" > "$tmp/ids"
+    awk 'FILENAME==ARGV[1] {seen[$0]=1;next} !($0 in seen)' "$tmp/ids" "$tmp/keys" > "$tmp/missing"
+    while IFS= read -r file; do phase missing-source failed "$file"; done < "$tmp/missing"
+}
+project_format() {
+    if "$root/project" documented "$tmp/input" "$tmp/events" > "$tmp/code" 2>/dev/null &&
+       "$root/scan" "$tmp/code" 0 0 > "$tmp/code.events" &&
+       "$root/pure" "$tmp/code" "$tmp/code.events" fmt > "$tmp/formatted" 2>/dev/null &&
+       cmp -s "$tmp/code" "$tmp/formatted" && cmp -s "$tmp/input" "$tmp/normalized"; then
+        phase fmt passed
+    else
+        phase fmt failed
+    fi
+}
+project_lint() {
+    "$root/project" lint "$tmp/input" "$tmp/events" "$comments" "$deny" > "$tmp/lint" || check_finish 3 "cannot lint $id"
+    lint=passed
+    while read -r level start end kind name; do
+        case "$kind" in
+            missing-postcondition) message="\`$name\` specifies no functional guarantee; verification checks runtime safety only" ;;
+            trivial-postcondition) message='`ensures true` imposes no functional guarantee' ;;
+            implementation-comment) message='implementation notes are forbidden; express the requirement in a contract or test' ;;
+            misplaced-documentation) message='put nonempty `///` lines directly above a function or `//!` lines at the start of the module' ;;
+            comment-forbidden) message='this project forbids source comments' ;;
+            *) check_finish 3 "invalid lint result for $id" ;;
+        esac
+        if [ "$level" = error ]; then lint=failed; fi
+        printf '%s %s %s\n' "$start" "$end" "$kind" > "$tmp/trace"
+        "$root/project" diagnostic "$tmp/trace" "$tmp/input" > "$tmp/span" || check_finish 3 "cannot locate $kind"
+        read -r start end line column kind < "$tmp/span"
+        printf 'issue %s %s %s %s %s %s\n%s\n%s\n' "$level" "$kind" "$start" "$end" "$line" "$column" "$id" "$message" >> "$tmp/rows"
+    done < "$tmp/lint"
+    phase lint "$lint"
+}
+project_violation() {
+    awk -v row="$row" 'NR==row' "$tmp/functions" > "$tmp/location"
+    read -r number start end kind fn params < "$tmp/location"
+    inputs=
+    if [ "$kind" = admission ]; then
+        code=vacuous-contract
+        message="\`$fn\` admits no inputs"
+    else
+        code=safety
+        message="runtime safety or postcondition of \`$fn\` failed"
+        if [ "$kind" = safety ] && proof_witness "$number"; then
+            if LC_ALL=C awk -v pos="$start" '{text=text $0 "\n"} END {exit substr(text,1,pos) !~ /ensures[[:space:]]+$/}' "$tmp/input"; then
+                code=postcondition
+                message="postcondition of \`$fn\` does not hold"
+            fi
+        fi
+    fi
+    printf '%s %s %s\n' "$start" "$end" "$code" > "$tmp/trace"
+    "$root/project" diagnostic "$tmp/trace" "$tmp/input" > "$tmp/span" || check_finish 3 "cannot locate $code"
+    read -r start end line column code < "$tmp/span"
+    printf 'issue error %s %s %s %s %s%s\n%s\n%s\n' "$code" "$start" "$end" "$line" "$column" "${inputs:+ $inputs}" "$id" "$message" >> "$tmp/rows"
+}
+project_proof() {
+    "$root/baseline" "$tmp/contracts" lookup "$tmp/id" > "$tmp/snapshot" || check_finish 3 "cannot load contract for $id"
+    if [ ! -s "$tmp/snapshot" ]; then
+        phase missing-contract failed
+        phase proof blocked
+        return
+    fi
+    "$root/pure" "$tmp/input" "$tmp/events" contracts > "$tmp/current" &&
+        "$root/baseline" "$tmp/current" contracts > "$tmp/candidate" || check_finish 3 "cannot compare contracts for $id"
+    if ! cmp -s "$tmp/candidate" "$tmp/snapshot"; then
+        printf 'issue error contract-changed 0 0 1 1\n%s\nprotected signatures or contracts changed\n' "$id" >> "$tmp/rows"
+        phase proof failed
+        return
+    fi
+    "$root/pure" "$tmp/input" "$tmp/events" locations > "$tmp/locations" || check_finish 3 "cannot locate functions for $id"
+    awk '$4!="test"' "$tmp/locations" > "$tmp/functions"
+    if [ -s "$tmp/functions" ]; then
+        solver=${GILT_Z3:-z3}
+        cp "$root/scalar.smt2" "$tmp/query.smt2" &&
+            "$root/pure" "$tmp/input" "$tmp/events" proof >> "$tmp/query.smt2" || check_finish 3 "cannot prove $id"
+        if ! timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" || [ -s "$tmp/errors" ]; then
+            printf 'issue error solver 0 0 1 1\n%s\nZ3 failed or timed out\n' "$id" >> "$tmp/rows"
+            phase proof unknown
+            incomplete=1
+            return
+        fi
+        LC_ALL=C awk '{print}' "$tmp/result" > "$tmp/normalized"
+        if ! cmp -s "$tmp/result" "$tmp/normalized" ||
+            ! "$root/project" proof "$tmp/functions" "$tmp/result" > "$tmp/proofs" 2>/dev/null; then
+            printf 'issue error proof-inconclusive 0 0 1 1\n%s\nZ3 returned incomplete or unexpected results\n' "$id" >> "$tmp/rows"
+            phase proof unknown
+            incomplete=1
+            return
+        fi
+        proof=passed
+        while read -r outcome fn row; do
+            phase function "$outcome" "$id::$fn"
+            if [ "$outcome" != verified ]; then proof=failed; project_violation; fi
+        done < "$tmp/proofs"
+        phase proof "$proof"
+    else
+        phase proof passed
+    fi
+}
 trusted_tests() {
     [ -s "$tmp/mappings" ] || return 0
     expected=
@@ -584,6 +734,7 @@ trusted_tests() {
     } < "$tmp/mappings"
     "$root/project" functions "$tmp/input" "$tmp/events" > "$tmp/functions" || check_finish 3 "cannot load $id"
     if [ -z "$expected" ]; then
+        if [ "$cmd" = verify ]; then phase missing-trusted-examples failed; return; fi
         [ ! -s "$tmp/functions" ] || check_finish 1 "missing trusted examples for $id"
         return 0
     fi
@@ -601,8 +752,12 @@ trusted_tests() {
         check_finish 2 "$expected must contain only named tests and at least one test"
     cat "$tmp/functions" >> "$tmp/cases" || check_finish 3 "cannot load $id"
     "$root/scan" "$tmp/cases" 0 0 > "$tmp/tokens" || check_finish 3 "cannot scan $expected"
-    "$root/pure" "$tmp/cases" "$tmp/tokens" tests > "$tmp/examples" 2>/dev/null ||
-        check_finish 1 "invalid trusted examples in $expected for $id"
+    if ! "$root/pure" "$tmp/cases" "$tmp/tokens" tests > "$tmp/examples" 2>/dev/null; then
+        [ "$cmd" = verify ] || check_finish 1 "invalid trusted examples in $expected for $id"
+        printf 'issue error type 0 0 1 1\n%s\ninvalid trusted examples for %s\n' "$expected" "$id" >> "$tmp/rows"
+        phase trusted-examples failed
+        return
+    fi
     trusted_selector=all
     if [ "$selector" = --failed ]; then trusted_selector=--failed; fi
     printf '%s::trusted\n' "$id" > "$tmp/trusted-id"
@@ -696,13 +851,13 @@ project_check() {
         "$root/project" utf8 "$tmp/manifest" 2>/dev/null || check_finish 3 "cannot read gilt.json as UTF-8"
         "$root/baseline" "$tmp/manifest" manifest > "$tmp/sources" 2>/dev/null ||
             check_finish 2 "invalid gilt.json: expected edition 1, nonempty sources and required proof"
-    elif [ -f "$selection" ]; then
+    elif [ "$cmd" != verify ] && [ -f "$selection" ]; then
         project=$start
     else
         check_finish 2 'no gilt.json found; supply a file or run `gilt init`'
     fi
     : > "$tmp/files"
-    if [ -f "$selection" ]; then
+    if [ "$cmd" != verify ] && [ -f "$selection" ]; then
         collect "$selection"
     else
         "$root/project" paths "$tmp/sources" 2>/dev/null || check_finish 2 "expected relative project paths"
@@ -722,15 +877,17 @@ project_check() {
     [ -s "$tmp/selected" ] || check_finish 2 "no matching scalar source files"
     [ ! -L "$project/.gilt" ] || check_finish 2 "unsafe .gilt directory"
     status=0 selected=0 filtered=0 complete=1 operation=check
-    if [ "$cmd" = test ]; then
+    incomplete=0
+    if [ "$cmd" != check ]; then
         operation=tests
         for tool in timeout mkdir mv cat; do
-            command -v "$tool" >/dev/null 2>&1 || check_finish 3 "test: missing $tool"
+            command -v "$tool" >/dev/null 2>&1 || check_finish 3 "$cmd: missing $tool"
         done
-        [ -x "$root/samples" ] || check_finish 3 "test: missing samples"
+        [ -x "$root/samples" ] || check_finish 3 "$cmd: missing samples"
         if [ -f "$tmp/manifest" ]; then
             "$root/baseline" "$tmp/manifest" examples > "$tmp/mappings" || check_finish 2 "invalid example map"
         fi
+        if [ "$cmd" = verify ]; then project_policy; fi
         cache=$project/.gilt
         state=$cache/failed.json
         : > "$tmp/failed"
@@ -745,11 +902,20 @@ project_check() {
         cp -- "$source" "$tmp/input" || check_finish 3 "cannot read $id"
         "$root/project" utf8 "$tmp/input" 2>/dev/null || check_finish 3 "cannot read $id as UTF-8"
         "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || check_finish 3 "cannot scan $id"
+        if [ "$cmd" = verify ]; then
+            LC_ALL=C awk '{print}' "$tmp/input" > "$tmp/normalized"
+            project_format
+        fi
         if "$root/pure" "$tmp/input" "$tmp/events" "$operation" > "$tmp/examples" 2>/dev/null; then
             if [ "$cmd" = check ]; then
                 printf 'passed\n%s\n' "$id" >> "$tmp/rows"
             else
                 printf '%s\n' "$id" > "$tmp/id"
+                if [ "$cmd" = verify ]; then
+                    phase types passed
+                    project_lint
+                    passed=0 tests=passed
+                fi
                 run_mode=$action
                 if [ "$action" = run ] && [ -n "$show" ]; then run_mode=show; fi
                 timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" project "$tmp/id" "$selector" "$tmp/filter" "$run_mode" > "$tmp/tests" ||
@@ -757,6 +923,10 @@ project_check() {
                 while IFS= read -r outcome && IFS= read -r name; do
                     if [ "$outcome" = filtered ]; then filtered=$((filtered+1)); continue; fi
                     selected=$((selected+1))
+                    if [ "$cmd" = verify ]; then
+                        if [ "$outcome" = success ]; then passed=$((passed+1)); continue; fi
+                        tests=failed
+                    fi
                     printf '%s\n' "$name" >> "$tmp/ran"
                     printf '%s\n%s\n' "$outcome" "$name" >> "$tmp/rows"
                     if [ "$outcome" = shown ]; then
@@ -775,7 +945,9 @@ project_check() {
                         printf '%s\n' "$span" >> "$tmp/rows"
                     fi
                 done < "$tmp/tests"
+                if [ "$cmd" = verify ]; then phase test "$tests $passed"; fi
                 trusted_tests
+                if [ "$cmd" = verify ]; then project_proof; fi
             fi
         else
             [ "$?" = 2 ] || check_finish 3 "cannot check $id"
@@ -784,6 +956,9 @@ project_check() {
             printf 'failed\n%s\n' "$id" >> "$tmp/rows"
             "$root/pure" "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
             "$root/project" diagnostic "$tmp/trace" "$tmp/input" >> "$tmp/rows"
+            if [ "$cmd" = verify ]; then
+                for part in lint test proof; do phase "$part" blocked; done
+            fi
         fi
     done < "$tmp/selected"
     if [ "$cmd" = test ]; then
@@ -810,6 +985,7 @@ project_check() {
             fi
         fi
     fi
+    if [ "$incomplete" = 1 ]; then status=3; fi
     check_finish "$status"
 }
 tmp= json=
@@ -851,14 +1027,14 @@ case ${1:-} in
         }
         printf '%s\n' "$result"
         ;;
-    check|test)
+    check|test|verify)
         cmd=$1
         shift
         case "${1:-}" in
             --help) usage; exit 0 ;;
             ''|-*) ;;
             *)
-                if [ ! -d "$1" ]; then
+                if [ "$cmd" != verify ] && [ ! -d "$1" ]; then
                     file=$1
                     shift
                     legacy=1

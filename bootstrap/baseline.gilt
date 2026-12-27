@@ -1,7 +1,10 @@
 program {
     let failed = arg_is(2,"failed");
     let mappings = arg_is(2,"examples");
-    let manifest = arg_is(2,"manifest") || mappings || failed;
+    let policy = arg_is(2,"policy");
+    let lookup = arg_is(2,"lookup");
+    let keys = arg_is(2,"keys");
+    let manifest = arg_is(2,"manifest") || mappings || failed || policy;
     let data[65536];
     let size = 0;
     lines(1) {
@@ -59,7 +62,7 @@ program {
                                 c = c * 16 + h - 48;
                                 pos = pos + 1;
                             }
-                            if manifest && c >= 128 {
+                            if (manifest || lookup || keys) && c >= 128 {
                                 assert(c < 55296 || c >= 57344);
                                 if c < 2048 {
                                     data[end] = 192 + c/64;
@@ -73,7 +76,7 @@ program {
                             }
                         } else { assert(c == 47 || c == 92 || c == quote); }
                     }
-                    assert(c >= 32 && (manifest || c < 127));
+                    assert(c >= 32 && (manifest || lookup || keys || c < 127));
                     data[end] = c;
                     end = end + 1;
                 }
@@ -159,6 +162,31 @@ program {
     }
     assert(state == complete && depth == 0);
     let node = child[0];
+    if lookup || keys {
+        assert(node && data[value[node]] == object);
+        let name[4096];
+        let n = 0;
+        if lookup {
+            lines(3) {
+                while n < length { name[n] = byte(n); n = n+1; }
+            }
+        }
+        let item = child[node];
+        node = 0;
+        while item {
+            let p = key[item];
+            if keys {
+                while data[p] { emit(data[p]); p = p+1; }
+                emit(10);
+            } else {
+                let i = 0;
+                while i < n && data[p+i] == name[i] { i = i+1; }
+                if i == n && data[p+i] == 0 { node = item; }
+            }
+            item = sibling[item];
+        }
+        if node { key[node] = 0; sibling[node] = 0; }
+    }
     if failed {
         assert(node && data[value[node]] == array);
         node = child[node];
@@ -184,6 +212,8 @@ program {
         let verify = 0;
         let lint = 0;
         let contracts = 0;
+        let deny = 0;
+        let comments = 0;
         let proof = 0;
         let owner = node;
         let section = 0;
@@ -221,7 +251,7 @@ program {
                     let examples = name == 7311701117701481843 && part[1] == 0;
                     let deny_warnings = name == 7234309843876672110 && part[1] == 1768843123;
                     assert(contracts_key || examples || name == proof_key || deny_warnings);
-                    if contracts_key { assert(tag == quote); contracts = 1; }
+                    if contracts_key { assert(tag == quote); contracts = value[field]+1; }
                     if examples {
                         assert(tag == object || tag == 110);
                         paths = 1;
@@ -239,7 +269,7 @@ program {
                             }
                         }
                     }
-                    if deny_warnings { assert(flag); }
+                    if deny_warnings { assert(flag); deny = tag == 116; }
                     if name == proof_key {
                         assert(tag == quote);
                         p = value[field]+1;
@@ -253,6 +283,7 @@ program {
                     let deny_comments = name == 7234309843542044013 && part[1] == 1701737587;
                     let deny_implementation = name == 7234309843642577004 && part[1] == 7308609295365534825 && part[2] == 8029429331504489838 && part[3] == 29811;
                     assert(flag && (deny_comments || deny_implementation));
+                    if tag == 116 { comments = comments + 1 + deny_comments; }
                 }
                 if paths {
                     let item = child[field];
@@ -268,7 +299,12 @@ program {
             if section == 2 { owner = lint; }
         }
         assert(edition && sources && verify && contracts && proof);
-        while sources != 0 && mappings == 0 {
+        if policy {
+            write(deny); write(" "); print(comments);
+            while data[contracts] { emit(data[contracts]); contracts = contracts+1; }
+            emit(10);
+        }
+        while sources != 0 && mappings == 0 && policy == 0 {
             let p = value[sources]+1;
             while data[p] != 0 { emit(data[p]); p = p+1; }
             emit(10);

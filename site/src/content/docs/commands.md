@@ -75,8 +75,23 @@ Each must contain at least one test and no functions. Candidate filters
 do not narrow these checks. Look for `trusted-example` results. A retry
 runs only previously failing cases, keeping trusted failures separate
 from candidate tests with the same name. The Cargo build runs these
-trusted cases during `verify`. Use it for exhaustive file tests and
-other project commands.
+trusted cases during `verify`.
+
+To verify the demo with Z3, put the reviewed transfer snapshot under
+its project-relative source name:
+
+```sh
+{ printf '{"src/transfer.proof":'; cat examples/transfer.contracts.json; printf '}\n'; } > demo/contracts.json
+second/gilt verify demo --jsonl
+```
+
+Require `scope` set to `project` and a final `summary` with exit 0.
+The installed stage checks formatting, types, lint, candidate tests,
+trusted examples when configured, and the proof of each function against
+the contract map. `verify.denyWarnings` makes lint warnings fail the run.
+A file or subdirectory selects only listed sources under that path.
+`scope` then reads `selection`. Test filters are invalid for `verify`.
+Use the Cargo build for Git reference checks and exhaustive file tests.
 
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,
