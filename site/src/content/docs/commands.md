@@ -890,29 +890,39 @@ counts these inputs on success. Each simulation starts at the entry point with o
 such as `0 255` followed by EOF. It assumes successful reads and full
 writes. It does not cover malformed input or multiple records.
 
-For a single `u64` argument and a `u64` result, use the same commands:
+For `u64` arguments, check a division with an entry condition:
 
 ```sh
-echo 'fn half(x: u64) -> u64 ensures result > 0; { x / 2 + 1 }' > half.gilt
-gilt baseline half.gilt --out half.json
-gilt build half.gilt --baseline half.json --backend direct --out half-app \
+echo 'fn ratio(x: u64, d: u64) -> u64 requires d != 0; ensures true; { x / d }' > ratio.gilt
+gilt baseline ratio.gilt --out ratio.json
+gilt build ratio.gilt --baseline ratio.json --backend direct --out ratio-app \
   --require-translation-validation
-gilt validate-translation half.gilt half-app/program
+gilt validate-translation ratio.gilt ratio-app/program
 ```
 
-The checker accepts one function without preconditions or calls. Its body
-can contain the argument, `u64` literals and checked `+`, `-`, `*`, `/`
-and `%`. Both the source and decoded computation have a limit of 256
-operations each, including each literal and argument use.
+The checker accepts one function with 1 to 16 `u64` arguments and a `u64`
+or `bool` result. Use comparisons, `!`, `if`, `&&` and `||`. The body
+can also use checked `+`, `-`, `*`, `/` and `%`. Omit calls and arithmetic
+in `requires`. The source and decoded computation each have a limit of
+256 operations, including literals and argument uses.
+
+The checker asks Z3 separately whether the preconditions admit an input.
+An impossible entry condition fails validation. For `ratio`, `0 9 2`
+prints `4`, while `0 9 0` exits 4 without output. An arithmetic trap on
+an admitted input must exit 3. Standalone validation checks that the
+executable preserves such traps. The build also requires a source proof
+that no admitted input traps.
 
 The checker matches the fixed decimal input and output routines byte for
 byte and checks the branch targets that connect them to the computation.
-It trusts these routines for one record such as `0 18446744073709551615`
+It trusts these routines for one record such as `0 18446744073709551615 2`
 followed by LF and EOF, with successful reads and full writes. It asks Z3
-whether any input gives different results or arithmetic traps in the source
-and decoded instructions. A pass trusts Z3's `unsat` answer and covers all
-`2^64` inputs. The report gives `inputs_checked` as the decimal string
-`"18446744073709551616"` and records `certificate_replay: not-run`.
+whether any input gives different results or exit statuses in the source
+and decoded instructions. A pass trusts Z3's answers and records
+`translation_admission: sat` and `certificate_replay: not-run`.
+`inputs_checked` counts all input tuples as a decimal string, including
+rejected inputs. For `ratio` this is `2^128`. A disagreement reports
+multiple arguments as an array in declaration order.
 Missing or inconclusive solver results block validation. The `u64` check
 has a 10-second limit even if the build allows more time.
 

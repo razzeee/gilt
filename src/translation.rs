@@ -63,19 +63,22 @@ fn check(
     );
     let unsupported = (
         "unsupported",
-        "expected one u8 -> u8 or bool, or straight-line u64 -> u64, without preconditions or calls",
+        "expected one function with one u8 or 1 to 16 u64 arguments and a matching integer or bool result",
     );
     let [f] = program.functions.as_slice() else {
         return Err(unsupported);
     };
-    if matches!(f.params.as_slice(), [(_, Type::U64)]) && f.returns == Type::U64 {
-        report["protocol"] =
-            "one decimal record per process: 0 <u64> followed by LF and EOF".into();
+    if (1..=16).contains(&f.params.len())
+        && f.params.iter().all(|(_, ty)| *ty == Type::U64)
+        && matches!(f.returns, Type::U64 | Type::Bool)
+    {
+        report["protocol"] = format!(
+            "one decimal record per process: 0{} followed by LF and EOF",
+            " <u64>".repeat(f.params.len())
+        )
+        .into();
         report["function"] = json!(f.name);
         report["expression"] = json!({"start": f.body.start, "end": f.body.end});
-        if !f.requires.is_empty() {
-            return Err(unsupported);
-        }
         return wide::check(
             program,
             f,

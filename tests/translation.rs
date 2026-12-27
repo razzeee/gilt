@@ -4,6 +4,201 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
 
+fn execute_pair(path: &std::path::Path, x: u64, d: u64) -> (i32, String) {
+    let record = path.with_file_name("record");
+    fs::write(&record, format!("0 {x} {d}\n")).unwrap();
+    let out = Command::new(path)
+        .stdin(fs::File::open(record).unwrap())
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8(out.stdout).unwrap(),
+    )
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn wide_preconditions_require_admission_and_distinguish_rejection_from_traps() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = "fn ratio(x: u64, d: u64) -> u64 requires d != 0; ensures true; { x / d }";
+    fs::write(dir.join("ratio.gilt"), source).unwrap();
+    let run = |args: &[&str], ok| {
+        let out = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        out.stdout
+    };
+    run(&["baseline", "ratio.gilt", "--out", "contracts.json"], true);
+    let mut build: Value = serde_json::from_slice(&run(
+        &[
+            "build",
+            "ratio.gilt",
+            "--baseline",
+            "contracts.json",
+            "--backend",
+            "direct",
+            "--require-translation-validation",
+            "--out",
+            "app",
+        ],
+        true,
+    ))
+    .unwrap();
+    let artifact = &build["artifacts"][0];
+    assert_eq!(artifact["translation_admission"], "sat");
+    assert_eq!(artifact["translation_validation"], "passed");
+    assert_eq!(
+        artifact["inputs_checked"],
+        "340282366920938463463374607431768211456"
+    );
+    let path = dir.join("app/program");
+    assert_eq!(execute_pair(&path, 9, 0), (4, String::new()));
+    assert_eq!(execute_pair(&path, 9, 2), (0, "4\n".into()));
+    let mut elf = fs::read(&path).unwrap();
+    let check = || {
+        serde_json::from_slice::<Value>(&run(
+            &["validate-translation", "ratio.gilt", "app/program"],
+            false,
+        ))
+        .unwrap()
+    };
+    let at = elf
+        .windows(5)
+        .position(|w| w == [0x58, 0x85, 0xc0, 0x0f, 0x84])
+        .unwrap();
+    let rel = i32::from_le_bytes(elf[at + 5..at + 9].try_into().unwrap());
+    elf[at + 5..at + 9].copy_from_slice(&(rel + 10).to_le_bytes());
+    fs::write(&path, &elf).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&elf));
+    build["artifacts"][0]["sha256"] = digest.clone().into();
+    fs::write(
+        dir.join("app/build.json"),
+        serde_json::to_vec(&build).unwrap(),
+    )
+    .unwrap();
+    let report = check();
+    assert_eq!(report["sha256"], digest);
+    assert_eq!(report["translation_validation"], "failed", "{report}");
+    assert_eq!(report["expected_exit"], 4);
+    assert_eq!(report["exit"], 3);
+    assert_eq!(report["input"][1], 0);
+    assert_eq!(
+        execute_pair(&path, report["input"][0].as_u64().unwrap(), 0),
+        (3, String::new())
+    );
+    assert_eq!(report["expression"]["start"], source.find("d !=").unwrap());
+    assert_eq!(report["source_proof"], "not-run");
+    assert_eq!(report["execution"], "not-run");
+    assert_eq!(report["certificate_replay"], "not-run");
+    let impossible = source.replace("d != 0", "d != d");
+    fs::write(dir.join("ratio.gilt"), &impossible).unwrap();
+    let mut program = gilt::syntax::parse(&impossible).unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    fs::write(&path, gilt::runtime::direct(&program).unwrap()).unwrap();
+    let report = check();
+    assert_eq!(report["translation_admission"], "unsat");
+    assert_eq!(report["translation_validation"], "failed");
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn guarded_division_checks_argument_order_and_short_circuiting() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("program");
+    let emit = |source: &str| {
+        fs::write(dir.join("ratio.gilt"), source).unwrap();
+        let mut program = gilt::syntax::parse(source).unwrap();
+        gilt::engine::validate(&mut program).unwrap();
+        let elf = gilt::runtime::direct(&program).unwrap();
+        fs::write(&path, &elf).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        elf
+    };
+    let check = |ok| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(["validate-translation", "ratio.gilt", "program"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), ok, "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let source = "fn ratio(x: u64, d: u64) -> u64 ensures true; { if d != 0 && 10 / d > 1 { x } else { d } }";
+    let elf = emit(source);
+    assert_eq!(check(true)["translation_validation"], "passed");
+    assert_eq!(execute_pair(&path, 9, 0), (0, "0\n".into()));
+    assert_eq!(
+        execute_pair(&path, u64::MAX, 2),
+        (0, "18446744073709551615\n".into())
+    );
+    for swap in [true, false] {
+        let mut changed = elf.clone();
+        if swap {
+            for i in 0..changed.len() - 6 {
+                if changed[i..i + 2] == [0xff, 0xb6] {
+                    changed[i + 2] ^= 8;
+                }
+            }
+        } else {
+            let branch = changed
+                .windows(5)
+                .position(|w| w == [0x58, 0x85, 0xc0, 0x0f, 0x84])
+                .unwrap();
+            changed[branch + 4] = 0x85;
+        }
+        fs::write(&path, &changed).unwrap();
+        let report = check(false);
+        assert_eq!(report["translation_validation"], "failed", "{report}");
+        assert_eq!(report["sha256"], format!("{:x}", Sha256::digest(&changed)));
+        let x = report["input"][0].as_u64().unwrap();
+        let d = report["input"][1].as_u64().unwrap();
+        let expected = if (1..=5).contains(&d) { x } else { d };
+        assert_eq!(report["expected"], expected);
+        let (exit, stdout) = execute_pair(&path, x, d);
+        assert_eq!(report["exit"], exit);
+        assert_eq!(report["actual"], stdout);
+        assert_ne!((exit, stdout), (0, format!("{expected}\n")));
+    }
+    emit("fn ratio(x: u64, d: u64) -> bool ensures true; { x == 0 || 10 / d <= x }");
+    assert_eq!(check(true)["translation_validation"], "passed");
+    assert_eq!(execute_pair(&path, 0, 0), (0, "1\n".into()));
+    assert_eq!(execute_pair(&path, 1, 0), (3, String::new()));
+    let mut guarded = emit(
+        "fn inc(x: u64, d: u64) -> u64 ensures true; { if x < 18446744073709551615 { x + 1 } else { d } }",
+    );
+    assert_eq!(check(true)["translation_validation"], "passed");
+    assert_eq!(execute_pair(&path, u64::MAX, 7), (0, "7\n".into()));
+    let compare = guarded
+        .windows(5)
+        .position(|w| w == [0x48, 0x39, 0xc8, 0x0f, 0x92])
+        .unwrap();
+    guarded[compare + 4] = 0x96;
+    fs::write(&path, &guarded).unwrap();
+    let overflow = check(false);
+    assert_eq!(overflow["translation_validation"], "failed", "{overflow}");
+    assert_eq!(overflow["input"][0], u64::MAX);
+    assert_eq!(overflow["expected"], overflow["input"][1]);
+    assert_eq!(overflow["exit"], 3);
+    assert_eq!(
+        execute_pair(&path, u64::MAX, overflow["input"][1].as_u64().unwrap()),
+        (3, String::new())
+    );
+    let jump = guarded
+        .windows(5)
+        .position(|w| w == [0x58, 0x85, 0xc0, 0x0f, 0x84])
+        .unwrap();
+    guarded[jump + 5..jump + 9].copy_from_slice(&(-9i32).to_le_bytes());
+    fs::write(&path, guarded).unwrap();
+    assert_eq!(check(false)["translation_validation"], "unsupported");
+}
+
 #[test]
 #[ignore = "requires Z3"]
 fn wide_translation_checks_the_full_domain_and_replays_changed_arithmetic() {
