@@ -5,6 +5,82 @@ use std::{cell::Cell, fs, io::Write, process::Command};
 
 #[test]
 #[ignore = "requires Z3"]
+fn cached_functions_cross_image_chunks() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let cache = dir.join("cache");
+    fs::create_dir(&cache).unwrap();
+    let source = dir.join("large.gilt");
+    let baseline = dir.join("contracts.json");
+    let input = dir.join("input");
+    let reviewed = (0..128)
+        .map(|i| format!("fn f{i}(x:bool)->bool {{ {}x }}\n", "!".repeat(64)))
+        .collect::<String>();
+    let contracts = gilt::baseline::snapshot(&gilt::syntax::parse(&reviewed).unwrap());
+    fs::write(&baseline, serde_json::to_vec(&contracts).unwrap()).unwrap();
+    fs::write(&input, "0 1\n1 0\n64 1\n127 0\n127 1\n").unwrap();
+    let build = |text: &str, cached: bool, expect_hits: bool, expected: &[u8]| {
+        fs::write(&source, text).unwrap();
+        let work = tempfile::tempdir_in(dir).unwrap();
+        let out = work.path().join("out");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
+        command.env_remove("GILT_NATIVE_CACHE");
+        if cached {
+            command.env("GILT_NATIVE_CACHE", &cache);
+        }
+        let result = command
+            .env("GILT_PROFILE", work.path())
+            .arg("build")
+            .arg(&source)
+            .arg("--baseline")
+            .arg(&baseline)
+            .args(["--backend", "direct", "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        if cached {
+            let profile = fs::read_dir(work.path())
+                .unwrap()
+                .flatten()
+                .find(|f| f.path().is_file())
+                .unwrap();
+            let data: Value = serde_json::from_slice(&fs::read(profile.path()).unwrap()).unwrap();
+            let counts = &data["measurements"]["counters"];
+            let hits = counts["native.functions_reused"].as_u64().unwrap();
+            assert_eq!(hits > 0, expect_hits);
+            assert_eq!(counts["native.functions_compiled"], 128 - hits);
+        }
+        let binary = out.join("program");
+        let bytes = fs::read(&binary).unwrap();
+        assert!(bytes.len() > 2 * 65536);
+        let run = Command::new(binary)
+            .stdin(fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert!(run.status.success());
+        assert_eq!(run.stdout, expected);
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        (
+            bytes,
+            result.stderr,
+            report["source_proof"]["diagnostics"].clone(),
+        )
+    };
+    let original = b"1\n0\n1\n0\n1\n";
+    let clean = build(&reviewed, false, false, original);
+    assert_eq!(build(&reviewed, true, false, original), clean);
+    assert_eq!(build(&reviewed, true, true, original), clean);
+    let edited = reviewed.replacen("{ !", "{ ", 1);
+    let changed = b"0\n0\n1\n0\n1\n";
+    assert_eq!(
+        build(&edited, true, true, changed),
+        build(&edited, false, false, changed)
+    );
+}
+
+#[test]
+#[ignore = "requires Z3"]
 fn callee_edits_rebuild_transitive_callers_and_recheck_every_proof() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

@@ -115,7 +115,7 @@ impl Emitter<'_> {
         let first_label = self.vars["first_label"][0] as usize;
         let mut reused = 0;
         let dependencies = dependencies::keys(program);
-        for (function, range) in program.functions.iter().zip(starts.windows(2)) {
+        'functions: for (function, range) in program.functions.iter().zip(starts.windows(2)) {
             let (start, end) = (range[0], range[1]);
             let mut words = self.args[start..end].to_vec();
             for [op, operand] in words.as_chunks_mut::<2>().0 {
@@ -175,7 +175,7 @@ impl Emitter<'_> {
             for _ in (start..end).step_by(2) {
                 self.run(body)?;
                 if self.vars["limit"] != self.vars["end_words"] {
-                    return Ok(true);
+                    break 'functions;
                 }
             }
             if let Some(fragment) = Fragment::capture(self, pc, start, first_label) {
