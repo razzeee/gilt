@@ -7,6 +7,15 @@ use std::{
 };
 use wait_timeout::ChildExt;
 
+#[path = "calls.rs"]
+pub(super) mod calls;
+
+pub(super) fn signature(f: &syntax::Function) -> bool {
+    (1..=16).contains(&f.params.len())
+        && f.params.iter().all(|(_, ty)| *ty == Type::U64)
+        && matches!(f.returns, Type::U64 | Type::Bool)
+}
+
 const UNKNOWN: Failure = (
     "unsupported",
     "unsupported u64 instruction, stack or control flow",
@@ -22,11 +31,13 @@ const SOLVER: Failure = (
 );
 const MAX_OPS: usize = 256;
 
-const PRINT: &[u8] = &[
+const CONVERT: &[u8] = &[
     0x48, 0x83, 0xc6, 31, 0xc6, 6, 10, 0xb9, 10, 0, 0, 0, 0x31, 0xd2, 0x48, 0xf7, 0xf1, 0x80, 0xc2,
-    48, 0x48, 0xff, 0xce, 0x88, 0x16, 0x48, 0x85, 0xc0, 0x0f, 0x85, 0xea, 0xff, 0xff, 0xff, 0x48,
-    0x8d, 0x54, 0x24, 32, 0x48, 0x29, 0xf2, 0xbf, 1, 0, 0, 0, 0x89, 0xf8, 0x0f, 5, 0x39, 0xd0,
-    0x0f, 0x84,
+    48, 0x48, 0xff, 0xce, 0x88, 0x16, 0x48, 0x85, 0xc0, 0x0f, 0x85, 0xea, 0xff, 0xff, 0xff,
+];
+const WRITE: &[u8] = &[
+    0x48, 0x8d, 0x54, 0x24, 32, 0x48, 0x29, 0xf2, 0xbf, 1, 0, 0, 0, 0x89, 0xf8, 0x0f, 5, 0x39,
+    0xd0, 0x0f, 0x84,
 ];
 const INVALID: &[u8] = &[0xbd, 4, 0, 0, 0, 0xe9, 5, 0, 0, 0];
 const TRAP_AND_EXIT: &[u8] = &[0xbd, 3, 0, 0, 0, 0x89, 0xef, 0xb8, 60, 0, 0, 0, 0x0f, 5];
@@ -55,6 +66,7 @@ fn branch(code: &[u8], at: usize, target: usize) -> Result<(), Failure> {
 
 enum Op {
     Input(usize),
+    Call(usize, Vec<Op>),
     Select(Vec<Op>, Vec<Op>, bool),
     Check { normal: bool, exit: u8 },
     Literal(u64),
@@ -71,13 +83,22 @@ enum Arithmetic {
     Compare(u8),
 }
 
-fn decode(code: &[u8], arity: usize) -> Result<Vec<Op>, Failure> {
+fn runner<'a>(code: &'a [u8], output_tag: &[u8]) -> Result<(&'a [u8], usize, usize), Failure> {
     let before_read = code.strip_suffix(READ_DECIMAL).ok_or(UNKNOWN)?;
     let before_trap = before_read.strip_suffix(TRAP_AND_EXIT).ok_or(UNKNOWN)?;
     let before_invalid = before_trap.strip_suffix(INVALID).ok_or(UNKNOWN)?;
     let restart = before_invalid.len().checked_sub(4).ok_or(UNKNOWN)?;
     branch(code, restart, 0)?;
-    let tail = code[..restart].strip_suffix(PRINT).ok_or(UNKNOWN)?;
+    let tail = code[..restart]
+        .strip_suffix(WRITE)
+        .and_then(|code| code.strip_suffix(output_tag))
+        .and_then(|code| code.strip_suffix(CONVERT))
+        .ok_or(UNKNOWN)?;
+    Ok((tail, before_read.len(), before_trap.len()))
+}
+
+fn decode(code: &[u8], arity: usize) -> Result<Vec<Op>, Failure> {
+    let (tail, read, trap) = runner(code, &[])?;
     let (body, slots) = match tail.strip_suffix(&[0x58, 0x48, 0x89, 0xf4]) {
         Some(body) => (body, arity),
         None if arity == 1 => (tail.strip_suffix(&[0x58]).ok_or(UNKNOWN)?, 0),
@@ -90,16 +111,16 @@ fn decode(code: &[u8], arity: usize) -> Result<Vec<Op>, Failure> {
     {
         return Err(UNKNOWN);
     }
-    branch(body, 13, before_read.len())?;
-    branch(body, 22, before_invalid.len())?;
-    branch(body, 32, before_read.len())?;
+    branch(body, 13, read)?;
+    branch(body, 22, trap - INVALID.len())?;
+    branch(body, 32, read)?;
     let mut pc = 36;
     for slot in 0..slots {
         if slot > 0 {
             if body.get(pc) != Some(&0xe8) {
                 return Err(UNKNOWN);
             }
-            branch(body, pc + 1, before_read.len())?;
+            branch(body, pc + 1, read)?;
             pc += 5;
         }
         if body.get(pc) != Some(&0x53) {
@@ -108,7 +129,7 @@ fn decode(code: &[u8], arity: usize) -> Result<Vec<Op>, Failure> {
         pc += 1;
     }
     let mut budget = MAX_OPS;
-    block(body, pc, slots, before_trap.len(), &mut budget)
+    block(body, pc, slots, trap, &mut budget, None)
 }
 
 fn block(
@@ -117,13 +138,32 @@ fn block(
     slots: usize,
     trap: usize,
     budget: &mut usize,
+    mut image: Option<&mut calls::Image<'_>>,
 ) -> Result<Vec<Op>, Failure> {
     let mut ops = Vec::new();
     while pc < body.len() {
         *budget = budget.checked_sub(1).ok_or(LIMIT)?;
         let (op, size) = match &body[pc..] {
-            [0x53, ..] => (Op::Input(slots.saturating_sub(1)), 1),
-            [0xff, 0xb6, offset @ ..] if offset.len() >= 4 => {
+            [0xe8, _, _, _, _, 0x50, ..] if image.is_some() => {
+                let target = destination(body, pc + 1)?;
+                (
+                    image
+                        .as_deref_mut()
+                        .ok_or(UNKNOWN)?
+                        .expand(target, budget)?,
+                    6,
+                )
+            }
+            [0xff, 0xb5, offset @ ..] if image.is_some() && offset.len() >= 4 => {
+                let displacement = i32::from_le_bytes(offset[..4].try_into().unwrap());
+                let slot = (0..slots)
+                    .find(|i| displacement == 16 + 8 * (slots - 1 - i) as i32)
+                    .ok_or(UNKNOWN)?;
+                (Op::Input(slot), 6)
+            }
+            [0x68, n @ 0..=1, 0, 0, 0, ..] if image.is_some() => (Op::Literal((*n).into()), 5),
+            [0x53, ..] if image.is_none() => (Op::Input(slots.saturating_sub(1)), 1),
+            [0xff, 0xb6, offset @ ..] if image.is_none() && offset.len() >= 4 => {
                 let displacement = i32::from_le_bytes(offset[..4].try_into().unwrap());
                 let slot = (0..slots)
                     .find(|i| displacement == -8 * (*i as i32 + 1))
@@ -162,8 +202,22 @@ fn block(
                 if end < other || end > body.len() {
                     return Err(UNKNOWN);
                 }
-                let yes = block(&body[..other - 5], pc + 9, slots, trap, budget)?;
-                let no = block(&body[..end], other, slots, trap, budget)?;
+                let yes = block(
+                    &body[..other - 5],
+                    pc + 9,
+                    slots,
+                    trap,
+                    budget,
+                    image.as_deref_mut(),
+                )?;
+                let no = block(
+                    &body[..end],
+                    other,
+                    slots,
+                    trap,
+                    budget,
+                    image.as_deref_mut(),
+                )?;
                 (Op::Select(yes, no, *cc == 0x84), end - pc)
             }
             [0x48, 0xb8, imm @ ..] if imm.get(8) == Some(&0x50) => (
@@ -221,16 +275,23 @@ struct Formula {
     count: usize,
 }
 
+struct Frame<'a> {
+    program: &'a syntax::Program,
+    function: &'a syntax::Function,
+    args: &'a [String],
+    depth: usize,
+}
+
 impl Formula {
     fn source(
         &mut self,
         expr: &syntax::Expr,
-        f: &syntax::Function,
+        f: &Frame<'_>,
         path: &str,
     ) -> Result<String, Failure> {
         let unsupported = (
             "unsupported",
-            "expected guarded u64 arithmetic without calls",
+            "expected guarded u64 arithmetic or acyclic scalar calls",
         );
         if !matches!(expr.ty, Some(Type::U64 | Type::Bool))
             && !matches!(expr.kind, Kind::Number(_) | Kind::Name(_))
@@ -245,11 +306,34 @@ impl Formula {
         let value = match &expr.kind {
             Kind::Name(name) => {
                 return f
+                    .function
                     .params
                     .iter()
                     .position(|(arg, _)| arg == name)
-                    .map(|i| format!("x{i}"))
+                    .map(|i| f.args[i].clone())
                     .ok_or(unsupported);
+            }
+            Kind::Call(name, args) if f.program.functions.len() > 1 => {
+                if f.depth >= f.program.functions.len() {
+                    return Err(unsupported);
+                }
+                let function = f
+                    .program
+                    .functions
+                    .iter()
+                    .find(|g| g.name == *name)
+                    .ok_or(unsupported)?;
+                let args = args
+                    .iter()
+                    .map(|arg| self.source(arg, f, path))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let callee = Frame {
+                    program: f.program,
+                    function,
+                    args: &args,
+                    depth: f.depth + 1,
+                };
+                return self.source(&function.body, &callee, path);
             }
             Kind::Bool(b) => return Ok(format!("(_ bv{} 64)", u8::from(*b))),
             Kind::Number(n) => {
@@ -315,13 +399,17 @@ impl Formula {
         Ok(format!("s{id}"))
     }
 
-    fn machine(&mut self, ops: &[Op], path: &str) -> Result<String, Failure> {
+    fn machine(&mut self, ops: &[Op], path: &str, args: &[String]) -> Result<String, Failure> {
         let mut stack = Vec::new();
         for op in ops {
             self.count += 1;
             let i = self.count;
             let value = match op {
-                Op::Input(slot) => format!("x{slot}"),
+                Op::Input(slot) => args[*slot].clone(),
+                Op::Call(arity, body) => {
+                    let args = stack.split_off(stack.len().checked_sub(*arity).ok_or(UNKNOWN)?);
+                    self.machine(body, path, &args)?
+                }
                 Op::Check { normal, exit } => {
                     let c = stack.pop().ok_or(UNKNOWN)?;
                     let pred = if *normal { "=" } else { "distinct" };
@@ -335,8 +423,8 @@ impl Formula {
                     let c = stack.pop().ok_or(UNKNOWN)?;
                     let pred = if *normal { "distinct" } else { "=" };
                     let take = format!("({pred} ((_ extract 31 0) {c}) (_ bv0 32))");
-                    let a = self.machine(yes, &format!("(and {path} {take})"))?;
-                    let b = self.machine(no, &format!("(and {path} (not {take}))"))?;
+                    let a = self.machine(yes, &format!("(and {path} {take})"), args)?;
+                    let b = self.machine(no, &format!("(and {path} (not {take}))"), args)?;
                     format!("(ite {take} {a} {b})")
                 }
                 Op::Literal(n) => format!("(_ bv{n} 64)"),
@@ -438,6 +526,12 @@ fn replay(ops: &[Op], x: &[u64], trace: &mut Vec<scalar::Event>) -> Result<u64, 
     for op in ops {
         let n = match op {
             Op::Input(slot) => x[*slot],
+            Op::Call(arity, body) => {
+                let args = stack.split_off(stack.len() - arity);
+                let n = replay(body, &args, &mut Vec::new())?;
+                trace.push(scalar::Event::Result(n));
+                n
+            }
             Op::Check { normal, exit } => {
                 let accepted = (stack.pop().unwrap() as u32 != 0) == *normal;
                 trace.push(scalar::Event::Decision(accepted));
@@ -482,7 +576,19 @@ pub(super) fn check(
     timeout: Duration,
 ) -> Result<(), Failure> {
     let timeout = timeout.min(Duration::from_secs(10));
-    report["translation_checker"] = "linux-x86-64-u64-bv-v2".into();
+    configure(report, timeout, "linux-x86-64-u64-bv-v2");
+    check_entry(
+        program,
+        f,
+        || decode(code, f.params.len()),
+        report,
+        start,
+        timeout,
+    )
+}
+
+fn configure(report: &mut Value, timeout: Duration, checker: &str) {
+    report["translation_checker"] = checker.into();
     report["translation_timeout_ms"] = json!(timeout.as_millis());
     report["translation_solver"] = "z3".into();
     report["translation_trust"] = json!([
@@ -493,6 +599,16 @@ pub(super) fn check(
     ]);
     report["translation_operation_limit"] = MAX_OPS.into();
     report["certificate_replay"] = "not-run".into();
+}
+
+fn check_entry(
+    program: &syntax::Program,
+    f: &syntax::Function,
+    decode: impl FnOnce() -> Result<Vec<Op>, Failure>,
+    report: &mut Value,
+    start: Instant,
+    timeout: Duration,
+) -> Result<(), Failure> {
     if start.elapsed() >= timeout {
         return Err(TIMEOUT);
     }
@@ -502,8 +618,15 @@ pub(super) fn check(
         query.push_str(&format!("(declare-const x{i} (_ BitVec 64))\n"));
     }
     let mut spec = Formula::default();
+    let args = (0..arity).map(|i| format!("x{i}")).collect::<Vec<_>>();
+    let frame = Frame {
+        program,
+        function: f,
+        args: &args,
+        depth: 1,
+    };
     for pre in &f.requires {
-        let value = spec.source(pre, f, "true")?;
+        let value = spec.source(pre, &frame, "true")?;
         spec.exits.push((format!("(= {value} (_ bv0 64))"), 4));
     }
     if !f.requires.is_empty() {
@@ -524,11 +647,11 @@ pub(super) fn check(
         }
     }
     report["translation_admission"] = "sat".into();
-    let result = spec.source(&f.body, f, "true")?;
+    let result = spec.source(&f.body, &frame, "true")?;
     let expected = spec.outcome(&result);
-    let machine = decode(code, arity)?;
+    let machine = decode()?;
     let mut decoded = Formula::default();
-    let result = decoded.machine(&machine, "true")?;
+    let result = decoded.machine(&machine, "true", &args)?;
     let actual = decoded.outcome(&result);
     query.push_str(&spec.declarations);
     query.push_str(&decoded.declarations);

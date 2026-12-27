@@ -962,6 +962,35 @@ multiple arguments as an array in declaration order.
 Missing or inconclusive solver results block validation. The `u64` check
 has a 10-second limit even if the build allows more time.
 
+For a transfer decision that calls a helper, build both entries together:
+
+```sh
+cat > policy.gilt <<'EOF'
+fn covers(balance: u64, amount: u64) -> bool ensures true; { amount <= balance }
+fn transfer(balance: u64, amount: u64, limit: u64) -> bool ensures true; {
+    amount > 0 && covers(balance, amount) && amount <= limit
+}
+EOF
+gilt baseline policy.gilt --out policy.json
+gilt build policy.gilt --baseline policy.json --backend direct --out policy-app \
+  --require-translation-validation
+gilt validate-translation policy.gilt policy-app/program
+printf '1 18446744073709551615 4294967296 4294967296\n' | policy-app/program
+```
+
+Entry 1 prints `1`. The checker follows the entry dispatch and relative calls
+in the final ELF. It checks argument order, the returned value, frame restoration
+and arithmetic traps. `translation_entries` records the query digest and tuple
+count for each entry, including `2^192` tuples for `transfer`. To replay a
+disagreement, put `entry` before the arguments in `input`.
+
+Use 2 to 16 functions with 1 to 16 `u64` parameters each and a `bool` or
+`u64` result. Put guards in the body and omit `requires` and recursion.
+The 256-operation limits apply per entry after expanding calls. All entries
+share the 10-second limit. Unresolved targets and unknown instructions
+give `unsupported`. A pass establishes agreement with the source. The
+`ensures true` clauses impose no additional transfer policy.
+
 ### Check a linked LLVM comparison
 
 ```sh

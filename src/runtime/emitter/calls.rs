@@ -23,7 +23,13 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
     if !(1..=256).contains(&program.functions.len()) {
         return Err("direct requires between 1 and 256 entry functions".into());
     }
-    let tagged = program.functions.iter().any(tagged::signature);
+    let tagged = program.functions.iter().any(tagged::signature)
+        || (program.functions.len() > 1
+            && program.functions.iter().all(|f| {
+                !f.params.is_empty()
+                    && f.params.iter().all(|(_, ty)| *ty == Type::U64)
+                    && matches!(f.returns, Type::Bool | Type::U64)
+            }));
     let scope = Some(Scope {
         program,
         bindings: &[],

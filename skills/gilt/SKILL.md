@@ -506,6 +506,12 @@ Runtime checks remain.
   Expect `translation_admission: sat` and `certificate_replay: not-run`.
   Allow up to 256 operations each for source and decoded code and 10 seconds
   for the whole check.
+- For direct Linux x86-64 calls, use 2 to 16 acyclic functions, each with
+  1 to 16 `u64` arguments and a `u64` or `bool` result. Put guards in the
+  body and omit `requires`. Inspect `translation_entries` for each public
+  index and query digest. Each entry has the same operation limits after
+  expanding calls. Replay a mismatch with `entry` followed by `input` in
+  argument order. Unknown call targets give `unsupported`.
 - For a linked Linux x86-64 LLVM comparison such as `x < 42` in one
   `u8 -> bool` function without `requires`, use `--backend llvm` with
   `--require-translation-validation`. Check the unoptimized image with
