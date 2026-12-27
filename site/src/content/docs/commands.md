@@ -146,7 +146,26 @@ diagnostics use `awk`. Proof failures also use `sed`. Native builds default to G
 x86-64, `--backend direct` uses `uname` and `chmod` and needs no C compiler.
 Web builds use Node. Wasm builds use Clang and `wasm-ld`.
 
-To see a counterexample, run:
+Standalone `prove` inlines calls by default. To check that callers rely
+only on published contracts, run:
+
+```sh
+second/gilt prove examples/transfer.proof --modular \
+  --baseline examples/transfer.contracts.json --json
+```
+
+The stage proves each callee first. It checks that real inputs satisfy
+the preconditions and that the caller is safe for every result the
+callee's contract permits. It runs the examples separately. A failed
+or incomplete proof stops the command before it checks callers.
+An abstract failure alone does not establish a concrete counterexample.
+
+Add `--recheck edited.gilt` to check a second revision against the same
+reviewed baseline. The stage reuses identical solver queries only within
+that command. On success, `solver_checks` counts the second revision's
+proof obligations and `cache_hits` counts the answers it reused.
+
+To see an inline counterexample, run:
 
 ```sh
 second/gilt prove examples/broken.proof --json

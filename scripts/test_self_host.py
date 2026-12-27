@@ -1866,6 +1866,120 @@ process.on('beforeExit', () => {
             self.skipTest("build the reference with cargo build --locked --bin gilt")
         return binary.resolve()
 
+    def test_modular_contracts(self):
+        weak = ("fn left() -> u8 ensures result <= 1; { 0 } "
+                "fn right() -> u8 ensures result <= 1; { 0 } "
+                "fn invariant() -> bool ensures result; { left() + right() <= 1 }")
+        for tool in (self.tool, self.reference()):
+            self.source.write_text(weak)
+            run(tool, "prove", self.source, check=True)
+            failed = run(tool, "prove", self.source, "--modular", "--json")
+            self.assertNotEqual(failed.returncode, 0)
+            failure = json.loads(failed.stdout)
+            self.assertEqual(failure["status"], "failed")
+            self.assertNotIn("counterexample", failure["diagnostics"][0])
+            self.source.write_text(weak.replace("result <= 1", "result == 0"))
+            run(tool, "prove", self.source, "--modular", check=True)
+
+    def test_modular_reviewed_programs(self):
+        for name in ("transfer", "recovery"):
+            source = ROOT / f"examples/{name}.proof"
+            baseline = source.with_suffix(".contracts.json")
+            for tool in (self.tool, self.reference()):
+                run(tool, "prove", source, "--baseline", baseline, "--modular", check=True)
+        self.trusted.write_text("fn id(x:u8)->u8 ensures result==x; {x}")
+        self.source.write_bytes(self.trusted.read_bytes())
+        edit = self.work / "edited.gilt"
+        for change in (self.trusted.read_text().replace("result==x", "true"),
+                       self.trusted.read_text() + " test broken {id(3)==4}"):
+            edit.write_text(change)
+            failed = run(self.tool, "prove", self.source, "--modular", "--recheck", edit,
+                         "--baseline", self.trusted)
+            self.assertNotEqual(failed.returncode, 0)
+        edit.write_text(self.trusted.read_text() + " test broken {id(3)==4}")
+        failed = run(self.tool, "prove", edit, "--modular")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("broken", failed.stderr)
+
+    def test_modular_calls(self):
+        guarded = ("fn caller(x:u8)->u8 ensures result == x; "
+                   "{ if x == 0 { 0 } else { pick(x) } } "
+                   "fn pick(x:u8)->u8 requires x != 0; requires 255 / x > 0; "
+                   "ensures result == x; { x }")
+        for program, passes in [
+            (guarded, True),
+            (guarded.replace("x == 0", "false"), False),
+            (guarded.replace("requires x != 0; ", ""), False),
+            (guarded.replace("result == x;", "result == 0;", 1), False),
+            ("fn pick(x:u64)->u64 ensures true; {x} "
+             "fn same(x:u64)->bool ensures result; {pick(x)==pick(x)}", True),
+            ("fn pick()->u8 ensures true; {0} fn caller()->u8 {pick() + 1}", False),
+            ("fn pick()->u8 ensures true; {0} fn caller()->bool ensures result; {pick() <= 255}", True),
+            ("fn id(x:u8)->u8 {x} fn bad()->bool ensures id(256) == 0; {true}", False),
+            ("fn down(n:u8)->u8 ensures result==0; decreases n; {if n==0 {0} else {down(n-1)}} "
+             "fn use()->u8 ensures result==0; {down(2)}", True),
+        ]:
+            self.source.write_text(program)
+            for tool in (self.tool, self.reference()):
+                with self.subTest(tool=tool, program=program):
+                    result = run(tool, "prove", self.source, "--modular")
+                    self.assertEqual(result.returncode == 0, passes, result)
+
+    def test_modular_cache_requires_concrete_admission(self):
+        program = ("fn caller()->u8 ensures result == 0; { if pick() == 0 { helper() } else { 0 } } "
+                   "fn helper()->u8 requires pick() == 0; ensures result == 0; { 0 } "
+                   "fn pick()->u8 ensures result <= 1; { 0 }")
+        self.trusted.write_text(program)
+        self.source.write_text(program)
+        edit = self.work / "edit.gilt"
+        log = self.work / "queries"
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\necho query >> "$LOG"\nexec "$REAL" "$@"\n')
+        solver.chmod(0o700)
+        env = dict(os.environ, GILT_Z3=str(solver), LOG=str(log), REAL=os.getenv("GILT_Z3", "z3"))
+        args = (self.tool, "prove", self.source, "--modular", "--baseline", self.trusted,
+                "--json", "--recheck", edit)
+        edit.write_text(program.replace("<= 1; { 0 }", "<= 1; { 0 + 0 }"))
+        result = run(*args, env=env, check=True)
+        self.assertEqual(json.loads(result.stdout)["cache_hits"], 4)
+        self.assertEqual(len(log.read_text().splitlines()), 8)
+        log.unlink()
+        edit.write_text(program.replace("<= 1; { 0 }", "<= 1; { 1 }"))
+        rejected = run(*args, env=env)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(len(log.read_text().splitlines()), 8)
+        problem = json.loads(rejected.stdout)["diagnostics"][0]
+        self.assertEqual(problem["function"], "helper")
+        self.assertIn("callers blocked", problem["message"])
+        clean = run(self.tool, "prove", edit, "--modular", "--baseline", self.trusted, "--json")
+        self.assertEqual(clean.stdout, rejected.stdout)
+        self.assertNotEqual(run(self.reference(), "prove", edit, "--modular").returncode, 0)
+
+    def test_modular_incomplete_callee(self):
+        program = ("fn caller(x:u8)->u8 ensures result==x; { leaf(x) } "
+                   "fn leaf(x:u8)->u8 ensures result==x; { x }")
+        self.source.write_text(program)
+        edit = self.work / "edit.gilt"
+        edit.write_text(program.replace("{ x }", "{ x + 0 }"))
+        solver = self.work / "solver"
+        solver.write_text(
+            '#!/bin/sh\ncat > "$QUERY"\n'
+            'if grep -q "(b43 " "$QUERY"; then printf "%b" "$REPLY"; exit "$STATUS"; fi\n'
+            'exec "$REAL" "$@" < "$QUERY"\n')
+        solver.chmod(0o700)
+        for reply, status in [("", 0), ("unknown\n", 0), ("unsat", 0), ("unsat\nsat\n", 0),
+                              ("unsat\n", 124), ("unsat\n", 1)]:
+            with self.subTest(reply=reply, status=status):
+                env = dict(os.environ, GILT_Z3=str(solver), QUERY=str(self.work / "query"),
+                           REAL=os.getenv("GILT_Z3", "z3"), REPLY=reply, STATUS=str(status))
+                failed = run(self.tool, "prove", self.source, "--modular", "--recheck", edit,
+                             "--json", env=env)
+                self.assertNotEqual(failed.returncode, 0)
+                problem = json.loads(failed.stdout)["diagnostics"][0]
+                self.assertEqual(problem["function"], "leaf")
+                self.assertEqual(problem["source"], str(edit))
+                self.assertNotIn("counterexample", problem)
+
     def test_cli_build_contract(self):
         reference = self.reference()
         self.trusted.write_text("fn id(x:u8)->u8 ensures result==x; {x}")

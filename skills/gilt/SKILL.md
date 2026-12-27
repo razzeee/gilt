@@ -356,6 +356,9 @@ Runtime checks remain.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.
+  On an installed standalone stage, `prove FILE --modular --recheck EDITED`
+  checks both revisions against the same optional baseline. The query cache
+  lasts for that command. An abstract failure alone gives no replayable input.
 - `gilt test FILE --json` enumerates at most 65,536 inputs per function
   and runs examples. Use `gilt prove` for larger domains. `gilt samples`
   runs examples alone. A passing safety check can still lack a functional

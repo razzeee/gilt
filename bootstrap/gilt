@@ -21,13 +21,15 @@ gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] 
 gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]
 gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
-gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]
+gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]
 gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
 gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
+Prove inlines calls by default. --modular checks callers against proved contracts.
+--recheck checks a second revision with the same baseline and a private query cache.
 Workspace replies once initially and once per JSON line of changed indices, e.g. [0].
 It needs cat, cmp, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
 Exhaustive check and test require the production compiler.
@@ -336,11 +338,51 @@ proof_witness() {
         }' "$tmp/values" > "$tmp/witness" || return 1
     read -r start end inputs < "$tmp/witness"
 }
+modular_proof() {
+    translate locations > "$tmp/locations"
+    checks=0 hits=0 tests=0
+    while read -r id start end kind fn params; do
+        mode=modular answer=unsat
+        case "$kind" in
+            admission) mode=admission answer=sat ;;
+            test) tests=$((tests+1)); continue ;;
+            safety|induction) ;;
+            *) die "unknown proof obligation" ;;
+        esac
+        cp "$root/scalar.smt2" "$tmp/query.smt2"
+        "$root/pure" "$tmp/input" "$tmp/events" "$mode" "$id" >> "$tmp/query.smt2" ||
+            die "cannot translate $kind of $fn"
+        cached=$tmp/$kind.$id
+        if [ -n "$recheck" ] && cmp -s "$tmp/query.smt2" "$cached"; then
+            hits=$((hits+1))
+        else
+            printf '%s\n' "$answer" > "$tmp/answer"
+            if ! timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" ||
+                [ -s "$tmp/errors" ] || ! cmp -s "$tmp/answer" "$tmp/result"; then
+                diagnostic "$source" "$tmp/input" "$start" "$end" \
+                    "modular proof failed or incomplete: $kind $fn; callers blocked" "$fn"
+            fi
+            if [ -n "$recheck" ]; then cp "$tmp/query.smt2" "$cached"; fi
+        fi
+        checks=$((checks+1))
+    done < "$tmp/locations"
+    [ "$((checks+tests))" -eq "$(wc -l < "$tmp/expected")" ] || die "incomplete proof"
+    translate samples > "$tmp/examples"
+    printf 'examples passed: %s\n' "$tests" > "$tmp/count"
+    if ! timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples > "$tmp/tests" ||
+        ! cmp -s "$tmp/count" "$tmp/tests"; then
+        cat "$tmp/tests" >&2
+        die "$source: examples failed or incomplete"
+    fi
+    if [ -z "$json" ]; then echo "passed: $checks modular checks, $hits cache hits"; fi
+}
 verify() {
     scan
     if [ -n "$reviewed" ]; then
         [ ! "$source" -ef "$reviewed" ] || die "use a separate reviewed source"
-        cp -- "$reviewed" "$tmp/reviewed" 2>/dev/null || die "cannot copy baseline: $reviewed"
+        if [ ! -f "$tmp/reviewed" ]; then
+            cp -- "$reviewed" "$tmp/reviewed" 2>/dev/null || die "cannot copy baseline: $reviewed"
+        fi
         case "$reviewed" in
             *.json)
                 translate contracts > "$tmp/current"
@@ -358,9 +400,13 @@ verify() {
     fi
     translate expected > "$tmp/expected"
     [ -s "$tmp/expected" ] || die "empty proof"
+    solver=${GILT_Z3:-z3}
+    if [ -n "$modular" ]; then
+        modular_proof
+        return
+    fi
     cp "$root/scalar.smt2" "$tmp/query.smt2"
     translate smt >> "$tmp/query.smt2"
-    solver=${GILT_Z3:-z3}
     timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" || {
         cat "$tmp/errors" "$tmp/result" >&2
         die "solver failed or timed out"
@@ -1157,7 +1203,7 @@ workspace_module() {
         esac
     fi
 }
-tmp= json= build_source=
+tmp= json= build_source= modular=
 exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
@@ -1247,21 +1293,31 @@ case ${1:-} in
         fi
         ;;
     prove)
-        reviewed=
+        reviewed= recheck=
         value SOURCE "${2:-}"
         source=$2
         shift 2
         while [ "$#" -gt 0 ]; do
             case "$1" in
                 --json) [ -z "$json" ] || die "repeated $1"; json=1 ;;
+                --modular) [ -z "$modular" ] || die "repeated $1"; modular=1 ;;
+                --recheck) [ -z "$recheck" ] || die "repeated $1"; value "$1" "${2:-}"; recheck=$2; shift ;;
                 --baseline) [ -z "$reviewed" ] || die "repeated $1"; value "$1" "${2:-}"; reviewed=$2; shift ;;
                 *) die "unknown prove option $1" ;;
             esac
             shift
         done
+        [ -z "$recheck" ] || [ -n "$modular" ] || die "--recheck requires --modular"
         tmp=$(mktemp -d)
         verify
-        if [ -n "$json" ]; then printf '{"status":"passed","solver_checks":%s,"diagnostics":[]}\n' "$checks"; fi
+        if [ -n "$recheck" ]; then source=$recheck; verify; fi
+        if [ -n "$json" ]; then
+            if [ -n "$modular" ]; then
+                printf '{"status":"passed","proof_mode":"modular","solver_checks":%s,"cache_hits":%s,"diagnostics":[]}\n' "$checks" "$hits"
+            else
+                printf '{"status":"passed","solver_checks":%s,"diagnostics":[]}\n' "$checks"
+            fi
+        fi
         ;;
     build)
         if [ "$#" = 2 ] && [ "$2" = --help ]; then usage; exit 0; fi
