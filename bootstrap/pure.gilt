@@ -896,11 +896,7 @@ program {
             }
             let slot = 0;
             if direct && clause == 0 && test == 0 {
-                if tail {
-                    write(first[pos-3]); write(" "); write(last[pos-2]); print(" direct: omit decreases");
-                    assert(0);
-                }
-                if count != 1 || before || result_type < 16 || params[begin] < 16 { framed = 1; }
+                if tail || count != 1 || before || result_type < 16 || params[begin] < 16 { framed = 1; }
                 if framed {
                     if ordinal[id] >= 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
                     ir[pc] = 51; ir[pc+1] = ordinal[id]; pc = pc+2;
@@ -983,6 +979,7 @@ program {
                             }
                         }
                         if op == 2 { code = 56; if ret[index[n]] < 16 { code = 104; } value = ordinal[index[n]]; }
+                        if self_call && n == self_call { code = 106; value = measure; }
                         if op == 3 { code = 12; }
                         if op == 5 { code = 103; value = index[n]; }
                         if op == number { code = 12; value = literal[n]; }

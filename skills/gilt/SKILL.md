@@ -422,8 +422,11 @@ Runtime checks remain.
   `0 0`, `Some(x)` as `1 x`, `Ok(x)` as `0 x` and `Err(e)` as `1 e`.
   The body can use nested calls,
   literals, checked arithmetic, comparisons, `!`, `if`, `&&`
-  and `||`. Only evaluated branches can trap. Omit `decreases`. The executable
-  checks `requires` in source order. Avoid `+`, `-` and `*` in these clauses.
+  and `||`. Only evaluated branches can trap. With scalar arguments and
+  results, use `decreases` on an unsigned parameter and one self-call as
+  a whole branch of the outer `if`. Arguments can call nonrecursive helpers.
+  The executable checks the decrease and updates all arguments together.
+  It checks `requires` in source order. Avoid `+`, `-` and `*` in these clauses.
   Send the decimal index and arguments separated by whitespace. Clean EOF
   exits 0. Invalid or incomplete input and failed preconditions exit 4,
   with only earlier replies on stdout.

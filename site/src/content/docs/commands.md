@@ -411,7 +411,21 @@ of parameters and contract clauses.
 Arguments and results can be `bool`, `u8`, `u64`, `Option<T>` or
 `Result<T,E>`. Each payload can use any of the three scalar types. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
-with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.
+with `+`, `-`, `*`, `/` and `%`.
+
+For scalar parameters and results, use `decreases n;` with a `u8` or `u64`
+parameter. Put the single recursive call in one branch of the outer `if`
+as the entire branch expression. The compiler proves that `n` decreases.
+The executable evaluates all arguments before replacing any of them,
+checks the decrease and reuses the stack frame.
+
+```sh
+cp examples/tail.gilt swap.gilt
+second/gilt build swap.gilt --baseline examples/tail.gilt --backend direct --out swap
+printf '0 1000000 10 20\n0 1000001 10 20\n' | (ulimit -s 256 && exec swap/program)
+```
+
+The even count returns `10` and the odd count returns `20` on a 256 KiB stack.
 
 ### Build and run the transfer policy
 

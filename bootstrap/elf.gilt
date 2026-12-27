@@ -158,6 +158,9 @@ program {
         let load_payload = 103;
         let invoke_tagged = 104;
         let return_tagged = 105;
+        let tail_call = 106;
+        let arguments = 0;
+        let loop_label = 0;
         let frame_size = 0;
         let locals = 0;
         let print_result = 31;
@@ -167,7 +170,8 @@ program {
         reject[0] = unequal; reject[1] = equal;
         reject[2] = 131; reject[3] = below;
         reject[4] = 134; reject[5] = above;
-        if operation == functions { first_label = cases+arg(2)+1; }
+        let loops = cases+arg(2)+1;
+        if operation == functions { first_label = loops+arg(2); }
         let cursor = 4;
         let limit = cursor + arg(3)*2;
         let slots = 0;
@@ -178,7 +182,7 @@ program {
             let operand = arg(cursor+1);
             cursor = cursor+2;
             assert(op > stream);
-            if op > return_tagged {
+            if op > tail_call {
                 if operation == runtime {
                     assert(op > runtime);
                     assert(op < argument_is+1);
@@ -201,6 +205,7 @@ program {
                 }
             }
             if op == dispatch {
+                arguments = 0;
                 label[cases+operand] = pc;
                 if tagged { image[pc] = 72; pc = pc+1; }
                 image[pc] = 129; image[pc+1] = 251; image[pc+2] = operand; pc = pc+6;
@@ -208,6 +213,7 @@ program {
                 image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
             }
             if op == read_argument {
+                arguments = arguments+1;
                 image[pc] = call; branch[pc+1] = number; pc = pc+5;
                 if tagged {
                     if operand < 64 {
@@ -234,7 +240,26 @@ program {
                     image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236;
                     frame_size = pc+3; pc = pc+7;
                     locals = 0;
+                    loop_label = loops+operand;
+                    label[loop_label] = pc;
                 }
+            }
+            if op == tail_call {
+                assert(operand < arguments);
+                let i = 0;
+                while i < arguments {
+                    let offset = 16+i*8;
+                    if i+operand+1 == arguments {
+                        image[pc] = 88; image[pc+1] = 80; pc = pc+2;
+                        image[pc] = 72; image[pc+1] = 59; image[pc+2] = 133; pc = pc+3;
+                        image[pc] = offset%256; image[pc+1] = offset/256; pc = pc+4;
+                        image[pc] = 15; image[pc+1] = 131; branch[pc+2] = trap; pc = pc+6;
+                    }
+                    image[pc] = 143; image[pc+1] = 133; pc = pc+2;
+                    image[pc] = offset%256; image[pc+1] = offset/256; pc = pc+4;
+                    i = i+1;
+                }
+                image[pc] = 233; branch[pc+1] = loop_label; pc = pc+5;
             }
             if op == duplicate {
                 image[pc] = 255; image[pc+1] = 52; image[pc+2] = 36; pc = pc+3;

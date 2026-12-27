@@ -305,6 +305,50 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_direct_tail_calls(self):
+        reviewed = """
+        fn swap(a:u64,n:u64,b:u64)->u64
+          ensures result==if n%2==0 {a} else {b};
+          decreases n;
+        { if n>0 {swap(b,prev(n),a)} else {a} }
+        fn prev(n:u64)->u64 requires n>0; ensures result==n-1; {n-1}
+        """
+        self.trusted.write_text(reviewed)
+        env = self.direct_env()
+        self.source.write_text(reviewed.replace("swap(b,prev(n),a)", "swap(a,n,b)"))
+        failed = self.build(("--backend", "direct"), env=env)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("solver: sat", failed.stderr)
+        self.assertIn("induction swap", failed.stderr)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        self.build(("--backend", "direct"), env=env, check=True)
+        requests = "".join(f"0 {MAX} {n} 20\n" for n in (0, 1, 1000000, 1000001))
+        result = run("sh", "-c", "ulimit -s 256 && exec ./program", cwd=self.out,
+                     input=requests, check=True)
+        self.assertEqual(result.stdout, f"{MAX}\n20\n{MAX}\n20\n")
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_runtime_decrease_guard(self):
+        stage = self.tool.parent
+        events = self.work / "events"
+        program = self.work / "program"
+        self.source.write_text("""
+        fn step(n:u64,next:u64,again:bool)->u64 decreases n;
+        { if again {step(next,n,false)} else {n} }
+        """)
+        events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
+        words = run(stage / "pure", self.source, events, "direct", check=True).stdout.split()
+        program.write_bytes(subprocess.check_output([stage / "elf", *words], timeout=10))
+        program.chmod(0o700)
+        self.assertEqual(run(program, input=f"0 {MAX} 0 1\n", check=True).stdout, "0\n")
+        for n, successor in [(7, 7), (0, MAX)]:
+            trapped = run(program, input=f"0 {n} {successor} 1\n")
+            self.assertEqual((trapped.returncode, trapped.stdout), (3, ""))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_results(self):
         reviewed = """
         fn choose(x:Result<u64,u8>,y:Result<u8,u64>)->Result<u64,u8> {
