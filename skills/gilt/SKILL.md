@@ -382,6 +382,11 @@ Runtime checks remain.
   query and checks one admitted input in the source interpreter. It trusts
   the inline translation. Both commands work without Z3 and accept at most
   12 parameters. Read `limits` for the query and certificate byte budgets.
+- For a single call-free Boolean function, add `--require-replay proof.json`
+  to `gilt build`. The Rust compiler still requires Z3 and reruns the
+  checker on proof cache hits. `--replay-timeout-ms` accepts 0 through
+  60000 and defaults to 10000. Check `source_proof.status` and
+  `certificate_replay` separately. Replay does not check the executable.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.
@@ -507,6 +512,14 @@ Runtime checks remain.
   bytes and 512 decoded operations per input. It trusts fixed I/O helpers
   and full writes. An unchecked out-of-bounds store fails. A reachable
   limit overrun gives `incomplete`. Check `inputs_checked` and `bounds`.
+- For a direct tagged return, match one `Option<u8>`, `Option<u64>`,
+  `Result<u8, u64>` or `Result<u64, u8>` argument without `requires`.
+  Return `None` or a constructor with a bound payload or unsigned literal.
+  The checker covers all `u64` tag and payload pairs in `0 TAG PAYLOAD`
+  followed by LF and EOF. Tag 0 means `None` or `Ok`, tag 1 means `Some`
+  or `Err`. `None` requires zero. Bad tags and out-of-range payloads must
+  exit 4 without output. Inspect `payload_max_by_tag` and replay a failing
+  `input` as `0 TAG PAYLOAD`. This check trusts the fixed decimal routines.
 - For 1 to 16 `u64` arguments and a `u64` or `bool` result, use comparisons,
   `!`, `if`, `&&`, `||` and checked `+`, `-`, `*`, `/` and `%`. Omit calls
   and arithmetic in `requires`. The checker trusts the fixed decimal runner
@@ -515,6 +528,12 @@ Runtime checks remain.
   Expect `translation_admission: sat` and `certificate_replay: not-run`.
   Allow up to 256 operations each for source and decoded code and 10 seconds
   for the whole check.
+- For direct Linux x86-64 calls, use 2 to 16 acyclic functions, each with
+  1 to 16 `u64` arguments and a `u64` or `bool` result. Put guards in the
+  body and omit `requires`. Inspect `translation_entries` for each public
+  index and query digest. Each entry has the same operation limits after
+  expanding calls. Replay a mismatch with `entry` followed by `input` in
+  argument order. Unknown call targets give `unsupported`.
 - For a linked Linux x86-64 LLVM comparison such as `x < 42` in one
   `u8 -> bool` function without `requires`, use `--backend llvm` with
   `--require-translation-validation`. Check the unoptimized image with

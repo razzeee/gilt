@@ -51,7 +51,20 @@ checks that `true` satisfies the precondition and that neither Boolean
 input satisfies the translated violation query. It trusts the compiler's
 source translation. Look for `certificate_replay: "passed"`. The command
 accepts up to 12 Boolean parameters and reports its size limits in JSON.
-It leaves `gilt prove` and build requirements unchanged.
+
+To require the same check before publishing a web module, run:
+
+```sh
+gilt build flag.gilt --baseline review.json --target web --out app --require-replay flag.cert
+```
+
+Use a new directory and a single call-free Boolean function. The build
+still requires Z3. It replays the certificate even on a proof cache hit.
+`--replay-timeout-ms` defaults to 10000 and accepts 0 through 60000.
+Zero expires immediately. Check `source_proof.status` and
+`certificate_replay` in `app/build.json`. A pass covers the source
+obligation. Read each artifact's `execution` and `translation_validation`
+separately. A failed check leaves the output unpublished.
 
 ## Build a standalone compiler
 
@@ -961,6 +974,70 @@ rejected inputs. For `ratio` this is `2^128`. A disagreement reports
 multiple arguments as an array in declaration order.
 Missing or inconclusive solver results block validation. The `u64` check
 has a 10-second limit even if the build allows more time.
+
+### Check a tagged return in a direct executable
+
+```sh
+echo 'fn flip(x: Result<u8, u64>) -> Result<u64, u8> { match x { Err(n) => Ok(n), Ok(b) => Err(b) } }' > flip.gilt
+gilt baseline flip.gilt --out flip.json
+gilt build flip.gilt --baseline flip.json --backend direct --out flip-app \
+  --require-translation-validation
+gilt validate-translation flip.gilt flip-app/program
+```
+
+Use one function without `requires`. Match its only argument, an
+`Option<u8>`, `Option<u64>`, `Result<u8, u64>` or `Result<u64, u8>`.
+Return `None` or a constructor with an unsigned literal or the arm's
+bound payload. For example, `match x { None => None, Some(n) => Some(n) }`
+preserves an `Option<u64>`.
+
+Send one decimal line `0 TAG PAYLOAD` followed by EOF. The two unsigned
+64-bit words use tag 0 for `None` or `Ok` and 1 for `Some` or `Err`.
+`None` requires payload 0. A byte payload must fit in 0 through 255.
+The callee reads the tag at `rbp+24` and payload at `rbp+16`, returns
+them in `r8` and `rax`, and removes both argument words. Success prints
+`TAG PAYLOAD` and a newline and exits 0. Invalid encodings exit 4 with
+empty stdout. For `flip`, `0 1 256` prints `0 256`. Both `0 0 256` and
+`0 2 0` must fail.
+
+The checker compares the accepted ranges, rejection status and both
+return expressions in the final image with the source. Each payload
+expression is a constant or the unchanged input. This covers all `2^128`
+word pairs without a solver. A failure reports `[tag, payload]` as
+`input`. The check trusts the byte-matched decimal routines, successful
+reads and full writes. It excludes malformed decimal text and multiple
+records. The build still requires a separate source proof.
+
+### Check a transfer decision across direct calls
+
+For a transfer decision that calls a helper, build both entries together:
+
+```sh
+cat > policy.gilt <<'EOF'
+fn covers(balance: u64, amount: u64) -> bool ensures true; { amount <= balance }
+fn transfer(balance: u64, amount: u64, limit: u64) -> bool ensures true; {
+    amount > 0 && covers(balance, amount) && amount <= limit
+}
+EOF
+gilt baseline policy.gilt --out policy.json
+gilt build policy.gilt --baseline policy.json --backend direct --out policy-app \
+  --require-translation-validation
+gilt validate-translation policy.gilt policy-app/program
+printf '1 18446744073709551615 4294967296 4294967296\n' | policy-app/program
+```
+
+Entry 1 prints `1`. The checker follows the entry dispatch and relative calls
+in the final ELF. It checks argument order, the returned value, frame restoration
+and arithmetic traps. `translation_entries` records the query digest and tuple
+count for each entry, including `2^192` tuples for `transfer`. To replay a
+disagreement, put `entry` before the arguments in `input`.
+
+Use 2 to 16 functions with 1 to 16 `u64` parameters each and a `bool` or
+`u64` result. Put guards in the body and omit `requires` and recursion.
+The 256-operation limits apply per entry after expanding calls. All entries
+share the 10-second limit. Unresolved targets and unknown instructions
+give `unsupported`. A pass establishes agreement with the source. The
+`ensures true` clauses impose no additional transfer policy.
 
 ### Check a linked LLVM comparison
 

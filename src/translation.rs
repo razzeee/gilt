@@ -11,6 +11,7 @@ use std::{
 mod llvm;
 mod runtime;
 mod scalar;
+mod tagged;
 mod wide;
 
 pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
@@ -85,12 +86,18 @@ fn check(
         "expected one function with one u8 or 1 to 16 u64 arguments and a matching integer or bool result",
     );
     let [f] = program.functions.as_slice() else {
+        if program.functions.len() >= 2 && program.functions.iter().all(wide::signature) {
+            return wide::calls::check(program, elf, report, start, timeout);
+        }
         return Err(unsupported);
     };
-    if (1..=16).contains(&f.params.len())
-        && f.params.iter().all(|(_, ty)| *ty == Type::U64)
-        && matches!(f.returns, Type::U64 | Type::Bool)
-    {
+    if matches!(
+        f.params.as_slice(),
+        [(_, Type::Option(_) | Type::Result(..))]
+    ) {
+        return tagged::check(f, elf, report, start, timeout);
+    }
+    if wide::signature(f) {
         report["protocol"] = format!(
             "one decimal record per process: 0{} followed by LF and EOF",
             " <u64>".repeat(f.params.len())
