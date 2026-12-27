@@ -503,6 +503,31 @@ class SelfHost(unittest.TestCase):
             self.assertIn(diagnostic, result.stderr)
             self.assertFalse(self.out.exists())
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_build_requires_host_tools_before_staging(self):
+        self.trusted.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
+        self.source.write_bytes(self.trusted.read_bytes())
+        env = self.direct_env()
+        flags = ("--target", "all", "--emit", "exe", "--backend", "direct")
+        for name in "wc rm dirname mktemp mkdir cp cmp timeout chmod mv uname cat".split():
+            with self.subTest(tool=name):
+                tool = self.work / name
+                tool.unlink()
+                if name != "dirname":
+                    rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
+                    self.assertIn(f"missing {name}", rows)
+                failed = self.build(flags, env=env)
+                tool.symlink_to(shutil.which(name))
+                self.assertEqual(failed.returncode, 2, failed)
+                self.assertIn(f"build: missing {name}", failed.stderr)
+                self.assertFalse(self.out.exists())
+                self.assertFalse(list(self.work.glob(".gilt.*")))
+        self.build(flags, env=env, check=True)
+        report = json.loads((self.out / "build.json").read_bytes())
+        self.assertEqual([(a["target"], a["backend"]) for a in report["artifacts"]],
+                         [("native", "direct")])
+
     def test_repeated_targets_and_atomic_publication(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         self.trusted.write_bytes(self.source.read_bytes())
@@ -516,17 +541,65 @@ class SelfHost(unittest.TestCase):
         self.assertIn("targets: native,web,wasm", missing.stderr)
         self.assertIn("native: missing missing-cc", missing.stderr)
         self.assertFalse(self.out.exists())
-        (self.work / "node").symlink_to(shutil.which("false"))
-        failed = run(*command, *flags, env=dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}"))
+        previous = self.work / "previous"
+        run(self.tool, "build", self.source, "--baseline", self.trusted,
+            *flags, "--out", previous, check=True)
+        fail = self.work / "fail.cjs"
+        fail.write_text("""
+const {execFileSync} = require('node:child_process');
+const {join, dirname} = require('node:path');
+process.on('beforeExit', () => {
+    const program = join(dirname(process.argv[1]), 'program');
+    const result = execFileSync(program, {input: '0 42\\n', encoding: 'utf8'});
+    if (result === '42\\n') throw Error('web failure after native execution');
+});
+""")
+
+        def snapshot():
+            return {p.relative_to(self.work): (p.lstat().st_mode, p.read_bytes() if p.is_file() else None)
+                    for p in self.work.rglob("*")}
+
+        before = snapshot()
+        failed = run(*command, *flags, env=dict(os.environ, NODE_OPTIONS=f'--require="{fail}"'))
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("targets: native,web\n", failed.stderr)
-        self.assertFalse(self.out.exists())
+        self.assertIn("Error: web failure after native execution", failed.stderr)
+        self.assertEqual(snapshot(), before)
+        self.assertIn("web: startup failed", failed.stderr)
         result = run(*command, *flags, check=True)
         self.assertIn("targets: native,web\n", result.stderr)
         self.assertTrue((self.out / "program.mjs").is_file())
         self.assertFalse((self.out / "program.wasm").exists())
-        self.assertNotEqual(run(*command, *flags).returncode, 0)
+        published = snapshot()
+        refused = run(*command, *flags)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("output already exists", refused.stderr)
+        self.assertEqual(snapshot(), published)
         self.assertEqual(run(self.out / "program", input="0 42\n", check=True).stdout, "42\n")
+
+    def test_module_selection(self):
+        self.trusted.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
+        self.source.write_bytes(self.trusted.read_bytes())
+        env = self.direct_env()
+        env["CC"] = "missing-cc"
+        flags = ("--emit", "module", "--target", "all", "--target", "web")
+        for name, diagnostic in [("node", "web: missing node"), ("clang", "wasm: missing clang")]:
+            failed = self.build(flags, env=env)
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn("targets: web,wasm\n", failed.stderr)
+            self.assertIn(diagnostic, failed.stderr)
+            self.assertFalse(self.out.exists())
+            if name == "node":
+                (self.work / name).symlink_to(shutil.which(name))
+        self.build(("--emit", "module", "--target", "web"), env=env, check=True)
+        report = json.loads((self.out / "build.json").read_bytes())
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["program.mjs"])
+        self.assertFalse((self.out / "program").exists())
+        if not MISSING:
+            shutil.rmtree(self.out)
+            self.build(flags, env=dict(os.environ, CC="missing-cc"), check=True)
+            report = json.loads((self.out / "build.json").read_bytes())
+            self.assertEqual([a["target"] for a in report["artifacts"]], ["web", "wasm"])
 
     def test_backend_coverage(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
@@ -557,7 +630,7 @@ class SelfHost(unittest.TestCase):
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
                      *targets, "--out", self.out, cwd=self.work, **kwargs)
-        if "all" in targets and result.returncode == 0:
+        if "all" in targets and "exe" not in targets and result.returncode == 0:
             self.assertTrue((self.out / "program.wasm").is_file())
         return result
 

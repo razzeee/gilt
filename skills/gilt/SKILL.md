@@ -334,6 +334,9 @@ Runtime checks remain.
   every supported target for the requested output kind, even when a tool
   is missing. Omit `--emit` to mix executables and modules. The build
   publishes the directory only after every selected target succeeds.
+  Standalone builds require a new directory. Check `build --list-targets`
+  for missing host utilities. The standalone `--backend direct` accepts
+  only the native executable, including `--target all --emit exe`.
 - The production compiler writes executables directly with `--target linux-arm64`,
   `--target macos-arm64` or `--target macos-x86_64`. The macOS executable
   has an ad hoc signature. Check it with `codesign --verify --strict program`

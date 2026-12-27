@@ -1,11 +1,15 @@
 #!/bin/sh
 set -eu
 umask 077
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 die() {
     echo "gilt: $*" >&2
     exit 2
 }
+require_tool() {
+    command -v "$2" >/dev/null 2>&1 || die "$1: missing $2"
+}
+require_tool "${1:-startup}" dirname
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
     cat <<'EOF'
 gilt bootstrap [STAGE] OUTPUT
@@ -20,6 +24,13 @@ gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
 Exhaustive check and test require the production compiler.
+
+Build defaults to a native C executable. Repeat --target to combine outputs.
+For all, --emit exe selects native and --emit module selects web and wasm.
+Use a new output directory. Publication waits for every selected target.
+Build needs Z3, the installed sha256sum, cat, cmp, cp, dirname, mkdir, mktemp,
+mv, rm, timeout and wc. Proof diagnostics use awk and sed.
+Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
 
 Direct builds on Linux x86-64 accept up to 256 scalar functions.
 Declare helpers before callers. Entry indices start at zero and skip tests.
@@ -197,6 +208,8 @@ verify() {
     }
     [ ! -s "$tmp/errors" ] || die "unexpected solver diagnostics"
     if ! cmp -s "$tmp/expected" "$tmp/result"; then
+        require_tool "proof diagnostics" awk
+        require_tool "proof diagnostics" sed
         translate locations > "$tmp/locations"
         row=$(awk 'NR==FNR {e[NR]=$0;next} $0!=e[FNR] {print FNR;exit}' "$tmp/expected" "$tmp/result")
         if [ -n "$row" ]; then
@@ -219,7 +232,8 @@ verify() {
         fi
         die "proof failed or incomplete"
     fi
-    echo "passed: $(wc -l < "$tmp/result") solver checks"
+    checks=$(wc -l < "$tmp/result") || die "cannot count solver checks"
+    echo "passed: $checks solver checks"
 }
 tool_status() {
     if command -v "$1" >/dev/null 2>&1; then
@@ -231,19 +245,29 @@ tool_status() {
 direct_host() {
     [ "$(uname -sm)" = "Linux x86_64" ]
 }
+build_tools="cat cmp cp mkdir mktemp mv rm timeout wc"
 list_targets() {
     echo "verification $(tool_status "${GILT_Z3:-z3}")"
+    for tool in $build_tools; do
+        command -v "$tool" >/dev/null 2>&1 || echo "build missing $tool"
+    done
+    [ -x "$root/sha256sum" ] || echo "build missing sha256sum"
     echo "JSON baseline available"
     echo "native exe c $(tool_status "${CC:-gcc}")"
-    if direct_host; then echo "native exe direct available x86_64-linux"; fi
+    if ! command -v uname >/dev/null 2>&1; then
+        echo "native exe direct missing uname"
+    elif direct_host; then
+        if command -v chmod >/dev/null 2>&1; then
+            echo "native exe direct available x86_64-linux"
+        else
+            echo "native exe direct missing chmod"
+        fi
+    fi
     echo "native module unsupported"
     echo "web module javascript $(tool_status node)"
     echo "web exe unsupported"
     echo "wasm module c $(tool_status clang), $(tool_status wasm-ld)"
     echo "wasm exe unsupported"
-}
-require_tool() {
-    command -v "$2" >/dev/null 2>&1 || die "$1: missing $2"
 }
 build_options() {
     value SOURCE "${1:-}"
@@ -282,7 +306,10 @@ build_options() {
     targets=${targets#,}
     case "$backend:$targets" in
         :*|c:native) ;;
-        direct:native) direct_host || die "direct requires Linux x86-64" ;;
+        direct:native)
+            require_tool build uname
+            direct_host || die "direct requires Linux x86-64"
+            require_tool build chmod ;;
         *) die "unsupported backend $backend for $targets" ;;
     esac
     [ -n "$reviewed" ] || die "expected --baseline FILE"
@@ -379,6 +406,10 @@ case ${1:-} in
         if [ -n "$web" ]; then require_tool web node; fi
         if [ -n "$wasm" ]; then require_tool wasm clang; require_tool wasm wasm-ld; fi
         require_tool "$targets verification" "${GILT_Z3:-z3}"
+        for tool in $build_tools; do
+            require_tool build "$tool"
+        done
+        [ -x "$root/sha256sum" ] || die "build: missing sha256sum"
         stage "$output"
         verify
         cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
@@ -401,7 +432,11 @@ case ${1:-} in
         if [ -n "$web" ]; then
             cp "$root/scalar.mjs" "$tmp/out/program.mjs"
             translate js >> "$tmp/out/program.mjs"
-            timeout 10 node "$tmp/out/program.mjs"
+            timeout 10 node "$tmp/out/program.mjs" || {
+                status=$?
+                echo "gilt: web: startup failed" >&2
+                exit "$status"
+            }
         fi
         if [ -n "$wasm" ]; then
             translate wasm > "$tmp/wasm.c"

@@ -33,6 +33,22 @@ single-file programs without Cargo. Use the Cargo build for the project
 commands on this page. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+Run `second/gilt build --list-targets` to check the installed tools.
+Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,
+`dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. Proof
+diagnostics use `awk` and `sed`. Native builds default to GCC. On Linux
+x86-64, `--backend direct` uses `uname` and `chmod` and needs no C compiler.
+Web builds use Node. Wasm builds use Clang and `wasm-ld`.
+
+```sh
+second/gilt build examples/recovery.proof --baseline examples/recovery.contracts.json \
+  --target all --emit module --out modules
+```
+
+This builds the JavaScript and Wasm modules. Omit `--emit module` to
+include the native executable. Choose a new directory for each build.
+The compiler publishes it only after every selected target succeeds.
+
 On Linux x86-64, an installed stage can rebuild all seven compiler tools
 without GCC, an assembler, a linker, Rust or Python:
 
