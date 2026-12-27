@@ -106,11 +106,7 @@ pub(super) fn decode(
                 bytes.get(n..n + 4).ok_or(UNKNOWN)?.try_into().unwrap(),
             ))
         };
-        let target = |n: usize| {
-            (pc + n + 4)
-                .checked_add_signed(imm(n)? as isize)
-                .ok_or(UNKNOWN)
-        };
+        let target = |n: usize| super::relative_target(code, pc + n).ok_or(UNKNOWN);
         pc += match bytes {
             [0x48, 0x81, 0xfb, _, _, _, _, 0x0f, cc @ 0x82..=0x87, ..] => {
                 if condition(cc - 0x80, ebx.into(), imm(3)? as u64)? {

@@ -30,6 +30,7 @@ const SOLVER: Failure = (
     "Z3 failed or returned an inconclusive translation result",
 );
 const MAX_OPS: usize = 256;
+const SOLVER_ARGS: [&str; 2] = ["-in", "-smt2"];
 
 pub(super) const CONVERT: &[u8] = &[
     0x48, 0x83, 0xc6, 31, 0xc6, 6, 10, 0xb9, 10, 0, 0, 0, 0x31, 0xd2, 0x48, 0xf7, 0xf1, 0x80, 0xc2,
@@ -53,8 +54,7 @@ pub(super) const READ_DECIMAL: &[u8] = &[
 ];
 
 fn destination(code: &[u8], at: usize) -> Result<usize, Failure> {
-    let rel = i32::from_le_bytes(code.get(at..at + 4).ok_or(UNKNOWN)?.try_into().unwrap());
-    (at + 4).checked_add_signed(rel as isize).ok_or(UNKNOWN)
+    super::relative_target(code, at).ok_or(UNKNOWN)
 }
 
 fn branch(code: &[u8], at: usize, target: usize) -> Result<(), Failure> {
@@ -487,32 +487,47 @@ fn solve(query: &str, start: Instant, timeout: Duration) -> Result<String, Failu
         .and_then(|_| input.write_all(b"(echo \"done\")\n"))
         .and_then(|_| input.rewind())
         .map_err(|_| SOLVER)?;
-    let remaining = timeout.checked_sub(start.elapsed()).ok_or(TIMEOUT)?;
+    let remaining = || timeout.saturating_sub(start.elapsed());
+    if remaining().is_zero() {
+        return Err(TIMEOUT);
+    }
     let mut child = Command::new(gilt::symbolic::solver_path())
-        .args(["-in", "-smt2"])
+        .args(SOLVER_ARGS)
         .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| SOLVER)?;
-    if !matches!(child.wait_timeout(remaining), Ok(Some(_))) {
+    let Ok(Some(status)) = child.wait_timeout(remaining()) else {
         let _ = child.kill();
         let _ = child.wait();
         return Err(TIMEOUT);
+    };
+    if !status.success() {
+        return Err(SOLVER);
     }
-    let mut answer = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .take(1025)
-        .read_to_string(&mut answer)
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let mut answer = String::new();
+            let result = child
+                .stdout
+                .unwrap()
+                .take(1025)
+                .read_to_string(&mut answer)
+                .and_then(|_| child.stderr.unwrap().read(&mut [0]))
+                .map(|errors| (answer, errors));
+            let _ = send.send(result);
+        })
         .map_err(|_| SOLVER)?;
-    let output = child.wait_with_output().map_err(|_| SOLVER)?;
+    let (answer, errors) = receive
+        .recv_timeout(remaining())
+        .map_err(|_| SOLVER)?
+        .map_err(|_| SOLVER)?;
     if start.elapsed() >= timeout {
         return Err(TIMEOUT);
     }
-    if !output.status.success() || !output.stderr.is_empty() || answer.len() > 1024 {
+    if errors != 0 || answer.len() > 1024 {
         return Err(SOLVER);
     }
     answer
@@ -570,13 +585,14 @@ fn replay(ops: &[Op], x: &[u64], trace: &mut Vec<scalar::Event>) -> Result<u64, 
 pub(super) fn check(
     program: &syntax::Program,
     f: &syntax::Function,
-    code: &[u8],
+    elf: &[u8],
     report: &mut Value,
     start: Instant,
     timeout: Duration,
 ) -> Result<(), Failure> {
     let timeout = timeout.min(Duration::from_secs(10));
     configure(report, timeout, "linux-x86-64-u64-bv-v2");
+    let code = super::load(elf, 32).ok_or(("unsupported", "expected a direct Linux x86-64 ELF"))?;
     check_entry(
         program,
         f,
@@ -591,6 +607,11 @@ fn configure(report: &mut Value, timeout: Duration, checker: &str) {
     report["translation_checker"] = checker.into();
     report["translation_timeout_ms"] = json!(timeout.as_millis());
     report["translation_solver"] = "z3".into();
+    let solver = gilt::symbolic::solver_path();
+    let executable = crate::build::tool_path(&solver).and_then(|path| path.canonicalize().ok());
+    report["translation_solver_path"] = solver.into();
+    report["translation_solver_executable"] = json!(executable);
+    report["translation_solver_args"] = json!(SOLVER_ARGS);
     report["translation_trust"] = json!([
         "source parser and type checker",
         "bit-vector translation and x86-64 decoder",
@@ -598,7 +619,6 @@ fn configure(report: &mut Value, timeout: Duration, checker: &str) {
         "Z3 admission and equivalence answers"
     ]);
     report["translation_operation_limit"] = MAX_OPS.into();
-    report["certificate_replay"] = "not-run".into();
 }
 
 fn check_entry(
@@ -691,6 +711,11 @@ fn check_entry(
     if lines.next().is_some() {
         return Err(SOLVER);
     }
+    let mut computation = program.clone();
+    for function in &mut computation.functions {
+        function.ensures.clear();
+    }
+    let program = &computation;
     let mut trace = Vec::new();
     let actual = replay(&machine, &inputs, &mut trace);
     let mut events = trace.into_iter();

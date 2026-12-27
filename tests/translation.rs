@@ -1,5 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
+#[path = "fixtures/translation.rs"]
+mod fixtures;
+use fixtures::{gilt, reviewed};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
@@ -24,16 +27,8 @@ fn wide_preconditions_require_admission_and_distinguish_rejection_from_traps() {
     let dir = temp.path();
     let source = "fn ratio(x: u64, d: u64) -> u64 requires d != 0; ensures true; { x / d }";
     fs::write(dir.join("ratio.gilt"), source).unwrap();
-    let run = |args: &[&str], ok| {
-        let out = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert_eq!(out.status.success(), ok, "{out:?}");
-        out.stdout
-    };
-    run(&["baseline", "ratio.gilt", "--out", "contracts.json"], true);
+    let run = |args: &[&str], ok| gilt(dir, args, ok);
+    reviewed(&dir.join("contracts.json"), &["ratio"]);
     let mut build: Value = serde_json::from_slice(&run(
         &[
             "build",
@@ -206,16 +201,8 @@ fn wide_translation_checks_the_full_domain_and_replays_changed_arithmetic() {
     let dir = temp.path();
     let source = "fn half(x: u64) -> u64 ensures result > 0; { x / 2 + 1 }";
     fs::write(dir.join("half.gilt"), source).unwrap();
-    let run = |args: &[&str], success| {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.success(), success, "{output:?}");
-        output.stdout
-    };
-    run(&["baseline", "half.gilt", "--out", "contracts.json"], true);
+    let run = |args: &[&str], ok| gilt(dir, args, ok);
+    reviewed(&dir.join("contracts.json"), &["half"]);
     let mut build: Value = serde_json::from_slice(&run(
         &[
             "build",
@@ -234,6 +221,14 @@ fn wide_translation_checks_the_full_domain_and_replays_changed_arithmetic() {
     let artifact = &build["artifacts"][0];
     assert_eq!(artifact["translation_validation"], "passed");
     assert_eq!(artifact["translation_solver"], "z3");
+    assert_eq!(
+        artifact["translation_solver_path"],
+        gilt::symbolic::solver_path()
+    );
+    assert_eq!(
+        artifact["translation_solver_args"],
+        serde_json::json!(["-in", "-smt2"])
+    );
     assert_eq!(artifact["certificate_replay"], "not-run");
     assert_eq!(artifact["inputs_checked"], "18446744073709551616");
     let timed_out: Value = serde_json::from_slice(&run(
@@ -392,6 +387,72 @@ fn wide_traps_include_zero_divisors_and_the_last_input() {
 }
 
 #[test]
+#[ignore = "requires Z3"]
+fn inherited_solver_pipes_cannot_extend_the_translation_deadline() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("id.gilt"),
+        "fn id(x: u64) -> u64 ensures result == x; { x }",
+    )
+    .unwrap();
+    reviewed(&dir.join("trusted.json"), &["id"]);
+    let wrapper = dir.join("solver");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+if [ "$1" != -in ]; then exec "$REAL_Z3" "$@"; fi
+cat > query
+if grep -q 'echo "done"' query; then
+    sleep 5 &
+    exit 0
+fi
+exec "$REAL_Z3" "$@" < query
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let start = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .env("REAL_Z3", gilt::symbolic::solver_path())
+        .env("GILT_Z3", &wrapper)
+        .args([
+            "build",
+            "id.gilt",
+            "--baseline",
+            "trusted.json",
+            "--backend",
+            "direct",
+            "--require-translation-validation",
+            "--translation-timeout-ms",
+            "250",
+            "--out",
+            "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(start.elapsed() < Duration::from_secs(4), "{out:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let artifact = &report["artifacts"][0];
+    assert_eq!(artifact["translation_validation"], "incomplete", "{report}");
+    assert_eq!(
+        artifact["translation_solver_path"],
+        wrapper.to_str().unwrap()
+    );
+    assert_eq!(
+        artifact["translation_solver_executable"],
+        wrapper.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert!(!dir.join("app").exists());
+}
+
+#[test]
 fn wide_translation_requires_a_complete_solver_response_and_known_runner() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
@@ -414,6 +475,7 @@ fn wide_translation_requires_a_complete_solver_response_and_known_runner() {
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["translation_validation"], status);
         assert_eq!(report["inputs_checked"], 0);
+        assert_eq!(report["translation_solver_path"], solver.to_str().unwrap());
     };
     check("incomplete");
     for reply in ["unknown", "unsat", "sat"] {
@@ -463,6 +525,10 @@ fn traps_and_short_circuiting_match_checked_byte_operations() {
         let mut elf = gilt::runtime::direct(&program).unwrap();
         fs::write(&binary, &elf).unwrap();
         let passed = validate(true);
+        assert_eq!(passed["translation_checker"], "linux-x86-64-u8-v1");
+        assert!(passed["translation_trust"].to_string().contains("decimal"));
+        assert!(passed.get("translation_timeout_ms").is_some());
+        assert_eq!(passed["certificate_replay"], "not-run");
         assert_eq!(passed["inputs_checked"], 256);
         assert_eq!(passed["arithmetic_traps"], traps, "{body}");
         if body == "if x == 255 { 1 } else { 255 / x }" {
@@ -517,16 +583,8 @@ fn changed_condition_and_arithmetic_expose_the_first_wrong_byte() {
     let dir = temp.path();
     let source = "fn next(x: u8) -> u8 ensures result > 0; { if x == 255 { 1 } else { x + 1 } }";
     fs::write(dir.join("next.gilt"), source).unwrap();
-    let run = |args: &[&str], success| {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.success(), success, "{output:?}");
-        output.stdout
-    };
-    run(&["baseline", "next.gilt", "--out", "contracts.json"], true);
+    let run = |args: &[&str], ok| gilt(dir, args, ok);
+    reviewed(&dir.join("contracts.json"), &["next"]);
     let mut build: Value = serde_json::from_slice(&run(
         &[
             "build",
@@ -639,7 +697,7 @@ fn required_validation_rejects_the_whole_build_unless_every_artifact_passes() {
         assert_eq!(output.status.success(), success, "{output:?}");
         output.stdout
     };
-    run(&["baseline", "fixed.gilt", "--out", "fixed.json"], true);
+    reviewed(&dir.join("fixed.json"), &["fixed"]);
     let build = ["build", "fixed.gilt", "--baseline", "fixed.json", "--out"];
     let original: Value = serde_json::from_slice(&run(
         &[&build[..], &["original", "--backend", "direct"]].concat(),
@@ -664,6 +722,16 @@ fn required_validation_rejects_the_whole_build_unless_every_artifact_passes() {
         assert_eq!(artifact["sha256"], format!("{:x}", Sha256::digest(bytes)));
         assert_eq!(artifact["execution"], "not-run");
         assert_eq!(artifact["translation_validation"], status);
+        assert_eq!(artifact["source_proof"], "passed");
+        assert_eq!(artifact["certificate_replay"], "not-run");
+        assert_eq!(
+            artifact["translation_timeout_ms"],
+            if status == "timed-out" {
+                Value::from(0)
+            } else {
+                Value::Null
+            }
+        );
         report
     };
     let multi = reject(
@@ -712,15 +780,7 @@ fn required_validation_rejects_the_whole_build_unless_every_artifact_passes() {
 fn validate_final_elf_against_the_same_source_after_an_instruction_change() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let run = |args: &[&str], success| {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.success(), success, "{output:?}");
-        output.stdout
-    };
+    let run = |args: &[&str], ok| gilt(dir, args, ok);
     for (name, body) in [("echo", "x"), ("fixed", "213")] {
         let source = format!("{name}.gilt");
         let baseline = format!("{name}.json");
@@ -730,7 +790,7 @@ fn validate_final_elf_against_the_same_source_after_an_instruction_change() {
             format!("fn {name}(x: u8) -> u8 ensures result == {body}; {{ {body} }}"),
         )
         .unwrap();
-        run(&["baseline", &source, "--out", &baseline], true);
+        reviewed(&dir.join(&baseline), &[name]);
         let mut build: Value = serde_json::from_slice(&run(
             &[
                 "build",

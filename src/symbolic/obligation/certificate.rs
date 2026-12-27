@@ -52,6 +52,7 @@ fn environment(function: &Function, input: &[bool]) -> engine::Env {
 
 fn generate(
     bundle: Bundle,
+    source: &str,
     program: &Program,
     function: &Function,
     report: &mut Value,
@@ -68,8 +69,11 @@ fn generate(
                 report["counterexample"] = json!(environment(function, &input));
                 report["diagnostic"] = json!(d);
                 return Err(format!(
-                    "{}: {} for {}",
-                    d.code, d.message, report["counterexample"]
+                    "{}: {} at {} for {}",
+                    d.code,
+                    d.message,
+                    d.location(source),
+                    report["counterexample"]
                 ));
             }
             witness.get_or_insert(input);
@@ -90,6 +94,7 @@ fn generate(
 
 pub(super) fn run(
     bundle: Bundle,
+    source: &str,
     program: &Program,
     function: &Function,
     mode: &str,
@@ -101,7 +106,7 @@ pub(super) fn run(
         return Err("Boolean certificate exceeds parameter or query work limit".into());
     }
     if mode == "--generate" {
-        let proof = generate(bundle, program, function, report)?;
+        let proof = generate(bundle, source, program, function, report)?;
         let bytes = serde_json::to_vec(&proof)?;
         if bytes.len() > MAX_BYTES {
             return Err("certificate exceeds byte limit".into());

@@ -34,6 +34,45 @@ fn run(dir: &Path, mode: &str, file: &str, success: bool) -> Value {
 }
 
 #[test]
+fn obligation_errors_identify_the_expression_in_both_formats() {
+    let temp = inputs();
+    let dir = temp.path();
+    for expr in ["missing", ")", "false"] {
+        let source = SOURCE.replace("{ x }", &format!("{{ {expr} }}"));
+        fs::write(dir.join("flag.gilt"), &source).unwrap();
+        let report = run(dir, "--generate", "proof", false);
+        let diagnostic = &report["diagnostic"];
+        let at = if expr == "false" {
+            source.find("result")
+        } else {
+            source.rfind(expr)
+        }
+        .unwrap();
+        assert_eq!(diagnostic["start"], at, "{report}");
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args([
+                "obligation",
+                "flag.gilt",
+                "--function",
+                "flag",
+                "--baseline",
+                "review.json",
+                "--generate",
+                "proof",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            text.contains(&format!("bytes {at}..{}", diagnostic["end"])),
+            "{text}"
+        );
+        assert!(text.contains(if expr == "false" { "result" } else { expr }));
+    }
+}
+
+#[test]
 #[ignore = "requires Z3 and GCC"]
 fn build_requires_fresh_boolean_replay() {
     let temp = inputs();
@@ -160,13 +199,26 @@ fn build_requires_fresh_boolean_replay() {
     reject(&mut build("new"), "byte limit");
     assert!(!build("app").output().unwrap().status.success());
     assert_eq!(snapshot(), prior);
-    for limit in ["-1", "60001", "oops"] {
-        let output = build("new")
-            .args(["--replay-timeout-ms", limit])
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("--replay-timeout-ms"));
+    for (limit, reason) in [
+        ("-1", "--replay-timeout-ms"),
+        ("60001", "--replay-timeout-ms"),
+        ("oops", "--replay-timeout-ms"),
+        ("100", "verification missing"),
+    ] {
+        let mut cmd = build("new");
+        if reason == "verification missing" {
+            cmd.env("GILT_Z3", dir.join("absent"));
+        }
+        let output = cmd.args(["--replay-timeout-ms", limit]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(reason));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(report["error"].as_str().unwrap().contains(reason));
+        assert_eq!(report["source_proof"]["status"], "not-run");
+        for field in ["execution", "translation_validation", "certificate_replay"] {
+            assert_eq!(report[field], "not-run");
+        }
+        assert_eq!(snapshot(), prior);
         assert!(!dir.join("new").exists());
     }
 }
@@ -205,6 +257,7 @@ fn required_replay_cannot_replace_other_build_checks() {
     };
     let translation = reject(&["--require-translation-validation"]);
     assert_eq!(translation["certificate_replay"], "passed");
+    assert_eq!(translation["artifacts"][0]["certificate_replay"], "passed");
     assert_eq!(
         translation["artifacts"][0]["translation_validation"],
         "unsupported"

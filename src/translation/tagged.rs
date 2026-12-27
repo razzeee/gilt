@@ -118,8 +118,9 @@ impl Decoder<'_> {
     }
 
     fn target(&mut self) -> Result<usize, Failure> {
-        let rel = i32::from_le_bytes(self.take()?);
-        self.pc.checked_add_signed(rel as isize).ok_or(UNKNOWN)
+        let target = super::relative_target(self.code, self.pc).ok_or(UNKNOWN)?;
+        self.pc += 4;
+        Ok(target)
     }
 
     fn jump(&mut self, opcode: &[u8], target: usize) -> Result<(), Failure> {
@@ -250,7 +251,7 @@ pub(super) fn check(
 ) -> Result<(), Failure> {
     report["protocol"] =
         "one decimal record: 0 <u64 tag> <u64 payload> followed by LF and EOF".into();
-    report["certificate_replay"] = "not-run".into();
+    super::direct_metadata(report, "linux-x86-64-tagged-v1");
     report["function"] = json!(f.name);
     report["expression"] = json!({"start":f.body.start,"end":f.body.end});
     let (param, ty) = &f.params[0];
@@ -273,12 +274,12 @@ pub(super) fn check(
         outputs: [source(&arms[0])?, source(&arms[1])?],
         rejection: 4,
     };
+    report["payload_max_by_tag"] = json!(limits);
     let image = Decoder {
         code: load(elf, 32).ok_or(UNKNOWN)?,
         pc: 0,
     }
     .decode()?;
-    report["payload_max_by_tag"] = json!(limits);
     if start.elapsed() >= timeout {
         return Err((
             "timed-out",

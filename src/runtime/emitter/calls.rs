@@ -23,7 +23,7 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
     if !(1..=256).contains(&program.functions.len()) {
         return Err("direct requires between 1 and 256 entry functions".into());
     }
-    let tagged = program.functions.iter().any(tagged::signature)
+    let wide_or_tagged = program.functions.iter().any(tagged::signature)
         || (program.functions.len() > 1
             && program.functions.iter().all(|f| {
                 !f.params.is_empty()
@@ -35,7 +35,7 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
         bindings: &[],
     });
     let mut words = vec![
-        if tagged { tagged::MODE } else { 50 },
+        if wide_or_tagged { tagged::MODE } else { 50 },
         program.functions.len() as u64,
         0,
     ];
@@ -46,7 +46,7 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
             .iter()
             .map(|(_, ty)| tagged::slots(*ty))
             .sum::<u64>();
-        if (!tagged && !matches!(function.returns, Type::Bool | Type::U8))
+        if (!wide_or_tagged && !matches!(function.returns, Type::Bool | Type::U8))
             || function.decreases.is_some()
             || slots > 8191
         {
@@ -63,7 +63,7 @@ pub(super) fn operations(program: &Program) -> Result<Vec<u64>, String> {
                 match ty {
                     Type::Bool => 1,
                     Type::U8 => 8,
-                    Type::U64 if tagged => 64,
+                    Type::U64 if wide_or_tagged => 64,
                     _ => return Err(unsupported()),
                 },
             ]);

@@ -21,7 +21,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let source = fs::read_to_string(source)?;
     let mut report = json!({
         "path": path, "source_sha256": baseline::hash(&source),
-        "execution": "not-run", "source_proof": "not-run"
+        "execution": "not-run", "source_proof": "not-run", "certificate_replay": "not-run"
     });
     if source
         .lines()
@@ -31,7 +31,6 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     {
         let elf = fs::read(path)?;
         report["sha256"] = baseline::hash(&elf).into();
-        report["certificate_replay"] = "not-run".into();
         let passed = finish(runtime::check(&source, &elf, &mut report), &mut report);
         println!("{report}");
         return Ok(passed);
@@ -52,6 +51,7 @@ pub fn validate(
 ) -> bool {
     report["sha256"] = baseline::hash(elf).into();
     report["inputs_checked"] = 0.into();
+    report["translation_timeout_ms"] = json!(u64::try_from(timeout.as_millis()).ok());
     report["protocol"] = "one decimal record per process: 0 <u8> followed by LF and EOF".into();
     finish(check(program, elf, report, timeout), report)
 }
@@ -60,7 +60,9 @@ fn finish(result: Result<(), Failure>, report: &mut Value) -> bool {
     let status = match result {
         Ok(()) => "passed",
         Err((status, reason)) => {
-            report["reason"] = reason.into();
+            if report["reason"].is_null() {
+                report["reason"] = reason.into();
+            }
             status
         }
     };
@@ -69,6 +71,11 @@ fn finish(result: Result<(), Failure>, report: &mut Value) -> bool {
 }
 
 type Failure = (&'static str, &'static str);
+
+fn relative_target(code: &[u8], at: usize) -> Option<usize> {
+    let displacement = i32::from_le_bytes(code.get(at..)?.get(..4)?.try_into().ok()?);
+    (at + 4).checked_add_signed(displacement as isize)
+}
 
 fn check(
     program: &syntax::Program,
@@ -105,15 +112,9 @@ fn check(
         .into();
         report["function"] = json!(f.name);
         report["expression"] = json!({"start": f.body.start, "end": f.body.end});
-        return wide::check(
-            program,
-            f,
-            load(elf, 32).ok_or(("unsupported", "expected a direct Linux x86-64 ELF"))?,
-            report,
-            start,
-            timeout,
-        );
+        return wide::check(program, f, elf, report, start, timeout);
     }
+    direct_metadata(report, "linux-x86-64-u8-v1");
     let [(arg, Type::U8)] = f.params.as_slice() else {
         return Err(unsupported);
     };
@@ -131,9 +132,7 @@ fn check(
     }
     let runner = match load(elf, 16) {
         Some(code) => Runner::Direct(code),
-        None if elf.get(16..18) == Some(&[3, 0]) => {
-            Runner::Linked(llvm::decode(elf, f, report, timeout)?)
-        }
+        None if elf.get(16..18) == Some(&[3, 0]) => Runner::Linked(llvm::decode(elf, f, report)?),
         None => {
             return Err((
                 "unsupported",
@@ -194,6 +193,15 @@ fn check(
         return Err(timed_out);
     }
     Ok(())
+}
+
+fn direct_metadata(report: &mut Value, checker: &str) {
+    report["translation_checker"] = checker.into();
+    report["translation_trust"] = json!([
+        "source parser, type checker and source evaluation",
+        "Linux x86-64 instruction decoder",
+        "fixed decimal I/O routines with successful reads and full writes"
+    ]);
 }
 
 fn load(elf: &[u8], buffer: u8) -> Option<&[u8]> {

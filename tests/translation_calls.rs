@@ -1,5 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
+#[path = "fixtures/translation.rs"]
+mod fixtures;
+use fixtures::{gilt, reviewed};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,6 +12,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+const POLICY: &[&str] = &["covers", "transfer", "below"];
 const SOURCE: &str =
     "fn covers(balance: u64, amount: u64) -> bool ensures true; { amount <= balance }
 fn transfer(balance: u64, amount: u64, limit: u64) -> bool ensures true; {
@@ -16,23 +20,9 @@ fn transfer(balance: u64, amount: u64, limit: u64) -> bool ensures true; {
 }
 fn below(balance: u64, amount: u64) -> bool ensures true; { amount < balance }";
 
-fn gilt(dir: &Path, args: &[&str], success: bool) -> Vec<u8> {
-    let out = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(out.status.success(), success, "{out:?}");
-    out.stdout
-}
-
-fn build(dir: &Path, source: &str) -> Value {
+fn build(dir: &Path, source: &str, contracts: &[&str]) -> Value {
     fs::write(dir.join("policy.gilt"), source).unwrap();
-    gilt(
-        dir,
-        &["baseline", "policy.gilt", "--out", "contracts.json"],
-        true,
-    );
+    reviewed(&dir.join("contracts.json"), contracts);
     serde_json::from_slice(&gilt(
         dir,
         &[
@@ -70,7 +60,7 @@ fn execute(dir: &Path, input: &str) -> (i32, String) {
 fn guarded_transfer_checks_every_public_entry() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let report = build(dir, SOURCE);
+    let report = build(dir, SOURCE, POLICY);
     let artifact = &report["artifacts"][0];
     assert_eq!(report["source_proof"]["status"], "passed");
     assert_eq!(artifact["execution"], "not-run");
@@ -119,10 +109,35 @@ fn call_site(image: &[u8]) -> usize {
 
 #[test]
 #[ignore = "requires Z3"]
+fn standalone_replay_compares_computation_even_when_a_callee_contract_is_false() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    build(dir, SOURCE, POLICY);
+    let mut image = fs::read(dir.join("app/program")).unwrap();
+    let site = call_site(&image);
+    image.swap(site - 10, site - 4);
+    let source = SOURCE.replacen("ensures true", "ensures false", 1);
+    fs::write(dir.join("policy.gilt"), &source).unwrap();
+    let report = changed(dir, &image, "failed");
+    assert_eq!(report["function"], "transfer");
+    assert_eq!(
+        report["expression"]["start"],
+        source.find("covers(balance, amount)").unwrap()
+    );
+    let [b, a, l] = [0, 1, 2].map(|i| report["input"][i].as_u64().unwrap());
+    assert_eq!(report["expected"], u64::from(a > 0 && a <= b && a <= l));
+    assert_eq!(report["actual"], execute(dir, &format!("1 {b} {a} {l}")).1);
+    let proof: Value =
+        serde_json::from_slice(&gilt(dir, &["prove", "policy.gilt", "--json"], false)).unwrap();
+    assert_eq!(proof["diagnostics"][0]["code"], "postcondition", "{proof}");
+}
+
+#[test]
+#[ignore = "requires Z3"]
 fn swapped_arguments_and_retargeted_call_disagree_at_the_call_expression() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let build = build(dir, SOURCE);
+    let build = build(dir, SOURCE, POLICY);
     let original = fs::read(dir.join("app/program")).unwrap();
     let site = call_site(&original);
     let below = original
@@ -163,7 +178,7 @@ fn swapped_arguments_and_retargeted_call_disagree_at_the_call_expression() {
 fn dispatch_targets_and_return_state_must_resolve_exactly() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    build(dir, SOURCE);
+    build(dir, SOURCE, POLICY);
     let original = fs::read(dir.join("app/program")).unwrap();
     let site = call_site(&original);
     let find = |bytes: &[u8]| {
@@ -204,7 +219,7 @@ fn forward_call_preserves_a_pending_operand_and_propagates_a_callee_trap() {
     let dir = temp.path();
     let source = "fn allowed(x: u64, limit: u64) -> bool ensures true; { x == 18446744073709551615 && limit >= left(x, 1) }
 fn left(x: u64, y: u64) -> u64 ensures true; { if x >= y { x - y } else { 0 } }";
-    let build = build(dir, source);
+    let build = build(dir, source, &["allowed", "left"]);
     let mut image = fs::read(dir.join("app/program")).unwrap();
     let sub = image
         .windows(5)

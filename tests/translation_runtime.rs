@@ -72,6 +72,42 @@ fn mutate(dir: &Path, bytes: &[u8], offset: usize, value: u8) -> Value {
 }
 
 #[test]
+fn malformed_program_keeps_the_parser_diagnostic() {
+    let dir = build(SOURCE);
+    let bad = SOURCE.replace("print(a[3])", "print(missing)");
+    fs::write(dir.path().join("loop.gilt"), &bad).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir.path())
+        .args(["validate-translation", "loop.gilt", "app/program"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["diagnostic"]["start"],
+        bad.find("missing").unwrap(),
+        "{report}"
+    );
+    assert!(report["reason"].as_str().unwrap().contains("missing"));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        report["reason"]
+    );
+}
+
+#[test]
+fn locates_the_first_changed_print_before_later_statements() {
+    let source = SOURCE.replace("print(a[3]);", "print(i); print(17); print(n); i = 0;");
+    let dir = build(&source);
+    let report = mutate(dir.path(), &[0x48, 0xb8, 17], 2, 18);
+    assert_eq!(report["expected"], "0\n17\n0\n");
+    assert_eq!(
+        report["expression"]["start"],
+        source.find("print(17)").unwrap()
+    );
+}
+
+#[test]
 fn unchecked_write_past_the_array_fails_even_when_stdout_matches() {
     let dir = build(SOURCE);
     let report = mutate(dir.path(), &[0x48, 0x89, 0x14, 0xc5, 0, 0, 0x42, 0], 4, 32);

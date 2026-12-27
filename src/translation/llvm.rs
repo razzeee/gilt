@@ -1,4 +1,4 @@
-use super::{Duration, Failure, Kind, Type, baseline, scalar, syntax};
+use super::{Failure, Kind, Type, baseline, scalar, syntax};
 use serde_json::{Value, json};
 
 const UNKNOWN: Failure = (
@@ -10,10 +10,7 @@ const CALL_RUNNER: &str = "4440e5567bf9a08e0dd631eef41ed6fc1277794b492c3568ad13c
 const INLINE_RUNNER: &str = "f8bb6a4c1ffb3c12c8dd514b06a2107b2aa321ba8ed362d26ff91d19a9769ad2";
 
 fn relative(elf: &[u8], displacement: usize) -> Result<usize, Failure> {
-    let offset = i32::from_le_bytes(elf[displacement..displacement + 4].try_into().unwrap());
-    (displacement + 4)
-        .checked_add_signed(offset as isize)
-        .ok_or(UNKNOWN)
+    super::relative_target(elf, displacement).ok_or(UNKNOWN)
 }
 
 pub(super) struct Comparison {
@@ -32,11 +29,8 @@ pub(super) fn decode(
     elf: &[u8],
     f: &syntax::Function,
     report: &mut Value,
-    timeout: Duration,
 ) -> Result<Comparison, Failure> {
     report["translation_checker"] = "llvm-linux-x86_64-u8-v1".into();
-    report["certificate_replay"] = "not-run".into();
-    report["translation_timeout_ms"] = json!(u64::try_from(timeout.as_millis()).ok());
     report["translation_trust"] = json!([
         "source parser, type checker, interpreter and x86-64 decoder",
         "Linux ELF loader, dynamic linker and System V AMD64 startup",

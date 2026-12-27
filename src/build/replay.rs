@@ -10,6 +10,18 @@ use std::{
 };
 use wait_timeout::ChildExt;
 
+pub(super) fn preflight_error(error: &str) {
+    let report = json!({
+        "status": "failed", "error": error, "source_proof": {"status":"not-run"},
+        "certificate_replay": "not-run", "execution": "not-run",
+        "translation_validation": "not-run", "executables_validated": false
+    });
+    println!("{report}");
+    eprintln!(
+        "source proof: not-run; certificate replay: not-run; execution: not-run; translation validation: not-run"
+    );
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Policy<'a> {
     path: &'a str,

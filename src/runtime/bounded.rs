@@ -18,10 +18,12 @@ pub struct Outcome {
     pub stdout: String,
     pub exit: u8,
     pub at: usize,
+    pub prints: Vec<usize>,
 }
 
 #[derive(Debug)]
 pub enum Error {
+    Invalid(super::Diagnostic),
     Unsupported,
     Limit(&'static str),
     Trap,
@@ -29,7 +31,7 @@ pub enum Error {
 
 impl Program {
     pub fn new(source: &str) -> Result<Self, Error> {
-        let body = parse(source).map_err(|_| Error::Unsupported)?;
+        let body = parse(source).map_err(Error::Invalid)?;
         let mut cells = None;
         let mut store = None;
         let mut assertion = None;
@@ -154,6 +156,7 @@ impl<'a> State<'a> {
                     }
                 }
                 Step::Output(e, Output::Print) => {
+                    self.result.prints.push(*at);
                     self.result
                         .stdout
                         .push_str(&format!("{}\n", self.value(e)?));

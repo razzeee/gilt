@@ -38,7 +38,18 @@ pub(super) fn check(source: &str, elf: &[u8], report: &mut Value) -> Result<(), 
         "decoded_operations":STEPS,
     });
     report["trusted_runtime_helpers_sha256"] = HELPERS.into();
-    let program = Program::new(source).map_err(source_error)?;
+    let program = Program::new(source).map_err(|error| {
+        if let Error::Invalid(d) = error {
+            report["diagnostic"] = json!(d);
+            report["expression"] = json!({"start": d.start, "end": d.end});
+            let reason = format!("{}: {} at {}", d.code, d.message, d.location(source));
+            eprintln!("{reason}");
+            report["reason"] = reason.into();
+            ("failed", "invalid runtime source")
+        } else {
+            source_error(error)
+        }
+    })?;
     report["array_length"] = program.cells.into();
     let code = load(elf, program.cells)?;
     for arg in 0..=MAX_ARG {
@@ -52,15 +63,17 @@ pub(super) fn check(source: &str, elf: &[u8], report: &mut Value) -> Result<(), 
             })?;
         report["inputs_checked"] = (arg + 1).into();
         if actual != expected.stdout || exit != expected.exit {
-            expression(
-                report,
-                source,
-                if assertion_failed {
-                    program.assertion
-                } else {
-                    expected.at
-                },
-            );
+            let at = if assertion_failed && expected.stdout.starts_with(&actual) {
+                program.assertion
+            } else {
+                let mut lines = actual.lines();
+                expected
+                    .stdout
+                    .lines()
+                    .position(|line| lines.next() != Some(line))
+                    .map_or(expected.at, |i| expected.prints[i])
+            };
+            expression(report, source, at);
             report["actual"] = actual.into();
             report["exit"] = exit.into();
             report["expected"] = expected.stdout.into();
@@ -143,11 +156,7 @@ fn simulate(
                 bytes.get(n..n + 4).ok_or(UNKNOWN)?.try_into().unwrap(),
             ))
         };
-        let jump = |n: usize| {
-            (pc + n + 4)
-                .checked_add_signed(imm(n)? as i32 as isize)
-                .ok_or(UNKNOWN)
-        };
+        let jump = |n: usize| super::relative_target(code, pc + n).ok_or(UNKNOWN);
         let next = match bytes {
             [0x48, 0xb8, value @ ..] if value.get(8) == Some(&0x50) => {
                 stack.push(u64::from_le_bytes(value[..8].try_into().unwrap()));

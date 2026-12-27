@@ -63,10 +63,14 @@ fn reconstruct(
     source: &str,
     reviewed: &str,
     name: &str,
+    report: &mut Value,
 ) -> Result<(Bundle, Program, usize), Box<dyn Error>> {
-    let explain = |d: Diagnostic| format!("{}: {}", d.code, d.message);
-    let mut program = syntax::parse(source).map_err(explain)?;
-    engine::validate(&mut program).map_err(explain)?;
+    let mut explain = |d: Diagnostic| {
+        report["diagnostic"] = json!(d);
+        format!("{}: {} at {}", d.code, d.message, d.location(source))
+    };
+    let mut program = syntax::parse(source).map_err(&mut explain)?;
+    engine::validate(&mut program).map_err(&mut explain)?;
     baseline::compare(&program, reviewed).map_err(explain)?;
     let index = program
         .functions
@@ -131,10 +135,12 @@ fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
     if matches!(mode.as_str(), "--generate" | "--replay") {
         certificate::describe(report, mode);
     }
+    let source = fs::read_to_string(file)?;
     let (bundle, program, index) = reconstruct(
-        &fs::read_to_string(file)?,
+        &source,
         &fs::read_to_string(baseline.ok_or("expected --baseline <trusted-file>")?)?,
         function.ok_or("expected --function NAME")?,
+        report,
     )?;
     report["function"] = json!(bundle.function);
     report["source_sha256"] = json!(bundle.source_sha256);
@@ -143,6 +149,7 @@ fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
     if matches!(mode.as_str(), "--generate" | "--replay") {
         return certificate::run(
             bundle,
+            &source,
             &program,
             &program.functions[index],
             mode,

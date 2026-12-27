@@ -98,6 +98,10 @@ fn direct_program(dir: &Path, bytes: Vec<u8>) -> std::io::Result<serde_json::Val
 }
 
 fn available(tool: &str) -> bool {
+    tool_path(tool).is_some()
+}
+
+pub(crate) fn tool_path(tool: &str) -> Option<std::path::PathBuf> {
     let executable = |path: &Path| {
         #[cfg(unix)]
         {
@@ -111,10 +115,11 @@ fn available(tool: &str) -> bool {
         }
     };
     if tool.contains(std::path::is_separator) {
-        return executable(Path::new(tool));
+        return executable(Path::new(tool)).then(|| tool.into());
     }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| executable(&dir.join(tool))))
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(tool))
+        .find(|path| executable(path))
 }
 
 fn list_targets() {
@@ -435,7 +440,11 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         replay,
         out,
         view,
-    } = parse(args)?;
+    } = parse(args).inspect_err(|error| {
+        if args.iter().any(|arg| arg == "--require-replay") {
+            replay::preflight_error(error);
+        }
+    })?;
     let selection = targets.join(",");
     eprintln!("targets: {selection}");
     if library == Some("sharedlib") {
@@ -456,7 +465,11 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     }
     let solver = symbolic::solver_path();
     if !available(&solver) {
-        return Err(format!("{selection}: verification missing {solver}").into());
+        let error = format!("{selection}: verification missing {solver}");
+        if replay.is_some() {
+            replay::preflight_error(&error);
+        }
+        return Err(error.into());
     }
     if out.is_symlink() || out.try_exists()? {
         return Err("build output must be a new directory".into());
@@ -629,6 +642,13 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let mut passed = true;
     if let Some(timeout) = validation {
         for artifact in &mut artifacts {
+            artifact["source_proof"] = "passed".into();
+            artifact["certificate_replay"] = if replay.is_some() {
+                "passed"
+            } else {
+                "not-run"
+            }
+            .into();
             let bytes = fs::read(dir.join(artifact["path"].as_str().unwrap()))?;
             passed &= crate::translation::validate(&program, &bytes, artifact, timeout);
         }

@@ -387,6 +387,8 @@ Runtime checks remain.
   checker on proof cache hits. `--replay-timeout-ms` accepts 0 through
   60000 and defaults to 10000. Check `source_proof.status` and
   `certificate_replay` separately. Replay does not check the executable.
+  An invalid replay budget or missing solver exits with status 2. Read
+  `error` and the `not-run` verdicts from stdout before looking for artifacts.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.
@@ -502,7 +504,10 @@ Runtime checks remain.
   checked arithmetic and traps for one decimal record per byte. Inspect
   `function`, `expression` and `input` on failure. Require `translation_validation`
   to be `passed` and match both digests to the build. Keep the JSON report
-  separate from source proof and execution results.
+  separate from source proof and execution results. Check `translation_checker`,
+  `translation_trust` and `translation_timeout_ms`. A null timeout means no
+  wall-clock limit. For wide integers, check `translation_solver_executable`
+  and `translation_solver_args` before trusting the solver's answer.
 - After `gilt runtime SOURCE --backend direct --out OUT` on Linux x86-64,
   use `gilt validate-translation SOURCE OUT/program` for one `while` with
   one indexed assignment, one top-level `assert` and decimal `print`.

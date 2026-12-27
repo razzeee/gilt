@@ -64,7 +64,11 @@ fn option_detects_reversed_arms_and_changed_payload_without_a_solver() {
             .output()
             .unwrap();
         assert_eq!(out.status.success(), success, "{out:?}");
-        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        let report = serde_json::from_slice::<Value>(&out.stdout).unwrap();
+        assert_eq!(report["translation_checker"], "linux-x86-64-tagged-v1");
+        assert!(report["translation_trust"].to_string().contains("decimal"));
+        assert!(report.get("translation_timeout_ms").is_some());
+        report
     };
     assert_eq!(
         validate(&elf, true)["payload_max_by_tag"],

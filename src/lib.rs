@@ -59,6 +59,11 @@ pub struct Branch {
 }
 
 impl Diagnostic {
+    pub fn location(&self, source: &str) -> String {
+        let text = source.get(self.start..self.end).unwrap_or_default();
+        format!("bytes {}..{} `{text}`", self.start, self.end)
+    }
+
     pub fn help(&self) -> Option<&'static str> {
         match self.code.as_str() {
             "arithmetic" | "spec-arithmetic" => {

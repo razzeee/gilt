@@ -61,7 +61,10 @@ gilt build flag.gilt --baseline review.json --target web --out app --require-rep
 Use a new directory and a single call-free Boolean function. The build
 still requires Z3. It replays the certificate even on a proof cache hit.
 `--replay-timeout-ms` defaults to 10000 and accepts 0 through 60000.
-Zero expires immediately. Check `source_proof.status` and
+Zero expires immediately. A missing solver or invalid replay budget
+exits with status 2. The JSON on stdout includes `error` and marks
+the proof, replay, execution and translation checks `not-run`.
+Check `source_proof.status` and
 `certificate_replay` in `app/build.json`. A pass covers the source
 obligation. Read each artifact's `execution` and `translation_validation`
 separately. A failed check leaves the output unpublished.
@@ -1093,6 +1096,14 @@ The separate `validate-translation` report identifies the source and executable 
 An unknown instruction reports `unsupported`.
 Exhausting the step limit reports `incomplete`. This command neither
 runs the file nor repeats the source proof. It leaves `build.json` intact.
+
+Read `translation_checker` and `translation_trust` to see which checker ran
+and what it assumes. `translation_timeout_ms` is null when no wall-clock
+limit applies. For `u64` checks, `translation_solver_path` records the
+selected command, `translation_solver_executable` identifies the resolved
+file when available and `translation_solver_args` lists the arguments.
+Standalone call validation compares function bodies. Use `gilt prove` to
+check the callees' postconditions.
 
 ### Check a bounded runtime loop
 
