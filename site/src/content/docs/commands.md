@@ -629,8 +629,11 @@ replies remain on stdout. The failing record produces no reply.
 
 The executable checks `requires` in source order before it runs the body,
 even after proof. You can guard a division with an earlier clause. The
-standalone direct backend rejects `+`, `-` and `*` in preconditions because
-their mathematical results can fall outside `u64`.
+standalone direct backend accepts `+`, `-` and `*` in preconditions when
+literal values and parameter ranges establish that every intermediate
+result fits `u64`. For example, `x * 2 + 1 > 255` works for `x: u8`.
+The same expression with `x: u64` fails to build because the multiplication
+can exceed `u64`.
 
 ```sh
 echo 'fn ratio(x:u8)->u8 requires x!=0; requires 100/x>=2; {100/x}' > ratio-review.gilt
@@ -673,7 +676,8 @@ component checksum list.
 `source_proof.status: passed` covers the source under the reviewed contracts.
 Single-file builds include named examples in the source proof.
 `startup: passed` means the native program accepted empty input or Node
-loaded the module and ran its examples. Wasm and `runtime` artifacts skip
+loaded the module. C and web startup run the named examples. Direct startup
+does not execute them. Wasm and `runtime` artifacts skip
 startup. `runtime` also skips source proof. Standalone builds run no
 external application requests or independent translation checks, so `execution` and
 `translation_validation` both read `not-run`. The standalone compiler

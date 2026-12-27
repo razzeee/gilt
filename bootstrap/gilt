@@ -52,7 +52,8 @@ Build defaults to a native C executable. Repeat --target to combine outputs.
 For all, --emit exe selects native and --emit module selects web and wasm.
 Use a new output directory. Publication waits for every selected target.
 Single-file builds prove named examples. Native startup uses empty input.
-Web startup runs examples. Wasm builds skip startup. See build.json for each target.
+C and web startup run examples. Direct and Wasm builds skip example execution.
+Wasm builds skip startup. See build.json for each target.
 For a project, use one exact listed source ID. Build verifies the whole project first.
 Project builds also need realpath, sort and awk. See verification.results for source and scope.
 Run these commands from the project root after gilt init with the production compiler:
@@ -75,7 +76,8 @@ Helpers may follow callers. Entry indices follow source order, start at zero and
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
 Option<T> accepts those scalar types. Use match, None (0 0) and Some(x) (1 x).
 Result<T,E> accepts any two scalar types. Encode Ok(x) as 0 x and Err(e) as 1 e.
-The executable checks requires in order. Omit +, - and * in requires.
+The executable checks requires in order. For +, - and * the compiler must
+bound every intermediate result within u64 using literals and parameter ranges.
 Scalar functions can use decreases with one self-call as a whole branch of the outer if.
 Send a decimal index and its arguments separated by whitespace. Clean EOF exits 0.
 Bad input or a failed precondition exits 4 and preserves earlier replies.

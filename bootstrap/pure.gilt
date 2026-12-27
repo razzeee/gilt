@@ -219,6 +219,8 @@ program {
     let pos = 0;
     let total = 0;
     let ir[65536];
+    let lower[65536];
+    let upper[65536];
     let branch_at[65536];
     let pc = 0;
     let bits = 8;
@@ -1055,14 +1057,34 @@ program {
                         if op == 42 { code = 15; }
                         if op == 47 { code = 16; }
                         if op == 37 { code = 17; }
+                        if condition {
+                            lower[n] = 0;
+                            upper[n] = maximum;
+                            if op == 1 { upper[n] = limits[begin+index[n]]; }
+                            if op == number { lower[n] = literal[n]; upper[n] = literal[n]; }
+                        }
                         if code >= 13 && code <= 17 {
                             if condition && code <= 15 {
-                                write(first[left[n]]); write(" "); write(last[right[n]-1]);
-                                print(" direct: unsupported arithmetic in requires");
-                                assert(0);
+                                let a = child[n];
+                                let b = a+1;
+                                let safe = 0;
+                                if op == 43 && upper[a] <= maximum-upper[b] {
+                                    lower[n] = lower[a]+lower[b]; upper[n] = upper[a]+upper[b]; safe = 1;
+                                }
+                                if op == 45 && lower[a] >= upper[b] {
+                                    lower[n] = lower[a]-upper[b]; upper[n] = upper[a]-lower[b]; safe = 1;
+                                }
+                                if op == 42 && (upper[b] == 0 || upper[a] <= maximum/upper[b]) {
+                                    lower[n] = lower[a]*lower[b]; upper[n] = upper[a]*upper[b]; safe = 1;
+                                }
+                                if safe == 0 {
+                                    write(first[left[n]]); write(" "); write(last[right[n]-1]);
+                                    print(" direct: unsupported arithmetic in requires");
+                                    assert(0);
+                                }
                             }
                             value = 8;
-                            if ty[n] == wide { value = 64; }
+                            if condition || ty[n] == wide { value = 64; }
                         }
                         if op == 33 {
                             ir[pc] = 12; ir[pc+1] = 0; pc = pc+2;

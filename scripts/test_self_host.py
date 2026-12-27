@@ -817,6 +817,28 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_direct_bounded_precondition_arithmetic(self):
+        reviewed = "fn echo(x:u8)->u8 requires x*2+1>255 && 255-x<128; {x}"
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.build(("--backend", "direct"), env=self.direct_env(), check=True)
+        program = self.out / "program"
+        result = run(program, input="0 128\n0 255\n0 127\n")
+        self.assertEqual((result.returncode, result.stdout), (4, "128\n255\n"))
+        for x in range(128):
+            rejected = run(program, input=f"0 {x}\n")
+            self.assertEqual((rejected.returncode, rejected.stdout), (4, ""))
+        for condition in ["x-1<x", "x*2>=x", "x+1>0"]:
+            self.trusted.write_text(f"fn echo(x:u64)->u64 requires {condition}; {{x}}")
+            self.source.write_bytes(self.trusted.read_bytes())
+            out = self.work / "unsafe"
+            failed = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                         "--backend", "direct", "--out", out)
+            self.assertIn("unsupported arithmetic in requires", failed.stderr)
+            self.assertFalse(out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_rejects_unbounded_precondition_arithmetic(self):
         self.trusted.write_text("fn echo(x:u64)->u64 requires x+1>x; {x}")
         self.source.write_bytes(self.trusted.read_bytes())
