@@ -34,10 +34,10 @@ class SelfHost(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)
         first = cls.root / "first"
-        second = cls.root / "second"
+        installed = cls.root / "installed"
         run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
-        run(first / "gilt", "rebuild", second, cwd=cls.root, check=True)
-        cls.tool = second / "gilt"
+        run(first / "gilt", "rebuild", installed, cwd=cls.root, check=True)
+        cls.tool = installed.rename(cls.root / "second") / "gilt"
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -115,8 +115,13 @@ class SelfHost(unittest.TestCase):
             (self.work / tool).symlink_to(shutil.which(tool))
         env = {"PATH": str(self.work)}
         source = self.tool.parent / "compiler.gilt"
-        built = run(self.tool, "runtime", source, "--backend", "direct", "--out", self.out,
-                    env=env, check=True)
+        build = (self.tool, "runtime", source, "--backend", "direct", "--out", self.out)
+        missing = run(*build, env=env)
+        self.assertEqual(missing.returncode, 2, missing)
+        self.assertIn("runtime: missing sha256sum", missing.stderr)
+        self.assertFalse(self.out.exists())
+        (self.work / "sha256sum").symlink_to(shutil.which("sha256sum"))
+        built = run(*build, env=env, check=True)
         self.assertIn("backend: direct", built.stderr)
         compiler = self.out / "program"
         for name, mode, expected in [(source, "c", "compiler.in"),
@@ -151,7 +156,7 @@ class SelfHost(unittest.TestCase):
     def test_direct_stage(self):
         tools = self.work / "bin"
         tools.mkdir()
-        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc".split():
+        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc sha256sum".split():
             (tools / tool).symlink_to(shutil.which(tool))
         env = {"PATH": str(tools), "TMPDIR": str(self.work),
                "GILT_Z3": shutil.which(os.environ.get("GILT_Z3", "z3"))}
@@ -268,14 +273,15 @@ class SelfHost(unittest.TestCase):
     def test_installed_direct_transfer(self):
         installed = self.root / "direct"
         run(self.tool, "rebuild", installed, "--backend", "direct", cwd=self.root, check=True)
-        stage = shutil.copytree(installed, self.work / "stage",
+        stage = shutil.copytree(installed, self.work / "moved stage", symlinks=True,
                                 ignore=shutil.ignore_patterns("*.gilt", "*.proof", "*.in"))
-        tools = self.work / "bin"
+        shutil.rmtree(installed)
+        tools = self.work / "destination tools"
         tools.mkdir()
         for name in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
             (tools / name).symlink_to(shutil.which(name))
         (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
-        context = dict(cwd=self.work, env={"PATH": str(tools), "TMPDIR": str(self.work)})
+        context = dict(cwd=self.work, env={"PATH": tools.name, "TMPDIR": str(self.work)})
         driver = stage / "gilt"
         source = self.work / "transfer.proof"
         reviewed = self.work / "transfer.contracts.json"
@@ -290,6 +296,13 @@ class SelfHost(unittest.TestCase):
         samples = run(driver, "samples", source, **context, check=True)
         self.assertIn("examples passed: 7", samples.stdout)
         build = (driver, "build", *args, "--backend", "direct", "--out")
+        missing = run(*build, self.out, **context)
+        self.assertEqual(missing.returncode, 2, missing)
+        self.assertIn("build: missing sha256sum", missing.stderr)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(any(path.is_symlink() and path.readlink().is_absolute()
+                             for path in stage.rglob("*")))
+        (tools / "sha256sum").symlink_to(shutil.which("sha256sum"))
         unsupported = run(*build, self.out, "--require-translation-validation", **context)
         self.assertEqual(unsupported.returncode, 2)
         self.assertIn("standalone build does not support --require-translation-validation",
@@ -310,7 +323,7 @@ class SelfHost(unittest.TestCase):
         self.assertEqual(artifact["path"], "program")
         program = self.out / artifact["path"]
         checksum = f'{artifact["sha256"]}  {artifact["path"]}\n'
-        consumer = (stage / "sha256sum", "--check", "-")
+        consumer = (tools / "sha256sum", "--check", "-")
         run(*consumer, input=checksum, cwd=self.out, env=context["env"], check=True)
         inputs, answers = self.transfer_cases()
         self.assertEqual(run(program, input=inputs, **context, check=True).stdout, answers)
@@ -408,7 +421,7 @@ test exhausted { remaining(5,6)==0 }
             self.assertEqual(run(out / "program", input="0 42\n", check=True).stdout, "42\n")
 
     def direct_env(self):
-        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
+        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat sha256sum".split():
             (self.work / tool).symlink_to(shutil.which(tool))
         return dict(os.environ, PATH=str(self.work),
                     GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
@@ -886,7 +899,7 @@ test exhausted { remaining(5,6)==0 }
         self.source.write_bytes(self.trusted.read_bytes())
         env = self.direct_env()
         flags = ("--target", "all", "--emit", "exe", "--backend", "direct")
-        for name in "wc rm dirname mktemp mkdir cp cmp timeout chmod mv uname cat".split():
+        for name in "wc rm dirname mktemp mkdir cp cmp timeout chmod mv uname cat sha256sum".split():
             with self.subTest(tool=name):
                 tool = self.work / name
                 tool.unlink()

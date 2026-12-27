@@ -140,7 +140,7 @@ and `scope` rows. Their IDs should be `src/transfer.proof` and `project`.
 `--json` prints the verification report and the stage publishes nothing.
 
 Run `second/gilt build --list-targets` to check the installed tools.
-Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,
+Standalone builds use Z3, `sha256sum`, `cat`, `cmp`, `cp`,
 `dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. Source
 diagnostics use `awk`. Proof failures also use `sed`. Native builds default to GCC. On Linux
 x86-64, `--backend direct` uses `uname` and `chmod` and needs no C compiler.
@@ -659,10 +659,14 @@ The initial C bootstrap and C
 rebuilds need GCC. An installed Linux x86-64 stage can rebuild without
 GCC with `rebuild NEW_DIRECTORY --backend direct`.
 
-The initial bootstrap links the stage to the host's `sha256sum` utility.
-Keep that path available when moving a stage. Standalone `build` and
-`runtime` write `build.json` with the source, baseline and artifact
-digests. `compiler_sha256` hashes the stage's component checksum list.
+To move a stage to another Linux x86-64 host, copy the whole directory
+and preserve executable permissions. Run `second/gilt build --list-targets`
+at the destination. Both `build` and `runtime` look up `sha256sum` on
+the destination's `PATH`.
+
+Standalone `build` and `runtime` write `build.json` with the source,
+baseline and artifact digests. `compiler_sha256` hashes the stage's
+component checksum list.
 `source_proof.status: passed` covers the source under the reviewed contracts.
 `startup: passed` means the native program accepted empty input or Node
 loaded the module. Wasm and `runtime` artifacts skip startup. `runtime`
@@ -684,7 +688,7 @@ running the program, even if it still starts.
 ```sh
 printf 'Trusted SHA-256 for program: '
 read -r digest &&
-  printf '%s  standalone-app/program\n' "$digest" | second/sha256sum --check - &&
+  printf '%s  standalone-app/program\n' "$digest" | sha256sum --check - &&
   printf '0 255\n' | standalone-app/program
 ```
 

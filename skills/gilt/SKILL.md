@@ -53,6 +53,9 @@ On Linux x86-64, `first/gilt rebuild second --backend direct` builds the
 complete standalone stage without external native build tools, Rust or
 Python. It compares the regenerated C seed and scanner tables with the
 installed copies and uses Z3 to prove the scanner rules.
+To move the stage to another Linux x86-64 host, copy the directory with
+executable permissions intact. Check `second/gilt build --list-targets`
+there. Both `build` and `runtime` need `sha256sum` on the destination's `PATH`.
 
 With that stage, Z3 and the utilities listed by `second/gilt --help`,
 build into a new directory and check a debit:

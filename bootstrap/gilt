@@ -60,7 +60,8 @@ gilt test --list
 gilt verify --jsonl
 gilt build --source src/main.gilt --backend direct --out app
 Standalone builds do not support --require-translation-validation.
-Build needs Z3, the installed sha256sum, cat, cmp, cp, dirname, mkdir, mktemp,
+Build and runtime use sha256sum from PATH on the destination host.
+Build needs Z3, cat, cmp, cp, dirname, mkdir, mktemp,
 mv, rm, timeout and wc. Source diagnostics use awk. Proof failures also use sed.
 Use --json for source diagnostics with zero-based byte ranges (end excluded).
 Counterexample values are decimal strings. Read the exit status on every run.
@@ -94,7 +95,7 @@ publish() {
     [ ! -d "$tmp/out" ] || die "output already exists: $out"
 }
 digest() {
-    sum=$("$root/sha256sum" < "$1") || die "cannot hash $1"
+    sum=$("$checksum" < "$1") || die "cannot hash $1"
     printf '%s' "${sum%% *}"
 }
 artifact() {
@@ -104,10 +105,12 @@ artifact() {
     separator=,
 }
 evidence() {
-    (cd "$root" && ./sha256sum gilt compiler scan pure elf lower scalar.h scalar.mjs \
+    checksum=$(command -v sha256sum) || die "$1: missing sha256sum"
+    case "$checksum" in /*) ;; *) checksum=$PWD/$checksum ;; esac
+    (cd "$root" && "$checksum" gilt compiler scan pure elf lower scalar.h scalar.mjs \
         scalar.smt2 baseline native_io.c runtime.c) > "$tmp/components"
     if [ -n "$build_source" ]; then
-        (cd "$root" && ./sha256sum project samples) >> "$tmp/components"
+        (cd "$root" && "$checksum" project samples) >> "$tmp/components"
     fi
     compiler_hash=$(digest "$tmp/components")
     source_hash=$(digest "$tmp/input")
@@ -181,12 +184,6 @@ bootstrap() {
         io=$root/../src/native_io.c
     fi
     dir=$tmp/out
-    if [ -x "$root/sha256sum" ]; then
-        cp -P "$root/sha256sum" "$dir/"
-    else
-        checksum=$(command -v sha256sum) || die "bootstrap requires sha256sum"
-        case "$checksum" in /*) ln -s "$checksum" "$dir/sha256sum" ;; *) die "expected absolute sha256sum path" ;; esac
-    fi
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" "$runtime" "$io" "$dir/"
@@ -522,14 +519,13 @@ tool_status() {
 direct_host() {
     [ "$(uname -sm)" = "Linux x86_64" ]
 }
-build_tools="cat cmp cp mkdir mktemp mv rm timeout wc"
+build_tools="cat cmp cp mkdir mktemp mv rm sha256sum timeout wc"
 list_targets() {
     echo "verification $(tool_status "${GILT_Z3:-z3}")"
     echo "translation validation unsupported"
     for tool in $build_tools; do
         command -v "$tool" >/dev/null 2>&1 || echo "build missing $tool"
     done
-    [ -x "$root/sha256sum" ] || echo "build missing sha256sum"
     echo "JSON baseline available"
     echo "native exe c $(tool_status "${CC:-gcc}")"
     if ! command -v uname >/dev/null 2>&1; then
@@ -1411,7 +1407,6 @@ case ${1:-} in
         for tool in $build_tools; do
             require_tool build "$tool"
         done
-        [ -x "$root/sha256sum" ] || die "build: missing sha256sum"
         stage "$output"
         if [ -n "$build_source" ]; then
             require_tool "project build" awk
@@ -1474,6 +1469,7 @@ case ${1:-} in
             shift 2
         fi
         [ "$#" = 2 ] && [ "$1" = --out ] || die "expected --out OUTPUT"
+        require_tool runtime sha256sum
         stage "$2"
         cp -- "$source" "$tmp/input"
         case "$backend" in
