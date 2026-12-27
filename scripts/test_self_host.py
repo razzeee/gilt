@@ -305,6 +305,62 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_direct_options(self):
+        reviewed = """
+        fn relay(a:u8,x:Option<u64>,b:u8)->Option<u64>
+          ensures match result { None=>match x { None=>true, Some(v)=>false },
+                                 Some(n)=>match x { None=>false, Some(v)=>v==n } };
+        { if a<b { copy(x) } else { x } }
+        fn copy(x:Option<u64>)->Option<u64> { match x { Some(n)=>Some(n), None=>None } }
+        fn byte(x:Option<u8>)->Option<u8> { x }
+        fn flag(x:Option<bool>)->Option<bool> { x }
+        fn read(x:Option<u64>)->u64 {
+            match copy(x) { None=>7, Some(v)=>v }
+        }
+        fn wrap(x:u64)->Option<u64> { copy(Some(x)) }
+        """
+        self.trusted.write_text(reviewed)
+        env = self.direct_env()
+        self.source.write_text(reviewed.replace("Some(n)=>Some(n)", "Some(n)=>None"))
+        failed = self.build(("--backend", "direct"), env=env)
+        self.assertIn("proof failed", failed.stderr)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        self.build(("--backend", "direct"), env=env, check=True)
+        records = [("4 0 0\n", "7\n"), ("4 1 0\n", "0\n"),
+                   (f"4 1 {MAX}\n", f"{MAX}\n"), (f"5 {MAX}\n", f"1 {MAX}\n")]
+        for prefix, suffix, values in [
+            ("0 1", " 2", [0, 2**63, MAX]), ("0 2", " 1", [0, MAX]),
+            ("1", "", [0, MAX]), ("2", "", range(256)), ("3", "", range(2)),
+        ]:
+            for pair in ["0 0", *(f"1 {v}" for v in values)]:
+                records.append((f"{prefix} {pair}{suffix}\n", pair + "\n"))
+        app = self.out / "program"
+        result = run(app, input="".join(r for r, _ in records), check=True)
+        self.assertEqual(result.stdout, "".join(a for _, a in records))
+        for bad in ["1 2 0", "1 -1 0", "1 x 0", "1 0", "1 1", "1 0 1",
+                    f"1 1 {MAX+1}", "2 1 256", "3 1 2"]:
+            failed = run(app, input="1 1 0\n" + bad)
+            self.assertEqual((failed.returncode, failed.stdout), (4, "1 0\n"), bad)
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_option_precondition(self):
+        reviewed = """
+        fn positive(x:Option<u64>)->Option<u64>
+          requires match x { None=>true, Some(n)=>n>0 };
+        { x }
+        """
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        env = self.direct_env()
+        self.build(("--backend", "direct"), env=env, check=True)
+        result = run(self.out / "program", input=f"0 0 0\n0 1 {MAX}\n0 1 0\n")
+        self.assertEqual((result.returncode, result.stdout), (4, f"0 0\n1 {MAX}\n"))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_scalars(self):
         env = self.direct_env()
         wide = [0, 255, 256, 2**32 + 1, 2**63, MAX - 1, MAX]

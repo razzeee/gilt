@@ -416,8 +416,10 @@ Runtime checks remain.
   and examples can call later functions. Entry indices follow declaration
   order, start at zero and skip tests. A standalone source baseline pins
   declaration order. JSON matches functions by name. Both protect parameter
-  and contract clause order. Use `bool`,
-  `u8` or `u64` for arguments and results. The body can use nested calls,
+  and contract clause order. Arguments and results can be `bool`, `u8`,
+  `u64` or `Option<T>` with one of those payload types. Use `match` to
+  read an option. Encode `None` as `0 0` and `Some(x)` as `1 x`.
+  The body can use nested calls,
   literals, checked arithmetic, comparisons, `!`, `if`, `&&`
   and `||`. Only evaluated branches can trap. Omit `decreases`. The executable
   checks `requires` in source order. Avoid `+`, `-` and `*` in these clauses.

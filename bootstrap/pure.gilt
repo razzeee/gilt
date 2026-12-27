@@ -148,6 +148,7 @@ program {
             let y = 1;
             while y < 4 && scalar[y] != word[p] { y = y+1; }
             assert(y < 4 && word[p+1] == 62);
+            if direct && x { write(first[scan]); write(" "); write(last[p+1]); print(" direct: omit Result"); assert(0); }
             declared[scan] = x*4+y;
             width[scan] = p+2-scan;
         }
@@ -159,6 +160,7 @@ program {
     let arity[16384];
     let ret[16384];
     let params[16384];
+    let arg_at[16384];
     let offset[16384];
     let limits[16384];
     let second[16384];
@@ -183,8 +185,8 @@ program {
     let cursor[512];
     let pos = 0;
     let total = 0;
-    let instructions[65536];
-    let used = 0;
+    let ir[65536];
+    let pc = 0;
     let bits = 8;
     let ordinal[16384];
     let entry[16384];
@@ -523,6 +525,7 @@ program {
                 j = j + 1;
             }
         }
+        let slots = 0;
         let clause = 0;
         let at = pre;
         while clause <= before + after {
@@ -892,48 +895,48 @@ program {
             }
             let slot = 0;
             if direct && clause == 0 && test == 0 {
-                if result_type < 16 || tail {
-                    if tail { write(first[pos-3]); write(" "); write(last[pos-2]); } else {
-                        write(first[close[header+2]+2]); write(" "); write(last[pre-1]);
-                    }
-                    write(" ");
-                    print("direct: expected scalar functions without decreases");
+                if tail {
+                    write(first[pos-3]); write(" "); write(last[pos-2]); print(" direct: omit decreases");
                     assert(0);
                 }
-                if count != 1 || before != 0 { framed = 1; }
+                if count != 1 || before || result_type < 4 || params[begin] < 4 { framed = 1; }
                 if framed {
                     if ordinal[id] >= 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
-                    instructions[used] = 51;
-                    instructions[used+1] = ordinal[id];
-                    used = used+2;
+                    ir[pc] = 51; ir[pc+1] = ordinal[id]; pc = pc+2;
                 }
                 let k = 0;
+                j = header+5;
                 while k < count {
                     let input = params[begin+k];
-                    if input < 16 {
-                        j = header+5;
-                        let p = 0;
-                        while p < k { j = j+width[j]+3; p = p+1; }
-                        write(first[j]); write(" "); write(last[j+width[j]-1]); print(" direct: expected scalar arguments");
-                        assert(0);
+                    let pair = input < 4;
+                    if pair {
+                        input = scalar[input];
+                        ir[pc] = 52; ir[pc+1] = 1; pc = pc+2;
+                        ir[pc] = 101; ir[pc+1] = 0; pc = pc+2;
+                        ir[pc] = 33; ir[pc+1] = j*2; pc = pc+2;
                     }
                     if input == wide || result_type == wide { bits = 64; }
                     slot = input != result_type || input == boolean;
                     if framed || slot {
-                        instructions[used] = 30;
-                        if framed { instructions[used] = 52; }
-                        instructions[used+1] = 8;
-                        if input == boolean { instructions[used+1] = 1; }
-                        if input == wide { instructions[used+1] = 64; }
-                        used = used+2;
+                        ir[pc] = 30;
+                        if framed { ir[pc] = 52; }
+                        ir[pc+1] = 8;
+                        if input == boolean { ir[pc+1] = 1; }
+                        if input == wide { ir[pc+1] = 64; }
+                        pc = pc+2;
                     }
+                    if pair {
+                        ir[pc] = 34; ir[pc+1] = j*2+1; pc = pc+2;
+                        ir[pc] = 35; ir[pc+1] = j*2; pc = pc+2;
+                        ir[pc] = 52; ir[pc+1] = 0; pc = pc+2;
+                        ir[pc] = 35; ir[pc+1] = j*2+1; pc = pc+2;
+                    }
+                    arg_at[k] = slots;
+                    slots = slots+1+pair;
+                    j = j+width[j]+3;
                     k = k+1;
                 }
-                if framed {
-                    instructions[used] = 53;
-                    instructions[used+1] = ordinal[id];
-                    used = used+2;
-                }
+                if framed { ir[pc] = 53; ir[pc+1] = ordinal[id]; pc = pc+2; }
             }
             if direct && (condition || body) && test == 0 {
                 stack[0] = 0;
@@ -943,29 +946,20 @@ program {
                     n = stack[depth-1];
                     let part = cursor[depth-1];
                     let op = operator[n];
-                    let guarded = op == if_kw || op == 9766 || op == 31868;
+                    let guarded = op == if_kw || op == 9766 || op == 31868 || op == 4;
                     let otherwise = (lo+n)*2;
                     let done = otherwise+1;
-                    if guarded && part == 1 {
-                        instructions[used] = 33;
-                        instructions[used+1] = otherwise;
-                        used = used+2;
-                    }
-                    if guarded && part == 2 {
-                        instructions[used] = 34;
-                        instructions[used+1] = done;
-                        instructions[used+2] = 35;
-                        instructions[used+3] = otherwise;
-                        used = used+4;
-                    }
+                    if op == 3 && part == 0 { ir[pc] = 12; ir[pc+1] = index[n]; pc = pc+2; }
+                    if op == 4 && part == 1 { ir[pc] = 102; ir[pc+1] = n; pc = pc+2; }
+                    if guarded && part == 1 { ir[pc] = 33; ir[pc+1] = otherwise; pc = pc+2; }
+                    if guarded && part == 2 { ir[pc] = 34; ir[pc+1] = done; ir[pc+2] = 35; ir[pc+3] = otherwise; pc = pc+4; }
                     if part < degree[n] || (guarded && part < 3) {
                         cursor[depth-1] = part+1;
                         if (op == 31868 && part == 1) || (op == 9766 && part == 2) {
-                            instructions[used] = 12;
-                            instructions[used+1] = op == 31868;
-                            used = used+2;
+                            ir[pc] = 12; ir[pc+1] = op == 31868; pc = pc+2;
                         } else {
                             stack[depth] = child[n]+part;
+                            if op == 4 && part { stack[depth] = child[n]+3-part; }
                             if op == 31868 && part == 2 { stack[depth] = child[n]+1; }
                             cursor[depth] = 0;
                             depth = depth+1;
@@ -977,9 +971,17 @@ program {
                         if op == 1 {
                             code = 11;
                             if slot { code = 31; value = index[n]; }
-                            if framed { code = 54; value = count-1-index[n]; }
+                            if framed {
+                                code = 54; value = slots-1-arg_at[index[n]];
+                                if params[begin+index[n]] < 4 {
+                                    ir[pc] = 54; ir[pc+1] = value; pc = pc+2;
+                                    value = value-1;
+                                }
+                            }
                         }
-                        if op == 2 { code = 56; value = ordinal[index[n]]; }
+                        if op == 2 { code = 56; if ret[index[n]] < 4 { code = 104; } value = ordinal[index[n]]; }
+                        if op == 3 { code = 12; }
+                        if op == 5 { code = 103; value = index[n]; }
                         if op == number { code = 12; value = literal[n]; }
                         if op == true_kw || op == false_kw { code = 12; value = op == true_kw; }
                         if op == 43 { code = 13; }
@@ -997,9 +999,7 @@ program {
                             if ty[n] == wide { value = 64; }
                         }
                         if op == 33 {
-                            instructions[used] = 12;
-                            instructions[used+1] = 0;
-                            used = used+2;
+                            ir[pc] = 12; ir[pc+1] = 0; pc = pc+2;
                             value = 4;
                         }
                         if op == 60 { value = 2; }
@@ -1014,23 +1014,15 @@ program {
                             print(" direct: unsupported expression");
                             assert(0);
                         }
-                        instructions[used] = code;
-                        instructions[used+1] = value;
-                        used = used+2;
+                        if op != 3 || index[n] == 0 { ir[pc] = code; ir[pc+1] = value; pc = pc+2; }
                         depth = depth-1;
                     }
                 }
-                if condition {
-                    instructions[used] = 12;
-                    instructions[used+1] = 1;
-                    instructions[used+2] = 58;
-                    instructions[used+3] = 0;
-                    used = used+4;
-                }
+                if condition { ir[pc] = 12; ir[pc+1] = 1; ir[pc+2] = 58; ir[pc+3] = 0; pc = pc+4; }
                 if framed && body {
-                    instructions[used] = 57;
-                    instructions[used+1] = count;
-                    used = used+2;
+                    ir[pc] = 57;
+                    if result_type < 4 { ir[pc] = 105; }
+                    ir[pc+1] = slots; pc = pc+2;
                 }
             }
             if pass == 0 && body { write("dummy"); }
@@ -1404,13 +1396,13 @@ program {
         }
     }
     if direct {
-        if bits == 8 && used == 2 {
-            write(instructions[0]-10); write(" "); print(instructions[1]);
+        if bits == 8 && pc == 2 {
+            write(ir[0]-10); write(" "); print(ir[1]);
         } else {
             if framed { write("100 "); write(total); } else { write("10 "); write(bits); }
-            write(" "); write(used/2);
+            write(" "); write(pc/2);
             let i = 0;
-            while i < used { write(" "); write(instructions[i]); i = i+1; }
+            while i < pc { write(" "); write(ir[i]); i = i+1; }
             print("");
         }
     }
