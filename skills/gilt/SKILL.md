@@ -375,6 +375,13 @@ Runtime checks remain.
   match the inline admission and violation queries against the same source,
   reviewed baseline and compiler bytes. `matched` still trusts the SMT
   translator. It establishes no proof or certificate replay.
+- For offline Boolean replay, use `--generate proof.json` in place of
+  `--out bundle.json`, then `--replay proof.json --json` with the same
+  inputs and compiler. Require `certificate_replay: "passed"`. The
+  checker evaluates every Boolean case against the reconstructed violation
+  query and checks one admitted input in the source interpreter. It trusts
+  the inline translation. Both commands work without Z3 and accept at most
+  12 parameters. Read `limits` for the query and certificate byte budgets.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.

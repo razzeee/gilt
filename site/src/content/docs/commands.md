@@ -17,6 +17,42 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Replay a Boolean contract offline
+
+The Rust compiler can check a single call-free Boolean function without
+Z3. Save this example as `flag.gilt`:
+
+```text
+fn flag(x: bool) -> bool requires x; ensures result; { x }
+```
+
+Save the reviewed contract as `review.json`:
+
+```json
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "functions": {
+    "flag": {
+      "parameters": [["x", "bool"]], "returns": "bool",
+      "requires": ["x"], "ensures": ["result"]
+    }
+  }
+}
+```
+
+```sh
+gilt obligation flag.gilt --function flag --baseline review.json --generate flag.cert
+gilt obligation flag.gilt --function flag --baseline review.json --replay flag.cert --json
+```
+
+Use the same compiler binary and unchanged inputs. A successful replay
+checks that `true` satisfies the precondition and that neither Boolean
+input satisfies the translated violation query. It trusts the compiler's
+source translation. Look for `certificate_replay: "passed"`. The command
+accepts up to 12 Boolean parameters and reports its size limits in JSON.
+It leaves `gilt prove` and build requirements unchanged.
+
 ## Build a standalone compiler
 
 In the gilt repository on GNU/Linux, install GCC and Z3. Choose two new
