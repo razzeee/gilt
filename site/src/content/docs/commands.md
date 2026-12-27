@@ -962,6 +962,39 @@ multiple arguments as an array in declaration order.
 Missing or inconclusive solver results block validation. The `u64` check
 has a 10-second limit even if the build allows more time.
 
+### Check a tagged return in a direct executable
+
+```sh
+echo 'fn flip(x: Result<u8, u64>) -> Result<u64, u8> { match x { Err(n) => Ok(n), Ok(b) => Err(b) } }' > flip.gilt
+gilt baseline flip.gilt --out flip.json
+gilt build flip.gilt --baseline flip.json --backend direct --out flip-app \
+  --require-translation-validation
+gilt validate-translation flip.gilt flip-app/program
+```
+
+Use one function without `requires`. Match its only argument, an
+`Option<u8>`, `Option<u64>`, `Result<u8, u64>` or `Result<u64, u8>`.
+Return `None` or a constructor with an unsigned literal or the arm's
+bound payload. For example, `match x { None => None, Some(n) => Some(n) }`
+preserves an `Option<u64>`.
+
+Send one decimal line `0 TAG PAYLOAD` followed by EOF. The two unsigned
+64-bit words use tag 0 for `None` or `Ok` and 1 for `Some` or `Err`.
+`None` requires payload 0. A byte payload must fit in 0 through 255.
+The callee reads the tag at `rbp+24` and payload at `rbp+16`, returns
+them in `r8` and `rax`, and removes both argument words. Success prints
+`TAG PAYLOAD` and a newline and exits 0. Invalid encodings exit 4 with
+empty stdout. For `flip`, `0 1 256` prints `0 256`. Both `0 0 256` and
+`0 2 0` must fail.
+
+The checker compares the accepted ranges, rejection status and both
+return expressions in the final image with the source. Each payload
+expression is a constant or the unchanged input. This covers all `2^128`
+word pairs without a solver. A failure reports `[tag, payload]` as
+`input`. The check trusts the byte-matched decimal routines, successful
+reads and full writes. It excludes malformed decimal text and multiple
+records. The build still requires a separate source proof.
+
 ### Check a linked LLVM comparison
 
 ```sh

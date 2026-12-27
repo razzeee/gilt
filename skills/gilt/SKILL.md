@@ -498,6 +498,14 @@ Runtime checks remain.
   `function`, `expression` and `input` on failure. Require `translation_validation`
   to be `passed` and match both digests to the build. Keep the JSON report
   separate from source proof and execution results.
+- For a direct tagged return, match one `Option<u8>`, `Option<u64>`,
+  `Result<u8, u64>` or `Result<u64, u8>` argument without `requires`.
+  Return `None` or a constructor with a bound payload or unsigned literal.
+  The checker covers all `u64` tag and payload pairs in `0 TAG PAYLOAD`
+  followed by LF and EOF. Tag 0 means `None` or `Ok`, tag 1 means `Some`
+  or `Err`. `None` requires zero. Bad tags and out-of-range payloads must
+  exit 4 without output. Inspect `payload_max_by_tag` and replay a failing
+  `input` as `0 TAG PAYLOAD`. This check trusts the fixed decimal routines.
 - For 1 to 16 `u64` arguments and a `u64` or `bool` result, use comparisons,
   `!`, `if`, `&&`, `||` and checked `+`, `-`, `*`, `/` and `%`. Omit calls
   and arithmetic in `requires`. The checker trusts the fixed decimal runner

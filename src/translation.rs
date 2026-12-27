@@ -10,6 +10,7 @@ use std::{
 
 mod llvm;
 mod scalar;
+mod tagged;
 mod wide;
 
 pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
@@ -69,6 +70,12 @@ fn check(
     let [f] = program.functions.as_slice() else {
         return Err(unsupported);
     };
+    if matches!(
+        f.params.as_slice(),
+        [(_, Type::Option(_) | Type::Result(..))]
+    ) {
+        return tagged::check(f, elf, report, start, timeout);
+    }
     if (1..=16).contains(&f.params.len())
         && f.params.iter().all(|(_, ty)| *ty == Type::U64)
         && matches!(f.returns, Type::U64 | Type::Bool)
