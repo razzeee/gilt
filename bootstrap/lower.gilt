@@ -48,7 +48,13 @@ program {
         if field == 0 { begin[tokens] = n; }
         if field == 1 { end[tokens] = n; }
         if field == 2 {
-            assert(n <= 1);
+            if n > 1 {
+                write("unsupported token at bytes "); write(begin[tokens]); write(".."); write(end[tokens]); write(": ");
+                i = begin[tokens];
+                while i < end[tokens] { emit(source[i]); i = i+1; }
+                print("");
+                assert(0);
+            }
             if n == 0 {
                 assert(tokens < 32760);
                 let a = begin[tokens];
@@ -139,7 +145,10 @@ program {
                 binding[pos] = pos;
             }
             if binding[pos] == 0 {
-                write("unsupported token at bytes "); write(begin[pos]); write(".."); print(end[pos]);
+                write("unsupported token at bytes "); write(begin[pos]); write(".."); write(end[pos]); write(": ");
+                k = begin[pos];
+                while k < end[pos] { emit(source[k]); k = k+1; }
+                print("");
                 assert(0);
             }
         }
@@ -256,7 +265,10 @@ program {
                     } else {
                         if op == kw_let { pos = pos+1; init = pos; }
                         if kind[pos] != identifier || (kind[pos+1] != 61 && kind[pos+1] != 91) {
-                            write("unsupported token at bytes "); write(begin[pos]); write(".."); print(end[pos]);
+                            write("unsupported token at bytes "); write(begin[pos]); write(".."); write(end[pos]); write(": ");
+                            let p = begin[pos];
+                            while p < end[pos] { emit(source[p]); p = p+1; }
+                            print("");
                             assert(0);
                         }
                         assert(kind[pos] == identifier);

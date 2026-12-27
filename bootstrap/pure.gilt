@@ -6,11 +6,14 @@ program {
     let native = arg_is(3,"c") || wasm;
     let expected = arg_is(3,"expected");
     let locations = arg_is(3,"locations");
+    let locate = arg_is(3,"locate");
     let baseline = arg_is(3,"baseline");
+    let review = arg_is(3,"review");
     let contracts = arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
     let samples = arg_is(3,"samples");
-    assert(smt || js || native || direct || expected || baseline || locations || contracts || format || samples);
+    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-fmt");
+    assert(smt || js || native || direct || expected || baseline || locations || contracts || format || samples || diagnose || locate || review);
     let data[65536];
     let size = 0;
     lines(1) {
@@ -67,8 +70,9 @@ program {
         if field == 0 { start = v; }
         if field == 1 { end = v; }
         if field == 2 {
+            if diagnose { write(start); write(" "); write(end); print(" scan"); }
             assert(v <= 1 && start < end && end <= size);
-            assert(v == 0 || format == 0);
+            assert(v == 0 || (format == 0 && arg_is(3,"diagnose-fmt") == 0));
             if v == 0 {
                 assert(tokens < 16360);
                 first[tokens] = start;
@@ -117,6 +121,9 @@ program {
         }
         field = (field + 1) % 3;
     }
+    if diagnose && depth > 0 {
+        write(first[stack[depth-1]]); write(" "); write(last[stack[depth-1]]); print(" unmatched delimiter");
+    }
     assert(field == 0 && depth == 0);
     let declared[16384];
     let width[16384];
@@ -129,6 +136,7 @@ program {
         declared[scan] = word[scan];
         width[scan] = 1;
         if scan > 0 && (word[scan-1] == 58 || word[scan-1] == 11582) && (spelling[scan] == option_kw || spelling[scan] == result_type_kw) {
+            if diagnose { write(first[scan]); write(" "); write(last[scan]); print(" invalid type"); }
             assert(word[scan+1] == 60);
             let p = scan+2;
             let x = 0;
@@ -190,10 +198,12 @@ program {
         write(","); emit(34); write("functions"); emit(34); print(":{");
     }
     while pos < tokens {
+        if diagnose { write(first[pos]); write(" "); write(last[pos]); print(" invalid declaration"); }
         let header = pos;
         let test = word[pos] == test_kw;
         assert(test || word[pos] == fn_kw);
         let label = pos + 1;
+        if diagnose && label < tokens { write(first[label]); write(" "); write(last[label]); print(" invalid or duplicate name"); }
         assert(word[label] >= names && word[label] < names + tokens);
         let name = word[label] - names;
         pos = pos + 2;
@@ -213,12 +223,14 @@ program {
             total = total + 1;
             pos = pos + 1;
             while word[pos] != 41 {
+                if diagnose { write(first[pos]); write(" "); write(last[pos]); print(" invalid or duplicate parameter"); }
                 let p = word[pos];
                 assert(p >= names && p < names + tokens && word[pos+1] == 58);
                 j = 0;
                 while j < param_count - begin { assert(param_name[j] != p); j = j + 1; }
                 param_name[j] = p;
                 let t = declared[pos+2];
+                if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
                 assert(t == boolean || t == small || t == wide || (t > 0 && t < 16));
                 params[param_count] = t;
                 limits[param_count] = maximum;
@@ -234,6 +246,7 @@ program {
             }
             assert(word[pos+1] == 11582);
             result_type = declared[pos+2];
+            if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid return type"); }
             assert(result_type == boolean || result_type == small || result_type == wide || (result_type > 0 && result_type < 16));
             pos = pos + 2 + width[pos+2];
         }
@@ -246,7 +259,14 @@ program {
         let before = 0;
         let after = 0;
         while word[pos] == requires_kw || word[pos] == ensures_kw {
+            if diagnose { write(first[pos]); write(" "); write(last[pos]); print(" invalid contract"); }
             let req = word[pos] == requires_kw;
+            if req && arg_is(3,"diagnose-wasm") {
+                j = pos+1;
+                while word[j] != 59 { j = j+1; }
+                write(first[pos+1]); write(" "); write(last[j-1]); print(" wasm: unsupported precondition");
+                assert(0);
+            }
             if req { assert(after == 0 && test == 0 && wasm == 0); before = before + 1; }
             if req == 0 { assert(test == 0); after = after + 1; }
             while pos < tokens && word[pos] != 59 { pos = pos + 1; }
@@ -258,6 +278,7 @@ program {
         recursive[id] = tail;
         let measure = 0;
         if tail {
+            if diagnose { write(first[pos]); write(" "); write(last[pos+1]); print(" invalid decreases"); }
             assert(test == 0 && word[pos+2] == 59 && result_type >= 16);
             j = 0;
             while j < count { assert(params[begin+j] >= 16); j = j+1; }
@@ -266,6 +287,21 @@ program {
             pos = pos+3;
         }
         assert(word[pos] == 123);
+        if review {
+            write(seq); write(" ");
+            j = first[label];
+            while j < last[label] { emit(data[j]); j = j+1; }
+            write(" "); write(first[header]); write(" "); write(last[pre-1]); write(" "); write(before);
+            if test { write(" "); write(first[pos+1]); write(" "); write(last[close[pos]-1]); }
+            j = pre;
+            while j < pos {
+                write(" "); write(first[j+1]);
+                while word[j] != 59 { j = j+1; }
+                write(" "); write(last[j-1]);
+                j = j+1;
+            }
+            print("");
+        }
         if format || (contracts && test == 0) {
             if format {
                 if seq > 1 { print(""); }
@@ -334,15 +370,20 @@ program {
         if locations {
             j = test;
             while j < 2 {
-                if test { write("test "); } else {
-                    if j == 0 { write("admission "); } else { write("safety or postcondition "); }
+                write(id); write(" ");
+                if j == 0 && before > 0 {
+                    write(first[pre+1]); write(" "); write(last[post-2]);
+                } else { write(first[pos+1]); write(" "); write(last[close[pos]-1]); }
+                if test { write(" test "); } else {
+                    if j == 0 { write(" admission "); } else {
+                        if tail { write(" induction "); } else { write(" safety "); }
+                    }
                 }
                 let k = first[label];
                 while k < last[label] { emit(data[k]); k = k+1; }
-                write(" at byte "); write(first[pos]); write(" inputs:");
                 k = 0;
                 while k < count {
-                    write(" x"); write(k); write("=");
+                    write(" ");
                     let t = param_name[k]-names;
                     let z = first[t];
                     while z < last[t] { emit(data[z]); z = z+1; }
@@ -365,10 +406,17 @@ program {
             }
         }
         let pass = 1;
+        if locate { smt = id == arg(4); }
         if smt && tail { pass = 0; }
         let passes = 2 + (smt && tail);
         while pass < passes {
-        if smt {
+        if smt && locate {
+            write("(define-fun location () Int (let ((dummy (num 0))");
+            j = 0;
+            while j < count { write("(a"); write(j); write(" (num x"); write(j); write("))"); j = j+1; }
+            print(")");
+        }
+        if smt && locate == 0 {
             if pass == 0 { write("(define-fun contract"); }
             if pass == 1 { write("(define-fun f"); }
             if pass == 2 { write("(define-fun-rec recur"); }
@@ -395,7 +443,7 @@ program {
         }
         j = 0;
         while j < count {
-            if smt { write("(a"); write(j); write(" R)"); }
+            if smt && locate == 0 { write("(a"); write(j); write(" R)"); }
             if js || native {
                 if j > 0 { write(","); }
                 if native {
@@ -410,7 +458,7 @@ program {
             }
             j = j + 1;
         }
-        if smt {
+        if smt && locate == 0 {
             write(") R (let ((pre ");
         }
         if js || native {
@@ -479,7 +527,8 @@ program {
                 lo = pos + 1;
                 hi = close[pos];
                 at = post;
-                if smt {
+                if smt && locate { write("(let ((result "); }
+                if smt && locate == 0 {
                     write("(num 1)");
                     j = 0;
                     while j < before { write(")"); j = j + 1; }
@@ -514,7 +563,9 @@ program {
             } else {
                 while word[hi] != 59 { hi = hi + 1; }
                 at = hi + 1;
-                if smt { write("(b9766 "); }
+                if smt {
+                    if locate { write("(ite (not (holds "); } else { write("(b9766 "); }
+                }
                 if js { write("if(!("); }
             }
             let nodes = 1;
@@ -529,6 +580,7 @@ program {
             while n < nodes {
                 let a = left[n];
                 let b = right[n];
+                if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" invalid expression"); }
                 assert(a < b);
                 while word[a] == 40 && close[a] == b - 1 {
                     a = a + 1;
@@ -654,6 +706,7 @@ program {
                                     assert(body && self_call == 0 && operator[0] == if_kw && (n == 2 || n == 3));
                                     self_call = n;
                                 } else {
+                                    if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unknown function"); }
                                     assert(functions[atom-names] > 0);
                                     callee = functions[atom-names]-1;
                                 }
@@ -671,6 +724,7 @@ program {
                                     nodes = nodes+1;
                                     if i < b-1 { i = i+1; }
                                 }
+                                if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" wrong argument count"); }
                                 assert(nodes-base == arity[callee]);
                             } else {
                                 if atom == number {
@@ -698,6 +752,7 @@ program {
                                             } else {
                                                 i = 0;
                                                 while i < count && param_name[i] != atom { i = i+1; }
+                                                if diagnose { write(first[a]); write(" "); write(last[a]); print(" unknown name"); }
                                                 assert(i < count);
                                                 operator[n] = 1;
                                                 index[n] = i;
@@ -724,6 +779,7 @@ program {
             if tail && body { assert(self_call > 0); }
             while n > 0 {
                 n = n-1;
+                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" type mismatch"); }
                 let op = operator[n];
                 let base = child[n];
                 if op == 33 { assert(ty[base] == boolean); ty[n] = boolean; }
@@ -753,6 +809,7 @@ program {
             if body { want[0] = result_type; }
             while n < nodes {
                 let t = ty[n];
+                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" type mismatch"); }
                 let op = operator[n];
                 let base = child[n];
                 if want[n] != 0 {
@@ -803,12 +860,16 @@ program {
             let slot = 0;
             if direct && clause == 0 && test == 0 {
                 if result_type < 16 || tail {
+                    if tail { write(first[pos-3]); write(" "); write(last[pos-2]); } else {
+                        write(first[close[header+2]+2]); write(" "); write(last[pre-1]);
+                    }
+                    write(" ");
                     print("direct: expected scalar functions without decreases");
                     assert(0);
                 }
                 if count != 1 || before != 0 { framed = 1; }
                 if framed {
-                    if total > 256 { print("direct: at most 256 entries"); assert(0); }
+                    if total > 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
                     instructions[used] = 51;
                     instructions[used+1] = ordinal[id];
                     used = used+2;
@@ -816,7 +877,13 @@ program {
                 let k = 0;
                 while k < count {
                     let input = params[begin+k];
-                    if input < 16 { print("direct: expected scalar arguments"); assert(0); }
+                    if input < 16 {
+                        j = header+5;
+                        let p = 0;
+                        while p < k { j = j+width[j]+3; p = p+1; }
+                        write(first[j]); write(" "); write(last[j+width[j]-1]); print(" direct: expected scalar arguments");
+                        assert(0);
+                    }
                     if input == wide || result_type == wide { bits = 64; }
                     slot = input != result_type || input == boolean;
                     if framed || slot {
@@ -889,8 +956,8 @@ program {
                         if op == 37 { code = 17; }
                         if code >= 13 && code <= 17 {
                             if condition && code <= 15 {
-                                write("direct: unsupported arithmetic in requires at bytes ");
-                                write(first[left[n]]); write(".."); print(last[right[n]-1]);
+                                write(first[left[n]]); write(" "); write(last[right[n]-1]);
+                                print(" direct: unsupported arithmetic in requires");
                                 assert(0);
                             }
                             value = 8;
@@ -910,8 +977,8 @@ program {
                         if op == 62 { value = 7; }
                         if code == 0 && value > 0 { code = 32; }
                         if code == 0 {
-                            write("direct: unsupported expression at bytes ");
-                            write(first[left[n]]); write(".."); print(last[right[n]-1]);
+                            write(first[left[n]]); write(" "); write(last[right[n]-1]);
+                            print(" direct: unsupported expression");
                             assert(0);
                         }
                         instructions[used] = code;
@@ -1165,7 +1232,11 @@ program {
                         if depth > 0 && self_call > 0 && stack[depth-1] == self_call && smt == 0 { print(";"); }
                     }
                 }
-                if smt {
+                if smt && locate {
+                    if body { write(")) (ite (not (safe result"); }
+                    write(")) "); write(first[lo]*65537+last[hi-1]); print(" ");
+                }
+                if smt && locate == 0 {
                     if body {
                         write(")) (finish (and true ");
                         j = 0;
@@ -1177,13 +1248,20 @@ program {
                     } else {
                         print("");
                     }
-                } else {
+                }
+                if smt == 0 {
                     if body { print(";"); } else { print("))throw new RangeError('contract');"); }
                 }
             }
             clause = clause+1;
         }
-        if smt {
+        if smt && locate {
+            write("0");
+            j = 0;
+            while j < before+after+4 { write(")"); j = j+1; }
+            print("");
+        }
+        if smt && locate == 0 {
             write("(num 1)");
             j = 0;
             while j < after { write(")"); j = j+1; }
@@ -1202,7 +1280,7 @@ program {
                 print(")))");
             }
         }
-        if smt && pass == 1 {
+        if smt && locate == 0 && pass == 1 {
             print("(push)");
             j = 0;
             while j < count {

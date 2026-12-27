@@ -35,10 +35,25 @@ for supported targets and limits.
 
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,
-`dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. Proof
-diagnostics use `awk` and `sed`. Native builds default to GCC. On Linux
+`dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. Source
+diagnostics use `awk`. Proof failures also use `sed`. Native builds default to GCC. On Linux
 x86-64, `--backend direct` uses `uname` and `chmod` and needs no C compiler.
 Web builds use Node. Wasm builds use Clang and `wasm-ld`.
+
+To see a counterexample, run:
+
+```sh
+second/gilt prove examples/broken.proof --json
+```
+
+The command exits with status 2. The diagnostic identifies `increment`
+and the expression `(x + 1)`. With `x` equal to `255`, the sum exceeds
+the `u8` limit. Standalone `prove` and `build` use decimal strings for
+counterexample values so JSON readers can preserve every `u64` digit.
+`start` and `end` are zero-based byte offsets into `source`, with `end`
+excluded. On success, `prove --json` reports the solver check count and
+`build --json` prints the published build report. Check the exit status
+even when a missing tool or invalid option leaves stdout empty.
 
 ```sh
 second/gilt build examples/recovery.proof --baseline examples/recovery.contracts.json \

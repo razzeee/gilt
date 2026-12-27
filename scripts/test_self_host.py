@@ -62,7 +62,7 @@ class SelfHost(unittest.TestCase):
         self.source.write_text("program { let x = 1; print(x); unsupported(x); }")
         failed = run(*command, env=env)
         self.assertEqual(failed.returncode, 2)
-        self.assertIn(f"{self.source}: unsupported token at bytes 31..42", failed.stderr)
+        self.assertIn(f"{self.source}: unsupported token at bytes 31..42: unsupported", failed.stderr)
         self.assertFalse((self.work / "other").exists())
         self.source.write_text("""program {
             let a[2];
@@ -174,6 +174,9 @@ class SelfHost(unittest.TestCase):
         args = (source, "--baseline", reviewed)
         proof = run(driver, "prove", *args, **context, check=True)
         self.assertIn("passed: 15 solver checks", proof.stdout)
+        structured = run(driver, "prove", *args, "--json", **context, check=True)
+        self.assertEqual(json.loads(structured.stdout),
+                         {"status": "passed", "solver_checks": 15, "diagnostics": []})
         samples = run(driver, "samples", source, **context, check=True)
         self.assertIn("examples passed: 7", samples.stdout)
         build = (driver, "build", *args, "--backend", "direct", "--out")
@@ -217,6 +220,20 @@ class SelfHost(unittest.TestCase):
         self.assertEqual(failed.returncode, 2, failed.stderr)
         self.assertIn("safety or postcondition debit", failed.stderr)
         self.assertIn("solver: sat", failed.stderr)
+        structured = run(*build, rejected, "--json", **context)
+        self.assertEqual(structured.returncode, 2)
+        error, = json.loads(structured.stdout)["diagnostics"]
+        self.assertEqual(error["source"], str(source))
+        self.assertEqual(error["function"], "debit")
+        contract = json.loads(reviewed.read_text())["functions"]["debit"]["ensures"][1]
+        self.assertEqual(error["expression"], contract)
+        self.assertEqual(faulty[error["start"]:error["end"]], contract)
+        witness = error["counterexample"]
+        self.assertEqual(witness["authorized"], "1")
+        self.assertLessEqual(1, int(witness["amount"]))
+        self.assertLessEqual(int(witness["amount"]), int(witness["sender"]))
+        self.assertLessEqual(int(witness["amount"]), MAX - int(witness["recipient"]))
+        self.assertNotIn(".gilt.", structured.stdout + structured.stderr)
         self.assertFalse(rejected.exists())
         self.assertEqual(reviewed.read_bytes(), (ROOT / "examples" / reviewed.name).read_bytes())
 
@@ -503,6 +520,14 @@ test exhausted { remaining(5,6)==0 }
         self.source.write_bytes(self.trusted.read_bytes())
         failed = self.build(("--backend", "direct"), env=self.direct_env())
         self.assertIn("unsupported arithmetic in requires", failed.stderr)
+        self.assertIn(f"{self.source}: direct:", failed.stderr)
+        self.assertIn("bytes 29..32: x+1", failed.stderr)
+        report = self.build(("--backend", "direct", "--json"))
+        self.assertEqual(report.returncode, 2)
+        error, = json.loads(report.stdout)["diagnostics"]
+        self.assertEqual(error["source"], str(self.source))
+        self.assertEqual(error["expression"], "x+1")
+        self.assertNotIn(".gilt.", report.stderr + report.stdout)
         self.assertNotEqual(failed.returncode, 0)
         self.assertFalse(self.out.exists())
 
@@ -916,6 +941,66 @@ process.on('beforeExit', () => {
                 self.trusted.write_text(text)
                 self.assertNotEqual(self.build().returncode, 0)
                 self.assertFalse(self.out.exists())
+
+    def test_installed_source_diagnostics(self):
+        source = self.work / 'bad "input".proof'
+        for body, expression in [("x @ 1", "@"), ("missing(x)", "missing(x)"),
+                                 ("x + true", "x + true"), ("other", "other")]:
+            with self.subTest(body=body):
+                text = f"// café\nfn f(x:u8)->u8 {{ {body} }}"
+                source.write_text(text)
+                start = text.encode().index(expression.encode())
+                failed = run(self.tool, "prove", source)
+                self.assertEqual(failed.returncode, 2)
+                self.assertIn(str(source), failed.stderr)
+                self.assertIn(f"bytes {start}..{start+len(expression)}", failed.stderr)
+                self.assertIn(expression, failed.stderr)
+                self.assertNotIn(".gilt.", failed.stderr)
+                report = run(self.tool, "prove", source, "--json")
+                self.assertEqual(report.returncode, 2)
+                error, = json.loads(report.stdout)["diagnostics"]
+                self.assertEqual(error["source"], str(source))
+                self.assertEqual((error["start"], error["end"], error["expression"]),
+                                 (start, start+len(expression), expression))
+
+    def test_installed_contract_diagnostics(self):
+        source = ROOT / "examples/transfer.proof"
+        changed = source.read_text().replace("(result <= sender)", "(result < sender)")
+        self.source.write_text(changed)
+        for reviewed in (source, source.with_suffix(".contracts.json")):
+            with self.subTest(reviewed=reviewed):
+                result = run(self.tool, "prove", self.source, "--baseline", reviewed, "--json")
+                self.assertEqual(result.returncode, 2)
+                error, = json.loads(result.stdout)["diagnostics"]
+                self.assertEqual(error["source"], str(self.source))
+                self.assertEqual(error["expression"], "(result < sender)")
+                self.assertEqual(error["start"], changed.index("(result < sender)"))
+
+    def test_installed_counterexample(self):
+        reviewed = (f"fn balance(n:u64)->u64 requires n=={MAX}; "
+                    "ensures result<=n; ensures result==n; {n}")
+        self.trusted.write_text(reviewed)
+        candidate = reviewed.replace("{n}", "{0}")
+        self.source.write_text(candidate)
+        args = ("prove", self.source, "--baseline", self.trusted)
+        failed = run(self.tool, *args, "--json")
+        self.assertEqual(failed.returncode, 2)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["source"], str(self.source))
+        self.assertEqual(error["function"], "balance")
+        self.assertEqual(error["counterexample"], {"n": str(MAX)})
+        start = candidate.index("result==n")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+9, "result==n"))
+        human = run(self.tool, *args)
+        self.assertIn(f"n={MAX}", human.stderr)
+        self.assertIn(f"bytes {start}..{start+9}: result==n", human.stderr)
+        value = error["counterexample"]["n"]
+        self.source.write_text(candidate + f" test replay {{ balance({value})=={value} }}")
+        replay = run(self.tool, "samples", self.source)
+        self.assertNotEqual(replay.returncode, 0)
+        self.assertIn("replay", replay.stderr)
+        self.assertEqual(self.trusted.read_text(), reviewed)
 
     def test_trust_and_counterexample(self):
         text = "fn inc(x:u8)->u8 ensures result==x; { x } test zero { inc(0)==0 }"

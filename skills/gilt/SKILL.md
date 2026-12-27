@@ -24,6 +24,12 @@ the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
 Use the Cargo build for project commands and `runtime --verify`.
 
+Use `second/gilt prove examples/broken.proof --json` to inspect a failure.
+Standalone `prove` and `build` report source errors with `source`, `start`,
+`end` and `expression`. Slice the original bytes at `[start,end)`. Read
+`counterexample` values as decimal strings keyed by parameter name. Check
+the exit status first. A tool failure can leave stdout empty.
+
 On Linux x86-64, `first/gilt rebuild second --backend direct` builds the
 complete standalone stage without external native build tools, Rust or
 Python. It compares the regenerated C seed and scanner tables with the

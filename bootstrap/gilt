@@ -2,7 +2,7 @@
 set -eu
 umask 077
 die() {
-    echo "gilt: $*" >&2
+    printf 'gilt: %s\n' "$*" >&2
     exit 2
 }
 require_tool() {
@@ -17,9 +17,9 @@ gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
 gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
-gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON]
+gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]
 gilt build --list-targets
-gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT
+gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
@@ -31,7 +31,9 @@ Use a new output directory. Publication waits for every selected target.
 build.json records source proof and startup separately. Build runs no test inputs.
 Standalone builds do not support --require-translation-validation.
 Build needs Z3, the installed sha256sum, cat, cmp, cp, dirname, mkdir, mktemp,
-mv, rm, timeout and wc. Proof diagnostics use awk and sed.
+mv, rm, timeout and wc. Source diagnostics use awk. Proof failures also use sed.
+Use --json for source diagnostics with zero-based byte ranges (end excluded).
+Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
 
 Direct builds on Linux x86-64 accept up to 256 scalar functions.
@@ -172,30 +174,120 @@ bootstrap() {
     "$dir/gilt" prove "$tmp/input"
     publish
 }
+diagnostic() {
+    require_tool diagnostics awk
+    if [ -z "$json" ]; then exec 3>&2; fi
+    LC_ALL=C file="$1" reason="$5" awk -v start="$3" -v end="$4" -v json="$json" \
+        -v fn="${6:-}" -v inputs="${7:-}" '
+        function quote(s,    i,c,q) {
+            q="\""
+            for (i=1;i<=length(s);i++) {
+                c=substr(s,i,1)
+                if (c=="\"" || c=="\\") c="\\" c
+                else if (c in escape) c=escape[c]
+                q=q c
+            }
+            return q "\""
+        }
+        BEGIN {for (i=0;i<32;i++) escape[sprintf("%c",i)]=sprintf("\\u%04x",i)}
+        {text=text $0 "\n"}
+        END {
+            expr=substr(text,start+1,end-start)
+            if (json) {
+                printf "{\"status\":\"failed\",\"diagnostics\":[{\"source\":%s,\"message\":%s,\"start\":%d,\"end\":%d,\"expression\":%s",
+                    quote(ENVIRON["file"]),quote(ENVIRON["reason"]),start,end,quote(expr)
+                if (fn!="") printf ",\"function\":%s",quote(fn)
+                if (inputs!="") {
+                    printf ",\"counterexample\":{"
+                    n=split(inputs,pairs," ")
+                    for (i=1;i<=n;i++) {
+                        split(pairs[i],p,"=")
+                        printf "%s%s:%s",i==1?"":",",quote(p[1]),quote(p[2])
+                    }
+                    printf "}"
+                }
+                print "}]}"
+            } else {
+                printf "gilt: %s: %s at bytes %d..%d: %s\n", ENVIRON["file"], ENVIRON["reason"],start,end,expr
+                if (inputs!="") print inputs
+            }
+        }' "$2" >&3
+    exit 2
+}
 translate() {
-    "$root/pure" "$tmp/input" "$tmp/events" "$1"
+    input=${2:-$tmp/input}
+    events=${3:-$tmp/events}
+    original=${4:-$source}
+    "$root/pure" "$input" "$events" "$1" || {
+        case "$1" in wasm|fmt) mode=diagnose-$1 ;; *) mode=diagnose ;; esac
+        "$root/pure" "$input" "$events" "$mode" > "$tmp/trace" || :
+        require_tool diagnostics awk
+        awk 'END {print}' "$tmp/trace" > "$tmp/location"
+        read -r start end reason < "$tmp/location"
+        [ -n "$reason" ] || die "$original: translation failed"
+        diagnostic "$original" "$input" "$start" "$end" "$reason"
+    }
 }
 scan() {
-    cp -- "$source" "$tmp/input"
+    cp -- "$source" "$tmp/input" 2>/dev/null || die "cannot copy source: $source"
     "$root/scan" "$tmp/input" 0 0 > "$tmp/events"
+}
+changed() {
+    command -v awk >/dev/null 2>&1 || die "$source: $1"
+    translate review > "$tmp/spans"
+    awk -v mode="$2" '
+        FILENAME==ARGV[1] {trusted[FNR]=$0;next}
+        FILENAME==ARGV[2] {
+            if (found) next
+            if (mode=="candidate") {
+                if (/^}"/ || FNR==2) name=substr($0,3)
+                if (/^[^"]+"(requires|ensures)$/) {
+                    part=substr($0,index($0,"\"")+1);clause=0
+                } else if (/^\[?"/ && part!="") clause++
+                else {part="";clause=0}
+            }
+            if ($0!=trusted[FNR]) {
+                found=1
+                if (mode=="current") {
+                    row=FNR
+                    split(trusted[FNR],old," ")
+                    for (i=1;i<=NF;i++) {
+                        if ($i=="requires" || $i=="ensures" || $i=="decreases" || ($1=="test" && i==3)) clause++
+                        if ($i!=old[i]) break
+                    }
+                }
+            }
+            next
+        }
+        {
+            start=$3;end=$4
+            if (found && ($1==row || $2==name)) {
+                if (part=="ensures") clause+=$5
+                if (clause && 5+2*clause<=NF) {start=$(4+2*clause);end=$(5+2*clause)}
+                exit
+            }
+        }
+        END {print start,end}' "$tmp/trusted" "$tmp/$2" "$tmp/spans" > "$tmp/location"
+    read -r start end < "$tmp/location"
+    diagnostic "$source" "$tmp/input" "$start" "$end" "$1"
 }
 verify() {
     scan
     if [ -n "$reviewed" ]; then
         [ ! "$source" -ef "$reviewed" ] || die "use a separate reviewed source"
-        cp -- "$reviewed" "$tmp/reviewed"
+        cp -- "$reviewed" "$tmp/reviewed" 2>/dev/null || die "cannot copy baseline: $reviewed"
         case "$reviewed" in
             *.json)
                 translate contracts > "$tmp/current"
                 "$root/baseline" "$tmp/reviewed" > "$tmp/trusted" || die "invalid JSON baseline: $reviewed"
                 "$root/baseline" "$tmp/current" > "$tmp/candidate" || die "invalid generated contracts"
-                cmp -s "$tmp/candidate" "$tmp/trusted" || die "contract changed"
+                cmp -s "$tmp/candidate" "$tmp/trusted" || changed "contract changed" candidate
                 ;;
             *)
                 "$root/scan" "$tmp/reviewed" 0 0 > "$tmp/reviewed.events"
-                "$root/pure" "$tmp/reviewed" "$tmp/reviewed.events" baseline > "$tmp/trusted"
+                translate baseline "$tmp/reviewed" "$tmp/reviewed.events" "$reviewed" > "$tmp/trusted"
                 translate baseline > "$tmp/current"
-                cmp -s "$tmp/current" "$tmp/trusted" || die "contract or test changed"
+                cmp -s "$tmp/current" "$tmp/trusted" || changed "contract or test changed" current
                 ;;
         esac
     fi
@@ -215,27 +307,46 @@ verify() {
         translate locations > "$tmp/locations"
         row=$(awk 'NR==FNR {e[NR]=$0;next} $0!=e[FNR] {print FNR;exit}' "$tmp/expected" "$tmp/result")
         if [ -n "$row" ]; then
-            sed -n "${row}p" "$tmp/locations" >&2
+            sed -n "${row}p" "$tmp/locations" > "$tmp/location"
+            read -r id start end kind fn params < "$tmp/location" || die "unexpected solver response"
             status=$(sed -n "${row}p" "$tmp/result")
             echo "solver: $status" >&2
-            if [ "$status" = sat ]; then
-                awk -v stop="$row" '
-                  {print}
-                  /^\(declare-const x/ {vars=vars " " $2}
-                  /^\(define-fun f/ {vars=""}
-                  /^\(check-sat\)$/ && ++n==stop {
-                    if (vars!="") print "(get-value (" vars "))"
-                    exit
-                  }' "$tmp/query.smt2" > "$tmp/model"
+            inputs=
+            if [ "$kind" = safety ]; then kind="safety or postcondition"; fi
+            if [ "$status" = sat ] && [ "$kind" = "safety or postcondition" ]; then
+                awk -v stop="$row" '/^\(check-sat\)$/ && ++n==stop {exit} {print}' \
+                    "$tmp/query.smt2" > "$tmp/model"
+                "$root/pure" "$tmp/input" "$tmp/events" locate "$id" >> "$tmp/model"
+                echo '(check-sat)' >> "$tmp/model"
+                echo '(get-value (location))' >> "$tmp/model"
+                index=0
+                for param in $params; do
+                    echo "(get-value (x$index))" >> "$tmp/model"
+                    index=$((index+1))
+                done
                 if timeout 10 "$solver" -in < "$tmp/model" > "$tmp/values"; then
-                    sed "1,${row}d" "$tmp/values" >&2
+                    if awk -v row="$row" -v names="$params" '
+                        BEGIN {count=split(names,p," ")}
+                        NR==row {sat=$0=="sat"}
+                        NR==row+1 && /^\(\(location [0-9]+\)\)$/ {span=substr($2,1,length($2)-2)}
+                        NR>row+1 && /^\(\(x[0-9]+ [0-9]+\)\)$/ && $1=="((x" n+0 {
+                            args=args " " p[++n] "=" substr($2,1,length($2)-2)
+                        }
+                        END {
+                            if (!sat || !span || n+0!=count || NR!=row+1+count) exit 1
+                            print int(span/65537),span%65537,args
+                        }' "$tmp/values" > "$tmp/witness"; then
+                        read -r start end inputs < "$tmp/witness"
+                        if [ -z "$json" ]; then sed "1,$((row+1))d" "$tmp/values" >&2; fi
+                    fi
                 fi
             fi
+            diagnostic "$source" "$tmp/input" "$start" "$end" "proof failed or incomplete: $kind $fn" "$fn" "$inputs"
         fi
         die "proof failed or incomplete"
     fi
     checks=$(wc -l < "$tmp/result") || die "cannot count solver checks"
-    echo "passed: $checks solver checks"
+    if [ -z "$json" ]; then echo "passed: $checks solver checks"; fi
 }
 tool_status() {
     if command -v "$1" >/dev/null 2>&1; then
@@ -278,6 +389,7 @@ build_options() {
     shift
     reviewed= requested= emit= output= backend=
     while [ "$#" -gt 0 ]; do
+        if [ "$1" = --json ] && [ -z "$json" ]; then json=1; shift; continue; fi
         case "$1" in
             --require-translation-validation|--translation-timeout-ms)
                 die "standalone build does not support $1" ;;
@@ -322,7 +434,8 @@ build_options() {
     [ -n "$reviewed" ] || die "expected --baseline FILE"
     [ -n "$output" ] || die "expected --out DIRECTORY"
 }
-tmp=
+tmp= json=
+exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
 case ${1:-} in
@@ -390,16 +503,20 @@ case ${1:-} in
         ;;
     prove)
         reviewed=
-        if [ "$#" = 4 ] && [ "$3" = --baseline ]; then
-            reviewed=$4
-            value --baseline "$reviewed"
-        else
-            [ "$#" = 2 ] || die "expected SOURCE [--baseline REVIEWED_SOURCE]"
-        fi
-        value SOURCE "$2"
+        value SOURCE "${2:-}"
         source=$2
+        shift 2
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                --json) [ -z "$json" ] || die "repeated $1"; json=1 ;;
+                --baseline) [ -z "$reviewed" ] || die "repeated $1"; value "$1" "${2:-}"; reviewed=$2; shift ;;
+                *) die "unknown prove option $1" ;;
+            esac
+            shift
+        done
         tmp=$(mktemp -d)
         verify
+        if [ -n "$json" ]; then printf '{"status":"passed","solver_checks":%s,"diagnostics":[]}\n' "$checks"; fi
         ;;
     build)
         if [ "$#" = 2 ] && [ "$2" = --list-targets ]; then
@@ -421,7 +538,10 @@ case ${1:-} in
         verify
         cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
         if [ "$backend" = direct ]; then
-            translate direct > "$tmp/operation" || { cat "$tmp/operation" >&2; exit 2; }
+            "$root/pure" "$tmp/input" "$tmp/events" direct > "$tmp/operation" || {
+                read -r start end reason < "$tmp/operation" || die "$source: direct lowering failed"
+                diagnostic "$source" "$tmp/input" "$start" "$end" "$reason"
+            }
             read -r words < "$tmp/operation"
             "$root/elf" $words > "$tmp/out/program" || die "direct: cannot emit program: $source"
             chmod +x "$tmp/out/program"
@@ -453,6 +573,7 @@ case ${1:-} in
         fi
         evidence build passed
         publish
+        if [ -n "$json" ]; then cat "$out/build.json"; fi
         ;;
     runtime)
         shift
