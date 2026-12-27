@@ -9,15 +9,27 @@ program {
     let manifest = arg_is(2,"manifest") || mappings || failed || policy || workspace;
     let data[65536];
     let size = 0;
+    let space = 0;
     lines(1) {
         let column = 0;
+        let quoted = 0;
+        let escaped = 0;
         while column < length {
-            data[size] = byte(column);
-            size = size + 1;
+            let c = byte(column);
+            if quoted == 0 && (c == 32 || c == 9 || c == 13) {
+                space = size > 0;
+            } else {
+                if size+space >= 65536 { print("JSON storage exhausted"); assert(0); }
+                if space { data[size] = 32; size = size+1; space = 0; }
+                data[size] = c;
+                size = size+1;
+                if c == 34 && escaped == 0 { quoted = quoted == 0; }
+                escaped = quoted && escaped == 0 && c == 92;
+            }
             column = column + 1;
         }
-        data[size] = 10;
-        size = size + 1;
+        assert(quoted == 0);
+        space = size > 0;
     }
 
     let object = 123;

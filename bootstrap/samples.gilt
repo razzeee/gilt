@@ -1,22 +1,22 @@
 program {
-    let op[32768];
-    let operand[32768];
-    let child[32768];
-    let degree[32768];
-    let limit[32768];
-    let owner[32768];
+    let op[65536];
+    let operand[65536];
+    let child[65536];
+    let degree[65536];
+    let limit[65536];
+    let owner[65536];
     let entry[16384];
-    let measure[32768];
-    let body[32768];
-    let end[32768];
-    let next[32768];
+    let measure[65536];
+    let body[65536];
+    let end[65536];
+    let next[65536];
     let bound[16384];
     let second[16384];
     let tests[16384];
-    let start[32768];
-    let stop[32768];
-    let lo[32768];
-    let hi[32768];
+    let start[65536];
+    let stop[65536];
+    let lo[65536];
+    let hi[65536];
     let count = 0;
     let functions = 0;
     let params = 0;
@@ -77,18 +77,18 @@ program {
             }
         }
     }
-    let stack[32768];
-    let cursor[32768];
-    let clause[32768];
-    let stepped[32768];
-    let replay[32768];
-    let pending[32768];
-    let mark[32768];
+    let stack[65536];
+    let cursor[65536];
+    let clause[65536];
+    let stepped[65536];
+    let replay[65536];
+    let pending[65536];
+    let mark[65536];
     let arg_value[16384];
     let arg_tag[16384];
-    let value[32768];
-    let tag[32768];
-    let big[32768];
+    let value[65536];
+    let tag[65536];
+    let big[65536];
     let digits[65536];
     let used = 1;
     let maximum = 18446744073709551615;
@@ -301,11 +301,13 @@ program {
                             let j = a;
                             while j <= b {
                                 if big[j] == 0 {
+                                    if used > 65534 { print("arithmetic storage exhausted"); assert(0); }
                                     big[j] = used;
                                     let v = value[j];
                                     digits[used] = 0;
                                     used = used+2;
                                     while v > 0 {
+                                        if used >= 65536 { print("arithmetic storage exhausted"); assert(0); }
                                         digits[used] = v%10; used = used+1; v = v/10;
                                     }
                                     digits[big[j]+1] = used-(big[j]+2);
@@ -333,6 +335,7 @@ program {
                                 let out = used;
                                 let z = out+2;
                                 let len = m+h+1;
+                                if z+len > 65536 { print("arithmetic storage exhausted"); assert(0); }
                                 j = 0;
                                 while j < len { digits[z+j] = 0; j = j+1; }
                                 if code == 43 || code == 45 {

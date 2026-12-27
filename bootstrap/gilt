@@ -154,7 +154,7 @@ compile_direct() {
     "$root/scan" "$1" 0 1 > "$tmp/events"
     if ! "$root/lower" "$1" "$tmp/events" > "$tmp/words"; then
         if read -r reason < "$tmp/words"; then
-            case "$reason" in "unsupported token at bytes "*|"token storage exhausted") die "${3:-$1}: $reason" ;; esac
+            case "$reason" in "unsupported token at bytes "*|*" storage exhausted") die "${3:-$1}: $reason" ;; esac
         fi
         die "direct: invalid or unsupported runtime program: ${3:-$1}"
     fi
@@ -482,7 +482,12 @@ verify() {
         case "$reviewed" in
             *.json)
                 translate contracts > "$tmp/current"
-                "$root/baseline" "$tmp/reviewed" contracts > "$tmp/trusted" || die "invalid JSON baseline: $reviewed"
+                if ! "$root/baseline" "$tmp/reviewed" contracts > "$tmp/trusted"; then
+                    if read -r reason < "$tmp/trusted" && [ "$reason" = "JSON storage exhausted" ]; then
+                        die "$reviewed: $reason"
+                    fi
+                    die "invalid JSON baseline: $reviewed"
+                fi
                 "$root/baseline" "$tmp/current" contracts > "$tmp/candidate" || die "invalid generated contracts"
                 cmp -s "$tmp/candidate" "$tmp/trusted" || changed "contract changed" candidate
                 ;;

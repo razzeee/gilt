@@ -2025,6 +2025,41 @@ process.on('beforeExit', () => {
                 self.assertEqual(error["expression"], "(result < sender)")
                 self.assertEqual(error["start"], changed.index("(result < sender)"))
 
+    def test_large_reviewed_snapshot(self):
+        baseline = self.work / "reviewed.json"
+        reviewed = (ROOT / "examples/transfer.contracts.json").read_text()
+        self.source.write_bytes((ROOT / "examples/transfer.proof").read_bytes())
+        args = (self.tool, "prove", self.source, "--baseline", baseline)
+        for text, accepted in [(reviewed, True), (reviewed.replace('"functions"', '"func  tions"'), False),
+                               (reviewed.replace('"functions"', '"functions":1 2,"extra"'), False)]:
+            baseline.write_text("\n \t" * 25000 + text)
+            before = baseline.read_bytes()
+            self.assertEqual(run(*args).returncode == 0, accepted)
+            self.assertEqual(baseline.read_bytes(), before)
+        baseline.write_text('"' + "x" * 65536 + '"')
+        self.assertIn("JSON storage exhausted", run(*args).stderr)
+
+    def test_examples_over_32768_nodes(self):
+        body = "0+" * 132 + "0==0"
+        program = "fn yes()->bool { true }\n" + "".join(
+            f"test e{i} {{ {body} }}\n" for i in range(128))
+        self.source.write_text(program)
+        args = (self.tool, "samples", self.source)
+        self.assertEqual(run(*args, check=True).stdout, "examples passed: 128\n")
+        self.source.write_text(program.rstrip()[:-3] + "1 }")
+        failed = run(*args)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("e127 failed", failed.stderr)
+
+    def test_sample_arithmetic_exhaustion(self):
+        term = str(MAX)
+        for _ in range(11):
+            term = f"({term}+{term})"
+        self.source.write_text(f"fn yes()->bool ensures {term} > 0; {{true}} test sum {{ yes() }}")
+        failed = run(self.tool, "samples", self.source)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("arithmetic storage exhausted", failed.stderr)
+
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_large_source(self):
@@ -2118,6 +2153,23 @@ process.on('beforeExit', () => {
         self.assertIn("token storage exhausted", result.stderr)
         self.assertFalse(rejected.exists())
         self.assertEqual(self.trusted.read_text(), reviewed)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_runtime_lowering_capacity(self):
+        args = (self.tool, "runtime", self.source, "--backend", "direct", "--out", self.out)
+        expression = "(" * 600 + "+".join(["1"] * 400) + ")" * 600
+        self.source.write_text(f"program {{ print({expression}); }}")
+        run(*args, check=True)
+        self.assertEqual(run(self.out / "program", check=True).stdout, "400\n")
+        self.source.write_text("program {" + "print(1);" * 6600 + "}")
+        failed = run(*args[:-1], self.work / "failed")
+        self.assertIn("token storage exhausted", failed.stderr)
+        self.assertFalse((self.work / "failed").exists())
+        self.source.write_text("program {" + "print(1||1);" * 2800 + "}")
+        failed = run(*args[:-1], self.work / "failed")
+        self.assertIn("instruction storage exhausted", failed.stderr)
+        self.assertFalse((self.work / "failed").exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
