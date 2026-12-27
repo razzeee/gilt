@@ -37,7 +37,7 @@ Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
 
 Direct builds on Linux x86-64 accept up to 256 scalar functions.
-Declare helpers before callers. Entry indices start at zero and skip tests.
+Helpers may follow callers. Entry indices follow source order, start at zero and skip tests.
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
 The executable checks requires in order. Omit +, - and * in requires and omit decreases.
 Send a decimal index and its arguments separated by whitespace. Clean EOF exits 0.

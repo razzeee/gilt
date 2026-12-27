@@ -412,8 +412,9 @@ Runtime checks remain.
   Check `proof.persistent_hits`. Unset both caches for a clean comparison.
   Set `GILT_NATIVE_CACHE_BYTES` to limit retained entries. The default is
   64 MiB. Check `native.cache_retained_bytes` after eviction.
-  The standalone direct backend accepts up to 256 functions. Declare helpers
-  before callers. Entry indices start at zero and skip tests. Use `bool`,
+  The standalone direct backend accepts up to 256 functions. Bodies, contracts
+  and examples can call later functions. Entry indices follow declaration
+  order, start at zero and skip tests. Use `bool`,
   `u8` or `u64` for arguments and results. The body can use nested calls,
   literals, checked arithmetic, comparisons, `!`, `if`, `&&`
   and `||`. Only evaluated branches can trap. Omit `decreases`. The executable

@@ -1,11 +1,11 @@
 program {
-    let smt = arg_is(3,"smt");
+    let smt = 0;
     let js = arg_is(3,"js");
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
-    let native = arg_is(3,"c") || wasm;
-    let expected = arg_is(3,"expected");
-    let locations = arg_is(3,"locations");
+    let native = 0;
+    let expected = 0;
+    let locations = 0;
     let locate = arg_is(3,"locate");
     let baseline = arg_is(3,"baseline");
     let review = arg_is(3,"review");
@@ -13,7 +13,8 @@ program {
     let format = arg_is(3,"fmt");
     let samples = arg_is(3,"samples");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-fmt");
-    assert(smt || js || native || direct || expected || baseline || locations || contracts || format || samples || diagnose || locate || review);
+    let ordered = arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
+    assert(ordered || js || direct || baseline || contracts || format || samples || diagnose || locate || review);
     let data[65536];
     let size = 0;
     lines(1) {
@@ -45,7 +46,6 @@ program {
     let number = 256;
     let names = 100000;
     let fn_kw = 26222;
-    let declarations = 0;
     let test_kw = 1952805748;
     let if_kw = 26982;
     let else_kw = 1701606245;
@@ -114,7 +114,6 @@ program {
                 if w == 60 || w == 62 || w == 15421 || w == 15933 { prec[tokens] = 4; }
                 if w == 43 || w == 45 { prec[tokens] = 5; }
                 if w == 42 || w == 47 || w == 37 { prec[tokens] = 6; }
-                if w == fn_kw { declarations = declarations+1; }
                 word[tokens] = w;
                 tokens = tokens + 1;
             }
@@ -164,7 +163,7 @@ program {
     let limits[16384];
     let second[16384];
     let param_count = 0;
-    let param_name[256];
+    let param_name[16384];
     let left[16384];
     let right[16384];
     let operator[16384];
@@ -187,11 +186,19 @@ program {
     let instructions[65536];
     let used = 0;
     let bits = 8;
-    let framed = declarations > 1;
     let ordinal[16384];
     let entry[16384];
     let is_test[16384];
     let seq = 0;
+    let header_at[16384];
+    let body_at[16384];
+    let pre_at[16384];
+    let post_at[16384];
+    let requires_count[16384];
+    let ensures_count[16384];
+    let measures[16384];
+    let calls[16384];
+    let order[16384];
     if contracts {
         emit(123); emit(34); write("schema_version"); emit(34); write(":1,");
         emit(34); write("semantics"); emit(34); write(":"); emit(34); write("proof-pure-unsigned-v2"); emit(34);
@@ -199,7 +206,7 @@ program {
     }
     while pos < tokens {
         if diagnose { write(first[pos]); write(" "); write(last[pos]); print(" invalid declaration"); }
-        let header = pos;
+        header_at[seq] = pos;
         let test = word[pos] == test_kw;
         assert(test || word[pos] == fn_kw);
         let label = pos + 1;
@@ -218,6 +225,7 @@ program {
             is_test[id] = 1;
         } else {
             assert(functions[name] == 0 && word[pos] == 40);
+            functions[name] = id+1;
             entry[total] = id;
             ordinal[id] = total;
             total = total + 1;
@@ -227,8 +235,8 @@ program {
                 let p = word[pos];
                 assert(p >= names && p < names + tokens && word[pos+1] == 58);
                 j = 0;
-                while j < param_count - begin { assert(param_name[j] != p); j = j + 1; }
-                param_name[j] = p;
+                while j < param_count - begin { assert(param_name[begin+j] != p); j = j + 1; }
+                param_name[param_count] = p;
                 let t = declared[pos+2];
                 if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
                 assert(t == boolean || t == small || t == wide || (t > 0 && t < 16));
@@ -282,13 +290,43 @@ program {
             assert(test == 0 && word[pos+2] == 59 && result_type >= 16);
             j = 0;
             while j < count { assert(params[begin+j] >= 16); j = j+1; }
-            while measure < count && param_name[measure] != word[pos+1] { measure = measure+1; }
+            while measure < count && param_name[begin+measure] != word[pos+1] { measure = measure+1; }
             assert(measure < count && params[begin+measure] != boolean);
             pos = pos+3;
         }
         assert(word[pos] == 123);
+        body_at[id] = pos;
+        pre_at[id] = pre;
+        post_at[id] = post;
+        requires_count[id] = before;
+        ensures_count[id] = after;
+        measures[id] = measure;
+        order[id] = id;
+        pos = close[pos]+1;
+    }
+    assert(total > 0);
+    let framed = total > 1;
+    let next = 0;
+    let resolved = 0;
+    while next < seq {
+        let id = order[next];
+        next = next+1;
+        let header = header_at[id];
+        let label = header+1;
+        let test = is_test[id];
+        let begin = offset[id];
+        let count = arity[id];
+        let result_type = ret[id];
+        let pre = pre_at[id];
+        let post = post_at[id];
+        let before = requires_count[id];
+        let after = ensures_count[id];
+        let tail = recursive[id];
+        let measure = measures[id];
+        let j = 0;
+        pos = body_at[id];
         if review {
-            write(seq); write(" ");
+            write(next); write(" ");
             j = first[label];
             while j < last[label] { emit(data[j]); j = j+1; }
             write(" "); write(first[header]); write(" "); write(last[pre-1]); write(" "); write(before);
@@ -304,10 +342,10 @@ program {
         }
         if format || (contracts && test == 0) {
             if format {
-                if seq > 1 { print(""); }
+                if id > 0 { print(""); }
                 if test { write("test "); } else { write("fn "); }
             } else {
-                if total > 1 { print(","); }
+                if ordinal[id] > 0 { print(","); }
                 emit(34);
             }
             j = first[label];
@@ -384,7 +422,7 @@ program {
                 k = 0;
                 while k < count {
                     write(" ");
-                    let t = param_name[k]-names;
+                    let t = param_name[begin+k]-names;
                     let z = first[t];
                     while z < last[t] { emit(data[z]); z = z+1; }
                     k = k+1;
@@ -400,7 +438,7 @@ program {
                 write(first[pos+1]); write(" "); print(last[close[pos]-1]);
             }
             j = begin;
-            while j < param_count {
+            while j < begin+count {
                 write("9 "); write(limits[j]); write(" "); write(second[j]); print(" 0 0");
                 j = j+1;
             }
@@ -661,7 +699,7 @@ program {
                             let binding = word[i+1];
                             assert(word[i] == 40 && word[i+2] == 41 && binding >= names && binding < names+tokens);
                             j = 0;
-                            while j < count { assert(param_name[j] != binding); j = j+1; }
+                            while j < count { assert(param_name[begin+j] != binding); j = j+1; }
                             let outer = enclosing[a];
                             while outer > 0 {
                                 assert(arm_name[outer] != binding);
@@ -694,74 +732,69 @@ program {
                         left[base+1] = i+1; right[base+1] = close[i];
                         left[base+2] = other+1; right[base+2] = b-1;
                         nodes = nodes+3;
-                    } else {
-                        if atom == 33 {
-                            left[base] = a+1; right[base] = b;
-                            nodes = nodes+1;
-                        } else {
-                            if b > a+1 {
-                                assert(atom >= names && atom < names+tokens && word[a+1] == 40 && close[a+1] == b-1);
-                                let callee = id;
-                                if tail && atom == name+names {
-                                    assert(body && self_call == 0 && operator[0] == if_kw && (n == 2 || n == 3));
-                                    self_call = n;
-                                } else {
-                                    if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unknown function"); }
-                                    assert(functions[atom-names] > 0);
-                                    callee = functions[atom-names]-1;
-                                }
-                                operator[n] = 2;
-                                index[n] = callee;
-                                ty[n] = ret[callee];
-                                i = a+2;
-                                while i < b-1 {
-                                    left[nodes] = i;
-                                    while i < b-1 && word[i] != 44 {
-                                        if close[i] > 0 { i = close[i]; }
-                                        i = i+1;
-                                    }
-                                    right[nodes] = i;
-                                    nodes = nodes+1;
-                                    if i < b-1 { i = i+1; }
-                                }
-                                if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" wrong argument count"); }
-                                assert(nodes-base == arity[callee]);
-                            } else {
-                                if atom == number {
-                                    let value = 0;
-                                    i = first[a];
-                                    while i < last[a] { value = value*10+(data[i]-48); i = i+1; }
-                                    literal[n] = value;
-                                } else {
-                                    if atom == true_kw || atom == false_kw { ty[n] = boolean; } else {
-                                        if atom == result_kw {
-                                            assert(spec && condition == 0);
-                                            ty[n] = result_type;
-                                        } else {
-                                            let slot = enclosing[a];
-                                            while slot > 0 && arm_name[slot] != atom {
-                                                slot = enclosing[left[arm_owner[slot]]];
-                                            }
-                                            if slot > 0 {
-                                                let owner = arm_owner[slot];
-                                                let t = ty[child[owner]];
-                                                assert(t > 0 && t < 16);
-                                                operator[n] = 5;
-                                                index[n] = owner;
-                                                if branch_tag[slot] { ty[n] = scalar[t%4]; } else { ty[n] = scalar[t/4]; }
-                                            } else {
-                                                i = 0;
-                                                while i < count && param_name[i] != atom { i = i+1; }
-                                                if diagnose { write(first[a]); write(" "); write(last[a]); print(" unknown name"); }
-                                                assert(i < count);
-                                                operator[n] = 1;
-                                                index[n] = i;
-                                                ty[n] = params[begin+i];
-                                            }
-                                        }
-                                    }
-                                }
+                    }
+                    if atom == 33 {
+                        left[base] = a+1; right[base] = b;
+                        nodes = nodes+1;
+                    }
+                    if b > a+1 && atom != if_kw && atom != 33 {
+                        assert(atom >= names && atom < names+tokens && word[a+1] == 40 && close[a+1] == b-1);
+                        if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unknown function"); }
+                        assert(functions[atom-names] > 0);
+                        let callee = functions[atom-names]-1;
+                        if tail && callee == id {
+                            if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unsupported recursion"); }
+                            assert(body && self_call == 0 && operator[0] == if_kw && (n == 2 || n == 3));
+                            self_call = n;
+                        } else { calls[a] = callee+1; }
+                        operator[n] = 2;
+                        index[n] = callee;
+                        ty[n] = ret[callee];
+                        i = a+2;
+                        while i < b-1 {
+                            left[nodes] = i;
+                            while i < b-1 && word[i] != 44 {
+                                if close[i] > 0 { i = close[i]; }
+                                i = i+1;
                             }
+                            right[nodes] = i;
+                            nodes = nodes+1;
+                            if i < b-1 { i = i+1; }
+                        }
+                        if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" wrong argument count"); }
+                        assert(nodes-base == arity[callee]);
+                    }
+                    if atom == number {
+                        let value = 0;
+                        i = first[a];
+                        while i < last[a] { value = value*10+(data[i]-48); i = i+1; }
+                        literal[n] = value;
+                    }
+                    if atom == true_kw || atom == false_kw { ty[n] = boolean; }
+                    if atom == result_kw {
+                        assert(spec && condition == 0);
+                        ty[n] = result_type;
+                    }
+                    if b == a+1 && atom != number && ty[n] == 0 {
+                        let slot = enclosing[a];
+                        while slot > 0 && arm_name[slot] != atom {
+                            slot = enclosing[left[arm_owner[slot]]];
+                        }
+                        if slot > 0 {
+                            let owner = arm_owner[slot];
+                            let t = ty[child[owner]];
+                            assert(t > 0 && t < 16);
+                            operator[n] = 5;
+                            index[n] = owner;
+                            if branch_tag[slot] { ty[n] = scalar[t%4]; } else { ty[n] = scalar[t/4]; }
+                        } else {
+                            i = 0;
+                            while i < count && param_name[begin+i] != atom { i = i+1; }
+                            if diagnose { write(first[a]); write(" "); write(last[a]); print(" unknown name"); }
+                            assert(i < count);
+                            operator[n] = 1;
+                            index[n] = i;
+                            ty[n] = params[begin+i];
                         }
                     }
                 }
@@ -869,7 +902,7 @@ program {
                 }
                 if count != 1 || before != 0 { framed = 1; }
                 if framed {
-                    if total > 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
+                    if ordinal[id] >= 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
                     instructions[used] = 51;
                     instructions[used+1] = ordinal[id];
                     used = used+2;
@@ -1329,10 +1362,47 @@ program {
         }
         pass = pass+1;
         }
-        if test == 0 { functions[name] = id+1; }
-        pos = close[pos]+1;
+        if next == seq && resolved == 0 {
+            let state[16384];
+            let path[16384];
+            let root = 0;
+            let out = 0;
+            while root < seq {
+                path[0] = root;
+                depth = 1;
+                while depth > 0 {
+                    let f = path[depth-1];
+                    if state[f] == 0 { state[f] = pre_at[f]; }
+                    let i = state[f];
+                    while i < close[body_at[f]] && calls[i] == 0 { i = i+1; }
+                    if i < close[body_at[f]] {
+                        state[f] = i+1;
+                        let g = calls[i]-1;
+                        if diagnose { write(first[i]); write(" "); write(last[close[i+1]]); print(" call cycle"); }
+                        assert(state[g] == 0 || state[g] == tokens);
+                        path[depth] = g;
+                        depth = depth+1;
+                    } else {
+                        if state[f] != tokens {
+                            order[out] = f;
+                            out = out+1;
+                            state[f] = tokens;
+                        }
+                        depth = depth-1;
+                    }
+                }
+                root = root+1;
+            }
+            resolved = 1;
+            if ordered {
+                next = 0;
+                smt = arg_is(3,"smt");
+                expected = arg_is(3,"expected");
+                locations = arg_is(3,"locations");
+                native = arg_is(3,"c") || wasm;
+            }
+        }
     }
-    assert(total > 0);
     if direct {
         if bits == 8 && used == 2 {
             write(instructions[0]-10); write(" "); print(instructions[1]);

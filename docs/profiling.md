@@ -242,7 +242,9 @@ that these stages reproduce themselves. Keep running the independent
 checks above when you edit the compiler.
 
 The [pure compiler](../bootstrap/pure.gilt) accepts up to 16,360 tokens
-and uses fixed stacks. Define callees before callers. It supports scalar
+and uses fixed stacks. Bodies, contracts and examples can call functions
+declared later. Proofs follow dependency order. Entry indices and reviewed
+source comparisons follow declaration order. It supports scalar
 types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses
 files with comments. Use the Rust compiler for projects, modular proofs,
 editor commands and `runtime --verify`.

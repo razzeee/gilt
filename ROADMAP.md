@@ -36,7 +36,7 @@
 
 - The [standalone compiler](docs/profiling.md#standalone-compiler) proves
   single-file programs and emits native, JavaScript and Wasm applications.
-  Add forward calls, project commands and source diagnostics. Keep the
+  Add project commands and source diagnostics. Keep the
   Rust compiler as an independent check.
 - Track retained allocations and clean versus incremental diagnostics on
   large edits. Separate first builds, warm edits and proof costs.

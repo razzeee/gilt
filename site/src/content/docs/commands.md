@@ -387,8 +387,24 @@ absolute path to a directory you own with mode 0700. Anyone who can
 write there can supply proof results. Check `proof.persistent_hits` for
 reused solver answers. Unset both cache variables for a clean build.
 
-The standalone direct backend accepts up to 256 functions. Declare helpers
-before callers. Use `bool`, `u8` or `u64` for arguments and results. The body
+The standalone direct backend accepts up to 256 functions. Bodies, contracts
+and examples can call functions declared later. Entry numbers follow source
+order and skip tests. For example, `choose` is entry 0 and `second` is entry 1:
+
+```gilt
+fn choose(x: u8, y: u8) -> u8
+    ensures result == second(y, x);
+{
+    second(y, x)
+}
+
+test first { choose(3, 7) == 3 }
+
+fn second(x: u8, y: u8) -> u8 { y }
+```
+
+Keep the declaration order in a reviewed source baseline. Use `bool`,
+`u8` or `u64` for arguments and results. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
 with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.
 

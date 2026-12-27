@@ -915,7 +915,6 @@ process.on('beforeExit', () => {
     def test_reject_unsafe_and_malformed_programs(self):
         for text in [
             "fn f(x:u8)->u8 requires x>0; {x} fn g(x:u8)->u8 {f(x)}",
-            "fn f(x:u8)->u8 {g(x)} fn g(x:u8)->u8 {x}",
             "fn f(x:u8)->u8 { (x+1)-1 }",
             "fn f(x:u8)->u8 { if x==0 { x } else { 1/(x-1) } }",
             "fn f(x:u8)->u8 requires x==0; requires 1/x>0; { x }",
@@ -1124,15 +1123,78 @@ process.on('beforeExit', () => {
         self.assertEqual(json.loads(rust.stdout)["diagnostics"][0]["counterexample"], {"x": 255})
         self.assertIn("x0 255", stage.stderr)
 
+    def test_forward_calls(self):
+        self.trusted.write_text("""
+            fn choose(x:u8,y:u8)->u8 ensures result==second(y,x); {second(y,x)}
+            test later { choose(3,7)==3 && second(8,4)==4 }
+            fn second(x:u8,y:u8)->u8 {identity(y)}
+            fn identity(x:u8)->u8 {x}
+        """)
+        self.source.write_bytes(self.trusted.read_bytes())
+        run(self.tool, "samples", self.source, check=True)
+        builds = [TARGETS]
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            builds.append(("--backend", "direct"))
+        for targets in builds:
+            self.build(targets, check=True)
+            result = run(self.out / "program", input="0 3 7\n1 8 4\n2 91\n", check=True)
+            self.assertEqual(result.stdout, "3\n4\n91\n")
+            if targets == TARGETS:
+                run("node", "--input-type=module", "-e", """
+                    import {choose, second} from './program.mjs';
+                    import {existsSync, readFileSync} from 'node:fs';
+                    if (choose(3n,7n)!==3n || second(8n,4n)!==4n) throw Error('web');
+                    if (existsSync('program.wasm')) {
+                        const {instance} = await WebAssembly.instantiate(readFileSync('program.wasm'));
+                        if (instance.exports.choose(3,7)!==3) throw Error('wasm');
+                    }
+                """, cwd=self.out, check=True)
+            shutil.rmtree(self.out)
+        run(self.reference(), "prove", self.source, check=True)
+
+    def test_forward_call_diagnostics(self):
+        for text, expression, reason in [
+            ("fn f()->u8 {1} fn f()->u8 {2}", "f", "duplicate"),
+            ("fn f()->u8 {g(3)} fn g()->u8 {0}", "g(3)", "argument count"),
+            ("test t { g() } fn g(x:bool)->bool {x}", "g()", "argument count"),
+            ("fn f()->u8 {g(true)} fn g(x:u8)->u8 {x}", "true", "type mismatch"),
+            ("fn f()->u8 requires missing(); {1}", "missing()", "unknown function"),
+            ("fn f()->u8 {g()} fn g()->u8 {f()}", "f()", "cycle"),
+            ("fn f()->bool ensures g(); {true} fn g()->bool {f()}", "f()", "cycle"),
+            ("fn f(x:u8)->u8 decreases x; {f(x)}", "f(x)", "recursion"),
+        ]:
+            with self.subTest(text=text):
+                self.source.write_text(text)
+                result = run(self.tool, "prove", self.source, "--json")
+                self.assertEqual(result.returncode, 2, result)
+                error, = json.loads(result.stdout)["diagnostics"]
+                self.assertIn(reason, error["message"])
+                start = text.rindex(expression)
+                self.assertEqual((error["start"], error["end"], error["expression"]),
+                                 (start, start+len(expression), expression))
+
+    def test_forward_contract_counterexample(self):
+        reviewed = ("fn keep(x:u8)->u8 requires allowed(x); ensures result==x; {x} "
+                    "test one { keep(1)==1 } fn allowed(n:u8)->bool {n==1}")
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        args = ("prove", self.source, "--baseline", self.trusted, "--json")
+        run(self.tool, *args, check=True)
+        self.source.write_text(reviewed.replace("{x}", "{0}"))
+        failed = run(self.tool, *args)
+        self.assertEqual(failed.returncode, 2)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["function"], "keep")
+        self.assertEqual(error["expression"], "result==x")
+        self.assertEqual(error["counterexample"], {"x": "1"})
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
     def test_known_frontend_differences(self):
-        for command, text in (
-            ("prove", "fn f(x:u8)->u8 {g(x)} fn g(x:u8)->u8 {x}"),
-            ("fmt", "/// Returns its argument.\nfn identity(x:u8)->u8 {x}"),
-        ):
-            self.source.write_text(text)
-            self.assertNotEqual(run(self.tool, command, self.source).returncode, 0)
-            self.assertEqual(self.source.read_text(), text)
-            run(self.reference(), command, self.source, check=True)
+        text = "/// Returns its argument.\nfn identity(x:u8)->u8 {x}"
+        self.source.write_text(text)
+        self.assertNotEqual(run(self.tool, "fmt", self.source).returncode, 0)
+        self.assertEqual(self.source.read_text(), text)
+        run(self.reference(), "fmt", self.source, check=True)
 
     def test_shared_transfer_baseline(self):
         source = ROOT / "examples/transfer.proof"
