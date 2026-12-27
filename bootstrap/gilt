@@ -244,6 +244,7 @@ diagnostic() {
             pos=next_line
         }
         END {
+            if (json=="expression") {print quote(expr); exit}
             if (json) {
                 printf "{\"status\":\"failed\",\"diagnostics\":[{\"source\":%s,\"message\":%s,\"start\":%d,\"end\":%d,\"expression\":%s",
                     quote(ENVIRON["file"]),quote(ENVIRON["reason"]),start,end,quote(expr)
@@ -265,7 +266,7 @@ diagnostic() {
                 if (inputs!="") {gsub(/:/," ",inputs); print inputs}
             }
         }' "$2" >&3
-    exit 2
+    if [ "$json" != expression ]; then exit 2; fi
 }
 pure() {
     budget=${GILT_TOKEN_BYTES:-65536}
@@ -291,9 +292,7 @@ scan() {
     cp -- "$source" "$tmp/input" 2>/dev/null || die "cannot copy source: $source"
     "$root/scan" "$tmp/input" 0 0 > "$tmp/events"
 }
-changed() {
-    command -v awk >/dev/null 2>&1 || die "$source: $1"
-    translate review > "$tmp/spans"
+change_location() {
     awk -v mode="$2" '
         FILENAME==ARGV[1] {trusted[FNR]=$0;next}
         FILENAME==ARGV[2] {
@@ -329,8 +328,13 @@ changed() {
                 exit
             }
         }
-        END {print start,end,reason}' "$tmp/trusted" "$tmp/$2" "$tmp/spans" > "$tmp/location"
+        END {print start,end,reason}' "$1" "$tmp/$2" "$tmp/spans" > "$tmp/location"
     read -r start end reason < "$tmp/location"
+}
+changed() {
+    command -v awk >/dev/null 2>&1 || die "$source: $1"
+    translate review > "$tmp/spans"
+    change_location "$tmp/trusted" "$2"
     diagnostic "$source" "$tmp/input" "$start" "$end" "${reason:-$1}"
 }
 proof_witness() {
@@ -659,6 +663,12 @@ check_finish() {
             if (status ~ /^issue /) {
                 n=split(status,a," ")
                 getline message
+                expression=""
+                if (a[3]=="contract-changed" || a[3]=="type") {
+                    getline text
+                    expression=",\"expression\":" text
+                    if (mode=="human") message=message ": " text
+                }
                 inputs=""
                 for (i=8;i<=n;i++) {
                     split(a[i],pair,"=")
@@ -669,7 +679,7 @@ check_finish() {
                     if (inputs!="") print "  counterexample: {" inputs "}"
                     print " --> " id (a[5]?":" a[6] ":" a[7]:"")
                 }
-                event("diagnostic","{\"phase\":\"diagnostic\",\"status\":" quote(a[2]) ",\"id\":" quote(id) ",\"line\":" a[6] ",\"column\":" a[7] ",\"diagnostic\":{\"code\":" quote(a[3]) ",\"message\":" quote(message) ",\"start\":" a[4] ",\"end\":" a[5] ",\"counterexample\":" (inputs==""?"null":"{" inputs "}") "}}")
+                event("diagnostic","{\"phase\":\"diagnostic\",\"status\":" quote(a[2]) ",\"id\":" quote(id) ",\"line\":" a[6] ",\"column\":" a[7] ",\"diagnostic\":{\"code\":" quote(a[3]) ",\"message\":" quote(message) ",\"start\":" a[4] ",\"end\":" a[5] expression ",\"counterexample\":" (inputs==""?"null":"{" inputs "}") "}}")
                 next
             }
             if (status=="error") {
@@ -890,6 +900,12 @@ project_violation() {
     read -r start end line column code < "$tmp/span"
     printf 'issue error %s %s %s %s %s%s\n%s\n%s\n' "$code" "$start" "$end" "$line" "$column" "${inputs:+ $inputs}" "$id" "$message" >> "$tmp/rows"
 }
+review_issue() {
+    "$root/project" diagnostic "$tmp/trace" "$2" > "$tmp/span" || check_finish 3 "cannot locate $1"
+    read -r start end line column reason < "$tmp/span"
+    printf 'issue error %s %s %s %s %s\n%s\n%s\n' "$3" "$start" "$end" "$line" "$column" "$1" "$4" >> "$tmp/rows"
+    (json=expression; diagnostic "$1" "$2" "$start" "$end" "$4") 3>> "$tmp/rows"
+}
 project_proof() {
     "$root/baseline" "$tmp/contracts" lookup "$tmp/id" > "$tmp/snapshot" || check_finish 3 "cannot load contract for $id"
     if [ ! -s "$tmp/snapshot" ]; then
@@ -900,7 +916,10 @@ project_proof() {
     pure "$tmp/input" "$tmp/events" contracts > "$tmp/current" &&
         "$root/baseline" "$tmp/current" contracts > "$tmp/candidate" || check_finish 3 "cannot compare contracts for $id"
     if ! cmp -s "$tmp/candidate" "$tmp/snapshot"; then
-        printf 'issue error contract-changed 0 0 1 1\n%s\nprotected signatures or contracts changed\n' "$id" >> "$tmp/rows"
+        pure "$tmp/input" "$tmp/events" review > "$tmp/spans" || check_finish 3 "cannot locate contracts for $id"
+        change_location "$tmp/snapshot" candidate
+        printf '%s %s contract-changed\n' "$start" "$end" > "$tmp/trace"
+        review_issue "$id" "$tmp/input" contract-changed "protected signatures or contracts changed"
         phase proof failed
         return
     fi
@@ -1026,7 +1045,8 @@ trusted_tests() {
     "$root/scan" "$tmp/cases" 0 0 > "$tmp/tokens" || check_finish 3 "cannot scan $expected"
     if ! pure "$tmp/cases" "$tmp/tokens" tests > "$tmp/examples" 2>/dev/null; then
         [ "$cmd" = verify ] || check_finish 1 "invalid trusted examples in $expected for $id"
-        printf 'issue error type 0 0 1 1\n%s\ninvalid trusted examples for %s\n' "$expected" "$id" >> "$tmp/rows"
+        pure "$tmp/cases" "$tmp/tokens" diagnose > "$tmp/trace" 2>/dev/null || :
+        review_issue "$expected" "$tmp/trusted" type "invalid trusted examples for $id"
         phase trusted-examples failed
         return
     fi

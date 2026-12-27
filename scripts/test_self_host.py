@@ -1525,6 +1525,28 @@ process.on('beforeExit', () => {
                 if code:
                     self.assertIn(code, result.stdout)
 
+    def test_reviewed_input_locations(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        main = self.work / "src/main.gilt"
+        trusted = self.work / "expected.gilt"
+        for path, code, before, after in [
+                (main, "contract-changed", "(x == 7));", "(7 == x));"),
+                (trusted, "type", "matches_byte", "missing")]:
+            with self.subTest(path=path):
+                original = path.read_text()
+                text = original.replace(before, after, 1)
+                path.write_text(text)
+                failed = run(self.tool, "verify", "--json", cwd=self.work)
+                path.write_text(original)
+                self.assertEqual(failed.returncode, 1, failed)
+                row = next(r for r in json.loads(failed.stdout)["results"]
+                           if r.get("diagnostic", {}).get("code") == code)
+                self.assertEqual(row["id"], str(path.relative_to(self.work)))
+                problem = row["diagnostic"]
+                expression = text[problem["start"]:problem["end"]]
+                self.assertIn(after.split(")")[0], expression)
+                self.assertEqual(problem["expression"], expression)
+
     def test_project_verify_gates(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         protected = {p: p.read_bytes() for p in self.work.iterdir() if p.is_file()}
