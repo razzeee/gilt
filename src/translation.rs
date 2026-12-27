@@ -9,6 +9,7 @@ use std::{
 };
 
 mod scalar;
+mod wide;
 
 pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let [_, source, path] = args else {
@@ -62,11 +63,28 @@ fn check(
     );
     let unsupported = (
         "unsupported",
-        "expected one u8 argument, a u8 or bool result and no preconditions or calls",
+        "expected one u8 -> u8 or bool, or straight-line u64 -> u64, without preconditions or calls",
     );
     let [f] = program.functions.as_slice() else {
         return Err(unsupported);
     };
+    if matches!(f.params.as_slice(), [(_, Type::U64)]) && f.returns == Type::U64 {
+        report["protocol"] =
+            "one decimal record per process: 0 <u64> followed by LF and EOF".into();
+        report["function"] = json!(f.name);
+        report["expression"] = json!({"start": f.body.start, "end": f.body.end});
+        if !f.requires.is_empty() {
+            return Err(unsupported);
+        }
+        return wide::check(
+            program,
+            f,
+            load(elf, 32).ok_or(("unsupported", "expected a direct Linux x86-64 ELF"))?,
+            report,
+            start,
+            timeout,
+        );
+    }
     let [(arg, Type::U8)] = f.params.as_slice() else {
         return Err(unsupported);
     };
@@ -78,7 +96,7 @@ fn check(
     }
     report["function"] = json!(f.name);
     report["expression"] = json!({"start": f.body.start, "end": f.body.end});
-    let code = load(elf).ok_or((
+    let code = load(elf, 16).ok_or((
         "unsupported",
         "expected a single executable Linux x86-64 ELF segment",
     ))?;
@@ -133,7 +151,7 @@ fn check(
     Ok(())
 }
 
-fn load(elf: &[u8]) -> Option<&[u8]> {
+fn load(elf: &[u8], buffer: u8) -> Option<&[u8]> {
     let header = elf.get(..120)?;
     let word = |offset| u64::from_le_bytes(header[offset..offset + 8].try_into().unwrap());
     if header[..7] != *b"\x7fELF\x02\x01\x01"
@@ -150,7 +168,7 @@ fn load(elf: &[u8]) -> Option<&[u8]> {
     {
         return None;
     }
-    elf[120..].strip_prefix(&[0x48, 0x83, 0xec, 16])
+    elf[120..].strip_prefix(&[0x48, 0x83, 0xec, buffer])
 }
 
 fn simulate(
