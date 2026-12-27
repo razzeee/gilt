@@ -266,8 +266,9 @@ route, excluding whitespace and comments. `GILT_ARITHMETIC_WORDS` caps
 mathematical integer storage during example execution. Both limits take
 positive integers. Only the standalone direct runtime accepts `let a[];`
 for a growing zeroed table outside loops.
-Standalone direct builds can emit executables larger than 128 KiB. Each
-instruction and its literal data must fit in one 64 KiB buffer.
+Direct builds grow instruction and relocation tables on demand and can
+emit executables larger than 128 KiB. If a runtime literal causes
+`instruction storage exhausted`, split the output across shorter `write` calls.
 Keep verified policies in separate files. The policy tools, formatter
 and LSP currently accept only their existing dialects.
 

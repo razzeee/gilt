@@ -72,7 +72,7 @@ impl Fragment {
 }
 
 impl Emitter<'_> {
-    pub(super) fn emit_functions(&mut self, body: &Block) -> Result<bool, usize> {
+    pub(super) fn emit_functions(&mut self, body: &Block) -> Result<bool, super::EmitError> {
         let Some(dir) = env::var_os("GILT_NATIVE_CACHE").filter(|p| Path::new(p).is_dir()) else {
             return Ok(false);
         };
@@ -141,7 +141,7 @@ impl Emitter<'_> {
                     id
                 }
             };
-            let valid = |id| relocate(id) < self.vars["label"].len();
+            let valid = |id| relocate(id) < first_label + self.args.len();
             if let Some(fragment) = Fragment::read(&path, &key)
                 && !fragment.image.is_empty()
                 && pc + fragment.image.len() < self.vars["chunk_limit"][0] as usize
@@ -165,7 +165,10 @@ impl Emitter<'_> {
                     *target = relocate(id as usize) as u64;
                 }
                 for (id, offset) in fragment.labels {
-                    self.vars.get_mut("label").unwrap()[relocate(id)] = (pc + offset) as u64;
+                    let labels = self.vars.get_mut("label").unwrap();
+                    let id = relocate(id);
+                    Self::grow(labels, id)?;
+                    labels[id] = (pc + offset) as u64;
                 }
                 self.vars.get_mut("pc").unwrap()[0] = next as u64;
                 self.vars.get_mut("cursor").unwrap()[0] = (end + 1) as u64;

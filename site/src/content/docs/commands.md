@@ -862,9 +862,11 @@ GILT_ARITHMETIC_WORDS=1 second/gilt samples sum.gilt
 The GCC route for `runtime` fits 65,535
 bytes after removing comments and collapsing whitespace outside strings.
 
-The standalone direct emitter writes executables larger than 128 KiB in
-chunks. Each instruction and its literal data must fit in one 64 KiB
-buffer. A failed write stops the build before publication.
+The direct emitter grows instruction and relocation tables on demand.
+It writes executables larger than 128 KiB in chunks. Each instruction
+and its literal data must fit in one 64 KiB buffer. If a long string
+causes `instruction storage exhausted`, split the output across shorter
+`write` calls. A failed write stops the build before publication.
 Omit `--backend direct` to use GCC.
 
 ## Check the final Linux x86-64 executable

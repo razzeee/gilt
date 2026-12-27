@@ -3,6 +3,78 @@
 use std::{fs, process::Command};
 
 #[test]
+fn late_branches_and_arrays_use_full_instruction_offsets() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let text = "a".repeat(33000);
+    fs::write(
+        dir.join("late.gilt"),
+        format!(
+            r#"program {{
+                if arg(1) {{ write("{text}"); write("{text}"); }}
+                let a[1]; a[0]=arg(1);
+                if a[0] {{ print(73); }} else {{ print(42); }}
+            }}"#
+        ),
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args([
+            "runtime",
+            "late.gilt",
+            "--backend",
+            "direct",
+            "--out",
+            "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    for (arg, expected) in [("0", "42\n".to_owned()), ("1", format!("{text}{text}73\n"))] {
+        let run = Command::new(dir.join("app/program"))
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert!(run.status.success());
+        assert_eq!(run.stdout, expected.as_bytes());
+    }
+}
+
+#[test]
+fn direct_literal_must_fit_the_remaining_chunk() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for len in [65319, 65320, 65321] {
+        let text = "a".repeat(len);
+        fs::write(
+            dir.join("text.gilt"),
+            format!(r#"program {{write("{text}");}}"#),
+        )
+        .unwrap();
+        let out = dir.join(len.to_string());
+        let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(["runtime", "text.gilt", "--backend", "direct", "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        if len <= 65320 {
+            assert!(build.status.success(), "{build:?}");
+            let run = Command::new(out.join("program")).output().unwrap();
+            assert!(run.status.success());
+            assert_eq!(run.stdout, text.as_bytes());
+        } else {
+            assert_eq!(build.status.code(), Some(2));
+            assert!(
+                String::from_utf8_lossy(&build.stderr).contains("instruction storage exhausted")
+            );
+            assert!(!out.exists());
+        }
+    }
+}
+
+#[test]
 fn scanner_reports_byte_spans_and_stops_at_the_first_error() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

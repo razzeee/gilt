@@ -1,4 +1,4 @@
-use super::{Block, Expr, Step, parse};
+use super::{Block, Expr, Step, parse_program};
 use crate::{
     ir::{self, Arithmetic, Node, Op},
     syntax::{self, Function, Program, Type},
@@ -40,7 +40,8 @@ pub fn darwin_x86_64(function: &Function) -> Result<Vec<u8>, String> {
 }
 
 fn emit(args: Vec<u64>, program: Option<&Program>) -> Result<Vec<u8>, String> {
-    let emitter = parse(ELF).map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
+    let emitter =
+        parse_program(ELF, true).map_err(|d| format!("elf.gilt at {}: {}", d.start, d.message))?;
     let mut machine = Emitter {
         program,
         args,
@@ -48,9 +49,10 @@ fn emit(args: Vec<u64>, program: Option<&Program>) -> Result<Vec<u8>, String> {
         bytes: Vec::new(),
     };
     let _emission = crate::profile::span("native.direct_emit");
-    machine
-        .run(&emitter)
-        .map_err(|at| format!("elf.gilt: emission failed at byte {at}"))?;
+    machine.run(&emitter).map_err(|error| match error {
+        EmitError::At(at) => format!("elf.gilt: emission failed at byte {at}"),
+        EmitError::Message(message) => format!("elf.gilt: {message}"),
+    })?;
     Ok(machine.bytes)
 }
 
@@ -142,16 +144,39 @@ struct Emitter<'a> {
     bytes: Vec<u8>,
 }
 
+enum EmitError {
+    At(usize),
+    Message(String),
+}
+
+impl From<usize> for EmitError {
+    fn from(at: usize) -> Self {
+        Self::At(at)
+    }
+}
+
 impl Emitter<'_> {
+    fn grow(table: &mut Vec<u64>, index: usize) -> Result<(), EmitError> {
+        if index >= table.len() {
+            let exhausted = || EmitError::Message("table storage exhausted".into());
+            let len = index.checked_add(1).ok_or_else(exhausted)?;
+            table
+                .try_reserve(len - table.len())
+                .map_err(|_| exhausted())?;
+            table.resize(len, 0);
+        }
+        Ok(())
+    }
+
     fn value(&self, expr: &Expr) -> Option<u64> {
         match expr {
             Expr::Number(n) => Some(*n),
             Expr::Var(name) => self.vars.get(name)?.first().copied(),
-            Expr::Index(name, index, _) => self
-                .vars
-                .get(name)?
-                .get(usize::try_from(self.value(index)?).ok()?)
-                .copied(),
+            Expr::Index(name, index, len) => {
+                let i = usize::try_from(self.value(index)?).ok()?;
+                let table = self.vars.get(name)?;
+                (i < *len).then(|| table.get(i).copied().unwrap_or(0))
+            }
             Expr::Call(op, index, _) if op == "arg" => self
                 .args
                 .get(self.value(index)?.checked_sub(1)? as usize)
@@ -176,7 +201,7 @@ impl Emitter<'_> {
         }
     }
 
-    fn run(&mut self, block: &Block) -> Result<(), usize> {
+    fn run(&mut self, block: &Block) -> Result<(), EmitError> {
         for &(at, ref step) in &block.steps {
             let eval = |expr| self.value(expr).ok_or(at);
             match step {
@@ -187,21 +212,25 @@ impl Emitter<'_> {
                     self.vars.insert(name.clone(), vec![0; *len]);
                 }
                 Step::Assign(dst, expr, false) => {
-                    let (name, index) = match dst {
-                        Expr::Var(name) => (name, 0),
-                        Expr::Index(name, index, _) => {
-                            (name, usize::try_from(eval(index)?).map_err(|_| at)?)
+                    let (name, index, len) = match dst {
+                        Expr::Var(name) => (name, 0, 1),
+                        Expr::Index(name, index, len) => {
+                            (name, usize::try_from(eval(index)?).map_err(|_| at)?, *len)
                         }
-                        _ => return Err(at),
+                        _ => return Err(at.into()),
                     };
+                    if index >= len {
+                        return Err(at.into());
+                    }
                     let value = eval(expr)?;
-                    *self
-                        .vars
-                        .get_mut(name)
-                        .and_then(|v| v.get_mut(index))
-                        .ok_or(at)? = value;
+                    let table = self.vars.get_mut(name).ok_or(at)?;
+                    Self::grow(table, index)?;
+                    table[index] = value;
                 }
                 Step::Assert(expr) if eval(expr)? != 0 => {}
+                Step::Text(message, super::Output::Print) => {
+                    return Err(EmitError::Message(message.clone()));
+                }
                 Step::EmitByte(expr) => self.bytes.push(u8::try_from(eval(expr)?).map_err(|_| at)?),
                 Step::If(cond, yes, no) => {
                     if eval(cond)? != 0 {
@@ -219,7 +248,7 @@ impl Emitter<'_> {
                         self.run(body)?;
                     }
                 }
-                _ => return Err(at),
+                _ => return Err(at.into()),
             }
         }
         Ok(())

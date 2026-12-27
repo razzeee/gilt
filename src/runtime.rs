@@ -98,6 +98,7 @@ struct View {
 }
 
 struct Parser<'a> {
+    emitter: bool,
     tokens: Vec<Token<'a>>,
     i: usize,
     vars: BTreeMap<String, usize>,
@@ -195,7 +196,12 @@ pub fn verify_against(source: &str, reviewed: &str) -> Parsed<(String, serde_jso
 }
 
 fn parse(source: &str) -> Parsed<Block> {
+    parse_program(source, false)
+}
+
+fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
     let mut p = Parser {
+        emitter,
         tokens: tokenize(source, false, true)?,
         i: 0,
         vars: BTreeMap::new(),
@@ -628,6 +634,11 @@ Walk tree=walk({i}ULL);
                 return Err(self.error("expected a byte buffer length"));
             }
             let (len, init, step) = if self.eat("[") {
+                if self.emitter && !byte && self.eat("]") {
+                    self.expect(";")?;
+                    self.vars.insert(name.clone(), usize::MAX);
+                    return Ok((String::new(), Step::Array(name, 0, false)));
+                }
                 let n = self.number()?;
                 if !(1..=65536).contains(&n) {
                     return Err(self.error("expected an array length of 1 through 65536"));

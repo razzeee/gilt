@@ -3,7 +3,7 @@ program {
     let from_file = operation == 0;
     let parameter = 0;
     let pairs = 0;
-    let words[65536];
+    let words[];
     let integer_start = 0;
     let integer_slots = 0;
     if from_file {
@@ -102,9 +102,9 @@ program {
     let image[65536];
     let branch[65536];
     let chunk_limit = 61440;
-    let frames[65536];
-    let label[65536];
-    let address[65536];
+    let frames[];
+    let label[];
+    let address[];
     let read_slot = 30;
     let load_slot = 31;
     let compare = 32;
@@ -568,7 +568,12 @@ program {
                 let literal_io = op == write_text;
                 if op == argument_is { literal_io = 1; }
                 if literal_io {
-                    assert(operand < 65536);
+                    let overhead = 30;
+                    if op == argument_is { overhead = 21; }
+                    if operand > 65536-pc-overhead {
+                        print("instruction storage exhausted");
+                        assert(0);
+                    }
                     image[pc] = 86; pc = pc+1;
                     image[pc] = call; image[pc+1] = operand%256; image[pc+2] = operand/256; pc = pc+5;
                     let text_end = cursor+operand;

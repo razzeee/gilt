@@ -46,25 +46,31 @@ class SelfHost(unittest.TestCase):
 
     def check_large_image(self, tool, env):
         self.source.write_text("program { let a[1]; let x = arg(1); if x {"
-                               + "x=x+1;" * 4200
-                               + "} a[0]=x; if a[0]==4201 {print(73);} else {print(a[0]);} }")
+                               + "x=x+1;" * 8500
+                               + "} a[0]=x; if a[0]==8501 {print(73);} else {print(a[0]);} }")
         out = self.work / "large-image"
         run("/bin/sh", "-c", 'ulimit -s 512 && exec "$@"', "sh",
             tool, "runtime", self.source, "--backend", "direct", "--out", out,
             env=env, check=True)
         program = out / "program"
         self.assertGreater(program.stat().st_size, 2 * 65536 + 1024)
-        for value, expected in [(0, 0), (1, 73), (2, 4202)]:
+        for value, expected in [(0, 0), (1, 73), (2, 8502)]:
             self.assertEqual(run(program, str(value), check=True).stdout, f"{expected}\n")
+        self.source.write_text('program {write("' + "a" * 65535 + '");}')
+        rejected = self.work / "oversized-instruction"
+        result = run(tool, "runtime", self.source, "--backend", "direct", "--out", rejected, env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("instruction storage exhausted", result.stderr)
+        self.assertFalse(rejected.exists())
         reviewed = "fn choose(x:bool)->u8 ensures result==if x {73} else {42}; {if x {73} else {42}}"
         self.trusted.write_text(reviewed)
-        self.source.write_text(reviewed.replace("{if x", "{if " + "!" * 5800 + "x"))
+        self.source.write_text(reviewed.replace("{if x", "{if " + "!" * 16400 + "x"))
         out = self.work / "large-policy"
         run(tool, "build", self.source, "--baseline", self.trusted, "--backend", "direct",
             "--out", out, env=env, check=True)
         self.assertGreater((out / "program").stat().st_size, 2 * 65536 + 1024)
         self.assertEqual(run(out / "program", input="0 0\n0 1\n", check=True).stdout, "42\n73\n")
-        self.source.write_text(reviewed.replace("{if x", "{if " + "!" * 5801 + "x"))
+        self.source.write_text(reviewed.replace("{if x", "{if " + "!" * 16401 + "x"))
         rejected = self.work / "wrong-branch"
         result = run(tool, "build", self.source, "--baseline", self.trusted, "--backend", "direct",
                      "--out", rejected, env=env)

@@ -175,7 +175,12 @@ compile_direct() {
         fi
         die "direct: invalid or unsupported runtime program: ${3:-$1}"
     fi
-    "$root/elf" 0 "$tmp/words" > "$2" || die "direct: cannot emit runtime program: ${3:-$1}"
+    if ! "$root/elf" 0 "$tmp/words" > "$2"; then
+        if read -r reason < "$2" && [ "$reason" = "instruction storage exhausted" ]; then
+            die "${3:-$1}: $reason"
+        fi
+        die "direct: cannot emit runtime program: ${3:-$1}"
+    fi
     chmod +x "$2"
 }
 bootstrap_c() {
@@ -189,7 +194,6 @@ bootstrap_c() {
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     for tool in project scan rules tables pure elf lower baseline samples; do
         code=$dir/$tool.gilt
-        if [ "$tool" = elf ]; then code=$tmp/emitter; fi
         tables=
         case "$tool" in
             pure|lower|samples|project|elf)
@@ -218,12 +222,10 @@ bootstrap() {
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$runtime" "$io" "$dir/"
-    sed -E 's/let (words|frames|label|address)\[65536\];/let \1[];/' "$dir/elf.gilt" > "$tmp/emitter"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         for tool in compiler scan rules tables pure elf lower baseline samples project; do
             code=$dir/$tool.gilt
-            if [ "$tool" = elf ]; then code=$tmp/emitter; fi
             compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
         "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
