@@ -54,8 +54,8 @@ the exit status first. A tool failure can leave stdout empty.
 On Linux x86-64, `first/gilt rebuild second --backend direct` builds the
 complete standalone stage without external native build tools, Rust or
 Python. It compares the regenerated C seed and scanner tables with the
-installed copies and uses Z3 to prove the scanner rules. Scanner rule
-failures use `sed` to report the failing input.
+installed copies and uses Z3 to prove the scanner rules. Only the C
+bootstrap needs `sed`.
 To move the stage to another Linux x86-64 host, copy the directory with
 executable permissions intact. Check `second/gilt build --list-targets`
 there. Both `build` and `runtime` need `sha256sum` on the destination's `PATH`.

@@ -228,7 +228,7 @@ cannot detect a bug shared by both.
 
 ## Standalone compiler
 
-On GNU/Linux, install GCC, GNU coreutils, awk, sed, cmp and Z3. Run these
+On GNU/Linux, install GCC, GNU coreutils, sed, cmp and Z3. Run these
 commands in the checkout with new output directories:
 
 ```sh

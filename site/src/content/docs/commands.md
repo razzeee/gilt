@@ -49,7 +49,7 @@ result. Files cannot call functions in other files. Check the final JSONL
 summary for exit 0. Exit 1 means a check failed, 2 means an invalid command
 or project, and 3 means the run was incomplete.
 
-The standalone check uses `realpath`, `sort` and `awk`. It checks types
+The standalone check uses `realpath` and `sort`. It checks types
 without running examples or reading contracts. Use `--edition 1` with an
 explicit file. A file with `--json` alone requests the legacy exhaustive
 check.
@@ -145,8 +145,8 @@ contract map and the trusted example files. If verification fails,
 
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, `sha256sum`, `cat`, `cmp`, `cp`,
-`dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. Source
-diagnostics use `awk`. Proof and scanner rule failures use `sed`. Native builds default to GCC. On Linux
+`dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. The C
+bootstrap also needs `sed`. Native builds default to GCC. On Linux
 x86-64, `--backend direct` uses `uname` and `chmod` and needs no C compiler.
 Web builds use Node. Wasm builds use Clang and `wasm-ld`.
 

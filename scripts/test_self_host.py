@@ -162,7 +162,7 @@ class SelfHost(unittest.TestCase):
     def test_direct_stage(self):
         tools = self.work / "bin"
         tools.mkdir()
-        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc sha256sum sed".split():
+        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc sha256sum".split():
             (tools / tool).symlink_to(shutil.which(tool))
         (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
         env = {"PATH": str(tools), "TMPDIR": str(self.work)}
@@ -187,7 +187,7 @@ class SelfHost(unittest.TestCase):
                 self.assertEqual(path.lstat().st_mode, other.lstat().st_mode, other)
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
-        for name in "scan rules tables compiler pure lower elf baseline samples project".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -264,7 +264,7 @@ class SelfHost(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("invalid or unsupported runtime program", result.stderr)
         self.assertFalse(rejected.exists())
-        for name in ("realpath", "sort", "awk"):
+        for name in ("realpath", "sort"):
             (tools / name).symlink_to(shutil.which(name))
         self.check_large_image(second / "gilt", env)
         self.check_image_write_failure(second / "gilt", env)
@@ -313,7 +313,7 @@ class SelfHost(unittest.TestCase):
         shutil.rmtree(installed)
         tools = self.work / "destination tools"
         tools.mkdir()
-        for name in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
+        for name in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname cat".split():
             (tools / name).symlink_to(shutil.which(name))
         (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
         context = dict(cwd=self.work, env={"PATH": tools.name, "TMPDIR": str(self.work)})
@@ -395,6 +395,13 @@ class SelfHost(unittest.TestCase):
         self.assertFalse(rejected.exists())
         self.assertEqual(reviewed.read_bytes(), (ROOT / "examples" / reviewed.name).read_bytes())
 
+        source.write_text("fn bad(x:Option<u64>)->u64 { match x { Some(n)=>n+1, None=>0 } }")
+        failed = run(driver, "prove", source, "--modular", "--json", **context)
+        self.assertEqual(failed.returncode, 2)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": f"1 {MAX}"})
+        self.assertEqual(error["expression"], "match x { Some(n)=>n+1, None=>0 }")
+
         self.trusted.write_text("""
 fn cap(n:u64,limit:u64)->u64 ensures result==if n<limit {n} else {limit};
 {if n<limit {n} else {limit}}
@@ -464,7 +471,7 @@ test exhausted { remaining(5,6)==0 }
             self.assertEqual(run(out / "program", input="0 42\n", check=True).stdout, "42\n")
 
     def direct_env(self):
-        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat sha256sum".split():
+        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname cat sha256sum".split():
             (self.work / tool).symlink_to(shutil.which(tool))
         return dict(os.environ, PATH=str(self.work),
                     GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
@@ -787,7 +794,7 @@ test exhausted { remaining(5,6)==0 }
             self.assertEqual(report["source_proof"]["status"], "passed")
             self.assertFalse(report["executables_validated"])
             components = ("gilt compiler scan pure elf lower scalar.h scalar.mjs "
-                          "scalar.smt2 baseline native_io.c runtime.c project").split()
+                          "scalar.smt2 baseline native_io.c runtime.c project response").split()
             manifest = "".join(
                 f"{hashlib.sha256((self.tool.parent / name).read_bytes()).hexdigest()}  {name}\n"
                 for name in components
@@ -1546,7 +1553,7 @@ process.on('beforeExit', () => {
         run(self.reference(), "init", cwd=self.work, check=True)
         tools = self.work / "bin"
         tools.mkdir()
-        for tool in "dirname mktemp mkdir rm cp realpath sort awk timeout mv cat cmp".split():
+        for tool in "dirname mktemp mkdir rm cp realpath sort timeout mv cat cmp".split():
             (tools / tool).symlink_to(shutil.which(tool))
         env = {"PATH": str(tools), "TMPDIR": str(self.work),
                "GILT_Z3": shutil.which(os.environ.get("GILT_Z3", "z3"))}
@@ -1686,7 +1693,10 @@ process.on('beforeExit', () => {
         samples.rename(tool.with_name("runner"))
         for prefix, example in [("", "one"), ("::trusted", "lower_neighbor")]:
             record = f"success\nsrc/main.gilt{prefix}::{example}\n"
-            for output in ["", record, record * 3, record.rstrip(), "filtered\nwrong\n"]:
+            malformed = record.replace("success", "failure") + "1 2 0 1 1\n"
+            for name in (["upper_neighbor", "exact"] if prefix else ["two"]):
+                malformed += f"success\nsrc/main.gilt{prefix}::{name}\n"
+            for output in ["", record, record * 3, record.rstrip(), "filtered\nwrong\n", malformed]:
                 with self.subTest(prefix=prefix, output=output):
                     samples.write_text('#!/bin/sh\ncase "$(cat "$4")" in\n'
                                        f"src/main.gilt{prefix}) printf '%s' '{output}' ;;\n"

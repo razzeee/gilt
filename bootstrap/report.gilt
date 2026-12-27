@@ -1,0 +1,384 @@
+program {
+    let human = arg_is(1,"human");
+    let stream = arg_is(1,"jsonl");
+    let code = arg(2);
+    let check = arg_is(3,"check");
+    let test = arg_is(3,"test");
+    let text[];
+    let raw[];
+    let offset[];
+    let line[];
+    let field[];
+    let word[];
+    let size = 0;
+    let bytes = 0;
+    let rows = 0;
+    let fields = 0;
+    lines(5) {
+        let i = 0;
+        let begin = 0;
+        line[rows] = fields;
+        offset[rows] = bytes;
+        rows = rows+1;
+        while i <= length {
+            if i == begin { field[fields] = size; }
+            if i == length || byte(i) == 32 {
+                fields = fields+1;
+                begin = i+1;
+            } else {
+                if i-begin < 8 { word[fields] = word[fields]*256+byte(i); }
+            }
+            let c = 10;
+            if i < length {
+                c = byte(i);
+                raw[bytes] = c; bytes = bytes+1;
+                if human == 0 {
+                    if c == 34 || c == 92 { text[size] = 92; size = size+1; }
+                    if c < 32 {
+                        text[size] = 92; text[size+1] = 117; text[size+2] = 48;
+                        text[size+3] = 48; text[size+4] = 48+c/16; size = size+5;
+                        c = c%16;
+                        if c < 10 { c = c+48; } else { c = c+87; }
+                    }
+                }
+            }
+            text[size] = c; size = size+1;
+            i = i+1;
+        }
+    }
+    offset[rows] = bytes;
+    line[rows] = fields;
+    field[fields] = size;
+    let phase = 482787554149;
+    let issue = 452908512613;
+    let error = 435711799154;
+    let selection = 8315171469725559151;
+    let trusted = 32776946072184164;
+    let listed = 119200164373860;
+    let success = 32498692051530611;
+    let failure = 28817553043583589;
+    let removed = 32199668040885604;
+    let shown = 495673374574;
+    let failed = 112568566572388;
+    let passed = 123563851081060;
+    let row = 0;
+    let comma = 0;
+    if human == 0 && stream == 0 { emit(123); emit(34); write("results"); emit(34); write(":["); }
+    while row < rows {
+        assert(row+2 <= rows);
+        let header = line[row];
+        let kind = word[header];
+        let id = field[line[row+1]];
+        let end = field[line[row+2]]-1;
+        let file = end;
+        let span = 0;
+        let expression = 0;
+        let detail = 0;
+        let outcome = kind;
+        let i = id;
+        let diagnostic = kind == issue || kind == failed;
+        row = row+2;
+        if kind == issue {
+            span = header+3;
+            let contract = 7165066978583995252;
+            let type = 1954115685;
+            expression = word[header+2] == contract || word[header+2] == type;
+            row = row+1+expression;
+        } else {
+            if kind == trusted {
+                outcome = word[line[row+1]];
+                row = row+2;
+            }
+            if kind == failed || outcome == failure {
+                if kind == failure {
+                    while i+1 < end {
+                        if text[i] == 58 && text[i+1] == 58 { file = i; }
+                        i = i+1;
+                    }
+                    diagnostic = file < end;
+                }
+                if diagnostic || kind == trusted {
+                    span = line[row];
+                    row = row+1+(kind == failed);
+                }
+            }
+            if kind == shown {
+                let count = 0;
+                i = field[line[row]];
+                while text[i] != 10 { count = count*10+(text[i]-48); i = i+1; }
+                detail = field[line[row+1]];
+                row = row+1+count;
+            }
+        }
+        assert(row <= rows);
+        let event = diagnostic;
+        let done = 0;
+        while done == 0 {
+            if stream {
+                emit(123); emit(34); write("schema_version"); emit(34); write(":2,"); emit(34); write("event"); emit(34); emit(58); emit(34);
+                if event { write("diagnostic"); } else { write("result"); }
+                emit(34); emit(44); emit(34); write("result"); emit(34); emit(58);
+            } else { if human == 0 && comma { emit(44); } }
+            comma = 1;
+            let wrong = span && text[field[span+4]] == 49;
+            if event {
+                let reason = word[span+4];
+                let unknown = reason == 33053979968501614;
+                let variable = unknown && text[field[span+5]] == 110;
+                if human == 0 {
+                    emit(123); emit(34); write("phase"); emit(34); emit(58); emit(34); write("diagnostic"); emit(34);
+                    emit(44); emit(34); write("status"); emit(34); emit(58); emit(34);
+                }
+                if kind == issue {
+                    i = field[header+1];
+                    while i+1 < field[header+2] { emit(text[i]); i = i+1; }
+                } else { write("error"); }
+                if human { emit(91); } else {
+                    emit(34); emit(44); emit(34); write("id"); emit(34); emit(58); emit(34);
+                    i = id;
+                    while i < file { emit(text[i]); i = i+1; }
+                    emit(34); emit(44); emit(34); write("line"); emit(34); emit(58);
+                    i = field[span+2];
+                    while i+1 < field[span+3] { emit(text[i]); i = i+1; }
+                    emit(44); emit(34); write("column"); emit(34); emit(58);
+                    i = field[span+3];
+                    while i+1 < field[span+4] { emit(text[i]); i = i+1; }
+                    emit(44); emit(34); write("diagnostic"); emit(34); write(":{"); emit(34); write("code"); emit(34); emit(58); emit(34);
+                }
+                if kind == issue {
+                    i = field[header+2];
+                    while i+1 < field[span] { emit(text[i]); i = i+1; }
+                } else {
+                    if kind == failure {
+                        if wrong { write("test-failed"); } else { write("runtime"); }
+                    } else {
+                        if unknown { write("name"); } else {
+                            if reason == 1935892846 || (reason == 29676327274309988 && text[field[span+5]] == 100) ||
+                                reason == 8461821015207667813 { write("syntax"); } else { write("type"); }
+                        }
+                    }
+                }
+                if human { write("]: "); } else {
+                    emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+                }
+                if kind == failure {
+                    write("test `");
+                    i = file+2;
+                    while i < end { emit(text[i]); i = i+1; }
+                    write("` ");
+                    if wrong { write("expected true, got false"); } else { write("failed during evaluation"); }
+                } else {
+                    if kind == failed && reason == 1954115685 && text[field[span+5]] == 109 {
+                        write("expression does not match its required type");
+                    } else {
+                        if kind == failed && variable { write("unknown variable"); } else {
+                            i = end+1;
+                            if kind == failed { i = field[span+4]; }
+                            while text[i] != 10 { emit(text[i]); i = i+1; }
+                        }
+                        if kind == failed && unknown {
+                            write(" `");
+                            i = field[line[row-1]];
+                            while text[i] != 10 { emit(text[i]); i = i+1; }
+                            emit(96);
+                        }
+                    }
+                }
+                if human == 0 {
+                    emit(34); emit(44); emit(34); write("start"); emit(34); emit(58);
+                    i = field[span];
+                    while i+1 < field[span+1] { emit(text[i]); i = i+1; }
+                    emit(44); emit(34); write("end"); emit(34); emit(58);
+                    i = field[span+1];
+                    while i+1 < field[span+2] { emit(text[i]); i = i+1; }
+                }
+                if expression {
+                    if human { write(": "); } else { emit(44); emit(34); write("expression"); emit(34); emit(58); }
+                    i = offset[row-1];
+                    while i < offset[row] { emit(raw[i]); i = i+1; }
+                }
+                if human { emit(10); } else { emit(44); emit(34); write("counterexample"); emit(34); emit(58); }
+                if kind == issue && span+4 < line[row-2-expression] {
+                    if human { write("  counterexample: "); }
+                    emit(123); emit(34);
+                    i = field[span+4];
+                    while text[i] != 10 {
+                        if text[i] == 61 || text[i] == 32 {
+                            emit(34);
+                            if text[i] == 61 { emit(58); } else { emit(44); }
+                            emit(34);
+                        } else { emit(text[i]); }
+                        i = i+1;
+                    }
+                    emit(34); emit(125);
+                    if human { emit(10); }
+                } else { if human == 0 { write("null"); } }
+                if human {
+                    write(" --> ");
+                    i = id;
+                    while i < file { emit(text[i]); i = i+1; }
+                    if text[field[span+1]] != 48 {
+                        emit(58); i = field[span+2];
+                        while i+1 < field[span+3] { emit(text[i]); i = i+1; }
+                        emit(58); i = field[span+3];
+                        while i+1 < field[span+4] { emit(text[i]); i = i+1; }
+                    }
+                    emit(10);
+                } else { write("}}"); }
+                done = kind == issue;
+                event = 0;
+            } else {
+                done = 1;
+                let pass = outcome == success || outcome == shown || outcome == passed;
+                if human && kind == trusted && span {
+                    i = end+1;
+                    while text[i] != 10 { emit(text[i]); i = i+1; }
+                    emit(58);
+                    i = field[span+2];
+                    while text[i] != 32 { emit(text[i]); i = i+1; }
+                    emit(58);
+                    i = i+1;
+                    while text[i] != 32 { emit(text[i]); i = i+1; }
+                    write(": ");
+                    if wrong { print("expected true, got false"); } else { print("failed during evaluation"); }
+                }
+                let pass_number = 0;
+                while pass_number < 3 {
+                    let status = (human && pass_number == 0) || (human == 0 && pass_number == 2);
+                    let label = (human && pass_number == 1) || (human == 0 && pass_number == 0);
+                    if human {
+                        if pass_number { write("  "); }
+                    } else {
+                        if pass_number { emit(44); } else { emit(123); }
+                        emit(34);
+                        if status { write("status"); }
+                        if label { write("phase"); }
+                        if pass_number == 1 { write("id"); }
+                        emit(34); emit(58); emit(34);
+                    }
+                    if status || label {
+                        if kind == phase {
+                            let part = header+1+status;
+                            i = field[part];
+                            while i+1 < field[part+1] { emit(text[i]); i = i+1; }
+                        } else {
+                            if status {
+                                if kind == error { write("error"); } else {
+                                    if kind == selection { write("counted"); } else {
+                                        if outcome == listed { write("listed"); } else {
+                                            if pass { write("passed"); } else { write("failed"); }
+                                        }
+                                    }
+                                }
+                            } else {
+                                if kind == error { write("command"); }
+                                if kind == selection { write("selection"); }
+                                if kind == trusted { write("trusted-example"); }
+                                if kind == passed || kind == failed { write("types"); }
+                                if kind == removed { write("removed"); }
+                                if kind == success || kind == failure || kind == listed || kind == shown { write("test"); }
+                            }
+                        }
+                    } else {
+                        if kind == error {
+                            if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+                        } else {
+                            if kind == selection { write("test"); } else {
+                                i = id;
+                                while i < end { emit(text[i]); i = i+1; }
+                            }
+                        }
+                    }
+                    if human == 0 { emit(34); }
+                    pass_number = pass_number+1;
+                }
+                if human { emit(10); }
+                if kind == phase && header+4 == line[row-1] && human == 0 {
+                    emit(44); emit(34); write("count"); emit(34); emit(58);
+                    i = field[header+3];
+                    while i+1 < id { emit(text[i]); i = i+1; }
+                }
+                if kind == selection && human == 0 {
+                    emit(44); emit(34); write("selected"); emit(34); emit(58);
+                    i = id;
+                    while text[i] != 32 { emit(text[i]); i = i+1; }
+                    emit(44); emit(34); write("filtered"); emit(34); emit(58);
+                    i = i+1;
+                    while i < end { emit(text[i]); i = i+1; }
+                }
+                if kind == trusted && span && human == 0 {
+                    emit(44); emit(34); write("file"); emit(34); emit(58); emit(34);
+                    i = end+1;
+                    while text[i] != 10 { emit(text[i]); i = i+1; }
+                    emit(34); emit(44); emit(34); write("start"); emit(34); emit(58);
+                    i = field[span];
+                    while text[i] != 32 { emit(text[i]); i = i+1; }
+                    emit(44); emit(34); write("end"); emit(34); emit(58);
+                    i = i+1;
+                    while text[i] != 32 { emit(text[i]); i = i+1; }
+                }
+                if kind == selection || kind == error || kind == shown || (kind == trusted && span && human == 0) {
+                    if human == 0 { emit(44); emit(34); write("detail"); emit(34); emit(58); emit(34); }
+                    if kind == selection {
+                        i = id;
+                        while text[i] != 32 { emit(text[i]); i = i+1; }
+                        write(" selected,");
+                        while i < end { emit(text[i]); i = i+1; }
+                        write(" filtered out");
+                    }
+                    if kind == error {
+                        i = id;
+                        while i < end { emit(text[i]); i = i+1; }
+                    }
+                    if kind == shown {
+                        i = detail;
+                        while i+1 < field[line[row]] {
+                            if text[i] == 10 && human == 0 { emit(92); emit(110); } else { emit(text[i]); }
+                            i = i+1;
+                        }
+                    }
+                    if kind == trusted {
+                        if wrong { write("expected true, got false"); } else { write("failed during evaluation"); }
+                    }
+                    if human { emit(10); } else { emit(34); }
+                }
+                if human == 0 { emit(125); }
+            }
+            if stream { print("}"); }
+        }
+    }
+    if human == 0 {
+        if stream { emit(123); } else { write("],"); }
+        emit(34); write("schema_version"); emit(34); write(":2,"); emit(34); write("event"); emit(34); emit(58);
+        emit(34); write("summary"); emit(34); emit(44); emit(34); write("command"); emit(34); emit(58); emit(34);
+    }
+    if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+    if human { write(": "); } else {
+        emit(34); emit(44); emit(34); write("exit"); emit(34); emit(58); write(code);
+        emit(44); emit(34); write("status"); emit(34); emit(58); emit(34);
+    }
+    if code == 0 { write("passed"); }
+    if code == 1 { write("failed"); }
+    if code == 2 { write("invalid"); }
+    if code == 3 { write("incomplete"); }
+    if human { emit(10); } else {
+        emit(34); emit(44); emit(34); write("rerun"); emit(34); write(":["); emit(34); write("gilt"); emit(34); emit(44); emit(34);
+        if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+        emit(34);
+        lines(4) {
+            emit(44); emit(34);
+            let i = 0;
+            while i < length {
+                let c = byte(i);
+                if c == 34 || c == 92 { emit(92); }
+                if c < 32 {
+                    emit(92); write("u00"); write(c/16); c = c%16;
+                    if c < 10 { c = c+48; } else { c = c+87; }
+                }
+                emit(c); i = i+1;
+            }
+            emit(34);
+        }
+        print("]}");
+    }
+}
