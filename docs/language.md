@@ -269,6 +269,53 @@ precondition can fail to evaluate safely or an admitted input can violate
 the contract. Neither command answers those questions, checks a certificate,
 runs examples or validates generated code. Use `gilt prove` for Z3 verification.
 
+### Replay a Boolean proof offline
+
+Use the same `flag.gilt`, `review.json` and Rust compiler executable:
+
+```sh
+gilt obligation flag.gilt --function flag --baseline review.json --generate flag.cert
+gilt obligation flag.gilt --function flag --baseline review.json --replay flag.cert --json
+```
+
+Generation enumerates all Boolean inputs with the source interpreter.
+It refuses to publish a certificate if no input is admitted or an admitted
+input violates the contract. `generated` means the file was written.
+Only `replayed` with `certificate_replay: "passed"` records successful
+checking. Neither command starts Z3. The separate Z3 `proof` field stays
+`not_run`. Neither command checks executable behavior or gates a build.
+
+The `boolean-split-v1` JSON object has four required fields:
+
+* `format` is `"boolean-split-v1"`.
+* `obligation` is the complete version 1 bundle described above. Replay
+  compares every field against the reconstructed bundle before checking
+  any inference.
+* `witness` lists one Boolean per parameter in declaration order. Replay
+  evaluates the source preconditions on that input with the interpreter.
+* `steps` is a list of bit strings. A prefix rules out violations for all
+  extensions of that assignment. Bits follow parameter order, with `0`
+  for false and `1` for true.
+
+Read the steps in order with an empty stack. A full assignment is a leaf.
+The checker evaluates the reconstructed violation query under that
+assignment. It interprets Boolean definitions, `and`, `or`, `not`, `=>`,
+`=` and `ite`. The conjunction of the domain and violation assertions
+must be false. Push the assignment. For a shorter prefix `s`, pop `s1`
+then `s0` and push `s`. Both cases must have been ruled out. The final
+stack must contain only `""`, the contradiction with no input assumptions.
+For `flag`, the witness is `[true]` and the steps are `["0","1",""]`.
+With no parameters, the only proof is `[""]`.
+
+Replay trusts the reviewed inputs, parser, type checker, baseline comparison,
+inline SMT translation, source admission interpreter and split checker.
+The checker evaluates the query independently of the generator's source
+execution. An incorrect source translation can still change what it proves.
+Both commands limit certificates to 4,194,304 bytes and functions to 12
+parameters. The violation query size in bytes times the number of assignments
+must be at most 8,388,608. A malformed, incomplete or unused proof, a failed
+check or a limit violation gives a nonzero exit and JSON status `failed`.
+
 ## CLI and artifacts
 
 ```sh

@@ -1,4 +1,6 @@
-use super::{Expr, Kind, ProofMode, Type, baseline, engine, queries};
+mod certificate;
+
+use super::{Expr, Kind, Program, ProofMode, Type, baseline, engine, queries};
 use crate::{Diagnostic, chunks, compiler_sha256, syntax};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,7 +27,11 @@ impl Bundle {
             return Err("expected a Boolean obligation object".into());
         }
         let actual: Bundle = serde_json::from_slice(bytes)?;
-        if actual == *self {
+        self.compare(&actual)
+    }
+
+    fn compare(&self, actual: &Bundle) -> Result<(), Box<dyn Error>> {
+        if actual == self {
             return Ok(());
         }
         let expected = serde_json::to_value(self)?;
@@ -53,16 +59,21 @@ fn boolean(expr: &Expr) -> bool {
         }
 }
 
-fn reconstruct(source: &str, reviewed: &str, name: &str) -> Result<Bundle, Box<dyn Error>> {
+fn reconstruct(
+    source: &str,
+    reviewed: &str,
+    name: &str,
+) -> Result<(Bundle, Program, usize), Box<dyn Error>> {
     let explain = |d: Diagnostic| format!("{}: {}", d.code, d.message);
     let mut program = syntax::parse(source).map_err(explain)?;
     engine::validate(&mut program).map_err(explain)?;
     baseline::compare(&program, reviewed).map_err(explain)?;
-    let function = program
+    let index = program
         .functions
         .iter()
-        .find(|f| f.name == name)
+        .position(|f| f.name == name)
         .ok_or_else(|| format!("unknown function `{name}`"))?;
+    let function = &program.functions[index];
     if function.returns != Type::Bool
         || function.params.iter().any(|(_, ty)| *ty != Type::Bool)
         || !function
@@ -78,7 +89,7 @@ fn reconstruct(source: &str, reviewed: &str, name: &str) -> Result<Bundle, Box<d
         .into());
     }
     let (admission, violation, _) = queries(&program, function, ProofMode::Inline)?;
-    Ok(Bundle {
+    let bundle = Bundle {
         schema_version: 1,
         fragment: "boolean".into(),
         semantics: baseline::SEMANTICS.into(),
@@ -89,7 +100,8 @@ fn reconstruct(source: &str, reviewed: &str, name: &str) -> Result<Bundle, Box<d
         function: name.into(),
         admission,
         violation,
-    })
+    };
+    Ok((bundle, program, index))
 }
 
 fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
@@ -108,12 +120,18 @@ fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
             "--json" if !json => json = true,
             "--function" if function.is_none() => function = Some(value()?),
             "--baseline" if baseline.is_none() => baseline = Some(value()?),
-            "--out" | "--check" if action.is_none() => action = Some((key, value()?)),
+            "--out" | "--check" | "--generate" | "--replay" if action.is_none() => {
+                action = Some((key, value()?))
+            }
             _ => return Err(format!("unknown or duplicate option `{key}`").into()),
         }
     }
-    let (mode, path) = action.ok_or("expected --out <new-file> or --check <bundle>")?;
-    let bundle = reconstruct(
+    let (mode, path) =
+        action.ok_or("expected --out, --check, --generate or --replay with a file")?;
+    if matches!(mode.as_str(), "--generate" | "--replay") {
+        certificate::describe(report, mode);
+    }
+    let (bundle, program, index) = reconstruct(
         &fs::read_to_string(file)?,
         &fs::read_to_string(baseline.ok_or("expected --baseline <trusted-file>")?)?,
         function.ok_or("expected --function NAME")?,
@@ -122,7 +140,16 @@ fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
     report["source_sha256"] = json!(bundle.source_sha256);
     report["baseline_sha256"] = json!(bundle.baseline_sha256);
     report["compiler_sha256"] = json!(bundle.producer_sha256);
-    if mode == "--check" {
+    if matches!(mode.as_str(), "--generate" | "--replay") {
+        return certificate::run(
+            bundle,
+            &program,
+            &program.functions[index],
+            mode,
+            Path::new(path),
+            report,
+        );
+    } else if mode == "--check" {
         let bytes = fs::read(path)?;
         report["bundle_sha256"] = json!(baseline::hash(&bytes));
         bundle.check(&bytes)?;
@@ -152,6 +179,13 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn Error>> {
         println!("{report}");
     } else if let Some(error) = report["error"].as_str() {
         eprintln!("gilt obligation: {error}");
+    } else if report["evidence_kind"] == "boolean-certificate" {
+        println!(
+            "{}: Boolean certificate {} ({})",
+            report["function"].as_str().unwrap(),
+            report["status"].as_str().unwrap(),
+            report["checker"].as_str().unwrap()
+        );
     } else {
         println!(
             "{}: obligations {}; proof and certificate replay not run",

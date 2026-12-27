@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod llvm;
 mod scalar;
 mod wide;
 
@@ -99,10 +100,22 @@ fn check(
     }
     report["function"] = json!(f.name);
     report["expression"] = json!({"start": f.body.start, "end": f.body.end});
-    let code = load(elf, 16).ok_or((
-        "unsupported",
-        "expected a single executable Linux x86-64 ELF segment",
-    ))?;
+    enum Runner<'a> {
+        Direct(&'a [u8]),
+        Linked(llvm::Comparison),
+    }
+    let runner = match load(elf, 16) {
+        Some(code) => Runner::Direct(code),
+        None if elf.get(16..18) == Some(&[3, 0]) => {
+            Runner::Linked(llvm::decode(elf, f, report, timeout)?)
+        }
+        None => {
+            return Err((
+                "unsupported",
+                "expected a single executable Linux x86-64 ELF segment",
+            ));
+        }
+    };
     let mut traps = 0;
     for input in 0..=u8::MAX {
         if start.elapsed() >= timeout {
@@ -126,7 +139,11 @@ fn check(
         };
         report["input"] = input.into();
         let mut trace = Vec::new();
-        let failure = match simulate(code, format!("0 {input}\n").as_bytes(), &mut trace) {
+        let result = match &runner {
+            Runner::Direct(code) => simulate(code, format!("0 {input}\n").as_bytes(), &mut trace),
+            Runner::Linked(cmp) => cmp.simulate(input),
+        };
+        let failure = match result {
             Ok((output, exit)) => {
                 report["inputs_checked"] = (u16::from(input) + 1).into();
                 if exit == status && output == stdout.as_bytes() {

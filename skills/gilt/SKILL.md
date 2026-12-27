@@ -375,6 +375,13 @@ Runtime checks remain.
   match the inline admission and violation queries against the same source,
   reviewed baseline and compiler bytes. `matched` still trusts the SMT
   translator. It establishes no proof or certificate replay.
+- For offline Boolean replay, use `--generate proof.json` in place of
+  `--out bundle.json`, then `--replay proof.json --json` with the same
+  inputs and compiler. Require `certificate_replay: "passed"`. The
+  checker evaluates every Boolean case against the reconstructed violation
+  query and checks one admitted input in the source interpreter. It trusts
+  the inline translation. Both commands work without Z3 and accept at most
+  12 parameters. Read `limits` for the query and certificate byte budgets.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.
@@ -499,6 +506,14 @@ Runtime checks remain.
   Expect `translation_admission: sat` and `certificate_replay: not-run`.
   Allow up to 256 operations each for source and decoded code and 10 seconds
   for the whole check.
+- For a linked Linux x86-64 LLVM comparison such as `x < 42` in one
+  `u8 -> bool` function without `requires`, use `--backend llvm` with
+  `--require-translation-validation`. Check the unoptimized image with
+  `clang -O0 OUT/program.ll -o debug` and `gilt validate-translation SOURCE debug`.
+  The checker covers all 256 inputs for two fixed Clang 21.1.8 layouts.
+  Inspect `entry_linkage` for `call` or `inline` and `translation_trust`
+  for startup, decimal input and libc assumptions. Other layouts can
+  return `unsupported`. Execution and certificate replay remain separate.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8` or
   `bool -> bool` function returning the argument or a literal of the same
