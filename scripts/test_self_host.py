@@ -2280,6 +2280,27 @@ process.on('beforeExit', () => {
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("broken", failed.stderr)
 
+    def test_match_scrutinee_and_identifier(self):
+        for expression in ["(x)", "if b { x } else { None }"]:
+            self.source.write_text(
+                "fn match(n:u8)->u8 { n } fn read(x:Option<u8>,b:bool)->u8 { "
+                f"match {expression} {{ Some(n)=>match(n), None=>0 }} }} "
+                "test value { read(Some(7),true)==7 }")
+            run(self.tool, "samples", self.source, check=True)
+
+    def test_call_path_limit(self):
+        for reverse in (False, True):
+            for edges in (64, 65):
+                functions = ["fn f0()->u8 { 1 }"] + [
+                    f"fn f{i}()->u8 {{ f{i-1}() }}" for i in range(1, edges + 1)]
+                if reverse:
+                    functions.reverse()
+                self.source.write_text("\n".join(functions))
+                result = run(self.tool, "check", self.source, "--edition", "1")
+                self.assertEqual(result.returncode, int(edges > 64), result)
+                if edges > 64:
+                    self.assertIn("64", result.stdout)
+
     def test_modular_recursive_admission(self):
         base = ("fn down(n:u8)->u8 ensures result==0; decreases n; "
                 "{if n==0 {0} else {down(n-1)}} "
