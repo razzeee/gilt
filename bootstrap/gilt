@@ -62,7 +62,7 @@ gilt build --source src/main.gilt --backend direct --out app
 Standalone builds do not support --require-translation-validation.
 Build and runtime use sha256sum from PATH on the destination host.
 Build needs Z3, cat, cmp, cp, dirname, mkdir, mktemp,
-mv, rm, timeout and wc. Source diagnostics use awk. Proof failures also use sed.
+mv, rm, timeout and wc. Source diagnostics use awk. Proof and scanner rule failures use sed.
 Use --json for source diagnostics with zero-based byte ranges (end excluded).
 Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
@@ -207,7 +207,7 @@ bootstrap() {
     "$dir/compiler" "$dir/scan.gilt" scanner > "$dir/scan.in"
     "$dir/scan" "$tmp/input" 0 0 > "$tmp/events"
     if ! "$dir/rules" "$tmp/input" "$tmp/events" > "$tmp/answers"; then
-        die "scanner rule enumeration failed: $(tail -n 1 "$tmp/answers")"
+        die "scanner rule enumeration failed: $(sed -n '$p' "$tmp/answers")"
     fi
     "$dir/tables" "$tmp/answers" classes > "$dir/byte_classes.in"
     "$dir/tables" "$tmp/answers" operators > "$dir/operator_pairs.in"

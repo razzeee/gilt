@@ -142,7 +142,7 @@ and `scope` rows. Their IDs should be `src/transfer.proof` and `project`.
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, `sha256sum`, `cat`, `cmp`, `cp`,
 `dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. Source
-diagnostics use `awk`. Proof failures also use `sed`. Native builds default to GCC. On Linux
+diagnostics use `awk`. Proof and scanner rule failures use `sed`. Native builds default to GCC. On Linux
 x86-64, `--backend direct` uses `uname` and `chmod` and needs no C compiler.
 Web builds use Node. Wasm builds use Clang and `wasm-ld`.
 
@@ -199,20 +199,22 @@ This builds the JavaScript and Wasm modules. Omit `--emit module` to
 include the native executable. Choose a new directory for each build.
 The compiler publishes it only after every selected target succeeds.
 
-On Linux x86-64, an installed stage can rebuild all seven compiler tools
+On Linux x86-64, an installed stage can rebuild all ten compiler tools
 without GCC, an assembler, a linker, Rust or Python:
 
 ```sh
-first/gilt rebuild direct-stage --backend direct
+first/gilt rebuild installed --backend direct
+mv installed relocated
+relocated/gilt rebuild direct-stage --backend direct
 direct-stage/gilt rebuild direct-next --backend direct
 diff -qr direct-stage direct-next
-direct-stage/gilt prove examples/unions.gilt
+direct-next/gilt prove examples/unions.gilt
 ```
 
 Each rebuild runs the new scanner, enumerates the scanner rules and proves
 them with Z3. A stale C seed, scanner or table stops publication. If `diff`
-exits successfully, the two stages contain identical files, including all
-seven executables. Both stages could share a compiler bug. Omit
+exits successfully, the two stages contain identical files. `diff` does
+not compare permissions. Both stages could share a compiler bug. Omit
 `--backend direct` for the independent GCC rebuild.
 
 ## Choose a build target

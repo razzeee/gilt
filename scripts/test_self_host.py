@@ -156,20 +156,31 @@ class SelfHost(unittest.TestCase):
     def test_direct_stage(self):
         tools = self.work / "bin"
         tools.mkdir()
-        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc sha256sum".split():
+        for tool in "dirname mktemp mkdir cp chmod mv rm uname cat cmp timeout wc sha256sum sed".split():
             (tools / tool).symlink_to(shutil.which(tool))
-        env = {"PATH": str(tools), "TMPDIR": str(self.work),
-               "GILT_Z3": shutil.which(os.environ.get("GILT_Z3", "z3"))}
-        second = self.work / "second"
-        for driver, output in [(self.tool, self.out), (self.out / "gilt", second)]:
-            built = run(driver, "rebuild", output, "--backend", "direct", env=env, check=True)
+        (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
+        env = {"PATH": str(tools), "TMPDIR": str(self.work)}
+        installed = self.work / "original"
+
+        def rebuild(driver, output):
+            built = run(driver, "rebuild", output, "--backend", "direct",
+                        cwd=self.work, env=env, check=True)
             self.assertIn("backend: direct", built.stderr)
             self.assertIn("passed: 16 solver checks", built.stdout)
-        self.assertEqual({p.name for p in self.out.iterdir()}, {p.name for p in second.iterdir()})
-        for path in self.out.iterdir():
-            other = second / path.name
-            self.assertTrue(path.read_bytes() == other.read_bytes(), path.name)
-            self.assertEqual(os.access(path, os.X_OK), os.access(other, os.X_OK), path.name)
+
+        rebuild(self.tool, installed)
+        moved = installed.rename(self.work / "moved stage")
+        second = self.work / "second"
+        for stage, output in [(moved, self.out), (self.out, second)]:
+            rebuild(stage / "gilt", output)
+            self.assertEqual(moved.lstat().st_mode, output.lstat().st_mode)
+            self.assertEqual({p.name for p in moved.iterdir()}, {p.name for p in output.iterdir()})
+            for path in moved.iterdir():
+                other = output / path.name
+                self.assertFalse(other.is_symlink(), other)
+                self.assertEqual(path.lstat().st_mode, other.lstat().st_mode, other)
+                self.assertTrue(path.read_bytes() == other.read_bytes(), other)
+            self.check_scanner_rules(output)
         for name in "scan rules tables compiler pure lower elf baseline samples project".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
@@ -182,21 +193,36 @@ class SelfHost(unittest.TestCase):
                 stale = shutil.copytree(second, self.work / f"stale-{name}")
                 (stale / artifact).write_bytes(trusted + b"\n")
                 output = self.work / f"rejected-{name}"
-                result = run(stale / "gilt", "rebuild", output, "--backend", "direct", env=env)
+                result = run(stale / "gilt", "rebuild", output, "--backend", "direct",
+                             cwd=self.work, env=env)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 reason = "compiler seed" if name == "compiler" else name
                 self.assertIn(f"stale {reason}", result.stderr)
                 self.assertFalse(output.exists())
+        faulty = shutil.copytree(second, self.work / "faulty")
+        lexer = faulty / "lexer.proof"
+        lexer.write_text(lexer.read_text().replace("byte < 58", "byte < 57"))
+        rejected = self.work / "bad-rule"
+        result = run(faulty / "gilt", "rebuild", rejected, "--backend", "direct",
+                     cwd=self.work, env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("scanner rule enumeration failed: failed ", result.stderr)
+        self.assertIn(" 57 256 0", result.stderr)
+        self.assertFalse(rejected.exists())
         app = self.work / "next"
         transfer = ROOT / "examples/transfer.proof"
-        examples = run(second / "gilt", "samples", transfer, env=env, check=True)
-        self.assertIn("examples passed: 7", examples.stdout)
-        reviewed = transfer.with_suffix(".contracts.json")
-        original = reviewed.read_bytes()
         self.source.write_bytes(transfer.read_bytes())
+        examples = run(second / "gilt", "samples", self.source, cwd=self.work, env=env, check=True)
+        self.assertIn("examples passed: 7", examples.stdout)
+        reviewed = self.work / "transfer.contracts.json"
+        original = transfer.with_suffix(".contracts.json").read_bytes()
+        reviewed.write_bytes(original)
         command = [second / "gilt", "build", self.source, "--baseline", reviewed,
                    "--backend", "direct", "--out", self.work / "transfer"]
-        run(*command, env=env, check=True)
+        run(*command, cwd=self.work, env=env, check=True)
+        inputs, answers = self.transfer_cases()
+        executed = run(self.work / "transfer/program", input=inputs, cwd=self.work, env=env, check=True)
+        self.assertEqual(executed.stdout, answers)
         self.assertEqual(reviewed.read_bytes(), original)
         report = json.loads((self.work / "transfer/build.json").read_bytes())
         self.assertEqual(report["baseline_sha256"], hashlib.sha256(original).hexdigest())
@@ -232,7 +258,7 @@ class SelfHost(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("invalid or unsupported runtime program", result.stderr)
         self.assertFalse(rejected.exists())
-        for name in ("realpath", "sort", "awk", "sed"):
+        for name in ("realpath", "sort", "awk"):
             (tools / name).symlink_to(shutil.which(name))
         self.check_large_image(second / "gilt", env)
         self.check_image_write_failure(second / "gilt", env)
@@ -380,7 +406,9 @@ test exhausted { remaining(5,6)==0 }
                          f"7\n{MAX-7}\n0\n0\n")
 
     def test_scanner_rules_without_compiler(self):
-        stage = self.tool.parent
+        self.check_scanner_rules(self.tool.parent)
+
+    def check_scanner_rules(self, stage):
         events = self.work / "events"
 
         def evaluate(source):
@@ -407,6 +435,12 @@ test exhausted { remaining(5,6)==0 }
                         for x in values)
         self.assertEqual(len(expected), 197888)
         self.assertEqual(list(map(int, result.stdout.splitlines())), expected)
+        answers = self.work / "answers"
+        answers.write_text("".join(f"{int(value)}\n" for value in expected))
+        for mode, name in [("classes", "byte_classes"), ("operators", "operator_pairs"),
+                           ("precedence", "precedence")]:
+            generated = run(stage / "tables", answers, mode, env={"PATH": ""}, check=True)
+            self.assertEqual(generated.stdout.encode(), (stage / f"{name}.in").read_bytes())
         faulty = evaluate("fn high(x:u8)->bool ensures result == (x >= 128); { x > 128 }")
         self.assertEqual(faulty.returncode, 2)
         self.assertEqual(faulty.stdout, "0\n" * 128 + "failed 28 48 128 256 0\n")
