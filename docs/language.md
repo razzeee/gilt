@@ -222,6 +222,53 @@ Passing a baseline from the same agent-editable working tree does not prevent th
 agent from changing both files. The checked-in CI workflow exercises the feature;
 it does not configure repository permissions or establish protected provenance.
 
+### Match a Boolean obligation
+
+The Rust compiler can export the exact inline SMT-LIB queries for one
+function without running Z3. For example, save this as `flag.gilt`:
+
+```text
+fn flag(x: bool) -> bool requires x; ensures result; { x }
+```
+
+Save this independently reviewed contract as `review.json`:
+
+```json
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "functions": {
+    "flag": {
+      "parameters": [["x", "bool"]], "returns": "bool",
+      "requires": ["x"], "ensures": ["result"]
+    }
+  }
+}
+```
+
+```sh
+gilt obligation flag.gilt --function flag --baseline review.json --out flag.json
+gilt obligation flag.gilt --function flag --baseline review.json --check flag.json --json
+```
+
+Version 1 requires Boolean parameters, return type and subexpressions
+throughout the selected body and contracts. It supports Boolean operators
+and conditionals. Calls, arithmetic and tagged values are unsupported.
+The baseline must cover the whole file.
+
+`--check` rebuilds both queries using the current parser, type checker,
+baseline comparison and SMT translator. Those components remain trusted.
+It compares every bundle field, including the semantics, proof mode and
+SHA-256 hashes of the source, reviewed baseline and producer executable.
+Use the same compiler binary. Even whitespace changes to either input
+invalidate the match. The JSON report identifies the exact bundle bytes.
+
+`matched` means the queries agree. The admission query asks whether an
+input satisfies the preconditions. The violation query asks whether a
+precondition can fail to evaluate safely or an admitted input can violate
+the contract. Neither command answers those questions, checks a certificate,
+runs examples or validates generated code. Use `gilt prove` for Z3 verification.
+
 ## CLI and artifacts
 
 ```sh

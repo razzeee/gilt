@@ -369,6 +369,12 @@ Runtime checks remain.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
+- With the Rust compiler, use `gilt obligation FILE --function NAME
+  --baseline TRUSTED.json --out bundle.json` for a call-free function with
+  only Boolean types and expressions. Replace `--out` with `--check` to
+  match the inline admission and violation queries against the same source,
+  reviewed baseline and compiler bytes. `matched` still trusts the SMT
+  translator. It establishes no proof or certificate replay.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.
