@@ -255,7 +255,8 @@ An installed standalone stage also accepts `runtime SOURCE --backend direct
 byte output. It does not support `bytes` buffers or `--verify`.
 Standalone pure builds and direct runtime builds can read files larger
 than 64 KiB. They store up to 65,536 bytes of token text, excluding
-comments and whitespace outside strings.
+comments and whitespace outside strings. Pure builds use this byte budget
+for tokens at any nesting depth. `GILT_TOKEN_BYTES` can lower the budget.
 Keep verified policies in separate files. The policy tools, formatter
 and LSP currently accept only their existing dialects.
 

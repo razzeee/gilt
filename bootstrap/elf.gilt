@@ -22,6 +22,7 @@ program {
     let line_byte = 216;
     let write_text = 217;
     let argument_is = 218;
+    let static_array = 219;
     let uses_lines = 0;
     let stream = 10;
     let darwin_stream = 20;
@@ -185,7 +186,7 @@ program {
             if op > tail_call {
                 if operation == runtime {
                     assert(op > runtime);
-                    assert(op < argument_is+1);
+                    assert(op < static_array+1);
                     if op == assign_slot { op = store_slot; }
                 } else {
                     assert(operation == stream);
@@ -344,7 +345,9 @@ program {
             }
             let declare = op == array;
             if op == byte_array { declare = 1; }
+            if op == static_array { declare = 1; }
             let array_access = declare;
+            if op == static_array { array_access = 0; }
             if op == read_element { array_access = 1; }
             if op == write_element { array_access = 1; }
             if declare {

@@ -832,8 +832,10 @@ It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
 `arg_is`, `write`, `print` and `emit(value)`. Both direct runtime builds
 and pure builds read source files larger than 64 KiB. They store up to
 65,536 bytes of token text. Comments and whitespace outside strings do
-not count. The GCC route for `runtime` fits 65,535 bytes after removing
-comments and collapsing whitespace outside strings.
+not count. Pure builds have no separate limit on token count or nesting
+depth. Set `GILT_TOKEN_BYTES` to a value between 1 and 65536 to restrict
+token storage for pure sources. The GCC route for `runtime` fits 65,535
+bytes after removing comments and collapsing whitespace outside strings.
 
 The direct emitter can store up to two 64 KiB
 blocks of code and headers. Each instruction and its literal data must fit

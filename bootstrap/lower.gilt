@@ -186,6 +186,8 @@ program {
     let line_byte = 216;
     let text = 217;
     let argument_is = 218;
+    let static_array = 219;
+    let repeat_until = 0;
     let words[65536];
     let count = 4;
     let slot[32768];
@@ -230,6 +232,7 @@ program {
             if op == kw_lines {
                 assert(reader == 0 && kind[pos+1] == 40 && kind[pos+2] == number && kind[pos+3] == 41 && kind[pos+4] == 123);
                 reader = 1;
+                if pos > repeat_until { repeat_until = close[pos+4]; }
                 block[close[pos+4]] = pos;
                 words[count] = constant; words[count+1] = value[pos+2];
                 words[count+2] = open_file;
@@ -248,6 +251,7 @@ program {
                     let start = pos;
                     while pos < tokens && kind[pos] != 123 { pos = pos+1; }
                     assert(pos < tokens);
+                    if op == kw_while && pos > repeat_until { repeat_until = close[pos]; }
                     block[close[pos]] = start;
                     right[1] = pos;
                     top = 2;
@@ -288,6 +292,7 @@ program {
                             assert(value[pos+1] > 0 && value[pos+1] <= 65536);
                             address[id] = count;
                             words[count] = array; words[count+1] = value[pos+1];
+                            if pos > repeat_until { words[count] = static_array; }
                             count = count+2;
                             pos = pos+4;
                         } else {

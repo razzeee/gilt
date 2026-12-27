@@ -65,8 +65,8 @@ mv, rm, timeout and wc. Source diagnostics use awk. Proof failures also use sed.
 Use --json for source diagnostics with zero-based byte ranges (end excluded).
 Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
-Pure sources can exceed 64 KiB. Up to 16,360 tokens and 65,536 bytes of
-token text fit. Whitespace and comments do not count toward token storage.
+Pure sources can exceed 64 KiB. Token text can occupy up to 65,536 bytes.
+Set GILT_TOKEN_BYTES to a smaller budget. Whitespace and comments are free.
 
 Direct builds on Linux x86-64 accept up to 256 functions.
 Helpers may follow callers. Entry indices follow source order, start at zero and skip tests.
@@ -270,13 +270,19 @@ diagnostic() {
         }' "$2" >&3
     exit 2
 }
+pure() {
+    budget=${GILT_TOKEN_BYTES:-65536}
+    case "$budget" in *[!0-9]*|??????*) die "invalid GILT_TOKEN_BYTES" ;; esac
+    [ "$budget" -ge 1 ] && [ "$budget" -le 65536 ] || die "invalid GILT_TOKEN_BYTES"
+    "$root/pure" "$1" "$2" "$3" "${4:-0}" "$budget"
+}
 translate() {
     input=${2:-$tmp/input}
     events=${3:-$tmp/events}
     original=${4:-$source}
-    "$root/pure" "$input" "$events" "$1" || {
+    pure "$input" "$events" "$1" || {
         case "$1" in wasm|fmt) mode=diagnose-$1 ;; *) mode=diagnose ;; esac
-        "$root/pure" "$input" "$events" "$mode" > "$tmp/trace" || :
+        pure "$input" "$events" "$mode" > "$tmp/trace" || :
         require_tool diagnostics awk
         awk 'END {print}' "$tmp/trace" > "$tmp/location"
         read -r start end reason < "$tmp/location"
@@ -333,7 +339,7 @@ changed() {
 proof_witness() {
     awk -v stop="$row" '/^\(check-sat\)$/ && ++n==stop {exit} {print}' \
         "$tmp/query.smt2" > "$tmp/model" || return 1
-    "$root/pure" "$tmp/input" "$tmp/events" locate "$1" >> "$tmp/model" || return 1
+    pure "$tmp/input" "$tmp/events" locate "$1" >> "$tmp/model" || return 1
     echo '(check-sat)' >> "$tmp/model"
     echo '(get-value (location))' >> "$tmp/model"
     index=0
@@ -361,7 +367,7 @@ solve_modular() {
 }
 classify_failure() {
     cp "$root/scalar.smt2" "$tmp/query.smt2"
-    "$root/pure" "$tmp/input" "$tmp/events" concrete "$id" >> "$tmp/query.smt2" ||
+    pure "$tmp/input" "$tmp/events" concrete "$id" >> "$tmp/query.smt2" ||
         die "cannot translate concrete query for $fn"
     solve_modular || return 0
     if cmp -s "$tmp/unsat" "$tmp/result"; then
@@ -417,7 +423,7 @@ modular_proof() {
             *) die "unknown proof obligation" ;;
         esac
         cp "$root/scalar.smt2" "$tmp/query.smt2"
-        "$root/pure" "$tmp/input" "$tmp/events" "$mode" "$id" >> "$tmp/query.smt2" ||
+        pure "$tmp/input" "$tmp/events" "$mode" "$id" >> "$tmp/query.smt2" ||
             die "cannot translate $kind of $fn"
         cached=$tmp/$kind.$id
         if [ -n "$recheck" ] && cmp -s "$tmp/query.smt2" "$cached"; then
@@ -800,7 +806,7 @@ project_policy() {
 project_format() {
     if "$root/project" documented "$tmp/input" "$tmp/events" > "$tmp/code" 2>/dev/null &&
        "$root/scan" "$tmp/code" 0 0 > "$tmp/code.events" &&
-       "$root/pure" "$tmp/code" "$tmp/code.events" fmt > "$tmp/formatted" 2>/dev/null &&
+       pure "$tmp/code" "$tmp/code.events" fmt > "$tmp/formatted" 2>/dev/null &&
        cmp -s "$tmp/code" "$tmp/formatted" && cmp -s "$tmp/input" "$tmp/normalized"; then
         phase fmt passed
     else
@@ -856,19 +862,19 @@ project_proof() {
         phase proof blocked
         return
     fi
-    "$root/pure" "$tmp/input" "$tmp/events" contracts > "$tmp/current" &&
+    pure "$tmp/input" "$tmp/events" contracts > "$tmp/current" &&
         "$root/baseline" "$tmp/current" contracts > "$tmp/candidate" || check_finish 3 "cannot compare contracts for $id"
     if ! cmp -s "$tmp/candidate" "$tmp/snapshot"; then
         printf 'issue error contract-changed 0 0 1 1\n%s\nprotected signatures or contracts changed\n' "$id" >> "$tmp/rows"
         phase proof failed
         return
     fi
-    "$root/pure" "$tmp/input" "$tmp/events" locations > "$tmp/locations" || check_finish 3 "cannot locate functions for $id"
+    pure "$tmp/input" "$tmp/events" locations > "$tmp/locations" || check_finish 3 "cannot locate functions for $id"
     awk '$4!="test"' "$tmp/locations" > "$tmp/functions"
     if [ -s "$tmp/functions" ]; then
         solver=${GILT_Z3:-z3}
         cp "$root/scalar.smt2" "$tmp/query.smt2" &&
-            "$root/pure" "$tmp/input" "$tmp/events" proof >> "$tmp/query.smt2" || check_finish 3 "cannot prove $id"
+            pure "$tmp/input" "$tmp/events" proof >> "$tmp/query.smt2" || check_finish 3 "cannot prove $id"
         if ! timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" || [ -s "$tmp/errors" ]; then
             printf 'issue error solver 0 0 1 1\n%s\nZ3 failed or timed out\n' "$id" >> "$tmp/rows"
             phase proof unknown
@@ -927,7 +933,7 @@ trusted_tests() {
         check_finish 2 "$expected must contain only named tests and at least one test"
     cat "$tmp/functions" >> "$tmp/cases" || check_finish 3 "cannot load $id"
     "$root/scan" "$tmp/cases" 0 0 > "$tmp/tokens" || check_finish 3 "cannot scan $expected"
-    if ! "$root/pure" "$tmp/cases" "$tmp/tokens" tests > "$tmp/examples" 2>/dev/null; then
+    if ! pure "$tmp/cases" "$tmp/tokens" tests > "$tmp/examples" 2>/dev/null; then
         [ "$cmd" = verify ] || check_finish 1 "invalid trusted examples in $expected for $id"
         printf 'issue error type 0 0 1 1\n%s\ninvalid trusted examples for %s\n' "$expected" "$id" >> "$tmp/rows"
         phase trusted-examples failed
@@ -1097,7 +1103,7 @@ project_check() {
             LC_ALL=C awk '{print}' "$tmp/input" > "$tmp/normalized"
             project_format
         fi
-        if "$root/pure" "$tmp/input" "$tmp/events" "$operation" > "$tmp/examples" 2>/dev/null; then
+        if pure "$tmp/input" "$tmp/events" "$operation" > "$tmp/examples" 2>/dev/null; then
             if [ "$cmd" = check ]; then
                 printf 'passed\n%s\n' "$id" >> "$tmp/rows"
             else
@@ -1145,7 +1151,7 @@ project_check() {
             complete=0
             status=1
             printf 'failed\n%s\n' "$id" >> "$tmp/rows"
-            "$root/pure" "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
+            pure "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
             "$root/project" diagnostic "$tmp/trace" "$tmp/input" >> "$tmp/rows"
             if [ "$cmd" = verify ]; then
                 for part in lint test proof; do phase "$part" blocked; done
@@ -1259,10 +1265,10 @@ workspace_module() {
         for dep in $imports; do cat "$tmp/header.$dep"; done
     } > "$tmp/input"
     "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || die "cannot scan $file"
-    if "$root/pure" "$tmp/input" "$tmp/events" check >/dev/null 2>&1; then
+    if pure "$tmp/input" "$tmp/events" check >/dev/null 2>&1; then
         "$root/project" signatures "$tmp/local" "$tmp/events" > "$tmp/new"
     else
-        "$root/pure" "$tmp/input" "$tmp/events" workspace > "$tmp/trace" 2>/dev/null || :
+        pure "$tmp/input" "$tmp/events" workspace > "$tmp/trace" 2>/dev/null || :
         "$root/project" diagnostic "$tmp/trace" "$tmp/input" > "$tmp/span"
         { read -r start end line column error; IFS= read -r name; } < "$tmp/span"
         case "$error" in
@@ -1421,7 +1427,7 @@ case ${1:-} in
         fi
         cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
         if [ "$backend" = direct ]; then
-            "$root/pure" "$tmp/input" "$tmp/events" direct > "$tmp/operation" || {
+            pure "$tmp/input" "$tmp/events" direct > "$tmp/operation" || {
                 read -r start end reason < "$tmp/operation" || die "$source: direct lowering failed"
                 diagnostic "$source" "$tmp/input" "$start" "$end" "$reason"
             }

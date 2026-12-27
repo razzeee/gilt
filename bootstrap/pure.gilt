@@ -23,11 +23,13 @@ program {
     let check = arg_is(3,"check") || arg_is(3,"tests") || format || contracts;
     assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review);
     let data[65536];
+    let budget = arg(5);
+    assert(budget > 0 && budget <= 65536);
     let size = 0;
-    let text[16384];
-    let word[16384];
-    let decreases[16384];
-    let spelling[16384];
+    let text[65536];
+    let word[65536];
+    let decreases[65536];
+    let spelling[65536];
     let option_kw = 87344407998318;
     let result_type_kw = 90595682249844;
     let match_kw = 469786452840;
@@ -35,12 +37,11 @@ program {
     let some_kw = 1399811429;
     let ok_kw = 20331;
     let err_kw = 4551282;
-    let first[16384];
-    let last[16384];
-    let prec[16384];
-    let close[16384];
-    let stack[512];
-    let depth = 0;
+    let first[65536];
+    let last[65536];
+    let prec[65536];
+    let close[65536];
+    let opening = 0;
     let tokens = 0;
     let field = 0;
     let start = 0;
@@ -72,19 +73,25 @@ program {
         if field == 0 { start = v; }
         if field == 1 { end = v; }
         if field == 2 {
-            if diagnose && (v || tokens == 16360) { write(start); write(" "); write(end); print(" scan"); }
+            if diagnose && v { write(start); write(" "); write(end); print(" scan"); }
             assert(v <= 1 && start < end);
             assert(v == 0 || (format == 0 && arg_is(3,"diagnose-fmt") == 0));
             if v == 0 {
-                assert(tokens < 16360);
+                if end-start > budget-size {
+                    if diagnose { write(start); write(" "); write(end); print(" token storage exhausted"); }
+                    assert(0);
+                }
                 first[tokens] = start;
                 last[tokens] = end;
+                text[tokens] = size;
+                size = size+(end-start);
                 tokens = tokens+1;
             }
         }
         field = (field + 1) % 3;
     }
     assert(field == 0);
+    if tokens < 65536 { text[tokens] = size; }
     let total_tokens = tokens;
     tokens = 0;
     let line_start = 0;
@@ -93,16 +100,12 @@ program {
             start = first[tokens];
             end = last[tokens];
             assert(start >= line_start && end <= line_start+length);
-            if end-start > 65536-size {
-                if diagnose { write(start); write(" "); write(end); print(" token storage exhausted"); }
-                assert(0);
-            }
             let j = start;
-            while j < end { data[size] = byte(j-line_start); size = size+1; j = j+1; }
-            text[tokens+1] = size;
+            let at = text[tokens];
+            while j < end { data[at] = byte(j-line_start); at = at+1; j = j+1; }
             if diagnose { write(start); write(" "); write(end); print(" scan"); }
             start = text[tokens];
-            end = size;
+            end = at;
             let c = data[start];
             let w = 0;
             if c >= 48 && c <= 57 {
@@ -127,11 +130,12 @@ program {
                     }
                 }
             }
-            if w == 40 || w == 123 { stack[depth] = tokens; depth = depth + 1; }
+            if w == 40 || w == 123 { close[tokens] = opening; opening = tokens+1; }
             if w == 41 || w == 125 {
-                depth = depth - 1;
-                let open = stack[depth];
+                assert(opening > 0);
+                let open = opening-1;
                 assert((w == 41 && word[open] == 40) || (w == 125 && word[open] == 123));
+                opening = close[open];
                 close[open] = tokens;
             }
             if w == 31868 { prec[tokens] = 1; }
@@ -146,12 +150,12 @@ program {
         line_start = line_start+length+1;
     }
     assert(tokens == total_tokens);
-    if diagnose && depth > 0 {
-        write(first[stack[depth-1]]); write(" "); write(last[stack[depth-1]]); print(" unmatched delimiter");
+    if diagnose && opening > 0 {
+        write(first[opening-1]); write(" "); write(last[opening-1]); print(" unmatched delimiter");
     }
-    assert(depth == 0);
-    let declared[16384];
-    let width[16384];
+    assert(opening == 0);
+    let declared[65536];
+    let width[65536];
     let scalar[4];
     let sizes[4];
     sizes[1] = 1; sizes[2] = 8; sizes[3] = 64;
@@ -181,9 +185,9 @@ program {
         }
         scan = scan+1;
     }
-    let functions[16384];
+    let functions[65536];
     let recursive[16384];
-    let tests[16384];
+    let tests[65536];
     let arity[16384];
     let ret[16384];
     let params[16384];
@@ -193,26 +197,28 @@ program {
     let second[16384];
     let param_count = 0;
     let param_name[16384];
-    let left[16384];
-    let right[16384];
-    let operator[16384];
-    let token[16384];
-    let child[16384];
-    let degree[16384];
-    let ty[16384];
-    let want[16384];
-    let literal[16384];
-    let index[16384];
-    let context[16384];
-    let arm_name[16384];
-    let enclosing[16384];
-    let arm_owner[16384];
-    let family[16384];
-    let branch_tag[16384];
-    let cursor[512];
+    let left[65536];
+    let right[65536];
+    let operator[65536];
+    let token[65536];
+    let child[65536];
+    let degree[65536];
+    let ty[65536];
+    let want[65536];
+    let literal[65536];
+    let index[65536];
+    let context[65536];
+    let arm_name[65536];
+    let enclosing[65536];
+    let arm_owner[65536];
+    let family[65536];
+    let branch_tag[65536];
+    let parent[65536];
+    let cursor[65536];
     let pos = 0;
     let total = 0;
     let ir[65536];
+    let branch_at[65536];
     let pc = 0;
     let bits = 8;
     let ordinal[16384];
@@ -226,7 +232,7 @@ program {
     let requires_count[16384];
     let ensures_count[16384];
     let measures[16384];
-    let calls[16384];
+    let calls[65536];
     let order[16384];
     if contracts {
         emit(123); emit(34); write("schema_version"); emit(34); write(":1,");
@@ -845,6 +851,7 @@ program {
                 degree[n] = nodes-base;
                 j = base;
                 while j < nodes {
+                    parent[j] = n;
                     context[j] = 0;
                     if operator[n] == 2 { context[j] = params[offset[index[n]]+(j-base)]; }
                     if (operator[n] == if_kw || operator[n] == 4) && j > base { context[j] = ctx; }
@@ -853,6 +860,7 @@ program {
                 if spec && (ty[n] == small || ty[n] == wide) { ty[n] = 0; }
                 n = n+1;
             }
+            parent[0] = nodes;
             if tail && body { assert(self_call > 0); }
             while n > 0 {
                 n = n-1;
@@ -937,17 +945,17 @@ program {
                     ir[pc] = 51; ir[pc+1] = ordinal[id]; pc = pc+2;
                 }
                 let k = 0;
-                j = header+5;
                 while k < count {
                     let input = params[begin+k];
                     let pair = input < 16;
                     let zero_bits = 0;
+                    let alternate = pc;
                     if pair {
                         zero_bits = sizes[input/4];
                         input = scalar[input%4];
                         ir[pc] = 52; ir[pc+1] = 1; pc = pc+2;
                         ir[pc] = 101; ir[pc+1] = 0; pc = pc+2;
-                        ir[pc] = 33; ir[pc+1] = j*2; pc = pc+2;
+                        ir[pc] = 33; ir[pc+1] = alternate; pc = pc+2;
                     }
                     if input == wide || result_type == wide { bits = 64; }
                     slot = input != result_type || input == boolean;
@@ -960,43 +968,40 @@ program {
                         pc = pc+2;
                     }
                     if pair {
-                        ir[pc] = 34; ir[pc+1] = j*2+1; pc = pc+2;
-                        ir[pc] = 35; ir[pc+1] = j*2; pc = pc+2;
+                        ir[pc] = 34; ir[pc+1] = alternate+1; pc = pc+2;
+                        ir[pc] = 35; ir[pc+1] = alternate; pc = pc+2;
                         ir[pc] = 52; ir[pc+1] = zero_bits; pc = pc+2;
-                        ir[pc] = 35; ir[pc+1] = j*2+1; pc = pc+2;
+                        ir[pc] = 35; ir[pc+1] = alternate+1; pc = pc+2;
                     }
                     arg_at[k] = slots;
                     slots = slots+1+pair;
-                    j = j+width[j]+3;
                     k = k+1;
                 }
                 if framed { ir[pc] = 53; ir[pc+1] = ordinal[id]; pc = pc+2; }
             }
             if direct && (condition || body) && test == 0 {
-                stack[0] = 0;
+                n = 0;
                 cursor[0] = 0;
-                depth = 1;
-                while depth > 0 {
-                    n = stack[depth-1];
-                    let part = cursor[depth-1];
+                while n < nodes {
+                    let part = cursor[n];
                     let op = operator[n];
                     let guarded = op == if_kw || op == 9766 || op == 31868 || op == 4;
-                    let otherwise = (lo+n)*2;
+                    if guarded && part == 1 { branch_at[n] = pc; }
+                    let otherwise = branch_at[n];
                     let done = otherwise+1;
                     if op == 3 && part == 0 { ir[pc] = 12; ir[pc+1] = index[n]; pc = pc+2; }
                     if op == 4 && part == 1 { ir[pc] = 102; ir[pc+1] = n; pc = pc+2; }
                     if guarded && part == 1 { ir[pc] = 33; ir[pc+1] = otherwise; pc = pc+2; }
                     if guarded && part == 2 { ir[pc] = 34; ir[pc+1] = done; ir[pc+2] = 35; ir[pc+3] = otherwise; pc = pc+4; }
                     if part < degree[n] || (guarded && part < 3) {
-                        cursor[depth-1] = part+1;
+                        cursor[n] = part+1;
                         if (op == 31868 && part == 1) || (op == 9766 && part == 2) {
                             ir[pc] = 12; ir[pc+1] = op == 31868; pc = pc+2;
                         } else {
-                            stack[depth] = child[n]+part;
-                            if op == 4 && part { stack[depth] = child[n]+3-part; }
-                            if op == 31868 && part == 2 { stack[depth] = child[n]+1; }
-                            cursor[depth] = 0;
-                            depth = depth+1;
+                            if op == 4 && part { part = 3-part; }
+                            if op == 31868 && part == 2 { part = 1; }
+                            n = child[n]+part;
+                            cursor[n] = 0;
                         }
                     } else {
                         let code = 0;
@@ -1050,7 +1055,7 @@ program {
                             assert(0);
                         }
                         if op != 3 || degree[n] == 0 { ir[pc] = code; ir[pc+1] = value; pc = pc+2; }
-                        depth = depth-1;
+                        n = parent[n];
                     }
                 }
                 if condition { ir[pc] = 12; ir[pc+1] = 1; ir[pc+2] = 58; ir[pc+3] = 0; pc = pc+4; }
@@ -1070,13 +1075,11 @@ program {
                 } else { write("dummy"); }
             }
             if format || (contracts && test == 0 && spec) {
-                stack[0] = 0;
+                n = 0;
                 cursor[0] = 0;
-                depth = 1;
-                while depth > 0 {
-                    n = stack[depth-1];
+                while n < nodes {
                     let op = operator[n];
-                    let part = cursor[depth-1];
+                    let part = cursor[n];
                     let binary = degree[n] == 2 && op != 2;
                     let write_token = 0;
                     if part == 0 {
@@ -1114,14 +1117,13 @@ program {
                             }
                             write(" => ");
                         }
-                        cursor[depth-1] = part+1;
-                        stack[depth] = child[n]+part;
-                        cursor[depth] = 0;
-                        depth = depth+1;
+                        cursor[n] = part+1;
+                        n = child[n]+part;
+                        cursor[n] = 0;
                     } else {
                         if op == 4 || op == if_kw { write(" }"); }
                         if op == 33 || binary || op == 2 || (op == 3 && degree[n] > 0) { write(")"); }
-                        depth = depth-1;
+                        n = parent[n];
                     }
                 }
                 if format {
@@ -1129,14 +1131,12 @@ program {
                 } else { emit(34); }
             }
 	    if smt || js || (native && body) {
-		stack[0] = 0;
+		n = 0;
 		cursor[0] = 0;
-		depth = 1;
-		if omit { depth = 0; }
-		while depth > 0 {
-		    n = stack[depth-1];
+		if omit { n = nodes; }
+		while n < nodes {
 		    let op = operator[n];
-		    let part = cursor[depth-1];
+		    let part = cursor[n];
 		    let loop_root = body && tail && smt == 0 && n == 0;
 		    let update = self_call > 0 && n == self_call && smt == 0;
 		    let arithmetic = op == 43 || op == 45 || op == 42 || op == 47 || op == 37;
@@ -1257,10 +1257,9 @@ program {
 				if op == 15933 { write(">="); }
 			    }
 			}
-			cursor[depth-1] = part+1;
-			stack[depth] = child[n]+part;
-			cursor[depth] = 0;
-			depth = depth+1;
+			cursor[n] = part+1;
+			n = child[n]+part;
+			cursor[n] = 0;
 		    } else {
 			if update {
 			    write("if(next"); write(measure); write(">=a"); write(measure); write(")");
@@ -1296,8 +1295,8 @@ program {
 			    if native { write(";})"); }
 			}
 			if op != 3 && op != 4 && loop_root == 0 && update == 0 && (degree[n] > 0 || op == 2) { write(")"); }
-			depth = depth-1;
-			if depth > 0 && self_call > 0 && stack[depth-1] == self_call && smt == 0 { print(";"); }
+			n = parent[n];
+			if n < nodes && self_call > 0 && n == self_call && smt == 0 { print(";"); }
 		    }
 		}
                 if smt && locate {
@@ -1434,7 +1433,7 @@ program {
             let out = 0;
             while root < seq {
                 path[0] = root;
-                depth = 1;
+                let depth = 1;
                 while depth > 0 {
                     let f = path[depth-1];
                     if state[f] == 0 { state[f] = pre_at[f]; }

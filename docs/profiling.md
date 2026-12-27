@@ -244,9 +244,12 @@ the directory. Neither build needs Rust or Python. Equal output shows
 that these stages reproduce themselves. Keep running the independent
 checks above when you edit the compiler.
 
-The [pure compiler](../bootstrap/pure.gilt) accepts up to 16,360 tokens
-with 65,536 bytes of token text and uses fixed stacks. The reader processes
-one line at a time and skips whitespace and comments when storing tokens.
+The [pure compiler](../bootstrap/pure.gilt) budgets 65,536 bytes for token
+text. Whitespace and comments do not count. Set `GILT_TOKEN_BYTES` to a
+smaller positive number to test exhaustion. The compiler links matching
+delimiters and follows parent nodes when it emits an expression. Neither
+operation needs a separate nesting limit. The direct stage reserves space
+for token and expression tables and touches memory pages as it fills them.
 Bodies, contracts and examples can call functions
 declared later. Proofs follow dependency order. Entry indices and reviewed
 source comparisons follow declaration order. It supports scalar

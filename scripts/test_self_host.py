@@ -163,6 +163,7 @@ class SelfHost(unittest.TestCase):
         for name in ("realpath", "sort", "awk", "sed"):
             (tools / name).symlink_to(shutil.which(name))
         self.check_large_source(second / "gilt", env)
+        self.check_expression_capacity(second / "gilt", env)
         demo = self.work / "demo"
         demo.mkdir()
         (demo / transfer.name).write_bytes(transfer.read_bytes())
@@ -379,7 +380,7 @@ test exhausted { remaining(5,6)==0 }
         { if again {step(next,n,false)} else {n} }
         """)
         events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
-        words = run(stage / "pure", self.source, events, "direct", check=True).stdout.split()
+        words = run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout.split()
         program.write_bytes(subprocess.check_output([stage / "elf", *words], timeout=10))
         program.chmod(0o700)
         self.assertEqual(run(program, input=f"0 {MAX} 0 1\n", check=True).stdout, "0\n")
@@ -624,7 +625,7 @@ test exhausted { remaining(5,6)==0 }
             with self.subTest(body=body):
                 self.source.write_text(f"fn check(x:{arg})->{result} ensures true; {{{body}}}")
                 events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
-                words = run(stage / "pure", self.source, events, "direct", check=True).stdout.split()
+                words = run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout.split()
                 program.write_bytes(subprocess.check_output([stage / "elf", *words], timeout=10))
                 program.chmod(0o700)
                 self.assertEqual(run(program, input=f"0 {safe}\n", check=True).stdout, f"{answer}\n")
@@ -741,6 +742,14 @@ test exhausted { remaining(5,6)==0 }
         self.source.write_text("""program {
             let x = arg(1);
             let a[2];
+            assert(a[0] == 0);
+            let i = 0;
+            while i < 2 {
+                let scratch[2];
+                assert(scratch[1] == 0);
+                scratch[1] = 9;
+                i = i+1;
+            }
             a[0] = x;
             a[1] = (x * 3 + 1) / 2;
             assert(a[1] >= x && x < 256);
@@ -1818,6 +1827,61 @@ process.on('beforeExit', () => {
                          "requires Linux x86-64")
     def test_large_source(self):
         self.check_large_source(self.tool)
+
+    def test_expression_capacity(self):
+        self.check_expression_capacity(self.tool)
+
+    def check_expression_capacity(self, tool, env=None):
+        reviewed = ("fn answer(x:bool)->bool ensures result==true; {true} "
+                    "fn last(x:bool)->bool ensures result==true; {x||true}")
+        self.trusted.write_text(reviewed)
+        args = (tool, "build", self.source, "--baseline", self.trusted, "--backend", "direct")
+
+        def execute(name, expression):
+            self.source.write_text(reviewed.replace("{true}", "{" + expression + "}"))
+            output = self.work / name
+            run(*args, "--out", output, env=env, check=True)
+            self.assertEqual(run(output / "program", input="0 0\n1 0\n", env=env, check=True).stdout,
+                             "1\n1\n")
+
+        for tokens in (16359, 16360, 16361, 32769):
+            pairs, negate = divmod(tokens - 16 - 19 - 2*128 - 1, 2)
+            terms = []
+            for i in range(128):
+                depth = pairs//128 + (i < pairs%128)
+                terms.append("("*depth + "false" + ")"*depth)
+            last = "!false" if negate else "true"
+            execute(f"tokens-{tokens}", "||".join([*terms, last]))
+        original = self.source.read_text()
+        published = self.work / "tokens-32769"
+        rejected = self.work / "failed-expression"
+
+        def contents():
+            return {p.name: p.read_bytes() for p in published.iterdir()}
+
+        before = contents()
+        self.source.write_text(original.replace("x||true", "x||false"))
+        failed = run(*args, "--out", rejected, env=env)
+        self.assertEqual(failed.returncode, 2, failed.stderr)
+        self.assertIn("result==true", failed.stderr)
+        self.assertFalse(rejected.exists())
+        self.source.write_text(original)
+        limited = dict(os.environ if env is None else env, GILT_TOKEN_BYTES="16360")
+        failed = run(*args, "--out", rejected, env=limited)
+        self.assertEqual(failed.returncode, 2, failed.stderr)
+        self.assertIn("token storage exhausted", failed.stderr)
+        self.assertFalse(rejected.exists())
+        self.assertEqual(contents(), before)
+        self.assertEqual(self.trusted.read_text(), reviewed)
+        for depth in (511, 512, 513, 768):
+            execute(f"group-{depth}", "("*(depth-1) + "true" + ")"*(depth-1))
+            execute(f"tree-{depth}", "!"*(depth-1) + ("true" if depth%2 else "false"))
+        zeros = "0"
+        for _ in range(13):
+            zeros = f"({zeros}+{zeros})"
+        self.source.write_text(f"fn sum(x:u8)->u8 {{{zeros}+42}} test last {{sum(0)==42}}")
+        result = run(tool, "samples", self.source, env=env, check=True)
+        self.assertIn("examples passed: 1", result.stdout)
 
     def check_large_source(self, tool, env=None):
         reviewed = "fn answer(x:u8)->u8 ensures result==42; {42}"
