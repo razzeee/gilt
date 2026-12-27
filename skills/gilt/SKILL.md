@@ -207,6 +207,9 @@ Read the initial JSON line, then write one JSON array of changed indices
 per line and read one reply. Notify every changed file. Restart after
 changing the manifest. `errors` maps module indices to diagnostics.
 Only direct signatures cross modules. The service never proves contracts.
+For an initial check with an installed standalone stage, run
+`second/gilt workspace modules.json </dev/null`. Require `typechecked: true`
+and exit 0. Use the production compiler for change notifications.
 
 ## Native programs with runtime checks
 

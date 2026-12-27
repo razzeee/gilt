@@ -15,6 +15,7 @@ usage() {
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
+gilt workspace MODULES.json
 gilt check [PATH] [--edition 1] [--json | --jsonl]
 gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]
 gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]
@@ -27,6 +28,8 @@ gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|w
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
+Workspace checks direct signatures once. Close stdin after the initial JSON line.
+It needs cat, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
 Exhaustive check and test require the production compiler.
 Project check finds gilt.json up to the nearest .git boundary. It checks types
 in each selected program separately. For a file, specify --edition 1 or --jsonl.
@@ -1059,6 +1062,67 @@ project_check() {
     if [ "$incomplete" = 1 ]; then status=3; fi
     check_finish "$status"
 }
+workspace_check() {
+    for tool in cat cp mktemp realpath rm; do require_tool workspace "$tool"; done
+    tmp=$(mktemp -d)
+    base=$(dirname -- "$1")
+    cp -- "$1" "$tmp/manifest" || die "cannot read $1"
+    "$root/project" utf8 "$tmp/manifest" 2>/dev/null || die "cannot read $1 as UTF-8"
+    "$root/baseline" "$tmp/manifest" workspace > "$tmp/modules" 2>/dev/null ||
+        die "invalid workspace manifest: expected files with optional imports of earlier modules"
+    : > "$tmp/paths"
+    while IFS= read -r file && IFS= read -r imports; do
+        case "$file" in /*) path=$file ;; *) path=$base/$file ;; esac
+        path=$(realpath -e -- "$path") || die "cannot resolve module $file"
+        case "$path" in *'
+'*) die "unsupported newline in module path" ;; esac
+        while IFS= read -r previous; do
+            [ "$previous" != "$path" ] || die "duplicate module"
+        done < "$tmp/paths"
+        printf '%s\n' "$path" >> "$tmp/paths"
+    done < "$tmp/modules"
+    checked=0 status=0
+    : > "$tmp/errors"
+    while IFS= read -r file && IFS= read -r imports; do
+        IFS= read -r path <&4
+        error=
+        for dep in $imports; do
+            [ -f "$tmp/header.$dep" ] || error="dependency failed"
+        done
+        if [ -z "$error" ]; then
+            if [ ! -f "$path" ] || ! cp -- "$path" "$tmp/local" ||
+               ! "$root/project" utf8 "$tmp/local" 2>/dev/null; then
+                error="cannot read module as UTF-8"
+            else
+                {
+                    cat "$tmp/local"
+                    printf '\n'
+                    for dep in $imports; do cat "$tmp/header.$dep"; done
+                } > "$tmp/input"
+                "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || die "cannot scan $file"
+                if "$root/pure" "$tmp/input" "$tmp/events" check >/dev/null 2>&1; then
+                    "$root/project" signatures "$tmp/local" "$tmp/events" > "$tmp/header.$checked"
+                else
+                    "$root/pure" "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
+                    "$root/project" diagnostic "$tmp/trace" "$tmp/input" > "$tmp/span"
+                    { read -r start end line column error; IFS= read -r name; } < "$tmp/span"
+                    case "$error" in
+                        'unknown function') error="unknown function \`$name\`" ;;
+                        'invalid or duplicate name') error="duplicate function name" ;;
+                        'type mismatch'|'wrong argument count')
+                            error="incompatible expression types (no implicit integer-width conversions)" ;;
+                    esac
+                fi
+            fi
+        fi
+        if [ -n "$error" ]; then status=1; fi
+        printf '%s\n' "$error" >> "$tmp/errors"
+        checked=$((checked+1))
+    done < "$tmp/modules" 4< "$tmp/paths"
+    "$root/project" workspace "$tmp/errors"
+    if IFS= read -r change || [ -n "$change" ]; then die "unsupported workspace notification"; fi
+    exit "$status"
+}
 tmp= json= build_source=
 exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
@@ -1083,6 +1147,11 @@ case ${1:-} in
         fi
         stage "$2"
         bootstrap "$root/compiler"
+        ;;
+    workspace)
+        if [ "$#" = 2 ] && [ "$2" = --help ]; then usage; exit 0; fi
+        [ "$#" = 2 ] || die "expected MODULES.json"
+        workspace_check "$2"
         ;;
     samples)
         [ "$#" = 2 ] || die "expected SOURCE"

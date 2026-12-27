@@ -54,6 +54,23 @@ without running examples or reading contracts. Use `--edition 1` with an
 explicit file. A file with `--json` alone requests the legacy exhaustive
 check.
 
+To check imports separately from an edition 1 project, list modules in
+dependency order. Each import is the zero-based index of an earlier file.
+Paths are relative to the manifest.
+
+```sh
+printf '%s\n' 'fn id(x:u8)->u8 { x }' > demo/id.gilt
+printf '%s\n' 'fn use_id(x:u8)->u8 { id(x) }' > demo/main.gilt
+printf '%s\n' '[{"file":"id.gilt"},{"file":"main.gilt","imports":[0]}]' > demo/modules.json
+second/gilt workspace demo/modules.json </dev/null
+```
+
+Expect one JSON line with `checked` equal to 2, `typechecked` true and
+`proved` false. Only direct function signatures cross module boundaries.
+The command neither links modules nor proves contracts. The standalone
+stage checks the initial workspace once. Use the production compiler for
+change notifications.
+
 Run named tests without Node or Z3:
 
 ```sh

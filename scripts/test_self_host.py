@@ -971,6 +971,58 @@ process.on('beforeExit', () => {
         self.source.write_text("invalid")
         return nested
 
+    def test_workspace_direct_imports(self):
+        nested = self.project_fixture()
+        manifest = self.work / "modules.json"
+        modules = [{"file": "src/helper.proof"}, {"file": "bridge", "imports": [0]},
+                   {"file": "src/sub/main.gilt", "imports": [1]}]
+        (self.work / "bridge").write_text("fn via(x:u8)->u8 { missing(x) }")
+        for tool in (self.reference(), self.tool):
+            for imports, errors in [([1], {"2": "unknown function `missing`"}), ([0, 1], {})]:
+                modules[2]["imports"] = imports
+                manifest.write_text(json.dumps(modules))
+                result = run(tool, "workspace", manifest, cwd=nested, input="")
+                self.assertEqual(result.returncode, int(bool(errors)), result.stderr)
+                self.assertEqual(json.loads(result.stdout), {
+                    "checked": 3, "errors": errors, "typechecked": not errors, "proved": False})
+            isolated = run(tool, "check", "--json", cwd=nested)
+            self.assertEqual(isolated.returncode, 1)
+            self.assertIn("unknown function", isolated.stdout)
+
+    def test_workspace_dependencies(self):
+        manifest = self.work / "modules.json"
+        modules = [{"file": "a"}, {"file": "b", "imports": [0]},
+                   {"file": "c", "imports": [1]}, {"file": "d", "imports": [0]}]
+        (self.work / "a").write_text("""
+            fn echo(x:Result<bool,u8>)->Result<bool,u8> { x }
+            fn maybe(x:Option<u8>)->Option<u8> { x }
+            fn flag(x:u8)->bool requires x>0; { x==1 }
+            test local { flag(1) }
+        """)
+        (self.work / "b").write_text("fn bad()->bool { flag(true) }")
+        (self.work / "c").write_text("fn blocked()->bool { true }")
+        (self.work / "d").write_text("""
+            fn pass(x:Result<bool,u8>)->Result<bool,u8> { echo(x) }
+            fn wrap(x:Option<u8>)->Option<u8> { maybe(x) }
+            test local { flag(0) }
+        """)
+        for tool in (self.reference(), self.tool):
+            manifest.write_text(json.dumps(modules))
+            result = run(tool, "workspace", manifest, input="")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {
+                "checked": 4, "typechecked": False, "proved": False,
+                "errors": {"1": "incompatible expression types (no implicit integer-width conversions)",
+                           "2": "dependency failed"}})
+            for bad in [[{"file": "a", "imports": [0]}], [{"file": "a"}, {"file": "./a"}],
+                        [{"file": "a", "imports": [1]}, {"file": "b"}],
+                        [{"file": "a", "extra": 1}], [{"file": "missing"}],
+                        [{"file": "a"}, {"file": "b", "imports": ["0"]}]]:
+                manifest.write_text(json.dumps(bad))
+                result = run(tool, "workspace", manifest, input="")
+                self.assertEqual(result.returncode, 2, bad)
+                self.assertEqual(result.stdout, "")
+
     def test_project_test_selection(self):
         nested = self.project_fixture()
         manifest = self.work / "gilt.json"

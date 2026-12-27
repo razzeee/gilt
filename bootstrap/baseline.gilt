@@ -4,7 +4,8 @@ program {
     let policy = arg_is(2,"policy");
     let lookup = arg_is(2,"lookup");
     let keys = arg_is(2,"keys");
-    let manifest = arg_is(2,"manifest") || mappings || failed || policy;
+    let workspace = arg_is(2,"workspace");
+    let manifest = arg_is(2,"manifest") || mappings || failed || policy || workspace;
     let data[65536];
     let size = 0;
     lines(1) {
@@ -117,7 +118,14 @@ program {
                                     pos = pos + 3;
                                 }
                             } else {
-                                assert(token == object || token == array || token == quote || token == 49);
+                                if workspace && token >= 48 && token <= 57 {
+                                    while pos < size && data[pos] >= 48 && data[pos] <= 57 {
+                                        assert(token != 48);
+                                        pos = pos+1;
+                                    }
+                                } else {
+                                    assert(token == object || token == array || token == quote || token == 49);
+                                }
                             }
                             nodes = nodes + 1;
                             value[nodes] = start;
@@ -199,7 +207,56 @@ program {
             node = sibling[node];
         }
     }
-    if manifest && failed == 0 {
+    if workspace {
+        assert(node && data[value[node]] == array);
+        let module = child[node];
+        let index = 0;
+        let file_key = 1718185061;
+        let imports_key = 29675202228155507;
+        while module {
+            assert(data[value[module]] == object);
+            let file = 0;
+            let imports = 0;
+            let field = child[module];
+            while field {
+                let p = key[field];
+                let name = 0;
+                while data[p] {
+                    assert(p-key[field] < 7);
+                    name = name*256+data[p];
+                    p = p+1;
+                }
+                if name == file_key {
+                    assert(data[value[field]] == quote);
+                    file = value[field]+1;
+                } else {
+                    assert(name == imports_key && data[value[field]] == array);
+                    imports = child[field];
+                }
+                field = sibling[field];
+            }
+            assert(file && data[file]);
+            while data[file] { emit(data[file]); file = file+1; }
+            emit(10);
+            while imports {
+                let p = value[imports];
+                assert(data[p] >= 48 && data[p] <= 57);
+                let dep = 0;
+                while data[p] >= 48 && data[p] <= 57 {
+                    dep = dep*10+(data[p]-48);
+                    assert(dep < index);
+                    p = p+1;
+                }
+                write(dep); emit(32);
+                imports = sibling[imports];
+            }
+            emit(10);
+            module = sibling[module];
+            index = index+1;
+        }
+        node = 0;
+    }
+    if manifest && failed == 0 && workspace == 0 {
         assert(node != 0 && data[value[node]] == object);
         let edition_key = 28539376735186798;
         let sources_key = 32492172542698867;
