@@ -19,7 +19,8 @@ gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|a
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 Direct builds on Linux x86-64 accept one function with one argument.
-Use bool, u8 or u64, literals, comparisons and !. Omit requires and decreases.
+Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
+Omit requires and decreases.
 EOF
 }
 value() {

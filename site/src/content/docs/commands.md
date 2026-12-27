@@ -358,7 +358,8 @@ reused solver answers. Unset both cache variables for a clean build.
 
 The standalone direct backend accepts one function with one argument.
 Use `bool`, `u8` or `u64` for the argument and result. The body can use the
-argument, literals, comparisons and `!`. Omit `requires` and `decreases`.
+argument, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
+with `+`, `-`, `*`, `/` and `%`. Omit `requires` and `decreases`.
 Use a separate reviewed source file to build without Node.
 
 ```sh
@@ -370,6 +371,22 @@ printf '0 4294967296\n0 4294967297\n' | high/program
 
 The program prints `0` and `1` on separate lines. These two inputs check
 that the executable distinguishes adjacent values above the `u32` maximum.
+
+`if` evaluates only the selected branch. `&&` and `||` skip the right
+operand when the left operand determines the result. For example:
+
+```sh
+echo 'fn divides(x:u8)->bool ensures result==(x!=0 && 100%x==0); {x!=0 && 100%x==0}' > divides-review.gilt
+cp divides-review.gilt divides.gilt
+gilt build divides.gilt --baseline divides-review.gilt --backend direct --out divides
+printf '0 0\n0 4\n0 3\n' | divides/program
+```
+
+The program prints `0`, `1` and `0`. At zero it skips the remainder.
+The build rejects reachable overflow, underflow and division or remainder
+by zero. The executable retains these checks and exits with status 3 if
+one fails. Contract arithmetic uses mathematical integers, so `x+1>x`
+holds even at the maximum `u64` value.
 
 The initial C bootstrap and C
 rebuilds need GCC. An installed Linux x86-64 stage can rebuild without

@@ -200,6 +200,12 @@ class SelfHost(unittest.TestCase):
             ("u64", "bool", "x > 9223372036854775808", wide, lambda x: x > 2**63),
             ("u64", "bool", "(x == 18446744073709551615) != false", wide, lambda x: x == MAX),
             ("u64", "bool", "true", wide, lambda x: True),
+            ("u8", "u8", "if x==0 {255} else {x-1}", range(256), lambda x: (x-1) % 256),
+            ("u8", "bool", "x!=0 && 100/x>1", range(256), lambda x: 1 <= x <= 50),
+            ("u8", "bool", "x==0 || 100%x==0", range(256), lambda x: x == 0 or 100 % x == 0),
+            ("u8", "bool", "x!=0 && 100%x==0", range(256),
+             lambda x: x in (1, 2, 4, 5, 10, 20, 25, 50, 100)),
+            ("u64", "u64", f"if x=={MAX} {{0}} else {{x+1}}", wide, lambda x: (x+1) % 2**64),
         ]:
             with self.subTest(body=body, arg=arg):
                 source = f"fn scalar(x:{arg})->{result} ensures result==({body}); {{{body}}}"
@@ -214,6 +220,45 @@ class SelfHost(unittest.TestCase):
                 invalid = {"bool": 2, "u8": 256, "u64": MAX + 1}[arg]
                 self.assertEqual(run(program, input=f"0 {invalid}\n").returncode, 4)
                 shutil.rmtree(self.out)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_checked_arithmetic(self):
+        env = self.direct_env()
+        contract = "fn restore(x:u64)->u64 ensures result==x && result+1>x; "
+        self.trusted.write_text(contract + "{x}")
+        self.source.write_text(contract + "{(x/2)*2+x%2}")
+        self.build(("--backend", "direct"), env=env, check=True)
+        values = [0, 1, 2, 255, 256, 2**63, MAX - 1, MAX]
+        records = "".join(f"0 {x}\n" for x in values)
+        result = run(self.out / "program", input=records, env=env, check=True)
+        self.assertEqual(result.stdout, "".join(f"{x}\n" for x in values))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_arithmetic_traps_only_when_evaluated(self):
+        stage = self.tool.parent
+        events = self.work / "events"
+        program = self.work / "program"
+        for arg, result, body, safe, answer, unsafe in [
+            ("bool", "u8", "if x {1/0} else {7}", 0, 7, 1),
+            ("bool", "bool", "x && 1/0==0", 0, 0, 1),
+            ("bool", "bool", "x || 1%0==0", 1, 1, 0),
+            ("bool", "u8", "if x {if !x {1/0} else {7}} else {1/0}", 1, 7, 0),
+            ("u8", "u64", "if x+1>0 {256} else {0}", 254, 256, 255),
+            ("u8", "u8", "x-1", 1, 0, 0),
+            ("u64", "u64", "x+1", MAX-1, MAX, MAX),
+            ("u64", "u64", "x*2", MAX//2, MAX-1, 2**63),
+        ]:
+            with self.subTest(body=body):
+                self.source.write_text(f"fn check(x:{arg})->{result} ensures true; {{{body}}}")
+                events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
+                words = run(stage / "pure", self.source, events, "direct", check=True).stdout.split()
+                program.write_bytes(subprocess.check_output([stage / "elf", *words], timeout=10))
+                program.chmod(0o700)
+                self.assertEqual(run(program, input=f"0 {safe}\n", check=True).stdout, f"{answer}\n")
+                trapped = run(program, input=f"0 {unsafe}\n")
+                self.assertEqual((trapped.returncode, trapped.stdout), (3, ""))
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -268,11 +313,12 @@ class SelfHost(unittest.TestCase):
         self.assertIn("proof failed", failed.stderr)
         self.assertNotEqual(failed.returncode, 0)
         self.assertFalse(self.out.exists())
-        self.source.write_text(reviewed.replace("{x}", "{x+0}"))
-        failed = run(*command)
-        self.assertIn("direct: unsupported expression at bytes 38..41", failed.stderr)
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertFalse(self.out.exists())
+        for body in ["(x+1)-1", "if x==0 {1/x} else {x}"]:
+            self.source.write_text(reviewed.replace("{x}", "{" + body + "}"))
+            failed = run(*command)
+            self.assertIn("proof failed", failed.stderr)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse(self.out.exists())
         failed = run(*command, "--target", "native", "--target", "web")
         self.assertIn("unsupported backend direct", failed.stderr)
         self.assertNotEqual(failed.returncode, 0)

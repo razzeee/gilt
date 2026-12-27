@@ -785,20 +785,52 @@ program {
                     n = stack[depth-1];
                     let part = cursor[depth-1];
                     let op = operator[n];
-                    if part < degree[n] {
+                    let guarded = op == if_kw || op == 9766 || op == 31868;
+                    let otherwise = n*2;
+                    let done = otherwise+1;
+                    if guarded && part == 1 {
+                        instructions[used] = 33;
+                        instructions[used+1] = otherwise;
+                        used = used+2;
+                    }
+                    if guarded && part == 2 {
+                        instructions[used] = 34;
+                        instructions[used+1] = done;
+                        instructions[used+2] = 35;
+                        instructions[used+3] = otherwise;
+                        used = used+4;
+                    }
+                    if part < degree[n] || (guarded && part < 3) {
                         cursor[depth-1] = part+1;
-                        stack[depth] = child[n]+part;
-                        cursor[depth] = 0;
-                        depth = depth+1;
+                        if (op == 31868 && part == 1) || (op == 9766 && part == 2) {
+                            instructions[used] = 12;
+                            instructions[used+1] = op == 31868;
+                            used = used+2;
+                        } else {
+                            stack[depth] = child[n]+part;
+                            if op == 31868 && part == 2 { stack[depth] = child[n]+1; }
+                            cursor[depth] = 0;
+                            depth = depth+1;
+                        }
                     } else {
                         let code = 0;
                         let value = 0;
+                        if guarded { code = 35; value = done; }
                         if op == 1 {
                             code = 11;
                             if slot { code = 31; value = index[n]; }
                         }
                         if op == number { code = 12; value = literal[n]; }
                         if op == true_kw || op == false_kw { code = 12; value = op == true_kw; }
+                        if op == 43 { code = 13; }
+                        if op == 45 { code = 14; }
+                        if op == 42 { code = 15; }
+                        if op == 47 { code = 16; }
+                        if op == 37 { code = 17; }
+                        if code >= 13 && code <= 17 {
+                            value = 8;
+                            if ty[n] == wide { value = 64; }
+                        }
                         if op == 33 {
                             instructions[used] = 12;
                             instructions[used+1] = 0;

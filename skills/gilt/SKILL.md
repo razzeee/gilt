@@ -389,7 +389,8 @@ Runtime checks remain.
   64 MiB. Check `native.cache_retained_bytes` after eviction.
   The standalone direct backend accepts one function with one argument.
   Use `bool`, `u8` or `u64` for the argument and result. The body can use
-  the argument, literals, comparisons and `!`. Omit `requires` and `decreases`.
+  the argument, literals, checked arithmetic, comparisons, `!`, `if`, `&&`
+  and `||`. Only evaluated branches can trap. Omit `requires` and `decreases`.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
   x86-64 executable with one `u8` argument and a `u8` or `bool` result.
   Use one function without calls or `requires`. The checker compares branches,
