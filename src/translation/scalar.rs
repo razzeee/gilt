@@ -55,6 +55,11 @@ pub(super) fn divergence<'a>(
                 return Some(bad);
             }
         }
+        Kind::Call(_, args) => {
+            if let Some(bad) = args.iter().find_map(visit) {
+                return Some(bad);
+            }
+        }
         Kind::Not(x) => {
             if let Some(bad) = visit(x) {
                 return Some(bad);

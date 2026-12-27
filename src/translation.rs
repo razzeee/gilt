@@ -68,6 +68,9 @@ fn check(
         "expected one function with one u8 or 1 to 16 u64 arguments and a matching integer or bool result",
     );
     let [f] = program.functions.as_slice() else {
+        if program.functions.len() >= 2 && program.functions.iter().all(wide::signature) {
+            return wide::calls::check(program, elf, report, start, timeout);
+        }
         return Err(unsupported);
     };
     if matches!(
@@ -76,10 +79,7 @@ fn check(
     ) {
         return tagged::check(f, elf, report, start, timeout);
     }
-    if (1..=16).contains(&f.params.len())
-        && f.params.iter().all(|(_, ty)| *ty == Type::U64)
-        && matches!(f.returns, Type::U64 | Type::Bool)
-    {
+    if wide::signature(f) {
         report["protocol"] = format!(
             "one decimal record per process: 0{} followed by LF and EOF",
             " <u64>".repeat(f.params.len())

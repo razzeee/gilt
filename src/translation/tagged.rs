@@ -222,13 +222,9 @@ impl Decoder<'_> {
         if self.pc != print {
             return Err(UNKNOWN);
         }
-        let (digits, write) = wide::PRINT.split_at(34);
-        self.expect(digits)?;
-        self.expect(&[
-            0x41, 0x83, 0xf8, 2, 0x0f, 0x84, 15, 0, 0, 0, 0x48, 0x83, 0xee, 2, 0x41, 0x80, 0xc0,
-            48, 0x44, 0x88, 6, 0xc6, 0x46, 1, 32,
-        ])?;
-        self.jump(write, 0)?;
+        self.expect(wide::CONVERT)?;
+        self.expect(wide::calls::OUTPUT_TAG)?;
+        self.jump(wide::WRITE, 0)?;
         if self.pc != invalid {
             return Err(UNKNOWN);
         }
