@@ -223,6 +223,27 @@ class SelfHost(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_direct_helper_calls(self):
+        env = self.direct_env()
+        self.trusted.write_text("""
+            fn gap(x:u64,y:u64)->u64 ensures result==(if x>y {x-y} else {0});
+            {if x>y {x-y} else {0}}
+            test empty { gap(3,8)==0 }
+            fn pick(a:u64,flag:bool,b:u64,k:u8)->u64
+            ensures result==(if flag && k>2 {a} else {b});
+            {if flag && k>2 {a} else {b}}
+            fn combine(x:u64,y:u64,z:u64)->u64
+            {pick(gap(gap(x,y),z),y>z,gap(z,y),3)}
+        """)
+        self.source.write_bytes(self.trusted.read_bytes())
+        self.build(("--backend", "direct"), env=env, check=True)
+        records = ("2 100 19 7\n0 4 9\n1 37 1 98 2\n0 45 13\n"
+                   "2 100 7 19\n1 37 1 98 3\n2 18446744073709551615 8 2\n")
+        result = run(self.out / "program", input=records, env=env, check=True)
+        self.assertEqual(result.stdout, "74\n0\n98\n32\n12\n37\n18446744073709551605\n")
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_checked_arithmetic(self):
         env = self.direct_env()
         contract = "fn restore(x:u64)->u64 ensures result==x && result+1>x; "

@@ -42,6 +42,7 @@ program {
     let number = 256;
     let names = 100000;
     let fn_kw = 26222;
+    let declarations = 0;
     let test_kw = 1952805748;
     let if_kw = 26982;
     let else_kw = 1701606245;
@@ -109,6 +110,7 @@ program {
                 if w == 60 || w == 62 || w == 15421 || w == 15933 { prec[tokens] = 4; }
                 if w == 43 || w == 45 { prec[tokens] = 5; }
                 if w == 42 || w == 47 || w == 37 { prec[tokens] = 6; }
+                if w == fn_kw { declarations = declarations+1; }
                 word[tokens] = w;
                 tokens = tokens + 1;
             }
@@ -177,6 +179,8 @@ program {
     let instructions[65536];
     let used = 0;
     let bits = 8;
+    let framed = declarations > 1;
+    let ordinal[16384];
     let entry[16384];
     let is_test[16384];
     let seq = 0;
@@ -205,6 +209,7 @@ program {
         } else {
             assert(functions[name] == 0 && word[pos] == 40);
             entry[total] = id;
+            ordinal[id] = total;
             total = total + 1;
             pos = pos + 1;
             while word[pos] != 41 {
@@ -764,19 +769,38 @@ program {
                 n = n+1;
             }
             if direct && body && test == 0 {
-                if total != 1 || count != 1 || params[begin] < 16 || result_type < 16 || before != 0 || tail {
-                    print("direct: expected one unary scalar function without requires or decreases");
+                if result_type < 16 || before != 0 || tail {
+                    print("direct: expected scalar functions without requires or decreases");
                     assert(0);
                 }
-                let input = params[begin];
-                if input == wide || result_type == wide { bits = 64; }
-                let slot = input != result_type || input == boolean;
-                if slot {
-                    instructions[0] = 30;
-                    instructions[1] = 8;
-                    if input == boolean { instructions[1] = 1; }
-                    if input == wide { instructions[1] = 64; }
-                    used = 2;
+                if count != 1 { framed = 1; }
+                if framed {
+                    if total > 256 { print("direct: at most 256 entries"); assert(0); }
+                    instructions[used] = 51;
+                    instructions[used+1] = ordinal[id];
+                    used = used+2;
+                }
+                let slot = 0;
+                let k = 0;
+                while k < count {
+                    let input = params[begin+k];
+                    if input < 16 { print("direct: expected scalar arguments"); assert(0); }
+                    if input == wide || result_type == wide { bits = 64; }
+                    slot = input != result_type || input == boolean;
+                    if framed || slot {
+                        instructions[used] = 30;
+                        if framed { instructions[used] = 52; }
+                        instructions[used+1] = 8;
+                        if input == boolean { instructions[used+1] = 1; }
+                        if input == wide { instructions[used+1] = 64; }
+                        used = used+2;
+                    }
+                    k = k+1;
+                }
+                if framed {
+                    instructions[used] = 53;
+                    instructions[used+1] = ordinal[id];
+                    used = used+2;
                 }
                 stack[0] = 0;
                 cursor[0] = 0;
@@ -786,7 +810,7 @@ program {
                     let part = cursor[depth-1];
                     let op = operator[n];
                     let guarded = op == if_kw || op == 9766 || op == 31868;
-                    let otherwise = n*2;
+                    let otherwise = (header+n)*2;
                     let done = otherwise+1;
                     if guarded && part == 1 {
                         instructions[used] = 33;
@@ -819,7 +843,9 @@ program {
                         if op == 1 {
                             code = 11;
                             if slot { code = 31; value = index[n]; }
+                            if framed { code = 54; value = count-1-index[n]; }
                         }
+                        if op == 2 { code = 56; value = ordinal[index[n]]; }
                         if op == number { code = 12; value = literal[n]; }
                         if op == true_kw || op == false_kw { code = 12; value = op == true_kw; }
                         if op == 43 { code = 13; }
@@ -854,6 +880,11 @@ program {
                         used = used+2;
                         depth = depth-1;
                     }
+                }
+                if framed {
+                    instructions[used] = 57;
+                    instructions[used+1] = count;
+                    used = used+2;
                 }
             }
             if pass == 0 && body { write("dummy"); }
@@ -1182,7 +1213,8 @@ program {
         if bits == 8 && used == 2 {
             write(instructions[0]-10); write(" "); print(instructions[1]);
         } else {
-            write("10 "); write(bits); write(" "); write(used/2);
+            if framed { write("100 "); write(total); } else { write("10 "); write(bits); }
+            write(" "); write(used/2);
             let i = 0;
             while i < used { write(" "); write(instructions[i]); i = i+1; }
             print("");

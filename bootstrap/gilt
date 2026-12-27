@@ -18,7 +18,8 @@ gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
-Direct builds on Linux x86-64 accept one function with one argument.
+Direct builds on Linux x86-64 accept up to 256 scalar functions.
+Declare helpers before callers. Entry indices start at zero and skip tests.
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
 Omit requires and decreases.
 EOF

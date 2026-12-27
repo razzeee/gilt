@@ -356,21 +356,25 @@ absolute path to a directory you own with mode 0700. Anyone who can
 write there can supply proof results. Check `proof.persistent_hits` for
 reused solver answers. Unset both cache variables for a clean build.
 
-The standalone direct backend accepts one function with one argument.
-Use `bool`, `u8` or `u64` for the argument and result. The body can use the
-argument, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
+The standalone direct backend accepts up to 256 functions. Declare helpers
+before callers. Use `bool`, `u8` or `u64` for arguments and results. The body
+can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
 with `+`, `-`, `*`, `/` and `%`. Omit `requires` and `decreases`.
 Use a separate reviewed source file to build without Node.
 
 ```sh
-echo 'fn high(x:u64)->bool ensures result==(x>4294967296); {x>4294967296}' > reviewed.gilt
+cat > reviewed.gilt <<'EOF'
+fn above(x:u64,limit:u64)->bool ensures result==(x>limit); {x>limit}
+fn high(x:u64)->bool ensures result==(x>4294967296); {above(x,4294967296)}
+EOF
 cp reviewed.gilt high.gilt
 gilt build high.gilt --baseline reviewed.gilt --backend direct --out high
-printf '0 4294967296\n0 4294967297\n' | high/program
+printf '0 4294967296 4294967296\n1 4294967297\n' | high/program
 ```
 
-The program prints `0` and `1` on separate lines. These two inputs check
-that the executable distinguishes adjacent values above the `u32` maximum.
+Start each record with the function's zero-based declaration index, then
+give its arguments in order. Tests take no index. Here `above` prints `0`
+for equal values and `high` prints `1` for the next larger value.
 
 `if` evaluates only the selected branch. `&&` and `||` skip the right
 operand when the left operand determines the result. For example:
