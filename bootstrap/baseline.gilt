@@ -1,4 +1,5 @@
 program {
+    let manifest = arg_is(2,"manifest");
     let data[65536];
     let size = 0;
     lines(1) {
@@ -56,9 +57,21 @@ program {
                                 c = c * 16 + h - 48;
                                 pos = pos + 1;
                             }
+                            if manifest && c >= 128 {
+                                assert(c < 55296 || c >= 57344);
+                                if c < 2048 {
+                                    data[end] = 192 + c/64;
+                                } else {
+                                    data[end] = 224 + c/4096;
+                                    end = end+1;
+                                    data[end] = 128 + (c/64)%64;
+                                }
+                                end = end+1;
+                                c = 128 + c%64;
+                            }
                         } else { assert(c == 47 || c == 92 || c == quote); }
                     }
-                    assert(c >= 32 && c < 127);
+                    assert(c >= 32 && (manifest || c < 127));
                     data[end] = c;
                     end = end + 1;
                 }
@@ -89,7 +102,18 @@ program {
                             assert(token == 58);
                             state = need_value;
                         } else {
-                            assert(token == object || token == array || token == quote || token == 49);
+                            if manifest && (token == 116 || token == 102 || token == 110) {
+                                if token == 102 {
+                                    assert(data[pos] == 97 && data[pos+1] == 108 && data[pos+2] == 115 && data[pos+3] == 101);
+                                    pos = pos + 4;
+                                } else {
+                                    if token == 116 { assert(data[pos] == 114 && data[pos+1] == 117 && data[pos+2] == 101); }
+                                    else { assert(data[pos] == 117 && data[pos+1] == 108 && data[pos+2] == 108); }
+                                    pos = pos + 3;
+                                }
+                            } else {
+                                assert(token == object || token == array || token == quote || token == 49);
+                            }
                             nodes = nodes + 1;
                             value[nodes] = start;
                             key[nodes] = pending;
@@ -133,6 +157,95 @@ program {
     }
     assert(state == complete && depth == 0);
     let node = child[0];
+    if manifest {
+        assert(node != 0 && data[value[node]] == object);
+        let edition_key = 28539376735186798;
+        let sources_key = 32492172542698867;
+        let verify_key = 130178083284601;
+        let lint_key = 1818848884;
+        let proof_key = 482956242790;
+        let required = 8243119442065778020;
+        let edition = 0;
+        let sources = 0;
+        let verify = 0;
+        let lint = 0;
+        let contracts = 0;
+        let proof = 0;
+        let owner = node;
+        let section = 0;
+        while section < 3 {
+            let field = child[owner];
+            while owner != 0 && field != 0 {
+                let part[4];
+                let i = 0;
+                let p = key[field];
+                while i < 4 {
+                    part[i] = 0;
+                    let stop = p + 8;
+                    while p < stop && data[p] != 0 {
+                        part[i] = part[i] * 256 + data[p];
+                        p = p + 1;
+                    }
+                    i = i + 1;
+                }
+                assert(data[p] == 0);
+                let name = part[0];
+                let tag = data[value[field]];
+                let paths = 0;
+                let flag = tag == 116 || tag == 102;
+                if section == 0 {
+                    let benchmarks = name == 7090194561597530482 && part[1] == 27507;
+                    assert(name == edition_key || name == sources_key || name == verify_key || name == lint_key || benchmarks);
+                    if name == edition_key { assert(tag == 49); edition = 1; }
+                    if name == verify_key { assert(tag == object); verify = field; }
+                    if name == lint_key { assert(tag == object); lint = field; }
+                    if name == sources_key || benchmarks { assert(tag == array); paths = 1; }
+                    if name == sources_key { sources = child[field]; }
+                }
+                if section == 1 {
+                    let contracts_key = name == 7165066978583995252 && part[1] == 115;
+                    let examples = name == 7311701117701481843 && part[1] == 0;
+                    let deny_warnings = name == 7234309843876672110 && part[1] == 1768843123;
+                    assert(contracts_key || examples || name == proof_key || deny_warnings);
+                    if contracts_key { assert(tag == quote); contracts = 1; }
+                    if examples { assert(tag == object || tag == 110); paths = 1; }
+                    if deny_warnings { assert(flag); }
+                    if name == proof_key {
+                        assert(tag == quote);
+                        p = value[field]+1;
+                        let word = 0;
+                        while data[p] != 0 { word = word*256 + data[p]; p = p+1; }
+                        assert(word == required);
+                        proof = 1;
+                    }
+                }
+                if section == 2 {
+                    let deny_comments = name == 7234309843542044013 && part[1] == 1701737587;
+                    let deny_implementation = name == 7234309843642577004 && part[1] == 7308609295365534825 && part[2] == 8029429331504489838 && part[3] == 29811;
+                    assert(flag && (deny_comments || deny_implementation));
+                }
+                if paths {
+                    let item = child[field];
+                    while item != 0 {
+                        assert(data[value[item]] == quote);
+                        item = sibling[item];
+                    }
+                }
+                field = sibling[field];
+            }
+            section = section + 1;
+            owner = verify;
+            if section == 2 { owner = lint; }
+        }
+        assert(edition && sources && verify && contracts && proof);
+        while sources != 0 {
+            let p = value[sources]+1;
+            while data[p] != 0 { emit(data[p]); p = p+1; }
+            emit(10);
+            sources = sibling[sources];
+        }
+        node = 0;
+    }
     while node != 0 || depth > 0 {
         if node == 0 {
             node = stack[depth];

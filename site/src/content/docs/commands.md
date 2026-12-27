@@ -29,9 +29,30 @@ second/gilt prove examples/unions.gilt
 ```
 
 The second compiler checks the union example with Z3. It can build
-single-file programs without Cargo. Use the Cargo build for the project
-commands on this page. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
+single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
+
+To try an edition 1 project, use a new directory:
+
+```sh
+mkdir -p demo/src
+cp examples/transfer.proof demo/src/
+printf '%s\n' '{"edition":1,"sources":["src"],"verify":{"contracts":"contracts.json","proof":"required"}}' > demo/gilt.json
+(cd demo/src && ../../second/gilt check --jsonl)
+second/gilt check demo/src/transfer.proof --edition 1
+```
+
+`check` searches for the nearest `gilt.json` up to and including the
+directory containing `.git`. A directory argument selects listed sources
+under that directory. Each `.gilt` or `.proof` file gets its own `types`
+result. Files cannot call functions in other files. Check the final JSONL
+summary for exit 0. Exit 1 means a check failed, 2 means an invalid command
+or project, and 3 means the run was incomplete.
+
+The standalone check uses `realpath`, `sort` and `awk`. It checks types
+without running examples or reading contracts. Use `--edition 1` with an
+explicit file. A file with `--json` alone requests the legacy exhaustive
+check. Use the Cargo build for exhaustive checks and other project commands.
 
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,

@@ -246,8 +246,10 @@ and uses fixed stacks. Bodies, contracts and examples can call functions
 declared later. Proofs follow dependency order. Entry indices and reviewed
 source comparisons follow declaration order. It supports scalar
 types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses
-files with comments. Use the Rust compiler for projects, modular proofs,
-editor commands and `runtime --verify`.
+files with comments. `second/gilt check` type-checks each source in the
+nearest edition 1 project. Use `second/gilt check examples/transfer.proof
+--edition 1` for one file. Use the Rust compiler for other project commands,
+modular proofs, editor commands and `runtime --verify`.
 
 Run the named examples without Node, Z3 or a native toolchain:
 

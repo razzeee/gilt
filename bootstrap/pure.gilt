@@ -14,7 +14,7 @@ program {
     let samples = arg_is(3,"samples");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-fmt");
     let ordered = arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
-    assert(ordered || js || direct || baseline || contracts || format || samples || diagnose || locate || review);
+    assert(ordered || js || direct || baseline || contracts || format || samples || diagnose || locate || review || arg_is(3,"check"));
     let data[65536];
     let size = 0;
     lines(1) {
@@ -307,7 +307,7 @@ program {
         order[id] = id;
         pos = close[pos]+1;
     }
-    assert(total > 0);
+    assert(total > 0 || arg_is(3,"check"));
     let framed = total > 1;
     let next = 0;
     let resolved = 0;

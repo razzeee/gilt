@@ -22,7 +22,11 @@ needs Node. `second/gilt samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers. It checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
-Use the Cargo build for project commands and `runtime --verify`.
+In an edition 1 project, run the installed stage's `gilt check --json`
+to check each source separately. With `--jsonl`, require a final summary
+with exit 0. Use `second/gilt check examples/transfer.proof --edition 1`
+to check one file. These checks cover types only. Use the Cargo build
+for other project commands and `runtime --verify`.
 
 Use `second/gilt prove examples/broken.proof --json` to inspect a failure.
 Standalone `prove` and `build` report source errors with `source`, `start`,

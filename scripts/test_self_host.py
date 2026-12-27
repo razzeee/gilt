@@ -96,7 +96,7 @@ class SelfHost(unittest.TestCase):
             other = second / path.name
             self.assertTrue(path.read_bytes() == other.read_bytes(), path.name)
             self.assertEqual(os.access(path, os.X_OK), os.access(other, os.X_OK), path.name)
-        for name in "scan rules tables compiler pure lower elf baseline samples".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -152,6 +152,13 @@ class SelfHost(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn(error, result.stderr)
             self.assertFalse(rejected.exists())
+        for name in ("realpath", "sort", "awk"):
+            (tools / name).symlink_to(shutil.which(name))
+        nested = self.project_fixture()
+        checked = run(second / "gilt", "check", "--json", cwd=nested, env=env)
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        self.assertEqual([row["id"] for row in json.loads(checked.stdout)["results"]
+                          if row["phase"] == "types"], ["src/helper.proof", "src/sub/main.gilt"])
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -924,6 +931,129 @@ process.on('beforeExit', () => {
         self.assertEqual(run(self.out / "program", input="1 256\n").returncode, 4)
         self.assertNotEqual(self.build().returncode, 0)
         run("node", self.out / "program.mjs", check=True)
+
+    def project_fixture(self):
+        nested = self.work / "src/sub"
+        nested.mkdir(parents=True)
+        manifest = {"edition": 1, "sources": ["src", "src/sub/main.gilt"],
+                    "lint": {"denyImplementationComments": False},
+                    "verify": {"contracts": "contracts.json", "proof": "required",
+                               "denyWarnings": True, "examples": {"src/helper.proof": "tests"}}}
+        (self.work / "gilt.json").write_text(json.dumps(manifest))
+        main = nested / "main.gilt"
+        main.write_text("fn a(x:u8)->u8 { missing(x) }")
+        (nested.parent / "helper.proof").write_text("fn missing(x:u8)->u8 { x }")
+        (nested / ".hidden.gilt").write_text("invalid")
+        self.source.write_text("invalid")
+        return nested
+
+    def test_project_check(self):
+        nested = self.project_fixture()
+        for tool in (self.tool, self.reference()):
+            result = run(tool, "check", "--json", cwd=nested)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "failed")
+            helper, error, caller = report["results"]
+            self.assertEqual(helper, {"phase": "types", "id": "src/helper.proof", "status": "passed"})
+            self.assertEqual(caller, {"phase": "types", "id": "src/sub/main.gilt", "status": "failed"})
+            self.assertEqual(error["diagnostic"], {
+                "code": "name", "message": "unknown function `missing`",
+                "start": 17, "end": 27, "counterexample": None})
+            self.assertEqual((error["id"], error["line"], error["column"]), (caller["id"], 1, 18))
+            events = [json.loads(row) for row in run(tool, "check", ".", "--jsonl", cwd=nested).stdout.splitlines()]
+            self.assertEqual([row["event"] for row in events], ["diagnostic", "result", "summary"])
+            self.assertEqual(events[0]["result"], error)
+            self.assertEqual(events[1]["result"], caller)
+            self.assertEqual(events[-1], {"event": "summary", "command": "check", "exit": 1,
+                                           "rerun": ["gilt", "check", ".", "--jsonl"],
+                                           "schema_version": 2, "status": "failed"})
+        (nested / "main.gilt").write_text("fn missing(x:u8)->u8 { x } test wrong { false }")
+        for tool in (self.tool, self.reference()):
+            passed = run(tool, "check", cwd=nested, check=True)
+            self.assertEqual(passed.stdout, "passed  types  src/helper.proof\n"
+                             "passed  types  src/sub/main.gilt\ncheck: passed\n")
+            selected = run(tool, "check", "main.gilt", "--edition", "1", "--json", cwd=nested, check=True)
+            self.assertEqual(json.loads(selected.stdout)["results"],
+                             [{"phase": "types", "id": "src/sub/main.gilt", "status": "passed"}])
+        legacy = run(self.tool, "check", "main.gilt", "--json", cwd=nested)
+        self.assertIn("exhaustive check", legacy.stderr)
+        self.assertEqual(legacy.returncode, 2)
+
+    def test_project_boundaries(self):
+        nested = self.project_fixture()
+        boundary = nested.parent / ".git"
+        boundary.touch()
+        for tool in (self.tool, self.reference()):
+            for args, code in [((), 2), (("--edition", "2"), 2), (("--filter", "x"), 2),
+                               (("--jsonl",), 2), (("missing", "--edition", "1"), 3)]:
+                result = run(tool, "check", *args, "--json", cwd=nested)
+                self.assertEqual(result.returncode, code)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "invalid" if code == 2 else "incomplete")
+                self.assertEqual(report["results"][0]["phase"], "command")
+        manifest = nested.parent / "gilt.json"
+        config = {"edition": 1, "sources": ["helper.proof"],
+                  "verify": {"contracts": "review.json", "proof": "required"}}
+        manifest.write_text(json.dumps(config))
+        for tool in (self.tool, self.reference()):
+            result = run(tool, "check", cwd=nested, check=True)
+            self.assertEqual(result.stdout, "passed  types  helper.proof\ncheck: passed\n")
+            self.assertEqual(run(tool, "check", ".", cwd=nested).returncode, 2)
+        (nested.parent / "link").symlink_to(nested)
+        for change in [{"sources": ["../input.gilt"]}, {"sources": ["link"]},
+                       {"sources": []}, {"sources": ["missing"]}, {"edition": 2},
+                       {"unexpected": True}, {"verify": {"proof": "required"}}]:
+            manifest.write_text(json.dumps(config | change))
+            for tool in (self.tool, self.reference()):
+                self.assertEqual(run(tool, "check", cwd=nested).returncode, 2, change)
+
+    def test_project_io_failure(self):
+        nested = self.project_fixture()
+        (nested / "main.gilt").write_bytes(b"// \xff\nfn id(x:u8)->u8 {x}")
+        for tool in (self.tool, self.reference()):
+            result = run(tool, "check", "--jsonl", cwd=nested)
+            self.assertEqual(result.returncode, 3)
+            self.assertEqual(json.loads(result.stdout.splitlines()[-1])["status"], "incomplete")
+
+    def test_project_from_init(self):
+        reference = self.reference()
+        run(reference, "init", cwd=self.work, check=True)
+        protected = {p: p.read_bytes() for p in self.work.iterdir() if p.is_file()}
+        nested = self.work / "src"
+        for tool in (self.tool, reference):
+            report = json.loads(run(tool, "check", "--json", cwd=nested, check=True).stdout)
+            self.assertEqual(report["results"], [{"id": "src/main.gilt", "phase": "types", "status": "passed"}])
+            for args in [("--filter", "x"), ("--edition", "2"), ("--json",), ("--jsonl",)]:
+                rejected = run(tool, "check", *args, "--json", cwd=nested)
+                self.assertEqual(rejected.returncode, 2)
+                self.assertEqual([row["phase"] for row in json.loads(rejected.stdout)["results"]], ["command"])
+        for path, data in protected.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_project_check_without_functions(self):
+        for text in ("", "test wrong { false }"):
+            self.source.write_text(text)
+            for tool in (self.tool, self.reference()):
+                result = run(tool, "check", "--edition", "1", self.source, check=True)
+                self.assertEqual(result.stdout, "passed  types  input.gilt\ncheck: passed\n")
+
+    def test_project_file_selection(self):
+        nested = self.project_fixture()
+        other = self.work / 'unlisted "ä".proof'
+        other.write_text("fn a(x:u8)->u8 { true }")
+        for tool in (self.tool, self.reference()):
+            result = run(tool, "check", "--json", other, cwd=nested)
+            self.assertEqual(result.returncode, 1)
+            error, types = json.loads(result.stdout)["results"]
+            self.assertEqual(error["diagnostic"]["code"], "type")
+            self.assertEqual(types, {"phase": "types", "id": other.name, "status": "failed"})
+        manifest = self.work / "gilt.json"
+        manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"sources": [other.name]}))
+        for tool in (self.tool, self.reference()):
+            result = run(tool, "check", "--json", cwd=nested)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)["results"][-1]["id"], other.name)
 
     def test_installed_transfer_examples(self):
         env = dict(self.direct_env(), GILT_Z3="/missing")

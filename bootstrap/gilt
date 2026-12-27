@@ -15,6 +15,7 @@ usage() {
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
+gilt check [PATH] [--edition 1] [--json | --jsonl]
 gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]
@@ -24,6 +25,9 @@ gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
 Exhaustive check and test require the production compiler.
+Project check finds gilt.json up to the nearest .git boundary. It checks types
+in each selected program separately. For a file, specify --edition 1 or --jsonl.
+Check uses cp, dirname, mktemp, rm, realpath, sort and awk. JSONL ends with a summary.
 Reviewed source pins declaration order. JSON matches functions by name.
 Both preserve parameter and contract clause order.
 
@@ -125,7 +129,7 @@ bootstrap_c() {
     compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
-    for tool in scan rules tables pure elf lower baseline samples; do
+    for tool in scan rules tables pure elf lower baseline samples project; do
         compile "$dir/compiler" "$dir/$tool.gilt" "$dir/$tool"
         "$tmp/first" "$dir/$tool.gilt" c > "$tmp/first.c"
         cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
@@ -147,10 +151,10 @@ bootstrap() {
     fi
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
-       "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$runtime" "$io" "$dir/"
+       "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" "$runtime" "$io" "$dir/"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
-        for tool in compiler scan rules tables pure elf lower baseline samples; do
+        for tool in compiler scan rules tables pure elf lower baseline samples project; do
             compile_direct "$dir/$tool.gilt" "$dir/$tool"
         done
         "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
@@ -287,8 +291,8 @@ verify() {
         case "$reviewed" in
             *.json)
                 translate contracts > "$tmp/current"
-                "$root/baseline" "$tmp/reviewed" > "$tmp/trusted" || die "invalid JSON baseline: $reviewed"
-                "$root/baseline" "$tmp/current" > "$tmp/candidate" || die "invalid generated contracts"
+                "$root/baseline" "$tmp/reviewed" contracts > "$tmp/trusted" || die "invalid JSON baseline: $reviewed"
+                "$root/baseline" "$tmp/current" contracts > "$tmp/candidate" || die "invalid generated contracts"
                 cmp -s "$tmp/candidate" "$tmp/trusted" || changed "contract changed" candidate
                 ;;
             *)
@@ -442,6 +446,180 @@ build_options() {
     [ -n "$reviewed" ] || die "expected --baseline FILE"
     [ -n "$output" ] || die "expected --out DIRECTORY"
 }
+check_finish() {
+    if [ "$#" = 2 ]; then printf 'error\n%s\n' "$2" >> "$tmp/rows"; fi
+    LC_ALL=C awk -v mode="$mode" -v code="$1" '
+        function quote(s,    i,c,q) {
+            q="\""
+            for (i=1;i<=length(s);i++) {
+                c=substr(s,i,1)
+                if (c=="\"" || c=="\\") c="\\" c
+                else if (c in escape) c=escape[c]
+                q=q c
+            }
+            return q "\""
+        }
+        function event(kind,row) {
+            if (mode=="jsonl") print "{\"schema_version\":2,\"event\":" quote(kind) ",\"result\":" row "}"
+            if (mode=="json") {printf "%s%s",sep,row;sep=","}
+        }
+        BEGIN {
+            for (i=0;i<32;i++) escape[sprintf("%c",i)]=sprintf("\\u%04x",i)
+            split("passed failed invalid incomplete",statuses)
+            if (mode=="json") printf "{\"results\":["
+        }
+        FILENAME==ARGV[1] {args=args "," quote($0);next}
+        {
+            status=$0
+            getline id
+            if (status=="error") {
+                if (mode=="human") print "error  command  check\n" id
+                event("result","{\"phase\":\"command\",\"id\":\"check\",\"status\":\"error\",\"detail\":" quote(id) "}")
+                next
+            }
+            if (status=="failed") {
+                getline span
+                split(span,a," ")
+                sub(/^[0-9]+ [0-9]+ [0-9]+ [0-9]+ /,"",span)
+                getline expr
+                kind="type"
+                if (span=="unknown function" || span=="unknown name") {
+                    kind="name"
+                    if (span=="unknown name") span="unknown variable"
+                    span=span " `" expr "`"
+                } else if (span=="type mismatch") {
+                    span="expression does not match its required type"
+                } else if (span=="scan" || span=="invalid declaration" || span=="unmatched delimiter") kind="syntax"
+                if (mode=="human") print "error[" kind "]: " span "\n --> " id ":" a[3] ":" a[4]
+                event("diagnostic","{\"phase\":\"diagnostic\",\"status\":\"error\",\"id\":" quote(id) ",\"line\":" a[3] ",\"column\":" a[4] ",\"diagnostic\":{\"code\":" quote(kind) ",\"message\":" quote(span) ",\"start\":" a[1] ",\"end\":" a[2] ",\"counterexample\":null}}")
+            }
+            if (mode=="human") print status "  types  " id
+            event("result","{\"phase\":\"types\",\"id\":" quote(id) ",\"status\":" quote(status) "}")
+        }
+        END {
+            status=statuses[code+1]
+            if (mode=="human") print "check: " status
+            else {
+                printf "%s",mode=="json"? "],":"{"
+                print "\"schema_version\":2,\"event\":\"summary\",\"command\":\"check\",\"exit\":" code ",\"status\":" quote(status) ",\"rerun\":[\"gilt\",\"check\"" args "]}"
+            }
+        }' "$tmp/args" "$tmp/rows"
+    exit "$1"
+}
+collect() {
+    case "$1" in *'
+'*) check_finish 2 "unsupported newline in project path" ;; esac
+    [ ! -L "$1" ] || check_finish 2 "unsafe project path: $1"
+    if [ -d "$1" ]; then
+        [ -r "$1" ] && [ -x "$1" ] || check_finish 3 "cannot read $1"
+        for entry in "$1"/*; do
+            if [ -e "$entry" ] || [ -L "$entry" ]; then collect "$entry"; fi
+        done
+    elif [ -f "$1" ]; then
+        printf '%s\n' "$1" >> "$tmp/files"
+    fi
+}
+project_check() {
+    mode=human
+    tmp=$(mktemp -d)
+    : > "$tmp/args"
+    : > "$tmp/rows"
+    for opt do
+        printf '%s\n' "$opt" >> "$tmp/args"
+        case "$opt" in --json) mode=json ;; --jsonl) [ "$mode" = json ] || mode=jsonl ;; esac
+    done
+    for tool in cp realpath sort; do
+        command -v "$tool" >/dev/null 2>&1 || check_finish 3 "check: missing $tool"
+    done
+    for tool in project baseline scan pure; do
+        [ -x "$root/$tool" ] || check_finish 3 "check: missing $tool"
+    done
+    edition= format= path= explicit=
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --json|--jsonl)
+                [ "$format" != "$1" ] || check_finish 2 "duplicate option: $1"
+                [ -z "$format" ] || check_finish 2 "choose one of --json, --jsonl"
+                format=$1 ;;
+            --edition)
+                [ -z "$edition" ] || check_finish 2 "duplicate option: --edition"
+                shift
+                case "${1:-}" in ''|--*) check_finish 2 "--edition requires a value" ;; esac
+                [ "${1:-}" = 1 ] || check_finish 2 "expected --edition 1"
+                edition=1 ;;
+            -*) check_finish 2 "unknown option: $1" ;;
+            *) [ -z "$explicit" ] || check_finish 2 "expected one path"
+               explicit=1; path=$1 ;;
+        esac
+        shift
+    done
+    [ -n "$explicit" ] || path=.
+    case "$path" in *'
+'*) check_finish 2 "unsupported newline in project path" ;; esac
+    selection=$(realpath -e -- "$path" 2>/dev/null) || check_finish 3 "cannot resolve $path"
+    [ ! -L "$path" ] || check_finish 2 "expected a regular project path"
+    start=$selection
+    if [ -f "$selection" ]; then start=$(dirname -- "$selection"); fi
+    dir=$start
+    : > "$tmp/ancestors"
+    case "$start" in *'
+'*) check_finish 2 "unsupported newline in project path" ;; esac
+    while :; do
+        if [ -f "$dir/gilt.json" ]; then printf 'M%s\n' "$dir" >> "$tmp/ancestors"; fi
+        if [ -e "$dir/.git" ]; then printf 'G%s\n' "$dir" >> "$tmp/ancestors"; fi
+        [ "$dir" != / ] || break
+        dir=${dir%/*}
+        dir=${dir:-/}
+    done
+    project=$("$root/project" discover "$tmp/ancestors")
+    if [ -n "$project" ]; then
+        cp -- "$project/gilt.json" "$tmp/manifest" || check_finish 3 "cannot read gilt.json"
+        "$root/project" utf8 "$tmp/manifest" 2>/dev/null || check_finish 3 "cannot read gilt.json as UTF-8"
+        "$root/baseline" "$tmp/manifest" manifest > "$tmp/sources" 2>/dev/null ||
+            check_finish 2 "invalid gilt.json: expected edition 1, nonempty sources and required proof"
+    elif [ -f "$selection" ]; then
+        project=$start
+    else
+        check_finish 2 'no gilt.json found; supply a file or run `gilt init`'
+    fi
+    : > "$tmp/files"
+    if [ -f "$selection" ]; then
+        collect "$selection"
+    else
+        "$root/project" paths "$tmp/sources" 2>/dev/null || check_finish 2 "expected relative project paths"
+        while IFS= read -r item; do
+            full=$project/${item:-.}
+            [ -e "$full" ] || check_finish 2 "missing source path: $item"
+            [ ! -L "$full" ] || check_finish 2 "unsafe project path: $full"
+            full=$(realpath -e -- "$full") || check_finish 3 "cannot resolve $item"
+            case "$full/" in "${project%/}"/*) ;; *) check_finish 2 "unsafe project path: $full" ;; esac
+            collect "$full"
+        done < "$tmp/sources"
+    fi
+    [ -n "$explicit" ] || selection=$project
+    printf '%s\n' "$selection" > "$tmp/selection"
+    "$root/project" select "$tmp/files" "$tmp/selection" > "$tmp/matches"
+    LC_ALL=C sort -u "$tmp/matches" > "$tmp/selected"
+    [ -s "$tmp/selected" ] || check_finish 2 "no matching scalar source files"
+    [ ! -L "$project/.gilt" ] || check_finish 2 "unsafe .gilt directory"
+    status=0
+    while IFS= read -r source; do
+        id=${source#"${project%/}"/}
+        cp -- "$source" "$tmp/input" || check_finish 3 "cannot read $id"
+        "$root/project" utf8 "$tmp/input" 2>/dev/null || check_finish 3 "cannot read $id as UTF-8"
+        "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || check_finish 3 "cannot scan $id"
+        if "$root/pure" "$tmp/input" "$tmp/events" check 2>/dev/null; then
+            printf 'passed\n%s\n' "$id" >> "$tmp/rows"
+        else
+            [ "$?" = 2 ] || check_finish 3 "cannot check $id"
+            status=1
+            printf 'failed\n%s\n' "$id" >> "$tmp/rows"
+            "$root/pure" "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
+            "$root/project" diagnostic "$tmp/trace" "$tmp/input" >> "$tmp/rows"
+        fi
+    done < "$tmp/selected"
+    check_finish "$status"
+}
 tmp= json=
 exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
@@ -481,7 +659,26 @@ case ${1:-} in
         }
         printf '%s\n' "$result"
         ;;
-    check|test)
+    check)
+        shift
+        case "${1:-}" in
+            --help) usage; exit 0 ;;
+            ''|-*) ;;
+            *)
+                if [ ! -d "$1" ]; then
+                    file=$1
+                    shift
+                    legacy=1
+                    for opt do
+                        case "$opt" in --json|--check) ;; *) legacy= ;; esac
+                    done
+                    [ -z "$legacy" ] || die "standalone compiler does not support exhaustive check"
+                    set -- "$file" "$@"
+                fi ;;
+        esac
+        project_check "$@"
+        ;;
+    test)
         die "standalone compiler does not support exhaustive $1"
         ;;
     baseline)
