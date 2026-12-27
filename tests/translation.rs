@@ -5,6 +5,237 @@ use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
 
 #[test]
+#[ignore = "requires Z3"]
+fn wide_translation_checks_the_full_domain_and_replays_changed_arithmetic() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = "fn half(x: u64) -> u64 ensures result > 0; { x / 2 + 1 }";
+    fs::write(dir.join("half.gilt"), source).unwrap();
+    let run = |args: &[&str], success| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{output:?}");
+        output.stdout
+    };
+    run(&["baseline", "half.gilt", "--out", "contracts.json"], true);
+    let mut build: Value = serde_json::from_slice(&run(
+        &[
+            "build",
+            "half.gilt",
+            "--baseline",
+            "contracts.json",
+            "--backend",
+            "direct",
+            "--require-translation-validation",
+            "--out",
+            "app",
+        ],
+        true,
+    ))
+    .unwrap();
+    let artifact = &build["artifacts"][0];
+    assert_eq!(artifact["translation_validation"], "passed");
+    assert_eq!(artifact["translation_solver"], "z3");
+    assert_eq!(artifact["certificate_replay"], "not-run");
+    assert_eq!(artifact["inputs_checked"], "18446744073709551616");
+    let timed_out: Value = serde_json::from_slice(&run(
+        &[
+            "build",
+            "half.gilt",
+            "--baseline",
+            "contracts.json",
+            "--backend",
+            "direct",
+            "--require-translation-validation",
+            "--translation-timeout-ms",
+            "0",
+            "--out",
+            "expired",
+        ],
+        false,
+    ))
+    .unwrap();
+    assert_eq!(
+        timed_out["artifacts"][0]["translation_validation"],
+        "timed-out"
+    );
+    assert!(!dir.join("expired").exists());
+    let path = dir.join("app/program");
+    let mut elf = fs::read(&path).unwrap();
+    let at = elf
+        .windows(3)
+        .position(|w| w == [0x48, 0x01, 0xc8])
+        .unwrap();
+    elf[at + 1] = 0x29;
+    fs::write(&path, &elf).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&elf));
+    build["artifacts"][0]["sha256"] = digest.clone().into();
+    fs::write(
+        dir.join("app/build.json"),
+        serde_json::to_vec(&build).unwrap(),
+    )
+    .unwrap();
+    let report: Value = serde_json::from_slice(&run(
+        &["validate-translation", "half.gilt", "app/program"],
+        false,
+    ))
+    .unwrap();
+    assert_eq!(report["sha256"], digest);
+    assert_eq!(report["source_sha256"], build["source_sha256"]);
+    assert_ne!(
+        report["translation_query_sha256"],
+        build["artifacts"][0]["translation_query_sha256"]
+    );
+    assert_eq!(report["translation_validation"], "failed");
+    assert_eq!(report["function"], "half");
+    assert_eq!(report["expression"]["start"], source.find("x / 2").unwrap());
+    assert_eq!(report["expression"]["end"], source.find(" }").unwrap());
+    let x = report["input"].as_u64().unwrap();
+    assert_eq!(report["expected"], x / 2 + 1);
+    let record = dir.join("record");
+    fs::write(&record, format!("0 {x}\n")).unwrap();
+    let actual = Command::new(&path)
+        .stdin(fs::File::open(record).unwrap())
+        .output()
+        .unwrap();
+    let changed = (x / 2).checked_sub(1);
+    assert_eq!(
+        actual.status.code(),
+        Some(if changed.is_some() { 0 } else { 3 })
+    );
+    assert_eq!(report["exit"], actual.status.code().unwrap());
+    assert_eq!(
+        actual.stdout,
+        changed
+            .map_or_else(String::new, |n| format!("{n}\n"))
+            .as_bytes()
+    );
+    assert_eq!(report["actual"], String::from_utf8(actual.stdout).unwrap());
+    elf[at + 1] = 0x31;
+    fs::write(&path, &elf).unwrap();
+    let unsupported: Value = serde_json::from_slice(&run(
+        &["validate-translation", "half.gilt", "app/program"],
+        false,
+    ))
+    .unwrap();
+    assert_eq!(unsupported["translation_validation"], "unsupported");
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn wide_traps_include_zero_divisors_and_the_last_input() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("program");
+    let check = |success| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(["validate-translation", "test.gilt", "program"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    for (body, x, result) in [
+        ("x * x", 1u64 << 32, None),
+        ("x * x", (1u64 << 32) - 1, Some(18446744065119617025u64)),
+        ("10 % x", 0, None),
+        ("10 % x", 3, Some(1)),
+        ("10 / x", 0, None),
+        ("x - 1", 0, None),
+        ("x", u64::MAX, Some(u64::MAX)),
+        ("(x + 1) - 1", u64::MAX, None),
+    ] {
+        let text = format!("fn test_value(x: u64) -> u64 ensures true; {{ {body} }}");
+        fs::write(dir.join("test.gilt"), &text).unwrap();
+        let mut program = gilt::syntax::parse(&text).unwrap();
+        gilt::engine::validate(&mut program).unwrap();
+        let mut elf = gilt::runtime::direct(&program).unwrap();
+        fs::write(&path, &elf).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(check(true)["translation_validation"], "passed");
+        let run = |input| {
+            let record = dir.join("record");
+            fs::write(&record, format!("0 {input}\n")).unwrap();
+            Command::new(&path)
+                .stdin(fs::File::open(record).unwrap())
+                .output()
+                .unwrap()
+        };
+        let actual = run(x);
+        assert_eq!(
+            actual.status.code(),
+            Some(if result.is_some() { 0 } else { 3 })
+        );
+        assert_eq!(
+            actual.stdout,
+            result
+                .map_or_else(String::new, |n| format!("{n}\n"))
+                .as_bytes()
+        );
+        if body == "(x + 1) - 1" {
+            for i in 0..elf.len() - 3 {
+                if elf[i..i + 3] == [0x48, 0xb8, 1] {
+                    elf[i + 2] = 0;
+                }
+            }
+            fs::write(&path, &elf).unwrap();
+            let report = check(false);
+            assert_eq!(report["translation_validation"], "failed");
+            assert_eq!(report["input"], u64::MAX);
+            assert_eq!(report["expected_exit"], 3);
+            assert_eq!(report["expression"]["end"], text.find(" - 1").unwrap());
+            let replay = run(report["input"].as_u64().unwrap());
+            assert!(replay.status.success());
+            assert_eq!(replay.stdout, b"18446744073709551615\n");
+        }
+    }
+}
+
+#[test]
+fn wide_translation_requires_a_complete_solver_response_and_known_runner() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let text = "fn identity(x: u64) -> u64 ensures true; { x }";
+    fs::write(dir.join("test.gilt"), text).unwrap();
+    let mut program = gilt::syntax::parse(text).unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    let mut elf = gilt::runtime::direct(&program).unwrap();
+    fs::write(dir.join("program"), &elf).unwrap();
+    let solver = dir.join("solver");
+    let check = |status| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .env("GILT_Z3", &solver)
+            .args(["validate-translation", "test.gilt", "program"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["translation_validation"], status);
+        assert_eq!(report["inputs_checked"], 0);
+    };
+    check("incomplete");
+    for reply in ["unknown", "unsat", "sat"] {
+        fs::write(&solver, format!("#!/bin/sh\necho {reply}\n")).unwrap();
+        fs::set_permissions(&solver, fs::Permissions::from_mode(0o755)).unwrap();
+        check("incomplete");
+    }
+    let write = elf
+        .windows(4)
+        .position(|w| w == [0x80, 0xc2, 48, 0x48])
+        .unwrap();
+    elf[write + 2] = 49;
+    fs::write(dir.join("program"), &elf).unwrap();
+    check("unsupported");
+}
+
+#[test]
 fn traps_and_short_circuiting_match_checked_byte_operations() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

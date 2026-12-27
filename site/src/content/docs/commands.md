@@ -890,6 +890,32 @@ counts these inputs on success. Each simulation starts at the entry point with o
 such as `0 255` followed by EOF. It assumes successful reads and full
 writes. It does not cover malformed input or multiple records.
 
+For a single `u64` argument and a `u64` result, use the same commands:
+
+```sh
+echo 'fn half(x: u64) -> u64 ensures result > 0; { x / 2 + 1 }' > half.gilt
+gilt baseline half.gilt --out half.json
+gilt build half.gilt --baseline half.json --backend direct --out half-app \
+  --require-translation-validation
+gilt validate-translation half.gilt half-app/program
+```
+
+The checker accepts one function without preconditions or calls. Its body
+can contain the argument, `u64` literals and checked `+`, `-`, `*`, `/`
+and `%`. Both the source and decoded computation have a limit of 256
+operations each, including each literal and argument use.
+
+The checker matches the fixed decimal input and output routines byte for
+byte and checks the branch targets that connect them to the computation.
+It trusts these routines for one record such as `0 18446744073709551615`
+followed by LF and EOF, with successful reads and full writes. It asks Z3
+whether any input gives different results or arithmetic traps in the source
+and decoded instructions. A pass trusts Z3's `unsat` answer and covers all
+`2^64` inputs. The report gives `inputs_checked` as the decimal string
+`"18446744073709551616"` and records `certificate_replay: not-run`.
+Missing or inconclusive solver results block validation. The `u64` check
+has a 10-second limit even if the build allows more time.
+
 With `--require-translation-validation`, the production compiler publishes
 the output directory only if every artifact passes. The build JSON keeps
 `source_proof` separate and records each artifact's path, digest and

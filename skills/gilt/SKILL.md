@@ -485,6 +485,12 @@ Runtime checks remain.
   `function`, `expression` and `input` on failure. Require `translation_validation`
   to be `passed` and match both digests to the build. Keep the JSON report
   separate from source proof and execution results.
+- For one `u64` argument and a `u64` result, the same commands check
+  straight-line expressions of up to 256 nodes with literals, the argument
+  and checked `+`, `-`, `*`, `/` and `%`. Omit calls and `requires`.
+  The checker matches the fixed decimal runner and compares decoded effects
+  with source bit-vectors for all `2^64` inputs. It trusts Z3 and reports
+  `certificate_replay: not-run`. The time limit is at most 10 seconds.
 - On Linux x86-64, use `gilt build FILE --baseline TRUSTED.json --emit object
   --out NEW_DIRECTORY` with the production compiler for one `u8 -> u8` or
   `bool -> bool` function returning the argument or a literal of the same
