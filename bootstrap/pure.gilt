@@ -174,8 +174,9 @@ program {
     let cursor[512];
     let pos = 0;
     let total = 0;
-    let operation = 0;
-    let operand = 0;
+    let instructions[65536];
+    let used = 0;
+    let bits = 8;
     let entry[16384];
     let is_test[16384];
     let seq = 0;
@@ -763,18 +764,64 @@ program {
                 n = n+1;
             }
             if direct && body && test == 0 {
-                if total != 1 || count != 1 || params[begin] != small || result_type != small || before != 0 {
-                    print("direct: expected one u8 to u8 function without a requires clause");
+                if total != 1 || count != 1 || params[begin] < 16 || result_type < 16 || before != 0 || tail {
+                    print("direct: expected one unary scalar function without requires or decreases");
                     assert(0);
                 }
-                if operator[0] == 1 { operation = 1; } else {
-                    if operator[0] != number {
-                        write("direct: unsupported expression at bytes ");
-                        write(first[lo]); write(".."); print(last[hi-1]);
-                        assert(0);
+                let input = params[begin];
+                if input == wide || result_type == wide { bits = 64; }
+                let slot = input != result_type || input == boolean;
+                if slot {
+                    instructions[0] = 30;
+                    instructions[1] = 8;
+                    if input == boolean { instructions[1] = 1; }
+                    if input == wide { instructions[1] = 64; }
+                    used = 2;
+                }
+                stack[0] = 0;
+                cursor[0] = 0;
+                depth = 1;
+                while depth > 0 {
+                    n = stack[depth-1];
+                    let part = cursor[depth-1];
+                    let op = operator[n];
+                    if part < degree[n] {
+                        cursor[depth-1] = part+1;
+                        stack[depth] = child[n]+part;
+                        cursor[depth] = 0;
+                        depth = depth+1;
+                    } else {
+                        let code = 0;
+                        let value = 0;
+                        if op == 1 {
+                            code = 11;
+                            if slot { code = 31; value = index[n]; }
+                        }
+                        if op == number { code = 12; value = literal[n]; }
+                        if op == true_kw || op == false_kw { code = 12; value = op == true_kw; }
+                        if op == 33 {
+                            instructions[used] = 12;
+                            instructions[used+1] = 0;
+                            used = used+2;
+                            value = 4;
+                        }
+                        if op == 60 { value = 2; }
+                        if op == 15933 { value = 3; }
+                        if op == 15677 { value = 4; }
+                        if op == 8509 { value = 5; }
+                        if op == 15421 { value = 6; }
+                        if op == 62 { value = 7; }
+                        if code == 0 && value > 0 { code = 32; }
+                        if code == 0 {
+                            write("direct: unsupported expression at bytes ");
+                            write(first[left[n]]); write(".."); print(last[right[n]-1]);
+                            assert(0);
+                        }
+                        instructions[used] = code;
+                        instructions[used+1] = value;
+                        used = used+2;
+                        depth = depth-1;
                     }
-                    operation = 2;
-                    operand = literal[0];
                 }
             }
             if pass == 0 && body { write("dummy"); }
@@ -1099,7 +1146,16 @@ program {
         pos = close[pos]+1;
     }
     assert(total > 0);
-    if direct { write(operation); write(" "); print(operand); }
+    if direct {
+        if bits == 8 && used == 2 {
+            write(instructions[0]-10); write(" "); print(instructions[1]);
+        } else {
+            write("10 "); write(bits); write(" "); write(used/2);
+            let i = 0;
+            while i < used { write(" "); write(instructions[i]); i = i+1; }
+            print("");
+        }
+    }
     if contracts { print("}}"); }
     if samples { print(seq-total); }
     if native && wasm == 0 {

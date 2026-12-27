@@ -114,6 +114,14 @@ class SelfHost(unittest.TestCase):
                 self.assertIn(f"stale {reason}", result.stderr)
                 self.assertFalse(output.exists())
         app = self.work / "next"
+        self.trusted.write_text("fn high(x:u64)->bool ensures result==(x>4294967296); {x>4294967296}")
+        self.source.write_bytes(self.trusted.read_bytes())
+        scalar = self.work / "scalar"
+        run(second / "gilt", "build", self.source, "--baseline", self.trusted,
+            "--backend", "direct", "--out", scalar, env=env, check=True)
+        records = f"0 4294967296\n0 4294967297\n0 {MAX}\n"
+        self.assertEqual(run(scalar / "program", input=records, env=env, check=True).stdout,
+                         "0\n1\n1\n")
         run(second / "gilt", "runtime", second / "pure.gilt", "--backend", "direct",
             "--out", app, env=env, check=True)
         self.assertEqual((app / "program").read_bytes(), (self.out / "pure").read_bytes())
@@ -168,13 +176,49 @@ class SelfHost(unittest.TestCase):
                 *options, "--out", out, check=True)
             self.assertEqual(run(out / "program", input="0 42\n", check=True).stdout, "42\n")
 
+    def direct_env(self):
+        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
+            (self.work / tool).symlink_to(shutil.which(tool))
+        return dict(os.environ, PATH=str(self.work),
+                    GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_scalars(self):
+        env = self.direct_env()
+        wide = [0, 255, 256, 2**32 + 1, 2**63, MAX - 1, MAX]
+        for arg, result, body, inputs, answer in [
+            ("u64", "u64", "x", wide, int),
+            ("u64", "u64", str(MAX), wide, lambda x: MAX),
+            ("u8", "u64", "4294967297", range(256), lambda x: 2**32 + 1),
+            ("bool", "bool", "x", [0, 1], bool),
+            ("bool", "bool", "!x", [0, 1], lambda x: not x),
+            ("bool", "u8", "255", [0, 1], lambda x: 255),
+            ("u8", "bool", "x <= 127", range(256), lambda x: x <= 127),
+            ("u64", "bool", "x < 256", wide, lambda x: x < 256),
+            ("u64", "bool", "4294967297 >= x", wide, lambda x: 2**32 + 1 >= x),
+            ("u64", "bool", "x > 9223372036854775808", wide, lambda x: x > 2**63),
+            ("u64", "bool", "(x == 18446744073709551615) != false", wide, lambda x: x == MAX),
+            ("u64", "bool", "true", wide, lambda x: True),
+        ]:
+            with self.subTest(body=body, arg=arg):
+                source = f"fn scalar(x:{arg})->{result} ensures result==({body}); {{{body}}}"
+                self.trusted.write_text(source)
+                self.source.write_text(source)
+                run(self.tool, "build", self.source, "--baseline", self.trusted,
+                    "--backend", "direct", "--out", self.out, env=env, check=True)
+                program = self.out / "program"
+                records = "".join(f"0 {x}\n" for x in inputs)
+                expected = "".join(f"{int(answer(x))}\n" for x in inputs)
+                self.assertEqual(run(program, input=records, env=env, check=True).stdout, expected)
+                invalid = {"bool": 2, "u8": 256, "u64": MAX + 1}[arg]
+                self.assertEqual(run(program, input=f"0 {invalid}\n").returncode, 4)
+                shutil.rmtree(self.out)
+
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_direct_byte_executable_without_build_tools(self):
-        for tool in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
-            (self.work / tool).symlink_to(shutil.which(tool))
-        env = dict(os.environ, PATH=str(self.work),
-                   GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
+        env = self.direct_env()
         command = [self.tool, "build", self.source, "--baseline", self.trusted,
                    "--backend", "direct", "--out", self.out]
         inputs = "".join(f"0 {x}\n" for x in range(256))
@@ -238,14 +282,18 @@ class SelfHost(unittest.TestCase):
                          "requires Linux x86-64")
     def test_direct_compilers_emit_identical_executables(self):
         reference = self.reference()
-        for body in ("x", "0", "255"):
-            self.trusted.write_text(f"fn echo(x:u8)->u8 ensures result=={body}; {{{body}}}")
+        for arg, result, body in [
+            ("u8", "u8", "x"), ("u8", "u8", "0"), ("u8", "u8", "255"),
+            ("u64", "u64", "x"), ("u64", "u64", str(MAX)),
+            ("bool", "bool", "!x"), ("u64", "bool", "x>=4294967297"),
+        ]:
+            self.trusted.write_text(f"fn echo(x:{arg})->{result} ensures result==({body}); {{{body}}}")
             self.source.write_bytes(self.trusted.read_bytes())
-            baseline = self.work / f"{body}.json"
+            baseline = self.work / f"{arg}-{body}.json"
             run(reference, "baseline", self.trusted, "--out", baseline, check=True)
             images = []
             for tool in (reference, self.tool):
-                out = self.work / f"{body}-{len(images)}"
+                out = self.work / f"{arg}-{body}-{len(images)}"
                 run(tool, "build", self.source, "--baseline", baseline, "--backend", "direct",
                     "--out", out, check=True)
                 images.append((out / "program").read_bytes())

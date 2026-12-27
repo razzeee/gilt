@@ -356,9 +356,22 @@ absolute path to a directory you own with mode 0700. Anyone who can
 write there can supply proof results. Check `proof.persistent_hits` for
 reused solver answers. Unset both cache variables for a clean build.
 
-The standalone direct backend accepts one `u8 -> u8` function without
-`requires` that returns its argument or a byte literal. Use a separate
-reviewed source file to build without Node. The initial C bootstrap and C
+The standalone direct backend accepts one function with one argument.
+Use `bool`, `u8` or `u64` for the argument and result. The body can use the
+argument, literals, comparisons and `!`. Omit `requires` and `decreases`.
+Use a separate reviewed source file to build without Node.
+
+```sh
+echo 'fn high(x:u64)->bool ensures result==(x>4294967296); {x>4294967296}' > reviewed.gilt
+cp reviewed.gilt high.gilt
+gilt build high.gilt --baseline reviewed.gilt --backend direct --out high
+printf '0 4294967296\n0 4294967297\n' | high/program
+```
+
+The program prints `0` and `1` on separate lines. These two inputs check
+that the executable distinguishes adjacent values above the `u32` maximum.
+
+The initial C bootstrap and C
 rebuilds need GCC. An installed Linux x86-64 stage can rebuild without
 GCC with `rebuild NEW_DIRECTORY --backend direct`.
 
