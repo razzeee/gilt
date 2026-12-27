@@ -2197,13 +2197,23 @@ process.on('beforeExit', () => {
         self.assertNotEqual(reference.returncode, 0)
         self.assertEqual(json.loads(reference.stdout)["diagnostics"][0]["counterexample"], {"x": MAX})
 
+    def test_modular_false_example(self):
+        self.source.write_text("fn one()->u8 {1} test passes { true } test wrong { 1 == 2 }")
+        failed = run(self.tool, "prove", self.source, "--modular", "--json")
+        self.assertEqual(failed.returncode, 2)
+        problem, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(problem["expression"], "1 == 2")
+        self.assertIn("wrong", problem["message"])
+
     def test_modular_replay_expressions(self):
         for program, expression, inputs in [
             ("fn bad()->bool ensures result; { false }", "result", {}),
             ("fn bad(x:u8)->u8 requires 1/x==1; { x }", "1/x==1", {"x": "0"}),
             ("fn bad(x:u8,y:bool)->u8 requires y; { x+1 }", "x+1", {"x": "255", "y": "1"}),
             ("fn bad(x:Option<u64>)->u64 { match x { Some(n)=>n+1, None=>0 } }",
-             "match x { Some(n)=>n+1, None=>0 }", {"x": str(2 * MAX + 1)}),
+             "match x { Some(n)=>n+1, None=>0 }", {"x": f"1 {MAX}"}),
+            ("fn bad(x:Option<u8>)->u8 { match x { Some(n)=>n+1, None=>0 } }",
+             "match x { Some(n)=>n+1, None=>0 }", {"x": "1 255"}),
             ("fn bad(n:u8)->u8 requires n<=1; ensures result==n; decreases n; "
              "{ if n==0 { 0 } else { bad(n-1) } }", "result==n", {"n": "1"}),
         ]:

@@ -254,6 +254,7 @@ diagnostic() {
                     n=split(inputs,pairs," ")
                     for (i=1;i<=n;i++) {
                         split(pairs[i],p,"=")
+                        sub(/:/," ",p[2])
                         printf "%s%s:%s",i==1?"":",",quote(p[1]),quote(p[2])
                     }
                     printf "}"
@@ -261,7 +262,7 @@ diagnostic() {
                 print "}]}"
             } else {
                 printf "gilt: %s: %s at bytes %d..%d: %s\n", ENVIRON["file"], ENVIRON["reason"],start,end,expr
-                if (inputs!="") print inputs
+                if (inputs!="") {gsub(/:/," ",inputs); print inputs}
             }
         }' "$2" >&3
     exit 2
@@ -392,7 +393,6 @@ classify_failure() {
                 case "$number" in ''|*[!0-9]*|0?*) return 0 ;; esac
                 echo "((x$index $number))" >> "$tmp/canonical"
                 echo "$number" >> "$tmp/args"
-                inputs="${inputs:+$inputs }$param=$number"
                 index=$((index+1))
             done
         } < "$tmp/values"
@@ -401,7 +401,13 @@ classify_failure() {
     translate samples > "$tmp/examples"
     timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" replay "$id" "$tmp/args" \
         > "$tmp/span" || return 0
-    read -r lo hi < "$tmp/span" || return 0
+    {
+        for param in $params; do
+            read -r number || return 0
+            inputs="${inputs:+$inputs }$param=$number"
+        done
+        read -r lo hi || return 0
+    } < "$tmp/span"
     diagnostic "$source" "$tmp/input" "$lo" "$hi" \
         "counterexample: $fn failed during replay; callers blocked" "$fn" "$inputs" counterexample
 }
@@ -445,7 +451,14 @@ modular_proof() {
     printf 'examples passed: %s\n' "$tests" > "$tmp/count"
     if ! timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples > "$tmp/tests" ||
         ! cmp -s "$tmp/count" "$tmp/tests"; then
-        cat "$tmp/tests" >&2
+        while read -r id start end kind fn params; do
+            if [ "$kind" = test ]; then
+                printf 'test %s failed at bytes %s..%s\n' "$fn" "$start" "$end" > "$tmp/failure"
+                if cmp -s "$tmp/failure" "$tmp/tests"; then
+                    diagnostic "$source" "$tmp/input" "$start" "$end" "test $fn failed" "" "" test-failed
+                fi
+            fi
+        done < "$tmp/locations"
         die "$source: examples failed or incomplete"
     fi
     if [ -z "$json" ]; then echo "passed: $checks modular checks, $hits cache hits"; fi

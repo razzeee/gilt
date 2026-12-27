@@ -162,9 +162,8 @@ If the contracts permit a violation, the stage checks the actual bodies.
 Read the diagnostic `code` to decide what to do next:
 
 - `counterexample`: the stage replayed the input and confirmed the failure.
-  Values are decimal strings. For `Option` and `Result`, divide by two to
-  recover the payload. The remainder is the tag, zero for `None` or `Ok`
-  and one for `Some` or `Err`.
+  Values are decimal strings. `Option` and `Result` use the native tag and
+  payload separated by a space. For example, `Some(255)` is `"1 255"`.
 - `contract-insufficient`: the bodies are safe, but the caller needs a
   stronger guarantee. Review the callee contracts.
 - `incomplete`: the stage could not confirm a violation or finish the proof.

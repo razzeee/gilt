@@ -367,9 +367,10 @@ Runtime checks remain.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.
   On an installed standalone stage, `prove FILE --modular --recheck EDITED`
-  checks both revisions against the same optional baseline. The query cache
+  checks exactly two revisions against the same optional baseline. The query cache
   lasts for that command. The stage replays concrete failures before reporting
-  inputs. For `contract-insufficient`, check which guarantee the caller needs.
+  inputs. Tagged inputs use the native tag and payload, such as `1 255` for
+  `Some(255)`. For `contract-insufficient`, check which guarantee the caller needs.
   An incomplete proof gives no confirmed input and blocks callers.
 - `gilt test FILE --json` enumerates at most 65,536 inputs per function
   and runs examples. Use `gilt prove` for larger domains. `gilt samples`
