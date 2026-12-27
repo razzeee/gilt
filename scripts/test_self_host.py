@@ -1296,6 +1296,31 @@ process.on('beforeExit', () => {
             self.assertEqual(removed.returncode, 1)
             self.assertIn("failed  removed  tests/bad.proof::bad", removed.stdout)
 
+    def test_retry_preserves_protected_inputs(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        original = manifest.read_text()
+        state = self.work / ".gilt/failed.json"
+        state.parent.mkdir(exist_ok=True)
+        (self.work / "alias").symlink_to(state.parent)
+        for kind in ("contracts", "examples", "alias", "hardlink"):
+            with self.subTest(kind=kind):
+                config = json.loads(original)
+                state.unlink(missing_ok=True)
+                if kind == "examples":
+                    config["verify"]["examples"]["src/main.gilt"] = ".gilt/failed.json"
+                    state.write_bytes((self.work / "expected.gilt").read_bytes())
+                elif kind == "hardlink":
+                    os.link(self.work / config["verify"]["contracts"], state)
+                else:
+                    config["verify"]["contracts"] = ("alias" if kind == "alias" else ".gilt") + "/failed.json"
+                    state.write_text("{}")
+                manifest.write_text(json.dumps(config))
+                before = state.read_bytes()
+                result = run(self.tool, "test", cwd=self.work)
+                self.assertEqual(state.read_bytes(), before)
+                self.assertEqual(result.returncode, 2)
+
     def test_project_retry_state(self):
         self.source.write_text("test one { false }")
         for tool in (self.tool, self.reference()):

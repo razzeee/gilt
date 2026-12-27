@@ -770,9 +770,35 @@ protected_copy() {
         cp -- "$project/$1" "$2" || check_finish 3 "cannot read $1"
     fi
 }
-project_policy() {
+read_policy() {
     "$root/baseline" "$tmp/manifest" policy > "$tmp/policy" || check_finish 2 "invalid policy"
     { read -r deny comments; IFS= read -r map; } < "$tmp/policy"
+}
+retry_safe() {
+    [ ! -L "$cache" ] && [ ! -L "$state" ] || return 1
+    while IFS= read -r protected; do
+        canonical=$(realpath -m -- "$protected") || return 1
+        [ "$canonical" != "$state" ] && [ ! "$protected" -ef "$state" ] || return 1
+    done < "$tmp/protected"
+}
+save_failures() (
+    cd -P -- "$cache" && [ "$PWD" = "$cache" ] || exit 1
+    saved=$(mktemp failed.XXXXXXXX) || exit 1
+    trap 'rm -f -- "$saved"' EXIT
+    "$root/project" failures "$tmp/sorted" > "$saved" || exit 1
+    if [ -f "$tmp/manifest" ]; then
+        cmp -s "$tmp/manifest" "$project/gilt.json" || exit 1
+    else
+        [ ! -e "$project/gilt.json" ] || exit 1
+    fi
+    [ . -ef "$cache" ] && retry_safe || exit 1
+    if [ -e failed.json ]; then
+        [ -f failed.json ] && "$root/baseline" failed.json failed >/dev/null || exit 1
+    fi
+    mv -T -- "$saved" failed.json
+)
+project_policy() {
+    read_policy
     printf '%s\n' "$map" > "$tmp/path"
     "$root/project" paths "$tmp/path" 2>/dev/null || check_finish 2 "unsafe contract path"
     [ -f "$project/$map" ] && [ ! -L "$project/$map" ] || check_finish 2 "missing trusted project contracts"
@@ -1082,6 +1108,20 @@ project_check() {
         if [ "$cmd" = verify ]; then project_policy; fi
         cache=$project/.gilt
         state=$cache/failed.json
+        if [ "$cmd" = test ] && [ "$action" = run ]; then
+            cp "$tmp/selected" "$tmp/protected"
+            if [ -f "$tmp/manifest" ]; then
+                read_policy
+                printf '%s\n' "$project/gilt.json" "$project/$map" >> "$tmp/protected"
+                {
+                    read -r required || :
+                    while IFS= read -r key && IFS= read -r item; do
+                        printf '%s\n' "$project/$item" >> "$tmp/protected"
+                    done
+                } < "$tmp/mappings"
+            fi
+            retry_safe || check_finish 2 "unsafe retry path: $state"
+        fi
         : > "$tmp/failed"
         : > "$tmp/ran"
         if [ "$selector" = --failed ]; then
@@ -1170,11 +1210,7 @@ project_check() {
            { [ "$selected" -gt 0 ] || [ "$selector" = all ]; }; then
             LC_ALL=C sort -u "$tmp/failed" > "$tmp/sorted"
             mkdir -p -- "$cache" || check_finish 3 "cannot create .gilt"
-            saved=$(mktemp "$cache/failed.XXXXXXXX") || check_finish 3 "cannot save failures"
-            if ! "$root/project" failures "$tmp/sorted" > "$saved" || ! mv -T -- "$saved" "$state"; then
-                rm -f -- "$saved"
-                check_finish 3 "cannot save failures"
-            fi
+            save_failures || check_finish 3 "cannot save failures"
         fi
     fi
     if [ "$incomplete" = 1 ]; then status=3; fi
