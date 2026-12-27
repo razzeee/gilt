@@ -25,7 +25,11 @@ single-file checks. The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
 to check each source separately. With `--jsonl`, require a final summary
 with exit 0. Use `second/gilt check examples/transfer.proof --edition 1`
-to check one file. These checks cover types only. Use the Cargo build
+to check one file. These checks cover types only. Use `gilt test --list`
+to find `path::name` IDs. Select candidate tests with `--exact ID` or
+`--filter TEXT`. The installed stage also runs separate `verify.examples`
+cases. `gilt test --failed` retries failures from the last completed
+selection. Read the selection counts before reporting scope. Use the Cargo build
 for other project commands and `runtime --verify`.
 
 Use `second/gilt prove examples/broken.proof --json` to inspect a failure.

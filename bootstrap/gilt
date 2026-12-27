@@ -16,6 +16,7 @@ gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
 gilt check [PATH] [--edition 1] [--json | --jsonl]
+gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]
 gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]
@@ -28,6 +29,10 @@ Exhaustive check and test require the production compiler.
 Project check finds gilt.json up to the nearest .git boundary. It checks types
 in each selected program separately. For a file, specify --edition 1 or --jsonl.
 Check uses cp, dirname, mktemp, rm, realpath, sort and awk. JSONL ends with a summary.
+Project test runs named examples without proof. Use --list to find file::name IDs.
+Filters select candidate tests. Separate verify.examples files must contain tests.
+Use --failed to retry the last completed selection's failures, including trusted cases.
+Test also uses cat, mkdir, mv and timeout.
 Reviewed source pins declaration order. JSON matches functions by name.
 Both preserve parameter and contract clause order.
 
@@ -448,7 +453,7 @@ build_options() {
 }
 check_finish() {
     if [ "$#" = 2 ]; then printf 'error\n%s\n' "$2" >> "$tmp/rows"; fi
-    LC_ALL=C awk -v mode="$mode" -v code="$1" '
+    LC_ALL=C awk -v mode="$mode" -v code="$1" -v cmd="$cmd" '
         function quote(s,    i,c,q) {
             q="\""
             for (i=1;i<=length(s);i++) {
@@ -473,8 +478,57 @@ check_finish() {
             status=$0
             getline id
             if (status=="error") {
-                if (mode=="human") print "error  command  check\n" id
-                event("result","{\"phase\":\"command\",\"id\":\"check\",\"status\":\"error\",\"detail\":" quote(id) "}")
+                if (mode=="human") print "error  command  " cmd "\n" id
+                event("result","{\"phase\":\"command\",\"id\":" quote(cmd) ",\"status\":\"error\",\"detail\":" quote(id) "}")
+                next
+            }
+            if (status=="selection") {
+                split(id,a," ")
+                detail=a[1] " selected, " a[2] " filtered out"
+                if (mode=="human") print "counted  selection  test\n" detail
+                event("result","{\"phase\":\"selection\",\"id\":\"test\",\"status\":\"counted\",\"selected\":" a[1] ",\"filtered\":" a[2] ",\"detail\":" quote(detail) "}")
+                next
+            }
+            if (status=="trusted") {
+                getline file
+                getline outcome
+                detail=""
+                if (outcome=="failure") {
+                    getline span
+                    split(span,a," ")
+                    message=a[5]?"expected true, got false":"failed during evaluation"
+                    detail=",\"file\":" quote(file) ",\"start\":" a[1] ",\"end\":" a[2] ",\"detail\":" quote(message)
+                    if (mode=="human") print file ":" a[3] ":" a[4] ": " message
+                }
+                status=outcome=="listed"?"listed":(outcome=="success"?"passed":"failed")
+                if (mode=="human") print status "  trusted-example  " id
+                event("result","{\"phase\":\"trusted-example\",\"id\":" quote(id) ",\"status\":" quote(status) detail "}")
+                next
+            }
+            if (status=="listed" || status=="success" || status=="failure" || status=="removed" || status=="shown") {
+                phase=status=="removed"?"removed":"test"
+                detail=""
+                if (status=="shown") {
+                    getline count
+                    getline text
+                    for (i=1;i<count;i++) { getline line; text=text "\n" line }
+                    detail=",\"detail\":" quote(text)
+                    status="success"
+                }
+                if (status=="failure" && id!="no matching workloads") {
+                    getline span
+                    split(span,a," ")
+                    file=id;sub(/::[^:]+$/,"",file)
+                    name=substr(id,length(file)+3)
+                    kind=a[5]?"test-failed":"runtime"
+                    message="test `" name "` " (a[5]?"expected true, got false":"failed during evaluation")
+                    if (mode=="human") print "error[" kind "]: " message "\n --> " file ":" a[3] ":" a[4]
+                    event("diagnostic","{\"phase\":\"diagnostic\",\"status\":\"error\",\"id\":" quote(file) ",\"line\":" a[3] ",\"column\":" a[4] ",\"diagnostic\":{\"code\":" quote(kind) ",\"message\":" quote(message) ",\"start\":" a[1] ",\"end\":" a[2] ",\"counterexample\":null}}")
+                }
+                if (status!="listed") status=status=="success"?"passed":"failed"
+                if (mode=="human") print status "  " phase "  " id
+                if (mode=="human" && detail!="") print text
+                event("result","{\"phase\":" quote(phase) ",\"id\":" quote(id) ",\"status\":" quote(status) detail "}")
                 next
             }
             if (status=="failed") {
@@ -498,10 +552,10 @@ check_finish() {
         }
         END {
             status=statuses[code+1]
-            if (mode=="human") print "check: " status
+            if (mode=="human") print cmd ": " status
             else {
                 printf "%s",mode=="json"? "],":"{"
-                print "\"schema_version\":2,\"event\":\"summary\",\"command\":\"check\",\"exit\":" code ",\"status\":" quote(status) ",\"rerun\":[\"gilt\",\"check\"" args "]}"
+                print "\"schema_version\":2,\"event\":\"summary\",\"command\":" quote(cmd) ",\"exit\":" code ",\"status\":" quote(status) ",\"rerun\":[\"gilt\"," quote(cmd) args "]}"
             }
         }' "$tmp/args" "$tmp/rows"
     exit "$1"
@@ -519,6 +573,54 @@ collect() {
         printf '%s\n' "$1" >> "$tmp/files"
     fi
 }
+trusted_tests() {
+    [ -s "$tmp/mappings" ] || return 0
+    expected=
+    {
+        read -r required
+        while IFS= read -r key && IFS= read -r item; do
+            if [ "$key" = "$id" ]; then expected=$item; fi
+        done
+    } < "$tmp/mappings"
+    "$root/project" functions "$tmp/input" "$tmp/events" > "$tmp/functions" || check_finish 3 "cannot load $id"
+    if [ -z "$expected" ]; then
+        [ ! -s "$tmp/functions" ] || check_finish 1 "missing trusted examples for $id"
+        return 0
+    fi
+    printf '%s\n' "$expected" > "$tmp/path"
+    "$root/project" paths "$tmp/path" 2>/dev/null || check_finish 2 "unsafe trusted path: $expected"
+    trusted=$project/$expected
+    [ -f "$trusted" ] && [ ! -L "$trusted" ] && [ ! "$trusted" -ef "$source" ] ||
+        check_finish 2 "expected a separate trusted example file for $id: $expected"
+    resolved=$(realpath -e -- "$trusted") || check_finish 3 "cannot resolve $expected"
+    case "$resolved" in "${project%/}"/*) ;; *) check_finish 2 "unsafe trusted path: $expected" ;; esac
+    cp -- "$trusted" "$tmp/trusted" || check_finish 3 "cannot read $expected"
+    "$root/project" utf8 "$tmp/trusted" 2>/dev/null || check_finish 3 "cannot read $expected as UTF-8"
+    "$root/scan" "$tmp/trusted" 0 0 > "$tmp/tokens" || check_finish 3 "cannot scan $expected"
+    "$root/project" trusted "$tmp/trusted" "$tmp/tokens" > "$tmp/cases" 2>/dev/null ||
+        check_finish 2 "$expected must contain only named tests and at least one test"
+    cat "$tmp/functions" >> "$tmp/cases" || check_finish 3 "cannot load $id"
+    "$root/scan" "$tmp/cases" 0 0 > "$tmp/tokens" || check_finish 3 "cannot scan $expected"
+    "$root/pure" "$tmp/cases" "$tmp/tokens" tests > "$tmp/examples" 2>/dev/null ||
+        check_finish 1 "invalid trusted examples in $expected for $id"
+    trusted_selector=all
+    if [ "$selector" = --failed ]; then trusted_selector=--failed; fi
+    printf '%s::trusted\n' "$id" > "$tmp/trusted-id"
+    timeout 10 "$root/samples" "$tmp/cases" "$tmp/examples" project "$tmp/trusted-id" "$trusted_selector" "$tmp/filter" "$action" > "$tmp/tests" ||
+        check_finish 3 "cannot run $expected"
+    while IFS= read -r outcome && IFS= read -r name; do
+        [ "$outcome" != filtered ] || continue
+        printf '%s\n' "$name" >> "$tmp/ran"
+        if [ "$selector" = --failed ]; then selected=$((selected+1)); fi
+        printf 'trusted\n%s::%s\n%s\n%s\n' "$id" "${name##*::}" "$expected" "$outcome" >> "$tmp/rows"
+        if [ "$outcome" = failure ]; then
+            status=1
+            printf '%s\n' "$name" >> "$tmp/failed"
+            IFS= read -r span || check_finish 3 "incomplete trusted result"
+            printf '%s\n' "$span" >> "$tmp/rows"
+        fi
+    done < "$tmp/tests"
+}
 project_check() {
     mode=human
     tmp=$(mktemp -d)
@@ -529,14 +631,31 @@ project_check() {
         case "$opt" in --json) mode=json ;; --jsonl) [ "$mode" = json ] || mode=jsonl ;; esac
     done
     for tool in cp realpath sort; do
-        command -v "$tool" >/dev/null 2>&1 || check_finish 3 "check: missing $tool"
+        command -v "$tool" >/dev/null 2>&1 || check_finish 3 "$cmd: missing $tool"
     done
     for tool in project baseline scan pure; do
-        [ -x "$root/$tool" ] || check_finish 3 "check: missing $tool"
+        [ -x "$root/$tool" ] || check_finish 3 "$cmd: missing $tool"
     done
-    edition= format= path= explicit=
+    edition= format= path= explicit= selector=all action=run show=
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            --show-output)
+                [ "$cmd" = test ] || check_finish 2 "unknown option: $1"
+                [ -z "$show" ] || check_finish 2 "duplicate option: $1"
+                show=show ;;
+            --list)
+                [ "$cmd" = test ] || check_finish 2 "unknown option: $1"
+                [ "$action" != list ] || check_finish 2 "duplicate option: $1"
+                action=list ;;
+            --filter|--exact|--failed)
+                [ "$cmd" = test ] || check_finish 2 "unknown option: $1"
+                [ "$selector" = all ] || check_finish 2 "choose one of --filter, --exact, --failed"
+                selector=$1
+                if [ "$selector" = --failed ]; then shift; continue; fi
+                shift
+                case "${1:-}" in ''|--*|*'
+'*) check_finish 2 "$selector requires a value" ;; esac
+                printf '%s\n' "$1" > "$tmp/filter" ;;
             --json|--jsonl)
                 [ "$format" != "$1" ] || check_finish 2 "duplicate option: $1"
                 [ -z "$format" ] || check_finish 2 "choose one of --json, --jsonl"
@@ -602,22 +721,95 @@ project_check() {
     LC_ALL=C sort -u "$tmp/matches" > "$tmp/selected"
     [ -s "$tmp/selected" ] || check_finish 2 "no matching scalar source files"
     [ ! -L "$project/.gilt" ] || check_finish 2 "unsafe .gilt directory"
-    status=0
+    status=0 selected=0 filtered=0 complete=1 operation=check
+    if [ "$cmd" = test ]; then
+        operation=tests
+        for tool in timeout mkdir mv cat; do
+            command -v "$tool" >/dev/null 2>&1 || check_finish 3 "test: missing $tool"
+        done
+        [ -x "$root/samples" ] || check_finish 3 "test: missing samples"
+        if [ -f "$tmp/manifest" ]; then
+            "$root/baseline" "$tmp/manifest" examples > "$tmp/mappings" || check_finish 2 "invalid example map"
+        fi
+        cache=$project/.gilt
+        state=$cache/failed.json
+        : > "$tmp/failed"
+        : > "$tmp/ran"
+        if [ "$selector" = --failed ]; then
+            [ -f "$state" ] && [ ! -L "$state" ] || check_finish 2 "no previous test run"
+            "$root/baseline" "$state" failed > "$tmp/filter" 2>/dev/null || check_finish 2 "invalid failed.json"
+        fi
+    fi
     while IFS= read -r source; do
         id=${source#"${project%/}"/}
         cp -- "$source" "$tmp/input" || check_finish 3 "cannot read $id"
         "$root/project" utf8 "$tmp/input" 2>/dev/null || check_finish 3 "cannot read $id as UTF-8"
         "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || check_finish 3 "cannot scan $id"
-        if "$root/pure" "$tmp/input" "$tmp/events" check 2>/dev/null; then
-            printf 'passed\n%s\n' "$id" >> "$tmp/rows"
+        if "$root/pure" "$tmp/input" "$tmp/events" "$operation" > "$tmp/examples" 2>/dev/null; then
+            if [ "$cmd" = check ]; then
+                printf 'passed\n%s\n' "$id" >> "$tmp/rows"
+            else
+                printf '%s\n' "$id" > "$tmp/id"
+                run_mode=$action
+                if [ "$action" = run ] && [ -n "$show" ]; then run_mode=show; fi
+                timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" project "$tmp/id" "$selector" "$tmp/filter" "$run_mode" > "$tmp/tests" ||
+                    check_finish 3 "cannot run $id"
+                while IFS= read -r outcome && IFS= read -r name; do
+                    if [ "$outcome" = filtered ]; then filtered=$((filtered+1)); continue; fi
+                    selected=$((selected+1))
+                    printf '%s\n' "$name" >> "$tmp/ran"
+                    printf '%s\n%s\n' "$outcome" "$name" >> "$tmp/rows"
+                    if [ "$outcome" = shown ]; then
+                        read -r count || check_finish 3 "incomplete test result"
+                        printf '%s\n' "$count" >> "$tmp/rows"
+                        while [ "$count" -gt 0 ]; do
+                            IFS= read -r text || check_finish 3 "incomplete test output"
+                            printf '%s\n' "$text" >> "$tmp/rows"
+                            count=$((count-1))
+                        done
+                    fi
+                    if [ "$outcome" = failure ]; then
+                        status=1
+                        printf '%s\n' "$name" >> "$tmp/failed"
+                        IFS= read -r span || check_finish 3 "incomplete test result"
+                        printf '%s\n' "$span" >> "$tmp/rows"
+                    fi
+                done < "$tmp/tests"
+                trusted_tests
+            fi
         else
             [ "$?" = 2 ] || check_finish 3 "cannot check $id"
+            complete=0
             status=1
             printf 'failed\n%s\n' "$id" >> "$tmp/rows"
             "$root/pure" "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
             "$root/project" diagnostic "$tmp/trace" "$tmp/input" >> "$tmp/rows"
         fi
     done < "$tmp/selected"
+    if [ "$cmd" = test ]; then
+        if [ "$selector" = --failed ]; then
+            awk 'FILENAME==ARGV[1] {ran[$0]=1;next} !($0 in ran)' "$tmp/ran" "$tmp/filter" > "$tmp/removed"
+            if [ -s "$tmp/removed" ]; then
+                status=1 complete=0
+                while IFS= read -r name; do printf 'removed\n%s\n' "$name" >> "$tmp/rows"; done < "$tmp/removed"
+            fi
+        fi
+        if [ "$selector" != all ] && [ "$selected" = 0 ]; then
+            status=1
+            printf 'failure\nno matching workloads\n' >> "$tmp/rows"
+        fi
+        printf 'selection\n%s %s\n' "$selected" "$filtered" >> "$tmp/rows"
+        if [ "$action" = run ] && [ "$complete" = 1 ] && [ -s "$tmp/ran" ] &&
+           { [ "$selected" -gt 0 ] || [ "$selector" = all ]; }; then
+            LC_ALL=C sort -u "$tmp/failed" > "$tmp/sorted"
+            mkdir -p -- "$cache" || check_finish 3 "cannot create .gilt"
+            saved=$(mktemp "$cache/failed.XXXXXXXX") || check_finish 3 "cannot save failures"
+            if ! "$root/project" failures "$tmp/sorted" > "$saved" || ! mv -T -- "$saved" "$state"; then
+                rm -f -- "$saved"
+                check_finish 3 "cannot save failures"
+            fi
+        fi
+    fi
     check_finish "$status"
 }
 tmp= json=
@@ -652,14 +844,15 @@ case ${1:-} in
         tmp=$(mktemp -d)
         scan
         translate samples > "$tmp/examples"
-        result=$(timeout 10 "$root/samples" "$tmp/input" "$tmp/examples") || {
+        result=$(timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples) || {
             [ -n "$result" ] || die "$source: example execution failed or timed out"
             echo "gilt: $source: $result" >&2
             exit 1
         }
         printf '%s\n' "$result"
         ;;
-    check)
+    check|test)
+        cmd=$1
         shift
         case "${1:-}" in
             --help) usage; exit 0 ;;
@@ -672,14 +865,11 @@ case ${1:-} in
                     for opt do
                         case "$opt" in --json|--check) ;; *) legacy= ;; esac
                     done
-                    [ -z "$legacy" ] || die "standalone compiler does not support exhaustive check"
+                     [ -z "$legacy" ] || die "standalone compiler does not support exhaustive $cmd"
                     set -- "$file" "$@"
                 fi ;;
         esac
         project_check "$@"
-        ;;
-    test)
-        die "standalone compiler does not support exhaustive $1"
         ;;
     baseline)
         [ "$#" = 4 ] && [ "$3" = --out ] || die "expected SOURCE --out FILE"

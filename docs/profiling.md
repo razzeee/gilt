@@ -248,7 +248,10 @@ source comparisons follow declaration order. It supports scalar
 types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses
 files with comments. `second/gilt check` type-checks each source in the
 nearest edition 1 project. Use `second/gilt check examples/transfer.proof
---edition 1` for one file. Use the Rust compiler for other project commands,
+--edition 1` for one file. Run `second/gilt test --list` in the project
+to find test IDs, then pass an ID to `test --exact`. The installed stage
+also checks separate `verify.examples` files during project tests.
+Use the Rust compiler for other project commands,
 modular proofs, editor commands and `runtime --verify`.
 
 Run the named examples without Node, Z3 or a native toolchain:

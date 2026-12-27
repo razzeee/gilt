@@ -52,7 +52,31 @@ or project, and 3 means the run was incomplete.
 The standalone check uses `realpath`, `sort` and `awk`. It checks types
 without running examples or reading contracts. Use `--edition 1` with an
 explicit file. A file with `--json` alone requests the legacy exhaustive
-check. Use the Cargo build for exhaustive checks and other project commands.
+check.
+
+Run named tests without Node or Z3:
+
+```sh
+second/gilt test demo --list
+second/gilt test demo --filter transfer --json
+second/gilt test demo --exact src/transfer.proof::permitted_transfer --jsonl
+```
+
+`--filter` matches a substring of the project-relative `path::name`.
+`--exact` requires the full ID. The selection counts describe candidate
+tests and include retried trusted failures with `--failed`.
+A filtered pass covers only the selected tests. Add `--show-output`
+to see each passing expression. `second/gilt test demo --failed` retries
+failures from the last completed run. Listing leaves `.gilt/failed.json`
+unchanged. A missing retry ID fails the run.
+
+The installed stage also checks the separate files in `verify.examples`.
+Each must contain at least one test and no functions. Candidate filters
+do not narrow these checks. Look for `trusted-example` results. A retry
+runs only previously failing cases, keeping trusted failures separate
+from candidate tests with the same name. The Cargo build runs these
+trusted cases during `verify`. Use it for exhaustive file tests and
+other project commands.
 
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,

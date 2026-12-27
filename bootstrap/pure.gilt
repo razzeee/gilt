@@ -11,7 +11,7 @@ program {
     let review = arg_is(3,"review");
     let contracts = arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
-    let samples = arg_is(3,"samples");
+    let samples = arg_is(3,"samples") || arg_is(3,"tests");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-fmt");
     let ordered = arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     assert(ordered || js || direct || baseline || contracts || format || samples || diagnose || locate || review || arg_is(3,"check"));
@@ -307,7 +307,7 @@ program {
         order[id] = id;
         pos = close[pos]+1;
     }
-    assert(total > 0 || arg_is(3,"check"));
+    assert(total > 0 || arg_is(3,"check") || arg_is(3,"tests"));
     let framed = total > 1;
     let next = 0;
     let resolved = 0;

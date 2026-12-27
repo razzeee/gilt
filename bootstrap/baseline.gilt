@@ -1,5 +1,7 @@
 program {
-    let manifest = arg_is(2,"manifest");
+    let failed = arg_is(2,"failed");
+    let mappings = arg_is(2,"examples");
+    let manifest = arg_is(2,"manifest") || mappings || failed;
     let data[65536];
     let size = 0;
     lines(1) {
@@ -157,7 +159,19 @@ program {
     }
     assert(state == complete && depth == 0);
     let node = child[0];
-    if manifest {
+    if failed {
+        assert(node && data[value[node]] == array);
+        node = child[node];
+        while node {
+            let p = value[node];
+            assert(data[p] == quote);
+            p = p+1;
+            while data[p] { emit(data[p]); p = p+1; }
+            emit(10);
+            node = sibling[node];
+        }
+    }
+    if manifest && failed == 0 {
         assert(node != 0 && data[value[node]] == object);
         let edition_key = 28539376735186798;
         let sources_key = 32492172542698867;
@@ -208,7 +222,23 @@ program {
                     let deny_warnings = name == 7234309843876672110 && part[1] == 1768843123;
                     assert(contracts_key || examples || name == proof_key || deny_warnings);
                     if contracts_key { assert(tag == quote); contracts = 1; }
-                    if examples { assert(tag == object || tag == 110); paths = 1; }
+                    if examples {
+                        assert(tag == object || tag == 110);
+                        paths = 1;
+                        if mappings && tag == object {
+                            print("required");
+                            let item = child[field];
+                            while item {
+                                p = key[item];
+                                while data[p] { emit(data[p]); p = p+1; }
+                                emit(10);
+                                p = value[item]+1;
+                                while data[p] { emit(data[p]); p = p+1; }
+                                emit(10);
+                                item = sibling[item];
+                            }
+                        }
+                    }
                     if deny_warnings { assert(flag); }
                     if name == proof_key {
                         assert(tag == quote);
@@ -238,7 +268,7 @@ program {
             if section == 2 { owner = lint; }
         }
         assert(edition && sources && verify && contracts && proof);
-        while sources != 0 {
+        while sources != 0 && mappings == 0 {
             let p = value[sources]+1;
             while data[p] != 0 { emit(data[p]); p = p+1; }
             emit(10);

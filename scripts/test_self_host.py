@@ -159,6 +159,19 @@ class SelfHost(unittest.TestCase):
         self.assertEqual(checked.returncode, 1, checked.stderr)
         self.assertEqual([row["id"] for row in json.loads(checked.stdout)["results"]
                           if row["phase"] == "types"], ["src/helper.proof", "src/sub/main.gilt"])
+        (nested / "main.gilt").write_text("test one { true }")
+        helper = nested.parent / "helper.proof"
+        helper.write_text("fn missing(x:u8)->u8 { x } test copy { missing(3)==3 }")
+        trusted = self.work / "tests"
+        trusted.write_text("test copy { missing(3)==3 }")
+        command = [second / "gilt", "test", "--jsonl"]
+        run(*command, cwd=nested, env=env, check=True)
+        trusted.write_text("")
+        result = run(*command, cwd=nested, env=env)
+        self.assertEqual(result.returncode, 2)
+        events = [json.loads(row) for row in result.stdout.splitlines()]
+        self.assertEqual(events[0]["result"], {"phase": "test", "id": "src/helper.proof::copy", "status": "passed"})
+        self.assertEqual((events[-1]["event"], events[-1]["status"]), ("summary", "invalid"))
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -946,6 +959,119 @@ process.on('beforeExit', () => {
         (nested / ".hidden.gilt").write_text("invalid")
         self.source.write_text("invalid")
         return nested
+
+    def test_project_test_selection(self):
+        nested = self.project_fixture()
+        manifest = self.work / "gilt.json"
+        config = json.loads(manifest.read_text())
+        del config["verify"]["examples"]
+        manifest.write_text(json.dumps(config))
+        (nested / "main.gilt").write_text("test one { true } test two { false }")
+        (nested.parent / "helper.proof").write_text("test one { false }")
+        for tool in (self.tool, self.reference()):
+            listed = run(tool, "test", "--list", "--filter", "::one", cwd=nested, check=True)
+            self.assertEqual(listed.stdout, "listed  test  src/helper.proof::one\n"
+                             "listed  test  src/sub/main.gilt::one\ncounted  selection  test\n"
+                             "2 selected, 1 filtered out\ntest: passed\n")
+            exact = run(tool, "test", "--exact", "src/sub/main.gilt::one", "--json",
+                        cwd=nested, check=True)
+            self.assertEqual(json.loads(exact.stdout)["results"], [
+                {"phase": "test", "id": "src/sub/main.gilt::one", "status": "passed"},
+                {"phase": "selection", "id": "test", "status": "counted", "selected": 1,
+                 "filtered": 2, "detail": "1 selected, 2 filtered out"}])
+            failed = run(tool, "test", "--jsonl", cwd=nested)
+            self.assertEqual(failed.returncode, 1)
+            events = [json.loads(line) for line in failed.stdout.splitlines()]
+            self.assertEqual([row["event"] for row in events], [
+                "diagnostic", "result", "result", "diagnostic", "result", "result", "summary"])
+            self.assertEqual(events[-1], {"event": "summary", "command": "test", "exit": 1,
+                             "rerun": ["gilt", "test", "--jsonl"], "schema_version": 2, "status": "failed"})
+            state = self.work / ".gilt/failed.json"
+            ids = ["src/helper.proof::one", "src/sub/main.gilt::two"]
+            self.assertEqual(json.loads(state.read_text()), ids)
+            retry = run(tool, "test", "--failed", "--list", "--json", cwd=nested, check=True)
+            self.assertEqual([row["id"] for row in json.loads(retry.stdout)["results"][:-1]], ids)
+            self.assertEqual(json.loads(state.read_text()), ids)
+            retry = run(tool, "test", "--failed", cwd=nested)
+            self.assertEqual(retry.returncode, 1)
+            self.assertIn("2 selected, 1 filtered out", retry.stdout)
+            self.assertEqual(run(tool, "test", "--exact", "one", cwd=nested).returncode, 1)
+            self.assertEqual(run(tool, "test", "--filter", "one", "--failed", cwd=nested).returncode, 2)
+
+    def test_project_retry_edits(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        case = self.work / "tests/bad.proof"
+        for tool in (self.tool, self.reference()):
+            case.write_text("test bad { false }")
+            failed = run(tool, "test", "--jsonl", cwd=self.work)
+            self.assertEqual(failed.returncode, 1)
+            events = [json.loads(row) for row in failed.stdout.splitlines()]
+            error = next(row["result"] for row in events if row["event"] == "diagnostic")
+            self.assertEqual(error["column"], 12)
+            case.write_text("test bad { true }")
+            retry = run(tool, "test", "--failed", "--show-output", cwd=self.work, check=True)
+            self.assertIn("passed  test  tests/bad.proof::bad\ntrue\n", retry.stdout)
+            case.write_text("test bad { false }")
+            self.assertEqual(run(tool, "test", "--exact", "tests/bad.proof::bad", cwd=self.work).returncode, 1)
+            case.unlink()
+            removed = run(tool, "test", "--failed", cwd=self.work)
+            self.assertEqual(removed.returncode, 1)
+            self.assertIn("failed  removed  tests/bad.proof::bad", removed.stdout)
+
+    def test_project_retry_state(self):
+        self.source.write_text("test one { false }")
+        for tool in (self.tool, self.reference()):
+            command = [tool, "test", self.source, "--edition", "1", "--json"]
+            state = self.work / ".gilt/failed.json"
+            state.unlink(missing_ok=True)
+            self.assertEqual(run(*command, "--failed", cwd=self.work).returncode, 2)
+            self.assertEqual(run(*command, cwd=self.work).returncode, 1)
+            self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
+            self.source.write_bytes(b"\xff")
+            incomplete = run(*command, cwd=self.work)
+            self.assertEqual(incomplete.returncode, 3)
+            self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
+            self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
+            self.source.write_text("test one { false }")
+            state.write_text("[")
+            self.assertEqual(run(*command, "--failed", cwd=self.work).returncode, 2)
+
+    def test_project_trusted_examples(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        candidate = self.work / "src/main.gilt"
+        trusted = self.work / "expected.gilt"
+        original = trusted.read_bytes()
+        candidate.write_bytes(candidate.read_bytes() + original)
+        command = [self.tool, "test", "--json"]
+        report = json.loads(run(*command, cwd=self.work, check=True).stdout)
+        self.assertEqual([row["id"] for row in report["results"] if row["phase"] == "trusted-example"],
+                         ["src/main.gilt::lower_neighbor", "src/main.gilt::upper_neighbor",
+                          "src/main.gilt::exact"])
+        self.assertEqual(trusted.read_bytes(), original)
+        trusted.unlink()
+        for replacement in (None, "", "fn fake()->bool { true } test exact { true }"):
+            if replacement is not None:
+                trusted.write_text(replacement)
+            rejected = run(*command, "--filter", "exact", cwd=self.work)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("expected.gilt", rejected.stdout)
+        trusted.write_bytes(original)
+        candidate.write_text("fn matches_byte(x:u8)->bool { true } test lower_neighbor { true }")
+        failed = run(*command, cwd=self.work)
+        self.assertEqual(failed.returncode, 1)
+        rows = json.loads(failed.stdout)["results"]
+        self.assertEqual([(r["phase"], r["status"]) for r in rows
+                          if r["id"] == "src/main.gilt::lower_neighbor"],
+                         [("test", "passed"), ("trusted-example", "failed")])
+        self.assertEqual(trusted.read_bytes(), original)
+        candidate.write_text("fn matches_byte(x:u8)->bool { x==7 } test lower_neighbor { true }")
+        trusted.write_text("test upper_neighbor { !(matches_byte(8)) }")
+        retry = run(*command, "--failed", cwd=self.work)
+        self.assertEqual(retry.returncode, 1)
+        self.assertIn("removed", retry.stdout)
+        self.assertIn("lower_neighbor", retry.stdout)
+        trusted.write_bytes(original)
+        run(*command, "--failed", cwd=self.work, check=True)
 
     def test_project_check(self):
         nested = self.project_fixture()
