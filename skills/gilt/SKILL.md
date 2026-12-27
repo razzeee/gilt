@@ -29,6 +29,19 @@ complete standalone stage without external native build tools, Rust or
 Python. It compares the regenerated C seed and scanner tables with the
 installed copies and uses Z3 to prove the scanner rules.
 
+With that stage, Z3 and the utilities listed by `second/gilt --help`,
+build into a new directory and check a debit:
+
+```sh
+second/gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --backend direct --out direct-transfer
+printf '1 100 20 30 1\n' | direct-transfer/program
+```
+
+Expect `70`. Entry `1` debits 30 from 100 for an authorized transfer to
+a recipient with 20. The build proves the source. This request checks one
+executable result.
+
 ## Project commands
 
 Check the installed compiler with `gilt --version`. Start a project with

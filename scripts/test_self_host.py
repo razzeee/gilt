@@ -153,6 +153,67 @@ class SelfHost(unittest.TestCase):
             self.assertIn(error, result.stderr)
             self.assertFalse(rejected.exists())
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_installed_direct_transfer(self):
+        installed = self.root / "direct"
+        run(self.tool, "rebuild", installed, "--backend", "direct", cwd=self.root, check=True)
+        stage = shutil.copytree(installed, self.work / "stage",
+                                ignore=shutil.ignore_patterns("*.gilt", "*.proof", "*.in"))
+        tools = self.work / "bin"
+        tools.mkdir()
+        for name in "dirname mktemp mkdir cp cmp timeout wc chmod mv rm uname awk sed cat".split():
+            (tools / name).symlink_to(shutil.which(name))
+        (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
+        context = dict(cwd=self.work, env={"PATH": str(tools), "TMPDIR": str(self.work)})
+        driver = stage / "gilt"
+        source = self.work / "transfer.proof"
+        reviewed = self.work / "transfer.contracts.json"
+        for path in (source, reviewed):
+            shutil.copyfile(ROOT / "examples" / path.name, path)
+        args = (source, "--baseline", reviewed)
+        proof = run(driver, "prove", *args, **context, check=True)
+        self.assertIn("passed: 15 solver checks", proof.stdout)
+        samples = run(driver, "samples", source, **context, check=True)
+        self.assertIn("examples passed: 7", samples.stdout)
+        build = (driver, "build", *args, "--backend", "direct", "--out")
+        run(*build, self.out, **context, check=True)
+        report = json.loads((self.out / "build.json").read_bytes())
+        self.assertEqual(report["artifacts"][0]["backend"], "direct")
+        inputs, answers = self.transfer_cases()
+        self.assertEqual(run(self.out / "program", input=inputs, **context, check=True).stdout,
+                         answers)
+        self.assertEqual(source.read_bytes(), (ROOT / "examples" / source.name).read_bytes())
+        faulty = source.read_text().replace("{ (sender - amount) } else { sender }\n}",
+                                            "{ sender } else { sender }\n}")
+        source.write_text(faulty)
+        rejected = self.work / "rejected"
+        failed = run(*build, rejected, **context)
+        self.assertEqual(failed.returncode, 2, failed.stderr)
+        self.assertIn("safety or postcondition debit", failed.stderr)
+        self.assertIn("solver: sat", failed.stderr)
+        self.assertFalse(rejected.exists())
+        self.assertEqual(reviewed.read_bytes(), (ROOT / "examples" / reviewed.name).read_bytes())
+
+        self.trusted.write_text("""
+fn cap(n:u64,limit:u64)->u64 ensures result==if n<limit {n} else {limit};
+{if n<limit {n} else {limit}}
+fn remaining(limit:u64,used:u64)->u64 ensures result==if used<limit {limit-used} else {0};
+{if used<limit {limit-used} else {0}}
+test exhausted { remaining(5,6)==0 }
+""")
+        candidate = self.trusted.read_text().replace(
+            "{if used<limit {limit-used} else {0}}", "{limit-cap(used,limit)}")
+        self.assertNotEqual(candidate, self.trusted.read_text())
+        self.source.write_text(candidate)
+        run(driver, "samples", self.source, **context, check=True)
+        quota = self.work / "quota"
+        run(driver, "build", self.source, "--baseline", self.trusted,
+            "--backend", "direct", "--out", quota, **context, check=True)
+        records = f"0 {MAX} 7\n1 {MAX} 7\n1 7 7\n1 7 {MAX}\n"
+        self.assertEqual(run(quota / "program", input=records, **context, check=True).stdout,
+                         f"7\n{MAX-7}\n0\n0\n")
+
     def test_scanner_rules_without_compiler(self):
         stage = self.tool.parent
         events = self.work / "events"
@@ -973,7 +1034,7 @@ process.on('beforeExit', () => {
                 self.assertTrue((out / "program.wasm").is_file())
             self.check_transfer(out)
 
-    def check_transfer(self, out):
+    def transfer_cases(self):
         requests = []
         expected = []
         values = [0, 1, 2**53+1, 2**63, MAX-1, MAX]
@@ -983,8 +1044,10 @@ process.on('beforeExit', () => {
             for i, value in enumerate([int(permitted), x-delta, y+delta, 1]):
                 requests.append(f"{i} {x} {y} {amount} {auth}\n")
                 expected.append(f"{value}\n")
-        inputs = "".join(requests)
-        answers = "".join(expected)
+        return "".join(requests), "".join(expected)
+
+    def check_transfer(self, out):
+        inputs, answers = self.transfer_cases()
         self.assertEqual(run(out / "program", input=inputs, check=True).stdout, answers)
         js = """
         import {readFileSync,existsSync} from 'node:fs';

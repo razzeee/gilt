@@ -376,23 +376,36 @@ The standalone direct backend accepts up to 256 functions. Declare helpers
 before callers. Use `bool`, `u8` or `u64` for arguments and results. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
 with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.
-Run the seven named examples with the installed standalone compiler:
+
+### Build and run the transfer policy
+
+On Linux x86-64, start with the installed stage at `second` and the two
+reviewed files under `examples`. Use a new output directory. This workflow
+needs `/bin/sh`, Z3 and the [standalone build utilities](#build-a-standalone-compiler).
+It needs no Rust, Cargo, Python, Node or external native build tools.
 
 ```sh
-gilt samples examples/transfer.proof
+second/gilt prove examples/transfer.proof --baseline examples/transfer.contracts.json
+second/gilt samples examples/transfer.proof
+second/gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --backend direct --out direct-transfer
+printf '0 100 20 30 1\n1 100 20 30 1\n2 100 20 30 1\n3 100 20 30 1\n' | direct-transfer/program
 ```
 
-`samples` needs no Node, Z3 or native toolchain. It checks the calls in
+Each line selects `can_transfer`, `debit`, `credit` or `transfer_laws`
+by index, followed by the sender balance, recipient balance, amount and
+authorization flag. Expect `1`, `70`, `50` and `1` on separate lines.
+Set the flag to `0` to deny the transfer and keep both balances unchanged.
+
+`prove` checks signatures and contracts against the JSON snapshot and asks
+Z3 to prove the source. `build` repeats that check. The four replies check
+one input to the executable. They do not prove the generated code correct.
+
+`samples` runs the seven named examples without Z3. It checks the calls in
 the examples and reports a failed test's name and expression byte range.
 Use the production compiler for exhaustive single-file `check` and `test`.
 
-The standalone compiler checks JSON baselines without Node. This command
-checks the signatures and contracts against the reviewed snapshot, then
-asks Z3 to prove the program:
-
-```sh
-gilt prove examples/transfer.proof --baseline examples/transfer.contracts.json
-```
+### Run scalar functions with a standalone stage
 
 Use a separate reviewed source file to protect example expressions too.
 
