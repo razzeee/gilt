@@ -163,14 +163,24 @@ fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub fn run(args: &[String]) -> Result<bool, Box<dyn Error>> {
-    let mut report = json!({
+fn initial_report() -> Value {
+    json!({
         "schema_version": 1, "evidence_kind": "boolean-obligation",
         "trust": ["reviewed baseline provenance", "parser and type checker",
                   "baseline comparison", "inline SMT translation"],
         "proof": "not_run", "certificate_replay": "not_run",
         "execution": "not_run", "translation_validation": "not_run"
-    });
+    })
+}
+
+pub fn replay_report() -> Value {
+    let mut report = initial_report();
+    certificate::describe(&mut report, "--replay");
+    report
+}
+
+pub fn run(args: &[String]) -> Result<bool, Box<dyn Error>> {
+    let mut report = initial_report();
     if let Err(e) = execute(args, &mut report) {
         report["status"] = json!("failed");
         report["error"] = json!(e.to_string());
