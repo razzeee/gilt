@@ -52,7 +52,7 @@ artifact() {
 }
 evidence() {
     (cd "$root" && ./sha256sum gilt compiler scan pure elf lower scalar.h scalar.mjs \
-        scalar.smt2 baseline.mjs native_io.c runtime.c) > "$tmp/components"
+        scalar.smt2 baseline native_io.c runtime.c) > "$tmp/components"
     compiler_hash=$(digest "$tmp/components")
     source_hash=$(digest "$tmp/input")
     baseline=null proof=not-run separator=
@@ -102,7 +102,7 @@ bootstrap_c() {
     compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
-    for tool in scan rules tables pure elf lower; do
+    for tool in scan rules tables pure elf lower baseline; do
         compile "$dir/compiler" "$dir/$tool.gilt" "$dir/$tool"
         "$tmp/first" "$dir/$tool.gilt" c > "$tmp/first.c"
         cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
@@ -124,10 +124,10 @@ bootstrap() {
     fi
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
-       "$root/scalar.smt2" "$root/baseline.mjs" "$runtime" "$io" "$dir/"
+       "$root/scalar.smt2" "$root/baseline.gilt" "$runtime" "$io" "$dir/"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
-        for tool in compiler scan rules tables pure elf lower; do
+        for tool in compiler scan rules tables pure elf lower baseline; do
             compile_direct "$dir/$tool.gilt" "$dir/$tool"
         done
         "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
@@ -171,7 +171,9 @@ verify() {
         case "$reviewed" in
             *.json)
                 translate contracts > "$tmp/current"
-                node "$root/baseline.mjs" "$tmp/reviewed" "$tmp/current"
+                "$root/baseline" "$tmp/reviewed" > "$tmp/trusted" || die "invalid JSON baseline: $reviewed"
+                "$root/baseline" "$tmp/current" > "$tmp/candidate" || die "invalid generated contracts"
+                cmp -s "$tmp/candidate" "$tmp/trusted" || die "contract changed"
                 ;;
             *)
                 "$root/scan" "$tmp/reviewed" 0 0 > "$tmp/reviewed.events"
@@ -228,7 +230,7 @@ direct_host() {
 }
 list_targets() {
     echo "verification $(tool_status "${GILT_Z3:-z3}")"
-    echo "JSON baseline $(tool_status node)"
+    echo "JSON baseline available"
     echo "native exe c $(tool_status "${CC:-gcc}")"
     if direct_host; then echo "native exe direct available x86_64-linux"; fi
     echo "native module unsupported"
@@ -370,7 +372,6 @@ case ${1:-} in
         if [ -n "$native" ] && [ "$backend" != direct ]; then require_tool native "${CC:-gcc}"; fi
         if [ -n "$web" ]; then require_tool web node; fi
         if [ -n "$wasm" ]; then require_tool wasm clang; require_tool wasm wasm-ld; fi
-        case "$reviewed" in *.json) require_tool "$targets JSON baseline" node ;; esac
         require_tool "$targets verification" "${GILT_Z3:-z3}"
         stage "$output"
         verify

@@ -96,7 +96,7 @@ class SelfHost(unittest.TestCase):
             other = second / path.name
             self.assertTrue(path.read_bytes() == other.read_bytes(), path.name)
             self.assertEqual(os.access(path, os.X_OK), os.access(other, os.X_OK), path.name)
-        for name in "scan rules tables compiler pure lower elf".split():
+        for name in "scan rules tables compiler pure lower elf baseline".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -114,6 +114,22 @@ class SelfHost(unittest.TestCase):
                 self.assertIn(f"stale {reason}", result.stderr)
                 self.assertFalse(output.exists())
         app = self.work / "next"
+        transfer = ROOT / "examples/transfer.proof"
+        reviewed = transfer.with_suffix(".contracts.json")
+        original = reviewed.read_bytes()
+        self.source.write_bytes(transfer.read_bytes())
+        command = [second / "gilt", "build", self.source, "--baseline", reviewed,
+                   "--backend", "direct", "--out", self.work / "transfer"]
+        run(*command, env=env, check=True)
+        self.assertEqual(reviewed.read_bytes(), original)
+        report = json.loads((self.work / "transfer/build.json").read_bytes())
+        self.assertEqual(report["baseline_sha256"], hashlib.sha256(original).hexdigest())
+        self.source.write_text(transfer.read_text().replace("    ensures (result <= sender);", ""))
+        failed = run(*command[:-1], self.work / "changed", env=env)
+        self.assertEqual(failed.returncode, 2, failed.stderr)
+        self.assertIn("contract changed", failed.stderr)
+        self.assertFalse((self.work / "changed").exists())
+        self.assertEqual(reviewed.read_bytes(), original)
         self.trusted.write_text("fn high(x:u64)->bool ensures result==(x>4294967296); {x>4294967296}")
         self.source.write_bytes(self.trusted.read_bytes())
         scalar = self.work / "scalar"
@@ -351,7 +367,7 @@ class SelfHost(unittest.TestCase):
             self.assertEqual(report["source_proof"]["status"], "passed")
             self.assertFalse(report["executables_validated"])
             components = ("gilt compiler scan pure elf lower scalar.h scalar.mjs "
-                          "scalar.smt2 baseline.mjs native_io.c runtime.c").split()
+                          "scalar.smt2 baseline native_io.c runtime.c").split()
             manifest = "".join(
                 f"{hashlib.sha256((self.tool.parent / name).read_bytes()).hexdigest()}  {name}\n"
                 for name in components
@@ -595,6 +611,7 @@ class SelfHost(unittest.TestCase):
             self.assertEqual(self.source.read_text(), original)
 
     def test_reviewed_json(self):
+        env = self.direct_env()
         source = ROOT / "examples/transfer.proof"
         reviewed = ROOT / "examples/transfer.contracts.json"
         baseline = self.work / "trusted.json"
@@ -606,15 +623,43 @@ class SelfHost(unittest.TestCase):
         self.assertNotEqual(run(*command).returncode, 0)
         self.assertEqual(baseline.read_text(), original)
         prove = (self.tool, "prove", source, "--baseline", baseline)
-        run(*prove, check=True)
+        run(*prove, env=env, check=True)
+        self.assertEqual(baseline.read_bytes(), reviewed.read_bytes())
+        baseline.write_text(original.replace('"returns"', r'"ret\u0075rns"'))
+        run(*prove, env=env, check=True)
         for invalid in (
             original.replace("amount <=", "amount <", 1),
             original.replace('"returns":', r'"ret\u0075rns":"u8","returns":', 1),
             original.replace('"schema_version": 1', '"schema_version": 1.00000000000000001'),
+            original.replace(': 1,', ': 1e0,'),
+            original.replace(': 1,', ': 01,'),
+            original.replace(': 1,', ': 1, "extra": 1,'),
+            original.replace('"requires": []', '"requires": [1,]', 1),
+            original.replace('"requires": []', '"requires": {"x":}', 1),
+            original.replace('"credit":', r'"cr\u0065dit": {}, "credit":'),
+            original.replace('"sender",', '"amount",', 1),
+            original + '{}',
             original[:-3],
         ):
             baseline.write_text(invalid)
-            self.assertNotEqual(run(*prove).returncode, 0)
+            self.assertEqual(run(*prove, env=env).returncode, 2)
+            self.assertEqual(baseline.read_bytes(), invalid.encode())
+
+    def test_reviewed_source_protects_examples(self):
+        env = self.direct_env()
+        original = (ROOT / "examples/transfer.proof").read_bytes()
+        self.trusted.write_bytes(original)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted)
+        self.source.write_bytes(original)
+        run(*prove, env=env, check=True)
+        self.assertEqual(self.trusted.read_bytes(), original)
+        for candidate in (original.split(b"test empty_accounts")[0],
+                          original.replace(b"transfer_laws(0, 0, 0, true)", b"true")):
+            self.source.write_bytes(candidate)
+            failed = run(*prove, env=env)
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn("contract or test changed", failed.stderr)
+            self.assertEqual(self.trusted.read_bytes(), original)
 
     def test_reject_unsafe_and_malformed_programs(self):
         for text in [

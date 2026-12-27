@@ -257,7 +257,8 @@ second/gilt build examples/recovery.proof --baseline examples/recovery.contracts
 `samples` executes examples in Node. `build` checks the reviewed contracts
 and requires a complete Z3 proof before it emits `program`, `program.mjs`
 and `program.wasm`. A reviewed source file also protects the example
-expressions. JSON protects signatures and contracts alone. Use `baseline
+expressions. The [standalone baseline checker](../bootstrap/baseline.gilt)
+compares JSON signatures and contracts without Node. Use `baseline
 SOURCE --out FILE.json` only for a new contract review.
 
 The C entry point checks argument ranges but can return an answer outside

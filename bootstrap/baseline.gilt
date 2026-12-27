@@ -1,0 +1,166 @@
+program {
+    let data[65536];
+    let size = 0;
+    lines(1) {
+        let column = 0;
+        while column < length {
+            data[size] = byte(column);
+            size = size + 1;
+            column = column + 1;
+        }
+        data[size] = 10;
+        size = size + 1;
+    }
+
+    let object = 123;
+    let array = 91;
+    let quote = 34;
+    let key[32768];
+    let value[32768];
+    let child[32768];
+    let sibling[32768];
+    let tail[8];
+    let stack[8];
+    let depth = 0;
+    let nodes = 0;
+    let pending = 0;
+    let need_key = 1;
+    let need_colon = 2;
+    let need_value = 3;
+    let complete = 4;
+    let state = need_value;
+    let pos = 0;
+    while pos < size {
+        let start = pos;
+        let token = data[pos];
+        pos = pos + 1;
+        if token != 32 && token != 9 && token != 10 && token != 13 {
+            if token == quote {
+                let end = pos;
+                while pos < size && data[pos] != quote {
+                    let c = data[pos];
+                    pos = pos + 1;
+                    if c == 92 {
+                        assert(pos < size);
+                        c = data[pos];
+                        pos = pos + 1;
+                        if c == 117 {
+                            c = 0;
+                            let stop = pos + 4;
+                            assert(stop <= size);
+                            while pos < stop {
+                                let h = data[pos];
+                                if h >= 65 && h <= 70 { h = h + 32; }
+                                if h >= 97 && h <= 102 { h = h - 39; }
+                                else { assert(h >= 48 && h <= 57); }
+                                c = c * 16 + h - 48;
+                                pos = pos + 1;
+                            }
+                        } else { assert(c == 47 || c == 92 || c == quote); }
+                    }
+                    assert(c >= 32 && c < 127);
+                    data[end] = c;
+                    end = end + 1;
+                }
+                assert(pos < size);
+                data[end] = 0;
+                pos = pos + 1;
+            }
+
+            let parent = stack[depth];
+            let kind = data[value[parent]];
+            if token == 125 || token == 93 {
+                assert(depth > 0 && token == kind + 2);
+                assert(state == complete || (child[parent] == 0 && pending == 0));
+                depth = depth - 1;
+                state = complete;
+            } else {
+                if state == complete {
+                    assert(depth > 0 && token == 44);
+                    state = need_value;
+                    if kind == object { state = need_key; }
+                } else {
+                    if state == need_key {
+                        assert(token == quote);
+                        pending = start + 1;
+                        state = need_colon;
+                    } else {
+                        if state == need_colon {
+                            assert(token == 58);
+                            state = need_value;
+                        } else {
+                            assert(token == object || token == array || token == quote || token == 49);
+                            nodes = nodes + 1;
+                            value[nodes] = start;
+                            key[nodes] = pending;
+                            pending = 0;
+                            let prev = 0;
+                            let next = child[parent];
+                            if depth > 0 && kind == object {
+                                let searching = 1;
+                                while next != 0 && searching {
+                                    let a = key[nodes];
+                                    let b = key[next];
+                                    while data[a] != 0 && data[a] == data[b] {
+                                        a = a + 1;
+                                        b = b + 1;
+                                    }
+                                    assert(data[a] != data[b]);
+                                    if data[a] < data[b] { searching = 0; }
+                                    else { prev = next; next = sibling[next]; }
+                                }
+                            } else {
+                                prev = tail[depth];
+                                tail[depth] = nodes;
+                                next = 0;
+                            }
+                            sibling[nodes] = next;
+                            if prev == 0 { child[parent] = nodes; }
+                            else { sibling[prev] = nodes; }
+                            state = complete;
+                            if token == object || token == array {
+                                depth = depth + 1;
+                                stack[depth] = nodes;
+                                tail[depth] = 0;
+                                state = need_value;
+                                if token == object { state = need_key; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert(state == complete && depth == 0);
+    let node = child[0];
+    while node != 0 || depth > 0 {
+        if node == 0 {
+            node = stack[depth];
+            depth = depth - 1;
+            emit(data[value[node]] + 2);
+            node = sibling[node];
+        } else {
+            let p = key[node];
+            if p != 0 {
+                emit(quote);
+                while data[p] != 0 { emit(data[p]); p = p + 1; }
+                emit(10);
+            }
+            p = value[node];
+            let tag = data[p];
+            emit(tag);
+            if tag == object || tag == array {
+                depth = depth + 1;
+                stack[depth] = node;
+                node = child[node];
+            } else {
+                if tag == quote {
+                    p = p + 1;
+                    while data[p] != 0 { emit(data[p]); p = p + 1; }
+                    emit(10);
+                }
+                node = sibling[node];
+            }
+        }
+    }
+}

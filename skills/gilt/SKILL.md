@@ -16,9 +16,10 @@ separate contract review.
 In the compiler checkout, run `bootstrap/gilt bootstrap first` and
 `first/gilt rebuild second` with GCC and Z3 on GNU/Linux. Use new output
 directories. Run `second/gilt prove examples/transfer.proof --baseline
-examples/transfer.contracts.json` with Node installed. A JSON baseline pins
-contracts. A separate reviewed source also pins tests. `samples` runs
-examples only. The standalone formatter refuses files with comments.
+examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
+and contracts. A separate reviewed source also pins tests. Neither check
+needs Node. `samples` runs examples in Node. The standalone formatter
+refuses files with comments.
 Use the Cargo build for project commands and `runtime --verify`.
 
 On Linux x86-64, `first/gilt rebuild second --backend direct` builds the

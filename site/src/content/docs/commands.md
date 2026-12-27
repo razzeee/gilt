@@ -72,7 +72,7 @@ source contracts. Running this input checks one result of the executable.
 The listing shows the target, output kind, backend and tool availability.
 `missing` names a tool to install. `unsupported` means the compiler cannot
 produce that output for the target. Check the separate verification line
-for Z3. The standalone compiler also needs Node for JSON baselines.
+for Z3.
 
 Use `--target web` or `--target wasm` for a module. Both default to
 `--emit module`. To build a native executable and a JavaScript module,
@@ -360,7 +360,15 @@ The standalone direct backend accepts up to 256 functions. Declare helpers
 before callers. Use `bool`, `u8` or `u64` for arguments and results. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
 with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.
-Use a separate reviewed source file to build without Node.
+The standalone compiler checks JSON baselines without Node. This command
+checks the signatures and contracts against the reviewed snapshot, then
+asks Z3 to prove the program:
+
+```sh
+gilt prove examples/transfer.proof --baseline examples/transfer.contracts.json
+```
+
+Use a separate reviewed source file to protect example expressions too.
 
 ```sh
 cat > reviewed.gilt <<'EOF'
