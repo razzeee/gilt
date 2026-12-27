@@ -1878,8 +1878,91 @@ process.on('beforeExit', () => {
             failure = json.loads(failed.stdout)
             self.assertEqual(failure["status"], "failed")
             self.assertNotIn("counterexample", failure["diagnostics"][0])
+            self.assertEqual(failure["diagnostics"][0]["code"], "contract-insufficient")
+            if tool == self.tool:
+                human = run(tool, "prove", self.source, "--modular")
+                self.assertIn("contract-insufficient", human.stderr)
+                self.assertIn("invariant", human.stderr)
             self.source.write_text(weak.replace("result <= 1", "result == 0"))
             run(tool, "prove", self.source, "--modular", check=True)
+
+    def test_modular_replay(self):
+        program = ("fn caller(x:u64)->u64 ensures result == x; { x } "
+                   f"fn pick(x:u64)->u64 ensures true; {{ if x == {MAX} {{ 0 }} else {{ x }} }}")
+        self.trusted.write_text(program)
+        self.source.write_text(program)
+        edit = self.work / "edited.gilt"
+        edit.write_text(program.replace("{ x }", "{ pick(x) }", 1))
+        flags = ("--modular", "--baseline", self.trusted)
+        clean = run(self.tool, "prove", edit, *flags, "--json")
+        cached = run(self.tool, "prove", self.source, *flags, "--recheck", edit, "--json")
+        self.assertEqual((clean.returncode, cached.returncode), (2, 2))
+        self.assertEqual(clean.stdout, cached.stdout)
+        problem = json.loads(clean.stdout)["diagnostics"][0]
+        self.assertEqual(problem["source"], str(edit))
+        self.assertEqual(problem["function"], "caller")
+        self.assertEqual(problem["counterexample"], {"x": str(MAX)})
+        self.assertEqual(problem["expression"], "result == x")
+        human = run(self.tool, "prove", edit, *flags)
+        self.assertIn(f"x={MAX}", human.stderr)
+        self.assertIn(f"{edit}: ", human.stderr)
+        self.assertIn("caller", human.stderr)
+        reference = run(self.reference(), "prove", edit, "--modular", "--json")
+        self.assertNotEqual(reference.returncode, 0)
+        self.assertEqual(json.loads(reference.stdout)["diagnostics"][0]["counterexample"], {"x": MAX})
+
+    def test_modular_replay_expressions(self):
+        for program, expression, inputs in [
+            ("fn bad()->bool ensures result; { false }", "result", {}),
+            ("fn bad(x:u8)->u8 requires 1/x==1; { x }", "1/x==1", {"x": "0"}),
+            ("fn bad(x:u8,y:bool)->u8 requires y; { x+1 }", "x+1", {"x": "255", "y": "1"}),
+            ("fn bad(x:Option<u64>)->u64 { match x { Some(n)=>n+1, None=>0 } }",
+             "match x { Some(n)=>n+1, None=>0 }", {"x": str(2 * MAX + 1)}),
+            ("fn bad(n:u8)->u8 requires n<=1; ensures result==n; decreases n; "
+             "{ if n==0 { 0 } else { bad(n-1) } }", "result==n", {"n": "1"}),
+        ]:
+            with self.subTest(program=program):
+                self.source.write_text(program)
+                failed = run(self.tool, "prove", self.source, "--modular", "--json")
+                self.assertEqual(failed.returncode, 2)
+                problem = json.loads(failed.stdout)["diagnostics"][0]
+                self.assertEqual(problem["code"], "counterexample", problem)
+                self.assertEqual(problem["counterexample"], inputs)
+                self.assertEqual(problem["expression"], expression)
+                self.assertEqual(program[problem["start"]:problem["end"]], expression)
+
+    def test_modular_incomplete_replay(self):
+        self.source.write_text("fn broken(x:u8,y:u8)->u8 requires y==1; { x+y }")
+        solver = self.work / "solver"
+        solver.write_text(
+            '#!/bin/sh\ncat > "$QUERY"\necho query >> "$LOG"\n'
+            'if [ "$(wc -l < "$LOG")" = "$STEP" ]; then\n'
+            '  printf "%s" "$REPLY"; printf "%s" "$ERROR" >&2; exit "$STATUS"\nfi\n'
+            'exec "$REAL" "$@" < "$QUERY"\n')
+        solver.chmod(0o700)
+        log = self.work / "log"
+        valid = "sat\n((x0 255))\n((x1 1))\n"
+        for step, reply, status, error in [
+            (2, "sat\n", 1, ""), (3, "unknown\n", 0, ""), (3, "unsat\n", 124, ""),
+            (3, "sat\n", 0, "warning"), (3, "unsat", 0, ""), (3, "sat\nsat\n", 0, ""),
+            (4, "", 0, ""), (4, valid, 124, ""), (4, valid, 0, "error"),
+            (4, valid[:-1], 0, ""), (4, valid + "extra\n", 0, ""),
+            (4, valid.replace("x1", "x0"), 0, ""), (4, "sat\n((x0 255))\n", 0, ""),
+            (4, valid.replace("255", "0"), 0, ""), (4, valid.replace("x1 1", "x1 0"), 0, ""),
+            (4, valid.replace("255", "256"), 0, ""),
+            (4, valid.replace("255", str(2**64 + 255)), 0, ""),
+        ]:
+            with self.subTest(step=step, reply=reply, status=status, error=error):
+                log.write_text("")
+                env = dict(os.environ, GILT_Z3=str(solver), QUERY=str(self.work / "query"),
+                           REAL=os.getenv("GILT_Z3", "z3"), REPLY=reply, STATUS=str(status),
+                           LOG=str(log), STEP=str(step), ERROR=error)
+                result = run(self.tool, "prove", self.source, "--modular", "--json", env=env)
+                self.assertEqual(result.returncode, 2)
+                problem = json.loads(result.stdout)["diagnostics"][0]
+                self.assertEqual(problem["code"], "incomplete")
+                self.assertNotIn("counterexample", problem)
+                self.assertEqual(len(log.read_text().splitlines()), step)
 
     def test_modular_reviewed_programs(self):
         for name in ("transfer", "recovery"):

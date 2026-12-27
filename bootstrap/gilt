@@ -29,6 +29,8 @@ gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
 Prove inlines calls by default. --modular checks callers against proved contracts.
+It replays concrete failures. contract-insufficient means the callee guarantees
+are too weak. An incomplete proof blocks callers and reports no confirmed input.
 --recheck checks a second revision with the same baseline and a private query cache.
 Workspace replies once initially and once per JSON line of changed indices, e.g. [0].
 It needs cat, cmp, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
@@ -217,7 +219,7 @@ diagnostic() {
     require_tool diagnostics awk
     if [ -z "$json" ]; then exec 3>&2; fi
     LC_ALL=C file="$1" reason="$5" awk -v start="$3" -v end="$4" -v json="$json" \
-        -v fn="${6:-}" -v inputs="${7:-}" '
+        -v fn="${6:-}" -v inputs="${7:-}" -v code="${8:-}" '
         function quote(s,    i,c,q) {
             q="\""
             for (i=1;i<=length(s);i++) {
@@ -236,7 +238,8 @@ diagnostic() {
                 printf "{\"status\":\"failed\",\"diagnostics\":[{\"source\":%s,\"message\":%s,\"start\":%d,\"end\":%d,\"expression\":%s",
                     quote(ENVIRON["file"]),quote(ENVIRON["reason"]),start,end,quote(expr)
                 if (fn!="") printf ",\"function\":%s",quote(fn)
-                if (inputs!="") {
+                if (code!="") printf ",\"code\":%s",quote(code)
+                if (inputs!="" || code=="counterexample") {
                     printf ",\"counterexample\":{"
                     n=split(inputs,pairs," ")
                     for (i=1;i<=n;i++) {
@@ -338,8 +341,58 @@ proof_witness() {
         }' "$tmp/values" > "$tmp/witness" || return 1
     read -r start end inputs < "$tmp/witness"
 }
+solve_modular() {
+    timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" &&
+        [ ! -s "$tmp/errors" ]
+}
+classify_failure() {
+    cp "$root/scalar.smt2" "$tmp/query.smt2"
+    "$root/pure" "$tmp/input" "$tmp/events" concrete "$id" >> "$tmp/query.smt2" ||
+        die "cannot translate concrete query for $fn"
+    solve_modular || return 0
+    if cmp -s "$tmp/unsat" "$tmp/result"; then
+        diagnostic "$source" "$tmp/input" "$start" "$end" \
+            "contract-insufficient: strengthen callee contracts for $fn; callers blocked" "$fn" "" contract-insufficient
+    fi
+    cmp -s "$tmp/sat" "$tmp/result" || return 0
+    inputs=
+    : > "$tmp/args"
+    if [ -n "$params" ]; then
+        sed '$d' "$tmp/query.smt2" > "$tmp/model" || return 0
+        index=0
+        for param in $params; do
+            echo "(get-value (x$index))" >> "$tmp/model"
+            index=$((index+1))
+        done
+        timeout 10 "$solver" -in < "$tmp/model" > "$tmp/values" 2> "$tmp/errors" || return 0
+        [ ! -s "$tmp/errors" ] || return 0
+        echo sat > "$tmp/canonical"
+        index=0
+        {
+            read -r _ || return 0
+            for param in $params; do
+                read -r _ number || return 0
+                number=${number%??}
+                case "$number" in ''|*[!0-9]*|0?*) return 0 ;; esac
+                echo "((x$index $number))" >> "$tmp/canonical"
+                echo "$number" >> "$tmp/args"
+                inputs="${inputs:+$inputs }$param=$number"
+                index=$((index+1))
+            done
+        } < "$tmp/values"
+        cmp -s "$tmp/canonical" "$tmp/values" || return 0
+    fi
+    translate samples > "$tmp/examples"
+    timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" replay "$id" "$tmp/args" \
+        > "$tmp/span" || return 0
+    read -r lo hi < "$tmp/span" || return 0
+    diagnostic "$source" "$tmp/input" "$lo" "$hi" \
+        "counterexample: $fn failed during replay; callers blocked" "$fn" "$inputs" counterexample
+}
 modular_proof() {
     translate locations > "$tmp/locations"
+    echo sat > "$tmp/sat"
+    echo unsat > "$tmp/unsat"
     checks=0 hits=0 tests=0
     while read -r id start end kind fn params; do
         mode=modular answer=unsat
@@ -356,12 +409,16 @@ modular_proof() {
         if [ -n "$recheck" ] && cmp -s "$tmp/query.smt2" "$cached"; then
             hits=$((hits+1))
         else
-            printf '%s\n' "$answer" > "$tmp/answer"
-            if ! timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" ||
-                [ -s "$tmp/errors" ] || ! cmp -s "$tmp/answer" "$tmp/result"; then
-                diagnostic "$source" "$tmp/input" "$start" "$end" \
-                    "modular proof failed or incomplete: $kind $fn; callers blocked" "$fn"
+            solved=
+            if solve_modular; then
+                if cmp -s "$tmp/$answer" "$tmp/result"; then
+                    solved=1
+                elif [ "$answer" = unsat ] && cmp -s "$tmp/sat" "$tmp/result"; then
+                    classify_failure
+                fi
             fi
+            [ -n "$solved" ] || diagnostic "$source" "$tmp/input" "$start" "$end" \
+                "modular proof failed or incomplete: $kind $fn; callers blocked" "$fn" "" incomplete
             if [ -n "$recheck" ]; then cp "$tmp/query.smt2" "$cached"; fi
         fi
         checks=$((checks+1))

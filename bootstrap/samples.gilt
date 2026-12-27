@@ -69,6 +69,8 @@ program {
                     if code == 7 {
                         root = nodes;
                         next[root] = root+row[1];
+                        lo[root] = row[2];
+                        hi[root] = row[3];
                     } else {
                         op[nodes] = code;
                         owner[nodes] = f;
@@ -98,6 +100,40 @@ program {
     let digits[65536];
     let used = 1;
     let maximum = 18446744073709551615;
+    let confirm = arg_is(3,"replay");
+    if confirm {
+        let target = arg(4);
+        assert(target < functions);
+        count = 1;
+        tests[0] = entry[target];
+        let p = operand[tests[0]];
+        let stop_at = params;
+        if target+1 < functions { stop_at = operand[entry[target+1]]; }
+        child[nodes] = nodes+1;
+        degree[nodes] = stop_at-p;
+        stack[0] = nodes;
+        lines(5) {
+            assert(p < stop_at && length > 0);
+            let divisor = 1+(second[p] > 0);
+            let x = 0;
+            let bit = 0;
+            let i = 0;
+            while i < length {
+                assert(byte(i) >= 48 && byte(i) <= 57);
+                let digit = bit*10+byte(i)-48;
+                assert(x <= (maximum-digit/divisor)/10);
+                x = x*10+digit/divisor;
+                bit = digit%divisor;
+                i = i+1;
+            }
+            if bit { assert(x <= second[p]); } else { assert(x <= bound[p]); }
+            arg_value[p] = x;
+            arg_tag[p] = bit;
+            value[child[nodes]+p-operand[tests[0]]] = x;
+            p = p+1;
+        }
+        assert(p == stop_at);
+    }
     let project = arg_is(3,"project");
     let name[65536];
     let prefix = 0;
@@ -133,11 +169,13 @@ program {
             }
         }
         let ok = 1;
-        stack[0] = test;
+        stack[confirm] = test;
         cursor[test] = 0;
         let depth = selected && (project == 0 || arg_is(7,"list") == 0);
         used = 1;
-        while depth > 0 && ok {
+        depth = depth+confirm;
+        let failure = 0;
+        while depth > confirm && ok {
             let n = stack[depth-1];
             let code = op[n];
             let a = child[n];
@@ -149,6 +187,7 @@ program {
             if code == 6 {
                 if k == 0 { clause[n] = n+1; mark[n] = used; } else {
                     let r = clause[n];
+                    if confirm && n == test && k <= body[n] && stepped[n] == 0 { assert(value[r]); }
                     if k == body[n]+1 {
                         value[n] = value[r]; tag[n] = tag[r];
                     } else { ok = value[r]; }
@@ -382,6 +421,7 @@ program {
                 }
             }
             if push {
+                if confirm && n == test && ok { failure = clause[test]; }
                 cursor[n] = cursor[n]+1;
                 stack[depth] = push-1;
                 cursor[push-1] = 0;
@@ -421,7 +461,11 @@ program {
                 write(line); write(" "); write(column); write(" "); print(ok);
             }
         }
-        if project == 0 && (ok == 0 || value[test] == 0) {
+        if confirm {
+            assert(ok == 0 && failure);
+            write(lo[failure]); write(" "); print(hi[failure]);
+        }
+        if project == 0 && confirm == 0 && (ok == 0 || value[test] == 0) {
             write("test ");
             let i = start[test];
             while i < stop[test] { emit(data[i]); i = i+1; }
@@ -430,5 +474,5 @@ program {
         }
         passed = passed+1;
     }
-    if project == 0 { write("examples passed: "); print(passed); }
+    if project == 0 && confirm == 0 { write("examples passed: "); print(passed); }
 }

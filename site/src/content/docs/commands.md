@@ -158,7 +158,17 @@ The stage proves each callee first. It checks that real inputs satisfy
 the preconditions and that the caller is safe for every result the
 callee's contract permits. It runs the examples separately. A failed
 or incomplete proof stops the command before it checks callers.
-An abstract failure alone does not establish a concrete counterexample.
+If the contracts permit a violation, the stage checks the actual bodies.
+Read the diagnostic `code` to decide what to do next:
+
+- `counterexample`: the stage replayed the input and confirmed the failure.
+  Values are decimal strings. For `Option` and `Result`, divide by two to
+  recover the payload. The remainder is the tag, zero for `None` or `Ok`
+  and one for `Some` or `Err`.
+- `contract-insufficient`: the bodies are safe, but the caller needs a
+  stronger guarantee. Review the callee contracts.
+- `incomplete`: the stage could not confirm a violation or finish the proof.
+  Check the solver and its time limit. No input is confirmed.
 
 Add `--recheck edited.gilt` to check a second revision against the same
 reviewed baseline. The stage reuses identical solver queries only within

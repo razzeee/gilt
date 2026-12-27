@@ -16,7 +16,8 @@ program {
     let proof = arg_is(3,"proof");
     let modular = arg_is(3,"modular");
     let admission = arg_is(3,"admission");
-    let single = modular || admission;
+    let concrete = arg_is(3,"concrete");
+    let single = modular || admission || concrete;
     let needed[16384];
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let check = arg_is(3,"check") || arg_is(3,"tests") || format || contracts;
@@ -890,7 +891,7 @@ program {
                 n = n+1;
             }
             if samples {
-                write("7 "); write(nodes); print(" 0 0 0");
+                write("7 "); write(nodes); write(" "); write(first[lo]); write(" "); write(last[hi-1]); print(" 0");
                 n = 0;
                 while n < nodes {
                     let code = operator[n];
@@ -1347,7 +1348,7 @@ program {
                 print(")))");
             }
         }
-        if smt && locate == 0 && pass == 1 && (test == 0 || proof == 0) && (single == 0 || id == arg(4)) {
+        if smt && locate == 0 && pass == 1+(concrete && tail) && (test == 0 || proof == 0) && (single == 0 || id == arg(4)) {
             print("(push)");
             j = 0;
             while j < count {
@@ -1371,8 +1372,15 @@ program {
                     print("(pop)");
                 }
                 if reach { print("(assert (admitted answer))"); } else {
-                    if tail || modular { print("(assert (given answer))"); }
-                    print("(assert (or (not (defined answer)) (and (admitted answer) (not (safe answer)))))");
+                    if concrete && tail {
+                        write("(assert (or (not (defined answer)) (and (admitted answer) (not (safe (recur"); write(id); write(" (num (- 1))");
+                        j = 0;
+                        while j < count { write(" (num x"); write(j); write(")"); j = j+1; }
+                        print("))))))");
+                    } else {
+                        if tail || modular { print("(assert (given answer))"); }
+                        print("(assert (or (not (defined answer)) (and (admitted answer) (not (safe answer)))))");
+                    }
                 }
             }
             print("(check-sat)");
