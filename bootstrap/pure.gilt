@@ -1477,6 +1477,7 @@ program {
                     k = k-1;
                     let f = order[k];
                     if needed[f] {
+                        assert(admission == 0 || f == target || recursive[f] == 0);
                         let stop = close[body_at[f]];
                         if admission && f == target { stop = post_at[f]; }
                         if modular && f != target { stop = body_at[f]; }

@@ -2270,6 +2270,20 @@ process.on('beforeExit', () => {
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("broken", failed.stderr)
 
+    def test_modular_recursive_admission(self):
+        base = ("fn down(n:u8)->u8 ensures result==0; decreases n; "
+                "{if n==0 {0} else {down(n-1)}} "
+                "fn via()->u8 ensures result==0; {down(0)} ")
+        for call in ["down(0)", "via()"]:
+            with self.subTest(call=call):
+                self.source.write_text(base + f"fn use()->u8 requires {call}==0; {{0}}")
+                failed = run(self.tool, "prove", self.source, "--modular", "--json")
+                self.assertNotEqual(failed.returncode, 0)
+                problem, = json.loads(failed.stdout)["diagnostics"]
+                self.assertEqual(problem["code"], "incomplete")
+                self.assertEqual(problem["expression"], call + "==0")
+                self.assertNotIn("counterexample", problem)
+
     def test_modular_calls(self):
         guarded = ("fn caller(x:u8)->u8 ensures result == x; "
                    "{ if x == 0 { 0 } else { pick(x) } } "

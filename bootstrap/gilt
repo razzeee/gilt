@@ -420,7 +420,8 @@ modular_proof() {
         esac
         cp "$root/scalar.smt2" "$tmp/query.smt2"
         pure "$tmp/input" "$tmp/events" "$mode" "$id" >> "$tmp/query.smt2" ||
-            die "cannot translate $kind of $fn"
+            diagnostic "$source" "$tmp/input" "$start" "$end" \
+                "incomplete: cannot translate $kind of $fn; callers blocked" "$fn" "" incomplete
         cached=$tmp/$kind.$id
         if [ -n "$recheck" ] && cmp -s "$tmp/query.smt2" "$cached"; then
             hits=$((hits+1))
