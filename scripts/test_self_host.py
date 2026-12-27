@@ -41,6 +41,75 @@ class SelfHost(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_direct_large_image(self):
+        self.check_large_image(self.tool, self.direct_env())
+
+    def check_large_image(self, tool, env):
+        self.source.write_text("program { let a[1]; let x = arg(1); if x {"
+                               + "x=x+1;" * 4200
+                               + "} a[0]=x; if a[0]==4201 {print(73);} else {print(a[0]);} }")
+        out = self.work / "large-image"
+        run("/bin/sh", "-c", 'ulimit -s 512 && exec "$@"', "sh",
+            tool, "runtime", self.source, "--backend", "direct", "--out", out,
+            env=env, check=True)
+        program = out / "program"
+        self.assertGreater(program.stat().st_size, 2 * 65536 + 1024)
+        for value, expected in [(0, 0), (1, 73), (2, 4202)]:
+            self.assertEqual(run(program, str(value), check=True).stdout, f"{expected}\n")
+        reviewed = "fn choose(x:bool)->u8 ensures result==if x {73} else {42}; {if x {73} else {42}}"
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed.replace("{if x", "{if " + "!" * 5800 + "x"))
+        out = self.work / "large-policy"
+        run(tool, "build", self.source, "--baseline", self.trusted, "--backend", "direct",
+            "--out", out, env=env, check=True)
+        self.assertGreater((out / "program").stat().st_size, 2 * 65536 + 1024)
+        self.assertEqual(run(out / "program", input="0 0\n0 1\n", check=True).stdout, "42\n73\n")
+        self.source.write_text(reviewed.replace("{if x", "{if " + "!" * 5801 + "x"))
+        rejected = self.work / "wrong-branch"
+        result = run(tool, "build", self.source, "--baseline", self.trusted, "--backend", "direct",
+                     "--out", rejected, env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("solver: sat", result.stderr)
+        self.assertFalse(rejected.exists())
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_image_offsets(self):
+        stage = self.work / "stage"
+        shutil.copytree(self.tool.parent, stage, symlinks=True)
+        self.source.write_text("program {print(73);}")
+        env = self.direct_env()
+        for words in ["200 268435456 0", "200 0 1 207 268435456", "200 0 1 34 65536",
+                      "200 0 1 34 0", "200 0 2 12 73"]:
+            with self.subTest(words=words):
+                (stage / "lower").write_text(f"#!/bin/sh\nprintf '%s\\n' {words} .\n")
+                result = run(stage / "gilt", "runtime", self.source, "--backend", "direct",
+                             "--out", self.out, env=env)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("cannot emit runtime program", result.stderr)
+                self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_image_write_failure(self):
+        self.check_image_write_failure(self.tool, self.direct_env())
+
+    def check_image_write_failure(self, tool, env):
+        stage = self.work / "limited"
+        shutil.copytree(tool.parent, stage, symlinks=True)
+        (stage / "elf").rename(stage / "emitter")
+        (stage / "elf").write_text('#!/bin/sh\nulimit -f 1 || exit 1\nexec "${0%/*}/emitter" "$@"\n')
+        (stage / "elf").chmod(0o700)
+        self.source.write_text("program { let x=0;" + "x=x+1;" * 4200 + "print(x); }")
+        result = run(stage / "gilt", "runtime", self.source, "--backend", "direct",
+                     "--out", self.work / "interrupted", env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("cannot emit runtime program", result.stderr)
+        self.assertFalse((self.work / "interrupted").exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_bootstrap_compiler(self):
         for tool in "dirname mktemp mkdir cp chmod mv rm uname".split():
             (self.work / tool).symlink_to(shutil.which(tool))
@@ -151,17 +220,17 @@ class SelfHost(unittest.TestCase):
         self.source.write_text("//" + "a"*131072 + "\nfn f(x:u8)->u8 {x} test large { f(1)==1 }")
         result = run(second / "gilt", "samples", self.source, env=env, check=True)
         self.assertIn("examples passed: 1", result.stdout)
-        for body, error in [(" " * 65536 + "x=", "invalid or unsupported runtime program"),
-                            ("x=x+1;" * 4200, "cannot emit runtime program")]:
-            self.source.write_text("program { let x=0;" + body + "}")
-            rejected = self.work / "rejected"
-            result = run(self.out / "gilt", "runtime", self.source, "--backend", "direct",
-                         "--out", rejected, env=env)
-            self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn(error, result.stderr)
-            self.assertFalse(rejected.exists())
+        self.source.write_text("program { let x=0;" + " " * 65536 + "x=}")
+        rejected = self.work / "rejected"
+        result = run(self.out / "gilt", "runtime", self.source, "--backend", "direct",
+                     "--out", rejected, env=env)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("invalid or unsupported runtime program", result.stderr)
+        self.assertFalse(rejected.exists())
         for name in ("realpath", "sort", "awk", "sed"):
             (tools / name).symlink_to(shutil.which(name))
+        self.check_large_image(second / "gilt", env)
+        self.check_image_write_failure(second / "gilt", env)
         self.check_large_source(second / "gilt", env)
         self.check_expression_capacity(second / "gilt", env)
         demo = self.work / "demo"
@@ -380,8 +449,9 @@ test exhausted { remaining(5,6)==0 }
         { if again {step(next,n,false)} else {n} }
         """)
         events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
-        words = run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout.split()
-        program.write_bytes(subprocess.check_output([stage / "elf", *words], timeout=10))
+        words = self.work / "words"
+        words.write_text(run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout)
+        program.write_bytes(subprocess.check_output([stage / "elf", "0", words], timeout=10))
         program.chmod(0o700)
         self.assertEqual(run(program, input=f"0 {MAX} 0 1\n", check=True).stdout, "0\n")
         for n, successor in [(7, 7), (0, MAX)]:
@@ -625,8 +695,9 @@ test exhausted { remaining(5,6)==0 }
             with self.subTest(body=body):
                 self.source.write_text(f"fn check(x:{arg})->{result} ensures true; {{{body}}}")
                 events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
-                words = run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout.split()
-                program.write_bytes(subprocess.check_output([stage / "elf", *words], timeout=10))
+                words = self.work / "words"
+                words.write_text(run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout)
+                program.write_bytes(subprocess.check_output([stage / "elf", "0", words], timeout=10))
                 program.chmod(0o700)
                 self.assertEqual(run(program, input=f"0 {safe}\n", check=True).stdout, f"{answer}\n")
                 trapped = run(program, input=f"0 {unsafe}\n")

@@ -76,7 +76,11 @@ impl Emitter<'_> {
         let Some(dir) = env::var_os("GILT_NATIVE_CACHE").filter(|p| Path::new(p).is_dir()) else {
             return Ok(false);
         };
-        if self.args.len() < 3 || self.args[0] != 50 || self.vars["cursor"][0] != 4 {
+        if self.args.len() < 3
+            || self.args[0] != 50
+            || self.vars["cursor"][0] != 4
+            || self.vars["writing"][0] != 0
+        {
             return Ok(false);
         }
         let Some(program) = self.program else {
@@ -140,7 +144,7 @@ impl Emitter<'_> {
             let valid = |id| relocate(id) < self.vars["label"].len();
             if let Some(fragment) = Fragment::read(&path, &key)
                 && !fragment.image.is_empty()
-                && pc + fragment.image.len() <= self.vars["image"].len()
+                && pc + fragment.image.len() < self.vars["chunk_limit"][0] as usize
                 && fragment.image.iter().all(|&b| b <= 255)
                 && fragment.branch.len() == fragment.image.len()
                 && fragment.branch.iter().enumerate().all(|(i, &id)| {
@@ -170,6 +174,9 @@ impl Emitter<'_> {
             }
             for _ in (start..end).step_by(2) {
                 self.run(body)?;
+                if self.vars["limit"] != self.vars["end_words"] {
+                    return Ok(true);
+                }
             }
             if let Some(fragment) = Fragment::capture(self, pc, start, first_label) {
                 let _ = fragment.write(&store, &path, &key);

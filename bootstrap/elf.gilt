@@ -1,5 +1,41 @@
 program {
     let operation = arg(1);
+    let from_file = operation == 0;
+    let parameter = 0;
+    let pairs = 0;
+    let words[65536];
+    if from_file {
+        let field = 1;
+        let complete_stream = 0;
+        lines(2) {
+            assert(complete_stream == 0);
+            assert(length > 0);
+            if byte(0) == 46 {
+                assert(length == 1);
+                complete_stream = 1;
+            } else {
+                let i = 0;
+                let value = 0;
+                while i < length {
+                    let digit_value = byte(i)-48;
+                    assert(digit_value < 10);
+                    value = value*10+digit_value;
+                    i = i+1;
+                }
+                if field == 1 { operation = value; }
+                if field == 2 { parameter = value; }
+                if field == 3 { pairs = value; }
+                if field > 3 { words[field-4] = value; }
+                field = field+1;
+            }
+        }
+        assert(complete_stream);
+        assert(operation > 0);
+        if operation > 2 { assert(field == 4+pairs*2); } else { assert(field == 3); }
+    } else {
+        parameter = arg(2);
+        if operation > 2 { pairs = arg(3); }
+    }
     let argument_u8 = 1;
     let constant_u8 = 2;
     let functions = 50;
@@ -44,13 +80,13 @@ program {
         buffer = 32;
     }
     if operation == stream {
-        width = arg(2);
+        width = parameter;
         if width == 64 { buffer = 32; } else { assert(width == 8); }
     }
     let image[65536];
     let branch[65536];
-    let prefix[65536];
-    let saved = 0;
+    let chunk_limit = 61440;
+    let frames[65536];
     let label[65536];
     let read_slot = 30;
     let load_slot = 31;
@@ -103,49 +139,54 @@ program {
     let header = 64;
     let start = header + 56;
     let data_start = 4325376;
-    let data_end = data_start;
     if operation == runtime { start = start+56; }
-    let pc = start;
-    if operation == runtime {
-        width = 64;
-        buffer = 32;
-        input_error = 2;
-        trap = invalid;
-        image[pc] = 72; image[pc+1] = 137; image[pc+2] = 230; pc = pc+3;
-        image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236; pc = pc+3;
-        let frame = arg(2)*8;
-        let frame_end = pc+4;
-        while pc < frame_end {
-            image[pc] = frame%256; frame = frame/256; pc = pc+1;
-        }
-    } else {
-        image[pc] = 72; image[pc+1] = 131; image[pc+2] = 236; image[pc+3] = buffer; pc = pc+4;
-        label[entry] = pc;
-        image[pc] = 72; image[pc+1] = 137; image[pc+2] = 230; pc = pc+3;
-        image[pc] = 49; image[pc+1] = 255; pc = pc+2;
-        image[pc] = 186; image[pc+1] = 1; pc = pc+5;
-        image[pc] = 49; image[pc+1] = 237; pc = pc+2;
-        image[pc] = call; branch[pc+1] = number; pc = pc+5;
-        if operation != functions {
-            if width == 64 { image[pc] = 72; pc = pc+1; }
-            image[pc] = 133; image[pc+1] = 219; pc = pc+2;
-            image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
-            image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
+    let size = 0;
+    let writing = 0;
+    let done = 0;
+    while done == 0 {
+        let saved = 0;
+        let data_end = data_start;
+        let pc = start;
+        if operation == runtime {
+            width = 64;
+            buffer = 32;
+            input_error = 2;
+            trap = invalid;
+            image[pc] = 72; image[pc+1] = 137; image[pc+2] = 230; pc = pc+3;
+            image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236; pc = pc+3;
+            let frame = parameter*8;
+            assert(frame < 2147483648);
+            let frame_end = pc+4;
+            while pc < frame_end {
+                image[pc] = frame%256; frame = frame/256; pc = pc+1;
+            }
+        } else {
+            image[pc] = 72; image[pc+1] = 131; image[pc+2] = 236; image[pc+3] = buffer; pc = pc+4;
+            label[entry] = saved+pc;
+            image[pc] = 72; image[pc+1] = 137; image[pc+2] = 230; pc = pc+3;
+            image[pc] = 49; image[pc+1] = 255; pc = pc+2;
+            image[pc] = 186; image[pc+1] = 1; pc = pc+5;
+            image[pc] = 49; image[pc+1] = 237; pc = pc+2;
             image[pc] = call; branch[pc+1] = number; pc = pc+5;
+            if operation != functions {
+                if width == 64 { image[pc] = 72; pc = pc+1; }
+                image[pc] = 133; image[pc+1] = 219; pc = pc+2;
+                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
+                image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
+                image[pc] = call; branch[pc+1] = number; pc = pc+5;
 
-            if operation == argument_u8 {
-                image[pc] = 137; image[pc+1] = mov_eax_ebx; pc = pc+2;
-            }
-            if operation == constant_u8 {
-                let literal = arg(2);
-                assert(literal < 256);
-                image[pc] = mov_eax; image[pc+1] = literal; pc = pc+5;
-            } else {
-                if operation != argument_u8 { assert(operation == stream); }
+                if operation == argument_u8 {
+                    image[pc] = 137; image[pc+1] = mov_eax_ebx; pc = pc+2;
+                }
+                if operation == constant_u8 {
+                    let literal = parameter;
+                    assert(literal < 256);
+                    image[pc] = mov_eax; image[pc+1] = literal; pc = pc+5;
+                } else {
+                    if operation != argument_u8 { assert(operation == stream); }
+                }
             }
         }
-    }
-    if operation > constant_u8 {
         let dispatch = 51;
         let read_argument = 52;
         let begin_function = 53;
@@ -163,734 +204,793 @@ program {
         let arguments = 0;
         let loop_label = 0;
         let frame_size = 0;
+        let current_function = 0;
         let locals = 0;
         let print_result = 31;
         let function = 32;
-        let cases = function + arg(2);
+        let cases = function + parameter;
         let reject[6];
         reject[0] = unequal; reject[1] = equal;
         reject[2] = 131; reject[3] = below;
         reject[4] = 134; reject[5] = above;
-        let loops = cases+arg(2)+1;
-        if operation == functions { first_label = loops+arg(2); }
+        let loops = cases+parameter+1;
+        if operation == functions { first_label = loops+parameter; }
         let cursor = 4;
-        let limit = cursor + arg(3)*2;
+        let end_words = cursor + pairs*2;
         let slots = 0;
         let address[65536];
-        if operation == runtime { slots = arg(2); }
-        while cursor < limit {
-            let op = arg(cursor);
-            let operand = arg(cursor+1);
-            cursor = cursor+2;
-            assert(op > stream);
-            if op > tail_call {
-                if operation == runtime {
-                    assert(op > runtime);
-                    assert(op < static_array+1);
-                    if op == assign_slot { op = store_slot; }
+        if operation == runtime { slots = parameter; }
+        let last_chunk = 0;
+        while last_chunk == 0 {
+            let limit = end_words;
+            while cursor < limit {
+                let op = 0;
+                let operand = 0;
+                if from_file {
+                    op = words[cursor-4];
+                    operand = words[cursor-3];
                 } else {
-                    assert(operation == stream);
-                    assert(op > store_slot-1);
-                    assert(op < check_decrease+1);
+                    op = arg(cursor);
+                    operand = arg(cursor+1);
                 }
-            } else {
-                if op > bind {
-                    assert(operation == functions);
-                    assert(op > dispatch-1);
-                    if op > require {
-                        assert(tagged);
-                        assert(op > duplicate-1);
+                cursor = cursor+2;
+                assert(op > stream);
+                if op > tail_call {
+                    if operation == runtime {
+                        assert(op > runtime);
+                        assert(op < static_array+1);
+                        if op == assign_slot { op = store_slot; }
+                    } else {
+                        assert(operation == stream);
+                        assert(op > store_slot-1);
+                        assert(op < check_decrease+1);
                     }
                 } else {
-                    if op > remainder { assert(op > read_slot-1); }
-                }
-            }
-            if op == dispatch {
-                arguments = 0;
-                label[cases+operand] = pc;
-                if tagged { image[pc] = 72; pc = pc+1; }
-                image[pc] = 129; image[pc+1] = 251; image[pc+2] = operand; pc = pc+6;
-                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = cases+operand+1; pc = pc+6;
-                image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
-            }
-            if op == read_argument {
-                arguments = arguments+1;
-                image[pc] = call; branch[pc+1] = number; pc = pc+5;
-                if tagged {
-                    if operand < 64 {
-                        let bound = operand;
-                        if operand == 8 { bound = 255; }
-                        image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = bound; pc = pc+7;
-                        image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
-                    }
-                } else {
-                    if operand == 1 {
-                        image[pc] = 131; image[pc+1] = 251; image[pc+2] = 1; pc = pc+3;
-                        image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                    if op > bind {
+                        assert(operation == functions);
+                        assert(op > dispatch-1);
+                        if op > require {
+                            assert(tagged);
+                            assert(op > duplicate-1);
+                        }
+                    } else {
+                        if op > remainder { assert(op > read_slot-1); }
                     }
                 }
-                image[pc] = 83; pc = pc+1;
-            }
-            if op == begin_function {
-                image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
-                image[pc] = 233; branch[pc+1] = print_result; pc = pc+5;
-                label[function+operand] = pc;
-                image[pc] = 85; pc = pc+1;
-                image[pc] = 72; image[pc+1] = 137; image[pc+2] = 229; pc = pc+3;
-                if tagged {
-                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236;
-                    frame_size = pc+3; pc = pc+7;
-                    locals = 0;
-                    loop_label = loops+operand;
-                    label[loop_label] = pc;
+                if op == dispatch {
+                    arguments = 0;
+                    label[cases+operand] = saved+pc;
+                    if tagged { image[pc] = 72; pc = pc+1; }
+                    image[pc] = 129; image[pc+1] = 251; image[pc+2] = operand; pc = pc+6;
+                    image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = cases+operand+1; pc = pc+6;
+                    image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
                 }
-            }
-            if op == tail_call {
-                assert(operand < arguments);
-                let i = 0;
-                while i < arguments {
-                    let offset = 16+i*8;
-                    if i+operand+1 == arguments {
-                        image[pc] = 88; image[pc+1] = 80; pc = pc+2;
-                        image[pc] = 72; image[pc+1] = 59; image[pc+2] = 133; pc = pc+3;
+                if op == read_argument {
+                    arguments = arguments+1;
+                    image[pc] = call; branch[pc+1] = number; pc = pc+5;
+                    if tagged {
+                        if operand < 64 {
+                            let bound = operand;
+                            if operand == 8 { bound = 255; }
+                            image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = bound; pc = pc+7;
+                            image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                        }
+                    } else {
+                        if operand == 1 {
+                            image[pc] = 131; image[pc+1] = 251; image[pc+2] = 1; pc = pc+3;
+                            image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                        }
+                    }
+                    image[pc] = 83; pc = pc+1;
+                }
+                if op == begin_function {
+                    image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
+                    image[pc] = 233; branch[pc+1] = print_result; pc = pc+5;
+                    label[function+operand] = saved+pc;
+                    image[pc] = 85; pc = pc+1;
+                    image[pc] = 72; image[pc+1] = 137; image[pc+2] = 229; pc = pc+3;
+                    if tagged {
+                        image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236;
+                        frame_size = pc+3; pc = pc+7;
+                        current_function = operand;
+                        locals = 0;
+                        image[frame_size] = frames[operand]%256;
+                        image[frame_size+1] = frames[operand]/256;
+                        loop_label = loops+operand;
+                        label[loop_label] = saved+pc;
+                    }
+                }
+                if op == tail_call {
+                    assert(operand < arguments);
+                    let i = 0;
+                    while i < arguments {
+                        let offset = 16+i*8;
+                        if i+operand+1 == arguments {
+                            image[pc] = 88; image[pc+1] = 80; pc = pc+2;
+                            image[pc] = 72; image[pc+1] = 59; image[pc+2] = 133; pc = pc+3;
+                            image[pc] = offset%256; image[pc+1] = offset/256; pc = pc+4;
+                            image[pc] = 15; image[pc+1] = 131; branch[pc+2] = trap; pc = pc+6;
+                        }
+                        image[pc] = 143; image[pc+1] = 133; pc = pc+2;
                         image[pc] = offset%256; image[pc+1] = offset/256; pc = pc+4;
-                        image[pc] = 15; image[pc+1] = 131; branch[pc+2] = trap; pc = pc+6;
+                        i = i+1;
+                    }
+                    image[pc] = 233; branch[pc+1] = loop_label; pc = pc+5;
+                }
+                if op == duplicate {
+                    image[pc] = 255; image[pc+1] = 52; image[pc+2] = 36; pc = pc+3;
+                }
+                if op == store_payload {
+                    if operand+1 > locals {
+                        locals = operand+1;
+                        assert(locals < 8192);
+                        frames[current_function] = locals*8;
+                        if writing == 0 {
+                            image[frame_size] = (locals*8)%256;
+                            image[frame_size+1] = (locals*8)/256;
+                        }
                     }
                     image[pc] = 143; image[pc+1] = 133; pc = pc+2;
-                    image[pc] = offset%256; image[pc+1] = offset/256; pc = pc+4;
-                    i = i+1;
                 }
-                image[pc] = 233; branch[pc+1] = loop_label; pc = pc+5;
-            }
-            if op == duplicate {
-                image[pc] = 255; image[pc+1] = 52; image[pc+2] = 36; pc = pc+3;
-            }
-            if op == store_payload {
-                if operand+1 > locals {
-                    locals = operand+1;
-                    image[frame_size] = (locals*8)%256;
-                    image[frame_size+1] = (locals*8)/256;
+                if op == load_payload {
+                    image[pc] = 255; image[pc+1] = 181; pc = pc+2;
                 }
-                image[pc] = 143; image[pc+1] = 133; pc = pc+2;
-            }
-            if op == load_payload {
-                image[pc] = 255; image[pc+1] = 181; pc = pc+2;
-            }
-            if (op == store_payload) + (op == load_payload) {
-                let displacement_local = 4294967296 - (operand+1)*8;
-                let local_end = pc+4;
-                while pc < local_end {
-                    image[pc] = displacement_local%256;
-                    displacement_local = displacement_local/256;
-                    pc = pc+1;
-                }
-            }
-            if op == load_argument {
-                let offset = 16 + operand*8;
-                image[pc] = 255; image[pc+1] = 181;
-                image[pc+2] = offset%256; image[pc+3] = (offset/256)%256;
-                image[pc+4] = offset/65536; pc = pc+6;
-            }
-            if op == push_constant {
-                image[pc] = 104; image[pc+1] = operand; pc = pc+5;
-            }
-            if (op == invoke) + (op == invoke_tagged) {
-                image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
-                if op == invoke_tagged {
-                    image[pc] = 65; image[pc+1] = 80; pc = pc+2;
-                }
-                image[pc] = 80; pc = pc+1;
-            }
-            if (op == return_value) + (op == return_tagged) {
-                image[pc] = 88; pc = pc+1;
-                if tagged {
-                    if op == return_tagged {
-                        image[pc] = 65; image[pc+1] = 88; pc = pc+2;
-                    } else {
-                        image[pc] = 65; image[pc+1] = 184; image[pc+2] = 2; pc = pc+6;
+                if (op == store_payload) + (op == load_payload) {
+                    let displacement_local = 4294967296 - (operand+1)*8;
+                    let local_end = pc+4;
+                    while pc < local_end {
+                        image[pc] = displacement_local%256;
+                        displacement_local = displacement_local/256;
+                        pc = pc+1;
                     }
-                    image[pc] = 201; pc = pc+1;
-                } else {
-                    image[pc] = 93; pc = pc+1;
                 }
-                image[pc] = 194; image[pc+1] = (8*operand)%256; image[pc+2] = (8*operand)/256; pc = pc+3;
-            }
-            if op == require {
-                image[pc] = 89; image[pc+1] = 88; pc = pc+2;
-                if tagged { image[pc] = 72; pc = pc+1; }
-                image[pc] = 57; image[pc+1] = 200; pc = pc+2;
-                image[pc] = 15; image[pc+1] = reject[operand]; branch[pc+2] = invalid; pc = pc+6;
-            }
-            if op == read_slot {
-                if slots > 0 {
-                    image[pc] = call; branch[pc+1] = number; pc = pc+5;
+                if op == load_argument {
+                    let offset = 16 + operand*8;
+                    image[pc] = 255; image[pc+1] = 181;
+                    image[pc+2] = offset%256; image[pc+3] = (offset/256)%256;
+                    image[pc+4] = offset/65536; pc = pc+6;
                 }
-                if operand < 64 {
-                    let maximum = 255;
-                    if operand == 1 { maximum = 1; }
-                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = maximum; pc = pc+7;
+                if op == push_constant {
+                    image[pc] = 104; image[pc+1] = operand; pc = pc+5;
+                }
+                if (op == invoke) + (op == invoke_tagged) {
+                    image[pc] = call; branch[pc+1] = function+operand; pc = pc+5;
+                    if op == invoke_tagged {
+                        image[pc] = 65; image[pc+1] = 80; pc = pc+2;
+                    }
+                    image[pc] = 80; pc = pc+1;
+                }
+                if (op == return_value) + (op == return_tagged) {
+                    image[pc] = 88; pc = pc+1;
+                    if tagged {
+                        if op == return_tagged {
+                            image[pc] = 65; image[pc+1] = 88; pc = pc+2;
+                        } else {
+                            image[pc] = 65; image[pc+1] = 184; image[pc+2] = 2; pc = pc+6;
+                        }
+                        image[pc] = 201; pc = pc+1;
+                    } else {
+                        image[pc] = 93; pc = pc+1;
+                    }
+                    image[pc] = 194; image[pc+1] = (8*operand)%256; image[pc+2] = (8*operand)/256; pc = pc+3;
+                }
+                if op == require {
+                    image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                    if tagged { image[pc] = 72; pc = pc+1; }
+                    image[pc] = 57; image[pc+1] = 200; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = reject[operand]; branch[pc+2] = invalid; pc = pc+6;
+                }
+                if op == read_slot {
+                    if slots > 0 {
+                        image[pc] = call; branch[pc+1] = number; pc = pc+5;
+                    }
+                    if operand < 64 {
+                        let maximum = 255;
+                        if operand == 1 { maximum = 1; }
+                        image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = maximum; pc = pc+7;
+                        image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                    }
+                    image[pc] = 83; pc = pc+1;
+                    slots = slots+1;
+                }
+                let check_byte = op == emit_byte;
+                if op == write_element {
+                    if from_file { check_byte = words[operand-4] == byte_array; } else { check_byte = arg(operand) == byte_array; }
+                }
+                if check_byte {
+                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 60; image[pc+3] = 36;
+                    image[pc+4] = 255; pc = pc+8;
                     image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
                 }
-                image[pc] = 83; pc = pc+1;
-                slots = slots+1;
-            }
-            let check_byte = op == emit_byte;
-            if op == write_element {
-                check_byte = arg(operand) == byte_array;
-            }
-            if check_byte {
-                image[pc] = 72; image[pc+1] = 129; image[pc+2] = 60; image[pc+3] = 36;
-                image[pc+4] = 255; pc = pc+8;
-                image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
-            }
-            let declare = op == array;
-            if op == byte_array { declare = 1; }
-            if op == static_array { declare = 1; }
-            let array_access = declare;
-            if op == static_array { array_access = 0; }
-            if op == read_element { array_access = 1; }
-            if op == write_element { array_access = 1; }
-            if declare {
-                operand = cursor-2;
-                address[operand] = data_end;
-                let stride = 8;
-                if op == byte_array { stride = 1; }
-                data_end = data_end + arg(operand+1)*stride;
-                assert(data_end < 2147483648);
-            }
-            if array_access {
-                let count = arg(operand+1);
-                let base = address[operand];
-                assert(base > 0);
-                image[pc] = 185; pc = pc+1;
-                let count_end = pc+4;
-                while pc < count_end {
-                    image[pc] = count%256; count = count/256; pc = pc+1;
-                }
+                let declare = op == array;
+                if op == byte_array { declare = 1; }
+                if op == static_array { declare = 1; }
+                let array_access = declare;
+                if op == static_array { array_access = 0; }
+                if op == read_element { array_access = 1; }
+                if op == write_element { array_access = 1; }
                 if declare {
-                    image[pc] = 191; pc = pc+1;
-                } else {
-                    if op == write_element { image[pc] = 90; pc = pc+1; }
+                    let elements = operand;
+                    operand = cursor-2;
+                    address[operand] = data_end;
+                    let stride = 8;
+                    if op == byte_array { stride = 1; }
+                    data_end = data_end + elements*stride;
+                    assert(data_end < 2147483648);
+                }
+                if array_access {
+                    let count = 0;
+                    let kind = 0;
+                    if from_file {
+                        count = words[operand-3];
+                        kind = words[operand-4];
+                    } else {
+                        count = arg(operand+1);
+                        kind = arg(operand);
+                    }
+                    let base = address[operand];
+                    assert(base > 0);
+                    image[pc] = 185; pc = pc+1;
+                    let count_end = pc+4;
+                    while pc < count_end {
+                        image[pc] = count%256; count = count/256; pc = pc+1;
+                    }
+                    if declare {
+                        image[pc] = 191; pc = pc+1;
+                    } else {
+                        if op == write_element { image[pc] = 90; pc = pc+1; }
+                        image[pc] = 88; pc = pc+1;
+                        image[pc] = 72; image[pc+1] = 57; image[pc+2] = 200; pc = pc+3;
+                        image[pc] = 15; image[pc+1] = 131; branch[pc+2] = invalid; pc = pc+6;
+                        if kind == byte_array {
+                            if op == read_element {
+                                image[pc] = 15; image[pc+1] = 182; image[pc+2] = 128; pc = pc+3;
+                            } else {
+                                image[pc] = 136; image[pc+1] = 144; pc = pc+2;
+                            }
+                        } else {
+                            if op == read_element {
+                                image[pc] = 255; image[pc+1] = 52; pc = pc+2;
+                            } else {
+                                image[pc] = 72; image[pc+1] = 137; image[pc+2] = 20; pc = pc+3;
+                            }
+                            image[pc] = 197; pc = pc+1;
+                        }
+                    }
+                    let base_end = pc+4;
+                    while pc < base_end {
+                        image[pc] = base%256; base = base/256; pc = pc+1;
+                    }
+                    if declare {
+                        image[pc] = 49; image[pc+1] = 192; pc = pc+2;
+                        if op == array {
+                            image[pc] = 243; image[pc+1] = 72; image[pc+2] = 171; pc = pc+3;
+                        } else {
+                            image[pc] = 243; image[pc+1] = 170; pc = pc+2;
+                        }
+                    }
+                    if op == read_element {
+                        if kind == byte_array { image[pc] = 80; pc = pc+1; }
+                    }
+                }
+                let lookup = op == cli_argument;
+                if op == open_file { lookup = 1; }
+                if op == argument_is { lookup = 1; }
+                if lookup {
                     image[pc] = 88; pc = pc+1;
-                    image[pc] = 72; image[pc+1] = 57; image[pc+2] = 200; pc = pc+3;
+                    image[pc] = 72; image[pc+1] = 59; image[pc+2] = 6; pc = pc+3;
                     image[pc] = 15; image[pc+1] = 131; branch[pc+2] = invalid; pc = pc+6;
-                    if arg(operand) == byte_array {
-                        if op == read_element {
-                            image[pc] = 15; image[pc+1] = 182; image[pc+2] = 128; pc = pc+3;
-                        } else {
-                            image[pc] = 136; image[pc+1] = 144; pc = pc+2;
-                        }
+                    image[pc] = 72; image[pc+1] = 139; image[pc+2] = 124; image[pc+3] = 198; image[pc+4] = 8; pc = pc+5;
+                }
+                let literal_io = op == write_text;
+                if op == argument_is { literal_io = 1; }
+                if literal_io {
+                    assert(operand < 65536);
+                    image[pc] = 86; pc = pc+1;
+                    image[pc] = call; image[pc+1] = operand%256; image[pc+2] = operand/256; pc = pc+5;
+                    let text_end = cursor+operand;
+                    assert(text_end+operand%2 < limit+1);
+                    while cursor < text_end {
+                        if from_file { image[pc] = words[cursor-4]; } else { image[pc] = arg(cursor); }
+                        pc = pc+1;
+                        cursor = cursor+1;
+                    }
+                    cursor = cursor+operand%2;
+                    image[pc] = 94; pc = pc+1;
+                    if op == argument_is {
+                        image[pc] = 185; image[pc+1] = operand%256; image[pc+2] = operand/256; pc = pc+5;
+                        image[pc] = 49; image[pc+1] = 192; pc = pc+2;
+                        image[pc] = 243; image[pc+1] = 166; pc = pc+2;
+                        image[pc] = 15; image[pc+1] = 148; image[pc+2] = 192; pc = pc+3;
+                        image[pc] = 94; image[pc+1] = 80; pc = pc+2;
                     } else {
-                        if op == read_element {
-                            image[pc] = 255; image[pc+1] = 52; pc = pc+2;
-                        } else {
-                            image[pc] = 72; image[pc+1] = 137; image[pc+2] = 20; pc = pc+3;
-                        }
-                        image[pc] = 197; pc = pc+1;
+                        image[pc] = 186; image[pc+1] = operand%256; image[pc+2] = operand/256; pc = pc+5;
+                        image[pc] = 191; image[pc+1] = 1; pc = pc+5;
+                        image[pc] = 137; image[pc+1] = 248; pc = pc+2;
+                        image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                        image[pc] = 94; pc = pc+1;
+                        image[pc] = 57; image[pc+1] = 208; pc = pc+2;
+                        image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
                     }
                 }
-                let base_end = pc+4;
-                while pc < base_end {
-                    image[pc] = base%256; base = base/256; pc = pc+1;
-                }
-                if declare {
-                    image[pc] = 49; image[pc+1] = 192; pc = pc+2;
-                    if op == array {
-                        image[pc] = 243; image[pc+1] = 72; image[pc+2] = 171; pc = pc+3;
-                    } else {
-                        image[pc] = 243; image[pc+1] = 170; pc = pc+2;
-                    }
-                }
-                if op == read_element {
-                    if arg(operand) == byte_array { image[pc] = 80; pc = pc+1; }
-                }
-            }
-            let lookup = op == cli_argument;
-            if op == open_file { lookup = 1; }
-            if op == argument_is { lookup = 1; }
-            if lookup {
-                image[pc] = 88; pc = pc+1;
-                image[pc] = 72; image[pc+1] = 59; image[pc+2] = 6; pc = pc+3;
-                image[pc] = 15; image[pc+1] = 131; branch[pc+2] = invalid; pc = pc+6;
-                image[pc] = 72; image[pc+1] = 139; image[pc+2] = 124; image[pc+3] = 198; image[pc+4] = 8; pc = pc+5;
-            }
-            let literal_io = op == write_text;
-            if op == argument_is { literal_io = 1; }
-            if literal_io {
-                assert(operand < 65536);
-                image[pc] = 86; pc = pc+1;
-                image[pc] = call; image[pc+1] = operand%256; image[pc+2] = operand/256; pc = pc+5;
-                let text_end = cursor+operand;
-                while cursor < text_end {
-                    image[pc] = arg(cursor); pc = pc+1;
-                    cursor = cursor+1;
-                }
-                cursor = cursor+operand%2;
-                image[pc] = 94; pc = pc+1;
-                if op == argument_is {
-                    image[pc] = 185; image[pc+1] = operand%256; image[pc+2] = operand/256; pc = pc+5;
-                    image[pc] = 49; image[pc+1] = 192; pc = pc+2;
-                    image[pc] = 243; image[pc+1] = 166; pc = pc+2;
-                    image[pc] = 15; image[pc+1] = 148; image[pc+2] = 192; pc = pc+3;
-                    image[pc] = 94; image[pc+1] = 80; pc = pc+2;
-                } else {
-                    image[pc] = 186; image[pc+1] = operand%256; image[pc+2] = operand/256; pc = pc+5;
-                    image[pc] = 191; image[pc+1] = 1; pc = pc+5;
-                    image[pc] = 137; image[pc+1] = 248; pc = pc+2;
+                if op == open_file {
+                    uses_lines = 1;
+                    image[pc] = 86; pc = pc+1;
+                    image[pc] = 49; image[pc+1] = 246; pc = pc+2;
+                    image[pc] = mov_eax; image[pc+1] = 2; pc = pc+5;
                     image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
                     image[pc] = 94; pc = pc+1;
-                    image[pc] = 57; image[pc+1] = 208; pc = pc+2;
+                    image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
+                    image[pc] = 73; image[pc+1] = 137; image[pc+2] = 199; pc = pc+3;
+                    image[pc] = 49; image[pc+1] = 255; pc = pc+2;
+                    image[pc] = mov_eax; image[pc+1] = 12; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                    image[pc] = 73; image[pc+1] = 137; image[pc+2] = 196; pc = pc+3;
+                    image[pc] = 69; image[pc+1] = 49; image[pc+2] = 246; pc = pc+3;
+                    image[pc] = 49; image[pc+1] = 237; pc = pc+2;
+                    image[pc] = 69; image[pc+1] = 49; image[pc+2] = 192; pc = pc+3;
+                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236; image[pc+5] = 1; pc = pc+7;
+                }
+                if op == next_line {
+                    image[pc] = call; branch[pc+1] = read_line; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = first_label+operand; pc = pc+6;
+                }
+                if op == close_file {
+                    image[pc] = 72; image[pc+1] = 129; image[pc+2] = 196; image[pc+5] = 1; pc = pc+7;
+                    image[pc] = 76; image[pc+1] = 137; image[pc+2] = 231; pc = pc+3;
+                    image[pc] = mov_eax; image[pc+1] = 12; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                    image[pc] = 76; image[pc+1] = 137; image[pc+2] = 255; pc = pc+3;
+                    image[pc] = mov_eax; image[pc+1] = 3; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                    image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
                     image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
                 }
-            }
-            if op == open_file {
-                uses_lines = 1;
-                image[pc] = 86; pc = pc+1;
-                image[pc] = 49; image[pc+1] = 246; pc = pc+2;
-                image[pc] = mov_eax; image[pc+1] = 2; pc = pc+5;
-                image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-                image[pc] = 94; pc = pc+1;
-                image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
-                image[pc] = 73; image[pc+1] = 137; image[pc+2] = 199; pc = pc+3;
-                image[pc] = 49; image[pc+1] = 255; pc = pc+2;
-                image[pc] = mov_eax; image[pc+1] = 12; pc = pc+5;
-                image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-                image[pc] = 73; image[pc+1] = 137; image[pc+2] = 196; pc = pc+3;
-                image[pc] = 69; image[pc+1] = 49; image[pc+2] = 246; pc = pc+3;
-                image[pc] = 49; image[pc+1] = 237; pc = pc+2;
-                image[pc] = 69; image[pc+1] = 49; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236; image[pc+5] = 1; pc = pc+7;
-            }
-            if op == next_line {
-                image[pc] = call; branch[pc+1] = read_line; pc = pc+5;
-                image[pc] = 15; image[pc+1] = equal; branch[pc+2] = first_label+operand; pc = pc+6;
-            }
-            if op == close_file {
-                image[pc] = 72; image[pc+1] = 129; image[pc+2] = 196; image[pc+5] = 1; pc = pc+7;
-                image[pc] = 76; image[pc+1] = 137; image[pc+2] = 231; pc = pc+3;
-                image[pc] = mov_eax; image[pc+1] = 12; pc = pc+5;
-                image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-                image[pc] = 76; image[pc+1] = 137; image[pc+2] = 255; pc = pc+3;
-                image[pc] = mov_eax; image[pc+1] = 3; pc = pc+5;
-                image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-                image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
-            }
-            if op == line_length {
-                image[pc] = 65; image[pc+1] = 85; pc = pc+2;
-            }
-            if op == line_byte {
-                image[pc] = 88; pc = pc+1;
-                image[pc] = 76; image[pc+1] = 57; image[pc+2] = 232; pc = pc+3;
-                image[pc] = 15; image[pc+1] = 131; branch[pc+2] = invalid; pc = pc+6;
-                image[pc] = 65; image[pc+1] = 15; image[pc+2] = 182; image[pc+3] = 4; image[pc+4] = 4; pc = pc+5;
-                image[pc] = 80; pc = pc+1;
-            }
-            if op == cli_argument {
-                image[pc] = 49; image[pc+1] = 219; pc = pc+2;
-                image[pc] = call; branch[pc+1] = number; pc = pc+5;
-                image[pc] = 83; pc = pc+1;
-            }
-            if op == check {
-                image[pc] = 88; pc = pc+1;
-                image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 15; image[pc+1] = equal; branch[pc+2] = invalid; pc = pc+6;
-            }
-            if op == add_modulo {
-                image[pc] = 89; image[pc+1] = 88; pc = pc+2;
-                image[pc] = 72; image[pc+1] = 1; image[pc+2] = 200; pc = pc+3;
-                image[pc] = 80; pc = pc+1;
-            }
-            let output_mode = 0;
-            if op == write_decimal { output_mode = 1; }
-            if op == print_decimal { output_mode = 2; }
-            if op == emit_byte { output_mode = 3; }
-            if output_mode {
-                image[pc] = 88; pc = pc+1;
-                image[pc] = 191; image[pc+1] = output_mode-1; pc = pc+5;
-                image[pc] = call; branch[pc+1] = output; pc = pc+5;
-            }
-            let slot_access = op == load_slot;
-            if op == store_slot { slot_access = 1; }
-            if op == check_decrease { slot_access = 1; }
-            if slot_access {
-                assert(operand < slots);
-                if op == store_slot {
-                    image[pc] = 143; image[pc+1] = 134; pc = pc+2;
+                if op == line_length {
+                    image[pc] = 65; image[pc+1] = 85; pc = pc+2;
                 }
-                if op == load_slot {
-                    image[pc] = 255; image[pc+1] = 182; pc = pc+2;
+                if op == line_byte {
+                    image[pc] = 88; pc = pc+1;
+                    image[pc] = 76; image[pc+1] = 57; image[pc+2] = 232; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = 131; branch[pc+2] = invalid; pc = pc+6;
+                    image[pc] = 65; image[pc+1] = 15; image[pc+2] = 182; image[pc+3] = 4; image[pc+4] = 4; pc = pc+5;
+                    image[pc] = 80; pc = pc+1;
                 }
-                if op == check_decrease {
-                    image[pc] = 88; image[pc+1] = 80; pc = pc+2;
-                    image[pc] = 72; image[pc+1] = 59; image[pc+2] = 134; pc = pc+3;
+                if op == cli_argument {
+                    image[pc] = 49; image[pc+1] = 219; pc = pc+2;
+                    image[pc] = call; branch[pc+1] = number; pc = pc+5;
+                    image[pc] = 83; pc = pc+1;
                 }
-                let slot_offset = 4294967296 - (operand+1)*8;
-                let after = pc+4;
-                while pc < after {
-                    image[pc] = slot_offset%256; slot_offset = slot_offset/256; pc = pc+1;
+                if op == check {
+                    image[pc] = 88; pc = pc+1;
+                    image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = invalid; pc = pc+6;
                 }
-                if op == check_decrease {
-                    image[pc] = 15; image[pc+1] = 131; branch[pc+2] = trap; pc = pc+6;
+                if op == add_modulo {
+                    image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                    image[pc] = 72; image[pc+1] = 1; image[pc+2] = 200; pc = pc+3;
+                    image[pc] = 80; pc = pc+1;
                 }
-            }
-            if op == compare {
-                assert(operand > 1);
-                assert(operand < 8);
-                image[pc] = 89; image[pc+1] = 88; pc = pc+2;
-                image[pc] = 72; image[pc+1] = 57; image[pc+2] = 200; pc = pc+3;
-                image[pc] = 15; image[pc+1] = 144+operand; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 15; image[pc+1] = 182; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 80; pc = pc+1;
-            }
-            if op == if_false {
-                image[pc] = 88; pc = pc+1;
-                if operation == runtime { image[pc] = 72; pc = pc+1; }
-                image[pc] = 133; image[pc+1] = 192; pc = pc+2;
-                image[pc] = 15; image[pc+1] = equal; branch[pc+2] = first_label+operand; pc = pc+6;
-            }
-            if op == jump {
-                image[pc] = 233; branch[pc+1] = first_label+operand; pc = pc+5;
-            }
-            if op == bind {
-                label[first_label+operand] = saved+pc;
-            }
-            if op == argument {
-                image[pc] = 83; pc = pc+1;
-            }
-            if op == constant {
-                if width == 8 { assert(operand < 256); }
-                image[pc] = 72; image[pc+1] = mov_eax; pc = pc+2;
-                let octet = 0;
-                while octet < 8 {
-                    image[pc] = operand%256; pc = pc+1;
-                    operand = operand/256;
-                    octet = octet+1;
+                let output_mode = 0;
+                if op == write_decimal { output_mode = 1; }
+                if op == print_decimal { output_mode = 2; }
+                if op == emit_byte { output_mode = 3; }
+                if output_mode {
+                    image[pc] = 88; pc = pc+1;
+                    image[pc] = 191; image[pc+1] = output_mode-1; pc = pc+5;
+                    image[pc] = call; branch[pc+1] = output; pc = pc+5;
                 }
-                image[pc] = 80; pc = pc+1;
-            }
-            let arithmetic = op > constant;
-            if op > remainder { arithmetic = 0; }
-            if arithmetic {
-                image[pc] = 89; image[pc+1] = 88; pc = pc+2;
-                if op < divide {
-                    if op == add {
-                        image[pc] = 72; image[pc+1] = 1; image[pc+2] = 200; pc = pc+3;
+                let slot_access = op == load_slot;
+                if op == store_slot { slot_access = 1; }
+                if op == check_decrease { slot_access = 1; }
+                if slot_access {
+                    assert(operand < slots);
+                    if op == store_slot {
+                        image[pc] = 143; image[pc+1] = 134; pc = pc+2;
                     }
-                    if op == subtract {
-                        image[pc] = 72; image[pc+1] = 41; image[pc+2] = 200; pc = pc+3;
+                    if op == load_slot {
+                        image[pc] = 255; image[pc+1] = 182; pc = pc+2;
                     }
-                    if op == multiply {
-                        image[pc] = 72; image[pc+1] = 247; image[pc+2] = 225; pc = pc+3;
+                    if op == check_decrease {
+                        image[pc] = 88; image[pc+1] = 80; pc = pc+2;
+                        image[pc] = 72; image[pc+1] = 59; image[pc+2] = 134; pc = pc+3;
                     }
-                    image[pc] = 15; image[pc+1] = below; branch[pc+2] = trap; pc = pc+6;
-                    if operand == 0 { operand = width; }
-                    if operand == 8 {
-                        image[pc] = 72; image[pc+1] = 61; image[pc+2] = 255; pc = pc+6;
-                        image[pc] = 15; image[pc+1] = above; branch[pc+2] = trap; pc = pc+6;
+                    let slot_offset = 4294967296 - (operand+1)*8;
+                    let after = pc+4;
+                    while pc < after {
+                        image[pc] = slot_offset%256; slot_offset = slot_offset/256; pc = pc+1;
                     }
-                } else {
-                    if op != divide { assert(op == remainder); }
-                    image[pc] = 72; image[pc+1] = 133; image[pc+2] = 201; pc = pc+3;
-                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = trap; pc = pc+6;
-                    image[pc] = 49; image[pc+1] = 210; pc = pc+2;
-                    image[pc] = 72; image[pc+1] = 247; image[pc+2] = 241; pc = pc+3;
-                    if op == remainder {
-                        image[pc] = 72; image[pc+1] = 137; image[pc+2] = 208; pc = pc+3;
+                    if op == check_decrease {
+                        image[pc] = 15; image[pc+1] = 131; branch[pc+2] = trap; pc = pc+6;
                     }
                 }
-                image[pc] = 80; pc = pc+1;
-            }
-            if operation == runtime {
-                if pc > 61439 {
-                    if saved == 0 {
-                        assert(pc < 65537);
-                        let pos = start;
-                        while pos < pc {
-                            prefix[pos] = branch[pos]*256 + image[pos];
-                            image[pos] = 0;
-                            branch[pos] = 0;
-                            pos = pos+1;
+                if op == compare {
+                    assert(operand > 1);
+                    assert(operand < 8);
+                    image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                    image[pc] = 72; image[pc+1] = 57; image[pc+2] = 200; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = 144+operand; image[pc+2] = 192; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = 182; image[pc+2] = 192; pc = pc+3;
+                    image[pc] = 80; pc = pc+1;
+                }
+                if op == if_false {
+                    image[pc] = 88; pc = pc+1;
+                    if operation == runtime { image[pc] = 72; pc = pc+1; }
+                    image[pc] = 133; image[pc+1] = 192; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = first_label+operand; pc = pc+6;
+                }
+                if op == jump {
+                    image[pc] = 233; branch[pc+1] = first_label+operand; pc = pc+5;
+                }
+                if op == bind {
+                    label[first_label+operand] = saved+pc;
+                }
+                if op == argument {
+                    image[pc] = 83; pc = pc+1;
+                }
+                if op == constant {
+                    if width == 8 { assert(operand < 256); }
+                    image[pc] = 72; image[pc+1] = mov_eax; pc = pc+2;
+                    let octet = 0;
+                    while octet < 8 {
+                        image[pc] = operand%256; pc = pc+1;
+                        operand = operand/256;
+                        octet = octet+1;
+                    }
+                    image[pc] = 80; pc = pc+1;
+                }
+                let arithmetic = op > constant;
+                if op > remainder { arithmetic = 0; }
+                if arithmetic {
+                    image[pc] = 89; image[pc+1] = 88; pc = pc+2;
+                    if op < divide {
+                        if op == add {
+                            image[pc] = 72; image[pc+1] = 1; image[pc+2] = 200; pc = pc+3;
                         }
-                        saved = pc-start;
-                        pc = start;
+                        if op == subtract {
+                            image[pc] = 72; image[pc+1] = 41; image[pc+2] = 200; pc = pc+3;
+                        }
+                        if op == multiply {
+                            image[pc] = 72; image[pc+1] = 247; image[pc+2] = 225; pc = pc+3;
+                        }
+                        image[pc] = 15; image[pc+1] = below; branch[pc+2] = trap; pc = pc+6;
+                        if operand == 0 { operand = width; }
+                        if operand == 8 {
+                            image[pc] = 72; image[pc+1] = 61; image[pc+2] = 255; pc = pc+6;
+                            image[pc] = 15; image[pc+1] = above; branch[pc+2] = trap; pc = pc+6;
+                        }
+                    } else {
+                        if op != divide { assert(op == remainder); }
+                        image[pc] = 72; image[pc+1] = 133; image[pc+2] = 201; pc = pc+3;
+                        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = trap; pc = pc+6;
+                        image[pc] = 49; image[pc+1] = 210; pc = pc+2;
+                        image[pc] = 72; image[pc+1] = 247; image[pc+2] = 241; pc = pc+3;
+                        if op == remainder {
+                            image[pc] = 72; image[pc+1] = 137; image[pc+2] = 208; pc = pc+3;
+                        }
+                    }
+                    image[pc] = 80; pc = pc+1;
+                }
+                if pc > chunk_limit-1 { limit = cursor; }
+                if operation == runtime {
+                    if cursor < limit {
+                        let next = 0;
+                        let count = 0;
+                        if from_file {
+                            next = words[cursor-4];
+                            count = words[cursor-3];
+                        } else {
+                            next = arg(cursor);
+                            count = arg(cursor+1);
+                        }
+                        if (next == write_text) + (next == argument_is) {
+                            if pc+count > 65472 { limit = cursor; }
+                        }
                     }
                 }
             }
-        }
-        if operation == runtime {
-            image[pc] = 49; image[pc+1] = 237; pc = pc+2;
-            image[pc] = 233; branch[pc+1] = finish; pc = pc+5;
-            if uses_lines {
-                label[read_line] = saved+pc;
-                image[pc] = 86; pc = pc+1;
-                image[pc] = 72; image[pc+1] = 141; image[pc+2] = 116; image[pc+3] = 36; image[pc+4] = 16; pc = pc+5;
-                image[pc] = 69; image[pc+1] = 49; image[pc+2] = 237; pc = pc+3;
-                label[scan_byte] = saved+pc;
-                image[pc] = 76; image[pc+1] = 57; image[pc+2] = 197; pc = pc+3;
-                image[pc] = 15; image[pc+1] = below; branch[pc+2] = consume; pc = pc+6;
-                label[refill] = saved+pc;
-                image[pc] = 49; image[pc+1] = 192; pc = pc+2;
-                image[pc] = 76; image[pc+1] = 137; image[pc+2] = 255; pc = pc+3;
-                image[pc] = 186; image[pc+3] = 1; pc = pc+5;
+            if (cursor == end_words)*(pc < chunk_limit) {
+                last_chunk = 1;
+                if operation > constant_u8 {
+                    if operation == runtime {
+                        image[pc] = 49; image[pc+1] = 237; pc = pc+2;
+                        image[pc] = 233; branch[pc+1] = finish; pc = pc+5;
+                        if uses_lines {
+                            label[read_line] = saved+pc;
+                            image[pc] = 86; pc = pc+1;
+                            image[pc] = 72; image[pc+1] = 141; image[pc+2] = 116; image[pc+3] = 36; image[pc+4] = 16; pc = pc+5;
+                            image[pc] = 69; image[pc+1] = 49; image[pc+2] = 237; pc = pc+3;
+                            label[scan_byte] = saved+pc;
+                            image[pc] = 76; image[pc+1] = 57; image[pc+2] = 197; pc = pc+3;
+                            image[pc] = 15; image[pc+1] = below; branch[pc+2] = consume; pc = pc+6;
+                            label[refill] = saved+pc;
+                            image[pc] = 49; image[pc+1] = 192; pc = pc+2;
+                            image[pc] = 76; image[pc+1] = 137; image[pc+2] = 255; pc = pc+3;
+                            image[pc] = 186; image[pc+3] = 1; pc = pc+5;
+                            image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                            image[pc] = 72; image[pc+1] = 131; image[pc+2] = 248; image[pc+3] = 252; pc = pc+4;
+                            image[pc] = 15; image[pc+1] = equal; branch[pc+2] = refill; pc = pc+6;
+                            image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
+                            image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
+                            image[pc] = 15; image[pc+1] = equal; branch[pc+2] = last_line; pc = pc+6;
+                            image[pc] = 73; image[pc+1] = 137; image[pc+2] = 192; pc = pc+3;
+                            image[pc] = 49; image[pc+1] = 237; pc = pc+2;
+                            label[consume] = saved+pc;
+                            image[pc] = 138; image[pc+1] = 4; image[pc+2] = 46; pc = pc+3;
+                            image[pc] = 72; image[pc+1] = 255; image[pc+2] = 197; pc = pc+3;
+                            image[pc] = compare_al; image[pc+1] = 10; pc = pc+2;
+                            image[pc] = 15; image[pc+1] = equal; branch[pc+2] = complete; pc = pc+6;
+                            image[pc] = 77; image[pc+1] = 57; image[pc+2] = 245; pc = pc+3;
+                            image[pc] = 15; image[pc+1] = below; branch[pc+2] = append; pc = pc+6;
+                            image[pc] = 80; pc = pc+1;
+                            image[pc] = 73; image[pc+1] = 129; image[pc+2] = 198; image[pc+5] = 1; pc = pc+7;
+                            image[pc] = 75; image[pc+1] = 141; image[pc+2] = 60; image[pc+3] = 52; pc = pc+4;
+                            image[pc] = mov_eax; image[pc+1] = 12; pc = pc+5;
+                            image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                            image[pc] = 72; image[pc+1] = 57; image[pc+2] = 248; pc = pc+3;
+                            image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
+                            image[pc] = 88; pc = pc+1;
+                            label[append] = saved+pc;
+                            image[pc] = 67; image[pc+1] = 136; image[pc+2] = 4; image[pc+3] = 44; pc = pc+4;
+                            image[pc] = 73; image[pc+1] = 255; image[pc+2] = 197; pc = pc+3;
+                            image[pc] = 233; branch[pc+1] = scan_byte; pc = pc+5;
+                            label[complete] = saved+pc;
+                            image[pc] = 72; image[pc+1] = 133; image[pc+2] = 237; pc = pc+3;
+                            image[pc] = 94; image[pc+1] = ret; pc = pc+2;
+                            label[last_line] = saved+pc;
+                            image[pc] = 77; image[pc+1] = 133; image[pc+2] = 237; pc = pc+3;
+                            image[pc] = 94; image[pc+1] = ret; pc = pc+2;
+                        }
+                        label[output] = saved+pc;
+                        image[pc] = 86; pc = pc+1;
+                        image[pc] = 72; image[pc+1] = 131; image[pc+2] = 236; image[pc+3] = buffer; pc = pc+4;
+                        image[pc] = 72; image[pc+1] = 141; image[pc+2] = 116; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
+                        image[pc] = 133; image[pc+1] = 255; pc = pc+2;
+                        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = convert; pc = pc+6;
+                        image[pc] = 72; image[pc+1] = 255; image[pc+2] = 206; pc = pc+3;
+                        image[pc] = 131; image[pc+1] = 255; image[pc+2] = 1; pc = pc+3;
+                        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = newline; pc = pc+6;
+                        image[pc] = 136; image[pc+1] = 6; pc = pc+2;
+                        image[pc] = 233; branch[pc+1] = send; pc = pc+5;
+                        label[newline] = saved+pc;
+                    } else {
+                        if operation == functions {
+                            label[cases+parameter] = saved+pc;
+                            image[pc] = 233; branch[pc+1] = invalid; pc = pc+5;
+                            label[print_result] = saved+pc;
+                        } else {
+                            image[pc] = 88; pc = pc+1;
+                            if slots > 0 {
+                                image[pc] = 72; image[pc+1] = 137; image[pc+2] = 244; pc = pc+3;
+                            }
+                        }
+                    }
+                }
+
+                if operation != runtime {
+                    image[pc] = 72; image[pc+1] = 131; image[pc+2] = 198; image[pc+3] = buffer-1; pc = pc+4;
+                }
+                image[pc] = 198; image[pc+1] = 6; image[pc+2] = 10; pc = pc+3;
+                label[convert] = saved+pc;
+                image[pc] = 185; image[pc+1] = 10; pc = pc+5;
+                label[decimal] = saved+pc;
+                image[pc] = 49; image[pc+1] = 210; pc = pc+2;
+                if width == 64 { image[pc] = 72; pc = pc+1; }
+                image[pc] = 247; image[pc+1] = 241; pc = pc+2;
+                image[pc] = 128; image[pc+1] = 194; image[pc+2] = zero; pc = pc+3;
+                image[pc] = 72; image[pc+1] = 255; image[pc+2] = 206; pc = pc+3;
+                image[pc] = 136; image[pc+1] = 22; pc = pc+2;
+                if width == 64 { image[pc] = 72; pc = pc+1; }
+                image[pc] = 133; image[pc+1] = 192; pc = pc+2;
+                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = decimal; pc = pc+6;
+                if tagged {
+                    let scalar_output = 12;
+                    image[pc] = 65; image[pc+1] = 131; image[pc+2] = 248; image[pc+3] = 2; pc = pc+4;
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = scalar_output; pc = pc+6;
+                    image[pc] = 72; image[pc+1] = 131; image[pc+2] = 238; image[pc+3] = 2; pc = pc+4;
+                    image[pc] = 65; image[pc+1] = 128; image[pc+2] = 192; image[pc+3] = zero; pc = pc+4;
+                    image[pc] = 68; image[pc+1] = 136; image[pc+2] = 6; pc = pc+3;
+                    image[pc] = 198; image[pc+1] = 70; image[pc+2] = 1; image[pc+3] = space; pc = pc+4;
+                    label[scalar_output] = saved+pc;
+                }
+                label[send] = saved+pc;
+                image[pc] = 72; image[pc+1] = 141; image[pc+2] = 84; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
+                image[pc] = 72; image[pc+1] = 41; image[pc+2] = 242; pc = pc+3;
+                image[pc] = 191; image[pc+1] = 1; pc = pc+5;
+                if darwin != 0 {
+                    image[pc] = 82; pc = pc+1;
+                    image[pc] = mov_eax; image[pc+1] = 4; image[pc+4] = 2; pc = pc+5;
+                } else {
+                    image[pc] = 137; image[pc+1] = 248; pc = pc+2;
+                }
                 image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-                image[pc] = 72; image[pc+1] = 131; image[pc+2] = 248; image[pc+3] = 252; pc = pc+4;
-                image[pc] = 15; image[pc+1] = equal; branch[pc+2] = refill; pc = pc+6;
-                image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
-                image[pc] = 15; image[pc+1] = equal; branch[pc+2] = last_line; pc = pc+6;
-                image[pc] = 73; image[pc+1] = 137; image[pc+2] = 192; pc = pc+3;
-                image[pc] = 49; image[pc+1] = 237; pc = pc+2;
-                label[consume] = saved+pc;
-                image[pc] = 138; image[pc+1] = 4; image[pc+2] = 46; pc = pc+3;
-                image[pc] = 72; image[pc+1] = 255; image[pc+2] = 197; pc = pc+3;
-                image[pc] = compare_al; image[pc+1] = 10; pc = pc+2;
-                image[pc] = 15; image[pc+1] = equal; branch[pc+2] = complete; pc = pc+6;
-                image[pc] = 77; image[pc+1] = 57; image[pc+2] = 245; pc = pc+3;
-                image[pc] = 15; image[pc+1] = below; branch[pc+2] = append; pc = pc+6;
-                image[pc] = 80; pc = pc+1;
-                image[pc] = 73; image[pc+1] = 129; image[pc+2] = 198; image[pc+5] = 1; pc = pc+7;
-                image[pc] = 75; image[pc+1] = 141; image[pc+2] = 60; image[pc+3] = 52; pc = pc+4;
-                image[pc] = mov_eax; image[pc+1] = 12; pc = pc+5;
+                if darwin != 0 {
+                    image[pc] = 90; pc = pc+1;
+                    image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
+                }
+                image[pc] = 57; image[pc+1] = 208; pc = pc+2;
+                if operation == runtime {
+                    image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
+                    image[pc] = 72; image[pc+1] = 131; image[pc+2] = 196; image[pc+3] = buffer; pc = pc+4;
+                    image[pc] = 94; image[pc+1] = ret; pc = pc+2;
+                } else {
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = entry; pc = pc+6;
+                }
+                label[invalid] = saved+pc;
+                image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
+                if trap != invalid {
+                    if operation > constant_u8 {
+                        image[pc] = 233; branch[pc+1] = finish; pc = pc+5;
+                        label[trap] = saved+pc;
+                        image[pc] = mov_ebp; image[pc+1] = 3; pc = pc+5;
+                    }
+                }
+                label[finish] = saved+pc;
+                image[pc] = 137; image[pc+1] = 239; pc = pc+2;
+                image[pc] = mov_eax; image[pc+1] = 60;
+                if darwin != 0 { image[pc+1] = 1; image[pc+4] = 2; }
+                pc = pc+5;
                 image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-                image[pc] = 72; image[pc+1] = 57; image[pc+2] = 248; pc = pc+3;
-                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
-                image[pc] = 88; pc = pc+1;
-                label[append] = saved+pc;
-                image[pc] = 67; image[pc+1] = 136; image[pc+2] = 4; image[pc+3] = 44; pc = pc+4;
-                image[pc] = 73; image[pc+1] = 255; image[pc+2] = 197; pc = pc+3;
-                image[pc] = 233; branch[pc+1] = scan_byte; pc = pc+5;
-                label[complete] = saved+pc;
-                image[pc] = 72; image[pc+1] = 133; image[pc+2] = 237; pc = pc+3;
-                image[pc] = 94; image[pc+1] = ret; pc = pc+2;
-                label[last_line] = saved+pc;
-                image[pc] = 77; image[pc+1] = 133; image[pc+2] = 237; pc = pc+3;
-                image[pc] = 94; image[pc+1] = ret; pc = pc+2;
-            }
-            label[output] = saved+pc;
-            image[pc] = 86; pc = pc+1;
-            image[pc] = 72; image[pc+1] = 131; image[pc+2] = 236; image[pc+3] = buffer; pc = pc+4;
-            image[pc] = 72; image[pc+1] = 141; image[pc+2] = 116; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
-            image[pc] = 133; image[pc+1] = 255; pc = pc+2;
-            image[pc] = 15; image[pc+1] = equal; branch[pc+2] = convert; pc = pc+6;
-            image[pc] = 72; image[pc+1] = 255; image[pc+2] = 206; pc = pc+3;
-            image[pc] = 131; image[pc+1] = 255; image[pc+2] = 1; pc = pc+3;
-            image[pc] = 15; image[pc+1] = equal; branch[pc+2] = newline; pc = pc+6;
-            image[pc] = 136; image[pc+1] = 6; pc = pc+2;
-            image[pc] = 233; branch[pc+1] = send; pc = pc+5;
-            label[newline] = saved+pc;
-        } else {
-            if operation == functions {
-                label[cases+arg(2)] = pc;
-                image[pc] = 233; branch[pc+1] = invalid; pc = pc+5;
-                label[print_result] = pc;
-            } else {
-                image[pc] = 88; pc = pc+1;
-                if slots > 0 {
-                    image[pc] = 72; image[pc+1] = 137; image[pc+2] = 244; pc = pc+3;
+
+                label[number] = saved+pc;
+                image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
+                if operation != runtime {
+                    image[pc] = compare_al; image[pc+1] = space; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = number; pc = pc+6;
+                    image[pc] = 133; image[pc+1] = 192; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = negative; branch[pc+2] = finish; pc = pc+6;
+                    image[pc] = 49; image[pc+1] = 219; pc = pc+2;
+                    image[pc] = compare_al; image[pc+1] = 43; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = digit; pc = pc+6;
+                    image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
+                }
+                label[digit] = saved+pc;
+                image[pc] = 44; image[pc+1] = zero; pc = pc+2;
+                image[pc] = compare_al; image[pc+1] = 9; pc = pc+2;
+                image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                if width == 64 {
+                    image[pc] = 72; image[pc+1] = 147; pc = pc+2;
+                    image[pc] = 185; image[pc+1] = 10; pc = pc+5;
+                    image[pc] = 72; image[pc+1] = 247; image[pc+2] = 225; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
+                    image[pc] = 72; image[pc+1] = 1; image[pc+2] = 195; pc = pc+3;
+                    image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
+                    image[pc] = 186; image[pc+1] = 1; pc = pc+5;
+                } else {
+                    image[pc] = 107; image[pc+1] = 219; image[pc+2] = 10; pc = pc+3;
+                    image[pc] = 1; image[pc+1] = 195; pc = pc+2;
+                    image[pc] = 129; image[pc+1] = 251; image[pc+2] = 255; pc = pc+6;
+                    image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+                }
+                image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
+                image[pc] = 133; image[pc+1] = 192; pc = pc+2;
+                if operation != runtime {
+                    image[pc] = 15; image[pc+1] = negative; branch[pc+2] = return_number; pc = pc+6;
+                    image[pc] = compare_al; image[pc+1] = space; pc = pc+2;
+                }
+                image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = digit; pc = pc+6;
+                label[return_number] = saved+pc;
+                image[pc] = ret; pc = pc+1;
+
+                label[read_char] = saved+pc;
+                if operation == runtime {
+                    image[pc] = 15; image[pc+1] = 182; image[pc+2] = 7; pc = pc+3;
+                    image[pc] = 72; image[pc+1] = 255; image[pc+2] = 199; pc = pc+3;
+                    image[pc] = ret; pc = pc+1;
+                } else {
+                    if darwin != 0 {
+                        image[pc] = 82; pc = pc+1;
+                        image[pc] = mov_eax; image[pc+1] = 3; image[pc+4] = 2; pc = pc+5;
+                    } else {
+                        image[pc] = 49; image[pc+1] = 192; pc = pc+2;
+                    }
+                    image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                    if darwin != 0 {
+                        image[pc] = 90; pc = pc+1;
+                        image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
+                    }
+                    image[pc] = 133; image[pc+1] = 192; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
+                    image[pc] = 15; image[pc+1] = equal; branch[pc+2] = eof; pc = pc+6;
+                    image[pc] = 15; image[pc+1] = 182; image[pc+2] = 6; pc = pc+3;
+                    image[pc] = compare_al; image[pc+1] = 9; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = below; branch[pc+2] = return_char; pc = pc+6;
+                    image[pc] = compare_al; image[pc+1] = 13; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = above; branch[pc+2] = return_char; pc = pc+6;
+                    image[pc] = 176; image[pc+1] = space; pc = pc+2;
+                    label[return_char] = saved+pc;
+                    image[pc] = ret; pc = pc+1;
+                    label[eof] = saved+pc;
+                    image[pc] = 255; image[pc+1] = 200; pc = pc+2;
+                    image[pc] = ret; pc = pc+1;
+                }
+
+                if writing {
+                    assert(saved+pc == size);
+                } else {
+                    size = saved+pc;
+                    assert(size < 2147483648);
+                    if size > data_start-4194304 {
+                        let memory_size = data_end-data_start;
+                        data_start = 4194304+((size+65535)/65536)*65536;
+                        data_end = data_start+memory_size;
+                        assert(data_end < 2147483648);
+                    }
+                    image[0] = 127; image[1] = 69; image[2] = 76; image[3] = 70;
+                    image[4] = 2; image[5] = 1; image[6] = 1;
+                    image[16] = 2; image[18] = 62; image[20] = 1;
+                    image[24] = start; image[26] = 64;
+                    image[32] = header;
+                    image[52] = header; image[54] = 56; image[56] = 1;
+                    image[header] = 1; image[header+4] = 5;
+                    image[header+18] = 64;
+
+                    let remaining = size;
+                    let field = header+32;
+                    while remaining > 0 {
+                        image[field] = remaining%256;
+                        image[field+8] = remaining%256;
+                        field = field+1;
+                        remaining = remaining/256;
+                    }
+                    image[header+49] = 16;
+                    if data_end > data_start {
+                        let data_header = header+56;
+                        image[56] = 2;
+                        image[data_header] = 1; image[data_header+4] = 6;
+                        image[data_header+18] = (data_start/65536)%256;
+                        image[data_header+19] = data_start/16777216;
+                        image[data_header+49] = 16;
+                        let memory = data_end-data_start;
+                        let pos = data_header+40;
+                        while memory > 0 {
+                            image[pos] = memory%256; memory = memory/256; pos = pos+1;
+                        }
+                    }
+                    if saved == 0 { writing = 1; }
                 }
             }
-        }
-    }
-
-    if operation != runtime {
-        image[pc] = 72; image[pc+1] = 131; image[pc+2] = 198; image[pc+3] = buffer-1; pc = pc+4;
-    }
-    image[pc] = 198; image[pc+1] = 6; image[pc+2] = 10; pc = pc+3;
-    label[convert] = saved+pc;
-    image[pc] = 185; image[pc+1] = 10; pc = pc+5;
-    label[decimal] = saved+pc;
-    image[pc] = 49; image[pc+1] = 210; pc = pc+2;
-    if width == 64 { image[pc] = 72; pc = pc+1; }
-    image[pc] = 247; image[pc+1] = 241; pc = pc+2;
-    image[pc] = 128; image[pc+1] = 194; image[pc+2] = zero; pc = pc+3;
-    image[pc] = 72; image[pc+1] = 255; image[pc+2] = 206; pc = pc+3;
-    image[pc] = 136; image[pc+1] = 22; pc = pc+2;
-    if width == 64 { image[pc] = 72; pc = pc+1; }
-    image[pc] = 133; image[pc+1] = 192; pc = pc+2;
-    image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = decimal; pc = pc+6;
-    if tagged {
-        let scalar_output = 12;
-        image[pc] = 65; image[pc+1] = 131; image[pc+2] = 248; image[pc+3] = 2; pc = pc+4;
-        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = scalar_output; pc = pc+6;
-        image[pc] = 72; image[pc+1] = 131; image[pc+2] = 238; image[pc+3] = 2; pc = pc+4;
-        image[pc] = 65; image[pc+1] = 128; image[pc+2] = 192; image[pc+3] = zero; pc = pc+4;
-        image[pc] = 68; image[pc+1] = 136; image[pc+2] = 6; pc = pc+3;
-        image[pc] = 198; image[pc+1] = 70; image[pc+2] = 1; image[pc+3] = space; pc = pc+4;
-        label[scalar_output] = pc;
-    }
-    label[send] = saved+pc;
-    image[pc] = 72; image[pc+1] = 141; image[pc+2] = 84; image[pc+3] = 36; image[pc+4] = buffer; pc = pc+5;
-    image[pc] = 72; image[pc+1] = 41; image[pc+2] = 242; pc = pc+3;
-    image[pc] = 191; image[pc+1] = 1; pc = pc+5;
-    if darwin != 0 {
-        image[pc] = 82; pc = pc+1;
-        image[pc] = mov_eax; image[pc+1] = 4; image[pc+4] = 2; pc = pc+5;
-    } else {
-        image[pc] = 137; image[pc+1] = 248; pc = pc+2;
-    }
-    image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-    if darwin != 0 {
-        image[pc] = 90; pc = pc+1;
-        image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
-    }
-    image[pc] = 57; image[pc+1] = 208; pc = pc+2;
-    if operation == runtime {
-        image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = invalid; pc = pc+6;
-        image[pc] = 72; image[pc+1] = 131; image[pc+2] = 196; image[pc+3] = buffer; pc = pc+4;
-        image[pc] = 94; image[pc+1] = ret; pc = pc+2;
-    } else {
-        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = entry; pc = pc+6;
-    }
-    label[invalid] = saved+pc;
-    image[pc] = mov_ebp; image[pc+1] = input_error; pc = pc+5;
-    if trap != invalid {
-        if operation > constant_u8 {
-            image[pc] = 233; branch[pc+1] = finish; pc = pc+5;
-            label[trap] = pc;
-            image[pc] = mov_ebp; image[pc+1] = 3; pc = pc+5;
-        }
-    }
-    label[finish] = saved+pc;
-    image[pc] = 137; image[pc+1] = 239; pc = pc+2;
-    image[pc] = mov_eax; image[pc+1] = 60;
-    if darwin != 0 { image[pc+1] = 1; image[pc+4] = 2; }
-    pc = pc+5;
-    image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-
-    label[number] = saved+pc;
-    image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
-    if operation != runtime {
-        image[pc] = compare_al; image[pc+1] = space; pc = pc+2;
-        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = number; pc = pc+6;
-        image[pc] = 133; image[pc+1] = 192; pc = pc+2;
-        image[pc] = 15; image[pc+1] = negative; branch[pc+2] = finish; pc = pc+6;
-        image[pc] = 49; image[pc+1] = 219; pc = pc+2;
-        image[pc] = compare_al; image[pc+1] = 43; pc = pc+2;
-        image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = digit; pc = pc+6;
-        image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
-    }
-    label[digit] = saved+pc;
-    image[pc] = 44; image[pc+1] = zero; pc = pc+2;
-    image[pc] = compare_al; image[pc+1] = 9; pc = pc+2;
-    image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
-    if width == 64 {
-        image[pc] = 72; image[pc+1] = 147; pc = pc+2;
-        image[pc] = 185; image[pc+1] = 10; pc = pc+5;
-        image[pc] = 72; image[pc+1] = 247; image[pc+2] = 225; pc = pc+3;
-        image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
-        image[pc] = 72; image[pc+1] = 1; image[pc+2] = 195; pc = pc+3;
-        image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
-        image[pc] = 186; image[pc+1] = 1; pc = pc+5;
-    } else {
-        image[pc] = 107; image[pc+1] = 219; image[pc+2] = 10; pc = pc+3;
-        image[pc] = 1; image[pc+1] = 195; pc = pc+2;
-        image[pc] = 129; image[pc+1] = 251; image[pc+2] = 255; pc = pc+6;
-        image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
-    }
-    image[pc] = call; branch[pc+1] = read_char; pc = pc+5;
-    image[pc] = 133; image[pc+1] = 192; pc = pc+2;
-    if operation != runtime {
-        image[pc] = 15; image[pc+1] = negative; branch[pc+2] = return_number; pc = pc+6;
-        image[pc] = compare_al; image[pc+1] = space; pc = pc+2;
-    }
-    image[pc] = 15; image[pc+1] = unequal; branch[pc+2] = digit; pc = pc+6;
-    label[return_number] = saved+pc;
-    image[pc] = ret; pc = pc+1;
-
-    label[read_char] = saved+pc;
-    if operation == runtime {
-        image[pc] = 15; image[pc+1] = 182; image[pc+2] = 7; pc = pc+3;
-        image[pc] = 72; image[pc+1] = 255; image[pc+2] = 199; pc = pc+3;
-        image[pc] = ret; pc = pc+1;
-    } else {
-        if darwin != 0 {
-            image[pc] = 82; pc = pc+1;
-            image[pc] = mov_eax; image[pc+1] = 3; image[pc+4] = 2; pc = pc+5;
-        } else {
-            image[pc] = 49; image[pc+1] = 192; pc = pc+2;
-        }
-        image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
-        if darwin != 0 {
-            image[pc] = 90; pc = pc+1;
-            image[pc] = 15; image[pc+1] = below; branch[pc+2] = invalid; pc = pc+6;
-        }
-        image[pc] = 133; image[pc+1] = 192; pc = pc+2;
-        image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
-        image[pc] = 15; image[pc+1] = equal; branch[pc+2] = eof; pc = pc+6;
-        image[pc] = 15; image[pc+1] = 182; image[pc+2] = 6; pc = pc+3;
-        image[pc] = compare_al; image[pc+1] = 9; pc = pc+2;
-        image[pc] = 15; image[pc+1] = below; branch[pc+2] = return_char; pc = pc+6;
-        image[pc] = compare_al; image[pc+1] = 13; pc = pc+2;
-        image[pc] = 15; image[pc+1] = above; branch[pc+2] = return_char; pc = pc+6;
-        image[pc] = 176; image[pc+1] = space; pc = pc+2;
-        label[return_char] = pc;
-        image[pc] = ret; pc = pc+1;
-        label[eof] = pc;
-        image[pc] = 255; image[pc+1] = 200; pc = pc+2;
-        image[pc] = ret; pc = pc+1;
-    }
-
-    image[0] = 127; image[1] = 69; image[2] = 76; image[3] = 70;
-    image[4] = 2; image[5] = 1; image[6] = 1;
-    image[16] = 2; image[18] = 62; image[20] = 1;
-    image[24] = start; image[26] = 64;
-    image[32] = header;
-    image[52] = header; image[54] = 56; image[56] = 1;
-    image[header] = 1; image[header+4] = 5;
-    image[header+18] = 64;
-    assert(pc < 65537);
-    let size = saved+pc;
-    assert(size < data_start-4194304);
-    let remaining = size;
-    let field = header+32;
-    while remaining > 0 {
-        image[field] = remaining%256;
-        image[field+8] = remaining%256;
-        field = field+1;
-        remaining = remaining/256;
-    }
-    image[header+49] = 16;
-    if data_end > data_start {
-        let data_header = header+56;
-        image[56] = 2;
-        image[data_header] = 1; image[data_header+4] = 6;
-        image[data_header+18] = data_start/65536;
-        image[data_header+49] = 16;
-        let memory = data_end-data_start;
-        let pos = data_header+40;
-        while memory > 0 {
-            image[pos] = memory%256; memory = memory/256; pos = pos+1;
-        }
-    }
-    let i = 0;
-    if darwin != 0 { i = start; }
-    while i < size {
-        let at = i;
-        if i > start+saved-1 { at = i-saved; }
-        let octet = image[at];
-        let fixup = branch[at];
-        if i > start-1 {
-            if i < start+saved {
-                octet = prefix[i]%256;
-                fixup = prefix[i]/256;
+            assert(pc < 65537);
+            if writing {
+                let i = start;
+                if saved == 0 {
+                    if darwin == 0 { i = 0; }
+                }
+                while i < pc {
+                    let fixup = branch[i];
+                    if fixup != 0 {
+                        assert(i+3 < pc);
+                        let target = label[fixup];
+                        assert(target > 0);
+                        assert(target < size);
+                        let displacement = 4294967296+target-(saved+i+4);
+                        assert(displacement > 2147483647);
+                        assert(displacement < 6442450944);
+                        let end = i+4;
+                        while i < end {
+                            emit(displacement%256);
+                            displacement = displacement/256;
+                            i = i+1;
+                        }
+                    } else {
+                        emit(image[i]);
+                        i = i+1;
+                    }
+                }
+                if last_chunk { done = 1; }
+            }
+            if done == 0 {
+                saved = saved+pc-start;
+                let pos = start;
+                while pos < pc {
+                    image[pos] = 0;
+                    branch[pos] = 0;
+                    pos = pos+1;
+                }
+                pc = start;
             }
         }
-        if fixup != 0 {
-            assert(i+3 < size);
-            let target = label[fixup];
-            assert(target > 0);
-            let displacement = 4294967296 + target - (i+4);
-            let end = i+4;
-            while i < end {
-                emit(displacement%256);
-                displacement = displacement/256;
-                i = i+1;
-            }
-        } else {
-            emit(octet);
-            i = i+1;
-        }
+        writing = 1;
     }
 }

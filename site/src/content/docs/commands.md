@@ -837,9 +837,10 @@ depth. Set `GILT_TOKEN_BYTES` to a value between 1 and 65536 to restrict
 token storage for pure sources. The GCC route for `runtime` fits 65,535
 bytes after removing comments and collapsing whitespace outside strings.
 
-The direct emitter can store up to two 64 KiB
-blocks of code and headers. Each instruction and its literal data must fit
-in the current block. Omit `--backend direct` to use GCC.
+The standalone direct emitter writes executables larger than 128 KiB in
+chunks. Each instruction and its literal data must fit in one 64 KiB
+buffer. A failed write stops the build before publication.
+Omit `--backend direct` to use GCC.
 
 ## Check the final Linux x86-64 executable
 

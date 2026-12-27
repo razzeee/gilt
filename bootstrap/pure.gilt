@@ -1488,14 +1488,14 @@ program {
     }
     if direct {
         if bits == 8 && pc == 2 {
-            write(ir[0]-10); write(" "); print(ir[1]);
+            print(ir[0]-10); print(ir[1]);
         } else {
-            if framed { write("100 "); write(total); } else { write("10 "); write(bits); }
-            write(" "); write(pc/2);
+            if framed { print(100); print(total); } else { print(10); print(bits); }
+            print(pc/2);
             let i = 0;
-            while i < pc { write(" "); write(ir[i]); i = i+1; }
-            print("");
+            while i < pc { print(ir[i]); i = i+1; }
         }
+        print(".");
     }
     if contracts { print("}}"); }
     if native && wasm == 0 {

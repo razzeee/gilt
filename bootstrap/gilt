@@ -150,8 +150,7 @@ compile_direct() {
         fi
         die "direct: invalid or unsupported runtime program: ${3:-$1}"
     fi
-    read -r words < "$tmp/words"
-    "$root/elf" 200 $words > "$2" || die "direct: cannot emit runtime program: ${3:-$1}"
+    "$root/elf" 0 "$tmp/words" > "$2" || die "direct: cannot emit runtime program: ${3:-$1}"
     chmod +x "$2"
 }
 bootstrap_c() {
@@ -1431,8 +1430,7 @@ case ${1:-} in
                 read -r start end reason < "$tmp/operation" || die "$source: direct lowering failed"
                 diagnostic "$source" "$tmp/input" "$start" "$end" "$reason"
             }
-            read -r words < "$tmp/operation"
-            "$root/elf" $words > "$tmp/out/program" || die "direct: cannot emit program: $source"
+            "$root/elf" 0 "$tmp/operation" > "$tmp/out/program" || die "direct: cannot emit program: $source"
             chmod +x "$tmp/out/program"
             echo "backend: direct" >&2
         elif [ -n "$native" ]; then
