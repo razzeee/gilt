@@ -9,6 +9,7 @@ use std::{
 };
 
 mod llvm;
+mod runtime;
 mod scalar;
 mod wide;
 
@@ -17,13 +18,26 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         return Err("expected validate-translation SOURCE EXECUTABLE".into());
     };
     let source = fs::read_to_string(source)?;
-    let mut program = syntax::parse(&source).map_err(|e| e.message)?;
-    engine::validate(&mut program).map_err(|e| e.message)?;
-    let elf = fs::read(path)?;
     let mut report = json!({
         "path": path, "source_sha256": baseline::hash(&source),
         "execution": "not-run", "source_proof": "not-run"
     });
+    if source
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("//"))
+        .is_some_and(|line| line.starts_with("program"))
+    {
+        let elf = fs::read(path)?;
+        report["sha256"] = baseline::hash(&elf).into();
+        report["certificate_replay"] = "not-run".into();
+        let passed = finish(runtime::check(&source, &elf, &mut report), &mut report);
+        println!("{report}");
+        return Ok(passed);
+    }
+    let mut program = syntax::parse(&source).map_err(|e| e.message)?;
+    engine::validate(&mut program).map_err(|e| e.message)?;
+    let elf = fs::read(path)?;
     let passed = validate(&program, &elf, &mut report, Duration::MAX);
     println!("{report}");
     Ok(passed)
@@ -38,7 +52,11 @@ pub fn validate(
     report["sha256"] = baseline::hash(elf).into();
     report["inputs_checked"] = 0.into();
     report["protocol"] = "one decimal record per process: 0 <u8> followed by LF and EOF".into();
-    let status = match check(program, elf, report, timeout) {
+    finish(check(program, elf, report, timeout), report)
+}
+
+fn finish(result: Result<(), Failure>, report: &mut Value) -> bool {
+    let status = match result {
         Ok(()) => "passed",
         Err((status, reason)) => {
             report["reason"] = reason.into();

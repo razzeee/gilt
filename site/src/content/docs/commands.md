@@ -1017,6 +1017,47 @@ An unknown instruction reports `unsupported`.
 Exhausting the step limit reports `incomplete`. This command neither
 runs the file nor repeats the source proof. It leaves `build.json` intact.
 
+### Check a bounded runtime loop
+
+Save this program as `loop.gilt`:
+
+```gilt
+program {
+    let n = arg(1);
+    let a[4];
+    let i = 0;
+    while i < n {
+        a[i] = i + 1;
+        i = i + 1;
+    }
+    assert(i == n);
+    print(a[3]);
+}
+```
+
+```sh
+gilt runtime loop.gilt --backend direct --out loop-app
+gilt validate-translation loop.gilt loop-app/program
+```
+
+On Linux x86-64, a pass compares the final ELF's stdout and exit status
+with the source for each single decimal argument `0`, `1`, `2`, `3` and
+`4`. The first four inputs print `0` and the last prints `4`. All exit 0.
+The checker also rejects a decoded store outside the declared array, even
+when stdout matches. It trusts the runtime parser, the bounded interpreter,
+the decoder, zeroed array memory and fixed decimal I/O and exit routines.
+It checks the routines' digest and assumes full writes. It reads no stdin.
+
+Use one `while` with one indexed assignment, one top-level `assert`, one
+zeroed array of up to eight `u64` elements and up to eight scalar locals.
+Use `arg(1)`, literals, variables, indexing, `+`, `<`, `==` and decimal
+`print`. The limits per input are four iterations, 21 stdout bytes including
+newlines, 16 operand stack words and 512 decoded operations. A reachable
+limit overrun reports `incomplete`. Unknown instructions or helpers report
+`unsupported`. A pass makes no claim about other inputs, loop invariants
+or termination beyond these bounds. Source proof, certificate replay and
+execution remain `not-run`.
+
 ## Link a byte function from C
 
 On Linux x86-64, `--emit object` selects the production compiler's direct

@@ -5,6 +5,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 
+pub mod bounded;
 mod emitter;
 mod proof;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};

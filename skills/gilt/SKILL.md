@@ -498,6 +498,15 @@ Runtime checks remain.
   `function`, `expression` and `input` on failure. Require `translation_validation`
   to be `passed` and match both digests to the build. Keep the JSON report
   separate from source proof and execution results.
+- After `gilt runtime SOURCE --backend direct --out OUT` on Linux x86-64,
+  use `gilt validate-translation SOURCE OUT/program` for one `while` with
+  one indexed assignment, one top-level `assert` and decimal `print`.
+  Use `arg(1)`, literals, locals, indexing, `+`, `<` and `==`. The check
+  covers only arguments 0 through 4, four iterations, eight scalar locals,
+  one array of up to eight `u64` cells, 16 operand stack words, 21 stdout
+  bytes and 512 decoded operations per input. It trusts fixed I/O helpers
+  and full writes. An unchecked out-of-bounds store fails. A reachable
+  limit overrun gives `incomplete`. Check `inputs_checked` and `bounds`.
 - For 1 to 16 `u64` arguments and a `u64` or `bool` result, use comparisons,
   `!`, `if`, `&&`, `||` and checked `+`, `-`, `*`, `/` and `%`. Omit calls
   and arithmetic in `requires`. The checker trusts the fixed decimal runner
