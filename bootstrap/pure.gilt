@@ -127,6 +127,8 @@ program {
     let declared[16384];
     let width[16384];
     let scalar[4];
+    let sizes[4];
+    sizes[1] = 1; sizes[2] = 8; sizes[3] = 64;
     let bound[4];
     scalar[1] = boolean; scalar[2] = small; scalar[3] = wide;
     bound[1] = 1; bound[2] = 255; bound[3] = maximum;
@@ -148,7 +150,6 @@ program {
             let y = 1;
             while y < 4 && scalar[y] != word[p] { y = y+1; }
             assert(y < 4 && word[p+1] == 62);
-            if direct && x { write(first[scan]); write(" "); write(last[p+1]); print(" direct: omit Result"); assert(0); }
             declared[scan] = x*4+y;
             width[scan] = p+2-scan;
         }
@@ -899,7 +900,7 @@ program {
                     write(first[pos-3]); write(" "); write(last[pos-2]); print(" direct: omit decreases");
                     assert(0);
                 }
-                if count != 1 || before || result_type < 4 || params[begin] < 4 { framed = 1; }
+                if count != 1 || before || result_type < 16 || params[begin] < 16 { framed = 1; }
                 if framed {
                     if ordinal[id] >= 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
                     ir[pc] = 51; ir[pc+1] = ordinal[id]; pc = pc+2;
@@ -908,9 +909,11 @@ program {
                 j = header+5;
                 while k < count {
                     let input = params[begin+k];
-                    let pair = input < 4;
+                    let pair = input < 16;
+                    let zero_bits = 0;
                     if pair {
-                        input = scalar[input];
+                        zero_bits = sizes[input/4];
+                        input = scalar[input%4];
                         ir[pc] = 52; ir[pc+1] = 1; pc = pc+2;
                         ir[pc] = 101; ir[pc+1] = 0; pc = pc+2;
                         ir[pc] = 33; ir[pc+1] = j*2; pc = pc+2;
@@ -928,7 +931,7 @@ program {
                     if pair {
                         ir[pc] = 34; ir[pc+1] = j*2+1; pc = pc+2;
                         ir[pc] = 35; ir[pc+1] = j*2; pc = pc+2;
-                        ir[pc] = 52; ir[pc+1] = 0; pc = pc+2;
+                        ir[pc] = 52; ir[pc+1] = zero_bits; pc = pc+2;
                         ir[pc] = 35; ir[pc+1] = j*2+1; pc = pc+2;
                     }
                     arg_at[k] = slots;
@@ -973,13 +976,13 @@ program {
                             if slot { code = 31; value = index[n]; }
                             if framed {
                                 code = 54; value = slots-1-arg_at[index[n]];
-                                if params[begin+index[n]] < 4 {
+                                if params[begin+index[n]] < 16 {
                                     ir[pc] = 54; ir[pc+1] = value; pc = pc+2;
                                     value = value-1;
                                 }
                             }
                         }
-                        if op == 2 { code = 56; if ret[index[n]] < 4 { code = 104; } value = ordinal[index[n]]; }
+                        if op == 2 { code = 56; if ret[index[n]] < 16 { code = 104; } value = ordinal[index[n]]; }
                         if op == 3 { code = 12; }
                         if op == 5 { code = 103; value = index[n]; }
                         if op == number { code = 12; value = literal[n]; }
@@ -1014,14 +1017,14 @@ program {
                             print(" direct: unsupported expression");
                             assert(0);
                         }
-                        if op != 3 || index[n] == 0 { ir[pc] = code; ir[pc+1] = value; pc = pc+2; }
+                        if op != 3 || degree[n] == 0 { ir[pc] = code; ir[pc+1] = value; pc = pc+2; }
                         depth = depth-1;
                     }
                 }
                 if condition { ir[pc] = 12; ir[pc+1] = 1; ir[pc+2] = 58; ir[pc+3] = 0; pc = pc+4; }
                 if framed && body {
                     ir[pc] = 57;
-                    if result_type < 4 { ir[pc] = 105; }
+                    if result_type < 16 { ir[pc] = 105; }
                     ir[pc+1] = slots; pc = pc+2;
                 }
             }

@@ -42,6 +42,7 @@ Direct builds on Linux x86-64 accept up to 256 functions.
 Helpers may follow callers. Entry indices follow source order, start at zero and skip tests.
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
 Option<T> accepts those scalar types. Use match, None (0 0) and Some(x) (1 x).
+Result<T,E> accepts any two scalar types. Encode Ok(x) as 0 x and Err(e) as 1 e.
 The executable checks requires in order. Omit +, - and * in requires and omit decreases.
 Send a decimal index and its arguments separated by whitespace. Clean EOF exits 0.
 Bad input or a failed precondition exits 4 and preserves earlier replies.

@@ -305,6 +305,49 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_direct_results(self):
+        reviewed = """
+        fn choose(x:Result<u64,u8>,y:Result<u8,u64>)->Result<u64,u8> {
+            match copy(x) {
+                Err(e)=>Err(e),
+                Ok(n)=>match flip(y) { Ok(m)=>Ok(m), Err(b)=>Ok(n) }
+            }
+        }
+        fn copy(x:Result<u64,u8>)->Result<u64,u8>
+          ensures match result {
+              Ok(n)=>match x { Ok(v)=>n==v, Err(e)=>false },
+              Err(b)=>match x { Ok(v)=>false, Err(e)=>b==e }
+          };
+        { match x { Ok(n)=>Ok(n), Err(b)=>Err(b) } }
+        fn flip(y:Result<u8,u64>)->Result<u64,u8> {
+            match y { Err(n)=>copy(Ok(n)), Ok(b)=>copy(Err(b)) }
+        }
+        """
+        self.trusted.write_text(reviewed)
+        env = self.direct_env()
+        self.source.write_text(reviewed.replace("Ok(n)=>Ok(n)", "Ok(n)=>Ok(0)"))
+        failed = self.build(("--backend", "direct"), env=env)
+        self.assertIn("proof failed", failed.stderr)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        self.build(("--backend", "direct"), env=env, check=True)
+        app = self.out / "program"
+        records = [("0 0 4294967297 0 9", "0 4294967297"),
+                   (f"0 0 7 1 {MAX}", f"0 {MAX}"), ("0 1 255 1 9", "1 255")]
+        for value in (0, 2**32, 2**63, MAX):
+            records.extend([(f"1 0 {value}", f"0 {value}"), (f"2 1 {value}", f"0 {value}")])
+        for byte in range(256):
+            records.extend([(f"1 1 {byte}", f"1 {byte}"), (f"2 0 {byte}", f"1 {byte}")])
+        result = run(app, input="".join(r + "\n" for r, _ in records), check=True)
+        self.assertEqual(result.stdout, "".join(a + "\n" for _, a in records))
+        for bad in ["1 2 0", "2 2 0", "1 1 256", "2 0 256", "0 1 0 0 256",
+                    f"1 0 {MAX+1}", f"2 1 {MAX+1}", "1 0", "2 1"]:
+            failed = run(app, input="1 0 7\n" + bad)
+            self.assertEqual((failed.returncode, failed.stdout), (4, "0 7\n"), bad)
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_options(self):
         reviewed = """
         fn relay(a:u8,x:Option<u64>,b:u8)->Option<u64>

@@ -417,8 +417,9 @@ Runtime checks remain.
   order, start at zero and skip tests. A standalone source baseline pins
   declaration order. JSON matches functions by name. Both protect parameter
   and contract clause order. Arguments and results can be `bool`, `u8`,
-  `u64` or `Option<T>` with one of those payload types. Use `match` to
-  read an option. Encode `None` as `0 0` and `Some(x)` as `1 x`.
+  `u64`, `Option<T>` or `Result<T,E>`. Each payload can use any of the
+  three scalar types. Use `match` to read either type. Encode `None` as
+  `0 0`, `Some(x)` as `1 x`, `Ok(x)` as `0 x` and `Err(e)` as `1 e`.
   The body can use nested calls,
   literals, checked arithmetic, comparisons, `!`, `if`, `&&`
   and `||`. Only evaluated branches can trap. Omit `decreases`. The executable

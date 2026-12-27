@@ -408,8 +408,8 @@ baseline check. A JSON baseline matches functions by name, so it allows
 that move. The move makes `second` entry 0. Both formats protect the order
 of parameters and contract clauses.
 
-Arguments and results can be `bool`, `u8`, `u64` or `Option<T>` with
-one of those payload types. The body
+Arguments and results can be `bool`, `u8`, `u64`, `Option<T>` or
+`Result<T,E>`. Each payload can use any of the three scalar types. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
 with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.
 
@@ -450,11 +450,13 @@ cat > reviewed.gilt <<'EOF'
 fn above(x:u64,limit:u64)->bool ensures result==(x>limit); {x>limit}
 fn high(x:u64)->bool ensures result==(x>4294967296); {above(x,4294967296)}
 fn copy(x:Option<u8>)->Option<u8> { match x { None=>None, Some(n)=>Some(n) } }
+fn keep(x:Result<u64,u8>)->Result<u64,u8> { match x { Ok(n)=>Ok(n), Err(e)=>Err(e) } }
 EOF
 cp reviewed.gilt high.gilt
 gilt build high.gilt --baseline reviewed.gilt --backend direct --out high
 printf '0 4294967296 4294967296\n1 4294967297\n' | high/program
 printf '2 0 0\n2 1 0\n2 1 255\n' | high/program
+printf '3 0 4294967297\n3 1 255\n' | high/program
 ```
 
 Start each record with the function's zero-based declaration index, then
@@ -463,6 +465,8 @@ for equal values and `high` prints `1` for the next larger value.
 `copy` returns `0 0`, `1 0` and `1 255` on separate lines. The first
 number is the tag and the second is the payload. `None` requires a zero
 payload. `Some(0)` has tag 1, so it remains distinct from `None`.
+`keep` returns `0 4294967297` for `Ok(4294967297)` and `1 255` for
+`Err(255)`. It rejects `3 1 256` because the error must fit in a byte.
 
 Separate unsigned decimal tokens with ASCII whitespace. A leading `+` is
 optional. Use `0` or `1` for booleans. Each function's argument count
