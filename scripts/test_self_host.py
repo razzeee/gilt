@@ -177,12 +177,37 @@ class SelfHost(unittest.TestCase):
         samples = run(driver, "samples", source, **context, check=True)
         self.assertIn("examples passed: 7", samples.stdout)
         build = (driver, "build", *args, "--backend", "direct", "--out")
+        unsupported = run(*build, self.out, "--require-translation-validation", **context)
+        self.assertEqual(unsupported.returncode, 2)
+        self.assertIn("standalone build does not support --require-translation-validation",
+                      unsupported.stderr)
+        self.assertFalse(self.out.exists())
         run(*build, self.out, **context, check=True)
         report = json.loads((self.out / "build.json").read_bytes())
-        self.assertEqual(report["artifacts"][0]["backend"], "direct")
+        for name, path in [("source", source), ("baseline", reviewed)]:
+            self.assertEqual(report[f"{name}_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertFalse(report["executables_validated"])
+        artifact, = report["artifacts"]
+        self.assertEqual((artifact["target"], artifact["backend"], artifact["abi"]),
+                         ("native", "direct", "x86_64-linux"))
+        self.assertEqual(artifact["startup"], "passed")
+        self.assertEqual(artifact["execution"], "not-run")
+        self.assertEqual(artifact["translation_validation"], "not-run")
+        self.assertEqual(artifact["path"], "program")
+        program = self.out / artifact["path"]
+        checksum = f'{artifact["sha256"]}  {artifact["path"]}\n'
+        consumer = (stage / "sha256sum", "--check", "-")
+        run(*consumer, input=checksum, cwd=self.out, env=context["env"], check=True)
         inputs, answers = self.transfer_cases()
-        self.assertEqual(run(self.out / "program", input=inputs, **context, check=True).stdout,
-                         answers)
+        self.assertEqual(run(program, input=inputs, **context, check=True).stdout, answers)
+        with program.open("ab") as file:
+            file.write(b"\0")
+        run(program, input="", **context, check=True)
+        self.assertEqual(run(program, input=inputs, **context, check=True).stdout, answers)
+        stale = run(*consumer, input=checksum, cwd=self.out, env=context["env"])
+        self.assertEqual(stale.returncode, 1)
+        self.assertEqual(json.loads((self.out / "build.json").read_bytes()), report)
         self.assertEqual(source.read_bytes(), (ROOT / "examples" / source.name).read_bytes())
         faulty = source.read_text().replace("{ (sender - amount) } else { sender }\n}",
                                             "{ sender } else { sender }\n}")
@@ -440,7 +465,8 @@ test exhausted { remaining(5,6)==0 }
             self.assertEqual(artifact["sha256"], hashlib.sha256(program.read_bytes()).hexdigest())
             self.assertEqual(artifact["backend"], "direct")
             self.assertEqual(artifact["abi"], "x86_64-linux")
-            self.assertEqual(artifact["execution"], "startup-only")
+            self.assertEqual(artifact["startup"], "passed")
+            self.assertEqual(artifact["execution"], "not-run")
             self.assertEqual(artifact["translation_validation"], "not-run")
             self.assertEqual(run(program, input=inputs, env=env, check=True).stdout,
                              "".join(f"{x}\n" for x in expected))
@@ -550,6 +576,7 @@ test exhausted { remaining(5,6)==0 }
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
         self.assertIn("native exe c missing missing-cc", rows)
         self.assertIn("web exe unsupported", rows)
+        self.assertIn("translation validation unsupported", rows)
         self.assertIn("wasm module", rows)
         self.assertIn("missing-z3", rows)
         for target, diagnostic in [
@@ -661,6 +688,10 @@ process.on('beforeExit', () => {
             self.build(flags, env=dict(os.environ, CC="missing-cc"), check=True)
             report = json.loads((self.out / "build.json").read_bytes())
             self.assertEqual([a["target"] for a in report["artifacts"]], ["web", "wasm"])
+            self.assertEqual([a["startup"] for a in report["artifacts"]], ["passed", "not-run"])
+            for artifact in report["artifacts"]:
+                self.assertEqual(artifact["execution"], "not-run")
+                self.assertEqual(artifact["translation_validation"], "not-run")
 
     def test_backend_coverage(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
@@ -701,6 +732,12 @@ process.on('beforeExit', () => {
         self.assertEqual(contents(self.root / "first"), contents(self.root / "second"))
         self.source.write_text("program { emit(0); emit(255); print(5*7); }")
         run(self.tool, "runtime", self.source, "--out", self.out, check=True)
+        report = json.loads((self.out / "build.json").read_bytes())
+        self.assertEqual(report["source_proof"]["status"], "not-run")
+        self.assertIsNone(report["baseline_sha256"])
+        artifact, = report["artifacts"]
+        for check in ("startup", "execution", "translation_validation"):
+            self.assertEqual(artifact[check], "not-run")
         self.assertEqual(subprocess.check_output([self.out / "program"]), b"\0\xff35\n")
         run(self.tool, "prove", ROOT / "examples/recovery.proof", check=True)
 

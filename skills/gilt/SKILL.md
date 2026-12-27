@@ -465,8 +465,11 @@ Runtime checks remain.
   means the build used no reviewed baseline. By default, `execution` and
   `translation_validation` stay at `not-run` even when `source_proof` passes.
   For standalone builds, `compiler_sha256` covers the stage component
-  checksums. `execution: startup-only` means the compiler started the
-  program or loaded the module. Check outputs separately.
+  checksums. `startup: passed` records a native launch with empty input
+  or a module load. `execution` and `translation_validation` stay at
+  `not-run`. Reject an artifact if its digest differs from the trusted
+  report, even if it starts and returns the expected answers. Standalone
+  builds reject `--require-translation-validation` before publication.
 - Add `--require-translation-validation` to a production `build` with
   `--backend direct` to check the staged Linux x86-64 executable before
   publication. All artifacts must pass. `--translation-timeout-ms N` limits

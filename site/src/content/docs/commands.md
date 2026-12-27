@@ -469,16 +469,33 @@ The initial bootstrap links the stage to the host's `sha256sum` utility.
 Keep that path available when moving a stage. Standalone `build` and
 `runtime` write `build.json` with the source, baseline and artifact
 digests. `compiler_sha256` hashes the stage's component checksum list.
-`startup-only` records a successful launch or module load. It says
-nothing about results for particular inputs. The Wasm module remains
-unexecuted. `runtime` records the source proof as `not-run`.
+`source_proof.status: passed` covers the source under the reviewed contracts.
+`startup: passed` means the native program accepted empty input or Node
+loaded the module. Wasm and `runtime` artifacts skip startup. `runtime`
+also skips source proof. Standalone builds run no application inputs and
+perform no independent translation validation, so `execution` and
+`translation_validation` both read `not-run`. The standalone compiler
+rejects `--require-translation-validation` before publication.
 
 ```sh
 echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt
 cp reviewed.gilt single.gilt
 second/gilt build single.gilt --baseline reviewed.gilt --backend direct --out standalone-app
-printf '0 255\n' | standalone-app/program
 ```
+
+Keep a trusted copy of `standalone-app/build.json`. Copy the `sha256`
+value for `program` into `digest` when prompted. Check the bytes before
+running the program, even if it still starts.
+
+```sh
+printf 'Trusted SHA-256 for program: '
+read -r digest &&
+  printf '%s  standalone-app/program\n' "$digest" | second/sha256sum --check - &&
+  printf '0 255\n' | standalone-app/program
+```
+
+The program should print `255`. A match ties the bytes to the report.
+Replacing both the report and the executable defeats this check.
 
 For a single function without `requires`, the production compiler
 accepts one or more parameters and a result of

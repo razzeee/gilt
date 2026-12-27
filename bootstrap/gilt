@@ -28,6 +28,8 @@ Exhaustive check and test require the production compiler.
 Build defaults to a native C executable. Repeat --target to combine outputs.
 For all, --emit exe selects native and --emit module selects web and wasm.
 Use a new output directory. Publication waits for every selected target.
+build.json records source proof and startup separately. Build runs no test inputs.
+Standalone builds do not support --require-translation-validation.
 Build needs Z3, the installed sha256sum, cat, cmp, cp, dirname, mkdir, mktemp,
 mv, rm, timeout and wc. Proof diagnostics use awk and sed.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
@@ -60,7 +62,7 @@ digest() {
 }
 artifact() {
     hash=$(digest "$tmp/out/$1")
-    printf '%s{"path":"%s","target":"%s","backend":"%s","abi":"%s","execution":"%s","translation_validation":"not-run","sha256":"%s"}' \
+    printf '%s{"path":"%s","target":"%s","backend":"%s","abi":"%s","startup":"%s","execution":"not-run","translation_validation":"not-run","sha256":"%s"}' \
         "$separator" "$1" "$2" "$3" "$4" "$5" "$hash"
     separator=,
 }
@@ -86,7 +88,7 @@ evidence() {
             fi
             artifact program native "${backend:-c}" "$abi" "$2"
         fi
-        if [ -n "$web" ]; then artifact program.mjs web javascript es-module startup-only; fi
+        if [ -n "$web" ]; then artifact program.mjs web javascript es-module passed; fi
         if [ -n "$wasm" ]; then artifact program.wasm wasm c wasm32 not-run; fi
         printf ']}\n'
     } > "$tmp/out/build.json"
@@ -248,6 +250,7 @@ direct_host() {
 build_tools="cat cmp cp mkdir mktemp mv rm timeout wc"
 list_targets() {
     echo "verification $(tool_status "${GILT_Z3:-z3}")"
+    echo "translation validation unsupported"
     for tool in $build_tools; do
         command -v "$tool" >/dev/null 2>&1 || echo "build missing $tool"
     done
@@ -275,6 +278,10 @@ build_options() {
     shift
     reviewed= requested= emit= output= backend=
     while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --require-translation-validation|--translation-timeout-ms)
+                die "standalone build does not support $1" ;;
+        esac
         value "$1" "${2:-}"
         case "$1" in
             --baseline) [ -z "$reviewed" ] || die "repeated $1"; reviewed=$2 ;;
@@ -444,7 +451,7 @@ case ${1:-} in
                 -std=c11 -O2 -include "$root/scalar.h" -c "$tmp/wasm.c" -o "$tmp/wasm.o"
             wasm-ld --no-entry "$tmp/wasm.o" -o "$tmp/out/program.wasm"
         fi
-        evidence build startup-only
+        evidence build passed
         publish
         ;;
     runtime)
