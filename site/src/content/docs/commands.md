@@ -91,7 +91,13 @@ trusted examples when configured, and the proof of each function against
 the contract map. `verify.denyWarnings` makes lint warnings fail the run.
 A file or subdirectory selects only listed sources under that path.
 `scope` then reads `selection`. Test filters are invalid for `verify`.
-Use the Cargo build for Git reference checks and exhaustive file tests.
+Use the Cargo build for exhaustive file tests.
+
+If Git tracks the reviewed demo, run `second/gilt verify demo --trusted-ref HEAD`
+to detect local edits to `gilt.json`, the contract map and any trusted example
+files. For a candidate commit, replace `HEAD` with the reviewed commit ID.
+The `trusted-tree` result identifies the tree used for the comparison.
+Only `--trusted-ref` requires Git.
 
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,

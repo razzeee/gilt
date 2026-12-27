@@ -33,8 +33,9 @@ selection. Read the selection counts before reporting scope.
 Run `gilt verify --jsonl` with Z3 to check formatting, types, lint,
 examples and function proofs against the project's reviewed contract map.
 Require project scope and a final summary with exit 0. A file or
-subdirectory covers only a selection. Use the Cargo build for Git
-reference checks, other project commands and `runtime --verify`.
+subdirectory covers only a selection. With Git installed, add `--trusted-ref REF`
+to check the manifest, contract map and trusted examples against a reviewed
+commit. Use the Cargo build for other project commands and `runtime --verify`.
 
 Use `second/gilt prove examples/broken.proof --json` to inspect a failure.
 Standalone `prove` and `build` report source errors with `source`, `start`,

@@ -1122,6 +1122,79 @@ process.on('beforeExit', () => {
                 outputs.append((report, invoke()))
             self.assertEqual(*outputs)
 
+    def test_project_trusted_ref(self):
+        project = self.work / "nested"
+        project.mkdir()
+        run(self.reference(), "init", cwd=project, check=True)
+
+        def git(*args):
+            return run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                       "-c", "commit.gpgsign=false", *args, cwd=self.work, check=True).stdout.strip()
+
+        git("init", "-q")
+        git("add", "nested")
+        git("commit", "-qm", "Reviewed project")
+        pin = git("rev-parse", "HEAD")
+        tree = git("rev-parse", "HEAD^{tree}")
+        git("rm", "--cached", "nested/expected.gilt")
+        git("commit", "-qm", "Remove reviewed examples")
+        cwd = project / "src"
+        args = ("verify", "--trusted-ref", pin)
+        outputs = []
+        for tool in (self.reference(), self.tool):
+            report = json.loads(run(tool, *args, "--json", cwd=cwd, check=True).stdout)
+            self.assertEqual(report["results"][0], {
+                "phase": "trusted-tree", "id": tree, "status": "selected"})
+            outputs.append((report, run(tool, *args, cwd=cwd, check=True).stdout))
+        self.assertEqual(*outputs)
+
+        for tool in (self.reference(), self.tool):
+            for ref in ("HEAD", "missing-ref"):
+                result = run(tool, "verify", "--trusted-ref", ref, "--json", cwd=cwd)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(json.loads(result.stdout)["status"], "invalid")
+        for name in ("gilt.json", "contracts.json", "expected.gilt"):
+            path = project / name
+            saved = path.read_bytes()
+            path.write_bytes(saved + b"\n")
+            for tool in (self.reference(), self.tool):
+                result = run(tool, *args, "--jsonl", cwd=cwd)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                self.assertEqual(events[-2]["result"]["detail"], f"trusted input changed: {name}")
+                self.assertEqual((events[-1]["event"], events[-1]["exit"]), ("summary", 2))
+            path.unlink()
+            for tool in (self.reference(), self.tool):
+                result = run(tool, *args, cwd=cwd)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("verify: invalid", result.stdout)
+            copy = self.work / name
+            copy.write_bytes(saved)
+            path.symlink_to(copy)
+            for tool in (self.reference(), self.tool):
+                result = run(tool, *args, cwd=cwd)
+                self.assertEqual(result.returncode, 2, result.stdout)
+            path.unlink()
+            path.write_bytes(saved)
+
+    def test_project_without_git(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        tools = self.work / "bin"
+        tools.mkdir()
+        for tool in "dirname mktemp mkdir rm cp realpath sort awk timeout mv cat cmp".split():
+            (tools / tool).symlink_to(shutil.which(tool))
+        env = {"PATH": str(tools), "TMPDIR": str(self.work),
+               "GILT_Z3": shutil.which(os.environ.get("GILT_Z3", "z3"))}
+        for cmd in ("check", "test", "verify"):
+            run(self.tool, cmd, cwd=self.work, env=env, check=True)
+        for tool in (self.reference(), self.tool):
+            result = run(tool, "verify", "--trusted-ref", "HEAD", "--json", cwd=self.work, env=env)
+            self.assertEqual(result.returncode, 3, result.stdout)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "incomplete")
+            if tool == self.tool:
+                self.assertIn("verify --trusted-ref: missing git", report["results"][-1]["detail"])
+
     def test_project_verify_lint(self):
         source = self.work / "one.gilt"
         source.write_text("fn same(x: u8) -> u8\n{\n    x\n}\n")
