@@ -1,0 +1,163 @@
+use super::{Expr, Kind, ProofMode, Type, baseline, engine, queries};
+use crate::{Diagnostic, chunks, compiler_sha256, syntax};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{error::Error, fs, path::Path};
+
+#[derive(Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Bundle {
+    schema_version: u32,
+    fragment: String,
+    semantics: String,
+    proof_mode: String,
+    producer_sha256: String,
+    source_sha256: String,
+    baseline_sha256: String,
+    function: String,
+    admission: String,
+    violation: String,
+}
+
+impl Bundle {
+    fn check(&self, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
+        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return Err("expected a Boolean obligation object".into());
+        }
+        let actual: Bundle = serde_json::from_slice(bytes)?;
+        if actual == *self {
+            return Ok(());
+        }
+        let expected = serde_json::to_value(self)?;
+        let supplied = serde_json::to_value(actual)?;
+        let fields = expected
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(key, value)| supplied[*key] != **value)
+            .map(|(key, _)| key.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(format!("obligation mismatch for `{}`: {fields}", self.function).into())
+    }
+}
+
+fn boolean(expr: &Expr) -> bool {
+    expr.ty == Some(Type::Bool)
+        && match &expr.kind {
+            Kind::Name(_) | Kind::Bool(_) => true,
+            Kind::Not(a) => boolean(a),
+            Kind::Binary(_, a, b) => boolean(a) && boolean(b),
+            Kind::If(c, a, b) => boolean(c) && boolean(a) && boolean(b),
+            _ => false,
+        }
+}
+
+fn reconstruct(source: &str, reviewed: &str, name: &str) -> Result<Bundle, Box<dyn Error>> {
+    let explain = |d: Diagnostic| format!("{}: {}", d.code, d.message);
+    let mut program = syntax::parse(source).map_err(explain)?;
+    engine::validate(&mut program).map_err(explain)?;
+    baseline::compare(&program, reviewed).map_err(explain)?;
+    let function = program
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .ok_or_else(|| format!("unknown function `{name}`"))?;
+    if function.returns != Type::Bool
+        || function.params.iter().any(|(_, ty)| *ty != Type::Bool)
+        || !function
+            .requires
+            .iter()
+            .chain(&function.ensures)
+            .chain([&function.body])
+            .all(boolean)
+    {
+        return Err(format!(
+            "unsupported function `{name}`: expected only Boolean expressions without calls"
+        )
+        .into());
+    }
+    let (admission, violation, _) = queries(&program, function, ProofMode::Inline)?;
+    Ok(Bundle {
+        schema_version: 1,
+        fragment: "boolean".into(),
+        semantics: baseline::SEMANTICS.into(),
+        proof_mode: "inline".into(),
+        producer_sha256: compiler_sha256()?.into(),
+        source_sha256: baseline::hash(source),
+        baseline_sha256: baseline::hash(reviewed),
+        function: name.into(),
+        admission,
+        violation,
+    })
+}
+
+fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
+    let (file, options) = args.split_first().ok_or("expected a source file")?;
+    let (mut function, mut baseline, mut action) = (None, None, None);
+    let mut json = false;
+    let mut options = options.iter();
+    while let Some(key) = options.next() {
+        let mut value = || {
+            options
+                .next()
+                .filter(|v| !v.starts_with("--"))
+                .ok_or_else(|| format!("expected a value for `{key}`"))
+        };
+        match key.as_str() {
+            "--json" if !json => json = true,
+            "--function" if function.is_none() => function = Some(value()?),
+            "--baseline" if baseline.is_none() => baseline = Some(value()?),
+            "--out" | "--check" if action.is_none() => action = Some((key, value()?)),
+            _ => return Err(format!("unknown or duplicate option `{key}`").into()),
+        }
+    }
+    let (mode, path) = action.ok_or("expected --out <new-file> or --check <bundle>")?;
+    let bundle = reconstruct(
+        &fs::read_to_string(file)?,
+        &fs::read_to_string(baseline.ok_or("expected --baseline <trusted-file>")?)?,
+        function.ok_or("expected --function NAME")?,
+    )?;
+    report["function"] = json!(bundle.function);
+    report["source_sha256"] = json!(bundle.source_sha256);
+    report["baseline_sha256"] = json!(bundle.baseline_sha256);
+    report["compiler_sha256"] = json!(bundle.producer_sha256);
+    if mode == "--check" {
+        let bytes = fs::read(path)?;
+        report["bundle_sha256"] = json!(baseline::hash(&bytes));
+        bundle.check(&bytes)?;
+        report["status"] = json!("matched");
+    } else {
+        let bytes = serde_json::to_vec_pretty(&bundle)?;
+        chunks::publish(Path::new(path), &bytes)?;
+        report["bundle_sha256"] = json!(baseline::hash(bytes));
+        report["status"] = json!("exported");
+    }
+    Ok(())
+}
+
+pub fn run(args: &[String]) -> Result<bool, Box<dyn Error>> {
+    let mut report = json!({
+        "schema_version": 1, "evidence_kind": "boolean-obligation",
+        "trust": ["reviewed baseline provenance", "parser and type checker",
+                  "baseline comparison", "inline SMT translation"],
+        "proof": "not_run", "certificate_replay": "not_run",
+        "execution": "not_run", "translation_validation": "not_run"
+    });
+    if let Err(e) = execute(args, &mut report) {
+        report["status"] = json!("failed");
+        report["error"] = json!(e.to_string());
+    }
+    if args.iter().any(|s| s == "--json") {
+        println!("{report}");
+    } else if let Some(error) = report["error"].as_str() {
+        eprintln!("gilt obligation: {error}");
+    } else {
+        println!(
+            "{}: obligations {}; proof and certificate replay not run",
+            report["function"].as_str().unwrap(),
+            report["status"].as_str().unwrap()
+        );
+    }
+    Ok(report["status"] != "failed")
+}

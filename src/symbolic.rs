@@ -24,6 +24,8 @@ use wait_timeout::ChildExt;
 const MAX_NODES: usize = 50_000;
 const MAX_OUTPUT: u64 = 4_194_304;
 
+pub mod obligation;
+
 #[cfg(test)]
 mod tests;
 
