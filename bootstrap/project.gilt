@@ -27,17 +27,17 @@ program {
             space = 1;
         }
     }
+    let pack = arg_is(1,"tokens");
     let signatures = arg_is(1,"signatures");
     let format = arg_is(1,"documented");
     let lint = arg_is(1,"lint");
     let trusted = arg_is(1,"trusted");
     let functions = arg_is(1,"functions");
-    if lint || format || signatures || trusted || functions {
-        let source[65536];
-        let text[65536];
-        let size = 0;
+    if pack || lint || format || signatures || trusted || functions {
         let start[65536];
         let end[65536];
+        let text[65536];
+        let size = 0;
         let word[65536];
         let count = 0;
         let field = 0;
@@ -50,21 +50,22 @@ program {
             if field == 0 { first = v; }
             if field == 1 { last = v; }
             if field == 2 {
-                assert(v <= 1);
-                if v == 0 {
-                    assert(last > first && last-first <= 65536-size);
+                assert(pack || v <= 1);
+                if v != 1 && count < 65536 {
+                    assert(last > first);
                     start[count] = first;
                     end[count] = last;
                     text[count] = size;
                     size = size+(last-first);
                     count = count+1;
+                } else {
+                    assert(pack || v == 1);
                 }
             }
             field = (field+1)%3;
         }
         assert(field == 0);
         let tokens = count;
-        if count < 65536 { text[count] = size; }
         count = 0;
         let base = 0;
         let module = 0;
@@ -90,7 +91,7 @@ program {
                 i = a;
                 while i < b {
                     if b-a <= 8 { word[count] = word[count]*256+byte(i); }
-                    source[text[count]+(i-a)] = byte(i);
+                    if pack { emit(byte(i)); }
                     i = i+1;
                 }
                 if word[count] == 1952805748 { tests = 1; }
@@ -127,8 +128,8 @@ program {
                     assert((header || api) && valid);
                     if header { assert(module || base == 0); module = 1; }
                 }
-                let all = lint && (arg_is(4,"2") || arg_is(4,"3"));
-                if lint && (all || ((api || header) && valid == 0) || (api == 0 && header == 0 && arg_is(4,"1"))) {
+                let all = lint && (arg_is(5,"2") || arg_is(5,"3"));
+                if lint && (all || ((api || header) && valid == 0) || (api == 0 && header == 0 && arg_is(5,"1"))) {
                     write("error "); write(base+i); write(" "); write(base+length);
                     if all { print(" comment-forbidden"); }
                     else {
@@ -141,93 +142,102 @@ program {
             }
             base = base+length+1;
         }
+        if pack { emit(10); }
         assert(signatures || count == tokens);
         if trusted { assert(tests); }
         if format { assert(module == 0 && docs == 0); }
         if lint && docs {
             write("error "); write(previous); write(" "); write(base-1); print(" misplaced-documentation");
         }
-        if signatures {
-            let i = 0;
-            while i < count {
-                if word[i] == 26222 {
-                    let arrow = i;
-                    while word[arrow] != 11582 { arrow = arrow+1; }
-                    let result = word[arrow+1];
-                    let stop = arrow+2;
-                    if word[stop] == 60 {
-                        while word[stop] != 62 { stop = stop+1; }
-                        stop = stop+1;
+        if signatures || lint {
+            let loaded = 0;
+            lines(4) {
+                assert(loaded == 0 && length == size);
+                loaded = 1;
+                if signatures {
+                    let i = 0;
+                    while i < count {
+                        if word[i] == 26222 {
+                            let arrow = i;
+                            while word[arrow] != 11582 { arrow = arrow+1; }
+                            let result = word[arrow+1];
+                            let stop = arrow+2;
+                            if word[stop] == 60 {
+                                while word[stop] != 62 { stop = stop+1; }
+                                stop = stop+1;
+                            }
+                            let parameter = 0;
+                            while i < stop {
+                                if word[i+1] == 58 {
+                                    write("a"); write(parameter);
+                                    parameter = parameter+1;
+                                } else {
+                                    let p = text[i];
+                                    while p < text[i+1] { emit(byte(p)); p = p+1; }
+                                }
+                                if word[i] == 26222 { emit(32); }
+                                i = i+1;
+                            }
+                            write(" { ");
+                            if result == 1651470188 { write("false"); }
+                            else {
+                                if result == 87344407998318 { write("None"); }
+                                else {
+                                    if result == 90595682249844 {
+                                        if word[arrow+3] == 1651470188 { write("Ok(false)"); }
+                                        else { write("Ok(0)"); }
+                                    } else { write("0"); }
+                                }
+                            }
+                            print(" }");
+                        } else { i = i+1; }
                     }
-                    let parameter = 0;
-                    while i < stop {
-                        if word[i+1] == 58 {
-                            write("a"); write(parameter);
-                            parameter = parameter+1;
-                        } else {
-                            let p = text[i];
-                            while p < text[i+1] { emit(source[p]); p = p+1; }
-                        }
-                        if word[i] == 26222 { emit(32); }
-                        i = i+1;
-                    }
-                    write(" { ");
-                    if result == 1651470188 { write("false"); }
-                    else {
-                        if result == 87344407998318 { write("None"); }
-                        else {
-                            if result == 90595682249844 {
-                                if word[arrow+3] == 1651470188 { write("Ok(false)"); }
-                                else { write("Ok(0)"); }
-                            } else { write("0"); }
-                        }
-                    }
-                    print(" }");
-                } else { i = i+1; }
-            }
-        }
-        if arg_is(1,"lint") {
-            let deny = arg_is(5,"1");
-            let i = 0;
-            while i < count {
-                if word[i] == 26222 {
-                    let name = i+1;
-                    let ensures = 0;
-                    while word[i] != 123 {
-                        if word[i] == 8243119442065778035 {
-                            while word[i] != 59 { i = i+1; }
-                        }
-                        if word[i] == 28550414818502003 {
-                            ensures = 1;
-                            let lo = i+1;
-                            while word[i] != 59 { i = i+1; }
-                            let hi = i-1;
-                            let j = lo;
-                            while j < hi && word[j] == 40 && word[hi] == 41 { j = j+1; hi = hi-1; }
-                            if j == hi && word[j] == 1953658213 {
+                }
+                if lint {
+                    let deny = arg_is(6,"1");
+                    let i = 0;
+                    while i < count {
+                        if word[i] == 26222 {
+                            let name = i+1;
+                            let ensures = 0;
+                            while word[i] != 123 {
+                                if word[i] == 8243119442065778035 {
+                                    while word[i] != 59 { i = i+1; }
+                                }
+                                if word[i] == 28550414818502003 {
+                                    ensures = 1;
+                                    let lo = i+1;
+                                    while word[i] != 59 { i = i+1; }
+                                    let hi = i-1;
+                                    let j = lo;
+                                    while j < hi && word[j] == 40 && word[hi] == 41 { j = j+1; hi = hi-1; }
+                                    if j == hi && word[j] == 1953658213 {
+                                        if deny { write("error "); } else { write("warning "); }
+                                        write(start[lo]); write(" "); write(end[i-1]); print(" trivial-postcondition");
+                                    }
+                                }
+                                i = i+1;
+                            }
+                            if ensures == 0 {
                                 if deny { write("error "); } else { write("warning "); }
-                                write(start[lo]); write(" "); write(end[i-1]); print(" trivial-postcondition");
+                                write(start[i+1]); write(" ");
+                                let depth = 1;
+                                while depth {
+                                    i = i+1;
+                                    if word[i] == 123 { depth = depth+1; }
+                                    if word[i] == 125 { depth = depth-1; }
+                                }
+                                write(end[i-1]); write(" missing-postcondition ");
+                                let j = text[name];
+                                while j < text[name+1] { emit(byte(j)); j = j+1; }
+                                emit(10);
                             }
                         }
                         i = i+1;
                     }
-                    if ensures == 0 {
-                        if deny { write("error "); } else { write("warning "); }
-                        write(start[i+1]); write(" ");
-                        let depth = 1;
-                        while depth {
-                            i = i+1;
-                            if word[i] == 123 { depth = depth+1; }
-                            if word[i] == 125 { depth = depth-1; }
-                        }
-                        write(end[i-1]); write(" missing-postcondition ");
-                        let j = text[name];
-                        while j < text[name+1] { emit(source[j]); j = j+1; }
-                        emit(10);
-                    }
                 }
-                i = i+1;
             }
+            assert(loaded);
         }
     }
     if arg_is(1,"proof") {

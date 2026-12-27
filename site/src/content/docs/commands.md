@@ -844,11 +844,11 @@ to the exact bytes of the reviewed C seed. This checks one translation.
 The standalone command retains runtime checks and skips source proofs.
 It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
 `arg_is`, `write`, `print` and `emit(value)`. Both direct runtime builds
-and pure builds read source files larger than 64 KiB. They store up to
-65,536 bytes of token text. Comments and whitespace outside strings do
-not count. Pure builds have no separate limit on token count or nesting
-depth. Set `GILT_TOKEN_BYTES` to a value between 1 and 65536 to restrict
-token storage for pure sources. The GCC route for `runtime` fits 65,535
+and pure builds accept more than 64 KiB of token text. Reviewed JSON
+snapshots and project contract maps can also exceed 64 KiB. Pure builds
+accept up to 65,535 tokens. Set `GILT_TOKEN_BYTES` to a positive byte
+count to limit pure token text. Comments and whitespace do not count.
+The GCC route for `runtime` fits 65,535
 bytes after removing comments and collapsing whitespace outside strings.
 
 The standalone direct emitter writes executables larger than 128 KiB in

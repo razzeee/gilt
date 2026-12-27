@@ -68,8 +68,8 @@ mv, rm, timeout and wc. Source diagnostics use awk. Proof and scanner rule failu
 Use --json for source diagnostics with zero-based byte ranges (end excluded).
 Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
-Pure sources can exceed 64 KiB. Token text can occupy up to 65,536 bytes.
-Set GILT_TOKEN_BYTES to a smaller budget. Whitespace and comments are free.
+Pure and direct runtime token text and reviewed JSON can exceed 64 KiB.
+Set GILT_TOKEN_BYTES to cap pure token text. Whitespace and comments are free.
 
 Direct builds on Linux x86-64 accept up to 256 functions.
 Helpers may follow callers. Entry indices follow source order, start at zero and skip tests.
@@ -117,7 +117,7 @@ evidence() {
     fi
     if [ -n "$build_source" ]; then
         (cd "$root" && "$checksum" project samples) >> "$tmp/components"
-    elif [ "$1" = runtime ] && [ "$backend" = c ]; then
+    else
         (cd "$root" && "$checksum" project) >> "$tmp/components"
     fi
     compiler_hash=$(digest "$tmp/components")
@@ -155,9 +155,13 @@ compile() {
     "$1" "$2" c > "$tmp/code.c"
     "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" "$tmp/code.c" -o "$3"
 }
+lower() {
+    "$root/project" tokens "$1" "$2" > "$tmp/text" || return 2
+    "$root/lower" "$tmp/text" "$2"
+}
 compile_direct() {
     "$root/scan" "$1" 0 1 > "$tmp/events"
-    if ! "$root/lower" "$1" "$tmp/events" > "$tmp/words"; then
+    if ! lower "$1" "$tmp/events" > "$tmp/words"; then
         if read -r reason < "$tmp/words"; then
             case "$reason" in "unsupported token at bytes "*|*" storage exhausted") die "${3:-$1}: $reason" ;; esac
         fi
@@ -280,10 +284,14 @@ diagnostic() {
     if [ "$json" != expression ]; then exit 2; fi
 }
 pure() {
-    budget=${GILT_TOKEN_BYTES:-65536}
-    case "$budget" in *[!0-9]*|??????*) die "invalid GILT_TOKEN_BYTES" ;; esac
-    [ "$budget" -ge 1 ] && [ "$budget" -le 65536 ] || die "invalid GILT_TOKEN_BYTES"
-    "$root/pure" "$1" "$2" "$3" "${4:-0}" "$budget"
+    budget=0
+    if [ -n "${GILT_TOKEN_BYTES:-}" ]; then
+        budget=$GILT_TOKEN_BYTES
+        case "$budget" in *[!0-9]*) die "invalid GILT_TOKEN_BYTES" ;; esac
+        [ "${#budget}" -le 18 ] && [ "$budget" -gt 0 ] || die "invalid GILT_TOKEN_BYTES"
+    fi
+    "$root/project" tokens "$1" "$2" > "$tmp/text" || return 2
+    "$root/pure" "$tmp/text" "$2" "$3" "${4:-0}" "$budget"
 }
 translate() {
     input=${2:-$tmp/input}
@@ -478,6 +486,11 @@ modular_proof() {
     fi
     if [ -z "$json" ]; then echo "passed: $checks modular checks, $hits cache hits"; fi
 }
+read_json() {
+    "$root/baseline" "$1" decode "$2" > "$tmp/decoded" || return 2
+    shift
+    "$root/baseline" "$tmp/decoded" "$@"
+}
 verify() {
     scan
     if [ -n "$reviewed" ]; then
@@ -488,13 +501,13 @@ verify() {
         case "$reviewed" in
             *.json)
                 translate contracts > "$tmp/current"
-                if ! "$root/baseline" "$tmp/reviewed" contracts > "$tmp/trusted"; then
+                if ! read_json "$tmp/reviewed" contracts > "$tmp/trusted"; then
                     if read -r reason < "$tmp/trusted" && [ "$reason" = "JSON storage exhausted" ]; then
                         die "$reviewed: $reason"
                     fi
                     die "invalid JSON baseline: $reviewed"
                 fi
-                "$root/baseline" "$tmp/current" contracts > "$tmp/candidate" || die "invalid generated contracts"
+                read_json "$tmp/current" contracts > "$tmp/candidate" || die "invalid generated contracts"
                 cmp -s "$tmp/candidate" "$tmp/trusted" || changed "contract changed" candidate
                 ;;
             *)
@@ -818,7 +831,7 @@ protected_copy() {
     record_input "$1" "$2"
 }
 read_policy() {
-    "$root/baseline" "$tmp/manifest" policy > "$tmp/policy" || check_finish 2 "invalid policy"
+    read_json "$tmp/manifest" policy > "$tmp/policy" || check_finish 2 "invalid policy"
     { read -r deny comments; IFS= read -r map; } < "$tmp/policy"
 }
 retry_safe() {
@@ -857,7 +870,11 @@ project_policy() {
     case "$resolved" in "${project%/}"/*) ;; *) check_finish 2 "unsafe contract path" ;; esac
     protected_copy "$map" "$tmp/contracts"
     "$root/project" utf8 "$tmp/contracts" 2>/dev/null || check_finish 3 "cannot read $map as UTF-8"
-    "$root/baseline" "$tmp/contracts" keys > "$tmp/keys" 2>/dev/null || check_finish 2 "invalid contract map"
+    "$root/baseline" "$tmp/contracts" decode keys > "$tmp/map" 2>/dev/null || check_finish 2 "invalid contract map"
+    if ! "$root/baseline" "$tmp/map" keys > "$tmp/keys" 2>/dev/null; then
+        if read -r reason < "$tmp/keys" && [ "$reason" = "JSON storage exhausted" ]; then check_finish 3 "$reason"; fi
+        check_finish 2 "invalid contract map"
+    fi
     if [ -n "$tree" ]; then phase trusted-tree selected "$tree"; fi
     if [ "$selection" != "$project" ]; then
         phase scope selected selection
@@ -886,7 +903,7 @@ project_format() {
     fi
 }
 project_lint() {
-    "$root/project" lint "$tmp/input" "$tmp/events" "$comments" "$deny" > "$tmp/lint" || check_finish 3 "cannot lint $id"
+    "$root/project" lint "$tmp/input" "$tmp/events" "$tmp/text" "$comments" "$deny" > "$tmp/lint" || check_finish 3 "cannot lint $id"
     lint=passed
     while read -r level start end kind name; do
         case "$kind" in
@@ -934,14 +951,14 @@ review_issue() {
     (json=expression; diagnostic "$1" "$2" "$start" "$end" "$4") 3>> "$tmp/rows"
 }
 project_proof() {
-    "$root/baseline" "$tmp/contracts" lookup "$tmp/id" > "$tmp/snapshot" || check_finish 3 "cannot load contract for $id"
+    "$root/baseline" "$tmp/map" lookup "$tmp/id" > "$tmp/snapshot" || check_finish 3 "cannot load contract for $id"
     if [ ! -s "$tmp/snapshot" ]; then
         phase missing-contract failed
         phase proof blocked
         return
     fi
     pure "$tmp/input" "$tmp/events" contracts > "$tmp/current" &&
-        "$root/baseline" "$tmp/current" contracts > "$tmp/candidate" || check_finish 3 "cannot compare contracts for $id"
+        read_json "$tmp/current" contracts > "$tmp/candidate" || check_finish 3 "cannot compare contracts for $id"
     if ! cmp -s "$tmp/candidate" "$tmp/snapshot"; then
         pure "$tmp/input" "$tmp/events" review > "$tmp/spans" || check_finish 3 "cannot locate contracts for $id"
         change_location "$tmp/snapshot" candidate
@@ -1172,7 +1189,7 @@ project_check() {
         fi
         protected_copy gilt.json "$tmp/manifest"
         "$root/project" utf8 "$tmp/manifest" 2>/dev/null || check_finish 3 "cannot read gilt.json as UTF-8"
-        "$root/baseline" "$tmp/manifest" manifest > "$tmp/sources" 2>/dev/null ||
+        read_json "$tmp/manifest" manifest > "$tmp/sources" 2>/dev/null ||
             check_finish 2 "invalid gilt.json: expected edition 1, nonempty sources and required proof"
     elif [ "$cmd" != verify ] && [ -f "$selection" ]; then
         project=$start
@@ -1208,7 +1225,7 @@ project_check() {
         done
         [ -x "$root/samples" ] || check_finish 3 "$cmd: missing samples"
         if [ -f "$tmp/manifest" ]; then
-            "$root/baseline" "$tmp/manifest" examples > "$tmp/mappings" || check_finish 2 "invalid example map"
+            read_json "$tmp/manifest" examples > "$tmp/mappings" || check_finish 2 "invalid example map"
         fi
         if [ "$cmd" = verify ]; then project_policy; fi
         cache=$project/.gilt
@@ -1228,7 +1245,7 @@ project_check() {
             retry_safe || check_finish 2 "unsafe retry path: $state"
             if [ -e "$state" ]; then
                 [ -f "$state" ] && cp -- "$state" "$tmp/prior" || check_finish 3 "cannot read $state"
-                "$root/baseline" "$tmp/prior" failed >/dev/null 2>&1 || check_finish 2 "invalid failed.json"
+                read_json "$tmp/prior" failed >/dev/null 2>&1 || check_finish 2 "invalid failed.json"
             fi
         fi
         : > "$tmp/failed"
@@ -1237,7 +1254,7 @@ project_check() {
             previous=$state
             if [ "$action" = run ]; then previous=$tmp/prior; fi
             [ -f "$previous" ] && [ ! -L "$previous" ] || check_finish 2 "no previous test run"
-            "$root/baseline" "$previous" failed > "$tmp/filter" 2>/dev/null || check_finish 2 "invalid failed.json"
+            read_json "$previous" failed > "$tmp/filter" 2>/dev/null || check_finish 2 "invalid failed.json"
         fi
     fi
     while IFS= read -r source; do
@@ -1308,7 +1325,7 @@ workspace_check() {
     base=$(dirname -- "$1")
     cp -- "$1" "$tmp/manifest" || die "cannot read $1"
     "$root/project" utf8 "$tmp/manifest" 2>/dev/null || die "cannot read $1 as UTF-8"
-    "$root/baseline" "$tmp/manifest" workspace > "$tmp/modules" 2>/dev/null ||
+    read_json "$tmp/manifest" workspace > "$tmp/modules" 2>/dev/null ||
         die "invalid workspace manifest: expected files with optional imports of earlier modules"
     : > "$tmp/paths"
     : > "$tmp/dirty"
@@ -1329,7 +1346,7 @@ workspace_check() {
         workspace_pass
         if ! IFS= read -r change && [ -z "$change" ]; then exit "$status"; fi
         printf '%s\n' "$change" > "$tmp/change"
-        "$root/baseline" "$tmp/change" changes "$count" > "$tmp/dirty" 2>/dev/null ||
+        read_json "$tmp/change" changes "$count" > "$tmp/dirty" 2>/dev/null ||
             die "expected a JSON array of valid workspace module indices"
     done
 }
@@ -1383,7 +1400,7 @@ workspace_module() {
     } > "$tmp/input"
     "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || die "cannot scan $file"
     if pure "$tmp/input" "$tmp/events" check >/dev/null 2>&1; then
-        "$root/project" signatures "$tmp/local" "$tmp/events" > "$tmp/new"
+        "$root/project" signatures "$tmp/local" "$tmp/events" "$tmp/text" > "$tmp/new"
     else
         pure "$tmp/input" "$tmp/events" workspace > "$tmp/trace" 2>/dev/null || :
         "$root/project" diagnostic "$tmp/trace" "$tmp/input" > "$tmp/span"
@@ -1550,7 +1567,7 @@ case ${1:-} in
             read -r mode < "$tmp/operation"
             if [ "$mode" = 110 ]; then
                 "$root/scan" "$root/integer.gilt" 0 1 > "$tmp/integer.events"
-                "$root/lower" "$root/integer.gilt" "$tmp/integer.events" >> "$tmp/operation"
+                lower "$root/integer.gilt" "$tmp/integer.events" >> "$tmp/operation"
             fi
             "$root/elf" 0 "$tmp/operation" > "$tmp/out/program" || die "direct: cannot emit program: $source"
             chmod +x "$tmp/out/program"

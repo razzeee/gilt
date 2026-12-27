@@ -175,8 +175,8 @@ loops, line input, arguments, assertions and output. It accepts up to 65,536
 source bytes including line terminators, 32,760 tokens and 1,024 active
 variables. The installed C route streams runtime source through a compactor
 before this step. It discards comments and collapses whitespace outside
-strings. The direct route stores up to 65,536 bytes of token text separately
-from the original byte offsets. Both routes still use fixed stacks.
+strings. The direct route reads token text into a growing line buffer
+and keeps the original byte offsets. Both routes still use fixed stacks.
 
 The scanner target compiles the scanner loop into the Rust expression
 included in the production parser. Each group of three numeric prints
@@ -244,9 +244,10 @@ the directory. Neither build needs Rust or Python. Equal output shows
 that these stages reproduce themselves. Keep running the independent
 checks above when you edit the compiler.
 
-The [pure compiler](../bootstrap/pure.gilt) budgets 65,536 bytes for token
-text. Whitespace and comments do not count. Set `GILT_TOKEN_BYTES` to a
-smaller positive number to test exhaustion. The compiler links matching
+The [pure compiler](../bootstrap/pure.gilt) reads up to 65,535 tokens.
+Token text and decoded JSON use growing line buffers. Set `GILT_TOKEN_BYTES`
+to a positive byte count to test exhaustion. Whitespace and comments do
+not count. The compiler links matching
 delimiters and follows parent nodes when it emits an expression. Neither
 operation needs a separate nesting limit. The direct stage reserves space
 for token and expression tables and touches memory pages as it fills them.

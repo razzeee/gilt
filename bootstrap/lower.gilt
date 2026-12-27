@@ -16,7 +16,6 @@ program {
     let number = 256;
     let string = 257;
     let identifier = 258;
-    let source[65536];
     let size = 0;
     let original[32768];
     let begin[32768];
@@ -48,32 +47,41 @@ program {
     }
     assert(field == 0);
     let total_tokens = tokens;
-    let line_start = 0;
+    let binding[32768];
+    let words[65536];
+    let slot[32768];
+    let address[32768];
+    let block[32768];
+    let action[65536];
+    let left[65536];
+    let right[65536];
+    let loaded = 0;
     tokens = 0;
     lines(1) {
-        while tokens < total_tokens && original[tokens] < line_start+length {
+        assert(loaded == 0);
+        loaded = 1;
+        while tokens < total_tokens {
             let i = original[tokens];
-            assert(i >= line_start && end[tokens] > i && end[tokens] <= line_start+length);
+            assert(end[tokens] > i && end[tokens]-i <= length-size);
+            let a = size;
+            size = size+(end[tokens]-i);
             if kind[tokens] {
                 write("unsupported token at bytes "); write(i); write(".."); write(end[tokens]); write(": ");
-                while i < end[tokens] { emit(byte(i-line_start)); i = i+1; }
+                while a < size { emit(byte(a)); a = a+1; }
                 print("");
                 assert(0);
             } else {
-                if end[tokens]-i > 65536-size { print("token storage exhausted"); assert(0); }
-                let a = size;
-                while i < end[tokens] { source[size] = byte(i-line_start); size = size+1; i = i+1; }
                 let b = size;
                 begin[tokens] = a;
                 end[tokens] = b;
-                let c = source[a];
+                let c = byte(a);
                 let tag = c;
                 let j = a;
                 if c == 34 { tag = string; }
                 if c >= 48 && c <= 57 {
                     tag = number;
                     while j < b {
-                        value[tokens] = value[tokens]*10+(source[j]-48);
+                        value[tokens] = value[tokens]*10+(byte(j)-48);
                         j = j+1;
                     }
                 }
@@ -82,7 +90,7 @@ program {
                     if b-a <= 7 {
                         let word = 0;
                         while j < b {
-                            word = word*256+source[j];
+                            word = word*256+byte(j);
                             j = j+1;
                         }
                         if word == kw_program || word == kw_let || word == kw_if || word == kw_else || word == kw_while || word == kw_lines || word == kw_length || word == kw_byte || word == kw_print || word == kw_write || word == kw_emit || word == kw_assert || word == kw_arg || word == kw_arg_is {
@@ -92,8 +100,8 @@ program {
                 }
                 if tag == c {
                     if b-a == 2 {
-                        assert(source[a+1] == 61 || c == 38 || c == 124);
-                        tag = c*256+source[a+1];
+                        assert(byte(a+1) == 61 || c == 38 || c == 124);
+                        tag = c*256+byte(a+1);
                     }
                     if c == 124 { rank[tokens] = 1; }
                     if c == 38 { rank[tokens] = 2; }
@@ -117,346 +125,338 @@ program {
                 tokens = tokens+1;
             }
         }
-        line_start = line_start+length+1;
-    }
-    assert(tokens == total_tokens);
-    assert(opening == 0 && kind[0] == kw_program && kind[1] == 123 && close[1]+1 == tokens);
-    let declared = 0;
-    let binding[32768];
-    let pos = 1;
-    while pos < tokens {
-        if kind[pos] == 123 { binding[close[pos]] = declared; }
-        if kind[pos] == 125 { declared = binding[pos]; }
-        if kind[pos] == identifier {
-            let k = declared;
-            let width = end[pos]-begin[pos];
-            while k > 0 && binding[pos] == 0 {
-                let other = k;
-                k = value[k];
-                if end[other]-begin[other] == width {
-                    let j = 0;
-                    while j < width && source[begin[pos]+j] == source[begin[other]+j] { j = j+1; }
-                    if j == width { binding[pos] = other; }
+        assert(size == length);
+        assert(opening == 0 && kind[0] == kw_program && kind[1] == 123 && close[1]+1 == tokens);
+        let declared = 0;
+        let pos = 1;
+        while pos < tokens {
+            if kind[pos] == 123 { binding[close[pos]] = declared; }
+            if kind[pos] == 125 { declared = binding[pos]; }
+            if kind[pos] == identifier {
+                let k = declared;
+                let width = end[pos]-begin[pos];
+                while k > 0 && binding[pos] == 0 {
+                    let other = k;
+                    k = value[k];
+                    if end[other]-begin[other] == width {
+                        let j = 0;
+                        while j < width && byte(begin[pos]+j) == byte(begin[other]+j) { j = j+1; }
+                        if j == width { binding[pos] = other; }
+                    }
                 }
-            }
-            if kind[pos-1] == kw_let {
-                assert(binding[pos] == 0);
-                value[pos] = declared;
-                declared = pos;
-                binding[pos] = pos;
-            }
-            if binding[pos] == 0 {
-                write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+width); write(": ");
-                k = begin[pos];
-                while k < end[pos] { emit(source[k]); k = k+1; }
-                print("");
-                assert(0);
-            }
-        }
-        pos = pos+1;
-    }
-
-    let constant = 12;
-    let load = 31;
-    let compare = 32;
-    let if_false = 33;
-    let jump = 34;
-    let label = 35;
-    let store = 201;
-    let argument = 202;
-    let check = 203;
-    let decimal = 204;
-    let println = 205;
-    let array = 207;
-    let read_element = 208;
-    let write_element = 209;
-    let emit_byte = 211;
-    let open_file = 212;
-    let next_line = 213;
-    let close_file = 214;
-    let line_length = 215;
-    let line_byte = 216;
-    let text = 217;
-    let argument_is = 218;
-    let static_array = 219;
-    let repeat_until = 0;
-    let words[65536];
-    let count = 4;
-    let slot[32768];
-    let slots = 0;
-    let address[32768];
-    let block[32768];
-    let reader = 0;
-    let action[65536];
-    let left[65536];
-    let right[65536];
-    let expression = 0;
-    let short_branch = 1;
-    let short_result = 2;
-    pos = 2;
-    while pos < tokens-1 {
-        let op = kind[pos];
-        let init = 0;
-        let top = 0;
-        if op == 125 {
-            let start = block[pos];
-            let loop = kind[start] == kw_while || kind[start] == kw_lines;
-            if count+2+2*loop+2*(kind[pos+1] == kw_else)+2*(kind[start] == kw_lines) > 65536 {
-                print("instruction storage exhausted"); assert(0);
-            }
-            if loop {
-                words[count] = jump; words[count+1] = start*2;
-                count = count+2;
-            }
-            if kind[pos+1] == kw_else {
-                assert(kind[start] == kw_if && kind[pos+2] == 123);
-                words[count] = jump; words[count+1] = (pos+1)*2+1;
-                count = count+2;
-                block[close[pos+2]] = pos+1;
-                pos = pos+2;
-            }
-            words[count] = label; words[count+1] = start*2+1;
-            count = count+2;
-            if kind[start] == kw_lines {
-                words[count] = close_file;
-                count = count+2;
-                reader = 0;
+                if kind[pos-1] == kw_let {
+                    assert(binding[pos] == 0);
+                    value[pos] = declared;
+                    declared = pos;
+                    binding[pos] = pos;
+                }
+                if binding[pos] == 0 {
+                    write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+width); write(": ");
+                    k = begin[pos];
+                    while k < end[pos] { emit(byte(k)); k = k+1; }
+                    print("");
+                    assert(0);
+                }
             }
             pos = pos+1;
-        } else {
-            if op == kw_lines {
-                if count > 65528 { print("instruction storage exhausted"); assert(0); }
-                assert(reader == 0 && kind[pos+1] == 40 && kind[pos+2] == number && kind[pos+3] == 41 && kind[pos+4] == 123);
-                reader = 1;
-                if pos > repeat_until { repeat_until = close[pos+4]; }
-                block[close[pos+4]] = pos;
-                words[count] = constant; words[count+1] = value[pos+2];
-                words[count+2] = open_file;
-                words[count+4] = label; words[count+5] = pos*2;
-                words[count+6] = next_line; words[count+7] = pos*2+1;
-                count = count+8;
-                pos = pos+5;
+        }
+
+        let constant = 12;
+        let load = 31;
+        let compare = 32;
+        let if_false = 33;
+        let jump = 34;
+        let label = 35;
+        let store = 201;
+        let argument = 202;
+        let check = 203;
+        let decimal = 204;
+        let println = 205;
+        let array = 207;
+        let read_element = 208;
+        let write_element = 209;
+        let emit_byte = 211;
+        let open_file = 212;
+        let next_line = 213;
+        let close_file = 214;
+        let line_length = 215;
+        let line_byte = 216;
+        let text = 217;
+        let argument_is = 218;
+        let static_array = 219;
+        let repeat_until = 0;
+        let count = 4;
+        let slots = 0;
+        let reader = 0;
+        let expression = 0;
+        let short_branch = 1;
+        let short_result = 2;
+        pos = 2;
+        while pos < tokens-1 {
+            let op = kind[pos];
+            let init = 0;
+            let top = 0;
+            if op == 125 {
+                let start = block[pos];
+                let loop = kind[start] == kw_while || kind[start] == kw_lines;
+                if count+2+2*loop+2*(kind[pos+1] == kw_else)+2*(kind[start] == kw_lines) > 65536 {
+                    print("instruction storage exhausted"); assert(0);
+                }
+                if loop {
+                    words[count] = jump; words[count+1] = start*2;
+                    count = count+2;
+                }
+                if kind[pos+1] == kw_else {
+                    assert(kind[start] == kw_if && kind[pos+2] == 123);
+                    words[count] = jump; words[count+1] = (pos+1)*2+1;
+                    count = count+2;
+                    block[close[pos+2]] = pos+1;
+                    pos = pos+2;
+                }
+                words[count] = label; words[count+1] = start*2+1;
+                count = count+2;
+                if kind[start] == kw_lines {
+                    words[count] = close_file;
+                    count = count+2;
+                    reader = 0;
+                }
+                pos = pos+1;
             } else {
-                if op == kw_if || op == kw_while {
-                    if op == kw_while {
-                        if count > 65534 { print("instruction storage exhausted"); assert(0); }
-                        words[count] = label; words[count+1] = pos*2;
-                        count = count+2;
-                    }
-                    action[0] = if_false; left[0] = pos*2+1;
-                    action[1] = expression; left[1] = pos+1;
-                    let start = pos;
-                    while pos < tokens && kind[pos] != 123 { pos = pos+1; }
-                    assert(pos < tokens);
-                    if op == kw_while && pos > repeat_until { repeat_until = close[pos]; }
-                    block[close[pos]] = start;
-                    right[1] = pos;
-                    top = 2;
-                    pos = pos+1;
+                if op == kw_lines {
+                    if count > 65528 { print("instruction storage exhausted"); assert(0); }
+                    assert(reader == 0 && kind[pos+1] == 40 && kind[pos+2] == number && kind[pos+3] == 41 && kind[pos+4] == 123);
+                    reader = 1;
+                    if pos > repeat_until { repeat_until = close[pos+4]; }
+                    block[close[pos+4]] = pos;
+                    words[count] = constant; words[count+1] = value[pos+2];
+                    words[count+2] = open_file;
+                    words[count+4] = label; words[count+5] = pos*2;
+                    words[count+6] = next_line; words[count+7] = pos*2+1;
+                    count = count+8;
+                    pos = pos+5;
                 } else {
-                    if op == kw_print || op == kw_write || op == kw_emit || op == kw_assert {
-                        assert(kind[pos+1] == 40);
-                        let stop = close[pos+1];
-                        assert(kind[stop+1] == 59);
-                        if kind[pos+2] == string {
-                            assert((op == kw_print || op == kw_write) && stop == pos+3);
-                            action[0] = text; left[0] = pos+2; right[0] = op == kw_print;
-                            top = 1;
-                        } else {
-                            if op == kw_print { action[0] = println; }
-                            if op == kw_write { action[0] = decimal; }
-                            if op == kw_emit { action[0] = emit_byte; }
-                            if op == kw_assert { action[0] = check; }
-                            left[0] = 0;
-                            action[1] = expression; left[1] = pos+2; right[1] = stop;
-                            top = 2;
-                        }
-                        pos = stop+2;
-                    } else {
-                        if op == kw_let { pos = pos+1; init = pos; }
-                        if kind[pos] != identifier || (kind[pos+1] != 61 && kind[pos+1] != 91) {
-                            write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+(end[pos]-begin[pos])); write(": ");
-                            let p = begin[pos];
-                            while p < end[pos] { emit(source[p]); p = p+1; }
-                            print("");
-                            assert(0);
-                        }
-                        assert(kind[pos] == identifier);
-                        let id = binding[pos];
-                        pos = pos+1;
-                        if init && kind[pos] == 91 {
+                    if op == kw_if || op == kw_while {
+                        if op == kw_while {
                             if count > 65534 { print("instruction storage exhausted"); assert(0); }
-                            assert(kind[pos+1] == number && kind[pos+2] == 93 && kind[pos+3] == 59);
-                            assert(value[pos+1] > 0 && value[pos+1] <= 65536);
-                            address[id] = count;
-                            words[count] = array; words[count+1] = value[pos+1];
-                            if pos > repeat_until { words[count] = static_array; }
+                            words[count] = label; words[count+1] = pos*2;
                             count = count+2;
-                            pos = pos+4;
-                        } else {
-                            top = 2;
-                            if address[id] {
-                                assert(kind[pos] == 91);
-                                action[0] = write_element; left[0] = address[id];
-                                action[2] = expression; left[2] = pos+1; right[2] = close[pos];
-                                top = 3;
-                                pos = close[pos]+1;
+                        }
+                        action[0] = if_false; left[0] = pos*2+1;
+                        action[1] = expression; left[1] = pos+1;
+                        let start = pos;
+                        while pos < tokens && kind[pos] != 123 { pos = pos+1; }
+                        assert(pos < tokens);
+                        if op == kw_while && pos > repeat_until { repeat_until = close[pos]; }
+                        block[close[pos]] = start;
+                        right[1] = pos;
+                        top = 2;
+                        pos = pos+1;
+                    } else {
+                        if op == kw_print || op == kw_write || op == kw_emit || op == kw_assert {
+                            assert(kind[pos+1] == 40);
+                            let stop = close[pos+1];
+                            assert(kind[stop+1] == 59);
+                            if kind[pos+2] == string {
+                                assert((op == kw_print || op == kw_write) && stop == pos+3);
+                                action[0] = text; left[0] = pos+2; right[0] = op == kw_print;
+                                top = 1;
                             } else {
-                                if init { slot[id] = slots; slots = slots+1; }
-                                action[0] = store; left[0] = slot[id];
+                                if op == kw_print { action[0] = println; }
+                                if op == kw_write { action[0] = decimal; }
+                                if op == kw_emit { action[0] = emit_byte; }
+                                if op == kw_assert { action[0] = check; }
+                                left[0] = 0;
+                                action[1] = expression; left[1] = pos+2; right[1] = stop;
+                                top = 2;
                             }
-                            assert(kind[pos] == 61);
-                            action[1] = expression; left[1] = pos+1;
-                            while pos < tokens && kind[pos] != 59 { pos = pos+1; }
-                            assert(pos < tokens);
-                            right[1] = pos;
+                            pos = stop+2;
+                        } else {
+                            if op == kw_let { pos = pos+1; init = pos; }
+                            if kind[pos] != identifier || (kind[pos+1] != 61 && kind[pos+1] != 91) {
+                                write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+(end[pos]-begin[pos])); write(": ");
+                                let p = begin[pos];
+                                while p < end[pos] { emit(byte(p)); p = p+1; }
+                                print("");
+                                assert(0);
+                            }
+                            assert(kind[pos] == identifier);
+                            let id = binding[pos];
                             pos = pos+1;
+                            if init && kind[pos] == 91 {
+                                if count > 65534 { print("instruction storage exhausted"); assert(0); }
+                                assert(kind[pos+1] == number && kind[pos+2] == 93 && kind[pos+3] == 59);
+                                assert(value[pos+1] > 0 && value[pos+1] <= 65536);
+                                address[id] = count;
+                                words[count] = array; words[count+1] = value[pos+1];
+                                if pos > repeat_until { words[count] = static_array; }
+                                count = count+2;
+                                pos = pos+4;
+                            } else {
+                                top = 2;
+                                if address[id] {
+                                    assert(kind[pos] == 91);
+                                    action[0] = write_element; left[0] = address[id];
+                                    action[2] = expression; left[2] = pos+1; right[2] = close[pos];
+                                    top = 3;
+                                    pos = close[pos]+1;
+                                } else {
+                                    if init { slot[id] = slots; slots = slots+1; }
+                                    action[0] = store; left[0] = slot[id];
+                                }
+                                assert(kind[pos] == 61);
+                                action[1] = expression; left[1] = pos+1;
+                                while pos < tokens && kind[pos] != 59 { pos = pos+1; }
+                                assert(pos < tokens);
+                                right[1] = pos;
+                                pos = pos+1;
+                            }
                         }
                     }
                 }
             }
-        }
-        while top > 0 {
-            top = top-1;
-            let task = action[top];
-            let a = left[top];
-            let b = right[top];
-            let needed = 2;
-            if task == short_branch && rank[a] == 1 { needed = 6; }
-            if task == short_result { needed = 12; }
-            if count+needed > 65536 { print("instruction storage exhausted"); assert(0); }
-            if task == expression {
-                assert(a < b);
-                let split = 0;
-                let best = 7;
-                let i = a;
-                while i < b {
-                    if rank[i] > 0 && rank[i] <= best {
-                        split = i;
-                        best = rank[i];
-                    }
-                    if close[i] {
-                        assert(close[i] < b && kind[i] != 123);
-                        i = close[i];
-                    }
-                    i = i+1;
-                }
-                if split {
-                    let c = source[begin[split]];
-                    if best < 3 {
-                        action[top] = short_result; left[top] = split;
-                    } else {
-                        if best < 5 {
-                            action[top] = compare;
-                            if c == 61 { left[top] = 4; }
-                            if c == 33 { left[top] = 5; }
-                            if c == 60 { left[top] = 2+4*(kind[split] != c); }
-                            if c == 62 { left[top] = 7-4*(kind[split] != c); }
-                        } else {
-                            left[top] = 64;
-                            if c == 43 { action[top] = 13; }
-                            if c == 45 { action[top] = 14; }
-                            if c == 42 { action[top] = 15; }
-                            if c == 47 { action[top] = 16; }
-                            if c == 37 { action[top] = 17; }
+            while top > 0 {
+                top = top-1;
+                let task = action[top];
+                let a = left[top];
+                let b = right[top];
+                let needed = 2;
+                if task == short_branch && rank[a] == 1 { needed = 6; }
+                if task == short_result { needed = 12; }
+                if count+needed > 65536 { print("instruction storage exhausted"); assert(0); }
+                if task == expression {
+                    assert(a < b);
+                    let split = 0;
+                    let best = 7;
+                    let i = a;
+                    while i < b {
+                        if rank[i] > 0 && rank[i] <= best {
+                            split = i;
+                            best = rank[i];
                         }
-                    }
-                    top = top+1;
-                    action[top] = expression; left[top] = split+1; right[top] = b;
-                    top = top+1;
-                    if best < 3 {
-                        action[top] = short_branch; left[top] = split;
-                        top = top+1;
-                    }
-                    action[top] = expression; left[top] = a; right[top] = split;
-                    top = top+1;
-                } else {
-                    let atom = kind[a];
-                    if b == a+1 {
-                        assert(atom == number || atom == identifier || atom == kw_length);
-                        if atom == number { words[count] = constant; words[count+1] = value[a]; }
-                        if atom == identifier {
-                            assert(binding[a] != init && address[binding[a]] == 0);
-                            words[count] = load; words[count+1] = slot[binding[a]];
+                        if close[i] {
+                            assert(close[i] < b && kind[i] != 123);
+                            i = close[i];
                         }
-                        if atom == kw_length { assert(reader); words[count] = line_length; }
-                        count = count+2;
-                    } else {
-                        if atom == 40 {
-                            assert(close[a] == b-1);
-                            left[top] = a+1; right[top] = b-1;
+                        i = i+1;
+                    }
+                    if split {
+                        let c = byte(begin[split]);
+                        if best < 3 {
+                            action[top] = short_result; left[top] = split;
                         } else {
-                            assert(close[a+1] == b-1);
-                            left[top] = 0;
-                            if atom == identifier {
-                                assert(address[binding[a]] && kind[a+1] == 91);
-                                action[top] = read_element; left[top] = address[binding[a]];
+                            if best < 5 {
+                                action[top] = compare;
+                                if c == 61 { left[top] = 4; }
+                                if c == 33 { left[top] = 5; }
+                                if c == 60 { left[top] = 2+4*(kind[split] != c); }
+                                if c == 62 { left[top] = 7-4*(kind[split] != c); }
                             } else {
-                                assert(kind[a+1] == 40);
-                                assert(atom == kw_byte || atom == kw_arg || atom == kw_arg_is);
-                                if atom == kw_byte { assert(reader); action[top] = line_byte; }
-                                if atom == kw_arg { action[top] = argument; }
-                                if atom == kw_arg_is {
-                                    assert(kind[b-2] == string && kind[b-3] == 44);
-                                    action[top] = argument_is; left[top] = b-2; right[top] = 1;
-                                    b = b-2;
+                                left[top] = 64;
+                                if c == 43 { action[top] = 13; }
+                                if c == 45 { action[top] = 14; }
+                                if c == 42 { action[top] = 15; }
+                                if c == 47 { action[top] = 16; }
+                                if c == 37 { action[top] = 17; }
+                            }
+                        }
+                        top = top+1;
+                        action[top] = expression; left[top] = split+1; right[top] = b;
+                        top = top+1;
+                        if best < 3 {
+                            action[top] = short_branch; left[top] = split;
+                            top = top+1;
+                        }
+                        action[top] = expression; left[top] = a; right[top] = split;
+                        top = top+1;
+                    } else {
+                        let atom = kind[a];
+                        if b == a+1 {
+                            assert(atom == number || atom == identifier || atom == kw_length);
+                            if atom == number { words[count] = constant; words[count+1] = value[a]; }
+                            if atom == identifier {
+                                assert(binding[a] != init && address[binding[a]] == 0);
+                                words[count] = load; words[count+1] = slot[binding[a]];
+                            }
+                            if atom == kw_length { assert(reader); words[count] = line_length; }
+                            count = count+2;
+                        } else {
+                            if atom == 40 {
+                                assert(close[a] == b-1);
+                                left[top] = a+1; right[top] = b-1;
+                            } else {
+                                assert(close[a+1] == b-1);
+                                left[top] = 0;
+                                if atom == identifier {
+                                    assert(address[binding[a]] && kind[a+1] == 91);
+                                    action[top] = read_element; left[top] = address[binding[a]];
+                                } else {
+                                    assert(kind[a+1] == 40);
+                                    assert(atom == kw_byte || atom == kw_arg || atom == kw_arg_is);
+                                    if atom == kw_byte { assert(reader); action[top] = line_byte; }
+                                    if atom == kw_arg { action[top] = argument; }
+                                    if atom == kw_arg_is {
+                                        assert(kind[b-2] == string && kind[b-3] == 44);
+                                        action[top] = argument_is; left[top] = b-2; right[top] = 1;
+                                        b = b-2;
+                                    }
                                 }
+                                top = top+1;
+                                action[top] = expression; left[top] = a+2; right[top] = b-1;
                             }
                             top = top+1;
-                            action[top] = expression; left[top] = a+2; right[top] = b-1;
                         }
-                        top = top+1;
                     }
-                }
-            } else {
-                if task == short_branch {
-                    if rank[a] == 1 {
-                        words[count] = constant;
-                        words[count+2] = compare; words[count+3] = 4;
-                        count = count+4;
-                    }
-                    words[count] = if_false; words[count+1] = a*2;
-                    count = count+2;
-                }
-                if task == short_result {
-                    words[count] = constant;
-                    words[count+2] = compare; words[count+3] = 5;
-                    words[count+4] = jump; words[count+5] = a*2+1;
-                    words[count+6] = label; words[count+7] = a*2;
-                    words[count+8] = constant; words[count+9] = rank[a] == 1;
-                    words[count+10] = label; words[count+11] = a*2+1;
-                    count = count+12;
-                }
-                if task == text || task == argument_is {
-                    let n = end[a]-begin[a]-2+b;
-                    if n+2 > 65536-count { print("instruction storage exhausted"); assert(0); }
-                    words[count] = task; words[count+1] = n;
-                    count = count+2;
-                    let j = begin[a]+1;
-                    while j < end[a]-1 {
-                        words[count] = source[j];
-                        count = count+1;
-                        j = j+1;
-                    }
-                    if task == text && b { words[count] = 10; }
-                    count = count+b+n%2;
                 } else {
-                    if task > short_result {
-                        words[count] = task; words[count+1] = a;
+                    if task == short_branch {
+                        if rank[a] == 1 {
+                            words[count] = constant;
+                            words[count+2] = compare; words[count+3] = 4;
+                            count = count+4;
+                        }
+                        words[count] = if_false; words[count+1] = a*2;
                         count = count+2;
+                    }
+                    if task == short_result {
+                        words[count] = constant;
+                        words[count+2] = compare; words[count+3] = 5;
+                        words[count+4] = jump; words[count+5] = a*2+1;
+                        words[count+6] = label; words[count+7] = a*2;
+                        words[count+8] = constant; words[count+9] = rank[a] == 1;
+                        words[count+10] = label; words[count+11] = a*2+1;
+                        count = count+12;
+                    }
+                    if task == text || task == argument_is {
+                        let n = end[a]-begin[a]-2+b;
+                        if n+2 > 65536-count { print("instruction storage exhausted"); assert(0); }
+                        words[count] = task; words[count+1] = n;
+                        count = count+2;
+                        let j = begin[a]+1;
+                        while j < end[a]-1 {
+                            words[count] = byte(j);
+                            count = count+1;
+                            j = j+1;
+                        }
+                        if task == text && b { words[count] = 10; }
+                        count = count+b+n%2;
+                    } else {
+                        if task > short_result {
+                            words[count] = task; words[count+1] = a;
+                            count = count+2;
+                        }
                     }
                 }
             }
         }
+        assert(pos == tokens-1);
+        words[2] = slots;
+        words[3] = (count-4)/2;
+        words[1] = 200;
+        let i = 1;
+        while i < count {
+            print(words[i]);
+            i = i+1;
+        }
+        print(".");
     }
-    assert(pos == tokens-1);
-    words[2] = slots;
-    words[3] = (count-4)/2;
-    words[1] = 200;
-    let i = 1;
-    while i < count {
-        print(words[i]);
-        i = i+1;
-    }
-    print(".");
+    assert(loaded);
 }

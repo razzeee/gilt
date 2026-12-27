@@ -263,6 +263,7 @@ class SelfHost(unittest.TestCase):
         self.check_large_image(second / "gilt", env)
         self.check_image_write_failure(second / "gilt", env)
         self.check_large_source(second / "gilt", env)
+        self.check_large_contract_map(second / "gilt", env)
         self.check_expression_capacity(second / "gilt", env)
         demo = self.work / "demo"
         demo.mkdir()
@@ -497,7 +498,9 @@ test exhausted { remaining(5,6)==0 }
         """)
         events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
         words = self.work / "words"
-        words.write_text(run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout)
+        text = self.work / "text"
+        text.write_text(run(stage / "project", "tokens", self.source, events, check=True).stdout)
+        words.write_text(run(stage / "pure", text, events, "direct", "0", "65536", check=True).stdout)
         program.write_bytes(subprocess.check_output([stage / "elf", "0", words], timeout=10))
         program.chmod(0o700)
         self.assertEqual(run(program, input=f"0 {MAX} 0 1\n", check=True).stdout, "0\n")
@@ -743,7 +746,9 @@ test exhausted { remaining(5,6)==0 }
                 self.source.write_text(f"fn check(x:{arg})->{result} ensures true; {{{body}}}")
                 events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
                 words = self.work / "words"
-                words.write_text(run(stage / "pure", self.source, events, "direct", "0", "65536", check=True).stdout)
+                text = self.work / "text"
+                text.write_text(run(stage / "project", "tokens", self.source, events, check=True).stdout)
+                words.write_text(run(stage / "pure", text, events, "direct", "0", "65536", check=True).stdout)
                 program.write_bytes(subprocess.check_output([stage / "elf", "0", words], timeout=10))
                 program.chmod(0o700)
                 self.assertEqual(run(program, input=f"0 {safe}\n", check=True).stdout, f"{answer}\n")
@@ -774,7 +779,7 @@ test exhausted { remaining(5,6)==0 }
             self.assertEqual(report["source_proof"]["status"], "passed")
             self.assertFalse(report["executables_validated"])
             components = ("gilt compiler scan pure elf lower scalar.h scalar.mjs "
-                          "scalar.smt2 baseline native_io.c runtime.c").split()
+                          "scalar.smt2 baseline native_io.c runtime.c project").split()
             manifest = "".join(
                 f"{hashlib.sha256((self.tool.parent / name).read_bytes()).hexdigest()}  {name}\n"
                 for name in components
@@ -2115,7 +2120,77 @@ process.on('beforeExit', () => {
             self.assertEqual(run(*args).returncode == 0, accepted)
             self.assertEqual(baseline.read_bytes(), before)
         baseline.write_text('"' + "x" * 65536 + '"')
-        self.assertIn("JSON storage exhausted", run(*args).stderr)
+        self.assertNotEqual(run(*args).returncode, 0)
+        exhausted = "[" + "1," * 32767 + "1]"
+        baseline.write_text(exhausted)
+        failed = run(self.tool, "build", self.source, "--baseline", baseline,
+                     "--backend", "direct", "--out", self.out)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("JSON storage exhausted", failed.stderr)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(baseline.read_text(), exhausted)
+
+    def test_large_contract_map(self):
+        self.check_large_contract_map(self.tool)
+
+    def check_large_contract_map(self, tool, env=None):
+        project = self.work / "large-map"
+        project.mkdir()
+        (project / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["first.gilt", "last.gilt"],
+            "verify": {"contracts": "review.json", "proof": "required"}}))
+        parameter = "p" * 33000
+        (project / "first.gilt").write_text(
+            f"fn copy({parameter}: u8) -> u8\n    ensures (result == {parameter});\n{{\n    {parameter}\n}}\n")
+        entry = project / "last.gilt"
+        original = "fn answer(x: u8) -> u8\n    ensures (result == 42);\n{\n    42\n}\n"
+        entry.write_text(original)
+
+        def snapshot(name, arg, result):
+            return {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": {
+                name: {"parameters": [[arg, "u8"]], "returns": "u8",
+                       "requires": [], "ensures": [f"(result == {result})"]}}}
+
+        first = snapshot("copy", parameter, parameter)
+        reviewed = json.dumps({"first.gilt": first, "last.gilt": snapshot("answer", "x", "42")},
+                              separators=(",", ":"))
+        self.assertGreater(reviewed.index('"last.gilt"'), 65536)
+        contracts = project / "review.json"
+        contracts.write_text(reviewed)
+        single = self.work / "copy.json"
+        single.write_text(json.dumps(first, separators=(",", ":")))
+        before = single.read_bytes()
+        run(tool, "prove", project / "first.gilt", "--baseline", single, env=env, check=True)
+        self.assertEqual(single.read_bytes(), before)
+        args = (tool, "build", "--source", entry.name, "--backend", "direct", "--out")
+        output = project / "good"
+        run(*args, output, cwd=project, env=env, check=True)
+        self.assertEqual(run(output / "program", input="0 9\n", check=True).stdout, "42\n")
+        rejected = project / "bad"
+        entry.write_text(original.replace("42", "41"))
+        failed = run(*args, rejected, cwd=project, env=env)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("contract-changed", failed.stdout + failed.stderr)
+        self.assertFalse(rejected.exists())
+        self.assertEqual(contracts.read_text(), reviewed)
+        entry.write_text(original)
+        head, version, tail = reviewed.rpartition('"schema_version":1')
+        for invalid in [reviewed[:-1], reviewed[:-1] + r',"f\u0069rst.gilt":{}}',
+                        reviewed.replace("last.gilt", "last\0.gilt"),
+                        head + version + ".0" + tail]:
+            contracts.write_text(invalid)
+            failed = run(*args, rejected, cwd=project, env=env)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            self.assertIn("invalid contract map", failed.stdout + failed.stderr)
+            self.assertFalse(rejected.exists())
+            self.assertEqual(contracts.read_text(), invalid)
+        exhausted = reviewed[:-1] + ',"extra":[' + "1," * 32767 + "1]}"
+        contracts.write_text(exhausted)
+        failed = run(*args, rejected, cwd=project, env=env)
+        self.assertEqual(failed.returncode, 3, failed.stderr)
+        self.assertIn("JSON storage exhausted", failed.stdout + failed.stderr)
+        self.assertFalse(rejected.exists())
+        self.assertEqual(contracts.read_text(), exhausted)
 
     def test_examples_over_32768_nodes(self):
         body = "0+" * 132 + "0==0"
@@ -2224,11 +2299,32 @@ process.on('beforeExit', () => {
         self.assertEqual((error["start"], error["end"], error["expression"]),
                          (start, start+10, "result==42"))
         self.assertFalse(rejected.exists())
-        candidate = "fn answer(x:u8)->u8 ensures result==42; {" + "0"*65536 + "42}"
+        prefix = "fn answer(x:u8)->u8 ensures result==42; {"
+        for size in (65535, 65536, 65537):
+            zeros = size - len(prefix.replace(" ", "")) - len("42}")
+            self.source.write_text(prefix + "0" * zeros + "42}")
+            output = self.work / f"digits-{size}"
+            run(tool, *args, "--out", output, env=env, check=True)
+            self.assertEqual(run(output / "program", input="0 7\n", check=True).stdout, "42\n")
+        self.assertEqual(self.trusted.read_text(), reviewed)
+        name = "a" * 32768
+        candidate = (f"fn answer(x:u8)->u8 ensures result==42; {{if {name}(x) {{42}} else {{41}}}}\n"
+                     f"fn {name}(x:u8)->bool {{true}}")
+        reviewed = f"fn answer(x:u8)->u8 ensures result==42; {{42}}\nfn {name}(x:u8)->bool {{true}}"
+        self.trusted.write_text(reviewed)
         self.source.write_text(candidate)
-        result = run(tool, *args, "--out", rejected, env=env)
+        output = self.work / "significant"
+        run(tool, *args, "--out", output, env=env, check=True)
+        self.assertEqual(run(output / "program", input="0 7\n", check=True).stdout, "42\n")
+        limited = dict(os.environ if env is None else env, GILT_TOKEN_BYTES="65536")
+        result = run(tool, *args, "--out", rejected, env=limited)
         self.assertEqual(result.returncode, 2)
         self.assertIn("token storage exhausted", result.stderr)
+        self.assertFalse(rejected.exists())
+        self.source.write_text(candidate.replace("aaaa(x:u8)", "aaab(x:u8)"))
+        failed = run(tool, *args, "--out", rejected, env=env)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("unknown function", failed.stderr)
         self.assertFalse(rejected.exists())
         self.assertEqual(self.trusted.read_text(), reviewed)
 
@@ -2257,6 +2353,10 @@ process.on('beforeExit', () => {
             output = self.work / backend
             run(self.tool, "runtime", self.source, "--backend", backend, "--out", output, check=True)
             self.assertEqual(run(output / "program", check=True).stdout, "a  // b\n")
+        name = "v" * 32768
+        self.source.write_text(f"program {{ let {name}=73;\nprint({name}); }}")
+        run(self.tool, "runtime", self.source, "--backend", "direct", "--out", self.out, check=True)
+        self.assertEqual(run(self.out / "program", check=True).stdout, "73\n")
 
     def test_installed_counterexample(self):
         reviewed = (f"fn balance(n:u64)->u64 requires n=={MAX}; "

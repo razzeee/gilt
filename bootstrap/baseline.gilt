@@ -7,430 +7,421 @@ program {
     let workspace = arg_is(2,"workspace");
     let changes = arg_is(2,"changes");
     let manifest = arg_is(2,"manifest") || mappings || failed || policy || workspace;
-    let data[65536];
-    let size = 0;
-    let space = 0;
-    lines(1) {
-        let column = 0;
-        let quoted = 0;
-        let escaped = 0;
-        while column < length {
-            let c = byte(column);
-            if quoted == 0 && (c == 32 || c == 9 || c == 13) {
-                space = size > 0;
-            } else {
-                if size+space >= 65536 { print("JSON storage exhausted"); assert(0); }
-                if space { data[size] = 32; size = size+1; space = 0; }
-                data[size] = c;
-                size = size+1;
-                if c == 34 && escaped == 0 { quoted = quoted == 0; }
-                escaped = quoted && escaped == 0 && c == 92;
-            }
-            column = column + 1;
+    let decode = arg_is(2,"decode");
+    let ascii = decode && (arg_is(3,"contracts") || arg_is(3,"changes"));
+    let target[4096];
+    let n = 0;
+    if lookup {
+        lines(3) {
+            while n < length { target[n] = byte(n); n = n+1; }
         }
-        assert(quoted == 0);
-        space = size > 0;
     }
-
-    let object = 123;
-    let array = 91;
-    let quote = 34;
-    let key[32768];
-    let value[32768];
-    let child[32768];
-    let sibling[32768];
-    let tail[8];
-    let stack[8];
-    let depth = 0;
-    let nodes = 0;
-    let pending = 0;
-    let need_key = 1;
-    let need_colon = 2;
-    let need_value = 3;
-    let complete = 4;
-    let state = need_value;
-    let pos = 0;
-    while pos < size {
-        let start = pos;
-        let token = data[pos];
-        pos = pos + 1;
-        if token != 32 && token != 9 && token != 10 && token != 13 {
-            if token == quote {
-                let end = pos;
-                while pos < size && data[pos] != quote {
-                    let c = data[pos];
-                    pos = pos + 1;
-                    if c == 92 {
-                        assert(pos < size);
-                        c = data[pos];
-                        pos = pos + 1;
-                        if c == 117 {
-                            c = 0;
-                            let stop = pos + 4;
-                            assert(stop <= size);
-                            while pos < stop {
-                                let h = data[pos];
-                                if h >= 65 && h <= 70 { h = h + 32; }
-                                if h >= 97 && h <= 102 { h = h - 39; }
-                                else { assert(h >= 48 && h <= 57); }
-                                c = c * 16 + h - 48;
-                                pos = pos + 1;
-                            }
-                            if (manifest || lookup || keys) && c >= 128 {
-                                assert(c < 55296 || c >= 57344);
-                                if c < 2048 {
-                                    data[end] = 192 + c/64;
-                                } else {
-                                    data[end] = 224 + c/4096;
-                                    end = end+1;
-                                    data[end] = 128 + (c/64)%64;
+    let loaded = decode;
+    lines(1) {
+        if decode {
+            let i = 0;
+            while i < length {
+                let c = byte(i);
+                i = i+1;
+                assert(c != 0);
+                emit(c);
+                if c == 34 {
+                    while i < length && byte(i) != 34 {
+                        c = byte(i);
+                        i = i+1;
+                        if c == 92 {
+                            c = byte(i);
+                            i = i+1;
+                            if c == 117 {
+                                c = 0;
+                                let stop = i+4;
+                                while i < stop {
+                                    let h = byte(i);
+                                    if h >= 65 && h <= 70 { h = h+32; }
+                                    if h >= 97 && h <= 102 { h = h-39; }
+                                    else { assert(h >= 48 && h <= 57); }
+                                    c = c*16+h-48;
+                                    i = i+1;
                                 }
-                                end = end+1;
-                                c = 128 + c%64;
-                            }
-                        } else { assert(c == 47 || c == 92 || c == quote); }
+                                if c >= 128 {
+                                    assert(ascii == 0 && (c < 55296 || c >= 57344));
+                                    if c < 2048 { emit(192+c/64); }
+                                    else { emit(224+c/4096); emit(128+(c/64)%64); }
+                                    c = 128+c%64;
+                                }
+                            } else { assert(c == 47 || c == 92 || c == 34); }
+                        }
+                        assert(c >= 32 && (ascii == 0 || c < 127));
+                        emit(c);
                     }
-                    assert(c >= 32 && (manifest || lookup || keys || c < 127));
-                    data[end] = c;
-                    end = end + 1;
+                    assert(i < length);
+                    i = i+1;
+                    emit(0);
                 }
-                assert(pos < size);
-                data[end] = 0;
-                pos = pos + 1;
             }
+            emit(32);
+        }
+        if decode == 0 {
+            assert(loaded == 0);
+            loaded = 1;
+            let size = length;
+            let object = 123;
+            let array = 91;
+            let quote = 34;
+            let key[32768];
+            let value[32768];
+            let child[32768];
+            let sibling[32768];
+            let tail[8];
+            let stack[8];
+            let depth = 0;
+            let nodes = 0;
+            let pending = 0;
+            let need_key = 1;
+            let need_colon = 2;
+            let need_value = 3;
+            let complete = 4;
+            let state = need_value;
+            let pos = 0;
+            while pos < size {
+                let start = pos;
+                let token = byte(pos);
+                pos = pos + 1;
+                if token != 32 && token != 9 && token != 10 && token != 13 {
+                    if token == quote {
+                        while byte(pos) { pos = pos+1; }
+                        pos = pos + 1;
+                    }
 
-            let parent = stack[depth];
-            let kind = data[value[parent]];
-            if token == 125 || token == 93 {
-                assert(depth > 0 && token == kind + 2);
-                assert(state == complete || (child[parent] == 0 && pending == 0));
-                depth = depth - 1;
-                state = complete;
-            } else {
-                if state == complete {
-                    assert(depth > 0 && token == 44);
-                    state = need_value;
-                    if kind == object { state = need_key; }
-                } else {
-                    if state == need_key {
-                        assert(token == quote);
-                        pending = start + 1;
-                        state = need_colon;
+                    let parent = stack[depth];
+                    let kind = byte(value[parent]);
+                    if token == 125 || token == 93 {
+                        assert(depth > 0 && token == kind + 2);
+                        assert(state == complete || (child[parent] == 0 && pending == 0));
+                        depth = depth - 1;
+                        state = complete;
                     } else {
-                        if state == need_colon {
-                            assert(token == 58);
+                        if state == complete {
+                            assert(depth > 0 && token == 44);
                             state = need_value;
+                            if kind == object { state = need_key; }
                         } else {
-                            if manifest && (token == 116 || token == 102 || token == 110) {
-                                if token == 102 {
-                                    assert(data[pos] == 97 && data[pos+1] == 108 && data[pos+2] == 115 && data[pos+3] == 101);
-                                    pos = pos + 4;
-                                } else {
-                                    if token == 116 { assert(data[pos] == 114 && data[pos+1] == 117 && data[pos+2] == 101); }
-                                    else { assert(data[pos] == 117 && data[pos+1] == 108 && data[pos+2] == 108); }
-                                    pos = pos + 3;
-                                }
+                            if state == need_key {
+                                assert(token == quote);
+                                pending = start + 1;
+                                state = need_colon;
                             } else {
-                                if (workspace || changes) && token >= 48 && token <= 57 {
-                                    while pos < size && data[pos] >= 48 && data[pos] <= 57 {
-                                        assert(token != 48);
-                                        pos = pos+1;
-                                    }
+                                if state == need_colon {
+                                    assert(token == 58);
+                                    state = need_value;
                                 } else {
-                                    assert(token == object || token == array || token == quote || token == 49);
-                                }
-                            }
-                            nodes = nodes + 1;
-                            value[nodes] = start;
-                            key[nodes] = pending;
-                            pending = 0;
-                            let prev = 0;
-                            let next = child[parent];
-                            if depth > 0 && kind == object {
-                                let searching = 1;
-                                while next != 0 && searching {
-                                    let a = key[nodes];
-                                    let b = key[next];
-                                    while data[a] != 0 && data[a] == data[b] {
-                                        a = a + 1;
-                                        b = b + 1;
+                                    if manifest && (token == 116 || token == 102 || token == 110) {
+                                        if token == 102 {
+                                            assert(byte(pos) == 97 && byte(pos+1) == 108 && byte(pos+2) == 115 && byte(pos+3) == 101);
+                                            pos = pos + 4;
+                                        } else {
+                                            if token == 116 { assert(byte(pos) == 114 && byte(pos+1) == 117 && byte(pos+2) == 101); }
+                                            else { assert(byte(pos) == 117 && byte(pos+1) == 108 && byte(pos+2) == 108); }
+                                            pos = pos + 3;
+                                        }
+                                    } else {
+                                        if (workspace || changes) && token >= 48 && token <= 57 {
+                                            while pos < size && byte(pos) >= 48 && byte(pos) <= 57 {
+                                                assert(token != 48);
+                                                pos = pos+1;
+                                            }
+                                        } else {
+                                            assert(token == object || token == array || token == quote || token == 49);
+                                        }
                                     }
-                                    assert(data[a] != data[b]);
-                                    if data[a] < data[b] { searching = 0; }
-                                    else { prev = next; next = sibling[next]; }
+                                    nodes = nodes + 1;
+                                    if nodes >= 32768 { print("JSON storage exhausted"); assert(0); }
+                                    value[nodes] = start;
+                                    key[nodes] = pending;
+                                    pending = 0;
+                                    let prev = 0;
+                                    let next = child[parent];
+                                    if depth > 0 && kind == object {
+                                        let searching = 1;
+                                        while next != 0 && searching {
+                                            let a = key[nodes];
+                                            let b = key[next];
+                                            while byte(a) != 0 && byte(a) == byte(b) {
+                                                a = a + 1;
+                                                b = b + 1;
+                                            }
+                                            assert(byte(a) != byte(b));
+                                            if byte(a) < byte(b) { searching = 0; }
+                                            else { prev = next; next = sibling[next]; }
+                                        }
+                                    } else {
+                                        prev = tail[depth];
+                                        tail[depth] = nodes;
+                                        next = 0;
+                                    }
+                                    sibling[nodes] = next;
+                                    if prev == 0 { child[parent] = nodes; }
+                                    else { sibling[prev] = nodes; }
+                                    state = complete;
+                                    if token == object || token == array {
+                                        depth = depth + 1;
+                                        stack[depth] = nodes;
+                                        tail[depth] = 0;
+                                        state = need_value;
+                                        if token == object { state = need_key; }
+                                    }
                                 }
-                            } else {
-                                prev = tail[depth];
-                                tail[depth] = nodes;
-                                next = 0;
-                            }
-                            sibling[nodes] = next;
-                            if prev == 0 { child[parent] = nodes; }
-                            else { sibling[prev] = nodes; }
-                            state = complete;
-                            if token == object || token == array {
-                                depth = depth + 1;
-                                stack[depth] = nodes;
-                                tail[depth] = 0;
-                                state = need_value;
-                                if token == object { state = need_key; }
                             }
                         }
                     }
                 }
             }
-        }
-    }
-    assert(state == complete && depth == 0);
-    let node = child[0];
-    if lookup || keys {
-        assert(node && data[value[node]] == object);
-        let name[4096];
-        let n = 0;
-        if lookup {
-            lines(3) {
-                while n < length { name[n] = byte(n); n = n+1; }
-            }
-        }
-        let item = child[node];
-        node = 0;
-        while item {
-            let p = key[item];
-            if keys {
-                while data[p] { emit(data[p]); p = p+1; }
-                emit(10);
-            } else {
-                let i = 0;
-                while i < n && data[p+i] == name[i] { i = i+1; }
-                if i == n && data[p+i] == 0 { node = item; }
-            }
-            item = sibling[item];
-        }
-        if node { key[node] = 0; sibling[node] = 0; }
-    }
-    if failed {
-        assert(node && data[value[node]] == array);
-        node = child[node];
-        while node {
-            let p = value[node];
-            assert(data[p] == quote);
-            p = p+1;
-            while data[p] { emit(data[p]); p = p+1; }
-            emit(10);
-            node = sibling[node];
-        }
-    }
-    if changes {
-        assert(node && data[value[node]] == array);
-        let count = arg(3);
-        let dirty[32768];
-        let item = child[node];
-        while item {
-            let p = value[item];
-            assert(data[p] >= 48 && data[p] <= 57);
-            let index = 0;
-            while data[p] >= 48 && data[p] <= 57 {
-                index = index*10+(data[p]-48);
-                assert(index < count);
-                p = p+1;
-            }
-            dirty[index] = 1;
-            item = sibling[item];
-        }
-        let i = 0;
-        while i < count { print(dirty[i]); i = i+1; }
-        node = 0;
-    }
-    if workspace {
-        assert(node && data[value[node]] == array);
-        let module = child[node];
-        let index = 0;
-        let file_key = 1718185061;
-        let imports_key = 29675202228155507;
-        while module {
-            assert(data[value[module]] == object);
-            let file = 0;
-            let imports = 0;
-            let field = child[module];
-            while field {
-                let p = key[field];
-                let name = 0;
-                while data[p] {
-                    assert(p-key[field] < 7);
-                    name = name*256+data[p];
-                    p = p+1;
-                }
-                if name == file_key {
-                    assert(data[value[field]] == quote);
-                    file = value[field]+1;
-                } else {
-                    assert(name == imports_key && data[value[field]] == array);
-                    imports = child[field];
-                }
-                field = sibling[field];
-            }
-            assert(file && data[file]);
-            while data[file] { emit(data[file]); file = file+1; }
-            emit(10);
-            while imports {
-                let p = value[imports];
-                assert(data[p] >= 48 && data[p] <= 57);
-                let dep = 0;
-                while data[p] >= 48 && data[p] <= 57 {
-                    dep = dep*10+(data[p]-48);
-                    assert(dep < index);
-                    p = p+1;
-                }
-                write(dep); emit(32);
-                imports = sibling[imports];
-            }
-            emit(10);
-            module = sibling[module];
-            index = index+1;
-        }
-        node = 0;
-    }
-    if manifest && failed == 0 && workspace == 0 {
-        assert(node != 0 && data[value[node]] == object);
-        let edition_key = 28539376735186798;
-        let sources_key = 32492172542698867;
-        let verify_key = 130178083284601;
-        let lint_key = 1818848884;
-        let proof_key = 482956242790;
-        let required = 8243119442065778020;
-        let edition = 0;
-        let sources = 0;
-        let verify = 0;
-        let lint = 0;
-        let contracts = 0;
-        let deny = 0;
-        let comments = 0;
-        let proof = 0;
-        let owner = node;
-        let section = 0;
-        while section < 3 {
-            let field = child[owner];
-            while owner != 0 && field != 0 {
-                let part[4];
-                let i = 0;
-                let p = key[field];
-                while i < 4 {
-                    part[i] = 0;
-                    let stop = p + 8;
-                    while p < stop && data[p] != 0 {
-                        part[i] = part[i] * 256 + data[p];
-                        p = p + 1;
+            assert(state == complete && depth == 0);
+            let node = child[0];
+            if lookup || keys {
+                assert(node && byte(value[node]) == object);
+                let item = child[node];
+                node = 0;
+                while item {
+                    let p = key[item];
+                    if keys {
+                        while byte(p) { emit(byte(p)); p = p+1; }
+                        emit(10);
+                    } else {
+                        let i = 0;
+                        while i < n && byte(p+i) == target[i] { i = i+1; }
+                        if i == n && byte(p+i) == 0 { node = item; }
                     }
-                    i = i + 1;
+                    item = sibling[item];
                 }
-                assert(data[p] == 0);
-                let name = part[0];
-                let tag = data[value[field]];
-                let paths = 0;
-                let flag = tag == 116 || tag == 102;
-                if section == 0 {
-                    let benchmarks = name == 7090194561597530482 && part[1] == 27507;
-                    assert(name == edition_key || name == sources_key || name == verify_key || name == lint_key || benchmarks);
-                    if name == edition_key { assert(tag == 49); edition = 1; }
-                    if name == verify_key { assert(tag == object); verify = field; }
-                    if name == lint_key { assert(tag == object); lint = field; }
-                    if name == sources_key || benchmarks { assert(tag == array); paths = 1; }
-                    if name == sources_key { sources = child[field]; }
+                if node { key[node] = 0; sibling[node] = 0; }
+            }
+            if failed {
+                assert(node && byte(value[node]) == array);
+                node = child[node];
+                while node {
+                    let p = value[node];
+                    assert(byte(p) == quote);
+                    p = p+1;
+                    while byte(p) { emit(byte(p)); p = p+1; }
+                    emit(10);
+                    node = sibling[node];
                 }
-                if section == 1 {
-                    let contracts_key = name == 7165066978583995252 && part[1] == 115;
-                    let examples = name == 7311701117701481843 && part[1] == 0;
-                    let deny_warnings = name == 7234309843876672110 && part[1] == 1768843123;
-                    assert(contracts_key || examples || name == proof_key || deny_warnings);
-                    if contracts_key { assert(tag == quote); contracts = value[field]+1; }
-                    if examples {
-                        assert(tag == object || tag == 110);
-                        paths = 1;
-                        if mappings && tag == object {
-                            print("required");
+            }
+            if changes {
+                assert(node && byte(value[node]) == array);
+                let count = arg(3);
+                let dirty[32768];
+                let item = child[node];
+                while item {
+                    let p = value[item];
+                    assert(byte(p) >= 48 && byte(p) <= 57);
+                    let index = 0;
+                    while byte(p) >= 48 && byte(p) <= 57 {
+                        index = index*10+(byte(p)-48);
+                        assert(index < count);
+                        p = p+1;
+                    }
+                    dirty[index] = 1;
+                    item = sibling[item];
+                }
+                let i = 0;
+                while i < count { print(dirty[i]); i = i+1; }
+                node = 0;
+            }
+            if workspace {
+                assert(node && byte(value[node]) == array);
+                let module = child[node];
+                let index = 0;
+                let file_key = 1718185061;
+                let imports_key = 29675202228155507;
+                while module {
+                    assert(byte(value[module]) == object);
+                    let file = 0;
+                    let imports = 0;
+                    let field = child[module];
+                    while field {
+                        let p = key[field];
+                        let name = 0;
+                        while byte(p) {
+                            assert(p-key[field] < 7);
+                            name = name*256+byte(p);
+                            p = p+1;
+                        }
+                        if name == file_key {
+                            assert(byte(value[field]) == quote);
+                            file = value[field]+1;
+                        } else {
+                            assert(name == imports_key && byte(value[field]) == array);
+                            imports = child[field];
+                        }
+                        field = sibling[field];
+                    }
+                    assert(file && byte(file));
+                    while byte(file) { emit(byte(file)); file = file+1; }
+                    emit(10);
+                    while imports {
+                        let p = value[imports];
+                        assert(byte(p) >= 48 && byte(p) <= 57);
+                        let dep = 0;
+                        while byte(p) >= 48 && byte(p) <= 57 {
+                            dep = dep*10+(byte(p)-48);
+                            assert(dep < index);
+                            p = p+1;
+                        }
+                        write(dep); emit(32);
+                        imports = sibling[imports];
+                    }
+                    emit(10);
+                    module = sibling[module];
+                    index = index+1;
+                }
+                node = 0;
+            }
+            if manifest && failed == 0 && workspace == 0 {
+                assert(node != 0 && byte(value[node]) == object);
+                let edition_key = 28539376735186798;
+                let sources_key = 32492172542698867;
+                let verify_key = 130178083284601;
+                let lint_key = 1818848884;
+                let proof_key = 482956242790;
+                let required = 8243119442065778020;
+                let edition = 0;
+                let sources = 0;
+                let verify = 0;
+                let lint = 0;
+                let contracts = 0;
+                let deny = 0;
+                let comments = 0;
+                let proof = 0;
+                let owner = node;
+                let section = 0;
+                while section < 3 {
+                    let field = child[owner];
+                    while owner != 0 && field != 0 {
+                        let part[4];
+                        let i = 0;
+                        let p = key[field];
+                        while i < 4 {
+                            part[i] = 0;
+                            let stop = p + 8;
+                            while p < stop && byte(p) != 0 {
+                                part[i] = part[i] * 256 + byte(p);
+                                p = p + 1;
+                            }
+                            i = i + 1;
+                        }
+                        assert(byte(p) == 0);
+                        let name = part[0];
+                        let tag = byte(value[field]);
+                        let paths = 0;
+                        let flag = tag == 116 || tag == 102;
+                        if section == 0 {
+                            let benchmarks = name == 7090194561597530482 && part[1] == 27507;
+                            assert(name == edition_key || name == sources_key || name == verify_key || name == lint_key || benchmarks);
+                            if name == edition_key { assert(tag == 49); edition = 1; }
+                            if name == verify_key { assert(tag == object); verify = field; }
+                            if name == lint_key { assert(tag == object); lint = field; }
+                            if name == sources_key || benchmarks { assert(tag == array); paths = 1; }
+                            if name == sources_key { sources = child[field]; }
+                        }
+                        if section == 1 {
+                            let contracts_key = name == 7165066978583995252 && part[1] == 115;
+                            let examples = name == 7311701117701481843 && part[1] == 0;
+                            let deny_warnings = name == 7234309843876672110 && part[1] == 1768843123;
+                            assert(contracts_key || examples || name == proof_key || deny_warnings);
+                            if contracts_key { assert(tag == quote); contracts = value[field]+1; }
+                            if examples {
+                                assert(tag == object || tag == 110);
+                                paths = 1;
+                                if mappings && tag == object {
+                                    print("required");
+                                    let item = child[field];
+                                    while item {
+                                        p = key[item];
+                                        while byte(p) { emit(byte(p)); p = p+1; }
+                                        emit(10);
+                                        p = value[item]+1;
+                                        while byte(p) { emit(byte(p)); p = p+1; }
+                                        emit(10);
+                                        item = sibling[item];
+                                    }
+                                }
+                            }
+                            if deny_warnings { assert(flag); deny = tag == 116; }
+                            if name == proof_key {
+                                assert(tag == quote);
+                                p = value[field]+1;
+                                let word = 0;
+                                while byte(p) != 0 { word = word*256 + byte(p); p = p+1; }
+                                assert(word == required);
+                                proof = 1;
+                            }
+                        }
+                        if section == 2 {
+                            let deny_comments = name == 7234309843542044013 && part[1] == 1701737587;
+                            let deny_implementation = name == 7234309843642577004 && part[1] == 7308609295365534825 && part[2] == 8029429331504489838 && part[3] == 29811;
+                            assert(flag && (deny_comments || deny_implementation));
+                            if tag == 116 { comments = comments + 1 + deny_comments; }
+                        }
+                        if paths {
                             let item = child[field];
-                            while item {
-                                p = key[item];
-                                while data[p] { emit(data[p]); p = p+1; }
-                                emit(10);
-                                p = value[item]+1;
-                                while data[p] { emit(data[p]); p = p+1; }
-                                emit(10);
+                            while item != 0 {
+                                assert(byte(value[item]) == quote);
                                 item = sibling[item];
                             }
                         }
+                        field = sibling[field];
                     }
-                    if deny_warnings { assert(flag); deny = tag == 116; }
-                    if name == proof_key {
-                        assert(tag == quote);
-                        p = value[field]+1;
-                        let word = 0;
-                        while data[p] != 0 { word = word*256 + data[p]; p = p+1; }
-                        assert(word == required);
-                        proof = 1;
-                    }
+                    section = section + 1;
+                    owner = verify;
+                    if section == 2 { owner = lint; }
                 }
-                if section == 2 {
-                    let deny_comments = name == 7234309843542044013 && part[1] == 1701737587;
-                    let deny_implementation = name == 7234309843642577004 && part[1] == 7308609295365534825 && part[2] == 8029429331504489838 && part[3] == 29811;
-                    assert(flag && (deny_comments || deny_implementation));
-                    if tag == 116 { comments = comments + 1 + deny_comments; }
-                }
-                if paths {
-                    let item = child[field];
-                    while item != 0 {
-                        assert(data[value[item]] == quote);
-                        item = sibling[item];
-                    }
-                }
-                field = sibling[field];
-            }
-            section = section + 1;
-            owner = verify;
-            if section == 2 { owner = lint; }
-        }
-        assert(edition && sources && verify && contracts && proof);
-        if policy {
-            write(deny); write(" "); print(comments);
-            while data[contracts] { emit(data[contracts]); contracts = contracts+1; }
-            emit(10);
-        }
-        while sources != 0 && mappings == 0 && policy == 0 {
-            let p = value[sources]+1;
-            while data[p] != 0 { emit(data[p]); p = p+1; }
-            emit(10);
-            sources = sibling[sources];
-        }
-        node = 0;
-    }
-    while node != 0 || depth > 0 {
-        if node == 0 {
-            node = stack[depth];
-            depth = depth - 1;
-            emit(data[value[node]] + 2);
-            node = sibling[node];
-        } else {
-            let p = key[node];
-            if p != 0 {
-                emit(quote);
-                while data[p] != 0 { emit(data[p]); p = p + 1; }
-                emit(10);
-            }
-            p = value[node];
-            let tag = data[p];
-            emit(tag);
-            if tag == object || tag == array {
-                depth = depth + 1;
-                stack[depth] = node;
-                node = child[node];
-            } else {
-                if tag == quote {
-                    p = p + 1;
-                    while data[p] != 0 { emit(data[p]); p = p + 1; }
+                assert(edition && sources && verify && contracts && proof);
+                if policy {
+                    write(deny); write(" "); print(comments);
+                    while byte(contracts) { emit(byte(contracts)); contracts = contracts+1; }
                     emit(10);
                 }
-                node = sibling[node];
+                while sources != 0 && mappings == 0 && policy == 0 {
+                    let p = value[sources]+1;
+                    while byte(p) != 0 { emit(byte(p)); p = p+1; }
+                    emit(10);
+                    sources = sibling[sources];
+                }
+                node = 0;
+            }
+            while node != 0 || depth > 0 {
+                if node == 0 {
+                    node = stack[depth];
+                    depth = depth - 1;
+                    emit(byte(value[node]) + 2);
+                    node = sibling[node];
+                } else {
+                    let p = key[node];
+                    if p != 0 {
+                        emit(quote);
+                        while byte(p) != 0 { emit(byte(p)); p = p + 1; }
+                        emit(10);
+                    }
+                    p = value[node];
+                    let tag = byte(p);
+                    emit(tag);
+                    if tag == object || tag == array {
+                        depth = depth + 1;
+                        stack[depth] = node;
+                        node = child[node];
+                    } else {
+                        if tag == quote {
+                            p = p + 1;
+                            while byte(p) != 0 { emit(byte(p)); p = p + 1; }
+                            emit(10);
+                        }
+                        node = sibling[node];
+                    }
+                }
             }
         }
     }
+    assert(loaded);
 }
