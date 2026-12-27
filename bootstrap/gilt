@@ -21,7 +21,9 @@ gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 Direct builds on Linux x86-64 accept up to 256 scalar functions.
 Declare helpers before callers. Entry indices start at zero and skip tests.
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
-Omit requires and decreases.
+The executable checks requires in order. Omit +, - and * in requires and omit decreases.
+Send a decimal index and its arguments separated by whitespace. Clean EOF exits 0.
+Bad input or a failed precondition exits 4 and preserves earlier replies.
 EOF
 }
 value() {

@@ -768,19 +768,19 @@ program {
                 }
                 n = n+1;
             }
-            if direct && body && test == 0 {
-                if result_type < 16 || before != 0 || tail {
-                    print("direct: expected scalar functions without requires or decreases");
+            let slot = 0;
+            if direct && clause == 0 && test == 0 {
+                if result_type < 16 || tail {
+                    print("direct: expected scalar functions without decreases");
                     assert(0);
                 }
-                if count != 1 { framed = 1; }
+                if count != 1 || before != 0 { framed = 1; }
                 if framed {
                     if total > 256 { print("direct: at most 256 entries"); assert(0); }
                     instructions[used] = 51;
                     instructions[used+1] = ordinal[id];
                     used = used+2;
                 }
-                let slot = 0;
                 let k = 0;
                 while k < count {
                     let input = params[begin+k];
@@ -802,6 +802,8 @@ program {
                     instructions[used+1] = ordinal[id];
                     used = used+2;
                 }
+            }
+            if direct && (condition || body) && test == 0 {
                 stack[0] = 0;
                 cursor[0] = 0;
                 depth = 1;
@@ -810,7 +812,7 @@ program {
                     let part = cursor[depth-1];
                     let op = operator[n];
                     let guarded = op == if_kw || op == 9766 || op == 31868;
-                    let otherwise = (header+n)*2;
+                    let otherwise = (lo+n)*2;
                     let done = otherwise+1;
                     if guarded && part == 1 {
                         instructions[used] = 33;
@@ -854,6 +856,11 @@ program {
                         if op == 47 { code = 16; }
                         if op == 37 { code = 17; }
                         if code >= 13 && code <= 17 {
+                            if condition && code <= 15 {
+                                write("direct: unsupported arithmetic in requires at bytes ");
+                                write(first[left[n]]); write(".."); print(last[right[n]-1]);
+                                assert(0);
+                            }
                             value = 8;
                             if ty[n] == wide { value = 64; }
                         }
@@ -881,7 +888,14 @@ program {
                         depth = depth-1;
                     }
                 }
-                if framed {
+                if condition {
+                    instructions[used] = 12;
+                    instructions[used+1] = 1;
+                    instructions[used+2] = 58;
+                    instructions[used+3] = 0;
+                    used = used+4;
+                }
+                if framed && body {
                     instructions[used] = 57;
                     instructions[used+1] = count;
                     used = used+2;

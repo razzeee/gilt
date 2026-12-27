@@ -359,7 +359,7 @@ reused solver answers. Unset both cache variables for a clean build.
 The standalone direct backend accepts up to 256 functions. Declare helpers
 before callers. Use `bool`, `u8` or `u64` for arguments and results. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
-with `+`, `-`, `*`, `/` and `%`. Omit `requires` and `decreases`.
+with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.
 Use a separate reviewed source file to build without Node.
 
 ```sh
@@ -375,6 +375,28 @@ printf '0 4294967296 4294967296\n1 4294967297\n' | high/program
 Start each record with the function's zero-based declaration index, then
 give its arguments in order. Tests take no index. Here `above` prints `0`
 for equal values and `high` prints `1` for the next larger value.
+
+Separate unsigned decimal tokens with ASCII whitespace. A leading `+` is
+optional. Use `0` or `1` for booleans. Each function's argument count
+determines where the next record starts. EOF between records exits with
+status 0. An unknown index, malformed or out-of-range value, missing
+argument or failed precondition stops the program with status 4. Earlier
+replies remain on stdout. The failing record produces no reply.
+
+The executable checks `requires` in source order before it runs the body,
+even after proof. You can guard a division with an earlier clause. The
+standalone direct backend rejects `+`, `-` and `*` in preconditions because
+their mathematical results can fall outside `u64`.
+
+```sh
+echo 'fn ratio(x:u8)->u8 requires x!=0; requires 100/x>=2; {100/x}' > ratio-review.gilt
+cp ratio-review.gilt ratio.gilt
+gilt build ratio.gilt --baseline ratio-review.gilt --backend direct --out ratio
+printf '0 50\n0 0\n' | ratio/program
+```
+
+The first record prints `2`. The second fails the first precondition
+and exits with status 4 before dividing by zero.
 
 `if` evaluates only the selected branch. `&&` and `||` skip the right
 operand when the left operand determines the result. For example:

@@ -260,8 +260,9 @@ and `program.wasm`. A reviewed source file also protects the example
 expressions. JSON protects signatures and contracts alone. Use `baseline
 SOURCE --out FILE.json` only for a new contract review.
 
-Native callers must supply inputs that satisfy `requires`. The native
-entry point checks argument ranges but can return an answer outside the
-proved domain. JavaScript checks preconditions. The standalone Wasm
-backend rejects functions with preconditions. Source proofs do not verify
-the generated executables.
+The C entry point checks argument ranges but can return an answer outside
+the proved domain. C callers must supply inputs that satisfy `requires`.
+The direct executable checks supported preconditions in declaration order
+and exits with status 4 on failure. JavaScript checks preconditions.
+The standalone Wasm backend rejects functions with preconditions.
+Source proofs do not verify the generated executables.

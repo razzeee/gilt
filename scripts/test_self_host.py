@@ -244,6 +244,52 @@ class SelfHost(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_direct_input_records(self):
+        env = self.direct_env()
+        self.trusted.write_text("""
+            fn ratio(x:u64,d:u8,enabled:bool)->u64
+            requires enabled && d!=0;
+            requires 100/d>=2;
+            ensures result==x;
+            {x}
+            fn echo(x:u64)->u64 {x}
+        """)
+        self.source.write_bytes(self.trusted.read_bytes())
+        self.build(("--backend", "direct"), env=env, check=True)
+        program = self.out / "program"
+        prefix = "0 42 50 1\n"
+        for records, replies in [("", ""), (" \r\n", ""), (prefix, "42\n"),
+                                 (prefix + f"+01\t+00{MAX}", f"42\n{MAX}\n")]:
+            result = run(program, input=records, env=env, check=True)
+            self.assertEqual(result.stdout, replies)
+        for bad in ["0", "0 8 1 \n", "1 +", "1 -1", "1 7x", "x", "2 8",
+                    "4294967296 8 1 1", f"1 {MAX+1}", f"1 {MAX}0",
+                    "0 8 256 1", "0 8 1 2", "0 8 1 0", "0 8 0 1", "0 8 51 1"]:
+            with self.subTest(bad=bad):
+                result = run(program, input=prefix + bad, env=env)
+                self.assertEqual((result.returncode, result.stdout), (4, "42\n"))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_unary_preconditions(self):
+        env = self.direct_env()
+        self.trusted.write_text("""
+            fn guarded(x:u8)->u8
+            requires x!=0;
+            requires x==1 || 100/x>1;
+            ensures result==100/x;
+            {100/x}
+        """)
+        self.source.write_bytes(self.trusted.read_bytes())
+        self.build(("--backend", "direct"), env=env, check=True)
+        program = self.out / "program"
+        result = run(program, input="0 1 0 50 0 51 0 1", env=env)
+        self.assertEqual((result.returncode, result.stdout), (4, "100\n2\n"))
+        result = run(program, input="0 0", env=env)
+        self.assertEqual((result.returncode, result.stdout), (4, ""))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_checked_arithmetic(self):
         env = self.direct_env()
         contract = "fn restore(x:u64)->u64 ensures result==x && result+1>x; "
@@ -342,6 +388,16 @@ class SelfHost(unittest.TestCase):
             self.assertFalse(self.out.exists())
         failed = run(*command, "--target", "native", "--target", "web")
         self.assertIn("unsupported backend direct", failed.stderr)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_direct_rejects_unbounded_precondition_arithmetic(self):
+        self.trusted.write_text("fn echo(x:u64)->u64 requires x+1>x; {x}")
+        self.source.write_bytes(self.trusted.read_bytes())
+        failed = self.build(("--backend", "direct"), env=self.direct_env())
+        self.assertIn("unsupported arithmetic in requires", failed.stderr)
         self.assertNotEqual(failed.returncode, 0)
         self.assertFalse(self.out.exists())
 

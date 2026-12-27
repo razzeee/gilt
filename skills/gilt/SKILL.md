@@ -391,7 +391,11 @@ Runtime checks remain.
   before callers. Entry indices start at zero and skip tests. Use `bool`,
   `u8` or `u64` for arguments and results. The body can use nested calls,
   literals, checked arithmetic, comparisons, `!`, `if`, `&&`
-  and `||`. Only evaluated branches can trap. Omit `requires` and `decreases`.
+  and `||`. Only evaluated branches can trap. Omit `decreases`. The executable
+  checks `requires` in source order. Avoid `+`, `-` and `*` in these clauses.
+  Send the decimal index and arguments separated by whitespace. Clean EOF
+  exits 0. Invalid or incomplete input and failed preconditions exit 4,
+  with only earlier replies on stdout.
 - Use `gilt validate-translation SOURCE OUT/program` on a direct Linux
   x86-64 executable with one `u8` argument and a `u8` or `bool` result.
   Use one function without calls or `requires`. The checker compares branches,
