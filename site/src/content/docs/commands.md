@@ -99,6 +99,25 @@ files. For a candidate commit, replace `HEAD` with the reviewed commit ID.
 The `trusted-tree` result identifies the tree used for the comparison.
 Only `--trusted-ref` requires Git.
 
+On Linux x86-64, build the reviewed demo with the installed stage:
+
+```sh
+(cd demo && ../second/gilt build --source src/transfer.proof --backend direct --out app --json)
+printf '0 100 20 30 1\n' | demo/app/program
+```
+
+The executable prints `1` for the authorized transfer. `--source`
+takes one exact project-relative file ID, even from a
+subdirectory. The stage verifies every listed program before it emits
+the selected one. It reads the manifest's contract map and trusted examples.
+Add `--trusted-ref REF` to pin those inputs. For a single file outside
+this workflow, use `build SOURCE --baseline FILE`.
+
+In `app/build.json`, look under `verification.results` for the `source`
+and `scope` rows. Their IDs should be `src/transfer.proof` and `project`.
+`baseline_sha256` covers the entire contract map. If verification fails,
+`--json` prints the verification report and the stage publishes nothing.
+
 Run `second/gilt build --list-targets` to check the installed tools.
 Standalone builds use Z3, the stage's `sha256sum`, `cat`, `cmp`, `cp`,
 `dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. Source

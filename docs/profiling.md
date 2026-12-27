@@ -254,6 +254,10 @@ also checks separate `verify.examples` files during project tests.
 With Z3, `second/gilt verify --jsonl` checks formatting, types, lint,
 examples and function proofs against the reviewed contract map. Require
 project scope and a final summary with exit 0 for a full verification.
+From a project root, `second/gilt build --source src/main.gilt --out app`
+verifies the entire project and compiles the selected program with GCC.
+Use the exact project-relative source ID. Check the `source` and `scope`
+rows in `app/build.json` under `verification.results`.
 Use the Rust compiler for other project commands,
 modular proofs, editor commands and `runtime --verify`.
 

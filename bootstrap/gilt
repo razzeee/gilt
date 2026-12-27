@@ -23,6 +23,7 @@ gilt baseline SOURCE --out FILE
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]
 gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
+gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
@@ -43,7 +44,14 @@ Both preserve parameter and contract clause order.
 Build defaults to a native C executable. Repeat --target to combine outputs.
 For all, --emit exe selects native and --emit module selects web and wasm.
 Use a new output directory. Publication waits for every selected target.
-build.json records source proof and startup separately. Build runs no test inputs.
+build.json records source proof and startup separately. Single-file builds skip examples.
+For a project, use one exact listed source ID. Build verifies the whole project first.
+Project builds also need realpath, sort and awk. See verification.results for source and scope.
+Run these commands from the project root after gilt init with the production compiler:
+gilt check
+gilt test --list
+gilt verify --jsonl
+gilt build --source src/main.gilt --backend direct --out app
 Standalone builds do not support --require-translation-validation.
 Build needs Z3, the installed sha256sum, cat, cmp, cp, dirname, mkdir, mktemp,
 mv, rm, timeout and wc. Source diagnostics use awk. Proof failures also use sed.
@@ -89,6 +97,9 @@ artifact() {
 evidence() {
     (cd "$root" && ./sha256sum gilt compiler scan pure elf lower scalar.h scalar.mjs \
         scalar.smt2 baseline native_io.c runtime.c) > "$tmp/components"
+    if [ -n "$build_source" ]; then
+        (cd "$root" && ./sha256sum project samples) >> "$tmp/components"
+    fi
     compiler_hash=$(digest "$tmp/components")
     source_hash=$(digest "$tmp/input")
     baseline=null proof=not-run separator=
@@ -110,7 +121,12 @@ evidence() {
         fi
         if [ -n "$web" ]; then artifact program.mjs web javascript es-module passed; fi
         if [ -n "$wasm" ]; then artifact program.wasm wasm c wasm32 not-run; fi
-        printf ']}\n'
+        printf ']'
+        if [ -n "$build_source" ]; then
+            printf ',"verification":'
+            cat "$tmp/verification.json"
+        fi
+        printf '}\n'
     } > "$tmp/out/build.json"
 }
 compile() {
@@ -407,9 +423,11 @@ list_targets() {
     echo "wasm exe unsupported"
 }
 build_options() {
-    value SOURCE "${1:-}"
-    source=$1
-    shift
+    source= build_source= build_ref=
+    case "${1:-}" in
+        -*) ;;
+        *) value SOURCE "${1:-}"; source=$1; shift ;;
+    esac
     reviewed= requested= emit= output= backend=
     while [ "$#" -gt 0 ]; do
         if [ "$1" = --json ] && [ -z "$json" ]; then json=1; shift; continue; fi
@@ -419,6 +437,8 @@ build_options() {
         esac
         value "$1" "${2:-}"
         case "$1" in
+            --source) [ -z "$build_source" ] || die "repeated $1"; build_source=$2 ;;
+            --trusted-ref) [ -z "$build_ref" ] || die "repeated $1"; build_ref=$2 ;;
             --baseline) [ -z "$reviewed" ] || die "repeated $1"; reviewed=$2 ;;
             --target)
                 case "$2" in
@@ -454,11 +474,22 @@ build_options() {
             require_tool build chmod ;;
         *) die "unsupported backend $backend for $targets" ;;
     esac
-    [ -n "$reviewed" ] || die "expected --baseline FILE"
+    if [ -n "$source" ]; then
+        [ -z "$build_source$build_ref" ] || die "project options require --source instead of SOURCE"
+        [ -n "$reviewed" ] || die "expected --baseline FILE"
+    else
+        [ -n "$build_source" ] || die "select one project file with --source"
+        [ -z "$reviewed" ] || die "project builds use the manifest contract map"
+        source=$build_source
+    fi
     [ -n "$output" ] || die "expected --out DIRECTORY"
 }
 check_finish() {
     if [ "$#" = 2 ]; then printf 'error\n%s\n' "$2" >> "$tmp/rows"; fi
+    if [ -n "$build_source" ] && [ "$1" = 0 ]; then
+        mode=json
+        exec > "$build_dir/verification.json"
+    fi
     LC_ALL=C awk -v mode="$mode" -v code="$1" -v cmd="$cmd" '
         function quote(s,    i,c,q) {
             q="\""
@@ -637,6 +668,12 @@ project_policy() {
     phase scope selected project
     awk 'NR%2==0' "$tmp/mappings" >> "$tmp/keys"
     while IFS= read -r file; do printf '%s\n' "${file#"${project%/}"/}"; done < "$tmp/selected" > "$tmp/ids"
+    if [ -n "$build_source" ]; then
+        entry=$build_source awk '$0==ENVIRON["entry"] {found=1} END {exit !found}' "$tmp/ids" ||
+            check_finish 2 "expected a manifest source: $build_source"
+        phase source selected "$build_source"
+        command -v "${GILT_Z3:-z3}" >/dev/null 2>&1 || check_finish 3 "verify: missing ${GILT_Z3:-z3}"
+    fi
     awk 'FILENAME==ARGV[1] {seen[$0]=1;next} !($0 in seen)' "$tmp/ids" "$tmp/keys" > "$tmp/missing"
     while IFS= read -r file; do phase missing-source failed "$file"; done < "$tmp/missing"
 }
@@ -732,7 +769,12 @@ project_proof() {
             if [ "$outcome" != verified ]; then proof=failed; project_violation; fi
         done < "$tmp/proofs"
         phase proof "$proof"
+        if [ "$id" = "$build_source" ] && [ "$proof" = passed ]; then
+            cp "$tmp/input" "$tmp/events" "$tmp/current" "$tmp/query.smt2" "$tmp/result" "$build_dir/"
+            cp "$tmp/contracts" "$build_dir/reviewed"
+        fi
     else
+        if [ "$id" = "$build_source" ]; then check_finish 2 "no functions in $id"; fi
         phase proof passed
     fi
 }
@@ -791,7 +833,7 @@ trusted_tests() {
 }
 project_check() {
     mode=human
-    tmp=$(mktemp -d)
+    if [ -z "$tmp" ]; then tmp=$(mktemp -d); fi
     : > "$tmp/args"
     : > "$tmp/rows"
     for opt do
@@ -1017,7 +1059,7 @@ project_check() {
     if [ "$incomplete" = 1 ]; then status=3; fi
     check_finish "$status"
 }
-tmp= json=
+tmp= json= build_source=
 exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
@@ -1119,6 +1161,7 @@ case ${1:-} in
         if [ -n "$json" ]; then printf '{"status":"passed","solver_checks":%s,"diagnostics":[]}\n' "$checks"; fi
         ;;
     build)
+        if [ "$#" = 2 ] && [ "$2" = --help ]; then usage; exit 0; fi
         if [ "$#" = 2 ] && [ "$2" = --list-targets ]; then
             list_targets
             exit 0
@@ -1129,13 +1172,23 @@ case ${1:-} in
         if [ -n "$native" ] && [ "$backend" != direct ]; then require_tool native "${CC:-gcc}"; fi
         if [ -n "$web" ]; then require_tool web node; fi
         if [ -n "$wasm" ]; then require_tool wasm clang; require_tool wasm wasm-ld; fi
-        require_tool "$targets verification" "${GILT_Z3:-z3}"
+        if [ -z "$build_source" ]; then require_tool "$targets verification" "${GILT_Z3:-z3}"; fi
         for tool in $build_tools; do
             require_tool build "$tool"
         done
         [ -x "$root/sha256sum" ] || die "build: missing sha256sum"
         stage "$output"
-        verify
+        if [ -n "$build_source" ]; then
+            require_tool "project build" awk
+            set --
+            if [ -n "$build_ref" ]; then set -- --trusted-ref "$build_ref"; fi
+            if [ -n "$json" ]; then set -- "$@" --json; fi
+            mkdir "$tmp/verify"
+            (cmd=verify build_dir=$tmp tmp=$tmp/verify; project_check "$@")
+            echo "verified project for $build_source" >&2
+        else
+            verify
+        fi
         cp "$tmp/query.smt2" "$tmp/result" "$tmp/current" "$tmp/out/"
         if [ "$backend" = direct ]; then
             "$root/pure" "$tmp/input" "$tmp/events" direct > "$tmp/operation" || {

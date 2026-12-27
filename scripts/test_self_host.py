@@ -1286,6 +1286,73 @@ process.on('beforeExit', () => {
                 if answer == "unknown":
                     self.assertIn("proof-inconclusive", result.stdout)
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_project_build(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        sibling = self.work / "src/main.gilt"
+        entry = self.work / "src/answer.proof"
+        entry.write_text("fn answer(x: u8) -> u8\n    ensures (result == x);\n{\n    x\n}\n")
+        manifest = self.work / "gilt.json"
+        policy = json.loads(manifest.read_text())
+        policy["verify"]["examples"]["src/answer.proof"] = "answer.gilt"
+        (self.work / "answer.gilt").write_text("test identity { answer(42) == 42 }\n")
+        manifest.write_text(json.dumps(policy))
+        contracts = self.work / "contracts.json"
+        reviewed = json.loads(contracts.read_text())
+        reviewed["src/answer.proof"] = dict(reviewed["src/main.gilt"], functions={
+            "answer": {"parameters": [["x", "u8"]], "returns": "u8",
+                       "requires": [], "ensures": ["(result == x)"]}})
+        contracts.write_text(json.dumps(reviewed))
+        protected = contracts.read_bytes()
+        args = (self.tool, "build", "--source", "src/answer.proof", "--backend", "direct",
+                "--json", "--out")
+        run(self.reference(), "verify", cwd=self.work, check=True)
+        result = run(*args, self.out, cwd=entry.parent, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_text()))
+        verification = report["verification"]
+        self.assertEqual((verification["command"], verification["exit"]), ("verify", 0))
+        self.assertIn({"phase": "source", "id": "src/answer.proof", "status": "selected"},
+                      verification["results"])
+        self.assertIn({"phase": "scope", "id": "project", "status": "selected"},
+                      verification["results"])
+        self.assertEqual(report["source_sha256"], hashlib.sha256(entry.read_bytes()).hexdigest())
+        self.assertEqual(report["baseline_sha256"], hashlib.sha256(protected).hexdigest())
+        program = self.out / "program"
+        self.assertEqual(run(program, input="0 42\n", check=True).stdout, "42\n")
+        previous = program.read_bytes()
+        sibling.write_text(sibling.read_text().replace("{\n    (x == 7)", "{\n    (x >= 7)"))
+        self.assertEqual(run(self.reference(), "verify", cwd=self.work).returncode, 1)
+        fresh = self.work / "fresh"
+        failed = run(*args, fresh, cwd=self.work)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        rows = json.loads(failed.stdout)["results"]
+        self.assertIn({"phase": "proof", "id": "src/main.gilt", "status": "failed"}, rows)
+        self.assertFalse(fresh.exists())
+        self.assertNotEqual(run(*args, self.out, cwd=self.work).returncode, 0)
+        self.assertEqual(program.read_bytes(), previous)
+        self.assertEqual(contracts.read_bytes(), protected)
+
+    def test_project_build_selection(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        main = "src/main.gilt"
+        self.source.write_bytes((self.work / main).read_bytes())
+        for args in [(), ("--source", "src"), ("--source", self.source.name),
+                     ("--source", "../src/main.gilt"), ("--source", main, "--source", main),
+                     ("--source", main, "--baseline", "contracts.json"),
+                     ("--source", main, "--trusted-ref", "missing"),
+                     (main, "--source", main)]:
+            with self.subTest(args=args):
+                result = run(self.tool, "build", *args, "--out", self.out, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertFalse(self.out.exists())
+        result = run(self.tool, "build", "--source", main, "--out", self.out, "--json",
+                     cwd=self.work, env=dict(os.environ, GILT_Z3="missing-z3"))
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
+        self.assertFalse(self.out.exists())
+
     def test_project_verify_map(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         source = self.work / "tests/added.proof"

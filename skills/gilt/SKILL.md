@@ -35,10 +35,16 @@ examples and function proofs against the project's reviewed contract map.
 Require project scope and a final summary with exit 0. A file or
 subdirectory covers only a selection. With Git installed, add `--trusted-ref REF`
 to check the manifest, contract map and trusted examples against a reviewed
-commit. Use the Cargo build for other project commands and `runtime --verify`.
+commit. From a project created with `gilt init`, run
+`gilt build --source src/main.gilt --backend direct --out app --json`
+on Linux x86-64. Use one project-relative file ID and omit `--baseline`.
+The installed stage verifies the whole project first. Check the `source`
+and `scope` IDs in `verification.results` for `src/main.gilt` and `project`.
+Project builds also accept `--trusted-ref REF`.
+Use the Cargo build for other project commands and `runtime --verify`.
 
 Use `second/gilt prove examples/broken.proof --json` to inspect a failure.
-Standalone `prove` and `build` report source errors with `source`, `start`,
+Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read
 `counterexample` values as decimal strings keyed by parameter name. Check
 the exit status first. A tool failure can leave stdout empty.
