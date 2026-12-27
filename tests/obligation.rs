@@ -34,6 +34,209 @@ fn run(dir: &Path, mode: &str, file: &str, success: bool) -> Value {
 }
 
 #[test]
+#[ignore = "requires Z3 and GCC"]
+fn build_requires_fresh_boolean_replay() {
+    let temp = inputs();
+    let dir = temp.path();
+    fs::write(
+        dir.join("flag.gilt"),
+        "fn flag(x: bool) -> bool ensures result; { true }",
+    )
+    .unwrap();
+    fs::write(dir.join("review.json"), BASELINE.replace(r#"["x"]"#, "[]")).unwrap();
+    let generated = run(dir, "--generate", "proof", true);
+    let cache = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let build = |out: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
+        cmd.current_dir(dir)
+            .env("GILT_PROOF_CACHE", cache.path())
+            .args([
+                "build",
+                "flag.gilt",
+                "--baseline",
+                "review.json",
+                "--target",
+                "native",
+                "--target",
+                "web",
+                "--target",
+                "wasm",
+                "--out",
+                out,
+                "--require-replay",
+                "proof",
+            ]);
+        cmd
+    };
+    let output = build("app").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["source_proof"]["status"], "passed");
+    assert_eq!(report["certificate_replay"], "passed");
+    assert_eq!(
+        report["replay"]["certificate_sha256"],
+        generated["certificate_sha256"]
+    );
+    assert_eq!(report["replay"]["checker"], "boolean-split-v1");
+    assert_eq!(report["artifacts"].as_array().unwrap().len(), 3);
+    for artifact in report["artifacts"].as_array().unwrap() {
+        let bytes = fs::read(dir.join("app").join(artifact["path"].as_str().unwrap())).unwrap();
+        assert_eq!(artifact["sha256"], format!("{:x}", Sha256::digest(bytes)));
+        assert_eq!(artifact["execution"], "not-run");
+        assert_eq!(artifact["translation_validation"], "not-run");
+    }
+    assert!(String::from_utf8_lossy(&output.stderr).contains("certificate replay: passed"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(dir.join("app/build.json")).unwrap()).unwrap(),
+        report
+    );
+    let snapshot = || {
+        fs::read_dir(dir.join("app"))
+            .unwrap()
+            .map(|file| {
+                let file = file.unwrap();
+                (file.file_name(), fs::read(file.path()).unwrap())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let prior = snapshot();
+    let reject = |cmd: &mut Command, reason: &str| {
+        let output = cmd.output().unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["source_proof"]["status"], "passed");
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        assert_eq!(report["source_proof"]["cache_hits"], 2);
+        assert_eq!(report["certificate_replay"], "failed");
+        assert!(
+            report["replay"]["error"].as_str().unwrap().contains(reason),
+            "{report}"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains(reason));
+        assert_eq!(snapshot(), prior);
+        assert!(!dir.join("new").exists());
+    };
+    reject(
+        build("new").env("GILT_REPLAY_CHECKER", dir.join("absent")),
+        "checker",
+    );
+    reject(build("new").args(["--replay-timeout-ms", "0"]), "timed out");
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{CWD, Mode, mkfifoat};
+        fs::rename(dir.join("proof"), dir.join("valid")).unwrap();
+        mkfifoat(CWD, dir.join("proof"), Mode::RUSR | Mode::WUSR).unwrap();
+        reject(
+            build("new").args(["--replay-timeout-ms", "300"]),
+            "timed out",
+        );
+        fs::rename(dir.join("valid"), dir.join("proof")).unwrap();
+    }
+    let source = fs::read_to_string(dir.join("flag.gilt")).unwrap();
+    fs::write(dir.join("flag.gilt"), format!("{source}\n")).unwrap();
+    reject(&mut build("new"), "source_sha256");
+    fs::write(dir.join("flag.gilt"), source).unwrap();
+    fs::write(dir.join("proof"), b"{").unwrap();
+    reject(&mut build("new"), "EOF");
+    let fresh = build("new")
+        .env_remove("GILT_PROOF_CACHE")
+        .output()
+        .unwrap();
+    assert!(!fresh.status.success());
+    let report: Value = serde_json::from_slice(&fresh.stdout).unwrap();
+    assert_eq!(report["source_proof"]["cache_hits"], 0);
+    assert_eq!(report["certificate_replay"], "failed");
+    assert!(report["replay"]["error"].as_str().unwrap().contains("EOF"));
+    assert!(!dir.join("new").exists());
+    fs::File::create(dir.join("proof"))
+        .unwrap()
+        .set_len(4194305)
+        .unwrap();
+    reject(&mut build("new"), "byte limit");
+    assert!(!build("app").output().unwrap().status.success());
+    assert_eq!(snapshot(), prior);
+    for limit in ["-1", "60001", "oops"] {
+        let output = build("new")
+            .args(["--replay-timeout-ms", limit])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--replay-timeout-ms"));
+        assert!(!dir.join("new").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn required_replay_cannot_replace_other_build_checks() {
+    let temp = inputs();
+    let dir = temp.path();
+    run(dir, "--generate", "proof", true);
+    let reject = |extra: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args([
+                "build",
+                "flag.gilt",
+                "--baseline",
+                "review.json",
+                "--target",
+                "web",
+                "--out",
+                "new",
+                "--require-replay",
+                "proof",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!dir.join("new").exists());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let human = String::from_utf8_lossy(&output.stderr);
+        assert!(human.contains("execution: not-run"), "{human}");
+        assert!(human.contains("translation validation:"), "{human}");
+        report
+    };
+    let translation = reject(&["--require-translation-validation"]);
+    assert_eq!(translation["certificate_replay"], "passed");
+    assert_eq!(
+        translation["artifacts"][0]["translation_validation"],
+        "unsupported"
+    );
+    fs::write(dir.join("flag.gilt"), SOURCE.replace("{ x }", "{ false }")).unwrap();
+    let faulty = reject(&[]);
+    assert_ne!(faulty["source_proof"]["status"], "passed");
+    assert_eq!(faulty["certificate_replay"], "not-run");
+    fs::write(
+        dir.join("flag.gilt"),
+        "fn flag(x: u8) -> bool ensures result; { true }",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("review.json"),
+        BASELINE
+            .replace(r#"["x"]"#, "[]")
+            .replace(r#"["x","bool"]"#, r#"["x","u8"]"#),
+    )
+    .unwrap();
+    let unsupported = reject(&[]);
+    assert_eq!(unsupported["source_proof"]["status"], "passed");
+    assert_eq!(unsupported["certificate_replay"], "failed");
+    assert!(
+        unsupported["replay"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("unsupported")
+    );
+}
+
+#[test]
 fn replays_a_boolean_refutation_without_z3() {
     let dir = inputs();
     let dir = dir.path();

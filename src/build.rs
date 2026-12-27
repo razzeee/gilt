@@ -10,6 +10,7 @@ mod evidence;
 mod llvm;
 mod macos;
 mod object;
+mod replay;
 mod sharedlib;
 mod staticlib;
 mod windows;
@@ -189,6 +190,7 @@ struct Build<'a> {
     backend: &'a str,
     library: Option<&'a str>,
     validation: Option<Duration>,
+    replay: Option<replay::Policy<'a>>,
     out: &'a Path,
     view: Option<&'a str>,
 }
@@ -219,6 +221,8 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
     let mut requested = Vec::new();
     let mut require_validation = false;
     let mut timeout = None;
+    let mut replay = None;
+    let mut replay_timeout = None;
     while let [flag, tail @ ..] = options {
         if flag == "--require-translation-validation" {
             if require_validation {
@@ -237,6 +241,8 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
         }
         let slot = match flag.as_str() {
             "--baseline" => &mut trusted,
+            "--require-replay" => &mut replay,
+            "--replay-timeout-ms" => &mut replay_timeout,
             "--backend" => &mut backend,
             "--translation-timeout-ms" => &mut timeout,
             "--target" => {
@@ -361,6 +367,7 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
         }),
         library,
         validation,
+        replay: replay::Policy::parse(replay, replay_timeout)?,
         out: Path::new(output.ok_or("expected --out DIRECTORY")?),
         view,
     })
@@ -425,6 +432,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         backend,
         library,
         validation,
+        replay,
         out,
         view,
     } = parse(args)?;
@@ -490,12 +498,37 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             baseline::hash(&protected)
         ),
     );
+    let mut report = serde_json::json!({
+        "target": selection, "targets": targets, "source_sha256": baseline::hash(&source),
+        "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
+        "executables_validated": false
+    });
     if proof.report.status != "passed" {
+        if replay.is_some() {
+            report["certificate_replay"] = "not-run".into();
+            eprintln!(
+                "source proof: {}; certificate replay: not-run; execution: not-run; translation validation: not-run",
+                proof.report.status
+            );
+            report["execution"] = "not-run".into();
+            report["translation_validation"] = "not-run".into();
+            println!("{report}");
+            return Ok(false);
+        }
         println!("{}", serde_json::to_string_pretty(&proof.report)?);
         return Ok(false);
     }
     let mut program = syntax::parse(lowered).map_err(|e| e.message)?;
     engine::validate(&mut program).map_err(|e| e.message)?;
+    if let Some(policy) = replay
+        && !policy.require(file, trusted, &program, &mut report)
+    {
+        eprintln!("execution: not-run; translation validation: not-run");
+        report["execution"] = "not-run".into();
+        report["translation_validation"] = "not-run".into();
+        println!("{report}");
+        return Ok(false);
+    }
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -589,11 +622,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         .iter()
         .map(|f| &f.name)
         .collect::<Vec<_>>();
-    let mut report = serde_json::json!({
-        "target": selection, "targets": targets, "source_sha256": baseline::hash(&source),
-        "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
-        "native_entry_order": entries, "executables_validated": false
-    });
+    report["native_entry_order"] = serde_json::json!(entries);
     if let Some(view) = view {
         report["view_sha256"] = serde_json::json!(baseline::hash(view));
     }
@@ -604,6 +633,16 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             passed &= crate::translation::validate(&program, &bytes, artifact, timeout);
         }
         report["executables_validated"] = passed.into();
+    }
+    if replay.is_some() {
+        for artifact in &artifacts {
+            eprintln!(
+                "{}: execution: {}; translation validation: {}",
+                artifact["path"].as_str().unwrap(),
+                artifact["execution"].as_str().unwrap(),
+                artifact["translation_validation"].as_str().unwrap()
+            );
+        }
     }
     evidence::write(&dir, &mut report, artifacts)?;
     if !passed {

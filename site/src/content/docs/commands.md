@@ -51,7 +51,20 @@ checks that `true` satisfies the precondition and that neither Boolean
 input satisfies the translated violation query. It trusts the compiler's
 source translation. Look for `certificate_replay: "passed"`. The command
 accepts up to 12 Boolean parameters and reports its size limits in JSON.
-It leaves `gilt prove` and build requirements unchanged.
+
+To require the same check before publishing a web module, run:
+
+```sh
+gilt build flag.gilt --baseline review.json --target web --out app --require-replay flag.cert
+```
+
+Use a new directory and a single call-free Boolean function. The build
+still requires Z3. It replays the certificate even on a proof cache hit.
+`--replay-timeout-ms` defaults to 10000 and accepts 0 through 60000.
+Zero expires immediately. Check `source_proof.status` and
+`certificate_replay` in `app/build.json`. A pass covers the source
+obligation. Read each artifact's `execution` and `translation_validation`
+separately. A failed check leaves the output unpublished.
 
 ## Build a standalone compiler
 

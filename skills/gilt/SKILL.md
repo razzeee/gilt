@@ -382,6 +382,11 @@ Runtime checks remain.
   query and checks one admitted input in the source interpreter. It trusts
   the inline translation. Both commands work without Z3 and accept at most
   12 parameters. Read `limits` for the query and certificate byte budgets.
+- For a single call-free Boolean function, add `--require-replay proof.json`
+  to `gilt build`. The Rust compiler still requires Z3 and reruns the
+  checker on proof cache hits. `--replay-timeout-ms` accepts 0 through
+  60000 and defaults to 10000. Check `source_proof.status` and
+  `certificate_replay` separately. Replay does not check the executable.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
   fails, resolve it before interpreting a blocked caller.
