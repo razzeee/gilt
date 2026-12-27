@@ -12,7 +12,7 @@ program {
     let contracts = arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
     let samples = arg_is(3,"samples") || arg_is(3,"tests");
-    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-fmt");
+    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-fmt") || arg_is(3,"workspace");
     let proof = arg_is(3,"proof");
     let ordered = proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let check = arg_is(3,"check") || arg_is(3,"tests") || format || contracts;
@@ -838,8 +838,7 @@ program {
                         if op == 31868 || op == 9766 { assert(t == boolean); }
                         if op != 31868 && op != 9766 && op != 15677 && op != 8509 { assert(t != boolean); }
                         if op != 43 && op != 45 && op != 42 && op != 47 && op != 37 {
-                            ty[n] = boolean;
-                            want[base] = t; want[base+1] = t;
+                            ty[n] = boolean; want[base] = t; want[base+1] = t;
                         }
                     }
                 }
@@ -848,17 +847,13 @@ program {
             if body { want[0] = result_type; }
             while n < nodes {
                 let t = ty[n];
-                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" type mismatch"); }
+                if diagnose { write(first[left[n]]); emit(32); write(last[right[n]-1]); if n == 0 && arg_is(3,"workspace") { print(" required type"); } else { print(" type mismatch"); } }
                 let op = operator[n];
                 let base = child[n];
                 if want[n] != 0 {
                     assert(t == want[n] || (t == 0 && (want[n] == small || want[n] == wide)));
                 }
-                if t == 0 && spec == 0 {
-                    t = want[n];
-                    if t == 0 { t = small; }
-                    ty[n] = t;
-                }
+                if t == 0 && spec == 0 { t = want[n]; if t == 0 { t = small; } ty[n] = t; }
                 if op == number && t == small { assert(literal[n] <= 255); }
                 if op == 2 {
                     j = 0;

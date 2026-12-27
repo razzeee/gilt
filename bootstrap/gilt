@@ -28,8 +28,8 @@ gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|w
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
-Workspace checks direct signatures once. Close stdin after the initial JSON line.
-It needs cat, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
+Workspace replies once initially and once per JSON line of changed indices, e.g. [0].
+It needs cat, cmp, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
 Exhaustive check and test require the production compiler.
 Project check finds gilt.json up to the nearest .git boundary. It checks types
 in each selected program separately. For a file, specify --edition 1 or --jsonl.
@@ -1063,7 +1063,7 @@ project_check() {
     check_finish "$status"
 }
 workspace_check() {
-    for tool in cat cp mktemp realpath rm; do require_tool workspace "$tool"; done
+    for tool in cat cmp cp mktemp realpath rm; do require_tool workspace "$tool"; done
     tmp=$(mktemp -d)
     base=$(dirname -- "$1")
     cp -- "$1" "$tmp/manifest" || die "cannot read $1"
@@ -1071,57 +1071,91 @@ workspace_check() {
     "$root/baseline" "$tmp/manifest" workspace > "$tmp/modules" 2>/dev/null ||
         die "invalid workspace manifest: expected files with optional imports of earlier modules"
     : > "$tmp/paths"
+    : > "$tmp/dirty"
+    count=0
     while IFS= read -r file && IFS= read -r imports; do
         case "$file" in /*) path=$file ;; *) path=$base/$file ;; esac
-        path=$(realpath -e -- "$path") || die "cannot resolve module $file"
-        case "$path" in *'
+        resolved=$(realpath -e -- "$path") || die "cannot resolve module $file"
+        case "$resolved" in *'
 '*) die "unsupported newline in module path" ;; esac
         while IFS= read -r previous; do
-            [ "$previous" != "$path" ] || die "duplicate module"
+            [ "$previous" != "$resolved" ] || die "duplicate module"
         done < "$tmp/paths"
-        printf '%s\n' "$path" >> "$tmp/paths"
+        printf '%s\n' "$resolved" >> "$tmp/paths"
+        printf '1\n' >> "$tmp/dirty"
+        count=$((count+1))
     done < "$tmp/modules"
-    checked=0 status=0
+    while :; do
+        workspace_pass
+        if ! IFS= read -r change && [ -z "$change" ]; then exit "$status"; fi
+        printf '%s\n' "$change" > "$tmp/change"
+        "$root/baseline" "$tmp/change" changes "$count" > "$tmp/dirty" 2>/dev/null ||
+            die "expected a JSON array of valid workspace module indices"
+    done
+}
+workspace_pass() {
+    checked=0 status=0 index=0 changed=
     : > "$tmp/errors"
     while IFS= read -r file && IFS= read -r imports; do
-        IFS= read -r path <&4
+        case "$file" in /*) path=$file ;; *) path=$base/$file ;; esac
+        IFS= read -r dirty <&5
         error=
         for dep in $imports; do
+            case " $changed " in *" $dep "*) dirty=1 ;; esac
             [ -f "$tmp/header.$dep" ] || error="dependency failed"
         done
-        if [ -z "$error" ]; then
-            if [ ! -f "$path" ] || ! cp -- "$path" "$tmp/local" ||
-               ! "$root/project" utf8 "$tmp/local" 2>/dev/null; then
-                error="cannot read module as UTF-8"
-            else
-                {
-                    cat "$tmp/local"
-                    printf '\n'
-                    for dep in $imports; do cat "$tmp/header.$dep"; done
-                } > "$tmp/input"
-                "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || die "cannot scan $file"
-                if "$root/pure" "$tmp/input" "$tmp/events" check >/dev/null 2>&1; then
-                    "$root/project" signatures "$tmp/local" "$tmp/events" > "$tmp/header.$checked"
-                else
-                    "$root/pure" "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
-                    "$root/project" diagnostic "$tmp/trace" "$tmp/input" > "$tmp/span"
-                    { read -r start end line column error; IFS= read -r name; } < "$tmp/span"
-                    case "$error" in
-                        'unknown function') error="unknown function \`$name\`" ;;
-                        'invalid or duplicate name') error="duplicate function name" ;;
-                        'type mismatch'|'wrong argument count')
-                            error="incompatible expression types (no implicit integer-width conversions)" ;;
-                    esac
+        if [ "$dirty" = 0 ]; then
+            IFS= read -r error < "$tmp/error.$index"
+        else
+            checked=$((checked+1))
+            if [ -z "$error" ]; then workspace_module; fi
+            printf '%s\n' "$error" > "$tmp/error.$index"
+            if [ -n "$error" ]; then
+                if [ -f "$tmp/header.$index" ]; then
+                    rm "$tmp/header.$index"
+                    changed="$changed $index"
                 fi
+            elif [ ! -f "$tmp/header.$index" ] || ! cmp -s "$tmp/new" "$tmp/header.$index"; then
+                cp "$tmp/new" "$tmp/header.$index"
+                changed="$changed $index"
             fi
         fi
         if [ -n "$error" ]; then status=1; fi
         printf '%s\n' "$error" >> "$tmp/errors"
-        checked=$((checked+1))
-    done < "$tmp/modules" 4< "$tmp/paths"
-    "$root/project" workspace "$tmp/errors"
-    if IFS= read -r change || [ -n "$change" ]; then die "unsupported workspace notification"; fi
-    exit "$status"
+        index=$((index+1))
+    done < "$tmp/modules" 5< "$tmp/dirty"
+    "$root/project" workspace "$tmp/errors" "$checked"
+}
+workspace_module() {
+    if [ ! -e "$path" ]; then
+        error="No such file or directory (os error 2)"
+        return
+    fi
+    if [ ! -f "$path" ] || ! cp -- "$path" "$tmp/local" ||
+       ! "$root/project" utf8 "$tmp/local" 2>/dev/null; then
+        error="cannot read module as UTF-8"
+        return
+    fi
+    {
+        cat "$tmp/local"
+        printf '\n'
+        for dep in $imports; do cat "$tmp/header.$dep"; done
+    } > "$tmp/input"
+    "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || die "cannot scan $file"
+    if "$root/pure" "$tmp/input" "$tmp/events" check >/dev/null 2>&1; then
+        "$root/project" signatures "$tmp/local" "$tmp/events" > "$tmp/new"
+    else
+        "$root/pure" "$tmp/input" "$tmp/events" workspace > "$tmp/trace" 2>/dev/null || :
+        "$root/project" diagnostic "$tmp/trace" "$tmp/input" > "$tmp/span"
+        { read -r start end line column error; IFS= read -r name; } < "$tmp/span"
+        case "$error" in
+            'unknown function') error="unknown function \`$name\`" ;;
+            'invalid or duplicate name') error="duplicate function name" ;;
+            'required type') error="expression does not match its required type" ;;
+            'type mismatch'|'wrong argument count')
+                error="incompatible expression types (no implicit integer-width conversions)" ;;
+        esac
+    fi
 }
 tmp= json= build_source=
 exec 3>&1

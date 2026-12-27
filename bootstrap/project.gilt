@@ -235,14 +235,14 @@ program {
         }
     }
     if arg_is(1,"workspace") {
-        let checked = 0;
+        let index = 0;
         let failed = 0;
         emit(123); emit(34); write("errors"); emit(34); write(":{");
         lines(2) {
             if length {
                 if failed { emit(44); }
                 failed = 1;
-                emit(34); write(checked); emit(34); emit(58); emit(34);
+                emit(34); write(index); emit(34); emit(58); emit(34);
                 let i = 0;
                 while i < length {
                     let c = byte(i);
@@ -253,9 +253,9 @@ program {
                 }
                 emit(34);
             }
-            checked = checked+1;
+            index = index+1;
         }
-        write("},"); emit(34); write("checked"); emit(34); emit(58); write(checked);
+        write("},"); emit(34); write("checked"); emit(34); emit(58); write(arg(3));
         emit(44); emit(34); write("typechecked"); emit(34); emit(58);
         if failed { write("false"); } else { write("true"); }
         emit(44); emit(34); write("proved"); emit(34); print(":false}");

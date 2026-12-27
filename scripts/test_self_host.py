@@ -989,6 +989,85 @@ process.on('beforeExit', () => {
             self.assertEqual(isolated.returncode, 1)
             self.assertIn("unknown function", isolated.stdout)
 
+    def test_workspace_notifications(self):
+        manifest = self.work / "modules.json"
+        manifest.write_text(json.dumps([
+            {"file": "a"}, {"file": "b", "imports": [0]},
+            {"file": "c", "imports": [1]}, {"file": "d"}]))
+        a, b, c, d = (self.work / name for name in "abcd")
+        original = "fn f(x:u8)->u8 { x }"
+        caller = "fn g(x:u8)->u8 { f(x) }"
+        c.write_text("fn h(x:u8)->u8 { g(x) }")
+        d.write_text("fn independent()->bool { true }")
+        blocked = {"2": "dependency failed"}
+        missing = {"1": "unknown function `f`", **blocked}
+        for tool in (self.reference(), self.tool):
+            (self.work / "initial").write_text(original)
+            a.unlink(missing_ok=True)
+            a.symlink_to("initial")
+            b.write_text(caller)
+            command = (tool, "workspace", manifest)
+            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True) as server:
+                def check(changes, checked, errors):
+                    if changes is not None:
+                        print(json.dumps(changes), file=server.stdin, flush=True)
+                    reply = server.stdout.readline()
+                    self.assertTrue(reply, changes)
+                    expected = {"checked": checked, "errors": errors,
+                                "typechecked": not errors, "proved": False}
+                    self.assertEqual(json.loads(reply), expected)
+                    fresh = run(*command, input="")
+                    if a.exists():
+                        self.assertEqual(fresh.returncode, int(bool(errors)), fresh.stderr)
+                        self.assertEqual(json.loads(fresh.stdout), {**expected, "checked": 4})
+                    else:
+                        self.assertEqual(fresh.returncode, 2)
+                        self.assertEqual(fresh.stdout, "")
+
+                check(None, 4, {})
+                a.write_text("fn f(y:u8)->u8 { 1 }")
+                check([0, 0], 1, {})
+                a.write_text(original + "\nfn extra()->bool { true }")
+                check([0], 2, {})
+                a.write_text("fn f(x:u8)->bool { true }")
+                check([0], 3, {"1": "expression does not match its required type", **blocked})
+                a.write_text("fn other(x:u8)->u8 { x }")
+                check([0], 2, missing)
+                check([], 0, missing)
+                check([3], 1, missing)
+                b.write_text("fn g(x:u8)->u8 { x }")
+                check([1], 2, {})
+                b.write_text(caller)
+                check([1], 2, missing)
+                b.write_text("fn g(x:u8)->u8 { other(x) }")
+                check([1], 2, {})
+                a.write_text(original)
+                b.write_text(caller)
+                check([1, 0, 1], 2, {})
+                a.unlink()
+                check([0], 3, {"0": "No such file or directory (os error 2)",
+                               "1": "dependency failed", **blocked})
+                a.write_text(original)
+                check([0], 3, {})
+                server.stdin.close()
+                self.assertEqual(server.wait(timeout=10), 0)
+
+    def test_workspace_notification_input(self):
+        manifest = self.work / "modules.json"
+        manifest.write_text('[{"file":"a"}]')
+        (self.work / "a").write_text("fn f()->bool { absent() }")
+        for tool in (self.reference(), self.tool):
+            for change in ["[1]", "[-1]", "[01]", '["0"]', "0", "[0,]", "", "[0.0]"]:
+                result = run(tool, "workspace", manifest, input=change + "\n")
+                self.assertEqual(result.returncode, 2, change)
+                self.assertEqual(len(result.stdout.splitlines()), 1)
+            result = run(tool, "workspace", manifest, input="[]\n[0]")
+            self.assertEqual(result.returncode, 1)
+            rows = list(map(json.loads, result.stdout.splitlines()))
+            self.assertEqual([row["checked"] for row in rows], [1, 0, 1])
+            self.assertEqual([row["errors"] for row in rows], [{"0": "unknown function `absent`"}] * 3)
+
     def test_workspace_dependencies(self):
         manifest = self.work / "modules.json"
         modules = [{"file": "a"}, {"file": "b", "imports": [0]},

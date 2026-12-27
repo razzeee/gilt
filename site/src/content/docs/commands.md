@@ -62,14 +62,18 @@ Paths are relative to the manifest.
 printf '%s\n' 'fn id(x:u8)->u8 { x }' > demo/id.gilt
 printf '%s\n' 'fn use_id(x:u8)->u8 { id(x) }' > demo/main.gilt
 printf '%s\n' '[{"file":"id.gilt"},{"file":"main.gilt","imports":[0]}]' > demo/modules.json
-second/gilt workspace demo/modules.json </dev/null
+printf '%s\n' '[0]' | second/gilt workspace demo/modules.json
 ```
 
-Expect one JSON line with `checked` equal to 2, `typechecked` true and
-`proved` false. Only direct function signatures cross module boundaries.
-The command neither links modules nor proves contracts. The standalone
-stage checks the initial workspace once. Use the production compiler for
-change notifications.
+The first reply reports `checked: 2`. The second reports `checked: 1`
+because `id` kept its signature. Both report `typechecked: true` and
+`proved: false`. The command neither links modules nor proves contracts.
+
+For an editing session, read the first reply, then send one JSON array
+per line with the indices of all changed files. Read one reply after each
+line. A changed or unavailable signature triggers a check of direct
+callers. Each reply includes all current errors. Restart the command if
+you change the manifest.
 
 Run named tests without Node or Z3:
 

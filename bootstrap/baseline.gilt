@@ -5,6 +5,7 @@ program {
     let lookup = arg_is(2,"lookup");
     let keys = arg_is(2,"keys");
     let workspace = arg_is(2,"workspace");
+    let changes = arg_is(2,"changes");
     let manifest = arg_is(2,"manifest") || mappings || failed || policy || workspace;
     let data[65536];
     let size = 0;
@@ -118,7 +119,7 @@ program {
                                     pos = pos + 3;
                                 }
                             } else {
-                                if workspace && token >= 48 && token <= 57 {
+                                if (workspace || changes) && token >= 48 && token <= 57 {
                                     while pos < size && data[pos] >= 48 && data[pos] <= 57 {
                                         assert(token != 48);
                                         pos = pos+1;
@@ -206,6 +207,27 @@ program {
             emit(10);
             node = sibling[node];
         }
+    }
+    if changes {
+        assert(node && data[value[node]] == array);
+        let count = arg(3);
+        let dirty[32768];
+        let item = child[node];
+        while item {
+            let p = value[item];
+            assert(data[p] >= 48 && data[p] <= 57);
+            let index = 0;
+            while data[p] >= 48 && data[p] <= 57 {
+                index = index*10+(data[p]-48);
+                assert(index < count);
+                p = p+1;
+            }
+            dirty[index] = 1;
+            item = sibling[item];
+        }
+        let i = 0;
+        while i < count { print(dirty[i]); i = i+1; }
+        node = 0;
     }
     if workspace {
         assert(node && data[value[node]] == array);
