@@ -24,12 +24,7 @@ program {
     assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review);
     let data[65536];
     let size = 0;
-    lines(1) {
-        let j = 0;
-        while j < length { data[size] = byte(j); size = size + 1; j = j + 1; }
-        data[size] = 10;
-        size = size + 1;
-    }
+    let text[16384];
     let word[16384];
     let decreases[16384];
     let spelling[16384];
@@ -77,60 +72,84 @@ program {
         if field == 0 { start = v; }
         if field == 1 { end = v; }
         if field == 2 {
-            if diagnose { write(start); write(" "); write(end); print(" scan"); }
-            assert(v <= 1 && start < end && end <= size);
+            if diagnose && (v || tokens == 16360) { write(start); write(" "); write(end); print(" scan"); }
+            assert(v <= 1 && start < end);
             assert(v == 0 || (format == 0 && arg_is(3,"diagnose-fmt") == 0));
             if v == 0 {
                 assert(tokens < 16360);
                 first[tokens] = start;
                 last[tokens] = end;
-                let c = data[start];
-                let w = 0;
-                if c >= 48 && c <= 57 {
-                    w = number;
-                } else {
-                    j = start;
-                    while j < end && j - start < 8 { w = w * 256 + data[j]; j = j + 1; }
-                    if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
-                        if j == end { spelling[tokens] = w; }
-                        decreases[tokens] = w == 7234297719418876773 && end-start == 9 && data[end-1] == 115;
-                        if j < end || (w != fn_kw && w != test_kw && w != if_kw && w != else_kw && w != requires_kw && w != ensures_kw && w != result_kw && w != true_kw && w != false_kw && w != boolean && w != small && w != wide) {
-                            w = names + tokens;
-                            let prev = 0;
-                            while prev < tokens && w == names + tokens {
-                                if word[prev] == names + prev && last[prev] - first[prev] == end - start {
-                                    j = 0;
-                                    while j < end - start && data[start+j] == data[first[prev]+j] { j = j + 1; }
-                                    if j == end - start { w = word[prev]; }
-                                }
-                                prev = prev + 1;
-                            }
-                        }
-                    }
-                }
-                if w == 40 || w == 123 { stack[depth] = tokens; depth = depth + 1; }
-                if w == 41 || w == 125 {
-                    depth = depth - 1;
-                    let open = stack[depth];
-                    assert((w == 41 && word[open] == 40) || (w == 125 && word[open] == 123));
-                    close[open] = tokens;
-                }
-                if w == 31868 { prec[tokens] = 1; }
-                if w == 9766 { prec[tokens] = 2; }
-                if w == 15677 || w == 8509 { prec[tokens] = 3; }
-                if w == 60 || w == 62 || w == 15421 || w == 15933 { prec[tokens] = 4; }
-                if w == 43 || w == 45 { prec[tokens] = 5; }
-                if w == 42 || w == 47 || w == 37 { prec[tokens] = 6; }
-                word[tokens] = w;
-                tokens = tokens + 1;
+                tokens = tokens+1;
             }
         }
         field = (field + 1) % 3;
     }
+    assert(field == 0);
+    let total_tokens = tokens;
+    tokens = 0;
+    let line_start = 0;
+    lines(1) {
+        while tokens < total_tokens && first[tokens] < line_start+length {
+            start = first[tokens];
+            end = last[tokens];
+            assert(start >= line_start && end <= line_start+length);
+            if end-start > 65536-size {
+                if diagnose { write(start); write(" "); write(end); print(" token storage exhausted"); }
+                assert(0);
+            }
+            let j = start;
+            while j < end { data[size] = byte(j-line_start); size = size+1; j = j+1; }
+            text[tokens+1] = size;
+            if diagnose { write(start); write(" "); write(end); print(" scan"); }
+            start = text[tokens];
+            end = size;
+            let c = data[start];
+            let w = 0;
+            if c >= 48 && c <= 57 {
+                w = number;
+            } else {
+                j = start;
+                while j < end && j - start < 8 { w = w * 256 + data[j]; j = j + 1; }
+                if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+                    if j == end { spelling[tokens] = w; }
+                    decreases[tokens] = w == 7234297719418876773 && end-start == 9 && data[end-1] == 115;
+                    if j < end || (w != fn_kw && w != test_kw && w != if_kw && w != else_kw && w != requires_kw && w != ensures_kw && w != result_kw && w != true_kw && w != false_kw && w != boolean && w != small && w != wide) {
+                        w = names + tokens;
+                        let prev = 0;
+                        while prev < tokens && w == names + tokens {
+                            if word[prev] == names + prev && text[prev+1] - text[prev] == end - start {
+                                j = 0;
+                                while j < end - start && data[start+j] == data[text[prev]+j] { j = j + 1; }
+                                if j == end - start { w = word[prev]; }
+                            }
+                            prev = prev + 1;
+                        }
+                    }
+                }
+            }
+            if w == 40 || w == 123 { stack[depth] = tokens; depth = depth + 1; }
+            if w == 41 || w == 125 {
+                depth = depth - 1;
+                let open = stack[depth];
+                assert((w == 41 && word[open] == 40) || (w == 125 && word[open] == 123));
+                close[open] = tokens;
+            }
+            if w == 31868 { prec[tokens] = 1; }
+            if w == 9766 { prec[tokens] = 2; }
+            if w == 15677 || w == 8509 { prec[tokens] = 3; }
+            if w == 60 || w == 62 || w == 15421 || w == 15933 { prec[tokens] = 4; }
+            if w == 43 || w == 45 { prec[tokens] = 5; }
+            if w == 42 || w == 47 || w == 37 { prec[tokens] = 6; }
+            word[tokens] = w;
+            tokens = tokens + 1;
+        }
+        line_start = line_start+length+1;
+    }
+    assert(tokens == total_tokens);
     if diagnose && depth > 0 {
         write(first[stack[depth-1]]); write(" "); write(last[stack[depth-1]]); print(" unmatched delimiter");
     }
-    assert(field == 0 && depth == 0);
+    assert(depth == 0);
     let declared[16384];
     let width[16384];
     let scalar[4];
@@ -337,8 +356,8 @@ program {
         pos = body_at[id];
         if review {
             write(next); write(" ");
-            j = first[label];
-            while j < last[label] { emit(data[j]); j = j+1; }
+            j = text[label];
+            while j < text[label+1] { emit(data[j]); j = j+1; }
             write(" "); write(first[header]); write(" "); write(last[pre-1]); write(" "); write(before);
             if test { write(" "); write(first[pos+1]); write(" "); write(last[close[pos]-1]); }
             j = pre;
@@ -358,8 +377,8 @@ program {
                 if ordinal[id] > 0 { print(","); }
                 emit(34);
             }
-            j = first[label];
-            while j < last[label] { emit(data[j]); j = j+1; }
+            j = text[label];
+            while j < text[label+1] { emit(data[j]); j = j+1; }
             if test { print(" {"); } else {
                 if format { write("("); } else {
                     emit(34); write(":{"); emit(34); write("parameters"); emit(34); write(":[");
@@ -370,8 +389,8 @@ program {
                     if k < count {
                         if k > 0 { write(", "); }
                         if contracts { write("["); emit(34); }
-                        let p = first[j];
-                        while p < last[j] { emit(data[p]); p = p+1; }
+                        let p = text[j];
+                        while p < text[j+1] { emit(data[p]); p = p+1; }
                         if format { write(": "); } else { emit(34); write(","); emit(34); }
                         j = j+2;
                     } else {
@@ -382,8 +401,8 @@ program {
                     }
                     let stop = j+width[j];
                     while j < stop {
-                        let p = first[j];
-                        while p < last[j] { emit(data[p]); p = p+1; }
+                        let p = text[j];
+                        while p < text[j+1] { emit(data[p]); p = p+1; }
                         if word[j] == 44 { write(" "); }
                         j = j+1;
                     }
@@ -404,8 +423,8 @@ program {
             let stop = pos;
             if test { stop = close[pos] + 1; }
             while j < stop {
-                let k = first[j];
-                while k < last[j] { emit(data[k]); k = k + 1; }
+                let k = text[j];
+                while k < text[j+1] { emit(data[k]); k = k + 1; }
                 write(" ");
                 j = j + 1;
             }
@@ -427,14 +446,14 @@ program {
                         if tail { write(" induction "); } else { write(" safety "); }
                     }
                 }
-                let k = first[label];
-                while k < last[label] { emit(data[k]); k = k+1; }
+                let k = text[label];
+                while k < text[label+1] { emit(data[k]); k = k+1; }
                 k = 0;
                 while k < count {
                     write(" ");
                     let t = param_name[begin+k]-names;
-                    let z = first[t];
-                    while z < last[t] { emit(data[z]); z = z+1; }
+                    let z = text[t];
+                    while z < text[t+1] { emit(data[z]); z = z+1; }
                     k = k+1;
                 }
                 print("");
@@ -467,7 +486,7 @@ program {
         let passes = 2 + (pass == 0 && modular == 0);
         while pass < passes {
         if smt && locate {
-            write("(define-fun location () Int (let ((dummy (num 0))");
+            write("(define-fun location () String (let ((dummy (num 0))");
             j = 0;
             while j < count { write("(a"); write(j); write(" (num x"); write(j); write("))"); j = j+1; }
             print(")");
@@ -490,8 +509,8 @@ program {
                 if test { write("static "); }
                 if wasm && test == 0 {
                     write("__attribute__((export_name("); emit(34);
-                    j = first[label];
-                    while j < last[label] { emit(data[j]); j = j + 1; }
+                    j = text[label];
+                    while j < text[label+1] { emit(data[j]); j = j + 1; }
                     emit(34); write("))) ");
                 }
                 if result_type < 16 {
@@ -565,8 +584,8 @@ program {
                 if format { write("    decreases "); } else {
                     write("],"); emit(34); write("decreases"); emit(34); write(":"); emit(34);
                 }
-                j = first[pos-2];
-                while j < last[pos-2] { emit(data[j]); j = j+1; }
+                j = text[pos-2];
+                while j < text[pos-1] { emit(data[j]); j = j+1; }
                 if format { print(";"); } else { emit(34); }
             }
             if display && body {
@@ -791,8 +810,8 @@ program {
                     }
                     if atom == number {
                         let value = 0;
-                        i = first[a];
-                        while i < last[a] { value = value*10+(data[i]-48); i = i+1; }
+                        i = text[a];
+                        while i < text[a+1] { value = value*10+(data[i]-48); i = i+1; }
                         literal[n] = value;
                     }
                     if atom == true_kw || atom == false_kw { ty[n] = boolean; }
@@ -1070,8 +1089,8 @@ program {
                     }
                     if part == 1 && binary { write(" "); write_token = 1; }
                     if write_token {
-                        let p = first[token[n]];
-                        while p < last[token[n]] { emit(data[p]); p = p+1; }
+                        let p = text[token[n]];
+                        while p < text[token[n]+1] { emit(data[p]); p = p+1; }
                         if binary { write(" "); }
                         if op == 2 || (op == 3 && degree[n] > 0) { write("("); }
                     }
@@ -1089,8 +1108,8 @@ program {
                             let binding = arm_name[child[n]+part];
                             if binding > 0 {
                                 write("(");
-                                let p = first[binding-names];
-                                while p < last[binding-names] { emit(data[p]); p = p+1; }
+                                let p = text[binding-names];
+                                while p < text[binding-names+1] { emit(data[p]); p = p+1; }
                                 write(")");
                             }
                             write(" => ");
@@ -1283,7 +1302,7 @@ program {
 		}
                 if smt && locate {
                     if body { write(")) (ite (not (safe result"); }
-                    write(")) "); write(first[lo]*65537+last[hi-1]); print(" ");
+                    write(")) "); emit(34); write(first[lo]); emit(58); write(last[hi-1]); emit(34); print("");
                 }
                 if smt && locate == 0 {
                     if body {
@@ -1324,7 +1343,7 @@ program {
             clause = clause+1;
         }
         if smt && locate {
-            write("0");
+            emit(34); emit(34);
             j = 0;
             while j < before+after+4 { write(")"); j = j+1; }
             print("");
@@ -1392,8 +1411,8 @@ program {
                 write("if(!f"); write(id); print("())throw new Error('test failed');");
             } else {
                 write("export {f"); write(id); write(" as ");
-                j = first[label];
-                while j < last[label] { emit(data[j]); j = j+1; }
+                j = text[label];
+                while j < text[label+1] { emit(data[j]); j = j+1; }
                 print("};");
             }
         }
@@ -1401,8 +1420,8 @@ program {
             print("}");
             if test == 0 && wasm == 0 {
                 write("#define gilt_");
-                j = first[label];
-                while j < last[label] { emit(data[j]); j = j+1; }
+                j = text[label];
+                while j < text[label+1] { emit(data[j]); j = j+1; }
                 write(" f"); print(id);
             }
         }

@@ -253,6 +253,9 @@ An installed standalone stage also accepts `runtime SOURCE --backend direct
 --out NEW_DIRECTORY` on Linux x86-64 for the bootstrap language, including
 `bootstrap/compiler.gilt`. It supports fixed u64 arrays, file input and raw
 byte output. It does not support `bytes` buffers or `--verify`.
+Standalone pure builds and direct runtime builds can read files larger
+than 64 KiB. They store up to 65,536 bytes of token text, excluding
+comments and whitespace outside strings.
 Keep verified policies in separate files. The policy tools, formatter
 and LSP currently accept only their existing dialects.
 

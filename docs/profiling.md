@@ -173,7 +173,10 @@ and the [table generator](../bootstrap/tables.gilt).
 Its C target accepts integer variables, fixed arrays, expressions, branches,
 loops, line input, arguments, assertions and output. It accepts up to 65,536
 source bytes including line terminators, 32,760 tokens and 1,024 active
-variables. The compiler rejects inputs that exceed its fixed stacks.
+variables. The installed C route streams runtime source through a compactor
+before this step. It discards comments and collapses whitespace outside
+strings. The direct route stores up to 65,536 bytes of token text separately
+from the original byte offsets. Both routes still use fixed stacks.
 
 The scanner target compiles the scanner loop into the Rust expression
 included in the production parser. Each group of three numeric prints
@@ -242,7 +245,9 @@ that these stages reproduce themselves. Keep running the independent
 checks above when you edit the compiler.
 
 The [pure compiler](../bootstrap/pure.gilt) accepts up to 16,360 tokens
-and uses fixed stacks. Bodies, contracts and examples can call functions
+with 65,536 bytes of token text and uses fixed stacks. The reader processes
+one line at a time and skips whitespace and comments when storing tokens.
+Bodies, contracts and examples can call functions
 declared later. Proofs follow dependency order. Entry indices and reviewed
 source comparisons follow declaration order. It supports scalar
 types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses

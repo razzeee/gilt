@@ -143,7 +143,15 @@ class SelfHost(unittest.TestCase):
         run(second / "gilt", "runtime", second / "pure.gilt", "--backend", "direct",
             "--out", app, env=env, check=True)
         self.assertEqual((app / "program").read_bytes(), (self.out / "pure").read_bytes())
-        for body, error in [(" " * 65536, "invalid or unsupported runtime program"),
+        self.source.write_text(" " * 65536 + "program { print(73); }")
+        runtime = self.work / "large"
+        run(second / "gilt", "runtime", self.source, "--backend", "direct",
+            "--out", runtime, env=env, check=True)
+        self.assertEqual(run(runtime / "program", env=env, check=True).stdout, "73\n")
+        self.source.write_text("//" + "a"*131072 + "\nfn f(x:u8)->u8 {x} test large { f(1)==1 }")
+        result = run(second / "gilt", "samples", self.source, env=env, check=True)
+        self.assertIn("examples passed: 1", result.stdout)
+        for body, error in [(" " * 65536 + "x=", "invalid or unsupported runtime program"),
                             ("x=x+1;" * 4200, "cannot emit runtime program")]:
             self.source.write_text("program { let x=0;" + body + "}")
             rejected = self.work / "rejected"
@@ -152,8 +160,9 @@ class SelfHost(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn(error, result.stderr)
             self.assertFalse(rejected.exists())
-        for name in ("realpath", "sort", "awk"):
+        for name in ("realpath", "sort", "awk", "sed"):
             (tools / name).symlink_to(shutil.which(name))
+        self.check_large_source(second / "gilt", env)
         demo = self.work / "demo"
         demo.mkdir()
         (demo / transfer.name).write_bytes(transfer.read_bytes())
@@ -1353,6 +1362,7 @@ process.on('beforeExit', () => {
         config = json.loads(manifest.read_text())
         for policy, text, code in [
                 ("denyImplementationComments", "//! Module\n\n/// Check seven.\n", None),
+                ("denyImplementationComments", "/// " + "x"*65537 + "\n", None),
                 ("denyImplementationComments", "// Note\n", "implementation-comment"),
                 ("denyComments", "/// Check seven.\n", "comment-forbidden")]:
             manifest.write_text(json.dumps(config | {"lint": {policy: True}}))
@@ -1803,6 +1813,54 @@ process.on('beforeExit', () => {
                 self.assertEqual(error["source"], str(self.source))
                 self.assertEqual(error["expression"], "(result < sender)")
                 self.assertEqual(error["start"], changed.index("(result < sender)"))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_large_source(self):
+        self.check_large_source(self.tool)
+
+    def check_large_source(self, tool, env=None):
+        reviewed = "fn answer(x:u8)->u8 ensures result==42; {42}"
+        self.trusted.write_text(reviewed)
+        args = ("build", self.source, "--baseline", self.trusted, "--backend", "direct")
+        for size in (65535, 65536, 65537, 196609):
+            candidate = reviewed.rjust(size)
+            self.source.write_text(candidate)
+            output = self.work / str(size)
+            run(tool, *args, "--out", output, env=env, check=True)
+            self.assertEqual(run(output / "program", input="0 7\n", env=env, check=True).stdout, "42\n")
+            self.assertEqual(json.loads((output / "build.json").read_text())["source_sha256"],
+                             hashlib.sha256(candidate.encode()).hexdigest())
+        rejected = self.work / "truncated"
+        self.source.write_text(candidate[:-1])
+        failed = run(tool, *args, "--out", rejected, env=env)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("unmatched delimiter", failed.stderr)
+        self.assertFalse(rejected.exists())
+        self.source.write_text(candidate.replace("{42}", "{41}"))
+        failed = run(tool, *args, "--out", rejected, "--json", env=env)
+        self.assertEqual(failed.returncode, 2)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        start = candidate.index("result==42")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+10, "result==42"))
+        self.assertFalse(rejected.exists())
+        candidate = "fn answer(x:u8)->u8 ensures result==42; {" + "0"*65536 + "42}"
+        self.source.write_text(candidate)
+        result = run(tool, *args, "--out", rejected, env=env)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("token storage exhausted", result.stderr)
+        self.assertFalse(rejected.exists())
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_large_runtime_source(self):
+        self.source.write_text('program { //' + 'x'*131072 + '\nprint("a  // b"); }')
+        for backend in ("c", "direct"):
+            output = self.work / backend
+            run(self.tool, "runtime", self.source, "--backend", backend, "--out", output, check=True)
+            self.assertEqual(run(output / "program", check=True).stdout, "a  // b\n")
 
     def test_installed_counterexample(self):
         reviewed = (f"fn balance(n:u64)->u64 requires n=={MAX}; "

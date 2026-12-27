@@ -65,6 +65,8 @@ mv, rm, timeout and wc. Source diagnostics use awk. Proof failures also use sed.
 Use --json for source diagnostics with zero-based byte ranges (end excluded).
 Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
+Pure sources can exceed 64 KiB. Up to 16,360 tokens and 65,536 bytes of
+token text fit. Whitespace and comments do not count toward token storage.
 
 Direct builds on Linux x86-64 accept up to 256 functions.
 Helpers may follow callers. Entry indices follow source order, start at zero and skip tests.
@@ -144,7 +146,7 @@ compile_direct() {
     "$root/scan" "$1" 0 1 > "$tmp/events"
     if ! "$root/lower" "$1" "$tmp/events" > "$tmp/words"; then
         if read -r reason < "$tmp/words"; then
-            case "$reason" in "unsupported token at bytes "*) die "${3:-$1}: $reason" ;; esac
+            case "$reason" in "unsupported token at bytes "*|"token storage exhausted") die "${3:-$1}: $reason" ;; esac
         fi
         die "direct: invalid or unsupported runtime program: ${3:-$1}"
     fi
@@ -161,9 +163,14 @@ bootstrap_c() {
     compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
-    for tool in scan rules tables pure elf lower baseline samples project; do
-        compile "$dir/compiler" "$dir/$tool.gilt" "$dir/$tool"
-        "$tmp/first" "$dir/$tool.gilt" c > "$tmp/first.c"
+    for tool in project scan rules tables pure elf lower baseline samples; do
+        code=$dir/$tool.gilt
+        if [ "$tool" != project ]; then
+            "$dir/project" compact "$code" > "$tmp/compact" || die "cannot compact $tool"
+            code=$tmp/compact
+        fi
+        compile "$dir/compiler" "$code" "$dir/$tool"
+        "$tmp/first" "$code" c > "$tmp/first.c"
         cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
     done
 }
@@ -231,9 +238,16 @@ diagnostic() {
             return q "\""
         }
         BEGIN {for (i=0;i<32;i++) escape[sprintf("%c",i)]=sprintf("\\u%04x",i)}
-        {text=text $0 "\n"}
+        {
+            next_line=pos+length($0)+1
+            if (start<next_line && pos<end) {
+                lo=start>pos?start:pos
+                hi=end<next_line?end:next_line
+                expr=expr substr($0 "\n",lo-pos+1,hi-lo)
+            }
+            pos=next_line
+        }
         END {
-            expr=substr(text,start+1,end-start)
             if (json) {
                 printf "{\"status\":\"failed\",\"diagnostics\":[{\"source\":%s,\"message\":%s,\"start\":%d,\"end\":%d,\"expression\":%s",
                     quote(ENVIRON["file"]),quote(ENVIRON["reason"]),start,end,quote(expr)
@@ -331,13 +345,13 @@ proof_witness() {
     awk -v row="$row" -v names="$params" '
         BEGIN {count=split(names,p," ")}
         NR==row {sat=$0=="sat"}
-        NR==row+1 && /^\(\(location [0-9]+\)\)$/ {span=substr($2,1,length($2)-2)}
+        NR==row+1 && /^\(\(location "[0-9]+:[0-9]+"\)\)$/ {split(substr($2,2,length($2)-4),span,":")}
         NR>row+1 && /^\(\(x[0-9]+ [0-9]+\)\)$/ && $1=="((x" n+0 {
             args=args " " p[++n] "=" substr($2,1,length($2)-2)
         }
         END {
-            if (!sat || !span || n+0!=count || NR!=row+1+count) exit 1
-            print int(span/65537),span%65537,args
+            if (!sat || !span[2] || n+0!=count || NR!=row+1+count) exit 1
+            print span[1],span[2],args
         }' "$tmp/values" > "$tmp/witness" || return 1
     read -r start end inputs < "$tmp/witness"
 }
@@ -1466,7 +1480,9 @@ case ${1:-} in
                 ;;
             c)
                 runtime=$root/runtime.c
-                compile "$root/compiler" "$tmp/input" "$tmp/out/program"
+                "$root/project" compact "$tmp/input" > "$tmp/compact" ||
+                    die "$source: invalid runtime source or compact source storage exhausted"
+                compile "$root/compiler" "$tmp/compact" "$tmp/out/program"
                 ;;
             *) die "unsupported backend $backend" ;;
         esac

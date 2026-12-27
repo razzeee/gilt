@@ -829,8 +829,13 @@ cmp bootstrap/compiler.in compiler.c
 to the exact bytes of the reviewed C seed. This checks one translation.
 The standalone command retains runtime checks and skips source proofs.
 It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
-`arg_is`, `write`, `print` and `emit(value)`. The source must fit in
-64 KiB including line endings. The emitter can store up to two 64 KiB
+`arg_is`, `write`, `print` and `emit(value)`. Both direct runtime builds
+and pure builds read source files larger than 64 KiB. They store up to
+65,536 bytes of token text. Comments and whitespace outside strings do
+not count. The GCC route for `runtime` fits 65,535 bytes after removing
+comments and collapsing whitespace outside strings.
+
+The direct emitter can store up to two 64 KiB
 blocks of code and headers. Each instruction and its literal data must fit
 in the current block. Omit `--backend direct` to use GCC.
 
