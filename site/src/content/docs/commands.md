@@ -89,7 +89,9 @@ tests and include retried trusted failures with `--failed`.
 A filtered pass covers only the selected tests. Add `--show-output`
 to see each passing expression. `second/gilt test demo --failed` retries
 failures from the last completed run. Listing leaves `.gilt/failed.json`
-unchanged. A missing retry ID fails the run.
+unchanged. A missing retry ID fails the run. Reserve `.gilt/failed.json`
+for retry state. Tests refuse to overwrite a reviewed input or a retry
+file that changed during the run.
 
 The installed stage also checks the separate files in `verify.examples`.
 Each must contain at least one test and no functions. Candidate filters

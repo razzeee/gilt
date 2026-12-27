@@ -314,6 +314,17 @@ program {
         assert(hash == 0);
         emit(93);
     }
+    if arg_is(1,"results") {
+        lines(2) {
+            let i = 0;
+            while i < length {
+                assert(byte(i) != 0);
+                emit(byte(i));
+                i = i+1;
+            }
+            emit(10);
+        }
+    }
     if arg_is(1,"utf8") {
         lines(2) {
             let i = 0;

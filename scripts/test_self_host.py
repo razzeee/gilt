@@ -1645,6 +1645,24 @@ process.on('beforeExit', () => {
                                  "--backend", "direct", "--json", cwd=self.work)
                     self.assertEqual(result.returncode, 3, result)
                     self.assertFalse(self.out.exists())
+        samples.write_text('#!/bin/sh\n"$(dirname "$0")/runner" "$@" | sed "s/^success$/succ\\\\x00ess/"\n')
+        self.assertEqual(run(tool, "verify", cwd=self.work).returncode, 3)
+        samples.write_text("#!/bin/sh\nexit 0\n")
+        self.assertEqual(run(tool, "test", cwd=self.work).returncode, 3)
+
+    def test_retry_rejects_concurrent_state_creation(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        tool = shutil.copytree(self.tool.parent, self.work / "stage") / "gilt"
+        state = self.work / ".gilt/failed.json"
+        state.parent.mkdir(exist_ok=True)
+        samples = tool.with_name("samples")
+        samples.rename(tool.with_name("runner"))
+        samples.write_text('#!/bin/sh\necho \'["other::failed"]\' > .gilt/failed.json\n'
+                           'exec "$(dirname "$0")/runner" "$@"\n')
+        samples.chmod(0o755)
+        result = run(tool, "test", cwd=self.work)
+        self.assertEqual(state.read_text(), '["other::failed"]\n')
+        self.assertEqual(result.returncode, 3)
 
     def test_runtime_c_identity_includes_compactor(self):
         tool = shutil.copytree(self.tool.parent, self.work / "stage") / "gilt"

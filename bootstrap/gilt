@@ -829,16 +829,20 @@ save_failures() (
     saved=$(mktemp failed.XXXXXXXX) || exit 1
     trap 'rm -f -- "$saved"' EXIT
     "$root/project" failures "$tmp/sorted" > "$saved" || exit 1
+    mkdir failed.lock || exit 1
+    trap 'rm -f -- "$saved"; rm -d -- failed.lock/' EXIT
     if [ -f "$tmp/manifest" ]; then
         cmp -s "$tmp/manifest" "$project/gilt.json" || exit 1
     else
         [ ! -e "$project/gilt.json" ] || exit 1
     fi
     [ . -ef "$cache" ] && retry_safe || exit 1
-    if [ -e failed.json ]; then
-        [ -f failed.json ] && "$root/baseline" failed.json failed >/dev/null || exit 1
+    if [ -f "$tmp/prior" ]; then
+        [ -f failed.json ] && cmp -s "$tmp/prior" failed.json || exit 1
+        mv -T -- "$saved" failed.json
+    else
+        mv -Tn -- "$saved" failed.json && [ ! -e "$saved" ]
     fi
-    mv -T -- "$saved" failed.json
 )
 project_policy() {
     read_policy
@@ -980,24 +984,23 @@ project_proof() {
 run_examples() {
     timeout 10 "$root/samples" "$2" "$tmp/examples" project "$4" "$5" "$tmp/filter" "$6" > "$tmp/tests" ||
         check_finish 3 "cannot run $1 examples for $id"
-    : > "$tmp/identities"
-    if [ "$cmd" = verify ]; then
-        pure "$2" "$3" test-ids "$4" > "$tmp/identities" || check_finish 3 "cannot list examples for $id"
-        LC_ALL=C awk '{print}' "$tmp/tests" > "$tmp/normalized"
-        cmp -s "$tmp/tests" "$tmp/normalized" || check_finish 3 "truncated example result for $id"
-    fi
+    pure "$2" "$3" test-ids "$4" > "$tmp/identities" || check_finish 3 "cannot list examples for $id"
+    "$root/project" results "$tmp/tests" > "$tmp/normalized" && cmp -s "$tmp/tests" "$tmp/normalized" ||
+        check_finish 3 "malformed example result for $id"
     exec 4< "$tmp/identities"
     while IFS= read -r outcome; do
         IFS= read -r name || check_finish 3 "missing example ID for $id"
-        if [ "$cmd" = verify ]; then
-            IFS= read -r identity <&4 && [ "$identity" = "$name" ] ||
-                check_finish 3 "unexpected example ID for $id: $name"
-            case "$outcome" in success|failure) ;; *) check_finish 3 "invalid example result for $name" ;; esac
-        fi
+        IFS= read -r identity <&4 && [ "$identity" = "$name" ] ||
+            check_finish 3 "unexpected example ID for $id: $name"
         if [ "$outcome" = filtered ]; then
+            [ "$5" != all ] || check_finish 3 "unexpected filtered example for $name"
             if [ "$1" = candidate ]; then filtered=$((filtered+1)); fi
             continue
         fi
+        case "$6:$outcome" in
+            run:success|run:failure|show:shown|show:failure|list:listed) ;;
+            *) check_finish 3 "invalid example result for $name" ;;
+        esac
         if [ "$1" = candidate ]; then
             selected=$((selected+1))
             if [ "$cmd" = verify ]; then
@@ -1012,6 +1015,7 @@ run_examples() {
         printf '%s\n' "$name" >> "$tmp/ran"
         if [ "$outcome" = shown ]; then
             read -r count || check_finish 3 "incomplete test result"
+            case "$count" in ''|*[!0-9]*|0*|??????????*) check_finish 3 "invalid output count" ;; esac
             printf '%s\n' "$count" >> "$tmp/rows"
             while [ "$count" -gt 0 ]; do
                 IFS= read -r text || check_finish 3 "incomplete test output"
@@ -1195,7 +1199,7 @@ project_check() {
     incomplete=0
     if [ "$cmd" != check ]; then
         operation=tests
-        for tool in timeout mkdir mv cat; do
+        for tool in timeout mkdir mv cat cmp; do
             command -v "$tool" >/dev/null 2>&1 || check_finish 3 "$cmd: missing $tool"
         done
         [ -x "$root/samples" ] || check_finish 3 "$cmd: missing samples"
@@ -1218,12 +1222,18 @@ project_check() {
                 } < "$tmp/mappings"
             fi
             retry_safe || check_finish 2 "unsafe retry path: $state"
+            if [ -e "$state" ]; then
+                [ -f "$state" ] && cp -- "$state" "$tmp/prior" || check_finish 3 "cannot read $state"
+                "$root/baseline" "$tmp/prior" failed >/dev/null 2>&1 || check_finish 2 "invalid failed.json"
+            fi
         fi
         : > "$tmp/failed"
         : > "$tmp/ran"
         if [ "$selector" = --failed ]; then
-            [ -f "$state" ] && [ ! -L "$state" ] || check_finish 2 "no previous test run"
-            "$root/baseline" "$state" failed > "$tmp/filter" 2>/dev/null || check_finish 2 "invalid failed.json"
+            previous=$state
+            if [ "$action" = run ]; then previous=$tmp/prior; fi
+            [ -f "$previous" ] && [ ! -L "$previous" ] || check_finish 2 "no previous test run"
+            "$root/baseline" "$previous" failed > "$tmp/filter" 2>/dev/null || check_finish 2 "invalid failed.json"
         fi
     fi
     while IFS= read -r source; do
