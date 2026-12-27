@@ -857,14 +857,8 @@ program {
                             slot = enclosing[left[arm_owner[slot]]];
                         }
                         if slot > 0 {
-                            let owner = arm_owner[slot];
-                            let subject = child[owner];
-                            while operator[subject] == if_kw { subject = child[subject]+1; }
-                            let t = ty[subject];
-                            assert(t > 0 && t < 16);
                             operator[n] = 5;
-                            index[n] = owner;
-                            if branch_tag[slot] { ty[n] = scalar[t%4]; } else { ty[n] = scalar[t/4]; }
+                            index[n] = slot;
                         } else {
                             i = 0;
                             while i < count && param_name[begin+i] != atom { i = i+1; }
@@ -895,6 +889,16 @@ program {
                 if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" type mismatch"); }
                 let op = operator[n];
                 let base = child[n];
+                if op == 5 {
+                    let slot = index[n];
+                    index[n] = arm_owner[slot];
+                    let subject = child[index[n]];
+                    while operator[subject] == if_kw { subject = child[subject]+1; }
+                    let t = ty[subject];
+                    assert(t > 0 && t < 16);
+                    if branch_tag[slot] { ty[n] = scalar[t%4]; } else { ty[n] = scalar[t/4]; }
+                    if spec && (ty[n] == small || ty[n] == wide) { ty[n] = 0; }
+                }
                 if op == 33 { assert(ty[base] == boolean); ty[n] = boolean; }
                 if degree[n] >= 2 && op != 2 {
                     if op == if_kw { assert(ty[base] == boolean); base = base+1; }

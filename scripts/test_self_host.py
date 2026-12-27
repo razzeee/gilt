@@ -2411,10 +2411,11 @@ process.on('beforeExit', () => {
         self.assertIn("broken", failed.stderr)
 
     def test_match_scrutinee_and_identifier(self):
-        for expression in ["(x)", "if b { x } else { None }"]:
+        for expression in ["(x)", "if b { x } else { None }", "if b { x } else { x }"]:
+            arm = "match(n)" if expression == "(x)" else "n"
             self.source.write_text(
                 "fn match(n:u8)->u8 { n } fn read(x:Option<u8>,b:bool)->u8 { "
-                f"match {expression} {{ Some(n)=>match(n), None=>0 }} }} "
+                f"match {expression} {{ Some(n)=>{arm}, None=>0 }} }} "
                 "test value { read(Some(7),true)==7 }")
             run(self.tool, "samples", self.source, check=True)
 
