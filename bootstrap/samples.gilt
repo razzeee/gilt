@@ -1,0 +1,369 @@
+program {
+    let data[65536];
+    let size = 0;
+    lines(1) {
+        let i = 0;
+        while i < length { data[size] = byte(i); size = size+1; i = i+1; }
+        data[size] = 10;
+        size = size+1;
+    }
+    let op[32768];
+    let operand[32768];
+    let child[32768];
+    let degree[32768];
+    let limit[32768];
+    let owner[32768];
+    let entry[16384];
+    let measure[32768];
+    let body[32768];
+    let end[32768];
+    let next[32768];
+    let bound[16384];
+    let second[16384];
+    let tests[16384];
+    let start[32768];
+    let stop[32768];
+    let lo[32768];
+    let hi[32768];
+    let count = 0;
+    let functions = 0;
+    let params = 0;
+    let f = 0;
+    let root = 0;
+    let nodes = 0;
+    let row[5];
+    lines(2) {
+        let i = 0;
+        let j = 0;
+        while j < 5 {
+            let x = 0;
+            assert(i < length);
+            while i < length && byte(i) != 32 { x = x*10+(byte(i)-48); i = i+1; }
+            row[j] = x;
+            i = i+1;
+            j = j+1;
+        }
+        let code = row[0];
+        if code == 6 {
+            f = nodes;
+            entry[functions] = f;
+            functions = functions+1;
+            operand[f] = row[1];
+            measure[f] = row[1]+row[2];
+            body[f] = row[3];
+            end[f] = row[3]+row[4]+1;
+            op[f] = code;
+            nodes = nodes+1;
+        } else {
+            if code == 8 {
+                tests[count] = f;
+                count = count+1;
+                start[f] = row[1]; stop[f] = row[2];
+                lo[f] = row[3]; hi[f] = row[4];
+            } else {
+                if code == 9 {
+                    bound[params] = row[1];
+                    second[params] = row[2];
+                    params = params+1;
+                } else {
+                    if code == 7 {
+                        root = nodes;
+                        next[root] = root+row[1];
+                    } else {
+                        op[nodes] = code;
+                        owner[nodes] = f;
+                        operand[nodes] = row[1];
+                        if code == 5 { operand[nodes] = root+row[1]; }
+                        child[nodes] = root+row[2];
+                        degree[nodes] = row[3];
+                        limit[nodes] = row[4];
+                        nodes = nodes+1;
+                    }
+                }
+            }
+        }
+    }
+    let stack[32768];
+    let cursor[32768];
+    let clause[32768];
+    let stepped[32768];
+    let replay[32768];
+    let pending[32768];
+    let mark[32768];
+    let arg_value[16384];
+    let arg_tag[16384];
+    let value[32768];
+    let tag[32768];
+    let big[32768];
+    let digits[65536];
+    let used = 1;
+    let maximum = 18446744073709551615;
+    let passed = 0;
+    while passed < count {
+        let test = tests[passed];
+        let ok = 1;
+        stack[0] = test;
+        cursor[test] = 0;
+        let depth = 1;
+        while depth > 0 && ok {
+            let n = stack[depth-1];
+            let code = op[n];
+            let a = child[n];
+            let b = a+1;
+            let k = cursor[n];
+            let id = operand[n];
+            let push = 0;
+            let done = 1;
+            if code == 6 {
+                if k == 0 { clause[n] = n+1; mark[n] = used; } else {
+                    let r = clause[n];
+                    if k == body[n]+1 {
+                        value[n] = value[r]; tag[n] = tag[r];
+                    } else { ok = value[r]; }
+                    used = mark[n];
+                    clause[n] = next[r];
+                }
+                if k < end[n] { push = clause[n]+1; } else {
+                    if stepped[n] && end[n] > body[n]+1 {
+                        let call = pending[n];
+                        if replay[n] == 0 { call = stack[depth-2]+1; replay[n] = 1; }
+                        if call {
+                            let j = 0;
+                            while j < degree[call-1] {
+                                arg_value[id+j] = value[child[call-1]+j];
+                                j = j+1;
+                            }
+                            pending[n] = 0;
+                            cursor[n] = 0;
+                            done = 0;
+                        }
+                    }
+                }
+            } else {
+                let branch = code == 26982 || code == 4;
+                let skip = 0;
+                if k == 1 {
+                    skip = (code == 9766 && value[a] == 0) || (code == 31868 && value[a] == 1);
+                }
+                if k < degree[n] && skip == 0 {
+                    push = a+k+1;
+                    if branch && k == 1 {
+                        if code == 4 { push = b+tag[a]+1; } else { push = b+(value[a] == 0)+1; }
+                        cursor[n] = 2;
+                    }
+                } else {
+                    big[n] = 0;
+                    tag[n] = 0;
+                    let copy = 0;
+                    if code == 256 { value[n] = id; }
+                    if code == 1 { value[n] = arg_value[id]; tag[n] = arg_tag[id]; }
+                    if code == 10 { copy = owner[n]+1; }
+                    if code == 5 { value[n] = value[child[id]]; }
+                    if code == 3 {
+                        tag[n] = id;
+                        value[n] = 0;
+                        if degree[n] { value[n] = value[a]; big[n] = big[a]; }
+                    }
+                    if code == 2 {
+                        let callee = entry[id];
+                        let tail = callee == owner[n];
+                        if k > degree[n] || (tail && replay[callee]) {
+                            if tail { pending[callee] = n+1; }
+                            copy = callee+1;
+                        } else {
+                            let p = operand[callee];
+                            if tail { ok = value[a+(measure[callee]-p)] < arg_value[measure[callee]]; }
+                            let j = 0;
+                            while j < degree[n] && ok {
+                                let max = bound[p+j];
+                                if tag[a+j] { max = second[p+j]; }
+                                ok = big[a+j] == 0 && value[a+j] <= max;
+                                arg_value[p+j] = value[a+j]; arg_tag[p+j] = tag[a+j];
+                                j = j+1;
+                            }
+                            if tail {
+                                stepped[callee] = 1;
+                                while stack[depth-1] != callee { depth = depth-1; }
+                                used = mark[callee];
+                                cursor[callee] = 0;
+                                done = 0;
+                            } else {
+                                stepped[callee] = 0;
+                                replay[callee] = 0;
+                                push = callee+1;
+                            }
+                        }
+                    }
+                    if branch || code == 9766 || code == 31868 { copy = stack[depth]+1; }
+                    if copy {
+                        value[n] = value[copy-1]; tag[n] = tag[copy-1]; big[n] = big[copy-1];
+                    }
+                    if code == 33 { value[n] = value[a] == 0; }
+                    if degree[n] == 2 && code != 2 && code != 9766 && code != 31868 {
+                        let x = value[a];
+                        let y = value[b];
+                        let arithmetic = code == 43 || code == 45 || code == 42 || code == 47 || code == 37;
+                        let less = x < y;
+                        let equal = x == y;
+                        if arithmetic && limit[n] {
+                            if code == 43 { ok = x <= maximum-y; if ok { value[n] = x+y; } }
+                            if code == 45 { ok = x >= y; if ok { value[n] = x-y; } }
+                            if code == 42 { ok = y == 0 || x <= maximum/y; if ok { value[n] = x*y; } }
+                            if code == 47 { ok = y != 0; if ok { value[n] = x/y; } }
+                            if code == 37 { ok = y != 0; if ok { value[n] = x%y; } }
+                            if ok { ok = value[n] <= limit[n]; }
+                        }
+                        if (arithmetic && limit[n] == 0) || big[a] || big[b] {
+                            let j = a;
+                            while j <= b {
+                                if big[j] == 0 {
+                                    big[j] = used;
+                                    let v = value[j];
+                                    digits[used] = 0;
+                                    used = used+2;
+                                    while v > 0 {
+                                        digits[used] = v%10; used = used+1; v = v/10;
+                                    }
+                                    digits[big[j]+1] = used-(big[j]+2);
+                                }
+                                j = j+1;
+                            }
+                            let l = big[a];
+                            let r = big[b];
+                            let m = digits[l+1];
+                            let h = digits[r+1];
+                            let smaller = m < h;
+                            equal = m == h;
+                            j = m;
+                            while equal && j > 0 {
+                                j = j-1;
+                                smaller = digits[l+2+j] < digits[r+2+j];
+                                equal = digits[l+2+j] == digits[r+2+j];
+                            }
+                            let negative = digits[l];
+                            let other = digits[r];
+                            less = smaller;
+                            if negative { less = smaller == 0 && equal == 0; }
+                            if negative != other { equal = 0; less = negative; }
+                            if arithmetic {
+                                let out = used;
+                                let z = out+2;
+                                let len = m+h+1;
+                                j = 0;
+                                while j < len { digits[z+j] = 0; j = j+1; }
+                                if code == 43 || code == 45 {
+                                    if code == 45 { other = other == 0; }
+                                    if smaller {
+                                        let tmp = l; l = r; r = tmp;
+                                        tmp = m; m = h; h = tmp;
+                                        tmp = negative; negative = other; other = tmp;
+                                    }
+                                    len = m+1;
+                                    let carry = 0;
+                                    j = 0;
+                                    while j < m {
+                                        let v = digits[l+2+j];
+                                        let w = 0;
+                                        if j < h { w = digits[r+2+j]; }
+                                        if negative == other {
+                                            v = v+w+carry; carry = v/10;
+                                        } else {
+                                            v = v+10-w-carry; carry = v < 10;
+                                        }
+                                        digits[z+j] = v%10;
+                                        j = j+1;
+                                    }
+                                    digits[z+m] = carry;
+                                }
+                                if code == 42 {
+                                    negative = negative != other;
+                                    j = 0;
+                                    while j < m {
+                                        let i = 0;
+                                        let carry = 0;
+                                        while i < h {
+                                            let v = digits[z+j+i]+digits[l+2+j]*digits[r+2+i]+carry;
+                                            digits[z+j+i] = v%10; carry = v/10;
+                                            i = i+1;
+                                        }
+                                        digits[z+j+h] = carry;
+                                        j = j+1;
+                                    }
+                                }
+                                if code == 47 || code == 37 {
+                                    ok = h > 0;
+                                    let rem = z+m;
+                                    j = m;
+                                    while ok && j > 0 {
+                                        j = j-1;
+                                        let i = h;
+                                        while i > 0 { digits[rem+i] = digits[rem+i-1]; i = i-1; }
+                                        digits[rem] = digits[l+2+j];
+                                        let subtract = 1;
+                                        while subtract {
+                                            i = h;
+                                            while i > 0 && digits[rem+i-1] == digits[r+1+i] { i = i-1; }
+                                            subtract = digits[rem+h] || i == 0 || digits[rem+i-1] > digits[r+1+i];
+                                            if subtract {
+                                                digits[z+j] = digits[z+j]+1;
+                                                let borrow = 0;
+                                                i = 0;
+                                                while i < h {
+                                                    let v = digits[rem+i]+10-digits[r+2+i]-borrow;
+                                                    digits[rem+i] = v%10; borrow = v < 10;
+                                                    i = i+1;
+                                                }
+                                                digits[rem+h] = digits[rem+h]-borrow;
+                                            }
+                                        }
+                                    }
+                                    len = m;
+                                    if code == 47 { negative = negative != other; } else {
+                                        len = h;
+                                        j = 0;
+                                        while j < h { digits[z+j] = digits[rem+j]; j = j+1; }
+                                    }
+                                }
+                                while len > 0 && digits[z+len-1] == 0 { len = len-1; }
+                                digits[out] = negative && len > 0;
+                                digits[out+1] = len;
+                                used = z+len;
+                                big[n] = out;
+                                if digits[out] == 0 {
+                                    let v = 0;
+                                    j = len;
+                                    while j > 0 && v <= (maximum-digits[z+j-1])/10 {
+                                        j = j-1;
+                                        v = v*10+digits[z+j];
+                                    }
+                                    if j == 0 { big[n] = 0; value[n] = v; }
+                                }
+                            }
+                        }
+                        if code == 15677 { value[n] = equal; }
+                        if code == 8509 { value[n] = equal == 0; }
+                        if code == 60 { value[n] = less; }
+                        if code == 62 { value[n] = less == 0 && equal == 0; }
+                        if code == 15421 { value[n] = less || equal; }
+                        if code == 15933 { value[n] = less == 0; }
+                    }
+                }
+            }
+            if push {
+                cursor[n] = cursor[n]+1;
+                stack[depth] = push-1;
+                cursor[push-1] = 0;
+                depth = depth+1;
+            } else { if done { depth = depth-1; } }
+        }
+        if ok == 0 || value[test] == 0 {
+            write("test ");
+            let i = start[test];
+            while i < stop[test] { emit(data[i]); i = i+1; }
+            write(" failed at bytes "); write(lo[test]); write(".."); print(hi[test]);
+            assert(0);
+        }
+        passed = passed+1;
+    }
+    write("examples passed: "); print(passed);
+}

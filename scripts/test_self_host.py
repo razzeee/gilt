@@ -96,7 +96,7 @@ class SelfHost(unittest.TestCase):
             other = second / path.name
             self.assertTrue(path.read_bytes() == other.read_bytes(), path.name)
             self.assertEqual(os.access(path, os.X_OK), os.access(other, os.X_OK), path.name)
-        for name in "scan rules tables compiler pure lower elf baseline".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -115,6 +115,8 @@ class SelfHost(unittest.TestCase):
                 self.assertFalse(output.exists())
         app = self.work / "next"
         transfer = ROOT / "examples/transfer.proof"
+        examples = run(second / "gilt", "samples", transfer, env=env, check=True)
+        self.assertIn("examples passed: 7", examples.stdout)
         reviewed = transfer.with_suffix(".contracts.json")
         original = reviewed.read_bytes()
         self.source.write_bytes(transfer.read_bytes())
@@ -583,6 +585,59 @@ class SelfHost(unittest.TestCase):
         self.assertEqual(run(self.out / "program", input="1 256\n").returncode, 4)
         self.assertNotEqual(self.build().returncode, 0)
         run("node", self.out / "program.mjs", check=True)
+
+    def test_installed_transfer_examples(self):
+        env = dict(self.direct_env(), GILT_Z3="/missing")
+        source = (ROOT / "examples/transfer.proof").read_text()
+        self.source.write_text(source)
+        command = (self.tool, "samples", self.source)
+        passed = run(*command, env=env, check=True)
+        self.assertIn("examples passed: 7", passed.stdout)
+        self.assertNotIn("solver checks", passed.stdout)
+        for args in [("test", self.source), ("check", self.source),
+                     ("samples", self.source, "--exhaustive")]:
+            rejected = run(self.tool, *args, env=env)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertNotIn("examples passed", rejected.stdout)
+        broken = source.replace("== 20))", "== 21))", 1)
+        self.source.write_text(broken)
+        failed = run(*command, env=env)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn(str(self.source), failed.stderr)
+        self.assertIn("test denied_authorization", failed.stderr)
+        start = broken.index("((debit", broken.index("test denied_authorization"))
+        end = broken.index("\n", start)
+        self.assertIn(f"bytes {start}..{end}", failed.stderr)
+        self.assertNotIn("examples passed", failed.stdout)
+
+    def test_sample_execution(self):
+        env = dict(self.direct_env(), GILT_Z3="/missing")
+        command = (self.tool, "samples", self.source)
+        for name in ("tail.gilt", "unions.gilt", "recovery.proof"):
+            self.source.write_bytes((ROOT / "examples" / name).read_bytes())
+            run(*command, env=env, check=True)
+        source = """
+        fn identity(x:u64)->u64
+            requires x>0;
+            ensures result*result/x==x;
+            ensures (0-x)%2==0-1;
+            ensures (0-x)/2==0-9223372036854775807;
+            ensures x+1>x;
+        { x }
+        fn inc(x:u8)->u8 requires x>0; { x+1 }
+        fn down(n:u8)->u8 ensures result==n; decreases n;
+        { if n==0 { 0 } else { down(n-1) } }
+        test wide { identity(18446744073709551615)==18446744073709551615 }
+        test guarded { true || inc(255)==0 }
+        """
+        self.source.write_text(source)
+        run(*command, env=env, check=True)
+        for expr in ("inc(255)==0", "inc(0)==1", "identity(2)==2", "1/0==0", "down(1)==0"):
+            with self.subTest(expr=expr):
+                self.source.write_text(source + "test unsafe { " + expr + " }")
+                failed = run(*command, env=env)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("test unsafe", failed.stderr)
 
     def test_examples_are_not_proofs(self):
         source = "fn f(x:u8)->u8 ensures result==x; {0} test zero { f(0)==0 }"

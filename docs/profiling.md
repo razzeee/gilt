@@ -247,14 +247,23 @@ types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses
 files with comments. Use the Rust compiler for projects, modular proofs,
 editor commands and `runtime --verify`.
 
+Run the named examples without Node, Z3 or a native toolchain:
+
+```sh
+second/gilt samples examples/transfer.proof
+```
+
+`samples` executes the seven tests and checks contracts on the calls they
+make. A failed test reports its name and the byte range of its expression.
+Use the production compiler for exhaustive `check` or `test` on a file.
+
 With Node, Clang with Wasm multivalue support and `wasm-ld` installed:
 
 ```sh
-second/gilt samples examples/recovery.proof
 second/gilt build examples/recovery.proof --baseline examples/recovery.contracts.json --target all --out app
 ```
 
-`samples` executes examples in Node. `build` checks the reviewed contracts
+`build` checks the reviewed contracts
 and requires a complete Z3 proof before it emits `program`, `program.mjs`
 and `program.wasm`. A reviewed source file also protects the example
 expressions. The [standalone baseline checker](../bootstrap/baseline.gilt)

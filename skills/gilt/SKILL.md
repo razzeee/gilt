@@ -18,8 +18,10 @@ In the compiler checkout, run `bootstrap/gilt bootstrap first` and
 directories. Run `second/gilt prove examples/transfer.proof --baseline
 examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
-needs Node. `samples` runs examples in Node. The standalone formatter
-refuses files with comments.
+needs Node. `second/gilt samples examples/transfer.proof` runs the seven
+named examples without Node, Z3 or external compilers. It checks only
+the calls those examples make. Use the production compiler for exhaustive
+single-file checks. The standalone formatter refuses files with comments.
 Use the Cargo build for project commands and `runtime --verify`.
 
 On Linux x86-64, `first/gilt rebuild second --backend direct` builds the

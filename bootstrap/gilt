@@ -18,6 +18,9 @@ gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
+samples runs named examples without Node or Z3. Use prove for symbolic proof.
+Exhaustive check and test require the production compiler.
+
 Direct builds on Linux x86-64 accept up to 256 scalar functions.
 Declare helpers before callers. Entry indices start at zero and skip tests.
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
@@ -102,7 +105,7 @@ bootstrap_c() {
     compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
-    for tool in scan rules tables pure elf lower baseline; do
+    for tool in scan rules tables pure elf lower baseline samples; do
         compile "$dir/compiler" "$dir/$tool.gilt" "$dir/$tool"
         "$tmp/first" "$dir/$tool.gilt" c > "$tmp/first.c"
         cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
@@ -124,10 +127,10 @@ bootstrap() {
     fi
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
-       "$root/scalar.smt2" "$root/baseline.gilt" "$runtime" "$io" "$dir/"
+       "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$runtime" "$io" "$dir/"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
-        for tool in compiler scan rules tables pure elf lower baseline; do
+        for tool in compiler scan rules tables pure elf lower baseline samples; do
             compile_direct "$dir/$tool.gilt" "$dir/$tool"
         done
         "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
@@ -315,13 +318,16 @@ case ${1:-} in
         source=$2
         tmp=$(mktemp -d)
         scan
-        tests=$(translate samples)
-        if [ "$tests" != 0 ]; then
-            cp "$root/scalar.mjs" "$tmp/tests.mjs"
-            translate js >> "$tmp/tests.mjs"
-            timeout 10 node "$tmp/tests.mjs"
-        fi
-        echo "examples passed: $tests"
+        translate samples > "$tmp/examples"
+        result=$(timeout 10 "$root/samples" "$tmp/input" "$tmp/examples") || {
+            [ -n "$result" ] || die "$source: example execution failed or timed out"
+            echo "gilt: $source: $result" >&2
+            exit 1
+        }
+        printf '%s\n' "$result"
+        ;;
+    check|test)
+        die "standalone compiler does not support exhaustive $1"
         ;;
     baseline)
         [ "$#" = 4 ] && [ "$3" = --out ] || die "expected SOURCE --out FILE"

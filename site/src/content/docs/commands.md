@@ -360,6 +360,16 @@ The standalone direct backend accepts up to 256 functions. Declare helpers
 before callers. Use `bool`, `u8` or `u64` for arguments and results. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
 with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.
+Run the seven named examples with the installed standalone compiler:
+
+```sh
+gilt samples examples/transfer.proof
+```
+
+`samples` needs no Node, Z3 or native toolchain. It checks the calls in
+the examples and reports a failed test's name and expression byte range.
+Use the production compiler for exhaustive single-file `check` and `test`.
+
 The standalone compiler checks JSON baselines without Node. This command
 checks the signatures and contracts against the reviewed snapshot, then
 asks Z3 to prove the program:

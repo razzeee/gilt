@@ -352,6 +352,18 @@ program {
                 j = j+1;
             }
         }
+        if samples {
+            write("6 "); write(begin); write(" "); write(measure); write(" "); write(before); write(" "); print(after);
+            if test {
+                write("8 "); write(first[label]); write(" "); write(last[label]); write(" ");
+                write(first[pos+1]); write(" "); print(last[close[pos]-1]);
+            }
+            j = begin;
+            while j < param_count {
+                write("9 "); write(limits[j]); write(" "); write(second[j]); print(" 0 0");
+                j = j+1;
+            }
+        }
         let pass = 1;
         if smt && tail { pass = 0; }
         let passes = 2 + (smt && tail);
@@ -767,6 +779,26 @@ program {
                     want[base] = t; want[base+1] = t;
                 }
                 n = n+1;
+            }
+            if samples {
+                write("7 "); write(nodes); print(" 0 0 0");
+                n = 0;
+                while n < nodes {
+                    let code = operator[n];
+                    let operand = index[n];
+                    if code == number { operand = literal[n]; }
+                    if code == true_kw || code == false_kw { operand = code == true_kw; code = number; }
+                    if code == result_kw { code = 10; }
+                    if code == 1 { operand = begin+operand; }
+                    let limit = 0;
+                    if body {
+                        limit = maximum;
+                        if ty[n] == small { limit = 255; }
+                    }
+                    write(code); write(" "); write(operand); write(" "); write(child[n]); write(" ");
+                    write(degree[n]); write(" "); print(limit);
+                    n = n+1;
+                }
             }
             let slot = 0;
             if direct && clause == 0 && test == 0 {
@@ -1235,7 +1267,6 @@ program {
         }
     }
     if contracts { print("}}"); }
-    if samples { print(seq-total); }
     if native && wasm == 0 {
         print("int main(void){");
         let i = 0;
