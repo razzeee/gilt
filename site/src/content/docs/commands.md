@@ -403,7 +403,12 @@ test first { choose(3, 7) == 3 }
 fn second(x: u8, y: u8) -> u8 { y }
 ```
 
-Keep the declaration order in a reviewed source baseline. Use `bool`,
+With a reviewed source baseline, moving `second` above `choose` fails the
+baseline check. A JSON baseline matches functions by name, so it allows
+that move. The move makes `second` entry 0. Both formats protect the order
+of parameters and contract clauses.
+
+Use `bool`,
 `u8` or `u64` for arguments and results. The body
 can use nested calls, literals, comparisons, `!`, `if`, `&&`, `||` and checked arithmetic
 with `+`, `-`, `*`, `/` and `%`. Omit `decreases`.

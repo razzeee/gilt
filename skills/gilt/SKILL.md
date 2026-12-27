@@ -414,7 +414,9 @@ Runtime checks remain.
   64 MiB. Check `native.cache_retained_bytes` after eviction.
   The standalone direct backend accepts up to 256 functions. Bodies, contracts
   and examples can call later functions. Entry indices follow declaration
-  order, start at zero and skip tests. Use `bool`,
+  order, start at zero and skip tests. A standalone source baseline pins
+  declaration order. JSON matches functions by name. Both protect parameter
+  and contract clause order. Use `bool`,
   `u8` or `u64` for arguments and results. The body can use nested calls,
   literals, checked arithmetic, comparisons, `!`, `if`, `&&`
   and `||`. Only evaluated branches can trap. Omit `decreases`. The executable

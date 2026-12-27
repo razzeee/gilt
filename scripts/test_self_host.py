@@ -1152,6 +1152,72 @@ process.on('beforeExit', () => {
             shutil.rmtree(self.out)
         run(self.reference(), "prove", self.source, check=True)
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_reviewed_declaration_order(self):
+        self.source.write_text("fn same(x:bool)->bool ensures result==x; ensures true; {!flip(x)} "
+                               "fn flip(x:bool)->bool {!x}")
+        helper_first = self.work / "helper-first.gilt"
+        reviews = {
+            self.trusted: (b"fn same(x:bool)->bool ensures result==x; ensures true; {!flip(x)}\n"
+                           b"fn flip(x:bool)->bool {!x}"),
+            helper_first: (b"fn flip(x:bool)->bool {!x}\n"
+                           b"fn same(x:bool)->bool ensures result==x; ensures true; {!flip(x)}"),
+        }
+        for path, content in reviews.items():
+            path.write_bytes(content)
+        mismatch = (self.source, "--baseline", helper_first)
+        failed = run(self.tool, "build", *mismatch, "--backend", "direct", "--out", self.out)
+        self.assertEqual(failed.returncode, 2)
+        self.assertFalse(self.out.exists())
+        self.assertIn("baseline mismatch at declaration 1: expected fn flip, found fn same", failed.stderr)
+        failed = run(self.tool, "prove", *mismatch, "--json")
+        self.assertEqual(failed.returncode, 2)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertIn("expected fn flip, found fn same", error["message"])
+        self.assertEqual(error["expression"], "fn same(x:bool)->bool")
+        run(self.tool, "prove", self.source, "--baseline", self.trusted, check=True)
+        self.build(("--backend", "direct"), check=True)
+        result = run(self.out / "program", input="0 1\n1 1\n", check=True)
+        self.assertEqual(result.stdout, "1\n0\n")
+        for path, content in reviews.items():
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_json_review_preserves_clause_order(self):
+        self.source.write_text("fn same(x:bool)->bool ensures result==x; ensures true; {!flip(x)} "
+                               "fn flip(x:bool)->bool {!x}")
+        snapshot = b"""{
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {
+                "flip": {"parameters": [["x","bool"]], "returns": "bool",
+                         "requires": [], "ensures": []},
+                "same": {"parameters": [["x","bool"]], "returns": "bool",
+                         "requires": [], "ensures": ["(result == x)", "true"]}
+            }
+        }"""
+        reviewed = self.work / "helper-first.json"
+        reordered = self.work / "reordered-clauses.json"
+        other = snapshot.replace(b'"(result == x)", "true"', b'"true", "(result == x)"')
+        reviewed.write_bytes(snapshot)
+        reordered.write_bytes(other)
+        failed = run(self.tool, "build", self.source, "--baseline", reordered, "--out", self.out)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("contract changed", failed.stderr)
+        self.assertFalse(self.out.exists())
+        for compiler in ("standalone", "production"):
+            with self.subTest(compiler=compiler):
+                tool = self.tool if compiler == "standalone" else self.reference()
+                run(tool, "prove", self.source, "--baseline", reviewed, check=True)
+                failed = run(tool, "prove", self.source, "--baseline", reordered)
+                if compiler == "standalone":
+                    self.assertEqual(failed.returncode, 2)
+                    self.assertIn("contract changed", failed.stderr)
+                else:
+                    self.assertEqual(failed.returncode, 1)
+                    self.assertIn("contract-changed", failed.stdout)
+                self.assertEqual(reviewed.read_bytes(), snapshot)
+                self.assertEqual(reordered.read_bytes(), other)
+
     def test_forward_call_diagnostics(self):
         for text, expression, reason in [
             ("fn f()->u8 {1} fn f()->u8 {2}", "f", "duplicate"),

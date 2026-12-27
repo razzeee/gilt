@@ -24,6 +24,8 @@ gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
 Exhaustive check and test require the production compiler.
+Reviewed source pins declaration order. JSON matches functions by name.
+Both preserve parameter and contract clause order.
 
 Build defaults to a native C executable. Repeat --target to combine outputs.
 For all, --emit exe selects native and --emit module selects web and wasm.
@@ -251,6 +253,9 @@ changed() {
                 if (mode=="current") {
                     row=FNR
                     split(trusted[FNR],old," ")
+                    if (old[1]!="" && ($1!=old[1] || $2!=old[2]))
+                        reason=sprintf("baseline mismatch at declaration %d: expected %s %s, found %s %s",
+                                       row,old[1],old[2],$1,$2)
                     for (i=1;i<=NF;i++) {
                         if ($i=="requires" || $i=="ensures" || $i=="decreases" || ($1=="test" && i==3)) clause++
                         if ($i!=old[i]) break
@@ -267,9 +272,9 @@ changed() {
                 exit
             }
         }
-        END {print start,end}' "$tmp/trusted" "$tmp/$2" "$tmp/spans" > "$tmp/location"
-    read -r start end < "$tmp/location"
-    diagnostic "$source" "$tmp/input" "$start" "$end" "$1"
+        END {print start,end,reason}' "$tmp/trusted" "$tmp/$2" "$tmp/spans" > "$tmp/location"
+    read -r start end reason < "$tmp/location"
+    diagnostic "$source" "$tmp/input" "$start" "$end" "${reason:-$1}"
 }
 verify() {
     scan
