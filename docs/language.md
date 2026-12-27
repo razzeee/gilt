@@ -316,6 +316,28 @@ parameters. The violation query size in bytes times the number of assignments
 must be at most 8,388,608. A malformed, incomplete or unused proof, a failed
 check or a limit violation gives a nonzero exit and JSON status `failed`.
 
+### Require replay before publishing a build
+
+```sh
+gilt build flag.gilt --baseline review.json --target web --out app --require-replay flag.cert
+```
+
+The Rust compiler requires exactly one call-free Boolean function in scalar
+gilt source. It runs the usual Z3 verification and checks the certificate
+again even when the proof cache answers both queries. The checker runs
+`gilt obligation --replay` in a separate process. It defaults to the current
+executable. To select a trusted copy, set `GILT_REPLAY_CHECKER` to its
+absolute path. Its bytes must match the compiler. `--replay-timeout-ms`
+accepts 0 through 60000 and defaults to 10000. Zero expires immediately.
+The certificate limits above still apply.
+
+Read `source_proof.status` and `certificate_replay` separately in stdout
+and `build.json`. `replay` records the checker, limits, trust assumptions
+and input hashes. Each artifact has its own digest, execution status and
+translation verdict. Replay covers the source obligation only. If either
+required check fails, the command publishes no output directory. An
+existing destination is always an error.
+
 ## CLI and artifacts
 
 ```sh
