@@ -161,11 +161,36 @@ contains the compiler, the standalone bootstrap sources, dependency
 licenses and a union example. To bootstrap offline, install a POSIX shell,
 GCC with binutils and libc development files, GNU coreutils, sed, cmp and
 Z3 before disconnecting. The unpacked archive needs neither Rust nor Cargo.
-Check the archive and extract it from the checkout root:
+For your own build, check the archive and extract it from the checkout root:
 
 ```sh
 (cd dist && sha256sum -c *.sha256 && tar -xzf *.tar.gz)
 ```
+
+An adjacent checksum detects corruption. Anyone who replaces the archive
+can also replace the checksum. To rehearse publisher verification on your
+build, run `bash scripts/test-linux-provenance.sh dist/*.tar.gz` at the
+revision you built. The script signs a copy of the manifest with a temporary
+OpenSSH key in the `gilt-release` namespace. It deletes the keys and copies
+on exit. The workflow produces no publisher signature for distribution.
+
+Before extracting a signed download, obtain the full expected Git revision,
+the publisher's public key and a trusted copy of `scripts/verify_linux.py`
+independently of the download. Put `gilt` followed by a space and the
+OpenSSH public key on one line in a separate `allowed_signers` file.
+Keep the archive, its `.tar.gz.json` manifest and `.tar.gz.json.sig`
+signature together. With Python 3.11 or later and OpenSSH `ssh-keygen`
+with `-Y verify` support, run offline:
+
+```sh
+python3 scripts/verify_linux.py dist/*.tar.gz --allowed-signers ./allowed_signers \
+  --revision "${EXPECTED_REVISION:?set the trusted Git revision}" \
+  --host x86_64-unknown-linux-gnu
+```
+
+Stop on any error. Success means the key authorized for `gilt` signed
+the manifest for the expected revision and compiler host, and the archive
+matches its SHA-256 digest. Independent rebuilds check the build claim.
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
 builds on one runner. A different user builds a third archive on a fresh
@@ -203,9 +228,18 @@ including the `first` directory that the bootstrap command creates.
 python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
 ```
 
-The check compares each extracted entry with the manifest and runs
+Both manifest creation and verification reject files outside the package
+inventory and scan file contents for build paths, including the checkout,
+home and temporary directories. The check compares the archive and each
+extracted entry with the manifest and runs
 `gilt --version`. Only use it with trusted builds. The manifest and checksum
 do not authenticate the publisher.
+
+Run `python3 scripts/audit_evidence.py` separately in the checkout to list
+missing `evidence/` references in Markdown by file and line. Private trials
+may be absent. These reports do not block packaging. The audit compares
+SHA-256 digests of the evidence files before and after the scan and fails
+if any file changed, appeared or disappeared.
 
 Before distribution, review `licenses.txt` in the archive. This JSON file
 lists the project tools and sources, Cargo dependencies by version and

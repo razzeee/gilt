@@ -115,9 +115,16 @@ struct View {
 }
 
 #[derive(Clone, Copy)]
+enum Access {
+    Read,
+    Write,
+    Move,
+}
+
+#[derive(Clone, Copy)]
 struct OwnerAccess {
     at: usize,
-    write: bool,
+    action: Access,
     branch: Option<usize>,
 }
 
@@ -125,14 +132,18 @@ impl View {
     fn check_use(&self, name: &str, repeated: bool, branch: Option<usize>) -> Parsed<()> {
         let Some(OwnerAccess {
             at,
-            write,
+            action,
             branch: access_branch,
         }) = self.owner_access
         else {
             return Ok(());
         };
         let kind = if self.shared { "shared" } else { "exclusive" };
-        let action = if write { "write to" } else { "read from" };
+        let action = match action {
+            Access::Read => "read from",
+            Access::Write => "write to",
+            Access::Move => "move",
+        };
         let mut context = String::new();
         if repeated {
             context.push_str(" on the next loop iteration");
@@ -168,6 +179,7 @@ struct Parser<'a> {
     bytes: BTreeSet<String>,
     budget: bool,
     buffers: Vec<String>,
+    moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
     reachable: bool,
     branch: Option<usize>,
@@ -357,6 +369,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         bytes: BTreeSet::new(),
         budget: false,
         buffers: Vec::new(),
+        moved: BTreeMap::new(),
         views: BTreeMap::new(),
         reachable: true,
         branch: None,
@@ -534,6 +547,7 @@ impl Parser<'_> {
         }
         let outer = self.vars.clone();
         let outer_bytes = self.bytes.clone();
+        let outer_buffers = self.buffers.len();
         let mut code = String::from("{\n");
         let mut steps = Vec::new();
         while !self.eat("}") {
@@ -544,6 +558,10 @@ impl Parser<'_> {
             code.push('\n');
         }
         self.finish_scope(&mut code);
+        for name in self.buffers.drain(outer_buffers..).rev() {
+            self.moved.remove(&name);
+            code += &format!("free(v_{name}); remaining+=cap_{name};\n");
+        }
         self.vars = outer;
         self.bytes = outer_bytes;
         self.depth -= 1;
@@ -557,8 +575,22 @@ impl Parser<'_> {
     }
     fn loop_body(&mut self, at: usize) -> Parsed<Block> {
         let entry = self.views.clone();
+        let moved = self.moved.clone();
         let reachable = self.reachable;
         let body = self.block()?;
+        if self.reachable
+            && let Some((name, site)) = self.moved.iter().find(|(n, _)| !moved.contains_key(*n))
+        {
+            return Err(Diagnostic::new(
+                "runtime",
+                format!(
+                    "buffer `{name}` moved at byte {site} must be restored before the next iteration of the loop at byte {at}"
+                ),
+                *site,
+                *site + name.len(),
+            ));
+        }
+        self.moved = moved;
         for (name, view) in &mut self.views {
             if self.reachable && view.last_use >= at {
                 view.check_use(name, true, self.branch)?;
@@ -570,6 +602,7 @@ impl Parser<'_> {
     }
     fn branches(&mut self, at: usize, buffer: Option<&str>) -> Parsed<(Block, Option<Block>)> {
         let entry = self.views.clone();
+        let moved = self.moved.clone();
         let outer_branch = self.branch.replace(at);
         let reachable = self.reachable;
         if let Some(name) = buffer {
@@ -579,15 +612,23 @@ impl Parser<'_> {
         let yes = self.block()?;
         if let Some(name) = buffer {
             self.buffers.pop();
+            self.moved.remove(name);
             self.vars.remove(name);
         }
         let then_reachable = std::mem::replace(&mut self.reachable, reachable);
         let then_views = std::mem::replace(&mut self.views, entry);
+        let then_moved = std::mem::replace(&mut self.moved, moved);
         let no = if self.eat("else") {
             Some(self.block()?)
         } else {
             None
         };
+        if !self.reachable {
+            self.moved.clear();
+        }
+        if then_reachable {
+            self.moved.extend(then_moved);
+        }
         self.reachable |= then_reachable;
         self.branch = outer_branch;
         for (name, view) in &mut self.views {
@@ -597,6 +638,52 @@ impl Parser<'_> {
         }
         Ok((yes, no))
     }
+    fn check_buffer(&self, name: &str) -> Parsed<()> {
+        if !self.buffers.iter().any(|n| n == name) {
+            return Err(self.error("expected a buffer owner"));
+        }
+        if let Some(site) = self.moved.get(name) {
+            return Err(self.error(&format!(
+                "buffer `{name}` moved at byte {site}; initialize it on every path before use"
+            )));
+        }
+        Ok(())
+    }
+
+    fn move_buffer(&mut self, name: String, fresh: bool, at: usize) -> Parsed<(String, Step)> {
+        if self.captured.is_some() {
+            return Err(self.error("parallel files cannot move buffers"));
+        }
+        self.expect("=")?;
+        self.expect("move")?;
+        self.expect("(")?;
+        let source = self.peek().to_owned();
+        let site = self.tokens[self.i].start;
+        self.check_buffer(&source)?;
+        if source == name {
+            return Err(self.error("cannot move a buffer into itself"));
+        }
+        self.access(&source, site, Access::Move)?;
+        self.i += 1;
+        self.expect(")")?;
+        self.expect(";")?;
+        let mut code = if fresh {
+            self.vars.insert(name.clone(), 0);
+            self.buffers.push(name.clone());
+            format!("uint8_t *v_{name}; U len_{name}, cap_{name};")
+        } else {
+            self.access(&name, at, Access::Write)?;
+            self.moved.remove(&name);
+            format!("free(v_{name}); remaining+=cap_{name};")
+        };
+        self.moved.insert(source.clone(), site);
+        code += &format!(
+            "v_{name}=v_{source}; len_{name}=len_{source}; cap_{name}=cap_{source};
+v_{source}=NULL; len_{source}=cap_{source}=0;"
+        );
+        Ok((code, Step::Buffer))
+    }
+
     fn statement(&mut self) -> Parsed<(String, Step)> {
         let at = self.tokens[self.i].start;
         if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "(")
@@ -855,6 +942,10 @@ Walk tree=walk({i}ULL);
                 },
             ));
         }
+        if self.buffers.contains(&op) && self.tokens[self.i + 1].text == "=" {
+            self.i += 1;
+            return self.move_buffer(op, false, at);
+        }
         let code = if self.eat("let")
             || self.eat("bytes")
             || self.eat("slice")
@@ -874,16 +965,39 @@ Walk tree=walk({i}ULL);
                 return Err(self.error("expected a fresh variable name"));
             }
             self.i += 1;
+            if op == "let"
+                && self.peek() == "="
+                && self.tokens[self.i + 1].text == "move"
+                && self.tokens[self.i + 2].text == "("
+            {
+                return self.move_buffer(name, true, at);
+            }
             if op == "buffer" {
                 if !self.budget || self.captured.is_some() {
                     return Err(self
                         .error("buffer creation requires a program budget and serial execution"));
                 }
-                self.expect("[")?;
-                let len = self.expr(1)?;
-                self.expect(",")?;
-                let cap = self.expr(1)?;
-                self.expect("]")?;
+                let (len, cap, init) = if self.eat("=") {
+                    self.expect("copy")?;
+                    self.expect("(")?;
+                    let source = self.peek().to_owned();
+                    self.check_buffer(&source)?;
+                    self.access(&source, self.tokens[self.i].start, Access::Read)?;
+                    self.i += 1;
+                    self.expect(")")?;
+                    (
+                        format!("len_{source}"),
+                        format!("cap_{source}"),
+                        format!("if(len_{name}) memcpy(v_{name},v_{source},len_{name});"),
+                    )
+                } else {
+                    self.expect("[")?;
+                    let len = self.expr(1)?;
+                    self.expect(",")?;
+                    let cap = self.expr(1)?;
+                    self.expect("]")?;
+                    (len.to_string(), cap.to_string(), String::new())
+                };
                 let (yes, no) = self.branches(at, Some(&name))?;
                 let no =
                     no.ok_or_else(|| self.error("expected `else` for buffer creation failure"))?;
@@ -893,6 +1007,7 @@ uint8_t *v_{name}=NULL;
 if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
    (!cap_{name} || (v_{name}=calloc(cap_{name},1)))) {{
     remaining-=cap_{name};
+    {init}
     {}
     free(v_{name});
     remaining+=cap_{name};
@@ -906,7 +1021,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 let owner = self.peek().to_owned();
                 let owner_at = self.tokens[self.i].start;
                 let parent = self.views.contains_key(&owner).then(|| owner.clone());
-                if parent.is_none() && !self.bytes.contains(&owner) {
+                let dynamic = self.buffers.contains(&owner);
+                if dynamic {
+                    self.check_buffer(&owner)?;
+                } else if parent.is_none() && !self.bytes.contains(&owner) {
                     return Err(self.error("expected a byte buffer or slice"));
                 }
                 if !shared && self.views.get(&owner).is_some_and(|view| view.shared) {
@@ -919,7 +1037,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 let count = self.expr(1)?;
                 self.expect("]")?;
                 self.use_view(&owner, owner_at)?;
-                let capacity = self.vars[&owner];
+                let capacity = if dynamic {
+                    usize::MAX
+                } else {
+                    self.vars[&owner]
+                };
                 let bounds = match (&start, &count) {
                     (Expr::Number(a), Expr::Number(n)) => {
                         if *n == 0 || a.checked_add(*n).is_none_or(|end| end > capacity as u64) {
@@ -930,10 +1052,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     _ => None,
                 };
                 let mut code = format!("{{U start_{name}={start}; U count_{name}={count};");
-                if bounds.is_none() || parent.is_some() {
-                    let limit = parent
-                        .as_ref()
-                        .map_or_else(|| capacity.to_string(), |p| format!("count_{p}"));
+                if dynamic || bounds.is_none() || parent.is_some() {
+                    let limit = if dynamic {
+                        format!("len_{owner}")
+                    } else if let Some(p) = &parent {
+                        format!("count_{p}")
+                    } else {
+                        capacity.to_string()
+                    };
                     code += &format!(
                         "if(!count_{name} || start_{name}>={limit} || count_{name}>{limit}-start_{name}) fail(\"slice outside buffer\");"
                     );
@@ -1126,7 +1252,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
             self.expect("=")?;
             let e = self.expr(1)?;
-            self.access(&op, at, true)?;
+            self.access(&op, at, Access::Write)?;
             let byte = matches!(&dst, Expr::BufferIndex(..))
                 || matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
             let code = if byte {
@@ -1150,18 +1276,18 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         Ok(())
     }
-    fn access(&mut self, name: &str, at: usize, write: bool) -> Parsed<()> {
+    fn access(&mut self, name: &str, at: usize, action: Access) -> Parsed<()> {
         if !self.reachable {
             return Ok(());
         }
         self.use_view(name, at)?;
         for view in self.views.values_mut() {
-            if view.owner != name || (!write && view.shared) {
+            if view.owner != name || (matches!(action, Access::Read) && view.shared) {
                 continue;
             }
             view.owner_access.get_or_insert(OwnerAccess {
                 at,
-                write,
+                action,
                 branch: self.branch,
             });
         }
@@ -1176,8 +1302,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             .vars
             .get(&name)
             .ok_or_else(|| self.error("expected a declared variable"))?;
-        self.i += 1;
         let buffer = self.buffers.contains(&name);
+        if buffer {
+            self.check_buffer(&name)?;
+        }
+        self.i += 1;
         if len == 0 && !buffer {
             return Ok(Expr::Var(name));
         }
@@ -1188,9 +1317,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(Expr::BufferIndex(name, Box::new(index)));
         }
         if let Some(view) = self.views.get(&name) {
+            let offset = Box::new(Expr::Offset(Box::new(index), name));
+            if self.buffers.contains(&view.root) {
+                return Ok(Expr::BufferIndex(view.root.clone(), offset));
+            }
             return Ok(Expr::Index(
                 view.root.clone(),
-                Box::new(Expr::Offset(Box::new(index), name)),
+                offset,
                 self.vars[&view.root],
             ));
         }
@@ -1265,7 +1398,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         let at = self.tokens[self.i].start;
         let value = self.variable()?;
-        self.access(&op, at, false)?;
+        self.access(&op, at, Access::Read)?;
         Ok(value)
     }
     fn expr(&mut self, min: u8) -> Parsed<Expr> {

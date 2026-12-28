@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Follow uses through branches and loops; 06: Create and release a bounded buffer
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] After a move only the destination can access the storage. Mutating an explicit copy leaves the original unchanged.
-- [ ] Reject a move during a live borrow and access after a conditional move without reinitialization. Check release counts on early exit.
+- [x] After a move only the destination can access the storage. Mutating an explicit copy leaves the original unchanged.
+- [x] Reject a move during a live borrow and access after a conditional move without reinitialization. Check release counts on early exit.
