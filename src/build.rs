@@ -38,8 +38,7 @@ fn byte_entry<'a>(
 
 pub fn runtime(
     source: &str,
-    c: &str,
-    proof: Option<serde_json::Value>,
+    program: gilt::runtime::Compilation,
     out: &Path,
     direct: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -59,12 +58,13 @@ pub fn runtime(
         direct_program(&dir, gilt::runtime::direct_runtime(source)?)?
     } else {
         let path = dir.join("program.c");
-        fs::write(&path, c)?;
+        fs::write(&path, program.code)?;
         let log = dir.join("compiler.log");
         native::compile_runtime(&path, &dir.join("program"), &log)
             .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
         evidence::native(&dir)?
     };
+    let proof = program.proof;
     let kind = if proof.is_some() {
         "inductive-source-proof"
     } else {
@@ -75,6 +75,9 @@ pub fn runtime(
         "baseline_sha256": proof.as_ref().and_then(|p| p.get("baseline_sha256")),
         "evidence_kind": kind, "source_proof": proof, "executables_validated": false
     });
+    if !program.imports.is_empty() {
+        report["imports"] = program.imports.into();
+    }
     evidence::write(&dir, &mut report, vec![artifact])?;
     fs::rename(dir, out)?;
     println!("{report}");

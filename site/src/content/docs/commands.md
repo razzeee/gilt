@@ -1294,6 +1294,33 @@ swap before updating either parameter. The stack stays within 256 KiB for
 both inputs. If you replace `n - 1` with `n`, the build fails the
 `decreases` check against the same baseline.
 
+### Declare standard output
+
+With the Cargo compiler, declare the output service at the start of the
+program. The import applies to nested blocks in that program.
+
+```sh
+cat > ready.gilt <<'EOF'
+program {
+    import std.v1.output;
+    output.write("count: ");
+    output.print(42);
+}
+EOF
+gilt runtime ready.gilt --out ready
+./ready/program
+```
+
+The build report lists `std.v1.output` in `imports`. Running the executable
+prints `count: 42` followed by a newline. Both calls accept unsigned numbers
+and printable ASCII literals. Removing the import rejects both calls.
+Pure expressions, contracts and tests cannot use them.
+
+The native host supplies stdout. The compiler checks the declaration but
+does not sandbox the process or prove that a write succeeds. Legacy `print`
+and `write` still work without imports. Use those forms with the standalone
+compiler.
+
 ### Run a numeric loop without GCC
 
 On Linux x86-64, the Cargo compiler can build a numeric `program` directly.
