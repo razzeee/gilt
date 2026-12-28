@@ -12,26 +12,17 @@ struct TrustedInputs {
     examples: Option<BTreeMap<String, PathBuf>>,
 }
 
-fn file_path(uri: &str) -> Option<PathBuf> {
-    let mut bytes = uri.strip_prefix("file://")?.bytes();
-    let mut path = Vec::new();
-    while let Some(byte) = bytes.next() {
-        path.push(if byte == b'%' {
-            let digits = [bytes.next()?, bytes.next()?];
-            u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?
-        } else {
-            byte
-        });
-    }
-    let path = PathBuf::from(String::from_utf8(path).ok()?);
-    path.is_absolute().then_some(path)
-}
-
 pub(super) fn editable(uri: &str) -> Option<()> {
-    let path = file_path(uri)?;
+    let path = super::imports::file_path(uri)?;
     let parent = path.parent()?;
     let file = match fs::canonicalize(&path) {
-        Ok(file) => file,
+        Ok(file) => {
+            #[cfg(unix)]
+            if std::os::unix::fs::MetadataExt::nlink(&file.metadata().ok()?) > 1 {
+                return None;
+            }
+            file
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             parent.canonicalize().ok()?.join(path.file_name()?)
         }

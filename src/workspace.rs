@@ -1,5 +1,4 @@
 use gilt::{engine, syntax};
-use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -7,14 +6,6 @@ use std::{
     io::{self, BufRead, Write},
     path::Path,
 };
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Module {
-    file: String,
-    #[serde(default)]
-    imports: Vec<usize>,
-}
 
 fn signatures<'a>(source: &str, imports: impl Iterator<Item = &'a str>) -> Result<String, String> {
     let mut program = syntax::parse(source).map_err(|d| d.message)?;
@@ -48,7 +39,7 @@ fn signatures<'a>(source: &str, imports: impl Iterator<Item = &'a str>) -> Resul
 }
 
 pub fn serve(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
-    let modules: Vec<Module> = serde_json::from_slice(&fs::read(path)?)?;
+    let modules = gilt::workspace_manifest::parse(&fs::read(path)?)?;
     let root = path.parent().unwrap();
     let mut callers = vec![Vec::new(); modules.len()];
     let mut files = BTreeSet::new();
@@ -57,9 +48,6 @@ pub fn serve(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
             return Err("duplicate module".into());
         }
         for &dep in &m.imports {
-            if dep >= i {
-                return Err("imports must refer to earlier modules".into());
-            }
             callers[dep].push(i);
         }
     }

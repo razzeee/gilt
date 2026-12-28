@@ -14,14 +14,43 @@ struct Lookup<'a> {
 
 pub(super) fn resolve(program: &Program, tokens: &[Token], selected: Token) -> Option<Binding> {
     let name = selected.text;
+    let declaration = program
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .map(|f| f.name_start);
+    lookup(program, tokens, name, declaration.map(|start| vec![start]))?
+        .into_iter()
+        .find(|b| b.sites.contains(&selected.start))
+}
+
+pub(super) fn calls(program: &Program, tokens: &[Token], name: &str) -> Option<Vec<usize>> {
+    Some(
+        lookup(program, tokens, name, Some(Vec::new()))?
+            .into_iter()
+            .next()?
+            .sites,
+    )
+}
+
+fn lookup(
+    program: &Program,
+    tokens: &[Token],
+    name: &str,
+    function: Option<Vec<usize>>,
+) -> Option<Vec<Binding>> {
     let mut lookup = Lookup {
         name,
         tokens,
         bindings: Vec::new(),
         function: None,
     };
-    if let Some(f) = program.functions.iter().find(|f| f.name == name) {
-        lookup.function = Some(lookup.declare(f.name_start, None));
+    if let Some(sites) = function {
+        lookup.bindings.push(Binding {
+            sites,
+            local_type: None,
+        });
+        lookup.function = Some(0);
     }
     for f in &program.functions {
         let mut parameter = None;
@@ -49,10 +78,7 @@ pub(super) fn resolve(program: &Program, tokens: &[Token], selected: Token) -> O
     for test in &program.tests {
         lookup.visit(&test.body, None);
     }
-    lookup
-        .bindings
-        .into_iter()
-        .find(|b| b.sites.contains(&selected.start))
+    Some(lookup.bindings)
 }
 
 impl Lookup<'_> {

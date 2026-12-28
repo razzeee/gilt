@@ -1,5 +1,10 @@
 use serde_json::{Value, json};
 
+#[path = "navigation/imports.rs"]
+mod imports;
+#[path = "navigation/runtime.rs"]
+mod runtime;
+
 #[test]
 fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
     let source = "// 🦀 Some(true)\nfn Some(x:bool)->bool{x}\nfn wrap(Some:bool)->bool ensures Some(result); { ((Some(Some))) }\nfn lift(x:bool)->Option<bool>{Some(x)}\ntest example {Some(true)}";
@@ -190,6 +195,12 @@ fn parameter_rename_only_edits_the_current_source_revision() {
             "{file}: {results:?}"
         );
     }
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(root.join("review cases.proof"), root.join("alias.gilt")).unwrap();
+        let results = rename(&format!("file://{}/alias.gilt", root.display()));
+        assert!(results[1..].iter().all(Value::is_null));
+    }
     assert_eq!(
         std::fs::read_to_string(root.join("review.json")).unwrap(),
         "{}"
@@ -271,6 +282,14 @@ fn navigation_keeps_original_ranges_after_an_incomplete_declaration() {
 }
 
 fn request(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    responses(messages)
+        .into_iter()
+        .filter(|m| m.get("id").is_some())
+        .map(|m| m["result"].clone())
+        .collect()
+}
+
+fn responses(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
     let mut input = Vec::new();
     for message in messages {
         let body = message.to_string();
@@ -283,7 +302,5 @@ fn request(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
         .split("Content-Length: ")
         .skip(1)
         .map(|part| serde_json::from_str::<Value>(part.split_once("\r\n\r\n").unwrap().1).unwrap())
-        .filter(|m| m.get("id").is_some())
-        .map(|m| m["result"].clone())
         .collect()
 }
