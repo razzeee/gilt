@@ -24,6 +24,78 @@ fn legacy_reviews_keep_the_same_json() {
 }
 
 #[test]
+fn generic_type_names_do_not_capture_formatted_scalars() {
+    for width in [16, 32] {
+        for declaration in [
+            "record uN<T> { value: T }",
+            "enum uN<T> { Empty, Value(T) }",
+        ] {
+            let source = format!(
+                "{declaration}
+                 fn f(x: uintN) -> uintN {{ x }}
+                 fn wrap(x: uN<uintN>) -> uN<uintN> {{ x }}
+                 fn nested(x: Option<uN<bool>>) -> Result<uintN, Option<uN<bool>>> {{ Err(x) }}"
+            )
+            .replace('N', &width.to_string());
+            syntax::parse(&source).unwrap();
+            let formatted = syntax::format(&source).unwrap();
+            assert!(
+                formatted.contains(&format!("fn f(x: uint{width}) -> uint{width}")),
+                "{formatted}"
+            );
+            syntax::parse(&formatted).unwrap();
+            assert_eq!(syntax::format(&formatted).unwrap(), formatted);
+        }
+    }
+}
+
+#[test]
+fn unused_shadowing_declarations_preserve_legacy_scalar_reviews() {
+    let review = r#"{"schema_version":1,"semantics":"proof-pure-unsigned-v2","functions":{
+        "f":{"parameters":[["x","u16"]],"returns":"u16","requires":[],"ensures":[]},
+        "g":{"parameters":[["x","u16"]],"returns":"u16","requires":[],"ensures":[],
+             "layouts":{"u16":{"record":["v: bool"]}}}
+    }}"#;
+    let program = syntax::parse(
+        "record u16 { v: bool }
+        fn f(x: uint16) -> uint16 { x }
+        fn g(x: u16) -> u16 { x }",
+    )
+    .unwrap();
+    baseline::compare(&program, review).unwrap();
+}
+
+#[test]
+fn reviewed_scalars_stay_distinct_from_reachable_named_types() {
+    for width in [16, 32] {
+        for declaration in ["record uN { v: bool }", "enum uN { A, B }"] {
+            let source = format!(
+                "{declaration} record Pair {{ a: uN, b: uintN }}
+                 fn f(a: uN, b: uintN) -> bool {{ true }}
+                 fn tagged(a: Option<uN>, b: Option<uintN>) -> bool {{ true }}
+                 fn g(p: Pair) -> bool {{ true }}"
+            )
+            .replace('N', &width.to_string());
+            let program = syntax::parse(&source).unwrap();
+            for snapshot in [
+                baseline::snapshot(&program),
+                baseline::pinned_snapshot(&program).unwrap(),
+            ] {
+                let review = serde_json::to_string(&snapshot).unwrap();
+                baseline::compare(&program, &review).unwrap();
+                for offset in source.match_indices("uint").map(|(i, _)| i) {
+                    let mut edited = source.clone();
+                    edited.replace_range(offset..offset + 4, "u");
+                    let error =
+                        baseline::compare(&syntax::parse(&edited).unwrap(), &review).unwrap_err();
+                    assert_eq!(error.code, "contract-changed");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn reviewed_matches_survive_typechecking_and_reject_a_changed_bound() {
     let source = "enum Stock { Missing, Available(u8) }
         fn valid(s: Stock) -> bool

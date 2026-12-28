@@ -248,7 +248,8 @@ Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
 and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
 accepts `u16` and `u32` with aliases `uint16` and `uint32`. Run
 `gilt fmt` to restore the short names. It keeps the alias when a record or
-enum has the short name. `boolean` is an identifier.
+enum has the short name. Contract snapshots keep the alias when a layout
+in the same review would otherwise have the same name. `boolean` is an identifier.
 One `u16` input uses all 65,536 exhaustive assignments before preconditions
 apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing

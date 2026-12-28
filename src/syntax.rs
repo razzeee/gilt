@@ -91,17 +91,27 @@ impl Display for Type {
     }
 }
 
-fn shadowed(name: &str, records: &[Record], enums: &[EnumDecl]) -> bool {
-    records.iter().any(|r| r.name == name) || enums.iter().any(|e| e.name == name)
-}
-
 impl Type {
-    fn source_name(self, records: &[Record], enums: &[EnumDecl]) -> String {
-        let name = |t: Scalar| Self::from(t).source_name(records, enums);
+    fn source_name(
+        self,
+        records: &[Record],
+        enums: &[EnumDecl],
+        declared: &BTreeSet<String>,
+    ) -> String {
+        self.name_with(records, enums, |name| declared.contains(name))
+    }
+
+    pub(crate) fn name_with(
+        self,
+        records: &[Record],
+        enums: &[EnumDecl],
+        shadowed: impl Fn(&str) -> bool + Copy,
+    ) -> String {
+        let name = |t: Scalar| Self::from(t).name_with(records, enums, shadowed);
         match self {
             Self::Record(id) => records[id].name.clone(),
-            Self::U16 if shadowed("u16", records, enums) => "uint16".into(),
-            Self::U32 if shadowed("u32", records, enums) => "uint32".into(),
+            Self::U16 if shadowed("u16") => "uint16".into(),
+            Self::U32 if shadowed("u32") => "uint32".into(),
             Self::Option(t) => format!("Option<{}>", name(t)),
             Self::Result(t, e) => format!("Result<{}, {}>", name(t), name(e)),
             _ => self.display_name(enums),
@@ -380,6 +390,7 @@ pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.
 
 #[derive(Default)]
 struct FormatInfo {
+    declared: BTreeSet<String>,
     hidden: BTreeSet<String>,
     alias: Option<std::ops::Range<usize>>,
 }
@@ -395,6 +406,7 @@ fn parse_mode(
 
 fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
     Ok(Parser {
+        declared: BTreeSet::new(),
         generics: Default::default(),
         alias: None,
         first_uncompiled_integer: None,
@@ -575,6 +587,7 @@ fn reference_scan(
 }
 
 struct Parser<'a> {
+    declared: BTreeSet<String>,
     first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
     alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
@@ -685,7 +698,9 @@ impl<'a> Parser<'a> {
                     "uint64" => Scalar::U64,
                     _ => Scalar::U8,
                 };
-                if Type::from(scalar).source_name(&self.records, &self.enums) != token.text {
+                if Type::from(scalar).source_name(&self.records, &self.enums, &self.declared)
+                    != token.text
+                {
                     self.alias.get_or_insert(token.start..token.end());
                 }
                 scalar
@@ -796,6 +811,7 @@ impl<'a> Parser<'a> {
         program.enums = self.enums;
         program.check_layouts()?;
         if let Some(info) = format {
+            info.declared = self.declared;
             info.alias = self.alias;
             self.generics.hide_instances(&program, &mut info.hidden);
         } else if !self.generics.ranges.is_empty() {
@@ -1145,7 +1161,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let mut info = FormatInfo::default();
     let program = parse_mode(source, false, Some(&mut info))?;
     let hidden = info.hidden;
-    let type_name = |ty: Type| ty.source_name(&program.records, &program.enums);
+    let type_name = |ty: Type| ty.source_name(&program.records, &program.enums, &info.declared);
     let mut output = String::new();
     if !comments.module.is_empty() {
         output.push_str(&comments.module.join("\n"));

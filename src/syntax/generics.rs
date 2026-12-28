@@ -236,6 +236,7 @@ impl Parser<'_> {
                     ));
                 }
                 let ty = opaque.entry(param.clone()).or_insert_with(|| {
+                    self.declared.insert(param.clone());
                     let id = self.records.len();
                     self.generics.opaque.insert(id);
                     self.records.push(Record {
@@ -326,7 +327,7 @@ impl Parser<'_> {
             if i > 0 {
                 name.push_str(", ");
             }
-            name.push_str(&ty.source_name(&self.records, &self.enums));
+            name.push_str(&ty.source_name(&self.records, &self.enums, &self.declared));
             if name.len() > 4096 {
                 return Err(Diagnostic::new(
                     "type",
