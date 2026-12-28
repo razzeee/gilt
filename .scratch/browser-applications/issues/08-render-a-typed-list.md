@@ -6,7 +6,7 @@
 
 **Blocked by:** 04: Decode bounded result lists; 06: Update a form safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Preserve the previous list when any operation or target is invalid.
-- [ ] Render markup-like input as literal text and confirm no injected element appears.
+- [x] Preserve the previous list when any operation or target is invalid.
+- [x] Render markup-like input as literal text and confirm no injected element appears.
