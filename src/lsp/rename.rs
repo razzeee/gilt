@@ -1,6 +1,23 @@
 use crate::manifest::Manifest;
 use std::{collections::BTreeMap, fs};
 
+pub(super) fn candidate(source: &str, sites: &[usize], width: usize, new: &str) -> Option<String> {
+    let size =
+        (source.len() - sites.len() * width).checked_add(sites.len().checked_mul(new.len())?)?;
+    if size > super::DOCUMENT_LIMIT {
+        return None;
+    }
+    let mut candidate = String::with_capacity(size);
+    let mut cursor = 0;
+    for &start in sites {
+        candidate.push_str(&source[cursor..start]);
+        candidate.push_str(new);
+        cursor = start + width;
+    }
+    candidate.push_str(&source[cursor..]);
+    Some(candidate)
+}
+
 pub(super) fn editable(uri: &str) -> Option<()> {
     let path = super::imports::file_path(uri)?;
     let parent = path.parent()?;

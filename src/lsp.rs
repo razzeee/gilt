@@ -271,19 +271,7 @@ fn function_request(
             {
                 return None;
             }
-            let size = (source.len() - sites.len() * name.len())
-                .checked_add(sites.len().checked_mul(new.len())?)?;
-            if size > DOCUMENT_LIMIT {
-                return None;
-            }
-            let mut candidate = String::with_capacity(size);
-            let mut cursor = 0;
-            for &start in &sites {
-                candidate.push_str(&source[cursor..start]);
-                candidate.push_str(new);
-                cursor = start + name.len();
-            }
-            candidate.push_str(&source[cursor..]);
+            let candidate = rename::candidate(source, &sites, name.len(), new)?;
             crate::engine::validate(&mut syntax::parse(&candidate).ok()?).ok()?;
             let edits = sites
                 .into_iter()
@@ -474,16 +462,19 @@ fn dispatch<'s>(
                         .as_str()
                         .and_then(|uri| documents.get(uri));
                     let result = match source {
-                        Some((_, source))
+                        Some((version, source))
                             if runtime::is_program(source)
                                 && matches!(
                                     method,
                                     "textDocument/hover"
                                         | "textDocument/definition"
                                         | "textDocument/references"
+                                        | "textDocument/prepareRename"
+                                        | "textDocument/rename"
                                 ) =>
                         {
-                            let result = runtime::request(method, source, params, encoding);
+                            let result =
+                                runtime::request(method, source, *version, params, encoding);
                             json!({"jsonrpc":"2.0","id":id,"result":result})
                         }
                         Some((version, source)) if method != "textDocument/formatting" => {

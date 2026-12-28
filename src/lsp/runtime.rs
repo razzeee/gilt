@@ -49,6 +49,7 @@ fn declaration(tokens: &[Token], i: usize) -> Option<Binding> {
 pub(super) fn request(
     method: &str,
     source: &str,
+    version: i64,
     params: &Value,
     encoding: Encoding,
 ) -> Option<Value> {
@@ -115,6 +116,39 @@ pub(super) fn request(
         "range":{"start":encoding.position(source,start),"end":encoding.position(source,start+selected.text.len())}})
     };
     match method {
+        "textDocument/prepareRename" | "textDocument/rename" => {
+            if matches!(selected.text, "invariant" | "forall" | "decreases") {
+                return None;
+            }
+            let uri = params["textDocument"]["uri"].as_str()?;
+            super::rename::editable(uri)?;
+            crate::runtime::emit(source).ok()?;
+            let mut range = super::ranges(source, encoding, selected.text.len());
+            if method == "textDocument/prepareRename" {
+                return Some(range(selected.start));
+            }
+            let new = params["newName"].as_str()?;
+            if !new.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                || !new.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || crate::runtime::reserved_variable(new)
+                || matches!(new, "_" | "shared" | "invariant" | "forall" | "decreases")
+            {
+                return None;
+            }
+            let starts: Vec<_> = sites
+                .into_iter()
+                .filter_map(|(start, binding)| (binding == declaration).then_some(start))
+                .collect();
+            let candidate = super::rename::candidate(source, &starts, selected.text.len(), new)?;
+            crate::runtime::emit(&candidate).ok()?;
+            let edits: Vec<_> = starts
+                .into_iter()
+                .map(|start| json!({"range":range(start),"newText":new}))
+                .collect();
+            Some(
+                json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]}),
+            )
+        }
         "textDocument/hover" => Some(hover(selected.text, &detail(&tokens, declaration)?)),
         "textDocument/definition" => Some(location(tokens[declaration].start)),
         "textDocument/references" => {

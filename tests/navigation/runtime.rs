@@ -20,6 +20,82 @@ fn location(line: usize, column: usize, length: usize) -> Value {
         "end":{"line":line,"character":column+length}}})
 }
 
+fn rename(source: &str, line: usize, character: usize, new: &str) -> Vec<Value> {
+    let params = json!({"textDocument":{"uri":URI},"position":{"line":line,"character":character}});
+    request([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":URI,"version":7,"text":source}}}),
+        json!({"method":"textDocument/prepareRename","id":1,"params":params}),
+        json!({"method":"textDocument/rename","id":2,"params":{"newName":new,"textDocument":params["textDocument"],"position":params["position"]}}),
+    ])
+}
+
+#[test]
+fn rename_only_changes_the_selected_borrow_in_nested_blocks() {
+    let source = r#"program {
+  bytes data[8];
+  slice shared s = data[0,2] {
+    if 1 { print(s[0]); write("s"); } // s
+  }
+  slice s = data[2,2] { s[1] = 0; }
+}"#;
+    let results = rename(source, 3, 17, "part");
+    assert_eq!(results[1], location(3, 17, 1)["range"]);
+    let change = &results[2]["documentChanges"][0];
+    assert_eq!(change["textDocument"], json!({"uri":URI,"version":7}));
+    let mut edited = source.to_owned();
+    for edit in change["edits"].as_array().unwrap().iter().rev() {
+        let offset = |end: &str| {
+            let pos = &edit["range"][end];
+            source
+                .split_inclusive('\n')
+                .take(pos["line"].as_u64().unwrap() as usize)
+                .map(str::len)
+                .sum::<usize>()
+                + pos["character"].as_u64().unwrap() as usize
+        };
+        edited.replace_range(
+            offset("start")..offset("end"),
+            edit["newText"].as_str().unwrap(),
+        );
+    }
+    assert_eq!(
+        edited,
+        r#"program {
+  bytes data[8];
+  slice shared part = data[0,2] {
+    if 1 { print(part[0]); write("s"); } // s
+  }
+  slice s = data[2,2] { s[1] = 0; }
+}"#
+    );
+    gilt::runtime::emit(&edited).unwrap();
+}
+
+#[test]
+fn runtime_rename_rejects_capture_and_invalid_names() {
+    let source = "program {
+  bytes data[8];
+  slice s = data[0,2] { s[1] = 0; }
+  while 0 invariant forall k < 8: data[k] == 0; {}
+}";
+    for (line, column, new) in [
+        (1, 8, "s"),
+        (2, 8, "data"),
+        (3, 27, "data"),
+        (3, 27, "print"),
+        (1, 8, "invariant"),
+        (2, 8, "shared"),
+        (2, 8, "s "),
+        (2, 8, "0bad"),
+        (2, 8, "_"),
+    ] {
+        let results = rename(source, line, column, new);
+        assert!(results[1].is_object(), "{line}:{column}");
+        assert!(results[2].is_null(), "{new}: {}", results[2]);
+    }
+}
+
 #[test]
 fn owner_and_scoped_borrows_have_distinct_references_and_hover() {
     let source = "// buffers\r\nprogram {
