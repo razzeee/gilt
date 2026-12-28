@@ -27,7 +27,9 @@ and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
-shell. Use `second/gilt` for other commands. Each sample run checks only
+shell. `second/gilt-driver fmt examples/transfer.proof --check` checks the
+file without writing it. Omit `--check` to format it in place.
+Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`

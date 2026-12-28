@@ -2040,6 +2040,56 @@ process.on('beforeExit', () => {
             self.assertEqual(failed.returncode, 2)
             self.assertEqual(failed.stderr, f"gilt: {source}: example execution failed or timed out\n")
 
+    def test_gilt_fmt_driver(self):
+        original = b" " * 65537 + b"fn f(x:u8)->u8{x}"
+        formatted = b"fn f(x: u8) -> u8\n{\n    x\n}\n"
+        for backend in ("c", "direct"):
+            stage = self.work / backend
+            run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+            stage = stage.rename(self.work / f"moved {backend}")
+            (stage / "gilt").unlink()
+            for suffix in ("gilt", "proof"):
+                source = self.work / f"long input.{suffix}"
+                source.write_bytes(original)
+                source.chmod(0o640)
+                command = (stage / "gilt-driver", "fmt", source)
+                context = {"cwd": self.work, "env": {"PATH": ""}}
+                check = run(*command, "--check", **context)
+                self.assertEqual((check.returncode, check.stdout, check.stderr),
+                                 (1, "", f"{source} needs formatting\n"))
+                self.assertEqual(source.read_bytes(), original)
+                for args in ((), ("--check",)):
+                    result = run(*command, *args, **context)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+                    self.assertEqual(source.read_bytes(), formatted)
+                    self.assertEqual(source.stat().st_mode & 0o777, 0o640)
+                invalid = b"fn f(x:u8)->u8{\n  @\n}"
+                source.write_bytes(invalid)
+                for args in ((), ("--check",)):
+                    result = run(*command, *args, **context)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (1, "error[syntax]: unexpected character\n"
+                                      f" --> {source}:2:3\n2 |   @\n  |   ^\n"
+                                      "failed; 0 tests passed\n", ""))
+                    self.assertEqual(source.read_bytes(), invalid)
+                source.write_bytes(original)
+                if os.geteuid() != 0:
+                    source.chmod(0o440)
+                    failed = run(*command, **context)
+                    self.assertEqual(failed.returncode, 2)
+                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                    self.assertEqual(source.read_bytes(), original)
+                    source.chmod(0o640)
+                    self.work.chmod(0o500)
+                    try:
+                        failed = run(*command, **context)
+                    finally:
+                        self.work.chmod(0o700)
+                    self.assertEqual(failed.returncode, 2)
+                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                    self.assertEqual(source.read_bytes(), original)
+                self.assertFalse(list(self.work.glob(".gilt.*")))
+
     def test_examples_are_not_proofs(self):
         source = "fn f(x:u8)->u8 ensures result==x; {0} test zero { f(0)==0 }"
         self.source.write_text(source)
