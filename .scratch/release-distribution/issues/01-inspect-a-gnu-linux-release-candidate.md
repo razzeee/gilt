@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent reader matches version, source, target, toolchain, locked dependencies and host prerequisites to the candidate.
-- [ ] Change a file, permission or compiler version and require a mismatch naming the affected entry.
+- [x] An independent reader matches version, source, target, toolchain, locked dependencies and host prerequisites to the candidate.
+- [x] Change a file, permission or compiler version and require a mismatch naming the affected entry.
