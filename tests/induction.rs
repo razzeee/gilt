@@ -20,6 +20,20 @@ fn run(source: &str, flags: &[&str]) -> Output {
 }
 
 #[test]
+fn induction_replays_signed_temperature_underflow() {
+    let source = "fn initial(s: i8) -> bool { s == -128 }
+        fn invariant(s: i8) -> bool { s <= 0 }
+        fn admitted(s: i8, e: i8) -> bool { e == -1 && s > -128 }
+        fn step(s: i8, e: i8) -> i8 { s + e }";
+    let output = run(source, &["--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report = failure(&source.replace(" && s > -128", ""));
+    assert_eq!(report["diagnostic"]["code"], "arithmetic");
+    assert_eq!(report["diagnostic"]["counterexample"]["state"], "-128");
+    assert_eq!(report["diagnostic"]["counterexample"]["event"], "-1");
+}
+
+#[test]
 fn induction_checks_u16_states_events_and_helpers() {
     let source = "fn valid(x: uint16) -> bool { x <= 65535 }
         fn initial(s: u16) -> bool { s == 0 }

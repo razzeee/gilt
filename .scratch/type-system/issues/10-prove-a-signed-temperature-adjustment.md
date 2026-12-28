@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Execute signed byte adjustments
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove guarded adjustment and negation with concrete admission and unbounded contract sums.
-- [ ] Remove a guard under the original review. Report and replay the failing pair at the source expression.
+- [x] Prove guarded adjustment and negation with concrete admission and unbounded contract sums.
+- [x] Remove a guard under the original review. Report and replay the failing pair at the source expression.

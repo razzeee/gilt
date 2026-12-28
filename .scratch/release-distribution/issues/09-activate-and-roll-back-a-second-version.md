@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Install under a user-owned prefix
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Privately check the new version, activate it, roll back and remove an inactive version. Run the selected compiler after every change.
-- [ ] Keep incompatible caches separate and preserve trusted input digests, unrelated installations and user projects.
+- [x] Privately check the new version, activate it, roll back and remove an inactive version. Run the selected compiler after every change.
+- [x] Keep incompatible caches separate and preserve trusted input digests, unrelated installations and user projects.

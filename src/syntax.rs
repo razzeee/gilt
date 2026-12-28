@@ -218,7 +218,6 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
-    pub first_signed: Option<std::ops::Range<usize>>,
     pub first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
     pub generic_functions: Vec<std::ops::Range<usize>>,
     pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
@@ -229,18 +228,6 @@ pub struct Program {
 }
 
 impl Program {
-    pub(crate) fn reject_signed(&self, operation: &str) -> Result<(), Diagnostic> {
-        if let Some(span) = &self.first_signed {
-            return Err(Diagnostic::new(
-                "unsupported",
-                format!("{operation} does not support signed arithmetic (`i8`)"),
-                span.start,
-                span.end,
-            ));
-        }
-        Ok(())
-    }
-
     pub fn reject_uncompiled_integers(&self, operation: &str) -> Result<(), Diagnostic> {
         if let Some((ty, span)) = &self.first_uncompiled_integer {
             return Err(Diagnostic::new(
@@ -435,7 +422,6 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
         generics: Default::default(),
         alias: None,
         first_uncompiled_integer: None,
-        first_signed: None,
         scalars: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
@@ -615,7 +601,6 @@ fn reference_scan(
 struct Parser<'a> {
     declared: BTreeSet<String>,
     first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
-    first_signed: Option<std::ops::Range<usize>>,
     alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
     generics: generics::Generics,
@@ -747,9 +732,6 @@ impl<'a> Parser<'a> {
             _ => return Err(self.error("expected `i8`, `u8`, `u16`, `u32`, `u64`, or `bool`")),
         };
         let token = self.take();
-        if ty == Scalar::I8 {
-            self.first_signed.get_or_insert(token.start..token.end());
-        }
         if matches!(ty, Scalar::I8 | Scalar::U16 | Scalar::U32) {
             self.first_uncompiled_integer
                 .get_or_insert((ty.into(), token.start..token.end()));
@@ -844,7 +826,6 @@ impl<'a> Parser<'a> {
         }
         program.records = self.records;
         program.first_uncompiled_integer = self.first_uncompiled_integer;
-        program.first_signed = self.first_signed;
         program.enums = self.enums;
         program.check_layouts()?;
         if let Some(info) = format {
@@ -975,7 +956,6 @@ impl<'a> Parser<'a> {
             "false" => Kind::Bool(false),
             "!" => Kind::Not(Box::new(self.expr(7)?)),
             "-" if !self.web => {
-                self.first_signed.get_or_insert(token.start..token.end());
                 self.first_uncompiled_integer
                     .get_or_insert((Type::I8, token.start..token.end()));
                 let decimal = self.token().text.starts_with(|c: char| c.is_ascii_digit());

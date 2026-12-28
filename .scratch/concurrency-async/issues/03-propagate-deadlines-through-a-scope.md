@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Script nested deadlines and wake suspended waiters at the earliest deadline. Distinguish expiry from explicit cancellation.
-- [ ] Reject a host operation without bounded completion or cancellation in a deadline-required scope.
+- [x] Script nested deadlines and wake suspended waiters at the earliest deadline. Distinguish expiry from explicit cancellation.
+- [x] Reject a host operation without bounded completion or cancellation in a deadline-required scope.

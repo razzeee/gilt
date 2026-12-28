@@ -16,7 +16,7 @@ as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `i8`, `u8`, `u16`, `u32`, `u64`, `bool`,
 `Option<T>` and `Result<T, E>`. Use `i8` for values from -128 through 127
-in interpreted examples and exhaustive checks. Symbolic proofs and compiled
+in interpreted examples, exhaustive checks and symbolic proofs. Compiled
 targets reject `i8` and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
@@ -157,6 +157,30 @@ record type for every possible owner. Finish using the slice before
 editing or moving any possible owner. A move
 transfers the list and its item limit to a binding of the same record type.
 Leaving the block releases the storage still owned there.
+
+### Maps with integer keys
+
+Run `gilt runtime examples/inventory-map.gilt --backend c --out inventory`
+and `./inventory/program` with the Cargo compiler. Maps have the same
+backend and verification limits as lists.
+
+`map<Item> stock[n] by sku` indexes each record by its `u8` or `u64`
+field `sku`. Keys are unique. `stock[i]` selects the item at position
+`i` in ascending unsigned numeric order. Use `lookup` to read by key.
+Each operation requires a success block and an `else` block.
+
+- `insert(stock, Item { sku: 10, count: 0 })` fails if key 10 exists.
+- `lookup(stock, 10) as item` succeeds even when `item.count` is zero.
+- `replace(stock, Item { sku: 10, count: 4 }) as old` returns the previous
+  record and works at capacity.
+- `remove(stock, 10) as old` returns the removed record and keeps the slot
+  available for reuse.
+
+The last three operations take `else` for a missing key. The success block
+receives a read-only copy that survives further edits to the map. A refused
+operation preserves every entry, length and capacity. The item limit, byte
+budget, growth costs and slice rules match lists. A move transfers the limit
+and requires the same record and key field at the destination.
 
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
