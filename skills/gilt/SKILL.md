@@ -25,7 +25,9 @@ directories. Run `second/gilt prove examples/transfer.proof --baseline
 examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
-named examples without Node, Z3 or external compilers. It checks only
+named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
+`second/gilt-driver samples examples/transfer.proof` also runs without a
+shell. Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
@@ -371,6 +373,28 @@ node --input-type=module -e 'import {count,part,fits} from "./limit/program.mjs"
 
 This prints `false 🦊`. The solver checks `fits` for every `u64`. Call the
 string exports in JavaScript. They are unavailable in gilt contracts.
+
+To decode a flat JSON object, add this declaration to the same web-only
+bindings file before building:
+
+```gilt
+json decodeHit = { title: string, active: bool, rank: u8, id: u64 };
+```
+
+```js
+import {decodeHit} from "./app/program.mjs";
+const hit = decodeHit('{"title":"東京","active":true,"rank":2,"id":"18446744073709551615"}');
+console.log(hit.id === 18446744073709551615n);
+```
+
+Pass the original JSON text so the decoder can detect duplicate keys.
+Every field is required. Unknown keys, invalid JSON, unpaired surrogates
+and type mismatches throw `TypeError` before the decoder returns a record.
+Use a JSON integer literal from `0` through `255` for `u8`. Encode `u64`
+as a decimal string from `"0"` through `"18446744073709551615"` with ASCII
+digits, no sign and no leading zeroes. Both integer types become `bigint`.
+The example prints `true`. The returned record is frozen. The manifest lists
+these decoders under `runtime_only_json`. The solver does not verify decoding.
 
 ## Incremental type checks
 

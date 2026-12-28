@@ -1139,6 +1139,11 @@ by index, followed by the sender balance, recipient balance, amount and
 authorization flag. Expect `1`, `70`, `50` and `1` on separate lines.
 Set the flag to `0` to deny the transfer and keep both balances unchanged.
 
+To run just the seven named examples without a shell or Z3, use
+`second/gilt-driver samples examples/transfer.proof`. Expect
+`examples passed: 7`. A failed example exits with status 1 and reports
+the test name and byte range. Use `second/gilt` for all other commands.
+
 `prove` checks signatures and contracts against the JSON snapshot and asks
 Z3 to prove the source. `build` repeats that check. The four replies check
 one input to the executable. They do not prove the generated code correct.

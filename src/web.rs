@@ -309,6 +309,7 @@ pub fn views(program: &Program, source: &str) -> Result<String, String> {
 pub struct ViewModule<'a> {
     pub javascript: String,
     pub string_exports: Vec<&'a str>,
+    pub json_exports: Vec<&'a str>,
 }
 
 pub fn view_module<'a>(
@@ -322,18 +323,67 @@ pub fn view_module<'a>(
         program.functions.iter().map(|f| f.name.as_str()).collect();
     let mut output = String::new();
     let mut string_exports = Vec::new();
+    let mut json_exports = Vec::new();
     while it.peek() != Some(&"") {
         let start = tokens[tokens.len() - it.len()].start;
         let declaration = it.next();
-        if !matches!(declaration, Some("view" | "string")) {
-            return Err("expected view or string declaration".into());
+        if !matches!(declaration, Some("view" | "string" | "json")) {
+            return Err(format!(
+                "expected view, string or json declaration at byte {start}"
+            ));
         }
         let name = it.next().ok_or("missing view name")?;
         if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             || !names.insert(name)
             || it.next() != Some("=")
         {
-            return Err("expected a unique view name and `=`".into());
+            return Err(format!(
+                "expected a unique view name and `=` at byte {start}"
+            ));
+        }
+        if declaration == Some("json") {
+            if !web_only {
+                return Err(format!("json bindings require web only at byte {start}"));
+            }
+            if it.next() != Some("{") {
+                return Err(format!("expected json record at byte {start}"));
+            }
+            let mut fields = std::collections::BTreeMap::new();
+            loop {
+                let offset = tokens[tokens.len() - it.len()].start;
+                let field = it.next().unwrap();
+                if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    || it.next() != Some(":")
+                {
+                    return Err(format!("expected json field and `:` at byte {offset}"));
+                }
+                let Some(ty @ ("string" | "bool" | "u8" | "u64")) = it.next() else {
+                    return Err(format!(
+                        "expected string, bool, u8 or u64 for `{field}` at byte {offset}"
+                    ));
+                };
+                if fields.insert(field, ty).is_some() {
+                    return Err(format!("duplicate json field `{field}` at byte {offset}"));
+                }
+                match it.next() {
+                    Some(",") => continue,
+                    Some("}") if it.next() == Some(";") => break,
+                    _ => {
+                        return Err(format!(
+                            "expected `,` or `}};` after `{field}` at byte {offset}"
+                        ));
+                    }
+                }
+            }
+            if json_exports.is_empty() {
+                output.push_str(include_str!("web/json.js"));
+            }
+            json_exports.push(name);
+            let schema = serde_json::to_string(&fields.into_iter().collect::<Vec<_>>()).unwrap();
+            output.push_str(&format!(
+                "const json_{name} = jsonDecoder({schema});\nexport {{ json_{name} as {name} }};\n"
+            ));
+            continue;
         }
         if declaration == Some("string") {
             if !web_only {
@@ -465,5 +515,6 @@ export {{ string_{name} as {name} }};
     Ok(ViewModule {
         javascript: output,
         string_exports,
+        json_exports,
     })
 }
