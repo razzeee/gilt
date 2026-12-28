@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Check a 16-bit packet length
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove a guarded increment and a contract sum beyond 65535. Removing the guard exposes 65535.
-- [ ] An unselected overflowing branch stays safe. Passing an out-of-range mathematical sum into a u16 call fails.
+- [x] Prove a guarded increment and a contract sum beyond 65535. Removing the guard exposes 65535.
+- [x] An unselected overflowing branch stays safe. Passing an out-of-range mathematical sum into a u16 call fails.
