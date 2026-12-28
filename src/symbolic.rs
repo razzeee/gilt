@@ -118,6 +118,7 @@ impl Encoder<'_> {
             ));
         }
         let result = match &expr.kind {
+            Kind::Record(_) | Kind::Field(..) => return Err("unsupported symbolic record".into()),
             Kind::Construct(case, payload) => {
                 let cases = expr.ty.unwrap().cases().unwrap();
                 let mut term = if let Some(e) = payload {

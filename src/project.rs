@@ -357,7 +357,11 @@ fn trusted_examples(
 
 fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
     let cases = syntax::parse(text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
-    if !cases.functions.is_empty() || !cases.enums.is_empty() || cases.tests.is_empty() {
+    if !cases.functions.is_empty()
+        || !cases.enums.is_empty()
+        || !cases.records.is_empty()
+        || cases.tests.is_empty()
+    {
         return Err(format!(
             "{} must contain only named tests and at least one test",
             path.display()
@@ -367,9 +371,13 @@ fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
     Ok(cases)
 }
 
-fn checked_program(source: &str) -> std::result::Result<syntax::Program, Diagnostic> {
+fn checked_program(source: &str, cmd: &str) -> std::result::Result<syntax::Program, Diagnostic> {
     let mut p = syntax::parse(source)?;
-    engine::validate(&mut p)?;
+    if matches!(cmd, "check" | "test" | "lint") {
+        engine::typecheck(&mut p)?;
+    } else {
+        engine::validate(&mut p)?;
+    }
     Ok(p)
 }
 
@@ -645,7 +653,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             }
         }
-        let p = match checked_program(&source) {
+        let p = match checked_program(&source, cmd) {
             Ok(p) => p,
             Err(d) => {
                 complete = false;

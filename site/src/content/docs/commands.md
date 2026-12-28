@@ -924,6 +924,12 @@ one input to the executable. They do not prove the generated code correct.
 the examples and reports a failed test's name and expression byte range.
 Use the production compiler for exhaustive single-file `check` and `test`.
 
+The production compiler can also run `gilt samples examples/inventory_item.gilt`.
+This example checks that `Item { count: item.count + 1, ..item }` keeps the
+SKU and leaves the original count unchanged. Project `check` checks record
+types and project `test` runs examples. The standalone compiler, exhaustive
+checks, proofs and exports do not support pure records yet.
+
 ### Run functions with a standalone stage
 
 Use a separate reviewed source file to protect example expressions too.

@@ -44,6 +44,7 @@ fn expression(
     names: &BTreeMap<String, String>,
 ) -> Result<String, String> {
     Ok(match &expr.kind {
+        Kind::Record(_) | Kind::Field(..) => return Err("unsupported native record".into()),
         Kind::Number(n) => format!(
             "UINT64_C({})",
             n.to_u64().ok_or("native literal outside u64")?
@@ -311,6 +312,7 @@ fn compile_with(
 
 fn wire(value: &Value) -> String {
     match value {
+        Value::Record(..) => unreachable!("records have no native representation"),
         Value::Bool(v) => u8::from(*v).to_string(),
         Value::Number(n) => n.to_string(),
         Value::Tagged(case, payload) => format!(

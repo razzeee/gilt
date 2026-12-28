@@ -85,7 +85,7 @@ pub(in crate::project) fn run(
             .to_str()
             .ok_or("expected UTF-8 path")?;
         let text = fs::read_to_string(file)?;
-        let p = match checked_program(&text) {
+        let p = match checked_program(&text, "test") {
             Ok(p) => p,
             Err(d) => {
                 out.diagnostic(name, &text, &d, false);
@@ -117,7 +117,8 @@ pub(in crate::project) fn run(
             let mut cases = parse_examples(path, &text)?;
             cases.functions = p.functions;
             cases.enums = p.enums;
-            if let Err(d) = engine::validate(&mut cases) {
+            cases.records = p.records;
+            if let Err(d) = engine::typecheck(&mut cases) {
                 out.diagnostic(id, &text, &d, false);
                 out.status("test", id, "blocked");
                 continue;

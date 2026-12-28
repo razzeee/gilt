@@ -19,6 +19,14 @@ pub struct Variant {
 
 impl Program {
     pub fn require_builtin_types(&self, operation: &str) -> Result<(), Diagnostic> {
+        if let Some(decl) = self.records.first() {
+            return Err(Diagnostic::new(
+                "unsupported",
+                format!("{operation} does not support record `{}`", decl.name),
+                decl.start,
+                decl.start + decl.name.len(),
+            ));
+        }
         if let Some(decl) = self.enums.first() {
             return Err(Diagnostic::new(
                 "unsupported",
@@ -143,7 +151,9 @@ impl Parser<'_> {
         self.expect("enum")?;
         let start = self.token().start;
         let name = self.name()?;
-        if matches!(name.as_str(), "Result" | "Option") || self.enums.iter().any(|d| d.name == name)
+        if matches!(name.as_str(), "Result" | "Option")
+            || self.enums.iter().any(|d| d.name == name)
+            || self.record_id(&name).is_some()
         {
             return Err(Diagnostic::new(
                 "name",
