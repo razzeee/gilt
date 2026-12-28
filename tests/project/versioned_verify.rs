@@ -3,6 +3,86 @@ use super::*;
 const VERIFY: &str = "--cli-version 2 verify --trusted-ref HEAD";
 const COMPATIBLE: &str = "--cli-version 2 verify --trusted-ref HEAD --allow-compatible";
 
+fn reviewed_program(source: &str, examples: &str) -> tempfile::TempDir {
+    let d = project();
+    let dir = d.path();
+    let manifest = dir.join("gilt.json");
+    let mut m: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    m["verify"]["denyWarnings"] = false.into();
+    fs::write(manifest, m.to_string()).unwrap();
+    fs::write(
+        dir.join("src/main.gilt"),
+        gilt::syntax::format(source).unwrap(),
+    )
+    .unwrap();
+    fs::write(dir.join("expected.gilt"), examples).unwrap();
+    let snapshot = gilt::baseline::snapshot(&gilt::syntax::parse(source).unwrap());
+    fs::write(
+        dir.join("contracts.json"),
+        serde_json::json!({"src/main.gilt":snapshot}).to_string(),
+    )
+    .unwrap();
+    commit_review(dir);
+    d
+}
+
+#[test]
+fn protected_review_pins_local_types_and_each_constructor_binding() {
+    let original = "enum Flag { Choice(bool) }
+        record Gate { flag: bool }
+        fn Choice(x: bool) -> bool { true }
+        fn rule(x: bool) -> bool {
+            Choice(x) && (Gate { flag: Choice(x) }.flag == Gate { flag: Choice(true) }.flag)
+        }
+        fn accept(x: bool) -> bool ensures result == rule(x); { true }
+        test yes { accept(true) }";
+    let d = reviewed_program(original, "test allowed { accept(true) }");
+    let candidate = original
+        .replace("flag: bool", "flag: Flag")
+        .replace("; { true }", "; { x }");
+    fs::write(
+        d.path().join("src/main.gilt"),
+        gilt::syntax::format(&candidate).unwrap(),
+    )
+    .unwrap();
+    for mode in [VERIFY, COMPATIBLE] {
+        assert!(review(d.path(), mode, 1).contains("blocked  proof"));
+    }
+    let pinned = gilt::baseline::pinned_snapshot(&gilt::syntax::parse(original).unwrap()).unwrap();
+    let error = gilt::baseline::compare(
+        &gilt::syntax::parse(&candidate).unwrap(),
+        &serde_json::to_string(&pinned).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "dependency-changed");
+}
+
+#[test]
+fn exact_review_pins_legacy_helpers_even_when_examples_miss_the_change() {
+    let original = "fn rule(x:u8)->bool {x == 7}
+        fn matches_byte(x:u8)->bool ensures result == rule(x); {rule(x)}
+        test seven_case {matches_byte(7)}";
+    let d = reviewed_program(original, "test neighbor { !matches_byte(8) }");
+    let changed = original.replace("x == 7", "x == 7 || x == 9");
+    fs::write(
+        d.path().join("src/main.gilt"),
+        gilt::syntax::format(&changed).unwrap(),
+    )
+    .unwrap();
+    for mode in [VERIFY, COMPATIBLE] {
+        let report = json(d.path(), mode, 1);
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(
+                    |r| r["diagnostic"]["code"] == "review-required" && r["diagnostic"]["end"] != 0
+                )
+        );
+    }
+}
+
 #[test]
 fn protected_review_checks_layouts_even_when_callers_still_pass() {
     let d = project();

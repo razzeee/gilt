@@ -792,20 +792,17 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             };
             if protected {
-                let check = if o.has("--allow-compatible") {
-                    let tree = tree.ok_or("compatibility requires a trusted tree")?;
-                    let old = git_text(&root, &["cat-file", "blob", &format!("{tree}:./{name}")])?;
-                    versioned::compatibility::check(
-                        name,
-                        &old,
-                        &source,
-                        &p,
-                        &snapshot.to_string(),
-                        out,
-                    )
-                } else {
-                    baseline::compare(&p, &snapshot.to_string())
-                };
+                let tree = tree.ok_or("verification requires a trusted tree")?;
+                let old = git_text(&root, &["cat-file", "blob", &format!("{tree}:./{name}")])?;
+                let check = versioned::compatibility::check(
+                    name,
+                    (tree, &old),
+                    o.has("--allow-compatible"),
+                    &source,
+                    &p,
+                    &snapshot.to_string(),
+                    out,
+                );
                 if let Err(d) = check {
                     out.diagnostic(name, &source, &d, false);
                     out.status("baseline", name, "failed");

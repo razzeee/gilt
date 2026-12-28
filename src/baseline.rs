@@ -1,6 +1,6 @@
 use crate::{
     Diagnostic, engine,
-    syntax::{Program, Type},
+    syntax::{Kind, Program, Type},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -177,9 +177,22 @@ pub struct Baseline {
     pub functions: BTreeMap<String, Contract>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definitions: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bindings: Option<BTreeMap<String, Bindings>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Bindings {
+    targets: Vec<(String, String)>,
+    layouts: BTreeMap<String, Layout>,
 }
 
 impl Baseline {
+    pub fn same_bindings(&self, other: &Self, name: &str) -> bool {
+        self.bindings.as_ref().and_then(|b| b.get(name))
+            == other.bindings.as_ref().and_then(|b| b.get(name))
+    }
+
     pub fn layout_change(&self, candidate: &Self, program: &Program) -> Option<Diagnostic> {
         let (name, before, after) = self
             .functions
@@ -216,6 +229,7 @@ pub fn snapshot(program: &Program) -> Baseline {
     Baseline {
         schema_version: 1,
         definitions: None,
+        bindings: None,
         semantics: SEMANTICS.into(),
         functions: program
             .functions
@@ -242,9 +256,47 @@ pub fn snapshot(program: &Program) -> Baseline {
 }
 
 pub fn pinned_snapshot(program: &Program) -> Result<Baseline, Diagnostic> {
-    let mut baseline = snapshot(program);
+    pin(program, None)
+}
+
+fn pin(
+    program: &Program,
+    reviewed: Option<&BTreeMap<String, String>>,
+) -> Result<Baseline, Diagnostic> {
+    let mut program = program.clone();
+    engine::typecheck(&mut program)?;
+    let mut baseline = snapshot(&program);
     baseline.schema_version = 2;
-    baseline.definitions = Some(definitions(program, None)?);
+    let bodies = definitions(&program, reviewed)?;
+    let mut bindings = BTreeMap::new();
+    for f in &program.functions {
+        let body = bodies.contains_key(&f.name).then_some(&f.body);
+        let mut types = Vec::new();
+        let mut targets = Vec::new();
+        for expr in f.requires.iter().chain(&f.ensures).chain(body) {
+            engine::visit_expr(expr, &mut |node| {
+                types.extend(node.ty);
+                let target = match &node.kind {
+                    Kind::Call(name, _) => format!("function:{name}"),
+                    Kind::Construct(case, _) => format!("constructor:{}", case.tag()),
+                    _ => return,
+                };
+                targets.push((
+                    target,
+                    node.ty.map(|ty| program.type_name(ty)).unwrap_or_default(),
+                ));
+            });
+        }
+        bindings.insert(
+            f.name.clone(),
+            Bindings {
+                targets,
+                layouts: layouts(&program, types.into_iter()),
+            },
+        );
+    }
+    baseline.bindings = Some(bindings);
+    baseline.definitions = Some(bodies);
     Ok(baseline)
 }
 
@@ -252,8 +304,6 @@ fn definitions(
     program: &Program,
     reviewed: Option<&BTreeMap<String, String>>,
 ) -> Result<BTreeMap<String, String>, Diagnostic> {
-    let mut program = program.clone();
-    engine::typecheck(&mut program)?;
     program.require_non_generic_functions("contract dependencies")?;
     let functions: BTreeMap<_, _> = program
         .functions
@@ -317,7 +367,7 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
     let pinned = baseline
         .definitions
         .as_ref()
-        .map(|expected| definitions(program, Some(expected)))
+        .map(|expected| pin(program, Some(expected)))
         .transpose()?;
     if let Some(error) = baseline.layout_change(&current, program) {
         return Err(error);
@@ -357,7 +407,21 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
             ));
         }
     }
-    if pinned != baseline.definitions {
+    if let Some(pinned) = pinned.as_ref()
+        && baseline.bindings.is_some()
+        && let Some(f) = program
+            .functions
+            .iter()
+            .find(|f| !baseline.same_bindings(pinned, &f.name))
+    {
+        return Err(Diagnostic::new(
+            "dependency-changed",
+            format!("resolved calls or types in `{}` changed", f.name),
+            f.span.start,
+            f.span.end,
+        ));
+    }
+    if pinned.and_then(|b| b.definitions) != baseline.definitions {
         return Err(Diagnostic::new(
             "dependency-changed",
             "reviewed contract dependency disappeared",

@@ -370,36 +370,44 @@ fn calls(expr: &Expr, result: &mut BTreeSet<String>) {
 }
 
 pub(crate) fn visit_calls<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a str, &'a Expr)) {
+    visit_expr(expr, &mut |node| {
+        if let Kind::Call(name, _) = &node.kind {
+            visit(name, node);
+        }
+    });
+}
+
+pub(crate) fn visit_expr<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
+    visit(expr);
     match &expr.kind {
         Kind::Record(record) => {
             for field in &record.fields {
-                visit_calls(&field.value, visit);
+                visit_expr(&field.value, visit);
             }
             if let Some(base) = &record.base {
-                visit_calls(base, visit);
+                visit_expr(base, visit);
             }
         }
-        Kind::Field(input, _) => visit_calls(input, visit),
-        Kind::Call(name, args) => {
-            visit(name, expr);
+        Kind::Field(input, _) => visit_expr(input, visit),
+        Kind::Call(_, args) => {
             for arg in args {
-                visit_calls(arg, visit);
+                visit_expr(arg, visit);
             }
         }
         Kind::Binary(_, a, b) => {
-            visit_calls(a, visit);
-            visit_calls(b, visit);
+            visit_expr(a, visit);
+            visit_expr(b, visit);
         }
         Kind::If(c, a, b) => {
-            visit_calls(c, visit);
-            visit_calls(a, visit);
-            visit_calls(b, visit);
+            visit_expr(c, visit);
+            visit_expr(a, visit);
+            visit_expr(b, visit);
         }
-        Kind::Not(e) | Kind::Construct(_, Some(e)) => visit_calls(e, visit),
+        Kind::Not(e) | Kind::Construct(_, Some(e)) => visit_expr(e, visit),
         Kind::Match(input, arms) => {
-            visit_calls(input, visit);
+            visit_expr(input, visit);
             for arm in arms.iter() {
-                visit_calls(&arm.body, visit);
+                visit_expr(&arm.body, visit);
             }
         }
         _ => (),
