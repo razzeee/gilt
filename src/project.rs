@@ -32,7 +32,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "test",
         "--list --filter TEXT --exact ID --failed --show-output",
-        "Run named examples without proof.",
+        "Run named examples without proof. Use --cli-version 2 test [path] [--filter TEXT | --exact ID] to include configured independent examples. A file without configured examples accepts --examples FILE in version 2.",
     ),
     (
         "bench",
@@ -161,6 +161,7 @@ impl Options {
                 s.as_str(),
                 "--edition"
                     | "--cli-version"
+                    | "--examples"
                     | "--filter"
                     | "--exact"
                     | "--changed-since"
@@ -324,15 +325,7 @@ fn trusted_examples(
     out: &mut Output,
 ) -> Result<()> {
     let text = protected_text(root, path, tree)?;
-    let mut cases =
-        syntax::parse(&text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
-    if !cases.functions.is_empty() || !cases.enums.is_empty() || cases.tests.is_empty() {
-        return Err(format!(
-            "{} must contain only named tests and at least one test",
-            path.display()
-        )
-        .into());
-    }
+    let mut cases = parse_examples(path, &text)?;
     cases.functions.clone_from(&p.functions);
     cases.enums.clone_from(&p.enums);
     if let Err(d) = engine::validate(&mut cases) {
@@ -360,6 +353,24 @@ fn trusted_examples(
         out.event(json!({"phase":"trusted-example","id":id,"status":"failed","detail":message,"start":t.body.start,"end":t.body.end,"file":path}));
     }
     Ok(())
+}
+
+fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
+    let cases = syntax::parse(text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
+    if !cases.functions.is_empty() || !cases.enums.is_empty() || cases.tests.is_empty() {
+        return Err(format!(
+            "{} must contain only named tests and at least one test",
+            path.display()
+        )
+        .into());
+    }
+    Ok(cases)
+}
+
+fn checked_program(source: &str) -> std::result::Result<syntax::Program, Diagnostic> {
+    let mut p = syntax::parse(source)?;
+    engine::validate(&mut p)?;
+    Ok(p)
 }
 
 fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
@@ -417,6 +428,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         return Ok(());
     }
     let verify = cmd == "verify";
+    let test = cmd == "test" && o.has("--cli-version");
     let explicit = path.map(Path::canonicalize).transpose()?;
     let directory = explicit.as_deref().filter(|p| p.is_dir());
     let root = if let Some(dir) = directory.filter(|d| d.join("gilt.json").is_file()) {
@@ -452,8 +464,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     if manifest.is_file() {
         let m = Manifest::parse(&protected_text(&root, Path::new("gilt.json"), tree)?)?;
         lint = m.lint;
-        if verify {
+        if verify || test {
             examples = m.verify.examples;
+        }
+        if verify {
             deny = m.verify.deny_warnings;
             let trusted = root.join(&m.verify.contracts);
             if !trusted.is_file() {
@@ -507,6 +521,24 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     }
     let full =
         path.is_none() || directory == Some(root.as_path()) || (verify && o.has("--changed-since"));
+    if test && let Some(input) = o.get("--examples") {
+        let file = explicit
+            .as_deref()
+            .filter(|p| p.is_file())
+            .ok_or("--examples requires a single source file")?;
+        let name = file
+            .strip_prefix(&root)?
+            .to_str()
+            .ok_or("expected UTF-8 path")?;
+        let input = Path::new(input);
+        if input.is_symlink() || input.canonicalize()? == file {
+            return Err("expected a separate example file".into());
+        }
+        let paths = examples.get_or_insert_with(BTreeMap::new);
+        if paths.insert(name.to_owned(), input.to_owned()).is_some() {
+            return Err("source already has configured examples".into());
+        }
+    }
     if let Some(policy) = versioned::policy(cmd, o) {
         let scope = if full {
             "project"
@@ -524,6 +556,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 .ok_or("expected UTF-8 path")?;
             out.status("source", name, "selected");
         }
+    }
+    if test {
+        return versioned::examples::run(&root, &files, examples.as_ref(), full, o, out);
     }
     if verify {
         out.status(
@@ -610,11 +645,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             }
         }
-        let program = syntax::parse(&source).and_then(|mut p| {
-            engine::validate(&mut p)?;
-            Ok(p)
-        });
-        let p = match program {
+        let p = match checked_program(&source) {
             Ok(p) => p,
             Err(d) => {
                 complete = false;
@@ -807,8 +838,17 @@ fn example(
     source: &str,
     out: &mut Output,
 ) -> bool {
-    let d = match engine::eval(&t.body, &engine::Env::new(), p, false) {
-        Ok(engine::Value::Bool(true)) => return true,
+    let Some(d) = example_error(p, t) else {
+        return true;
+    };
+    out.diagnostic(name, source, &d, false);
+    out.status("test", &format!("{name}::{}", t.name), "failed");
+    false
+}
+
+fn example_error(p: &syntax::Program, t: &syntax::Test) -> Option<Diagnostic> {
+    Some(match engine::eval(&t.body, &engine::Env::new(), p, false) {
+        Ok(engine::Value::Bool(true)) => return None,
         Ok(_) => Diagnostic::new(
             "test-failed",
             format!("test `{}` expected true, got false", t.name),
@@ -816,10 +856,7 @@ fn example(
             t.body.end,
         ),
         Err(d) => d,
-    };
-    out.diagnostic(name, source, &d, false);
-    out.status("test", &format!("{name}::{}", t.name), "failed");
-    false
+    })
 }
 
 fn run_examples(p: &syntax::Program, name: &str, source: &str, out: &mut Output) {

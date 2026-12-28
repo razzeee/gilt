@@ -3,6 +3,7 @@ use gilt::{Report, engine, syntax};
 use serde_json::json;
 use std::process::ExitCode;
 
+pub(super) mod examples;
 mod prove;
 pub(super) use prove::prove;
 
@@ -31,6 +32,10 @@ pub(super) fn policy(cmd: &str, opts: &Options) -> Option<Policy> {
                 "certificate",
                 "executable",
             ],
+        }),
+        "test" if opts.has("--cli-version") => Some(Policy {
+            name: "examples",
+            skipped: &["exhaustive", "proof", "baseline"],
         }),
         "check" if opts.has("--cli-version") => Some(Policy {
             name: "types",
@@ -82,7 +87,11 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
             return Err("expected --cli-version 2 and a command".into());
         }
         options.remove(index);
-        let opts = Options::parse(&options, "--cli-version")?;
+        let allowed = match cmd {
+            "test" => "--cli-version --filter --exact --examples",
+            _ => "--cli-version",
+        };
+        let opts = Options::parse(&options, allowed)?;
         if opts.get("--cli-version") != Some("2") {
             return Err("expected --cli-version 2".into());
         }

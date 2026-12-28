@@ -96,6 +96,11 @@ Use `gilt workspace` for modules with imports.
   without running examples or comparing a baseline. Inspect the contract,
   admission query and violation query for each function. Exit 3 means the
   proof is incomplete. Omit the path to check all project sources.
+- `gilt --cli-version 2 test [path]` reports separate counts and failures
+  for source tests and independent tests mapped by `verify.examples`.
+  Select with `--exact expected.gilt::exact` or `--filter TEXT`. For a
+  single file without a mapping, add `--examples FILE`. Keep `gilt test
+  src/main.gilt` for legacy enumeration plus source tests.
 - `gilt test --list` lists IDs such as `src/main.gilt::seven`. Select
   with `--exact ID`, `--filter TEXT` or `--failed`. The last option reads
   `.gilt/failed.json` from the last completed selection. `--show-output`

@@ -3,6 +3,8 @@ use std::{fs, path::Path, process::Command};
 
 #[path = "project/prove.rs"]
 mod prove;
+#[path = "project/versioned_examples.rs"]
+mod versioned_examples;
 
 fn run(dir: &Path, args: &str, code: i32) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
