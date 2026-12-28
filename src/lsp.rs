@@ -60,38 +60,74 @@ fn receive(input: &mut impl BufRead) -> io::Result<Option<Value>> {
 }
 
 pub fn position(source: &str, byte: usize) -> Value {
-    let mut byte = byte.min(source.len());
-    while !source.is_char_boundary(byte) {
-        byte -= 1;
+    Encoding::Utf16.position(source, byte)
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+enum Encoding {
+    #[serde(rename = "utf-8")]
+    Utf8,
+    #[serde(rename = "utf-16")]
+    Utf16,
+    #[serde(rename = "utf-32")]
+    Utf32,
+}
+
+impl Encoding {
+    fn negotiate(params: &Value) -> Self {
+        params["capabilities"]["general"]["positionEncodings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|value| match value.as_str()? {
+                "utf-8" => Some(Self::Utf8),
+                "utf-16" => Some(Self::Utf16),
+                "utf-32" => Some(Self::Utf32),
+                _ => None,
+            })
+            .unwrap_or(Self::Utf16)
     }
-    let prefix = &source[..byte];
-    let line = prefix.bytes().filter(|b| *b == b'\n').count();
-    let character = prefix
-        .rsplit('\n')
-        .next()
-        .unwrap_or("")
-        .encode_utf16()
-        .count();
-    json!({"line":line,"character":character})
+
+    fn width(self, c: char) -> usize {
+        match self {
+            Self::Utf8 => c.len_utf8(),
+            Self::Utf16 => c.len_utf16(),
+            Self::Utf32 => 1,
+        }
+    }
+
+    fn position(self, source: &str, byte: usize) -> Value {
+        let byte = source.floor_char_boundary(byte);
+        let prefix = &source[..byte];
+        let line = prefix.bytes().filter(|b| *b == b'\n').count();
+        let text = prefix.rsplit('\n').next().unwrap();
+        let text = if source[byte..].starts_with('\n') {
+            text.strip_suffix('\r').unwrap_or(text)
+        } else {
+            text
+        };
+        let character: usize = text.chars().map(|c| self.width(c)).sum();
+        json!({"line":line,"character":character})
+    }
+
+    fn offset(self, source: &str, at: &Value) -> Option<usize> {
+        let line = usize::try_from(at["line"].as_u64()?).ok()?;
+        let column = usize::try_from(at["character"].as_u64()?).ok()?;
+        let mut lines = source.split_inclusive('\n');
+        let offset: usize = lines.by_ref().take(line).map(str::len).sum();
+        let text = lines.next()?;
+        let mut units = 0;
+        let (byte, _) = text.char_indices().find(|(_, c)| {
+            let found = units == column;
+            units += self.width(*c);
+            found
+        })?;
+        Some(offset + byte)
+    }
 }
 
-fn offset(source: &str, at: &Value) -> Option<usize> {
-    let line = usize::try_from(at["line"].as_u64()?).ok()?;
-    let column = usize::try_from(at["character"].as_u64()?).ok()?;
-    let mut lines = source.split_inclusive('\n');
-    let offset: usize = lines.by_ref().take(line).map(str::len).sum();
-    let text = lines.next()?;
-    let mut units = 0;
-    let (byte, _) = text.char_indices().find(|(_, c)| {
-        let found = units == column;
-        units += c.len_utf16();
-        found
-    })?;
-    Some(offset + byte)
-}
-
-fn hover(source: &str, at: &Value) -> Option<Value> {
-    let pos = offset(source, at)?;
+fn hover(source: &str, at: &Value, encoding: Encoding) -> Option<Value> {
+    let pos = encoding.offset(source, at)?;
     let program = syntax::parse(source).ok()?;
     let tokens = syntax::tokenize(source, false, false).ok()?;
     let token = tokens
@@ -145,16 +181,56 @@ fn call_sites(expr: &syntax::Expr, name: &str, sites: &mut Vec<usize>) {
     }
 }
 
-fn function_request(method: &str, source: &str, params: &Value) -> Option<Value> {
-    let mut program = syntax::parse(source).ok()?;
+fn symbols(program: &syntax::Program, source: &str, encoding: Encoding) -> Vec<Value> {
+    program.functions.iter().map(|f| {
+        let name_end = f.name_start + f.name.len();
+        json!({
+            "name": f.name,
+            "kind": 12,
+            "detail": source[name_end..f.header_end],
+            "range": {"start": encoding.position(source, f.span.start), "end": encoding.position(source, f.span.end)},
+            "selectionRange": {"start": encoding.position(source, f.name_start), "end": encoding.position(source, name_end)}
+        })
+    }).collect()
+}
+
+fn function_request(
+    method: &str,
+    source: &str,
+    params: &Value,
+    encoding: Encoding,
+    #[cfg(feature = "editor")] recovery: &recovery::Index,
+) -> Option<Value> {
+    let uri = params["textDocument"]["uri"].as_str()?;
+    #[cfg(feature = "editor")]
+    let recovered;
+    let (mut program, input) = match syntax::parse(source) {
+        Ok(program) => (program, source),
+        #[cfg(feature = "editor")]
+        Err(_)
+            if matches!(
+                method,
+                "textDocument/definition"
+                    | "textDocument/references"
+                    | "textDocument/documentSymbol"
+            ) =>
+        {
+            recovered = recovery.recover(uri, source)?;
+            (syntax::parse(&recovered).ok()?, recovered.as_str())
+        }
+        Err(_) => return None,
+    };
+    if method == "textDocument/documentSymbol" {
+        return Some(Value::Array(symbols(&program, source, encoding)));
+    }
     if method == "textDocument/completion" {
         return Some(Value::Array(program.functions.iter().map(|f|
             json!({"label":f.name,"kind":3,"detail":&source[f.span.start..f.header_end]})
         ).collect()));
     }
     crate::engine::validate(&mut program).ok()?;
-    let pos = offset(source, &params["position"])?;
-    let tokens = syntax::tokenize(source, false, false).ok()?;
+    let pos = encoding.offset(source, &params["position"])?;
+    let tokens = syntax::tokenize(input, false, false).ok()?;
     let token = tokens
         .iter()
         .find(|t| t.start <= pos && pos < t.start + t.text.len())?;
@@ -180,10 +256,9 @@ fn function_request(method: &str, source: &str, params: &Value) -> Option<Value>
     if !sites.contains(&token.start) {
         return None;
     }
-    let uri = params["textDocument"]["uri"].as_str()?;
     if method == "textDocument/definition" {
         return Some(
-            json!({"uri":uri,"range":{"start":position(source,declaration),"end":position(source,declaration+name.len())}}),
+            json!({"uri":uri,"range":{"start":encoding.position(source,declaration),"end":encoding.position(source,declaration+name.len())}}),
         );
     }
     sites.sort_unstable();
@@ -196,7 +271,7 @@ fn function_request(method: &str, source: &str, params: &Value) -> Option<Value>
                 line += 1;
                 column = 0;
             } else {
-                column += c.len_utf16();
+                column += encoding.width(c);
             }
         }
         previous = start;
@@ -246,7 +321,13 @@ fn function_request(method: &str, source: &str, params: &Value) -> Option<Value>
     }
 }
 
-fn publish(output: &Mutex<impl Write>, uri: &str, version: i64, source: &str) -> io::Result<()> {
+fn publish(
+    output: &Mutex<impl Write>,
+    uri: &str,
+    version: i64,
+    source: &str,
+    encoding: Encoding,
+) -> io::Result<()> {
     let error = syntax::parse(source)
         .and_then(|mut program| crate::engine::validate(&mut program))
         .err();
@@ -255,7 +336,7 @@ fn publish(output: &Mutex<impl Write>, uri: &str, version: i64, source: &str) ->
         if let Some(help) = d.help() {
             message.push_str(&format!("\nHelp: {help}"));
         }
-        json!({"range":{"start":position(source,d.start),"end":position(source,d.end)},"severity":1,"code":d.code,"source":"gilt","message":message,"data":d})
+        json!({"range":{"start":encoding.position(source,d.start),"end":encoding.position(source,d.end)},"severity":1,"code":d.code,"source":"gilt","message":message,"data":d})
     }).collect();
     send(
         output,
@@ -278,6 +359,7 @@ fn dispatch<'s>(
     #[cfg(feature = "editor")]
     let mut recovery = recovery::Index::new()?;
     let mut shutdown = false;
+    let mut encoding = Encoding::Utf16;
     while let Some(message) = receive(&mut input)? {
         let id = message.get("id");
         let method = message["method"].as_str().unwrap_or("");
@@ -301,9 +383,10 @@ fn dispatch<'s>(
         match method {
             "initialize" => {
                 if let Some(id) = id {
+                    encoding = Encoding::negotiate(params);
                     send(
                         output,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"experimental":{"giltVerify":true},"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
+                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"experimental":{"giltVerify":true},"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
                     )?;
                 }
             }
@@ -348,7 +431,7 @@ fn dispatch<'s>(
                     #[cfg(feature = "editor")]
                     recovery.update(uri, documents.get(uri).map(|(_, text)| text.as_str()), text);
                     documents.insert(uri.into(), (version, text.into()));
-                    publish(output, uri, version, text)?;
+                    publish(output, uri, version, text, encoding)?;
                 }
             }
             "textDocument/didClose" => {
@@ -377,33 +460,22 @@ fn dispatch<'s>(
                         .map(|(_, s)| s);
                     let result = match source {
                         Some(source) if method == "textDocument/hover" => {
-                            json!({"jsonrpc":"2.0","id":id,"result":hover(source,&params["position"])})
-                        }
-                        Some(source) if method == "textDocument/documentSymbol" => {
-                            let symbols = syntax::parse(source).ok().map(|program| {
-                                program.functions.iter().map(|f| {
-                                    let name_end = f.name_start + f.name.len();
-                                    json!({
-                                        "name": f.name,
-                                        "kind": 12,
-                                        "detail": source[name_end..f.header_end],
-                                        "range": {"start": position(source, f.span.start), "end": position(source, f.span.end)},
-                                        "selectionRange": {"start": position(source, f.name_start), "end": position(source, name_end)}
-                                    })
-                                }).collect::<Vec<_>>()
-                            });
-                            #[cfg(feature = "editor")]
-                            let symbols = symbols.or_else(|| {
-                                recovery.symbols(params["textDocument"]["uri"].as_str()?, source)
-                            });
-                            json!({"jsonrpc":"2.0","id":id,"result":symbols})
+                            json!({"jsonrpc":"2.0","id":id,"result":hover(source,&params["position"],encoding)})
                         }
                         Some(source) if method != "textDocument/formatting" => {
-                            json!({"jsonrpc":"2.0","id":id,"result":function_request(method,source,params)})
+                            let result = function_request(
+                                method,
+                                source,
+                                params,
+                                encoding,
+                                #[cfg(feature = "editor")]
+                                &recovery,
+                            );
+                            json!({"jsonrpc":"2.0","id":id,"result":result})
                         }
                         Some(source) => match syntax::format(source) {
                             Ok(text) => {
-                                json!({"jsonrpc":"2.0","id":id,"result":[{"range":{"start":{"line":0,"character":0},"end":position(source,source.len())},"newText":text}]})
+                                json!({"jsonrpc":"2.0","id":id,"result":[{"range":{"start":{"line":0,"character":0},"end":encoding.position(source,source.len())},"newText":text}]})
                             }
                             Err(d) => {
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":d.message}})
