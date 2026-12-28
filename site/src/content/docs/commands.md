@@ -1337,6 +1337,32 @@ does not sandbox the process or prove that a write succeeds. Legacy `print`
 and `write` still work without imports. Use those forms with the standalone
 compiler.
 
+### Limit byte buffer storage
+
+Use the Cargo compiler with the C backend for a buffer whose length comes
+from an argument.
+
+```sh
+cat > packet.gilt <<'EOF'
+program {
+    budget(8);
+    buffer packet[arg(1),8] {
+        if arg(1) { print(packet[0]); }
+    } else { print("refused"); }
+}
+EOF
+gilt runtime packet.gilt --backend c --out packet
+./packet/program 4
+./packet/program 9
+```
+
+The first run prints `0`. The buffer has four zeroed bytes and capacity
+for eight. Reading `packet[4]` would exit with status 2. The second run
+prints `refused` because nine bytes exceed the capacity. The same branch
+handles a capacity above the remaining budget or an allocator failure.
+Leaving the success block releases its storage, including on `return;`.
+Dynamic buffers do not support `--verify` or `--backend direct`.
+
 ### Run a numeric loop without GCC
 
 On Linux x86-64, the Cargo compiler can build a numeric `program` directly.

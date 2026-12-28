@@ -222,10 +222,12 @@ impl Proof {
                 }
                 Ok(format!("arg{i}"))
             }
-            Expr::Call(..) | Expr::Length | Expr::Json(..) => Err(diagnostic(
-                self.at,
-                "only numeric arguments are supported in verified programs",
-            )),
+            Expr::BufferIndex(..) | Expr::Call(..) | Expr::Length | Expr::Json(..) => {
+                Err(diagnostic(
+                    self.at,
+                    "only numeric arguments are supported in verified programs",
+                ))
+            }
             Expr::Binary(op, l, r) => {
                 let a = self.eval(s, l)?;
                 if op == "wrapping_add" {
@@ -450,6 +452,12 @@ impl Proof {
                     );
                 }
                 Step::Text(..) => (),
+                Step::Buffer => {
+                    return Err(diagnostic(
+                        *at,
+                        "dynamic buffer allocation is outside the verified numeric subset",
+                    ));
+                }
                 Step::File | Step::Lines(..) => {
                     return Err(diagnostic(
                         *at,

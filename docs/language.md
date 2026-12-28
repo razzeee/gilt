@@ -70,6 +70,18 @@ Run `gilt runtime examples/split_buffer.gilt --verify --out split` and
 The proof checks that the two writes reach adjacent bytes for every split
 that passes the guard. Other inputs skip both borrows.
 
+In the Cargo compiler's ordinary C runtime, `budget(limit);` sets one
+program-wide byte limit for dynamic buffers. Declare it at program scope
+before the first allocation. `buffer b[length,capacity] { ... } else { ... }`
+evaluates each size once. The success block owns `b` and can read and write
+zero-initialized bytes at indices below `length`. Zero capacity needs no
+allocation. Creation takes the `else` branch if length exceeds capacity,
+capacity exceeds the remaining budget or the allocator refuses the request.
+The owner cannot escape or be copied. Block exit and `return;` release the
+allocation and end its charge against the budget. A terminating trap exits
+the process without unwinding blocks. Dynamic buffers cannot be sliced,
+created in parallel file loops or used with `--verify` or `--backend direct`.
+
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
 `--out app` to build after verification. Both inputs are runtime sources.
