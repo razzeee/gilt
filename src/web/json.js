@@ -1,4 +1,5 @@
-function jsonDecoder(fields) {
+const decodedLists = new WeakMap();
+function jsonDecoder(name, fields) {
   function prepare(fields) {
     const schema = new Map(fields);
     for (const field of schema.values())
@@ -123,6 +124,8 @@ function jsonDecoder(fields) {
     const result = record(schema, '$');
     space();
     if (at !== text.length) fail('$', 'record', 'trailing input');
+    for (const [key, items] of Object.entries(result))
+      if (Array.isArray(items)) decodedLists.set(items, `${name}.${key}`);
     return result;
   };
 }

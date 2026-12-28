@@ -359,9 +359,35 @@ Use a text input or textarea for `query`, a button for `busy` and separate
 paragraphs for `title` and `notice`. To update them together, call
 `search(nodes, {query: "東京", busy: true, title: "Results", notice: "Loading"})`.
 The view checks every target and value before writing. `disabled` takes a
-boolean. Other fields take Unicode scalar strings. `text` and `status` write
-`textContent`. `status` also sets `role="status"`. Give the paragraph this
-role in the initial markup so assistive technology can observe the first update.
+boolean. `value`, `text` and `status` take Unicode scalar strings.
+`text` and `status` write `textContent`. `status` also sets `role="status"`.
+Give the paragraph this role in the initial markup so assistive technology
+can observe the first update.
+
+To display a decoded list, declare its decoder before the view. Use the
+same field name in both declarations and select a required, non-null string.
+
+```gilt
+json page = { results: list(20, { title: string, id: u8 }) };
+view show = { results: list(page, title), notice: status };
+```
+
+```js
+import {page, show} from "./app/program.mjs";
+const nodes = {results: document.createElement("ul"), notice: document.createElement("p")};
+const {results} = page('{"results":[{"title":"<img src=x>","id":1}]}');
+show(nodes, {results, notice: "Found one result"});
+console.log(show(nodes).results[0]);
+```
+
+This prints `<img src=x>`. Use an HTML `ul` or `ol`. `show(nodes)` reads
+the current text of each direct `li` child in order. It returns an array
+of labels for `results`. Reads reject other child elements, invalid Unicode
+and values that exceed the declared list or label limits.
+
+To write, pass the original decoded array. Each `li` gets a text node.
+An empty decoded array clears the list. An invalid target or value leaves
+the previous list in place.
 
 Declare event bindings in a separate web view. Each event needs `allow`
 or `prevent` for the browser's default action.
@@ -604,8 +630,17 @@ child raises `task cancelled`.
 Fallthrough and `return;` drain pending children in creation order.
 The first runtime error cancels pending and suspended children. The
 program reports the error and each outcome in spawn order on stderr,
-then exits with status 2. A scope accepts up to 64 children. Keep scopes and
-input readers separate. Nested scopes and `--verify` are unsupported.
+then exits with status 2. Active scopes share a limit of 64 children.
+Keep scopes and input readers separate. Task scopes reject `--verify`.
+
+Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
+then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
+deadline. A nested scope must supply or inherit a deadline. The earliest
+deadline applies. Keep output outside timed scopes, including calls through
+helpers. At a cooperative checkpoint, `deadline expired` stops pending
+and suspended work. Expired children report `expired` on stderr. On failure
+in a timed scope, diagnostics and buffered output share a 100 ms limit.
+Blocked output can be lost. The program exits with status 2.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
@@ -786,6 +821,14 @@ growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
 `else` blocks. A refused edit preserves the list. Select or reassign a
 list slice only between lists of the same record type. Finish using the
 slice before editing or moving either list. Lists require an unverified C build.
+
+For integer keys, run `gilt runtime examples/inventory-map.gilt --backend c
+--out inventory`. Use `map<Item> stock[item_limit] by sku` with the same
+budget and slice rules as lists. `insert(stock, Item { ... })` requires a
+new key. `lookup(stock, key) as item`, `replace(stock, Item { ... }) as old`
+and `remove(stock, key) as old` bind a read-only copy of the previous record
+on success. Handle failure with `else` on every operation. A stored zero
+succeeds on lookup. Traverse `stock[i]` by position in ascending key order.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively

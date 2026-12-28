@@ -1551,6 +1551,19 @@ the first item and the new two-item allocation during growth. With
 `budget(26)` the second append takes `else` and the program returns
 before printing. Lists require a C build without `--verify`.
 
+To report inventory in numeric key order, run:
+
+```sh
+gilt runtime examples/inventory-map.gilt --backend c --out indexed
+./indexed/program
+```
+
+`map<Item> stock[2] by sku` puts key 2 before key 10 even though the
+program inserts 10 first. After the report, lookup prints `0` for key 10.
+Replacement prints the previous count `7` for key 2. Removal prints `8`,
+then lookup takes `else` and prints `missing`. Maps use the same byte
+budget and C build as lists.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:
@@ -1610,9 +1623,49 @@ skips cancelled children. Joining a cancelled child raises `task cancelled`.
 
 A child can print, write or assert before returning one `u64`. Put each
 spawn and join directly inside the same scope. You cannot store a handle
-in a variable or join it twice. A scope allows up to 64 children and
-cannot nest with another scope or an input reader. Task scopes require
+in a variable or join it twice. Active scopes share a limit of 64 children.
+Keep scopes and input readers separate. Task scopes require
 runtime checks and do not support `--verify`.
+
+### Set a deadline for child tasks
+
+```sh
+cat > timed.gilt <<'EOF'
+program {
+    import std.v1.clock;
+    let end = clock.deadline_ns(1000000000);
+    let later = clock.deadline_ns(2000000000);
+    let answer = 0;
+    scope(end) {
+        scope(later) {
+            spawn work(x = 40) { yield; return x + 2; }
+            let value = join(work);
+            answer = value;
+        }
+    }
+    print(answer);
+}
+EOF
+gilt runtime timed.gilt --out timed
+./timed/program
+```
+
+The program prints `42` if both scopes finish before the first deadline.
+The inner scope cannot extend the outer scope's one-second limit. A nested
+scope must supply a deadline or inherit one with `scope { ... }`. Each
+scope runs its own children and drains them before returning to its parent.
+
+The worker checks monotonic time at scope entry and exit, loop iterations,
+child start and completion, yield and resumption, join and cancellation.
+At or past the deadline it exits with status 2 and reports `deadline expired`.
+Pending and suspended children in the expired scope report `expired`.
+An earlier cancellation or completed result stands. If only the inner
+deadline expires, the error cancels unfinished work in the outer scope.
+The compiler rejects output in timed scopes, including calls through
+helpers. On failure in a timed scope, the runtime settles all child outcomes
+before reporting them. It allows 100 ms for diagnostics and buffered output
+to finish. If a pipe stays full, the program exits with status 2 and can
+lose diagnostics or output still in its buffer.
 
 ### Run a numeric loop without GCC
 
