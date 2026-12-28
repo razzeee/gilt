@@ -1,0 +1,38 @@
+program {
+    if arg_is(1, "cancel") {
+        scope {
+            spawn left(x = arg(2)) { assert(x); return x; }
+            spawn right(x = arg(3)) { assert(x); return x; }
+            let a = join(left);
+            print(1);
+            print(a);
+            cancel(right);
+            let b = join(right);
+        }
+        return;
+    }
+    if arg_is(1, "reverse") {
+        scope {
+            spawn left(x = arg(2)) { assert(x); return x; }
+            spawn right(x = arg(3)) { assert(x); return x; }
+            let b = join(right);
+            print(2);
+            print(b);
+            let a = join(left);
+            print(1);
+            print(a);
+        }
+    } else {
+        scope {
+            assert(arg_is(1, "forward"));
+            spawn left(x = arg(2)) { assert(x); return x; }
+            spawn right(x = arg(3)) { assert(x); return x; }
+            let a = join(left);
+            print(1);
+            print(a);
+            let b = join(right);
+            print(2);
+            print(b);
+        }
+    }
+}
