@@ -4,6 +4,41 @@ const VERIFY: &str = "--cli-version 2 verify --trusted-ref HEAD";
 const COMPATIBLE: &str = "--cli-version 2 verify --trusted-ref HEAD --allow-compatible";
 
 #[test]
+fn protected_review_checks_layouts_even_when_callers_still_pass() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    let original = "record Item { id: u8, active: bool }
+        fn item(x: u8) -> Item ensures result.id == x;
+        { Item { id: x, active: true } }
+        fn matches_byte(x: u8) -> bool ensures result == (x == 7); { item(x).id == 7 }
+        test seven_case { matches_byte(7) }";
+    fs::write(&file, gilt::syntax::format(original).unwrap()).unwrap();
+    run(
+        dir,
+        "baseline src/main.gilt --pin-dependencies --out reviewed.json",
+        0,
+    );
+    let snapshot: Value =
+        serde_json::from_slice(&fs::read(dir.join("reviewed.json")).unwrap()).unwrap();
+    let saved = serde_json::json!({"src/main.gilt":snapshot}).to_string();
+    let contracts = dir.join("contracts.json");
+    fs::write(&contracts, &saved).unwrap();
+    commit_review(dir);
+    for mode in [VERIFY, COMPATIBLE] {
+        let body = original.replace("id: x", "id: x + 0");
+        fs::write(&file, gilt::syntax::format(&body).unwrap()).unwrap();
+        assert!(review(dir, mode, 0).contains("passed  proof"));
+        let swapped = original.replace("id: u8, active: bool", "active: bool, id: u8");
+        fs::write(&file, gilt::syntax::format(&swapped).unwrap()).unwrap();
+        let text = review(dir, mode, 1);
+        assert!(text.contains("Item") && text.contains("id: u8"), "{text}");
+        assert!(text.contains("blocked  proof"));
+        assert_eq!(fs::read_to_string(&contracts).unwrap(), saved);
+    }
+}
+
+#[test]
 fn compatible_review_requires_evidence_for_each_changed_promise() {
     let d = project();
     let dir = d.path();

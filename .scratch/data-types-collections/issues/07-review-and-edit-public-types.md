@@ -6,7 +6,7 @@
 
 **Blocked by:** 04: Prove a relation between item fields; 05: Instantiate a generic result and lookup
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Change public field order, a tag, a bound and a type argument separately under the original review. Each incompatible change fails.
-- [ ] Compare edited and clean caller diagnostics. Format twice and apply a scoped rename without changing trusted inputs.
+- [x] Change public field order, a tag, a bound and a type argument separately under the original review. Each incompatible change fails.
+- [x] Compare edited and clean caller diagnostics. Format twice and apply a scoped rename without changing trusted inputs.

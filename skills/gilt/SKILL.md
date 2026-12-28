@@ -189,7 +189,11 @@ fields from the same record type. Fields accept scalars, records, enums,
 Project `check` checks the types and project `test` runs the examples.
 Use `gilt prove` for field relations such as `ensures result.count <= result.capacity;`.
 Exhaustive checks multiply field counts and add case counts before applying
-`requires`. ABI v1 and the standalone compiler do not support records.
+`requires`. Rust compiler baselines protect named types in signatures,
+including nested fields, field order, case tags and concrete type arguments.
+Keep the original baseline when previewing body edits. A field rename
+requires review even if every caller was updated. ABI v1 and the standalone
+compiler do not support records.
 
 On Linux x86-64 with GCC, use the production compiler to run
 `gilt runtime examples/transfer_result.gilt --emit sharedlib --out lib`.

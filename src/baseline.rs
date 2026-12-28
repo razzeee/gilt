@@ -1,4 +1,7 @@
-use crate::{Diagnostic, engine, syntax::Program};
+use crate::{
+    Diagnostic, engine,
+    syntax::{Program, Type},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -14,10 +17,138 @@ pub fn hash(bytes: impl AsRef<[u8]>) -> String {
 pub struct Contract {
     pub parameters: Vec<(String, String)>,
     pub returns: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    layouts: BTreeMap<String, Layout>,
     pub requires: Vec<String>,
     pub ensures: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decreases: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Layout {
+    Record(Vec<String>),
+    Enum(Vec<String>),
+}
+
+fn layouts(program: &Program, types: impl Iterator<Item = Type>) -> BTreeMap<String, Layout> {
+    let mut result = BTreeMap::new();
+    let mut pending: Vec<_> = types.collect();
+    while let Some(ty) = pending.pop() {
+        if !matches!(ty, Type::Record(_) | Type::Enum(_)) {
+            continue;
+        }
+        let name = program.type_name(ty);
+        if result.contains_key(&name) {
+            continue;
+        }
+        if let Some(arguments) = program.type_arguments.get(&name) {
+            pending.extend(arguments);
+        }
+        let layout = match ty {
+            Type::Record(id) => Layout::Record(
+                program.records[id]
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        pending.push(f.value);
+                        format!("{}: {}", f.name, program.type_name(f.value))
+                    })
+                    .collect(),
+            ),
+            Type::Enum(id) => Layout::Enum(
+                program.enums[id]
+                    .variants
+                    .iter()
+                    .map(|case| {
+                        pending.extend(case.payload);
+                        match case.payload {
+                            Some(t) => format!("{}({})", case.name, program.type_name(t)),
+                            None => case.name.clone(),
+                        }
+                    })
+                    .collect(),
+            ),
+            _ => unreachable!(),
+        };
+        result.insert(name, layout);
+    }
+    result
+}
+
+impl Contract {
+    pub fn layout_change(
+        &self,
+        candidate: &Self,
+        program: &Program,
+        function: &str,
+    ) -> Option<Diagnostic> {
+        if self.layouts == candidate.layouts {
+            return None;
+        }
+        for (name, before) in &self.layouts {
+            let Some(after) = candidate.layouts.get(name) else {
+                continue;
+            };
+            if before == after {
+                continue;
+            }
+            let (a, b) = match (before, after) {
+                (Layout::Record(a), Layout::Record(b)) | (Layout::Enum(a), Layout::Enum(b)) => {
+                    (a, b)
+                }
+                _ => continue,
+            };
+            let i = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+            let (position, start, end) = match after {
+                Layout::Record(_) => {
+                    let record = program.records.iter().find(|r| r.name == *name)?;
+                    let field = record.fields.get(i);
+                    let start = field.map_or(record.start, |f| f.start);
+                    let len = field
+                        .map_or_else(|| name.find('<').unwrap_or(name.len()), |f| f.name.len());
+                    (format!("field {}", i + 1), start, start + len)
+                }
+                Layout::Enum(_) => {
+                    let decl = program.enums.iter().find(|d| d.name == *name)?;
+                    (format!("tag {i}"), decl.start, decl.end)
+                }
+            };
+            let expected = a.get(i).map_or("<absent>", String::as_str);
+            let found = b.get(i).map_or("<absent>", String::as_str);
+            return Some(Diagnostic::new(
+                "contract-changed",
+                format!(
+                    "layout of `{name}` in `{function}` changed at {position}: expected `{expected}`, found `{found}`"
+                ),
+                start,
+                end,
+            ));
+        }
+        let declaration = program.functions.iter().find(|f| f.name == function)?;
+        let detail = if self.returns != candidate.returns {
+            format!(
+                "result type changed from `{}` to `{}`",
+                self.returns, candidate.returns
+            )
+        } else if let Some(((param, old), (_, new))) = self
+            .parameters
+            .iter()
+            .zip(&candidate.parameters)
+            .find(|(a, b)| a.1 != b.1)
+        {
+            format!("parameter `{param}` changed from `{old}` to `{new}`")
+        } else {
+            "public type layout changed".into()
+        };
+        Some(Diagnostic::new(
+            "contract-changed",
+            format!("signature of `{function}`: {detail}"),
+            declaration.name_start,
+            declaration.header_end,
+        ))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,6 +162,22 @@ pub struct Baseline {
 }
 
 pub fn snapshot(program: &Program) -> Baseline {
+    let mut typed;
+    let program = if !program.enums.is_empty()
+        && program
+            .functions
+            .iter()
+            .any(|f| f.requires.iter().chain(&f.ensures).any(|e| e.ty.is_none()))
+    {
+        typed = program.clone();
+        if engine::typecheck(&mut typed).is_ok() {
+            &typed
+        } else {
+            program
+        }
+    } else {
+        program
+    };
     Baseline {
         schema_version: 1,
         definitions: None,
@@ -45,9 +192,10 @@ pub fn snapshot(program: &Program) -> Baseline {
                         parameters: f
                             .params
                             .iter()
-                            .map(|(n, t)| (n.clone(), t.to_string()))
+                            .map(|(n, t)| (n.clone(), program.type_name(*t)))
                             .collect(),
-                        returns: f.returns.to_string(),
+                        returns: program.type_name(f.returns),
+                        layouts: layouts(program, f.params.iter().map(|p| p.1).chain([f.returns])),
                         requires: f.requires.iter().map(ToString::to_string).collect(),
                         ensures: f.ensures.iter().map(ToString::to_string).collect(),
                         decreases: f.decreases.clone(),
@@ -70,7 +218,8 @@ fn definitions(
     reviewed: Option<&BTreeMap<String, String>>,
 ) -> Result<BTreeMap<String, String>, Diagnostic> {
     let mut program = program.clone();
-    engine::validate(&mut program)?;
+    engine::typecheck(&mut program)?;
+    program.require_non_generic_functions("contract dependencies")?;
     let functions: BTreeMap<_, _> = program
         .functions
         .iter()
@@ -114,7 +263,7 @@ fn definitions(
 }
 
 pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
-    program.require_builtin_types("contract comparison")?;
+    program.require_non_generic_functions("contract comparison")?;
     let baseline: Baseline = serde_json::from_str(text)
         .map_err(|e| Diagnostic::new("baseline-invalid", e.to_string(), 0, 0))?;
     if !matches!(
@@ -136,6 +285,11 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
         .map(|expected| definitions(program, Some(expected)))
         .transpose()?;
     for (name, contract) in &baseline.functions {
+        if let Some(candidate) = current.functions.get(name)
+            && let Some(error) = contract.layout_change(candidate, program, name)
+        {
+            return Err(error);
+        }
         if current.functions.get(name) != Some(contract) {
             let span = program
                 .functions
