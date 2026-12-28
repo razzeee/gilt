@@ -5,7 +5,7 @@ const TRANSFER: &str = include_str!("../examples/transfer_result.gilt");
 fn identical_final_balances_can_have_different_transfer_decisions() {
     let report = gilt::examples(TRANSFER);
     assert_eq!(report.status, "passed", "{:?}", report.diagnostics);
-    assert_eq!(report.tests_passed, 3);
+    assert_eq!(report.tests_passed, 6);
     assert_eq!(gilt::syntax::format(TRANSFER).unwrap(), TRANSFER);
     for (field, wrong) in [
         ("accepted: true", "accepted: false"),
