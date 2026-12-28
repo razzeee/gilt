@@ -494,6 +494,16 @@ Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
 
+Declare up to 64 parameterless helpers after the import and before the
+first statement: `fn ready() { output.print("ready"); } ready();`.
+Helpers can use `if`, `assert`, versioned output and earlier helpers.
+Verification checks each called helper independently for all numeric
+arguments. Both native backends check for writable stdout before any
+statement if any call path uses the service, including conditional paths.
+Unused helpers add no requirement. Check `required_services` in the report.
+Use the C backend for helper calls. Modules and shared libraries reject
+calls that require stdout.
+
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
 Workers can read outer variables. Writes to outer variables are errors.

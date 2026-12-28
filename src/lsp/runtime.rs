@@ -97,7 +97,9 @@ pub(super) fn request(
             }
             name if name == selected.text && i > 0 => {
                 let prev = tokens[i - 1].text;
-                if prev == "slice" && name == "shared" && tokens[i + 1].text != "=" {
+                let next = tokens[i + 1].text;
+                if matches!(next, "(" | ".") || (prev == "slice" && name == "shared" && next != "=")
+                {
                     continue;
                 }
                 if let Some(kind) = declaration(&tokens, i) {

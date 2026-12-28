@@ -25,6 +25,7 @@ impl State {
 
 #[derive(Default)]
 struct Proof {
+    pending_helpers: BTreeSet<usize>,
     quantified: Option<Vec<String>>,
     query: String,
     next: usize,
@@ -43,13 +44,16 @@ fn obligations(program: &Block) -> Parsed<Proof> {
         query: "(set-logic ALL)\n(set-option :timeout 3000)\n".into(),
         ..Proof::default()
     };
-    let mut state = State {
+    let initial = State {
         path: "true".into(),
         values: BTreeMap::new(),
         arrays: BTreeMap::new(),
         slices: BTreeMap::new(),
     };
-    p.block(&mut state, program)?;
+    p.block(&mut initial.clone(), program)?;
+    while let Some(id) = p.pending_helpers.pop_last() {
+        p.block(&mut initial.clone(), &program.helpers[id])?;
+    }
     if p.goals.is_empty() {
         return Err(diagnostic(0, "no proof obligations; add an assertion"));
     }
@@ -117,6 +121,7 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
         "properties":["array-bounds","u64-arithmetic","assertions","loop-termination"]});
     if !program.imports.is_empty() {
         report["imports"] = program.imports.into();
+        report["required_services"] = program.required_services().into();
     }
     Ok(report)
 }
@@ -362,6 +367,9 @@ impl Proof {
         for (at, step) in &block.steps {
             self.at = *at;
             match step {
+                Step::Call(id) => {
+                    self.pending_helpers.insert(*id);
+                }
                 Step::Return => self.assume(s, "false"),
                 Step::Init(n, e) => {
                     let value = self.eval(s, e)?;
