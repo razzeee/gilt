@@ -551,14 +551,27 @@ runs examples. If the file differs on disk, save and verify again.
 
 ## Native programs with runtime checks
 
-With the Cargo compiler, put `import std.v1.output;` first inside `program`
+With the Cargo compiler, put `import std.v1.output;` at the start of `program`
 to declare stdout access. Use `output.write(value);` or `output.print(value);`
 as statements. Both accept unsigned numbers and printable ASCII literals.
 Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
 
-Declare up to 64 parameterless helpers after the import and before the
+For native C programs, declare `import std.v1.clock;` alongside other
+imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
+unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
+origin. Both preserve nanoseconds at the host's resolution. Pass time to
+pure policies as a `u64` input. Clock calls cannot appear in pure expressions,
+helpers or verified programs. Before executing statements, the runtime
+checks each clock the program uses. Deadlines require only the monotonic clock.
+
+Create one deadline per request with `let end = clock.deadline_ns(1000000);`.
+Reuse `let left = clock.remaining_ns(end);` at each stage. The result is
+zero at expiry and thereafter. A clock failure or overflow stops execution
+with status 2.
+
+Declare up to 64 parameterless helpers after the imports and before the
 first statement: `fn ready() { output.print("ready"); } ready();`.
 Helpers can use `if`, `assert`, versioned output and earlier helpers.
 Verification checks each called helper independently for all numeric
