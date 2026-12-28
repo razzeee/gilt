@@ -6,6 +6,20 @@ description: Keep the reviewed requirements independent of a patch and check the
 An agent can make a broken function pass by changing what the function
 promises. Preserve a reviewed copy of the requirement before work starts.
 
+## Review a search transition
+
+Run `gilt induction examples/search-induction.gilt` with the production
+compiler and Z3. Review changes to `initial`, `invariant` and `admitted`
+separately from `step`. The command uses the predicates in the selected file.
+
+Suppose `initial` selects only state `0`, the invariant permits `0`, `1`
+and `2`, and all events are admitted. A faulty step returns `3` for
+state `2` and `0` otherwise. Every history starting at `0` stays there.
+Induction still fails at `2` because the invariant includes that state.
+Check whether the requirement excludes `2` before narrowing the invariant.
+The counterexample shows one transition. It supplies no history that reaches
+`2` and says nothing about fairness or eventual completion.
+
 ## Choose a trusted revision
 
 Start with a committed [gilt project](/gilt/commands/) that passes

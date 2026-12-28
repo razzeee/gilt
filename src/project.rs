@@ -55,6 +55,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
     ),
     ("doc", "", "Print module and function documentation."),
+    (
+        "induction",
+        "",
+        "Prove initial and step invariants in one scalar policy file with Z3.",
+    ),
 ];
 
 fn discover(start: &Path) -> Result<PathBuf> {
@@ -322,6 +327,7 @@ fn trusted_examples(
     let text = protected_text(root, path, tree)?;
     let mut cases = parse_examples(path, &text)?;
     cases.functions.clone_from(&p.functions);
+    cases.enums.clone_from(&p.enums);
     if let Err(d) = engine::validate(&mut cases) {
         out.diagnostic(
             path.to_str().ok_or("expected UTF-8 path")?,
@@ -351,7 +357,7 @@ fn trusted_examples(
 
 fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
     let cases = syntax::parse(text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
-    if !cases.functions.is_empty() || cases.tests.is_empty() {
+    if !cases.functions.is_empty() || !cases.enums.is_empty() || cases.tests.is_empty() {
         return Err(format!(
             "{} must contain only named tests and at least one test",
             path.display()
@@ -369,6 +375,30 @@ fn checked_program(source: &str) -> std::result::Result<syntax::Program, Diagnos
 
 fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let path = o.path.as_deref();
+    if cmd == "induction" {
+        let file = path
+            .filter(|p| !p.is_dir())
+            .and_then(Path::to_str)
+            .ok_or("expected one policy file")?;
+        let source = fs::read_to_string(file)?;
+        let proof = symbolic::induction::prove(&source);
+        let detail = format!(
+            "initial: {}; step: {}. Z3 checks every initial state and every admitted event in each invariant state (state: {}, event: {}). Skips histories, examples, fairness and completion.",
+            proof.initial,
+            proof.step,
+            proof.state_type.as_deref().unwrap_or("unknown"),
+            proof.event_type.as_deref().unwrap_or("unknown")
+        );
+        out.event(json!({
+            "phase":"symbolic-induction", "id":file, "scope":"file", "status":proof.status,
+            "state_type":proof.state_type, "event_type":proof.event_type,
+            "initial":proof.initial, "step":proof.step, "detail":detail
+        }));
+        if let Some(d) = proof.diagnostic {
+            out.diagnostic(file, &source, &d, false);
+        }
+        return Ok(());
+    }
     if cmd == "init" {
         init(path.unwrap_or(Path::new(".")))?;
         out.status(cmd, "gilt.json", "passed");
@@ -862,7 +892,7 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
                     row["description"].as_str().unwrap()
                 )
             }
-            if name != "exhaustive" {
+            if !matches!(name, "exhaustive" | "induction") {
                 println!(
                     "Explicit file commands retain legacy behavior unless you select --edition 1 or a new option."
                 );
@@ -875,7 +905,10 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
         .get(1)
         .is_some_and(|a| !a.starts_with('-') && !Path::new(a).is_dir());
     if legacy
-        && !matches!(first, "init" | "verify" | "doc" | "explain" | "exhaustive")
+        && !matches!(
+            first,
+            "init" | "verify" | "doc" | "explain" | "exhaustive" | "induction"
+        )
         && args[2..]
             .iter()
             .all(|s| matches!(s.as_str(), "--json" | "--check"))

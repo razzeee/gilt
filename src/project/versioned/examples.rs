@@ -116,6 +116,7 @@ pub(in crate::project) fn run(
             let text = fs::read_to_string(input)?;
             let mut cases = parse_examples(path, &text)?;
             cases.functions = p.functions;
+            cases.enums = p.enums;
             if let Err(d) = engine::validate(&mut cases) {
                 out.diagnostic(id, &text, &d, false);
                 out.status("test", id, "blocked");

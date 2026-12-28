@@ -17,6 +17,26 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Match inventory errors
+
+Save this example as `inventory.gilt`:
+
+```gilt
+enum InventoryError { Missing, Underflow(u8), Overflow(u8) }
+
+fn code(error: InventoryError) -> u8 {
+    match error { Missing => 0, Underflow(n) => 1, Overflow(n) => 2 }
+}
+
+test distinct { code(Underflow(7)) != code(Overflow(7)) }
+```
+
+Run `gilt samples inventory.gilt` to check that the cases keep their
+identity when their payloads are equal. Add `Locked` to the enum and
+run the command again. The diagnostic names the missing arm.
+The production interpreter supports named enums with scalar payloads.
+Symbolic proofs, exports and the standalone compiler do not.
+
 ## Choose type checking or exhaustive checking
 
 Run these commands in the project created by `gilt init`:
@@ -149,6 +169,55 @@ rename, open every file that needs an edit and use a client that can apply
 versioned edits in one transaction. Preview the changes before applying
 them. If rename is unavailable, inspect references manually. The server
 leaves trusted contracts and examples unchanged. Review those separately.
+
+## Prove a search invariant
+
+Run the production compiler with Z3 in the checkout:
+
+```sh
+gilt induction examples/search-induction.gilt
+gilt induction examples/search-induction.gilt --jsonl
+```
+
+In this example, state `0` is idle, `1` is pending and `2` is terminal.
+Event `0` starts a request, `1` cancels it and larger values deliver a
+response. The proof covers all `u64` events. It checks that the state
+stays within these three values. It cannot tell which request a response
+belongs to.
+
+Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
+as Boolean functions. `step(state, event)` returns the next state.
+Use `u8`, `u64` or `bool` for each input and omit recursion. The command
+checks that at least one initial state exists and every initial state
+satisfies the invariant. At least one invariant state must admit an event.
+For each admitted pair, `step` must meet its preconditions, execute safely
+and return an invariant state.
+
+With `--json`, read `initial` and `step` in the `symbolic-induction` result.
+With `--jsonl`, require a final summary with exit `0`. A failed check exits
+`1`. A solver timeout, unknown answer or tool failure leaves the proof
+incomplete and exits `3`.
+
+## Protect a shared eligibility rule
+
+With the Rust compiler and Z3, take a snapshot from the reviewed revision:
+
+```sh
+gilt baseline examples/eligibility.gilt --pin-dependencies --out reviewed.json
+```
+
+Keep that file in trusted storage. After editing the source, run:
+
+```sh
+gilt prove examples/eligibility.gilt --baseline reviewed.json
+```
+
+Both `debit` and `credit` use `eligible` in their contracts. The snapshot
+protects `eligible`, `funded` and `positive`. Changing `amount > 0` to
+`amount >= 0` in `positive` fails at its call in `funded`. You can still
+rewrite the debit and credit bodies if they satisfy the reviewed contracts.
+Each contract separately requires an unauthorized transfer to leave the
+balance unchanged.
 
 ## Try faulty withdrawals
 

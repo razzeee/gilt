@@ -45,6 +45,7 @@ fn source(arm: &Arm) -> Result<Output, Failure> {
     let tag = match case {
         Case::None | Case::Ok => 0,
         Case::Some | Case::Err => 1,
+        Case::Variant(_) => return Err(SOURCE),
     };
     let value = match inner.as_deref().map(|e| &e.kind) {
         None => Word::Constant(0),

@@ -28,6 +28,7 @@ use wait_timeout::ChildExt;
 const MAX_NODES: usize = 50_000;
 const MAX_OUTPUT: u64 = 4_194_304;
 
+pub mod induction;
 pub mod obligation;
 pub mod quality;
 
@@ -566,7 +567,7 @@ fn decode_model(output: &str, params: &[(String, Type)]) -> Result<Env, String> 
                 if tag == 1 {
                     value -= split;
                 }
-                let (case, t) = cases[tag];
+                let (case, t) = cases[tag].clone();
                 if value < BigInt::zero() || value >= case_size(t) {
                     return Err("model input outside declared domain".into());
                 }
@@ -892,7 +893,9 @@ fn prove_cached(
             return run;
         }
     };
-    if let Err(e) = engine::validate(&mut program) {
+    if let Err(e) = engine::validate(&mut program)
+        .and_then(|_| program.require_builtin_types("symbolic verification"))
+    {
         run.fail(e);
         return run;
     }

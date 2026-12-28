@@ -167,6 +167,13 @@ Use a reviewed base commit. Never change it to approve your own additions.
 
 ## Handle missing values and errors
 
+For interpreter checks, declare `enum InventoryError { Missing, Underflow(u8), Overflow(u8) }`
+before the functions. Use a function argument or return type to select the
+enum. Match each case once, with a fresh binding for each scalar payload.
+Run `gilt test examples/inventory-error.gilt` to check all 513 values.
+Named enums are unavailable in symbolic proofs, exports, workspace imports
+and the standalone compiler.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. Each payload type must be `bool`, `u8` or `u64`. Construct
 values where a function return or argument supplies the union type. Inspect
@@ -350,6 +357,19 @@ requires a value from 0 through 255. `write(value);` and `print(value);`
 accept numbers or printable ASCII literals without escapes. Only `print`
 adds a newline. Test actual stdout and error exits independently.
 
+## Prove a state invariant
+
+Use the production compiler with Z3 for `gilt induction FILE --json`.
+Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
+as Boolean functions and `step(state, event)` as the next state. Use
+nonrecursive functions and scalar state and event types. Review the
+predicates independently. The command trusts the policy in this file.
+
+Require both `initial` and `step` to pass. Check the counterexample before
+changing the invariant. A step can start in any invariant state, even one
+no history reaches. Induction checks safety and preservation. It skips
+examples and makes no fairness or eventual completion claim.
+
 ## Prove numeric loops
 
 Run `gilt runtime main.gilt --verify` with Z3. Append `--out NEW_DIRECTORY`
@@ -448,6 +468,11 @@ Runtime checks remain.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
+- To protect helpers called by contracts, run `gilt baseline FILE
+  --pin-dependencies --out TRUSTED.json` with the Rust compiler on the
+  reviewed revision. Keep the snapshot outside the candidate's control.
+  `prove --baseline` checks the resolved definitions transitively. Changes
+  to those bodies need review, even if the contract text stays the same.
 - With the Rust compiler, use `gilt obligation FILE --function NAME
   --baseline TRUSTED.json --out bundle.json` for a call-free function with
   only Boolean types and expressions. Replace `--out` with `--check` to
