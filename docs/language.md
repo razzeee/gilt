@@ -5,7 +5,8 @@ files. Both extensions use the same semantics and protected contracts.
 
 In pure type positions, both compilers accept `byte` and `uint8` as `u8`
 and `uint64` as `u64`. The production compiler also accepts `uint16` as
-`u16` and `uint32` as `u32`. These aliases apply to `Option` and `Result` payloads.
+`u16`, `uint32` as `u32` and `int8` as `i8`. These aliases apply to `Option`
+and `Result` payloads.
 The formatter uses short names unless a record or enum declares that name,
 including generic declarations. A type parameter shadows a short name only
 inside its declaration. Contract snapshots use the long integer name
@@ -13,8 +14,10 @@ when the short spelling would match a layout in the same review. Changing only t
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
-Pure functions accept and return `u8`, `u16`, `u32`, `u64`, `bool`, `Option<T>` and
-`Result<T, E>`. They support executable tests and contracts. Use `u16` for
+Pure functions accept and return `i8`, `u8`, `u16`, `u32`, `u64`, `bool`,
+`Option<T>` and `Result<T, E>`. Use `i8` for values from -128 through 127
+in interpreted examples and exhaustive checks. Symbolic proofs and compiled
+targets reject `i8` and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
@@ -191,15 +194,17 @@ Expressions include decimal integer literals, booleans, variables, parentheses,
 and `if condition { expression } else { expression }`.
 
 Precedence from lowest to highest: `||`, `&&`, equality, ordering, addition and
-subtraction, multiplication/division/remainder, then `!`. Binary operators are
-left-associative. There is no unary minus; subtraction can express negative
-specification values.
+subtraction, multiplication/division/remainder, unary `!` and `-`, then calls.
+Binary operators are left-associative. The compiler checks a directly negated
+decimal literal as one value, so `-128` fits `i8`. Negating an expression
+whose value is -128 overflows `i8` if the operation executes.
 
 Both branches are type checked; only the selected branch executes. `&&` and `||`
 short-circuit. Unsuffixed integer literals acquire their width from an enclosing
-return type, call parameter, or other operand. Numeric expressions with no such
-context default to `u8`. There are no implicit conversions between `u8`, `u16`, `u32`, `u64`,
-and booleans; arithmetic mixing different concrete widths is rejected.
+return type, call parameter, or other operand. Executable unary minus requires
+a signed context. Other unconstrained numeric expressions default to `u8`.
+Executable arithmetic cannot mix concrete widths or signedness. Booleans
+do not convert to integers.
 
 Calls between functions form an acyclic graph with at most 64 edges on a
 path. This includes calls in contracts.
@@ -437,7 +442,7 @@ compiler do not support generic functions.
 
 ## Execution and specification arithmetic
 
-Executable integers use checked unsigned arithmetic at **every intermediate
+Executable integers use checked arithmetic at **every intermediate
 operation**. Literals must fit the inferred width, even in unreachable branches.
 Overflow, underflow, division by zero, and remainder by zero are errors. There is
 no wrapping arithmetic. A later subtraction cannot make an earlier overflowing
@@ -470,7 +475,7 @@ Tests are statically checked even when not executed.
 ### Exhaustive (`check`, `test`)
 
 The enumerator visits the complete Cartesian product of each function's input
-types. `u8` has 256 values, `u16` has 65,536, `u32` has 4,294,967,296
+types. `i8` and `u8` each have 256 values in ascending order, `u16` has 65,536, `u32` has 4,294,967,296
 and `bool` has two. A union
 adds the sizes of its cases, counting `None` once. Zero-argument functions have one
 assignment. More than 65,536 combinations, including any `u64` parameter, is

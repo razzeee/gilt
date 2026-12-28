@@ -47,7 +47,9 @@ impl Emitter<'_> {
                 }
                 1
             }
-            Type::U16 | Type::U32 => return Err(format!("unsupported native v2 type `{ty}`")),
+            Type::I8 | Type::U16 | Type::U32 => {
+                return Err(format!("unsupported native v2 type `{ty}`"));
+            }
             Type::Int => return Err("unsupported native v2 specification integer".into()),
             Type::Enum(_) | Type::Option(_) | Type::Result(..) => {
                 let mut size = 1;
@@ -174,6 +176,7 @@ impl Emitter<'_> {
                     "if (gilt_v2_{name}(a{v},{offset},{v},{size})) return GILT_V2_CHECK_FAILED;\n"
                 ));
             }
+            Kind::Neg(_) => return Err("unsupported signed negation".into()),
             Kind::Not(a) => {
                 let a = self.expr(a, names)?;
                 self.code.push_str(&format!("*{v} = !*{a};\n"));

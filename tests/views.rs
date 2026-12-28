@@ -200,7 +200,11 @@ fn views_only_write_typed_dom_properties() {
     let js=web::views(&program,r#"view message = choice text ["</script>", "ok"]; view toggle = enabled hidden; view select = enabled aria_pressed;"#).unwrap();
     assert!(!js.contains("</script>"));
     let d = tempfile::tempdir().unwrap();
-    fs::write(d.path().join("view.mjs"), web::emit(&program) + &js).unwrap();
+    fs::write(
+        d.path().join("view.mjs"),
+        web::emit(&program).unwrap() + &js,
+    )
+    .unwrap();
     let result = Command::new("node")
         .current_dir(d.path())
         .args([

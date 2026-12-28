@@ -621,7 +621,10 @@ pub(crate) fn execute(
     let dir = temp.path().canonicalize()?;
     let mut artifacts = Vec::new();
     if targets.contains(&"web") {
-        let mut js = javascript.unwrap_or_else(|| web::emit(&program));
+        let mut js = match javascript {
+            Some(js) => js,
+            None => web::emit(&program).map_err(|e| e.message)?,
+        };
         if let Some((path, source)) = &view {
             let bindings = web::view_module(&program, source, targets.len() == 1)
                 .map_err(|error| format!("{path}: {error}"))?;

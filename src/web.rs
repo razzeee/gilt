@@ -28,7 +28,7 @@ pub fn compile(source: &str) -> Result<Compiled, Diagnostic> {
         lowered: lower(&program),
         protected: contracts.clone(),
         verification_contracts: contracts,
-        javascript: emit(&program),
+        javascript: emit(&program)?,
     })
 }
 
@@ -147,6 +147,7 @@ fn expression(e: &Expr, checked: bool) -> String {
             )
         }
         Kind::Not(a) => format!("(!{})", js(a)),
+        Kind::Neg(_) => unreachable!("signed expressions cannot be exported"),
         Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
             format!(
                 "({}equal({}, {}))",
@@ -203,15 +204,16 @@ fn domain(name: &str, ty: Type) -> String {
 }
 
 /// Call only after the full lowered program has passed the protected proof gate.
-pub fn emit(program: &Program) -> String {
+pub fn emit(program: &Program) -> Result<String, Diagnostic> {
     emit_program(program, false)
 }
 
-pub fn emit_runtime(program: &Program) -> String {
+pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
     emit_program(program, true)
 }
 
-fn emit_program(program: &Program, checked: bool) -> String {
+fn emit_program(program: &Program, checked: bool) -> Result<String, Diagnostic> {
+    program.reject_uncompiled_integers("JavaScript export")?;
     let js = |e: &Expr| expression(e, checked);
     let _emit = crate::profile::span("web.emit");
     let mut out =
@@ -299,7 +301,7 @@ fn emit_program(program: &Program, checked: bool) -> String {
             f.name, f.name
         ));
     }
-    out
+    Ok(out)
 }
 
 pub fn views(program: &Program, source: &str) -> Result<String, String> {

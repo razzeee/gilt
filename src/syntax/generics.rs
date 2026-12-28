@@ -248,7 +248,9 @@ impl Parser<'_> {
                     self.generics.opaque.insert(id);
                     self.records.push(Record {
                         name: match param.as_str() {
-                            "u16" | "uint16" | "u32" | "uint32" => format!("${param}"),
+                            "i8" | "int8" | "u16" | "uint16" | "u32" | "uint32" => {
+                                format!("${param}")
+                            }
                             _ => param.clone(),
                         },
                         start: token.start,

@@ -76,7 +76,9 @@ impl Budget {
             let value = self.eval(&field.value, env, program, spec)?;
             let ty = field_type(&program.records[record.id], field)?;
             if let Value::Number(n) = &value
-                && ty.maximum().is_some_and(|max| n < &0.into() || *n > max)
+                && ty
+                    .maximum()
+                    .is_some_and(|max| n < &ty.minimum() || *n > max)
             {
                 return Err(error(
                     &field.value,
