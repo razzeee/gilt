@@ -1,6 +1,13 @@
 use std::{fmt::Write, fs, process::Command};
 
 #[test]
+fn map_example_orders_keys_numerically() {
+    let output = run(include_str!("../examples/inventory-map.gilt"), &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"2: 7\n10: 0\n0\n7\n8\nmissing\n");
+}
+
+#[test]
 fn example_keeps_insertion_order() {
     let output = run(include_str!("../examples/inventory-list.gilt"), &[]);
     assert!(output.status.success(), "{output:?}");
@@ -222,6 +229,156 @@ fn snapshot(source: &mut String, expected: &mut String, items: &[(u64, u8)]) {
     for (sku, count) in items {
         writeln!(expected, "{sku}\n{count}").unwrap();
     }
+}
+
+#[test]
+fn map_matches_numeric_model_after_every_operation() {
+    let mut source = String::from(
+        "program {
+            record Item { count: u8, sku: u64 }
+            budget(45);
+            map<Item> stock[3] by sku { let i = 0;",
+    );
+    let mut expected = String::new();
+    let mut model = std::collections::BTreeMap::new();
+    for (op, key, value) in [
+        ("lookup", 0, 0),
+        ("insert", u64::MAX, 1),
+        ("insert", 0, 0),
+        ("insert", 0, 5),
+        ("lookup", 0, 0),
+        ("replace", 3, 5),
+        ("insert", 2, 255),
+        ("insert", 1, 4),
+        ("replace", 0, 8),
+        ("replace", 2, 256),
+        ("lookup", u64::MAX, 0),
+        ("remove", 2, 0),
+        ("remove", 2, 0),
+        ("insert", 1, 256),
+        ("insert", 1, 7),
+        ("remove", 0, 0),
+        ("remove", u64::MAX, 0),
+        ("remove", 1, 0),
+    ] {
+        let item = format!("Item {{ sku: {key}, count: {value} }}");
+        let previous = model.get(&key).copied();
+        let result = match op {
+            "insert" => {
+                write!(source, "insert(stock,{item}) {{ print(1); }}").unwrap();
+                if model.len() < 3
+                    && previous.is_none()
+                    && let Ok(count) = u8::try_from(value)
+                {
+                    model.insert(key, count);
+                    Some(1)
+                } else {
+                    None
+                }
+            }
+            "replace" => {
+                write!(
+                    source,
+                    "replace(stock,{item}) as old {{ print(old.count); }}"
+                )
+                .unwrap();
+                model
+                    .get_mut(&key)
+                    .and_then(|slot| Some(std::mem::replace(slot, u8::try_from(value).ok()?)))
+            }
+            "lookup" | "remove" => {
+                write!(
+                    source,
+                    "{op}(stock,{key}) as old {{ assert(old.sku == {key}); print(old.count); }}"
+                )
+                .unwrap();
+                if op == "remove" {
+                    model.remove(&key)
+                } else {
+                    previous
+                }
+            }
+            _ => unreachable!(),
+        };
+        source.push_str(" else { print(999); }");
+        writeln!(expected, "{}", result.map(u64::from).unwrap_or(999)).unwrap();
+        let entries: Vec<_> = model.iter().map(|(&k, &v)| (k, v)).collect();
+        snapshot(&mut source, &mut expected, &entries);
+    }
+    source.push_str("} }");
+    let output = run(&source, &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+#[test]
+fn map_keeps_its_key_and_protects_live_views_and_snapshots() {
+    for (body, message) in [
+        (
+            "list<Item> b[1] { b = move(a); }",
+            "same buffer or list type",
+        ),
+        ("map<Item> b[1] by count { b = move(a); }", "key field"),
+        (
+            "append(a,Item { sku: 1, count: 2 }) {} else {}",
+            "for a map",
+        ),
+        (
+            "slice shared s = a[0,1] { remove(a,1) as old {} else {} print(s[0].sku); }",
+            "cannot resize `a`",
+        ),
+        (
+            "slice shared s = a[0,1] { replace(a,Item { sku: 1, count: 2 }) as old {} else {} print(s[0].sku); }",
+            "cannot write to `a`",
+        ),
+        ("lookup(a,1) as old { old.count = 0; } else {}", "read-only"),
+        (
+            "lookup(a,1) as old {} else { print(old.count); }",
+            "declared variable",
+        ),
+        (
+            "let b = move(a); lookup(a,1) as old {} else {}",
+            "moved at byte",
+        ),
+    ] {
+        let error = gilt::runtime::emit(&format!(
+            "program {{ record Item {{ sku: u64, count: u8 }} budget(9);
+                map<Item> a[1] by sku {{ {body} }} }}"
+        ))
+        .unwrap_err();
+        assert!(error.message.contains(message), "{body}: {error:?}");
+    }
+}
+
+#[test]
+fn moved_map_retains_its_limit_and_recovers_after_budget_refusal() {
+    let source = "program {
+        record Item { sku: u8, count: u64 }
+        budget(27);
+        map<Item> stock[2] by sku {
+            insert(stock,Item { sku: 10, count: 600 }) {} else { return; }
+            let a = move(stock);
+            buffer held[1,1] {
+                insert(a,Item { sku: 2, count: 4 }) { return; } else {}
+                assert(len(a) == 1 && capacity(a) == 1);
+                assert(a[0].sku == 10 && a[0].count == 600);
+            } else { return; }
+            lookup(a,10) as prior {
+                insert(a,Item { sku: 2, count: 4 }) {} else { return; }
+                remove(a,10) as removed { print(removed.count); } else { return; }
+                print(prior.count);
+            } else { return; }
+            stock = move(a);
+            slice shared s = stock[0,1] {
+                lookup(stock,2) as item { print(item.count); } else { return; }
+                print(s[0].sku);
+            }
+        }
+        buffer all[27,27] { print(27); } else { return; }
+    }";
+    let output = run(source, &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"600\n600\n4\n2\n27\n");
 }
 
 #[test]

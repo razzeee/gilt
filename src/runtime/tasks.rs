@@ -5,21 +5,49 @@ pub(super) struct Tasks {
     pub(super) functions: String,
     pub(super) handles: BTreeMap<String, (usize, bool)>,
     depth: Option<usize>,
+    base: usize,
+    pub(super) timed: bool,
     pub(super) used: bool,
 }
 
 impl Parser<'_> {
     pub(super) fn task_scope(&mut self) -> Parsed<(String, Step)> {
-        if self.tasks.depth.is_some() || self.lines || self.document || self.walking {
-            return Err(self.error("task scopes cannot nest or run inside input readers"));
+        if self.lines || self.document || self.walking {
+            return Err(self.error("task scopes cannot run inside input readers"));
         }
         self.i += 1;
+        let timed = self.tasks.timed;
+        let deadline = if self.eat("(") {
+            let deadline = self.deadline_name()?;
+            self.expect(")")?;
+            self.tasks.timed = true;
+            format!("v_{deadline}")
+        } else if timed {
+            "task_scope->deadline".to_owned()
+        } else if self.in_scope() {
+            return Err(self.error("a nested task scope needs a deadline"));
+        } else {
+            "0".to_owned()
+        };
         self.tasks.used = true;
-        self.tasks.depth = Some(self.depth + 1);
+        let depth = self.tasks.depth.replace(self.depth + 1);
+        let base = self.tasks.base;
+        self.tasks.base = self.tasks.handles.len();
+        let required = u8::from(self.tasks.timed);
         let body = self.block()?;
-        self.tasks.depth = None;
-        self.tasks.handles.clear();
-        Ok((body.code, Step::Task))
+        self.tasks.depth = depth;
+        self.tasks
+            .handles
+            .retain(|_, (slot, _)| *slot < self.tasks.base);
+        self.tasks.base = base;
+        self.tasks.timed = timed;
+        Ok((
+            format!(
+                "{{ TaskScope scope; begin_scope(&scope,{required},{deadline}); {} }}",
+                body.code
+            ),
+            Step::Task,
+        ))
     }
 
     pub(super) fn finish_scope(&self, code: &mut String) {
@@ -51,7 +79,7 @@ impl Parser<'_> {
         let id = self.i;
         let slot = self.tasks.handles.len();
         if slot == 64 {
-            return Err(self.error("a scope accepts at most 64 children"));
+            return Err(self.error("active scopes accept at most 64 children in total"));
         }
         self.i += 1;
         let handle = self.task_name()?;
@@ -98,6 +126,9 @@ impl Parser<'_> {
         }
         let slot = match self.tasks.handles.get_mut(&handle) {
             None => return Err(self.error("expected a task handle in this scope")),
+            Some((slot, _)) if *slot < self.tasks.base => {
+                return Err(self.error("expected a task handle in this scope"));
+            }
             Some((_, true)) => return Err(self.error("task handle already joined")),
             Some((slot, joined)) => {
                 *joined = operation == "join";
@@ -112,7 +143,10 @@ impl Parser<'_> {
 
     pub(super) fn cancel_task(&mut self) -> Parsed<(String, Step)> {
         let slot = self.task_handle("cancel")?;
-        Ok((format!("cancel_task({slot});"), Step::Task))
+        Ok((
+            format!("check_deadline(); cancel_task({slot});"),
+            Step::Task,
+        ))
     }
 
     pub(super) fn join_task(&mut self, name: String) -> Parsed<(String, Step)> {
