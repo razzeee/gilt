@@ -101,11 +101,20 @@ ensures result == (if amount <= balance { balance - amount } else { balance });
 ```
 
 Now the only permitted balance for that withdrawal is 70. Run
-`gilt contract-quality debit.gilt --json` again. `no-pair` rules out
-two distinct results but leaves open whether every input has an answer.
-`multiple` is advisory. A timeout or failed replay reports `incomplete`
-and exits with status 1. Run `gilt prove debit.gilt` to see why the
-unchanged balance fails the new rule.
+`gilt contract-quality debit.gilt --json` again. `exactly-one` means the
+contract admits at least one input and permits exactly one safe result for
+each admitted input. Run `gilt prove debit.gilt` to see why the unchanged
+balance fails the new rule.
+
+The rule `ensures result == balance;` also gives `exactly-one`. It would
+leave 100 after a withdrawal of 30. Keep independent examples that expect
+70 for that withdrawal, 0 for a withdrawal of 100 and 100 for one of 101.
+
+If gilt finds two answers, it reports `multiple` and stops there. Otherwise,
+`empty-domain` means no input satisfies the preconditions safely. `no-result`
+shows an admitted input for which no result of the declared type satisfies
+all the postconditions safely. These findings are advisory. A timeout or
+failed replay reports `incomplete` and exits with status 1.
 
 See the [scalar language reference](https://github.com/razzeee/gilt/blob/main/docs/language.md)
 for arithmetic, evaluation order and type rules.

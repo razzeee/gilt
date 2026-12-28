@@ -45,6 +45,7 @@ struct Encoder<'a> {
     program: &'a Program,
     induction: Option<&'a str>,
     definitions: Vec<String>,
+    result_sort: Option<&'static str>,
     nodes: usize,
     mode: ProofMode,
     assumptions: Vec<String>,
@@ -91,6 +92,12 @@ fn range(value: &str, ty: Type) -> String {
 impl Encoder<'_> {
     fn bind(&mut self, value: String, boolean: bool) -> String {
         let name = format!("v{}", self.definitions.len());
+        if let Some(sort) = self.result_sort {
+            let ty = if boolean { "Bool" } else { "Int" };
+            self.definitions
+                .push(format!("(define-fun {name} ((r {sort})) {ty} {value})"));
+            return format!("({name} r)");
+        }
         self.definitions.push(format!(
             "(define-fun {name} () {} {value})",
             if boolean { "Bool" } else { "Int" }
@@ -602,6 +609,7 @@ fn queries(
         program,
         induction: None,
         definitions: Vec::new(),
+        result_sort: None,
         nodes: 0,
         mode,
         assumptions: Vec::new(),
@@ -626,6 +634,7 @@ fn queries(
             program,
             induction: None,
             definitions: Vec::new(),
+            result_sort: None,
             nodes: 0,
             mode: ProofMode::Inline,
             assumptions: Vec::new(),

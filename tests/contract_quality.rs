@@ -46,19 +46,74 @@ fn withdrawal_answers_depend_only_on_the_contract() {
 
 #[test]
 #[ignore = "requires Z3"]
-fn exact_debit_excludes_a_second_answer_even_with_a_wrong_body() {
+fn exact_debit_has_one_answer_per_input_even_with_a_wrong_body() {
     let source = "fn debit(balance: u64, amount: u64) -> u64
         ensures result == (if amount <= balance { balance - amount } else { balance });
         { 0 }";
     let out = quality(source, &[]);
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("debit: no pair of distinct results; existence unchecked"));
+    assert!(
+        text.contains("debit: exactly one safe result per admitted input"),
+        "{text}"
+    );
     assert!(text.contains("bytes ") && text.contains("ensures result =="));
     let out = quality(source, &["--json"]);
     assert!(out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["functions"][0]["status"], "no-pair");
+    assert_eq!(report["functions"][0]["status"], "exactly-one");
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn missing_results_are_distinct_from_empty_domains() {
+    let source = "fn empty(x: u8) -> u8 requires x > 0; requires x == 0; { x }
+        fn overflow(x: u8) -> u8 ensures result == x + 1; { 0 }
+        fn unsafe_answer(x: u8) -> bool ensures result == (1 / x == 1); { false }
+        fn guarded(x: u8) -> bool requires x > 0; ensures result == (1 / x == 1); { false }";
+    let out = quality(source, &["--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let findings = &report["functions"];
+    assert_eq!(findings[0]["status"], "empty-domain");
+    assert_eq!(findings[1]["status"], "no-result");
+    assert_eq!(findings[1]["inputs"], json!({"x":255}));
+    assert_eq!(findings[2]["status"], "no-result");
+    assert_eq!(findings[2]["inputs"], json!({"x":0}));
+    assert_eq!(findings[3]["status"], "exactly-one");
+    let out = quality(source, &[]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("empty: empty input domain"));
+    assert!(text.contains("overflow: no safe result for inputs {\"x\":255}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn timeout_during_existence_never_establishes_exactness() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("debit.gilt");
+    fs::write(&file, "fn debit(b:u8) -> u8 ensures result == b; { 0 }").unwrap();
+    let solver = dir.path().join("solver");
+    fs::write(&solver, "#!/bin/sh\ncase \"$(cat)\" in\n*forall*) echo unknown;;\n*distinct*) echo unsat;;\n*) echo sat;;\nesac\n").unwrap();
+    fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .arg("contract-quality")
+        .arg(file)
+        .arg("--json")
+        .env("GILT_Z3", solver)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let debit = &report["functions"][0];
+    assert_eq!(debit["status"], "incomplete");
+    let reason = debit["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("existence") && reason.contains("timed out"),
+        "{reason}"
+    );
 }
 
 #[cfg(unix)]
