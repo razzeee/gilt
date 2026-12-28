@@ -9,6 +9,7 @@ use std::{
     process::{Command, ExitCode},
 };
 mod bench;
+mod versioned;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const COMMANDS: &[(&str, &str, &str)] = &[
@@ -20,8 +21,13 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "check",
-        "--edition 1",
-        "Parse and type-check project files.",
+        "--edition 1 --cli-version 2",
+        "Parse and type-check project files. Use --cli-version 2 for types only at either scope.",
+    ),
+    (
+        "exhaustive",
+        "--cli-version 2",
+        "Enumerate up to 65,536 inputs per function without running examples.",
     ),
     (
         "test",
@@ -49,6 +55,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
     ),
     ("doc", "", "Print module and function documentation."),
+    (
+        "induction",
+        "",
+        "Prove initial and step invariants in one scalar policy file with Z3.",
+    ),
 ];
 
 fn discover(start: &Path) -> Result<PathBuf> {
@@ -149,6 +160,7 @@ impl Options {
             let value = if matches!(
                 s.as_str(),
                 "--edition"
+                    | "--cli-version"
                     | "--filter"
                     | "--exact"
                     | "--changed-since"
@@ -351,6 +363,30 @@ fn trusted_examples(
 
 fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let path = o.path.as_deref();
+    if cmd == "induction" {
+        let file = path
+            .filter(|p| !p.is_dir())
+            .and_then(Path::to_str)
+            .ok_or("expected one policy file")?;
+        let source = fs::read_to_string(file)?;
+        let proof = symbolic::induction::prove(&source);
+        let detail = format!(
+            "initial: {}; step: {}. Z3 checks every initial state and every admitted event in each invariant state (state: {}, event: {}). Skips histories, examples, fairness and completion.",
+            proof.initial,
+            proof.step,
+            proof.state_type.as_deref().unwrap_or("unknown"),
+            proof.event_type.as_deref().unwrap_or("unknown")
+        );
+        out.event(json!({
+            "phase":"symbolic-induction", "id":file, "scope":"file", "status":proof.status,
+            "state_type":proof.state_type, "event_type":proof.event_type,
+            "initial":proof.initial, "step":proof.step, "detail":detail
+        }));
+        if let Some(d) = proof.diagnostic {
+            out.diagnostic(file, &source, &d, false);
+        }
+        return Ok(());
+    }
     if cmd == "init" {
         init(path.unwrap_or(Path::new(".")))?;
         out.status(cmd, "gilt.json", "passed");
@@ -470,6 +506,24 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     }
     let full =
         path.is_none() || directory == Some(root.as_path()) || (verify && o.has("--changed-since"));
+    if let Some(policy) = versioned::policy(cmd, o) {
+        let scope = if full {
+            "project"
+        } else if directory.is_some() {
+            "selection"
+        } else {
+            "file"
+        };
+        out.status("scope", scope, "selected");
+        policy.describe(out);
+        for file in &files {
+            let name = file
+                .strip_prefix(&root)?
+                .to_str()
+                .ok_or("expected UTF-8 path")?;
+            out.status("source", name, "selected");
+        }
+    }
     if verify {
         out.status(
             "scope",
@@ -569,6 +623,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 complete = false;
                 out.diagnostic(name, &source, &d, false);
                 out.status("types", name, "failed");
+                if cmd == "exhaustive" {
+                    out.status(cmd, name, "blocked");
+                }
                 if verify {
                     for phase in ["lint", "test", "proof"] {
                         out.status(phase, name, "blocked")
@@ -577,8 +634,12 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             }
         };
-        if verify || cmd == "check" {
+        if verify || matches!(cmd, "check" | "exhaustive") {
             out.status("types", name, "passed")
+        }
+        if cmd == "exhaustive" {
+            versioned::exhaustive(name, &source, &p, out);
+            continue;
         }
         if cmd == "doc" {
             let docs = comments::collect(&source).map_err(|d| d.message)?;
@@ -769,6 +830,12 @@ fn run_examples(p: &syntax::Program, name: &str, source: &str, out: &mut Output)
 
 pub fn dispatch(args: &[String]) -> Option<ExitCode> {
     let first = args.first()?.as_str();
+    if args
+        .iter()
+        .any(|arg| arg == "--cli-version" || arg.starts_with("--cli-version="))
+    {
+        return Some(versioned::dispatch(args));
+    }
     let help = first == "help" || args.get(1).is_some_and(|a| a == "--help");
     let name = if first == "help" {
         args.get(1)?.as_str()
@@ -786,10 +853,15 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
         } else {
             for row in items {
                 println!(
-                    "gilt {name} [path] {} [--json | --jsonl]\n{}\nExplicit file commands retain legacy behavior unless you select --edition 1 or a new option.",
+                    "gilt {name} [path] {} [--json | --jsonl]\n{}",
                     row["options"].as_str().unwrap(),
                     row["description"].as_str().unwrap()
                 )
+            }
+            if !matches!(name, "exhaustive" | "induction") {
+                println!(
+                    "Explicit file commands retain legacy behavior unless you select --edition 1 or a new option."
+                );
             }
         }
         return Some(ExitCode::SUCCESS);
@@ -799,7 +871,10 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
         .get(1)
         .is_some_and(|a| !a.starts_with('-') && !Path::new(a).is_dir());
     if legacy
-        && !matches!(first, "init" | "verify" | "doc" | "explain")
+        && !matches!(
+            first,
+            "init" | "verify" | "doc" | "explain" | "exhaustive" | "induction"
+        )
         && args[2..]
             .iter()
             .all(|s| matches!(s.as_str(), "--json" | "--check"))
@@ -823,14 +898,24 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
     {
         return None;
     }
+    Some(report(args, first, |out| {
+        run(first, &Options::parse(&args[1..], allowed)?, out)
+    }))
+}
+
+fn report(
+    args: &[String],
+    first: &str,
+    execute: impl FnOnce(&mut Output) -> Result<()>,
+) -> ExitCode {
+    let json = args.iter().any(|s| s == "--json");
     let stream = args.iter().any(|s| s == "--jsonl") && !json;
     let mut out = Output {
         stream,
         human: !json && !stream,
         ..Default::default()
     };
-    let result = Options::parse(&args[1..], allowed).and_then(|opts| run(first, &opts, &mut out));
-    if let Err(e) = result {
+    if let Err(e) = execute(&mut out) {
         out.exit = if e.is::<std::io::Error>() { 3 } else { 2 };
         out.event(json!({"phase":"command","id":first,"status":"error","detail":e.to_string()}));
     }
@@ -848,5 +933,5 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
         }
         println!("{summary}");
     }
-    Some(ExitCode::from(out.exit))
+    ExitCode::from(out.exit)
 }
