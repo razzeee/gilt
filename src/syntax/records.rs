@@ -199,7 +199,7 @@ impl Parser<'_> {
 
 impl fmt::Display for RecordExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {{ ", self.name)?;
+        write!(f, "{} {{ ", super::generics::source_identifier(&self.name))?;
         for (i, field) in self.fields.iter().enumerate() {
             if i != 0 {
                 f.write_str(", ")?;
