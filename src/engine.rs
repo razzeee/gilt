@@ -54,9 +54,9 @@ fn error(expr: &Expr, code: &str, message: impl Into<String>) -> Diagnostic {
 fn merge(a: Type, b: Type) -> Option<Type> {
     if a == b {
         Some(a)
-    } else if a == Type::Int && matches!(b, Type::U8 | Type::U64) {
+    } else if a == Type::Int && matches!(b, Type::U8 | Type::U16 | Type::U64) {
         Some(b)
-    } else if b == Type::Int && matches!(a, Type::U8 | Type::U64) {
+    } else if b == Type::Int && matches!(a, Type::U8 | Type::U16 | Type::U64) {
         Some(a)
     } else {
         None
@@ -82,7 +82,7 @@ impl Signatures<'_> {
         parameter(ty)
             || matches!(ty, Type::Enum(id) if self.enums[id].builtin
             && self.enums[id].variants.iter().filter_map(|v| v.payload)
-                .all(|t| parameter(t) || matches!(t, Type::Bool | Type::U8 | Type::U64)))
+                .all(|t| parameter(t) || matches!(t, Type::Bool | Type::U8 | Type::U16 | Type::U64)))
     }
 }
 
@@ -102,6 +102,22 @@ fn infer(
             start,
             end,
         )
+    };
+    let width_error = |expected: Type, actual: Type, value: &Expr| {
+        let integer = |ty| matches!(ty, Type::U8 | Type::U16 | Type::U64);
+        (expected != actual && integer(expected) && integer(actual)).then(|| {
+            let max = expected.maximum().unwrap();
+            error(
+                value,
+                "type",
+                format!(
+                    "expected `{expected}`, found `{actual}`; use `{expected}` values in 0..={max} (no implicit integer-width conversions)"
+                ),
+            )
+        })
+    };
+    let combine = |lhs, rhs, value: &Expr| {
+        merge(lhs, rhs).ok_or_else(|| width_error(lhs, rhs, value).unwrap_or_else(mismatch))
     };
     if let Some(ty) = expected.filter(|t| t.tagged()) {
         match &mut expr.kind {
@@ -131,7 +147,7 @@ fn infer(
                 return Err(error(input, "type", "field selection requires a record"));
             };
             let ty = records::field_type(&program.records[id], field)?;
-            if spec && matches!(ty, Type::U8 | Type::U64) {
+            if spec && matches!(ty, Type::U8 | Type::U16 | Type::U64) {
                 Type::Int
             } else {
                 ty
@@ -173,7 +189,7 @@ fn infer(
                 }
                 let body = infer(&mut arm.body, &local, program, spec, expected)?;
                 result = Some(match result {
-                    Some(previous) => merge(previous, body).ok_or_else(mismatch)?,
+                    Some(previous) => combine(previous, body, &arm.body)?,
                     None => body,
                 });
             }
@@ -185,7 +201,7 @@ fn infer(
             let ty = env.get(name).copied().ok_or_else(|| {
                 Diagnostic::new("name", format!("unknown variable `{name}`"), start, end)
             })?;
-            if spec && matches!(ty, Type::U8 | Type::U64) {
+            if spec && matches!(ty, Type::U8 | Type::U16 | Type::U64) {
                 Type::Int
             } else {
                 ty
@@ -201,7 +217,7 @@ fn infer(
             let lhs = infer(a, env, program, spec, None)?;
             let composite = matches!(lhs, Type::Record(_) | Type::Enum(_));
             let rhs = infer(b, env, program, spec, composite.then_some(lhs))?;
-            let ty = merge(lhs, rhs).ok_or_else(mismatch)?;
+            let ty = combine(lhs, rhs, b)?;
             if !program.parameters.is_empty() && program.may_be_scalar_union(ty) {
                 return Err(Diagnostic::new(
                     "type",
@@ -238,11 +254,9 @@ fn infer(
             if infer(c, env, program, spec, None)? != Type::Bool {
                 return Err(mismatch());
             }
-            merge(
-                infer(a, env, program, spec, expected)?,
-                infer(b, env, program, spec, expected)?,
-            )
-            .ok_or_else(mismatch)?
+            let then_ty = infer(a, env, program, spec, expected)?;
+            let else_ty = infer(b, env, program, spec, expected)?;
+            combine(then_ty, else_ty, b)?
         }
         Kind::Call(name, args) => {
             let function = program.functions.get(name).ok_or_else(|| {
@@ -256,13 +270,16 @@ fn infer(
                     return Err(mismatch());
                 }
             }
-            if spec && matches!(function.returns, Type::U8 | Type::U64) {
+            if spec && matches!(function.returns, Type::U8 | Type::U16 | Type::U64) {
                 Type::Int
             } else {
                 function.returns
             }
         }
     };
+    if let Some(d) = expected.and_then(|t| width_error(t, ty, expr)) {
+        return Err(d);
+    }
     if let Some(expected) = expected
         && expected != ty
         && [expected, ty]
@@ -304,11 +321,15 @@ fn resolve(
         Kind::Field(input, _) => resolve(input, input.ty.unwrap(), program, spec)?,
         Kind::Record(_) => (),
         Kind::Number(n) => {
-            if !spec && ty.maximum().is_some_and(|max| *n > max) {
-                return Err(error(
-                    expr,
+            if !spec
+                && let Some(max) = ty.maximum()
+                && *n > max
+            {
+                return Err(Diagnostic::new(
                     "type",
-                    format!("integer literal does not fit {ty}"),
+                    format!("integer literal does not fit {ty}: {n} is outside 0..={max}"),
+                    expr.start,
+                    expr.end,
                 ));
             }
         }
@@ -1020,7 +1041,19 @@ pub fn verify(program: &Program, report: &mut Report) {
                 total_inputs: total.unwrap_or(usize::MAX),
                 admitted_inputs: 0,
             });
-            report.fail(error(&function.body, "verification-limit", format!("`{}` exceeds the {MAX_CASES}-input exhaustive verification limit; use `gilt prove` for symbolic verification", function.name)));
+            let hint = if program.first_u16.is_some() {
+                "; symbolic verification does not support `u16`"
+            } else {
+                "; use `gilt prove` for symbolic verification"
+            };
+            report.fail(error(
+                &function.body,
+                "verification-limit",
+                format!(
+                    "`{}` exceeds the {MAX_CASES}-input exhaustive verification limit{hint}",
+                    function.name
+                ),
+            ));
             continue;
         };
         let mut result = FunctionResult {

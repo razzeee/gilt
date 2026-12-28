@@ -8,12 +8,15 @@ mod runtime;
 #[test]
 fn integer_alias_hover_distinguishes_types_from_bindings() {
     let uri = "file:///length.gilt";
-    let source = "fn size(x: uint8, byte: uint64) -> Result<byte, uint64> { Ok(x) }";
+    let source = "fn size(x: uint8, byte: uint64, len: uint16) -> Result<byte, uint64> { Ok(x) }";
     let mut messages = vec![
         json!({"method":"initialize","id":0}),
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
     ];
-    for (id, name) in ["uint8", "byte:", "byte,", "uint64>"].iter().enumerate() {
+    for (id, name) in ["uint8", "byte:", "byte,", "uint64>", "uint16"]
+        .iter()
+        .enumerate()
+    {
         messages.push(json!({"method":"textDocument/hover","id":id+1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":source.find(name).unwrap()+1}}}));
     }
     let results = request(messages);
@@ -23,6 +26,10 @@ fn integer_alias_hover_distinguishes_types_from_bindings() {
     assert_eq!(
         results[4]["contents"]["value"],
         "uint64: u64 (0 through 18446744073709551615)"
+    );
+    assert_eq!(
+        results[5]["contents"]["value"],
+        "uint16: u16 (0 through 65535)"
     );
 }
 

@@ -368,6 +368,7 @@ impl Proof {
                 Step::Call(id) => {
                     self.pending_helpers.insert(*id);
                 }
+                Step::Return => self.assume(s, "false"),
                 Step::Init(n, e) => {
                     let value = self.eval(s, e)?;
                     locals.push(n);
@@ -376,20 +377,28 @@ impl Proof {
                 Step::Slice(slice, body) => {
                     let start = self.eval(s, &slice.start)?;
                     let count = self.eval(s, &slice.count)?;
-                    let end = format!("(+ {start} {count})");
-                    if !matches!(
-                        (&slice.start, &slice.count),
-                        (Expr::Number(_), Expr::Number(_))
-                    ) {
+                    let parent = slice.parent.as_ref().map(|p| &s.slices[p]);
+                    if parent.is_some()
+                        || !matches!(
+                            (&slice.start, &slice.count),
+                            (Expr::Number(_), Expr::Number(_))
+                        )
+                    {
+                        let limit =
+                            parent.map_or_else(|| slice.capacity.to_string(), |(_, n)| n.clone());
                         self.check(
                             s,
                             &format!(
-                                "(and (<= 0 {start}) (> {count} 0) (<= {end} {}))",
-                                slice.capacity
+                                "(and (<= 0 {start}) (> {count} 0) (<= (+ {start} {count}) {limit}))"
                             ),
                             "nonempty slice inside buffer",
                         );
                     }
+                    let start = match parent {
+                        Some((base, _)) => format!("(+ {base} {start})"),
+                        None => start,
+                    };
+                    let end = format!("(+ {start} {count})");
                     for other in &slice.disjoint {
                         let (a, n) = &s.slices[other];
                         self.check(

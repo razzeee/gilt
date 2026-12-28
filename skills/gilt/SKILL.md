@@ -242,9 +242,13 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Write `u8`, `u64` and `bool` in pure signatures. Both compilers
-also accept `byte` and `uint8` for `u8`, and `uint64` for `u64`. Run
-`gilt fmt` to restore the short names. `boolean` is an identifier.
+Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
+and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
+accepts `u16` and its alias `uint16`. Run
+`gilt fmt` to restore the short names. It keeps `uint16` when a record or
+enum is named `u16`. `boolean` is an identifier.
+Use `u16` for interpreted examples and exhaustive checks only. One `u16`
+input uses all 65,536 assignments before preconditions apply.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -327,6 +331,8 @@ For a web-only build, put these declarations in `bindings.gilt`:
 ```gilt
 string join = concat;
 string same = equal;
+string count = length;
+string part = slice;
 ```
 
 ```sh
@@ -336,12 +342,35 @@ node --input-type=module -e 'import {join,same} from "./app/program.mjs";
   console.log(same(join("e", "\u0301\0🦊"), "e\u0301\0🦊"))'
 ```
 
-This prints `true`. Each export takes exactly two JavaScript strings and
-throws `TypeError` for other values or unpaired surrogates. `concat` preserves
+This prints `true`. `join` and `same` take two JavaScript strings. All four
+exports throw `TypeError` for wrong argument types, wrong argument counts or
+unpaired surrogates. `concat` preserves
 empty strings and embedded zeroes. `equal` compares Unicode scalar sequences
 without normalization, so `"é"` and `"e\u0301"` differ. The manifest lists
 these exports under `runtime_only_strings`. The proof covers the scalar
 policy alone.
+
+`count(text)` returns a `bigint` in Unicode scalars. `part(text, start, end)`
+uses zero-based `bigint` scalar indices and excludes `end`. It throws
+`RangeError` unless `0 <= start <= end <= count(text)`. A combining mark
+counts separately, and a UTF-16 surrogate pair counts once.
+
+To prove a two-scalar limit, save this policy as `policy.gilt`:
+
+```gilt
+fn fits(n: u64) -> bool ensures result == (n <= 2); { n < 3 }
+```
+
+```sh
+gilt baseline policy.gilt --out base
+gilt build policy.gilt --baseline base --target web --view bindings.gilt --out limit
+node --input-type=module -e 'import {count,part,fits} from "./limit/program.mjs";
+  const text = "🦊e\u0301";
+  console.log(fits(count(text)), part(text, 0n, 1n))'
+```
+
+This prints `false 🦊`. The solver checks `fits` for every `u64`. Call the
+string exports in JavaScript. They are unavailable in gilt contracts.
 
 ## Incremental type checks
 
@@ -584,13 +613,17 @@ Guard a split with `if i > 0 && i < 256` before borrowing `buf[0,i]`
 and `buf[i,256-i]`. Both slices must be nonempty and inside the buffer.
 You can open another slice of the same buffer if their ranges are disjoint.
 `slice shared header = buf[0,16] { print(header[0]); }` borrows read-only.
-Shared slices can overlap one another. Overlap with an exclusive slice is
-forbidden. In the slice's own block, you can write through the owner after
+Slices of the same parent can overlap only if both are shared.
+`slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
+to `header`. A shared parent allows only shared slices.
+You can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.
 An exclusive slice also blocks owner reads until its last use. A store
-through the slice keeps the borrow through its index and value. Loop
-conditions can use the slice again on each iteration. Nested blocks
-still enforce enclosing borrows.
+through the slice keeps the borrow through its index and value. Count uses
+through derived slices and on later loop iterations, including the condition.
+Check each branch separately. `return;` ends the program, so later reads
+outside that branch do not keep its borrow live. Parallel `files` blocks
+forbid `return;`.
 `--verify` checks dynamic ranges, overlap, index bounds and byte writes.
 Runtime checks remain.
 

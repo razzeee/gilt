@@ -106,6 +106,22 @@ The limit is 65,536 possible inputs per function before preconditions
 filter them. A larger domain leaves the check incomplete with exit 3.
 The original file command keeps its JSON v1 report and exit codes.
 
+Save this function as `packet.gilt` and run `gilt exhaustive packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> bool
+    ensures result == (length <= 1500);
+{
+    length <= 1500
+}
+```
+
+The check covers every length from 0 through 65535. Adding a `bool` input
+doubles the domain and exceeds the limit. The production compiler accepts
+`uint16` and formats it as `u16` unless a record or enum has that name.
+Use interpreted tests and exhaustive checks
+for this type. Symbolic proof and compiled targets do not support it yet.
+
 ## Verify against a reviewed revision
 
 Start in an empty directory with Git configured. Review the generated

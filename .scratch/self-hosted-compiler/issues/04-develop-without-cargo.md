@@ -6,8 +6,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run a clean build, compiler edit, scanner regeneration and acceptance corpus in an isolated CI job. Document external tools per step.
-- [ ] Catch a stale scanner table and a faulty compiler variant using independent expected results. Restore the original fixtures and pass.
-- [ ] Keep comparisons with the Rust reference in a separate required job.
+- [x] Run a clean build, compiler edit, scanner regeneration and acceptance corpus in an isolated CI job. Document external tools per step.
+- [x] Catch a stale scanner table and a faulty compiler variant using independent expected results. Restore the original fixtures and pass.
+- [x] Keep comparisons with the Rust reference in a separate required job.
