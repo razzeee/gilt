@@ -33,6 +33,10 @@ file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver check demo --jsonl` checks its source types. For a single
 file, use `second/gilt-driver check demo/src/main.gilt --edition 1` or
 `second/gilt-driver check --json demo/src/main.gilt`.
+Use `second/gilt-driver test demo --list` to find example IDs.
+`--exact ID` and `--filter TEXT` select candidate examples. The driver
+still runs the trusted examples for each selected file. Retry failures
+with `second/gilt-driver test demo --failed` after a completed run.
 Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
@@ -266,11 +270,13 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Compiled targets
 reject `u16` and `u32`.
 
-For signed bytes, use `i8` or `int8` with the production interpreter.
+For signed bytes, use `i8` or `int8` with the production compiler.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
 directly. Negating that value in an executable expression overflows.
-Symbolic proofs and compiled targets reject `i8` and unary minus.
+`gilt prove` checks that each evaluated `i8` operation stays within range.
+Contracts can compute `-x` even when `x` is -128. Compiled targets reject
+`i8` and unary minus.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.

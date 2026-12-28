@@ -166,9 +166,12 @@ fn adjust(reading: i8, delta: i8) -> i8
 ```
 
 The check considers all 65,536 pairs and verifies the 49,152 whose sum
-fits `i8`. Remove the lower bound and the first failure is -128 plus -128.
-`int8` names the same type as `i8`. Symbolic proofs and compiled targets
-reject signed bytes and unary minus.
+fits `i8`. Run `gilt prove adjust.gilt` to prove that the guard admits
+inputs and that every admitted sum fits `i8`. Remove the lower bound and
+run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
+-128. The contract can compute -256, but the body overflows on that pair.
+`int8` names the same type
+as `i8`. Compiled targets reject signed bytes and unary minus.
 
 ## Verify against a reviewed revision
 
@@ -1225,7 +1228,21 @@ The last command checks only the selected file. Both checks cover types
 without running examples or enumerating inputs. For JSON output, run
 `second/gilt-driver check --json demo/src/main.gilt`. Putting `--json`
 after the file without `--edition 1` requests a legacy exhaustive check,
-which requires the production compiler. Use `second/gilt` for other commands.
+which requires the production compiler.
+
+Run named examples in the same project without the shell driver:
+
+```sh
+second/gilt-driver test demo --list
+second/gilt-driver test demo --exact src/main.gilt::seven --jsonl
+```
+
+Expect one selected candidate and three trusted examples. `--exact` and
+`--filter` apply only to candidate examples. If a run fails, use
+`second/gilt-driver test demo --failed` to retry the failures after a fix.
+The driver distinguishes trusted and candidate examples with the same name.
+Listing examples or interrupting a run preserves the previous failure list.
+Use `second/gilt` for other commands.
 
 `prove` checks signatures and contracts against the JSON snapshot and asks
 Z3 to prove the source. `build` repeats that check. The four replies check

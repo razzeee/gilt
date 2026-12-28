@@ -1,0 +1,36 @@
+enum Stock { Missing, Zero, One, Two }
+record Inventory { first: Stock, second: Stock }
+
+fn lookup(stock: Inventory, key: u8) -> Stock
+    requires key < 2;
+    ensures if key == 1 { result == stock.second } else { result == stock.first };
+{
+    if key == 0 { stock.first } else { stock.second }
+}
+
+fn step(before: Stock, increase: bool) -> Stock
+    ensures result == match before {
+        Missing => Missing,
+        Zero => if increase { One } else { Zero },
+        One => if increase { Two } else { Zero },
+        Two => if increase { Two } else { One }
+    };
+{
+    if increase {
+        match before { Zero => One, One => Two, Two => Two, Missing => Missing }
+    } else {
+        match before { Zero => Zero, One => Zero, Two => One, Missing => Missing }
+    }
+}
+
+fn adjust(stock: Inventory, key: u8, increase: bool) -> Inventory
+    requires key < 2;
+    ensures result.first == if key == 0 { step(stock.first, increase) } else { stock.first };
+    ensures result.second == if key == 1 { step(stock.second, increase) } else { stock.second };
+{
+    if key == 0 {
+        Inventory { first: step(lookup(stock, key), increase), ..stock }
+    } else {
+        Inventory { second: step(lookup(stock, key), increase), ..stock }
+    }
+}

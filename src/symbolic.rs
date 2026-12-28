@@ -69,11 +69,19 @@ fn and(terms: impl IntoIterator<Item = String>) -> String {
     }
 }
 
+fn numeral(n: &BigInt) -> String {
+    if n.sign() == num_bigint::Sign::Minus {
+        format!("(- {})", n.magnitude())
+    } else {
+        n.to_string()
+    }
+}
+
 fn case_size(payload: Option<Type>) -> BigInt {
     match payload {
         None => 1.into(),
         Some(Type::Bool) => 2.into(),
-        Some(t) => t.maximum().unwrap() + 1,
+        Some(t) => t.maximum().unwrap() - t.minimum() + 1,
     }
 }
 
@@ -86,7 +94,12 @@ fn range(value: &str, ty: Type) -> String {
     }
     ty.maximum().map_or_else(
         || "true".into(),
-        |max| format!("(and (<= 0 {value}) (<= {value} {max}))"),
+        |max| {
+            format!(
+                "(and (<= {} {value}) (<= {value} {max}))",
+                numeral(&ty.minimum())
+            )
+        },
     )
 }
 
@@ -133,7 +146,7 @@ impl Encoder<'_> {
             }
             Kind::Match(input, arms) => self.match_arms(input, arms, env, spec)?,
             Kind::Number(n) => Term {
-                value: n.to_string(),
+                value: numeral(n),
                 safe: "true".into(),
             },
             Kind::Bool(b) => Term {
@@ -151,7 +164,16 @@ impl Encoder<'_> {
                     safe: e.safe,
                 }
             }
-            Kind::Neg(_) => return Err("unsupported signed negation".into()),
+            Kind::Neg(inner) => {
+                let inner = self.term(inner, env, spec)?;
+                let value = format!("(- {})", inner.value);
+                let safe = if spec {
+                    inner.safe
+                } else {
+                    and([inner.safe, range(&value, expr.ty.unwrap())])
+                };
+                Term { value, safe }
+            }
             Kind::If(c, a, b) => {
                 let c = self.term(c, env, spec)?;
                 let a = self.term(a, env, spec)?;
@@ -522,19 +544,18 @@ fn model(
 }
 
 fn decode_model(program: &Program, output: &str, params: &[(String, Type)]) -> Result<Env, String> {
-    let tokens: Vec<_> = output
+    let mut tokens = output
         .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
-        .filter(|s| !s.is_empty())
-        .collect();
-    if tokens.first() != Some(&"sat") || tokens.len() != 1 + 2 * params.len() {
+        .filter(|s| !s.is_empty());
+    if tokens.next() != Some("sat") {
         return Err("invalid counterexample model".into());
     }
     let mut env = Env::new();
     for (i, (name, ty)) in params.iter().enumerate() {
-        if tokens[1 + 2 * i] != format!("p{i}") {
+        if tokens.next().ok_or("missing model variable")? != format!("p{i}") {
             return Err("unexpected model variable".into());
         }
-        let raw = tokens[2 + 2 * i];
+        let raw = tokens.next().ok_or("missing model value")?;
         let value = if *ty == Type::Bool {
             Value::Bool(match raw {
                 "true" => true,
@@ -542,13 +563,29 @@ fn decode_model(program: &Program, output: &str, params: &[(String, Type)]) -> R
                 _ => return Err("invalid model boolean".into()),
             })
         } else {
-            let value: BigInt = raw.parse().map_err(|_| "invalid model integer")?;
-            if value < BigInt::zero() || value >= composite::size(program, *ty)? {
+            let digits = if raw == "-" {
+                tokens.next().ok_or("missing model integer")?
+            } else {
+                raw
+            };
+            let magnitude = digits
+                .parse::<num_bigint::BigUint>()
+                .map_err(|_| "invalid model integer")?;
+            let value = if raw == "-" {
+                -BigInt::from(magnitude)
+            } else {
+                magnitude.into()
+            };
+            let index = value - ty.minimum();
+            if index < BigInt::zero() || index >= composite::size(program, *ty)? {
                 return Err("model input outside declared domain".into());
             }
-            engine::domain::value(program, *ty, value)
+            engine::domain::value(program, *ty, index)
         };
         env.insert(name.clone(), value);
+    }
+    if tokens.next().is_some() {
+        return Err("invalid counterexample model".into());
     }
     Ok(env)
 }
@@ -857,7 +894,6 @@ fn prove_cached(
         }
     };
     if let Err(e) = engine::typecheck(&mut program)
-        .and_then(|_| program.reject_signed("symbolic verification"))
         .and_then(|_| program.require_non_generic_functions("symbolic verification"))
     {
         run.fail(e);

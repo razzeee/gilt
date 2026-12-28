@@ -1326,7 +1326,7 @@ process.on('beforeExit', () => {
         manifest.write_text(json.dumps(config))
         (nested / "main.gilt").write_text("test one { true } test two { false }")
         (nested.parent / "helper.proof").write_text("test one { false }")
-        for tool in (self.tool, self.reference()):
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
             listed = run(tool, "test", "--list", "--filter", "::one", cwd=nested, check=True)
             self.assertEqual(listed.stdout, "listed  test  src/helper.proof::one\n"
                              "listed  test  src/sub/main.gilt::one\ncounted  selection  test\n"
@@ -1359,7 +1359,7 @@ process.on('beforeExit', () => {
     def test_project_retry_edits(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         case = self.work / "tests/bad.proof"
-        for tool in (self.tool, self.reference()):
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
             case.write_text("test bad { false }")
             failed = run(tool, "test", "--jsonl", cwd=self.work)
             self.assertEqual(failed.returncode, 1)
@@ -1397,13 +1397,14 @@ process.on('beforeExit', () => {
                     state.write_text("{}")
                 manifest.write_text(json.dumps(config))
                 before = state.read_bytes()
-                result = run(self.tool, "test", cwd=self.work)
-                self.assertEqual(state.read_bytes(), before)
-                self.assertEqual(result.returncode, 2)
+                for tool in (self.tool.with_name("gilt-driver"), self.tool):
+                    result = run(tool, "test", cwd=self.work)
+                    self.assertEqual(state.read_bytes(), before)
+                    self.assertEqual(result.returncode, 2)
 
     def test_project_retry_state(self):
         self.source.write_text("test one { false }")
-        for tool in (self.tool, self.reference()):
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
             command = [tool, "test", self.source, "--edition", "1", "--json"]
             state = self.work / ".gilt/failed.json"
             state.unlink(missing_ok=True)
@@ -1721,9 +1722,11 @@ process.on('beforeExit', () => {
         samples.write_text('#!/bin/sh\necho \'["other::failed"]\' > .gilt/failed.json\n'
                            'exec "$(dirname "$0")/runner" "$@"\n')
         samples.chmod(0o755)
-        result = run(tool, "test", cwd=self.work)
-        self.assertEqual(state.read_text(), '["other::failed"]\n')
-        self.assertEqual(result.returncode, 3)
+        for command in (tool.with_name("gilt-driver"), tool):
+            state.unlink(missing_ok=True)
+            result = run(command, "test", cwd=self.work)
+            self.assertEqual(state.read_text(), '["other::failed"]\n')
+            self.assertEqual(result.returncode, 3)
 
     def test_runtime_c_identity_includes_compactor(self):
         tool = shutil.copytree(self.tool.parent, self.work / "stage") / "gilt"
@@ -2079,6 +2082,87 @@ process.on('beforeExit', () => {
         self.assertEqual(json.loads(result.stdout)["results"], [
             {"phase": "command", "id": "init", "status": "error",
              "detail": "--edition requires a value"}])
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_gilt_selected_tests(self):
+        for backend in ("c", "direct"):
+            with self.subTest(backend=backend):
+                stage = self.work / backend
+                run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+                stage = stage.rename(self.work / f"moved {backend}")
+                (stage / "gilt").unlink()
+                project = self.work / f"project {backend}"
+                project.mkdir()
+                self.check_selected_tests(stage / "gilt-driver", project)
+
+    def check_selected_tests(self, driver, project):
+        context = {"cwd": project, "env": {"PATH": ""}}
+        run(driver, "init", check=True, **context)
+        main = project / "src/main.gilt"
+        main.write_text("test one { true } test two { false }")
+        other = project / "tests/other.proof"
+        other.write_text("test one { false }")
+        trusted = project / "expected.gilt"
+        trusted.write_text("test two { true }")
+        listed = run(driver, "test", "--list", "--filter", "::one", **context)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn("listed  test  src/main.gilt::one", listed.stdout)
+        self.assertIn("listed  test  tests/other.proof::one", listed.stdout)
+        self.assertIn("2 selected, 1 filtered out\ntest: passed", listed.stdout)
+        state = project / ".gilt/failed.json"
+        self.assertFalse(state.exists())
+        self.assertIn("listed  trusted-example  src/main.gilt::two", listed.stdout)
+        bad = run(driver, "test", "--exact", "--json", "src/main.gilt::one", **context)
+        self.assertEqual(bad.returncode, 2, bad.stdout)
+        self.assertFalse(state.exists())
+        failed = run(driver, "test", other, "--edition", "1", "--jsonl", **context)
+        self.assertEqual(failed.returncode, 1, failed.stdout)
+        self.assertEqual(json.loads(failed.stdout.splitlines()[-1])["exit"], 1)
+        self.assertEqual(json.loads(state.read_text()), ["tests/other.proof::one"])
+        other.write_text("test renamed { false }")
+        removed = run(driver, "test", "--failed", **context)
+        self.assertEqual(removed.returncode, 1)
+        self.assertIn("failed  removed  tests/other.proof::one", removed.stdout)
+        self.assertEqual(json.loads(state.read_text()), ["tests/other.proof::one"])
+        main.write_text("fn matches_byte(x:u8)->bool { true } test two { true } test one { true }")
+        trusted.write_text("test two { !(matches_byte(8)) } test one { matches_byte(7) }")
+        for option, value in [("--exact", "src/main.gilt::two"), ("--filter", "main.gilt::one")]:
+            result = run(driver, "test", option, value, "--json", **context)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            rows = json.loads(result.stdout)["results"]
+            self.assertEqual([(r["phase"], r["id"], r["status"]) for r in rows[:-1]], [
+                ("test", value if option == "--exact" else "src/main.gilt::one", "passed"),
+                ("trusted-example", "src/main.gilt::two", "failed"),
+                ("trusted-example", "src/main.gilt::one", "passed")])
+            self.assertEqual(rows[-1]["detail"], "1 selected, 2 filtered out")
+        self.assertEqual(json.loads(state.read_text()), ["src/main.gilt::trusted::two"])
+        retry = run(driver, "test", "--failed", "--list", "--json", check=True, **context)
+        self.assertEqual([(r["phase"], r["id"]) for r in json.loads(retry.stdout)["results"]],
+                         [("trusted-example", "src/main.gilt::two"), ("selection", "test")])
+        before = state.read_bytes()
+        main.write_text(main.read_text().replace("{ true }", "{ x==7 }", 1))
+        samples = driver.with_name("samples")
+        runner = samples.rename(driver.with_name("runner"))
+        for fault in ["kill -TERM $$", "printf 'success\\nsrc/main.gilt::trusted::two\\n"
+                                      "filtered\\nsrc/main.gilt::trusted::one'"]:
+            samples.write_text('#!/bin/sh\nread -r id < "$4"\ncase "$id" in\n'
+                               f'  *::trusted) {fault} ;;\n'
+                               '  *) exec "${0%/*}/runner" "$@" ;;\nesac\n')
+            samples.chmod(0o755)
+            interrupted = run(driver, "test", "--failed", "--jsonl", **context)
+            self.assertEqual(interrupted.returncode, 3, interrupted.stdout)
+            self.assertEqual(json.loads(interrupted.stdout.splitlines()[-1])["status"], "incomplete")
+            self.assertEqual(state.read_bytes(), before)
+        runner.replace(samples)
+        repaired = run(driver, "test", "--failed", "--jsonl", check=True, **context)
+        events = [json.loads(line) for line in repaired.stdout.splitlines()]
+        self.assertEqual(events[0]["result"]["phase"], "trusted-example")
+        self.assertEqual(events[1]["result"]["detail"], "1 selected, 3 filtered out")
+        self.assertEqual(events[-1], {"event": "summary", "command": "test", "exit": 0,
+                         "rerun": ["gilt", "test", "--failed", "--jsonl"],
+                         "schema_version": 2, "status": "passed"})
+        self.assertEqual(json.loads(state.read_text()), [])
 
     def test_gilt_project_driver(self):
         for backend in ("c", "direct"):
