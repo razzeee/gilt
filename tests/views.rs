@@ -9,7 +9,9 @@ fn form_views_preflight_every_field_before_writing() {
     fs::write(
         &bindings,
         "view search = { query: value, busy: disabled, title: text, notice: status };
-         view progress = { q: value, notice: status };",
+         view progress = { q: value, notice: status };
+         view pair = { q: value, late: value };
+         view toggle = { q: value, late: disabled };",
     )
     .unwrap();
     let output = dir.path().join("app");
@@ -35,7 +37,7 @@ fn form_views_preflight_every_field_before_writing() {
             "--input-type=module",
             "-e",
             r#"
-import {search, progress} from './program.mjs';
+import {search, progress, pair, toggle} from './program.mjs';
 import assert from 'node:assert/strict';
 globalThis.Node = class Node {
   #text = '';
@@ -44,28 +46,48 @@ globalThis.Node = class Node {
 };
 globalThis.Element = class Element extends Node {
   #tag;
-  #value;
-  #disabled;
   constructor(tag, properties) {
     super();
     this.#tag = tag;
     Object.assign(this, properties);
   }
   get localName() { return this.#tag; }
-  get value() { return this.#value; }
-  set value(value) { this.#value = value; }
-  get disabled() { return this.#disabled; }
-  set disabled(value) { this.#disabled = value; }
   setAttribute(k,v) {
     if (!(#tag in this)) throw new TypeError('Illegal invocation');
     this[k] = v;
   }
 };
-class HTMLTextAreaElement extends Element {
-  #value;
+globalThis.HTMLInputElement = class extends Element {
+  #value = 'old';
+  #disabled = false;
+  get value() { return this.#value; }
   set value(value) { this.#value = value; }
+  get disabled() { return this.#disabled; }
+  set disabled(value) { this.#disabled = value; }
+};
+globalThis.HTMLButtonElement = class extends Element {
+  #disabled = false;
+  get disabled() { return this.#disabled; }
+  set disabled(value) { this.#disabled = value; }
+};
+globalThis.HTMLTextAreaElement = class extends Element {
+  #value;
+  #disabled;
+  set value(value) { this.#value = value; }
+  set disabled(value) { this.#disabled = value; }
+};
+const q = new HTMLInputElement('input', {type:'text'});
+for (const [view, key, value] of [[pair, 'value', 'new'], [toggle, 'disabled', true]]) {
+  const late = new HTMLInputElement('input', {type:'text'});
+  const proto = Object.create(HTMLInputElement.prototype);
+  Object.defineProperty(proto, key, {
+    get: Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, key).get,
+    set: Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, key).set
+  });
+  Object.setPrototypeOf(late, proto);
+  assert.throws(() => view({q, late}, {q:'changed', late:value}), /late/);
+  assert.equal(q.value, 'old');
 }
-const q = new Element('input', {type:'text', value:'old'});
 for (const notice of [
   {localName: 'p', textContent: '', setAttribute: Element.prototype.setAttribute},
   new Element('p')
@@ -81,8 +103,8 @@ for (const notice of [
   assert.equal(notice.role, undefined);
 }
 const nodes = {
-  query: new Element('input', {type: 'search', value: 'old'}),
-  busy: new Element('button', {disabled: false}),
+  query: new HTMLInputElement('input', {type: 'search'}),
+  busy: new HTMLButtonElement('button'),
   title: new Element('span', {textContent: 'Previous'}),
   notice: new Element('p', {textContent: 'Ready'})
 };
@@ -98,8 +120,11 @@ for (const notice of [new Element('p', {textContent:'', setAttribute: Set.protot
   assert.throws(() => search({...nodes, notice}, next), /notice/);
   assert.deepEqual(search(nodes), before);
 }
-assert.throws(() => search({...nodes, query: new Element('input', {type: 'file', value:''})}, next), /query/);
-assert.throws(() => search({...nodes, query: new Element('input', {type: 'text', value: '\uDFFF'})}), /query/);
+const query = new HTMLInputElement('input', {type: 'file'});
+assert.throws(() => search({...nodes, query}, next), /query/);
+query.type = 'text';
+query.value = '\uDFFF';
+assert.throws(() => search({...nodes, query}), /query/);
 assert.throws(() => search(nodes, {...next, extra: true}), TypeError);
 assert.throws(() => search({...nodes, title: nodes.notice}, next), /overlap/);
 const container = new Element('span', {textContent:'', contains: child => child === nodes.query});

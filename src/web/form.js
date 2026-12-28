@@ -1,11 +1,21 @@
 function formView(fields) {
-  function writable(node, key) {
+  const controls = {
+    input: 'HTMLInputElement',
+    textarea: 'HTMLTextAreaElement',
+    button: 'HTMLButtonElement',
+    select: 'HTMLSelectElement',
+    fieldset: 'HTMLFieldSetElement',
+    option: 'HTMLOptionElement',
+    optgroup: 'HTMLOptGroupElement'
+  };
+
+  function writable(node, key, tag) {
+    const realm = node.ownerDocument?.defaultView ?? globalThis;
+    const expected = key === 'textContent' ? realm.Node : realm[controls[tag]];
     for (let owner = node; owner; owner = Object.getPrototypeOf(owner)) {
       const descriptor = Object.getOwnPropertyDescriptor(owner, key);
       if (!descriptor) continue;
-      if (owner === node || !descriptor.set) return false;
-      const realm = node.ownerDocument?.defaultView ?? globalThis;
-      return key !== 'textContent' || owner === realm.Node.prototype;
+      return owner === expected?.prototype && !!descriptor.set;
     }
     return false;
   }
@@ -28,14 +38,14 @@ function formView(fields) {
       const valid = kind === 'value'
         ? tag === 'textarea' || (tag === 'input' && ['text', 'search', 'tel', 'url', 'email', 'password'].includes(node.type))
         : kind === 'disabled'
-          ? ['input', 'textarea', 'button', 'select', 'fieldset', 'option', 'optgroup'].includes(tag)
+          ? Object.hasOwn(controls, tag)
           : ['span', 'div', 'p', 'output', 'label', 'li', 'strong', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag);
       const current = node?.[key];
       const type = kind === 'disabled' ? 'boolean' : 'string';
       if (!valid || typeof current !== type ||
           (kind === 'status' && node.setAttribute !==
             (node.ownerDocument?.defaultView?.Element ?? Element).prototype.setAttribute) ||
-          (write && !writable(node, key)))
+          (write && !writable(node, key, tag)))
         throw new TypeError(`invalid ${kind} target for ${field}`);
       const value = write ? values[field] : current;
       if ((write && !Object.hasOwn(values, field)) || typeof value !== type ||
