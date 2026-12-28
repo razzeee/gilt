@@ -1,6 +1,106 @@
 use gilt::symbolic::{Verifier, solver_path};
 
 const TRANSFER_POLICY: &str = include_str!("../scripts/transfer_policy.gilt");
+const INVENTORY: &str = include_str!("../examples/inventory-adjust.gilt");
+
+#[test]
+fn inventory_admits_both_keys_and_directions_for_every_inventory() {
+    let report = gilt::check(INVENTORY, false);
+    assert_eq!(report.status, "passed", "{:?}", report.diagnostics);
+    let lookup = report
+        .functions
+        .iter()
+        .find(|f| f.name == "lookup")
+        .unwrap();
+    assert_eq!(lookup.total_inputs, 16 * 256);
+    assert_eq!(lookup.admitted_inputs, 32);
+    let adjust = report
+        .functions
+        .iter()
+        .find(|f| f.name == "adjust")
+        .unwrap();
+    assert_eq!(adjust.total_inputs, 16 * 256 * 2);
+    assert_eq!(adjust.admitted_inputs, 64);
+}
+
+#[test]
+fn inventory_matches_a_numeric_model_for_every_admitted_input() {
+    use std::fmt::Write;
+
+    let cases = [None, Some(0), Some(1), Some(2)];
+    let name = |count: Option<i32>| count.map_or("Missing", |n| ["Zero", "One", "Two"][n as usize]);
+    let mut source = INVENTORY.to_owned();
+    for first in cases {
+        for second in cases {
+            let before = [first, second];
+            let [first, second] = before.map(name);
+            let stock = format!("Inventory {{ first: {first}, second: {second} }}");
+            for key in 0..2 {
+                writeln!(
+                    source,
+                    "test lookup_{first}_{second}_{key} {{ lookup({stock}, {key}) == {} }}",
+                    name(before[key])
+                )
+                .unwrap();
+                for delta in [-1, 1] {
+                    let mut after = before;
+                    after[key] = before[key].map(|count| (count + delta).clamp(0, 2));
+                    let increase = delta > 0;
+                    writeln!(
+                        source,
+                        "test adjust_{first}_{second}_{key}_{increase} {{
+                            adjust({stock}, {key}, {increase}) == Inventory {{ first: {}, second: {} }}
+                        }}",
+                        name(after[0]), name(after[1])
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    let report = gilt::examples(&source);
+    assert_eq!(report.tests_passed, 96, "{:?}", report.diagnostics);
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn inventory_replays_an_edit_to_the_unselected_item() {
+    let review = include_str!("../examples/inventory-adjust.contracts.json");
+    let mut verifier = Verifier::new(&solver_path());
+    let valid = verifier.prove(INVENTORY, Some(review)).report;
+    assert_eq!(valid.status, "passed", "{:?}", valid.diagnostics);
+    let faulty = INVENTORY.replacen(
+        "..stock",
+        "second: step(stock.second, increase), ..stock",
+        1,
+    );
+    let report = verifier.prove(&faulty, Some(review)).report;
+    assert_eq!(report.status, "failed", "{report:?}");
+    assert!(
+        report
+            .functions
+            .iter()
+            .any(|f| f.name == "adjust" && f.counterexample_replayed)
+    );
+    let diagnostic = serde_json::to_value(&report.diagnostics[0]).unwrap();
+    assert_eq!(diagnostic["code"], "postcondition");
+    let input = &diagnostic["counterexample"];
+    assert_eq!(input["key"], 0);
+    let fields = &input["stock"]["fields"];
+    let first = fields["first"]["case"].as_str().unwrap();
+    let second = fields["second"]["case"].as_str().unwrap();
+    let increase = input["increase"].as_bool().unwrap();
+    let replay = format!(
+        "test preserve_second {{
+            adjust(Inventory {{ first: {first}, second: {second} }}, 0, {increase}).second == {second}
+        }}"
+    );
+    eprintln!("{replay}");
+    let bad = gilt::examples(&format!("{faulty}{replay}"));
+    assert_eq!(bad.diagnostics[0].code, "postcondition");
+    let good = gilt::examples(&format!("{INVENTORY}{replay}"));
+    assert_eq!(good.tests_passed, 1, "{:?}", good.diagnostics);
+}
 
 #[test]
 #[ignore = "requires Z3"]
