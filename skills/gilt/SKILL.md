@@ -478,6 +478,16 @@ Unused helpers add no requirement. Check `required_services` in the report.
 Use the C backend for helper calls. Modules and shared libraries reject
 calls that require stdout.
 
+With the Cargo compiler and the default `gilt runtime` backend, use
+`scope { spawn h(x = 40) { return x + 2; } let n = join(h); print(n); }`
+inside `program`. It prints `42`. Spawn copies one `u64` into a child.
+The child can print, write or assert before returning one `u64`. Use
+`spawn` and `let name = join(handle);` directly in the scope. A handle
+cannot leave the scope or be joined twice. The single worker runs each
+child at join or drains it in creation order on fallthrough, `return;`
+or a runtime error. A scope accepts up to 64 children. Keep scopes and
+input readers separate. Nested scopes and `--verify` are unsupported.
+
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
 Workers can read outer variables. Writes to outer variables are errors.
