@@ -39,15 +39,13 @@ pub(super) fn replay(uri: &str, source: &str, mode: ProofMode, project: bool) ->
     {
         return json!({"saved":false,"message":"The CLI reads the file on disk. Save this revision and verify again before replaying it."});
     }
-    if project && mode == ProofMode::Inline {
-        return json!({"saved":true,"argv":["gilt","verify",path,"--json"],"message":"The CLI also checks formatting, lint and examples."});
-    }
-    let mut argv = vec!["gilt", "prove", &path, "--json"];
+    let command = if project { "verify" } else { "prove" };
+    let mut argv = vec!["gilt", command, &path, "--json"];
     if mode == ProofMode::Modular {
         argv.push("--modular");
     }
     let message = if project {
-        "The CLI runs modular proof without the project baseline. Run gilt verify separately for project checks."
+        "The CLI also checks formatting, lint and examples."
     } else {
         "The CLI also runs examples. The editor proves functions only."
     };

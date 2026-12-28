@@ -1311,6 +1311,11 @@ gilt test --exact src/main.gilt::seven
 Use `gilt test --failed` to rerun failures from the last completed
 selection. Run `gilt verify` without a path for a full project check.
 
+Run `gilt verify src/main.gilt --modular --json` to check one file against
+its project contract and prove calls using the callees' contracts. Omit
+`--modular` to inline calls. Both modes also check formatting, lint and
+examples.
+
 Passing a file directly to `gilt check` or `gilt test` selects the older
 single-file behavior, which includes exhaustive checks. Use
 `gilt check src/main.gilt --edition 1` for the project type checker.
