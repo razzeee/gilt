@@ -1,18 +1,22 @@
 //! Minimal LSP transport. All diagnostics use the same checker as the CLI.
-use crate::{check, syntax};
+use crate::syntax;
 mod imports;
 #[cfg(feature = "editor")]
 mod recovery;
+mod verification;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, Write},
+    sync::Mutex,
+    thread,
 };
 
 const DOCUMENT_LIMIT: usize = 1_048_576;
 
-fn send(output: &mut impl Write, value: Value) -> io::Result<()> {
+fn send(output: &Mutex<impl Write>, value: Value) -> io::Result<()> {
     let body = serde_json::to_vec(&value)?;
+    let mut output = output.lock().unwrap();
     write!(output, "Content-Length: {}\r\n\r\n", body.len())?;
     output.write_all(&body)?;
     output.flush()
@@ -329,23 +333,21 @@ fn function_request(
 }
 
 fn publish(
-    output: &mut impl Write,
+    output: &Mutex<impl Write>,
     uri: &str,
     version: i64,
     source: &str,
     encoding: Encoding,
 ) -> io::Result<()> {
-    let report = check(source, false);
-    let diagnostics: Vec<Value> = report.diagnostics.iter().map(|d| {
+    let error = syntax::parse(source)
+        .and_then(|mut program| crate::engine::validate(&mut program))
+        .err();
+    let diagnostics: Vec<Value> = error.iter().map(|d| {
         let mut message = d.message.clone();
-        if let Some(inputs) = &d.counterexample {
-            message.push_str(&format!("\nCounterexample: {}", serde_json::to_string(inputs).unwrap()));
-        }
         if let Some(help) = d.help() {
             message.push_str(&format!("\nHelp: {help}"));
         }
-        let severity = if d.code == "verification-limit" { 2 } else { 1 };
-        json!({"range":{"start":encoding.position(source,d.start),"end":encoding.position(source,d.end)},"severity":severity,"code":d.code,"source":"gilt","message":message,"data":d})
+        json!({"range":{"start":encoding.position(source,d.start),"end":encoding.position(source,d.end)},"severity":1,"code":d.code,"source":"gilt","message":message,"data":d})
     }).collect();
     send(
         output,
@@ -353,7 +355,17 @@ fn publish(
     )
 }
 
-pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+pub fn serve(input: impl BufRead, output: impl Write + Send) -> io::Result<()> {
+    let output = Mutex::new(output);
+    thread::scope(|scope| dispatch(scope, input, &output))
+}
+
+fn dispatch<'s>(
+    scope: &'s thread::Scope<'s, '_>,
+    mut input: impl BufRead,
+    output: &'s Mutex<impl Write + Send>,
+) -> io::Result<()> {
+    let mut proofs = verification::Proofs::default();
     let mut documents: BTreeMap<String, (i64, String)> = BTreeMap::new();
     #[cfg(feature = "editor")]
     let mut recovery = recovery::Index::new()?;
@@ -373,7 +385,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
         if shutdown {
             if let Some(id) = id {
                 send(
-                    &mut output,
+                    output,
                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600,"message":"server has shut down"}}),
                 )?;
             }
@@ -384,15 +396,24 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                 if let Some(id) = id {
                     encoding = Encoding::negotiate(params);
                     send(
-                        &mut output,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"workspace":{"fileOperations":{"didRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.{gilt,proof,json}"}}]}}},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
+                        output,
+                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"experimental":{"giltVerify":true},"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"workspace":{"fileOperations":{"didRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.{gilt,proof,json}"}}]}}},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
                     )?;
                 }
             }
+            "gilt/verify" => {
+                if let Some(id) = id {
+                    proofs.start(scope, output, id, params, &documents)?;
+                }
+            }
+            "$/cancelRequest" => {
+                proofs.cancel(output, Some(&params["id"]))?;
+            }
             "shutdown" => {
+                proofs.cancel(output, None)?;
                 shutdown = true;
                 if let Some(id) = id {
-                    send(&mut output, json!({"jsonrpc":"2.0","id":id,"result":null}))?;
+                    send(output, json!({"jsonrpc":"2.0","id":id,"result":null}))?;
                 }
             }
             "textDocument/didOpen" | "textDocument/didChange" => {
@@ -417,10 +438,11 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                         .and_then(|c| c["text"].as_str())
                 };
                 if let Some(text) = text {
+                    proofs.invalidate(output, uri)?;
                     #[cfg(feature = "editor")]
                     recovery.update(uri, documents.get(uri).map(|(_, text)| text.as_str()), text);
                     documents.insert(uri.into(), (version, text.into()));
-                    publish(&mut output, uri, version, text, encoding)?;
+                    publish(output, uri, version, text, encoding)?;
                 }
             }
             "workspace/didRenameFiles" => {
@@ -429,6 +451,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                         (file["oldUri"].as_str(), file["newUri"].as_str())
                         && let Some(document) = documents.remove(old)
                     {
+                        proofs.invalidate(output, old)?;
                         #[cfg(feature = "editor")]
                         recovery.close(old);
                         if !documents.contains_key(new) {
@@ -437,7 +460,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                             documents.insert(new.into(), document);
                         }
                         send(
-                            &mut output,
+                            output,
                             json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":old,"diagnostics":[]}}),
                         )?;
                     }
@@ -445,11 +468,12 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
             }
             "textDocument/didClose" => {
                 if let Some(uri) = params["textDocument"]["uri"].as_str() {
+                    proofs.invalidate(output, uri)?;
                     documents.remove(uri);
                     #[cfg(feature = "editor")]
                     recovery.close(uri);
                     send(
-                        &mut output,
+                        output,
                         json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[]}}),
                     )?;
                 }
@@ -503,13 +527,13 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"document is not open"}})
                         }
                     };
-                    send(&mut output, result)?;
+                    send(output, result)?;
                 }
             }
             _ => {
                 if let Some(id) = id {
                     send(
-                        &mut output,
+                        output,
                         json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"method not supported"}}),
                     )?;
                 }
