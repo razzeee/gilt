@@ -48,6 +48,7 @@ impl Finding {
 pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
     let mut program = syntax::parse(source)?;
     engine::validate(&mut program)?;
+    program.require_builtin_types("contract analysis")?;
     let solver = Solver::new(solver);
     let mut findings = Vec::new();
     for function in &program.functions {

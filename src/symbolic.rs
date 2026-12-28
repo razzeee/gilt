@@ -567,7 +567,7 @@ fn decode_model(output: &str, params: &[(String, Type)]) -> Result<Env, String> 
                 if tag == 1 {
                     value -= split;
                 }
-                let (case, t) = cases[tag];
+                let (case, t) = cases[tag].clone();
                 if value < BigInt::zero() || value >= case_size(t) {
                     return Err("model input outside declared domain".into());
                 }
@@ -893,7 +893,9 @@ fn prove_cached(
             return run;
         }
     };
-    if let Err(e) = engine::validate(&mut program) {
+    if let Err(e) = engine::validate(&mut program)
+        .and_then(|_| program.require_builtin_types("symbolic verification"))
+    {
         run.fail(e);
         return run;
     }

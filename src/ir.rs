@@ -44,7 +44,7 @@ pub(crate) enum Op<'a> {
     Compare(Comparison, &'a Expr, &'a Expr),
     Call { callee: &'a str, args: &'a [Expr] },
     Pack { tag: u64, payload: Option<&'a Expr> },
-    Match(&'a Expr, &'a [Arm; 2]),
+    Match(&'a Expr, &'a [Arm]),
 }
 
 pub(crate) struct Node<'a> {

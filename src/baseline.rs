@@ -114,6 +114,7 @@ fn definitions(
 }
 
 pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
+    program.require_builtin_types("contract comparison")?;
     let baseline: Baseline = serde_json::from_str(text)
         .map_err(|e| Diagnostic::new("baseline-invalid", e.to_string(), 0, 0))?;
     if !matches!(

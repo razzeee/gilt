@@ -9,13 +9,33 @@ The nearest `gilt.json` up to the Git root defines the project.
 | Command | What it does |
 | --- | --- |
 | `gilt check` | Checks types without proving contracts. |
-| `gilt test` | Runs tests in project sources. Only `verify` adds the independent examples in `verify.examples`. |
+| `gilt test` | Runs tests in project sources. Use `gilt --cli-version 2 test` to include `verify.examples`. |
 | `gilt fmt --diff` | Previews formatting changes. Use `gilt fmt` to write them. |
 | `gilt lint --deny-warnings` | Fails on contract warnings. |
 | `gilt verify` | Checks formatting, types, lint, examples and proofs. |
 | `gilt bench` | Times named benchmark cases with the interpreter by default. |
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
+
+## Match inventory errors
+
+Save this example as `inventory.gilt`:
+
+```gilt
+enum InventoryError { Missing, Underflow(u8), Overflow(u8) }
+
+fn code(error: InventoryError) -> u8 {
+    match error { Missing => 0, Underflow(n) => 1, Overflow(n) => 2 }
+}
+
+test distinct { code(Underflow(7)) != code(Overflow(7)) }
+```
+
+Run `gilt samples inventory.gilt` to check that the cases keep their
+identity when their payloads are equal. Add `Locked` to the enum and
+run the command again. The diagnostic names the missing arm.
+The production interpreter supports named enums with scalar payloads.
+Symbolic proofs, exports and the standalone compiler do not.
 
 ## Choose type checking or exhaustive checking
 
@@ -41,6 +61,51 @@ files. Neither runs examples or compares against a reviewed baseline.
 The limit is 65,536 possible inputs per function before preconditions
 filter them. A larger domain leaves the check incomplete with exit 3.
 The original file command keeps its JSON v1 report and exit codes.
+
+## Prove contracts without running examples
+
+```sh
+gilt --cli-version 2 prove src/main.gilt
+gilt --cli-version 2 prove --jsonl
+```
+
+The first command checks one file. The second checks every project source.
+For each function, `non_vacuity: sat` means at least one input satisfies
+the preconditions. `counterexample_query: unsat` means Z3 found no possible
+safety or contract violation. The proof uses the contracts in the selected
+sources and skips baseline comparison and examples.
+
+Exit 1 indicates a failure. For a replayed violation, inspect the diagnostic
+for the expression and input. Unsupported obligations, solver errors,
+timeouts and unknown answers leave the proof incomplete with exit 3.
+
+## Run examples without enumeration
+
+In the project created by `gilt init`, try:
+
+```sh
+gilt --cli-version 2 test src/main.gilt
+gilt --cli-version 2 test --json
+gilt --cli-version 2 test --exact expected.gilt::exact --jsonl
+```
+
+The first command runs `seven` and the three independent examples mapped
+to `src/main.gilt` in `verify.examples`. The second selects the whole
+project. The third runs one independent example. Use `--filter TEXT` to
+match part of a test ID. Each run reports the IDs and separate counts of
+selected, failed and filtered examples for each group. A passing run
+establishes only that the selected examples passed.
+
+For a single file without a mapping, supply `--examples FILE` to run a
+separate file of named tests. Version 2 reads working files and skips
+baseline checks. Use `verify` for a protected review.
+
+Keep `gilt test src/main.gilt` to enumerate inputs and run source tests
+with the legacy file command. To enumerate before running both groups:
+
+```sh
+gilt exhaustive src/main.gilt && gilt --cli-version 2 test src/main.gilt
+```
 
 ## Verify an edit in Neovim
 

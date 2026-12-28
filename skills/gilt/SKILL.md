@@ -92,6 +92,15 @@ Use `gilt workspace` for modules with imports.
   `gilt exhaustive src/main.gilt`. Omit the path to enumerate project
   sources. A domain above 65,536 inputs per function leaves the check
   incomplete with exit 3. Neither command runs examples or checks a baseline.
+- `gilt --cli-version 2 prove [path]` checks each function symbolically
+  without running examples or comparing a baseline. Inspect the contract,
+  admission query and violation query for each function. Exit 3 means the
+  proof is incomplete. Omit the path to check all project sources.
+- `gilt --cli-version 2 test [path]` reports separate counts and failures
+  for source tests and independent tests mapped by `verify.examples`.
+  Select with `--exact expected.gilt::exact` or `--filter TEXT`. For a
+  single file without a mapping, add `--examples FILE`. Keep `gilt test
+  src/main.gilt` for legacy enumeration plus source tests.
 - `gilt test --list` lists IDs such as `src/main.gilt::seven`. Select
   with `--exact ID`, `--filter TEXT` or `--failed`. The last option reads
   `.gilt/failed.json` from the last completed selection. `--show-output`
@@ -161,6 +170,13 @@ to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
 ## Handle missing values and errors
+
+For interpreter checks, declare `enum InventoryError { Missing, Underflow(u8), Overflow(u8) }`
+before the functions. Use a function argument or return type to select the
+enum. Match each case once, with a fresh binding for each scalar payload.
+Run `gilt test examples/inventory-error.gilt` to check all 513 values.
+Named enums are unavailable in symbolic proofs, exports, workspace imports
+and the standalone compiler.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. Each payload type must be `bool`, `u8` or `u64`. Construct

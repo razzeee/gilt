@@ -1,0 +1,19 @@
+enum InventoryError { Missing, Underflow(u8), Overflow(u8) }
+
+fn code(error: InventoryError) -> u8
+{
+    match error { Overflow(n) => 2, Missing => 0, Underflow(n) => 1 }
+}
+
+fn report(error: InventoryError) -> InventoryError
+{
+    error
+}
+
+test distinguish {
+    (((code(Missing) == 0) && (code(Underflow(7)) == 1)) && (code(Overflow(7)) == 2))
+}
+
+test selected {
+    match report(Underflow(0)) { Missing => false, Underflow(n) => (n == 0), Overflow(n) => ((10 / n) == 5) }
+}

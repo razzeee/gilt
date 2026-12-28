@@ -77,6 +77,29 @@ fn parameter_references_stay_in_the_declaring_function() {
 }
 
 #[test]
+fn enum_hover_and_payload_rename_preserve_case_names() {
+    let source = "enum Error { Missing, Low(u8), High(u8) }\nfn f(e:Error)->u8{match e {\nLow(n)=>n, High(n)=>n, Missing=>0 }}";
+    let uri = "file:///example.gilt";
+    let results = request([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        json!({"method":"textDocument/hover","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":5}}}),
+        json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":8}}}),
+        json!({"method":"textDocument/rename","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":4},"newName":"amount"}}),
+        json!({"method":"textDocument/rename","id":4,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":4},"newName":"Missing"}}),
+    ]);
+    assert_eq!(results[1]["contents"]["value"], "e: Error");
+    assert_eq!(results[2]["contents"]["value"], "n: u8");
+    let edits = results[3]["documentChanges"][0]["edits"]
+        .as_array()
+        .unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0]["range"]["start"]["character"], 4);
+    assert_eq!(edits[1]["range"]["start"]["character"], 8);
+    assert!(results[4].is_null());
+}
+
+#[test]
 fn match_payloads_with_the_same_name_belong_to_separate_arms() {
     let source = "fn f(r:Result<u8,bool>)->bool{match r {\nErr(x) => x,\nOk(x) => ((x) == x)\n}}";
     for uri in ["file:///example.gilt", "file:///example.proof"] {

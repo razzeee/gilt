@@ -132,6 +132,9 @@ fn limit(t: Option<Type>) -> &'static str {
 }
 
 pub fn emit(program: &Program) -> Result<String, String> {
+    program
+        .require_builtin_types("native export")
+        .map_err(|d| d.message)?;
     let _emit = profile::span("native.emit");
     let mut c = String::from(
         "#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic uint64_t arith(unsigned op,uint64_t a,uint64_t b,uint64_t max) {\n __uint128_t v=0; switch(op) { case 0: v=(__uint128_t)a+b; break; case 1: if(a<b) exit(3); v=a-b; break; case 2: v=(__uint128_t)a*b; break; case 3: if(!b) exit(3); v=a/b; break; case 4: if(!b) exit(3); v=a%b; break; default: exit(3); } if(v>max) exit(3); return (uint64_t)v; }\n",
@@ -349,7 +352,7 @@ pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<Nat
         let sizes = function
             .params
             .iter()
-            .map(|(_, t)| engine::cardinality(*t).ok_or("unsupported native domain"))
+            .map(|(_, t)| engine::cardinality(&program, *t).ok_or("unsupported native domain"))
             .collect::<Result<Vec<_>, _>>()?;
         let count = sizes
             .iter()
@@ -362,7 +365,7 @@ pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<Nat
             let mut env = BTreeMap::new();
             let mut args = Vec::new();
             for ((name, ty), size) in function.params.iter().zip(&sizes) {
-                let value = engine::enumerate(*ty, ordinal % size);
+                let value = engine::enumerate(&program, *ty, ordinal % size);
                 ordinal /= size;
                 args.push(wire(&value));
                 env.insert(name.clone(), value);

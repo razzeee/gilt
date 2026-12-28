@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Select consistent type checks
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Demonstrate the same verified withdrawal and faulty variant at both scopes. Identify the failing expression and replayable input.
-- [ ] Report unsupported obligations, timeouts and unknown answers as incomplete with failing status across supported formats. Keep example results distinct.
+- [x] Demonstrate the same verified withdrawal and faulty variant at both scopes. Identify the failing expression and replayable input.
+- [x] Report unsupported obligations, timeouts and unknown answers as incomplete with failing status across supported formats. Keep example results distinct.
