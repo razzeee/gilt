@@ -6,7 +6,19 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import tarfile
 import tomllib
+
+
+BOOTSTRAP_FILES = """
+gilt compiler.gilt scan.gilt rules.gilt tables.gilt pure.gilt project.gilt
+operator.gilt precedence.gilt punctuation.gilt lexer.proof identifier.proof
+compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
+baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
+scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
+""".split()
+PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
+PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
 
 
 def output(*args):
@@ -61,19 +73,35 @@ def identity(archive, root):
     }
 
 
-def inventory(root):
+def inventory(root, writing):
+    prefixes = {b"/home/", b"/Users/", b"/root/", b"/tmp/", b"/mnt/", b"/var/tmp/",
+                b"/private/", b"/workspace/", b"/builds/"}
+    directories = [Path.cwd(), Path.home()]
+    if writing:
+        directories.append(root.resolve().parent)
+    for key in ("CARGO_HOME", "RUSTUP_HOME", "TMPDIR"):
+        if os.environ.get(key):
+            directories.append(Path(os.environ[key]).resolve())
+    prefixes.update(os.fsencode(path) + b"/" for path in directories if path != Path("/"))
     entries = {}
     for path in sorted(root.rglob("*")):
         name = path.relative_to(root).as_posix()
+        if name != "bootstrap" and name not in PACKAGE_FILES:
+            raise SystemExit(f"{name}: unexpected entry")
         mode = path.lstat().st_mode
         entry = {"mode": stat.S_IMODE(mode)}
-        if stat.S_ISDIR(mode):
+        if name == "bootstrap" and stat.S_ISDIR(mode):
             entry.update(type="directory", size=0)
-        elif stat.S_ISREG(mode):
-            entry.update(type="file", size=path.stat().st_size, sha256=digest(path))
+        elif name in PACKAGE_FILES and stat.S_ISREG(mode):
+            data = path.read_bytes()
+            if any(prefix in data for prefix in prefixes):
+                raise SystemExit(f"{name}: machine path in package")
+            entry.update(type="file", size=len(data), sha256=hashlib.sha256(data).hexdigest())
         else:
             raise SystemExit(f"{name}: unexpected file type")
         entries[name] = entry
+    for name in sorted(PACKAGE_FILES - entries.keys()):
+        raise SystemExit(f"{name}: missing entry")
     return entries
 
 
@@ -83,6 +111,27 @@ def compare(name, expected, actual):
             raise SystemExit(f"{name}: {field} mismatch")
 
 
+def check_archive(archive, root, entries):
+    remaining = entries.copy()
+    with tarfile.open(archive, "r:gz") as package:
+        for member in package:
+            prefix, _, name = member.name.partition("/")
+            if prefix != root.name or name not in remaining:
+                raise SystemExit(f"{member.name}: unexpected entry")
+            entry = remaining.pop(name)
+            actual = {"mode": member.mode, "size": member.size}
+            if member.isdir():
+                actual["type"] = "directory"
+            elif member.isfile():
+                with package.extractfile(member) as stream:
+                    actual.update(type="file", sha256=hashlib.file_digest(stream, "sha256").hexdigest())
+            else:
+                raise SystemExit(f"{name}: unexpected file type")
+            compare(name, entry, actual)
+    if remaining:
+        raise SystemExit(f"{min(remaining)}: missing archive entry")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["write", "check"])
@@ -90,7 +139,7 @@ def main():
     parser.add_argument("root", type=Path)
     args = parser.parse_args()
     path = Path(f"{args.archive}.json")
-    entries = inventory(args.root)
+    entries = inventory(args.root, args.action == "write")
     if args.action == "check":
         saved = json.loads(path.read_bytes())
         recorded = saved.pop("entries")
@@ -101,6 +150,7 @@ def main():
                 raise SystemExit(f"{name}: unexpected entry")
             compare(name, recorded[name], entries[name])
     manifest = identity(args.archive, args.root)
+    check_archive(args.archive, args.root, entries)
     if args.action == "check":
         compare(path.name, saved, manifest)
     else:
