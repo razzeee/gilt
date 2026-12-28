@@ -3,6 +3,12 @@
 Use `.gilt` for new gilt source files. The compiler also reads `.proof`
 files. Both extensions use the same semantics and protected contracts.
 
+In pure type positions, the production compiler accepts `byte` and `uint8`
+as `u8`, and `uint64` as `u64`. This includes `Option` and `Result` payloads.
+Formatting and contract snapshots use the short names. Changing only the
+spelling preserves the reviewed type. Use `bool` for Booleans. Names such
+as `boolean` and `byte` remain available for functions and parameters.
+
 Pure functions accept and return `u8`, `u64`, `bool`, `Option<T>` and
 `Result<T, E>`. They support executable tests and contracts. A bounded checked-C
 backend now supports exhaustive native validation for finite entry domains; see
@@ -15,7 +21,29 @@ dynamic ranges at runtime and proves them when you use `--verify`.
 Two slices may overlap only if both use `slice shared`.
 A shared slice permits reads through
 the view and prevents writes through the owner. An exclusive slice also
-prevents reads through the owner. Each borrow ends at its closing brace.
+prevents reads through the owner. In the slice's own block, you can access
+the owner after the last use of the slice. A slice store keeps the borrow
+until the index and value have been evaluated. A loop can read its
+condition again, so an exclusive slice and its owner cannot both appear
+in the condition. Nested blocks still enforce
+the enclosing borrow, and overlap checks apply until the closing brace.
+
+Save this program as `reuse.gilt` and run
+`gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
+It prints `AB`. Moving the write of `66` before the header read causes a
+borrow error.
+
+```gilt
+program {
+    bytes b[1];
+    b[0] = 65;
+    slice shared header = b[0,1] {
+        emit(header[0]);
+        b[0] = 66;
+        emit(b[0]);
+    }
+}
+```
 
 `emit(65);` writes a single byte, `A`, without a newline. Values above 255
 fail the runtime range check. `--verify` requires the value to fit for every

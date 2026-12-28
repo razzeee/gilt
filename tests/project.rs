@@ -518,6 +518,54 @@ fn named_examples_and_stale_failures() {
 }
 
 #[test]
+fn integer_aliases_are_contextual_in_both_source_extensions() {
+    let d = tempfile::tempdir().unwrap();
+    let source = "/// Reads a byte from uint8.\nfn byte(uint8:byte)->uint8{uint8}
+fn boolean(boolean:bool)->bool{boolean}
+fn convert(uint64:Option<uint8>)->byte{match uint64 { Some(byte) => byte, None => 0 }}
+fn wide()->Result<uint64,byte>{Ok(1)}
+test uint64 {boolean(convert(Some(byte(2)))<3)}";
+    for extension in ["gilt", "proof"] {
+        let name = format!("aliases.{extension}");
+        let path = d.path().join(&name);
+        fs::write(&path, source).unwrap();
+        run(d.path(), &format!("test {name}"), 0);
+        let gate = run(d.path(), &format!("fmt {name} --check"), 1);
+        assert!(gate.contains("`u64` for `uint64`"), "{gate}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        run(d.path(), &format!("fmt {name}"), 0);
+        let formatted = fs::read_to_string(&path).unwrap();
+        for expected in [
+            "/// Reads a byte from uint8.\nfn byte(uint8: u8) -> u8",
+            "fn boolean(boolean: bool) -> bool",
+            "fn convert(uint64: Option<u8>) -> u8",
+            "Some(byte) => byte",
+            "fn wide() -> Result<u64, u8>",
+            "test uint64",
+        ] {
+            assert!(formatted.contains(expected), "{formatted}");
+        }
+        run(d.path(), &format!("fmt {name} --check"), 0);
+        for ty in [
+            "boolean",
+            "Option<boolean>",
+            "Result<byte, boolean>",
+            "Byte",
+        ] {
+            let bad = format!("fn bad(x: {ty}) -> bool {{ true }}");
+            fs::write(&path, &bad).unwrap();
+            let report: Value =
+                serde_json::from_str(&run(d.path(), &format!("check {name} --json"), 1)).unwrap();
+            let error = &report["diagnostics"][0];
+            assert_eq!(error["code"], "syntax");
+            let start = error["start"].as_u64().unwrap() as usize;
+            let end = error["end"].as_u64().unwrap() as usize;
+            assert_eq!(&bad[start..end], if ty == "Byte" { ty } else { "boolean" });
+        }
+    }
+}
+
+#[test]
 fn formatting_and_documentation() {
     let d = project();
     let dir = d.path();

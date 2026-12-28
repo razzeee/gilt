@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A write after the final read succeeds and produces the expected bytes in both source extensions.
-- [ ] Move the write before a later read. The diagnostic identifies the borrow, write and later read.
+- [x] A write after the final read succeeds and produces the expected bytes in both source extensions.
+- [x] Move the write before a later read. The diagnostic identifies the borrow, write and later read.

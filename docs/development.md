@@ -55,6 +55,39 @@ Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
 The comparison tests use the debug compiler in the Cargo target directory.
 Set `GILT_REFERENCE` to test a specific production binary.
 
+### Compare an installed stage
+
+Use the GNU/Linux x86-64 production compiler built at
+`3ba8704bca6c9e6160d8b2c20406d68f8b2422aa`. Record its SHA-256 digest at
+build time and keep it with the trusted build record. The comparison checks
+that digest. The binary's version string alone cannot establish its revision.
+Point `STAGE` at a relocated installation and `GILT_REFERENCE` at the
+production binary. Use Python 3.11 or later and a new report path.
+
+```sh
+python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt" \
+  --sha256 "$PRODUCTION_SHA256" --out comparison.json
+```
+
+Each command runs with its own temporary working directory, home and input
+copy. Both inherit the tool search path. The file type-checks, but its
+identity function returns zero for 255. Exhaustive checking should exit 1
+with that witness. The report keeps the input, arguments, exit codes and
+original streams. Each compiler must match the reviewed result. Comparison
+ignores JSON whitespace and object key order. It preserves array order,
+source offsets, paths, evidence fields and stderr.
+
+Exit 1 means at least one comparison failed. Exit 0 covers only the cases
+that ran. The inventory tracks commands, individual options, target
+combinations and rejections separately. Option entries identify coverage;
+some need other arguments to run. Plain commands use human output unless
+the entry names another format. Standalone extensions have their own list.
+Before a release, review the inventory against `gilt --help`, `gilt help
+--json`, `gilt build --list-targets`, the language reference and the
+installed `gilt --help`. Review changes to the pinned revision and expected
+results independently. Any failing or untested production requirement
+blocks a default switch.
+
 ## Optional profiling
 
 Use [compiler profiles](profiling.md#profile-a-command) for stage timings.

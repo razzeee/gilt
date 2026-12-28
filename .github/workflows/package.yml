@@ -19,16 +19,8 @@ jobs:
       - run: bash scripts/package-linux.sh second
       - run: |
           cmp first/*.tar.gz second/*.tar.gz
-          cd first
-          sha256sum -c *.sha256
-          tar -xzf *.tar.gz
-          cd gilt-*/
-          ./gilt --version
-          ./gilt samples unions.gilt
-          bootstrap/gilt bootstrap stage1
-          stage1/gilt rebuild stage2
-          diff -qr stage1 stage2
-          stage2/gilt prove unions.gilt
+          (cd first && sha256sum -c *.sha256)
+          bash scripts/check-linux-archive.sh first/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: gilt-linux

@@ -239,6 +239,10 @@ Supply explicit arguments as in `lookup<u8>(Entry<u8> { value: 0 })`.
 Do not assume `T` has fields or supports arithmetic. Keep generic functions
 out of proofs, exports and standalone builds.
 
+Write `u8`, `u64` and `bool` in pure signatures. The production compiler
+also accepts `byte` and `uint8` for `u8`, and `uint64` for `u64`. Run
+`gilt fmt` to restore the short names. `boolean` is an identifier.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.
@@ -534,15 +538,19 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
-at offset 8. The owner is unavailable inside the block.
+at offset 8. Use the slice for reads and writes while the borrow is active.
 The offset and length can be expressions. Both are evaluated once on entry.
 Guard a split with `if i > 0 && i < 256` before borrowing `buf[0,i]`
 and `buf[i,256-i]`. Both slices must be nonempty and inside the buffer.
 You can open another slice of the same buffer if their ranges are disjoint.
 `slice shared header = buf[0,16] { print(header[0]); }` borrows read-only.
 Shared slices can overlap one another. Overlap with an exclusive slice is
-forbidden. Read the owner only when all its slices are shared. Wait until
-all slice blocks end before writing through the owner.
+forbidden. In the slice's own block, you can write through the owner after
+the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.
+An exclusive slice also blocks owner reads until its last use. A store
+through the slice keeps the borrow through its index and value. Loop
+conditions can use the slice again on each iteration. Nested blocks
+still enforce enclosing borrows.
 `--verify` checks dynamic ranges, overlap, index bounds and byte writes.
 Runtime checks remain.
 
