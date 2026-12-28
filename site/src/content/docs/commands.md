@@ -1435,8 +1435,37 @@ gilt runtime child.gilt --out child
 The program prints `42` and then `40`. Each spawn copies its `u64` input
 before the parent changes `n`. The single worker runs `answer` at its
 join. Before `return;` ends the program, it runs `pending` and discards
-its result. Normal scope exit and runtime errors also drain unjoined
-children in creation order. The first runtime error determines the message.
+its result. Normal scope exit runs pending children in creation order.
+
+Inside a child, `yield;` lets the oldest pending sibling run. A later
+join reads that sibling's result without repeating its work. If the
+parent or a child fails, the worker cancels pending and suspended children.
+Output already written stays visible. The program exits with status 2
+and reports the first error on stderr, followed by each child's outcome
+in spawn order, starting at task 0.
+
+```sh
+cat > failure.gilt <<'EOF'
+program {
+    scope {
+        spawn waiting(x = 1) { print(x); yield; print(9); return x; }
+        spawn bad(x = 0) { return 1 / x; }
+        spawn pending(x = 3) { print(x); return x; }
+    }
+}
+EOF
+gilt runtime failure.gilt --out failure
+./failure/program
+```
+
+Only `1` reaches stdout. The division by zero stops `waiting` at its
+yield and prevents `pending` from starting. The outcomes are `cancelled`,
+`failed` and `cancelled`.
+
+The parent can call `cancel(pending);` directly in the scope before
+joining that handle. A pending child never starts. Repeated requests
+have no effect, and a completed child keeps its result. Scope cleanup
+skips cancelled children. Joining a cancelled child raises `task cancelled`.
 
 A child can print, write or assert before returning one `u64`. Put each
 spawn and join directly inside the same scope. You cannot store a handle
