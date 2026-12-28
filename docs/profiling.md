@@ -280,7 +280,17 @@ Run the named examples without Node, Z3 or a native toolchain:
 
 ```sh
 second/gilt samples examples/transfer.proof
+second/gilt-driver samples examples/transfer.proof
 ```
+
+On GNU/Linux x86-64, `gilt-driver` runs `samples` without the shell driver.
+Use `gilt` for other commands. Both rebuild routes compile
+[driver.gilt](../bootstrap/driver.gilt) with the existing compiler operations.
+The C bootstrap builds a [launcher](../bootstrap/driver.c) for process and
+file access. Direct rebuilds copy that launcher and compile the gilt program
+to ELF. No intermediate compiler generation is required. Keep the stage
+together when moving it. The launcher uses `/proc/self/exe` to find sibling
+tools and `/proc/self/fd` for anonymous files.
 
 `samples` executes the seven tests and checks contracts on the calls they
 make. A failed test reports its name and the byte range of its expression.
