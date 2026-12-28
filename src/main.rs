@@ -3,6 +3,7 @@ use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workf
 mod build;
 mod comment_lint;
 mod contract_alternatives;
+mod history;
 mod project;
 mod translation;
 mod wasm;
@@ -322,6 +323,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         println!(
             "\n  gilt obligation <file> --function NAME --baseline <trusted-file> (--out <new-file> | --check <bundle> | --generate <new-certificate> | --replay <certificate>) [--json]"
         );
+        println!("  gilt history FILE [--json | --jsonl]  Explore search response histories");
         println!(
             "\nLinux x86-64 direct builds support tail recursion in one scalar function without requires."
         );
@@ -332,6 +334,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private cache directory. GILT_NATIVE_CACHE_BYTES limits retained entries to 64 MiB by default. Set GILT_PROFILE to an existing directory to record reuse and retained bytes.\nOn Linux and macOS, set GILT_PROOF_CACHE to an absolute, trusted private directory to reuse successful build proofs."
         );
         return Ok(true);
+    }
+    if args[0] == "history" {
+        return history::run(&args[1..]);
     }
     if args[0] == "obligation" {
         return symbolic::obligation::run(&args[1..]);
