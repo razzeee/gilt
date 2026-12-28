@@ -332,6 +332,21 @@ with false first. A missing label throws before the DOM changes. Boolean
 policies also support `hidden` and `aria_pressed` without a list. The source
 proof covers the policy. Check the labels and DOM effects separately.
 
+In a web-only build, group form fields in one view:
+
+```gilt
+view search = { query: value, busy: disabled, title: text, notice: status };
+```
+
+Pass a record of DOM elements to `search(nodes)` to read the four fields.
+Use a text input or textarea for `query`, a button for `busy` and separate
+paragraphs for `title` and `notice`. To update them together, call
+`search(nodes, {query: "東京", busy: true, title: "Results", notice: "Loading"})`.
+The view checks every target and value before writing. `disabled` takes a
+boolean. Other fields take Unicode scalar strings. `text` and `status` write
+`textContent`. `status` also sets `role="status"`. Give the paragraph this
+role in the initial markup so assistive technology can observe the first update.
+
 For a web-only build, put these declarations in `bindings.gilt`:
 
 ```gilt
