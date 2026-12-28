@@ -53,6 +53,7 @@ struct Block {
     imports: &'static [&'static str],
     helpers: Vec<Block>,
     output_call: Option<usize>,
+    clock_call: Option<usize>,
     code: String,
     steps: Vec<(usize, Step)>,
 }
@@ -77,6 +78,7 @@ enum Step {
     EmitByte(Expr),
     Lines(u64, Block),
     File,
+    Clock,
     Task,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
@@ -176,10 +178,12 @@ struct Parser<'a> {
     helpers: Vec<Block>,
     in_helper: bool,
     output_call: Option<usize>,
+    clock_call: Option<usize>,
     emitter: bool,
     tokens: Vec<Token<'a>>,
     i: usize,
     vars: BTreeMap<String, usize>,
+    deadlines: BTreeSet<String>,
     bytes: BTreeSet<String>,
     budget: bool,
     buffers: Vec<String>,
@@ -215,13 +219,22 @@ pub struct Compilation {
 
 impl Block {
     fn required_services(&self) -> &'static [&'static str] {
-        if self.output_call.is_some() {
-            &["stdout"]
-        } else {
-            &[]
+        match (self.clock_call.is_some(), self.output_call.is_some()) {
+            (true, true) => &["clock", "stdout"],
+            (true, false) => &["clock"],
+            (false, true) => &["stdout"],
+            (false, false) => &[],
         }
     }
-    fn check_output_target(&self, target: &str) -> Parsed<()> {
+    fn check_service_target(&self, target: &str) -> Parsed<()> {
+        if let Some(at) = self.clock_call {
+            return Err(Diagnostic::new(
+                "runtime-target",
+                format!("`{target}` cannot use std.v1.clock; use the native C backend"),
+                at,
+                at + "clock".len(),
+            ));
+        }
         if let Some(at) = self.output_call {
             let message = if target == "direct" {
                 if !self
@@ -249,10 +262,10 @@ impl Block {
 }
 
 pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
-    if target == "c" || !source.contains("output") {
+    if target == "c" || !(source.contains("output") || source.contains("clock")) {
         return None;
     }
-    parse(source).ok()?.check_output_target(target).err()
+    parse(source).ok()?.check_service_target(target).err()
 }
 
 pub fn compile(source: &str, verify: bool, reviewed: Option<&str>) -> Parsed<Compilation> {
@@ -366,10 +379,12 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         helpers: Vec::new(),
         in_helper: false,
         output_call: None,
+        clock_call: None,
         emitter,
         tokens: tokenize(source, false, true)?,
         i: 0,
         vars: BTreeMap::new(),
+        deadlines: BTreeSet::new(),
         bytes: BTreeSet::new(),
         budget: false,
         buffers: Vec::new(),
@@ -407,6 +422,9 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         runtime = runtime.replace("int main(", &format!("{definitions}\nint main("));
     }
     body.helpers = p.helpers;
+    if body.clock_call.is_some() {
+        runtime.insert_str(0, "#define GILT_CLOCK\n");
+    }
     if body.output_call.is_some() {
         runtime.insert_str(0, "#define GILT_STDOUT\n");
     }
@@ -518,13 +536,24 @@ impl Parser<'_> {
     fn block(&mut self) -> Parsed<Block> {
         self.enter()?;
         self.expect("{")?;
-        if self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
-            for token in ["import", "std", ".", "v1", ".", "output", ";"] {
+        while self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
+            let expected = "expected `import std.v1.output;` or `import std.v1.clock;`";
+            for token in ["import", "std", ".", "v1", "."] {
                 if !self.eat(token) {
-                    return Err(self.error("expected `import std.v1.output;`"));
+                    return Err(self.error(expected));
                 }
             }
-            self.imports = &["std.v1.output"];
+            self.imports = match (self.imports, self.peek()) {
+                ([], "output") => &["std.v1.output"],
+                ([], "clock") => &["std.v1.clock"],
+                (["std.v1.clock"], "output") | (["std.v1.output"], "clock") => {
+                    &["std.v1.clock", "std.v1.output"]
+                }
+                (_, "clock" | "output") => return Err(self.error("duplicate service import")),
+                _ => return Err(self.error(expected)),
+            };
+            self.i += 1;
+            self.expect(";")?;
         }
         if self.depth == 1 {
             while self.eat("fn") {
@@ -567,12 +596,14 @@ impl Parser<'_> {
             code += &format!("free(v_{name}); remaining+=cap_{name};\n");
         }
         self.vars = outer;
+        self.deadlines.retain(|name| self.vars.contains_key(name));
         self.bytes = outer_bytes;
         self.depth -= 1;
         Ok(Block {
             imports: self.imports,
             helpers: Vec::new(),
             output_call: self.output_call,
+            clock_call: self.clock_call,
             code: code + "}",
             steps,
         })
@@ -1210,6 +1241,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 if self.peek() == "join" && self.tokens[self.i + 1].text == "(" {
                     return self.join_task(name);
                 }
+                if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
+                    return self.clock_binding(name);
+                }
                 let e = self.expr(1)?;
                 (0, format!("U v_{name}={e};"), Step::Init(name.clone(), e))
             };
@@ -1348,6 +1382,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.deadlines.contains(&name) {
+            return Err(self.error("use `clock.remaining_ns` to read a deadline"));
+        }
         if self.tasks.handles.contains_key(&name) {
             return Err(self.error("task handle cannot be used as a scalar; use join"));
         }
@@ -1382,7 +1419,52 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         Ok(Expr::Index(name, Box::new(index), len))
     }
+    fn clock_binding(&mut self, name: String) -> Parsed<(String, Step)> {
+        if !self.imports.contains(&"std.v1.clock") {
+            return Err(self.error("declare `import std.v1.clock;` at the start of the program"));
+        }
+        self.clock_call.get_or_insert(self.tokens[self.i].start);
+        self.i += 2;
+        let op = self.peek().to_owned();
+        if !matches!(
+            op.as_str(),
+            "wall_ns" | "monotonic_ns" | "deadline_ns" | "remaining_ns"
+        ) {
+            return Err(
+                self.error("expected `wall_ns`, `monotonic_ns`, `deadline_ns` or `remaining_ns`")
+            );
+        }
+        self.i += 1;
+        self.expect("(")?;
+        let call = match op.as_str() {
+            "wall_ns" => "clock_ns(CLOCK_REALTIME)".to_owned(),
+            "monotonic_ns" => "clock_ns(CLOCK_MONOTONIC)".to_owned(),
+            "deadline_ns" => {
+                let duration = self.expr(1)?;
+                self.deadlines.insert(name.clone());
+                format!("deadline_ns({duration})")
+            }
+            _ => {
+                if !self.deadlines.contains(self.peek()) {
+                    return Err(self.error("expected a deadline created by `clock.deadline_ns`"));
+                }
+                let call = format!("remaining_ns(v_{})", self.peek());
+                self.i += 1;
+                call
+            }
+        };
+        self.expect(")")?;
+        self.expect(";")?;
+        let code = format!("U v_{name}={call};");
+        self.vars.insert(name, 0);
+        Ok((code, Step::Clock))
+    }
     fn atom(&mut self) -> Parsed<Expr> {
+        if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
+            return Err(
+                self.error("bind a clock reading with `let` before using it in a pure expression")
+            );
+        }
         if self.peek() == "output" && self.tokens[self.i + 1].text == "." {
             return Err(self.error("output calls are not allowed in a pure expression"));
         }
