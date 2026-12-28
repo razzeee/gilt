@@ -8,6 +8,32 @@ import check_support
 
 class Support(unittest.TestCase):
     @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
+    def test_production_publications_cover_combined_targets_and_runtime_exports(self):
+        tool = Path(os.environ["GILT_SUPPORT_BUILDS"]).resolve()
+        rows = list(check_support.matrix("production", tool))
+        for route, count in (("all", 8), ("all --emit exe", 6), ("all --emit module", 2),
+                             ("all --emit object", 2), ("all --emit sharedlib", 4),
+                             ("all --emit staticlib", 1)):
+            command = f"build probe.gilt --baseline base.json --target {route} --out release"
+            outputs = [r for r in rows if r["command"] == command and r["matches"]]
+            self.assertEqual(len({r["target"] for r in outputs}), count, command)
+        exports = {(r["abi"], r["execution"]) for r in rows
+                   if r["command"].startswith("runtime probe.gilt --emit ") and r["matches"]}
+        self.assertEqual(exports, {("gilt-js-v1", "passed"), ("gilt-wasm-v1", "passed"),
+                                   ("x86_64-linux-sysv-gilt-v2", "passed")})
+
+    def test_unrelated_errors_at_the_parameter_are_not_type_rejections(self):
+        for compiler, status, diagnostic in (
+            ("production", 1, {"code": "syntax", "message": "expected `u8`, `u16`, `u64`, or `bool`"}),
+            ("installed", 2, {"message": "invalid parameter type", "expression": "i32"}),
+        ):
+            error = dict(diagnostic, start=15, end=18)
+            self.assertTrue(check_support.type_rejection(compiler, status, "i32", error))
+            for change in (dict(code="io"), dict(message="missing file"), dict(end=19)):
+                self.assertFalse(check_support.type_rejection(compiler, status, "i32", error | change))
+        self.assertFalse(check_support.type_rejection("installed", 2, "f32", error))
+
+    @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
     def test_wasm_rejection_discards_staged_web_module(self):
         tool = Path(os.environ["GILT_SUPPORT_BUILDS"]).resolve()
         row = check_support.rejected("production", tool, "--target web --target wasm",
@@ -31,9 +57,8 @@ class Support(unittest.TestCase):
 
     def test_build_matrix_exercises_every_listed_target_and_alias(self):
         routes = set(check_support.TARGETS)
-        for route in routes:
-            if route.startswith("all"):
-                continue
+        self.assertEqual({r for r in routes if r.startswith("all")}, set(check_support.ALL))
+        for route in routes - check_support.ALL.keys():
             flags, resolved = check_support.build_flags(route)
             self.assertIn("--target " + route.split()[0], flags)
             self.assertIn(resolved, check_support.ABI.keys() | {"native exe c", "native exe llvm"})

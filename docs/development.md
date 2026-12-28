@@ -169,6 +169,8 @@ the ABI check and the rejection cases before advertising support.
 | Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`. Both reject `u32`, signed integers, `f32`, `f64` and `string` at the parameter type. |
 | Production | Pure `obligation` | Boolean split certificate | Replay succeeds for `bool` and rejects `u16`. |
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
+| Both | Pure `build --target all` | Each selected target's ABI | Check the default set and `--emit exe` and `--emit module`. Production also publishes objects, static libraries and shared libraries. The installed stage rejects those three requests. |
+| Production | `runtime --emit module` and `runtime --emit sharedlib` | `gilt-js-v1`, `gilt-wasm-v1` and `x86_64-linux-sysv-gilt-v2` | Call each byte identity at 0 and 255. The installed stage rejects both commands. |
 | Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. |
 | Both | Pure `build` | Web `es-module`, Wasm `wasm` or installed `wasm32` | Call the exports with BigInt or Wasm `i32` arguments. |
 | Production | Pure `build` | Linux x86-64 and arm64 libraries and objects, Windows x86-64 and macOS arm64 shared libraries | Check the published file and declared gilt v1 ABI. |
