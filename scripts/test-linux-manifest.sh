@@ -93,6 +93,10 @@ for driver in driver.c driver.gilt; do
     mv "$work/$driver" "$root/bootstrap/"
 done
 cp "$root/gilt" "$work/"
+printf '\0\x49\xb9/dev/ranL\x89\0/usr/lib/libSystem.B.dylibprogram.obj\0/nodefaultlib/machine:x64\0' >> "$root/gilt"
+(cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+python3 scripts/linux_manifest.py write "$candidate" "$root"
+python3 scripts/linux_manifest.py check "$candidate" "$root"
 reject_compiler_path() {
     cp "$work/gilt" "$root/"
     printf '\0%s\0' "$1" >> "$root/gilt"
@@ -100,6 +104,9 @@ reject_compiler_path() {
     reject_write "gilt: machine path"
     reject "gilt: machine path"
 }
+reject_compiler_path "/usr/libH"
+reject_compiler_path "/usr/lib/libSystem.B.dylib/runner42"
+reject_compiler_path "/nodefaultlib/runner42"
 reject_compiler_path "/home/builder/private checkout/src/main.rs"
 reject_compiler_path "/build/runner42/gilt/src/main.rs"
 reject_compiler_path "/usr/libexec/buildbot/gilt/src/main.rs"

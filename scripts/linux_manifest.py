@@ -28,11 +28,16 @@ RUST_SOURCE = re.compile(
 RUNTIME_PATH = re.compile(
     rb"/(?:bin/sh|dev/(?:null|urandom|random(?:poll)?)|proc/self/exe|"
     rb"sys/fs/cgroup/cpu/sys/fs/cgroup/cpu,cpuacct|lib64/ld-linux-x86-64\.so\.2|"
-    rb"usr/lib/libSystem\.B\.dylib|"
-    rb"checkout/src/llvm-project/llvm [0-9a-f]{40}|"
-    rb"(?:dev/ran|dev/ura|proc/se|sys/fs/|usr/lib)[HK](?=[^\x20-\x7e]))(?![\w./-])"
-    rb"|/usr/lib/libSystem\.B\.dylib(?=programprogram\.mjs)"
-    rb"|/nodefaultlib/machine:x64/timestamp:0/implib:program\.lib(?=program\.obj)"
+    rb"checkout/src/llvm-project/llvm [0-9a-f]{40})(?![\w./-])"
+)
+X86_MOVABS_PATH = re.compile(
+    rb"(?<=[\x48-\x4f][\xb8-\xbf])/(?:dev/ran|dev/ura|proc/se|sys/fs/|usr/lib)"
+    rb"(?=[\x40-\x4f]?[^\x20-\x7e])"
+)
+LINKER_ARGUMENTS = re.compile(
+    rb"(?:/usr/lib/libSystem\.B\.dylib|"
+    rb"(?:/(?:nodefaultlib|machine:x64|timestamp:0|implib:program\.lib|out:program\.dll|dll|noentry))+)"
+    rb"(?:(?![\w./-])|(?=(?:program)+\.(?:mjs|obj|lib|dll)(?![./-])))"
 )
 
 
@@ -119,6 +124,10 @@ def inventory(root, writing):
                 or any(
                     not RUST_SOURCE.match(data, match.start())
                     and not RUNTIME_PATH.match(data, match.start())
+                    and not (name == "gilt" and (
+                        X86_MOVABS_PATH.match(data, match.start())
+                        or LINKER_ARGUMENTS.match(data, match.start())
+                    ))
                     and not (name == "bootstrap/driver.c"
                              and data.startswith(b'"/proc/self/fd/%d"', match.start() - 1))
                     for match in ABSOLUTE_PATH.finditer(data)
