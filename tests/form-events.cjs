@@ -28,6 +28,7 @@ async function check(page, modulePath) {
       stop: () => calls.push('cancel')
     };
     window.remount = () => mount(nodes, handlers);
+    window.mount = mount;
     window.dispose = remount();
     const fake = document.createElementNS('http://www.w3.org/2000/svg', 'textarea');
     fake.value = 'invalid';
@@ -74,6 +75,61 @@ async function check(page, modulePath) {
   await page.click('#retry');
   await page.click('#stop');
   assert.deepEqual(await page.evaluate(() => calls), [['東京😀', false], 'request', 'request', 'retry', 'cancel']);
+  assert.deepEqual(await page.evaluate(() => {
+    const form = () => ({
+      query: document.createElement('input'),
+      search: document.createElement('form'),
+      retry: document.createElement('button'),
+      stop: document.createElement('button')
+    });
+    const a = form();
+    const b = form();
+    document.body.append(b.search);
+    const requests = [];
+    const handlers = name => ({
+      query() {}, search: () => requests.push(name), retry() {}, stop() {}
+    });
+    mount(a, {...handlers('A'), query: (_, signal) => {
+      signal.addEventListener('abort', () => b.search.requestSubmit());
+    }});
+    mount(b, handlers('B'));
+    b.search.addEventListener('submit', event => requests.push(event.defaultPrevented));
+    a.query.dispatchEvent(new Event('input'));
+    const remove = mount({...form(), query: a.query, search: b.search}, handlers('C'));
+    remove();
+    b.search.remove();
+    return requests;
+  }), [false, 'C']);
+  assert.deepEqual(await page.evaluate(() => {
+    const query = document.querySelector('input');
+    const search = document.querySelector('form');
+    const nodes = {query, search, retry: document.querySelector('#retry'), stop: document.querySelector('#stop')};
+    const inputs = [];
+    const handlers = name => ({
+      query: () => inputs.push(name), search() {}, retry() {}, stop() {}
+    });
+    const remove = mount(nodes, handlers('original'));
+    const add = EventTarget.prototype.addEventListener;
+    const failure = new Error('registration failed');
+    let staged;
+    EventTarget.prototype.addEventListener = function (type, listener, options) {
+      if (this === query) staged = options.signal;
+      if (this === search) throw failure;
+      return add.call(this, type, listener, options);
+    };
+    try {
+      mount(nodes, handlers('replacement'));
+      throw new Error('mount succeeded');
+    } catch (error) {
+      if (error !== failure) throw error;
+    } finally {
+      EventTarget.prototype.addEventListener = add;
+    }
+    query.dispatchEvent(new Event('input'));
+    remove();
+    query.dispatchEvent(new Event('input'));
+    return [staged.aborted, inputs];
+  }), [true, ['original']]);
 }
 
 (async () => {

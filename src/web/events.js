@@ -27,16 +27,24 @@ function formEvents(fields) {
     });
     const controller = new AbortController();
     const {signal} = controller;
+    try {
+      for (const {node, handler, kind, action} of bindings) {
+        const event = kind === 'cancel' ? 'click' : kind;
+        EventTarget.prototype.addEventListener.call(node, event, e => {
+          if (mounted.get(node) !== dispose) return;
+          if (action === 'prevent') e.preventDefault();
+          if (kind === 'input') handler(read({input: node}).input, signal);
+          else handler(signal);
+        }, {signal});
+      }
+    } catch (error) {
+      controller.abort();
+      throw error;
+    }
     const previous = new Set();
-    for (const {node, handler, kind, action} of bindings) {
+    for (const node of targets) {
       if (mounted.has(node)) previous.add(mounted.get(node));
       mounted.set(node, dispose);
-      const event = kind === 'cancel' ? 'click' : kind;
-      EventTarget.prototype.addEventListener.call(node, event, e => {
-        if (action === 'prevent') e.preventDefault();
-        if (kind === 'input') handler(read({input: node}).input, signal);
-        else handler(signal);
-      }, {signal});
     }
     for (const remove of previous) remove();
     function dispose() {
