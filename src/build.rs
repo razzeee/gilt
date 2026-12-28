@@ -1,6 +1,13 @@
 use gilt::{baseline, engine, native, profile, symbolic, syntax, web};
 use std::{fs, path::Path, time::Duration};
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebBaseline {
+    pub contracts: baseline::Baseline,
+    pub json_schemas: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 mod arm64;
 mod arm64_library;
 mod dll;
@@ -543,6 +550,7 @@ pub(crate) fn execute(
     let compiled;
     let verification;
     let mut javascript = None;
+    let mut reviewed_schemas = None;
     if file.ends_with(".vts") {
         if targets.contains(&"wasm") {
             return Err("wasm requires scalar gilt source".into());
@@ -559,6 +567,13 @@ pub(crate) fn execute(
         verification = compiled.verification_contracts.to_string();
         contracts = &verification;
         javascript = Some(compiled.javascript);
+    } else if let Ok(review) = serde_json::from_str::<WebBaseline>(&protected) {
+        if view.is_none() {
+            return Err("contract-changed: reviewed web baseline requires --view".into());
+        }
+        verification = serde_json::to_string(&review.contracts)?;
+        contracts = &verification;
+        reviewed_schemas = Some(review.json_schemas);
     }
     let proof = symbolic::prove_build(
         lowered,
@@ -610,6 +625,24 @@ pub(crate) fn execute(
         if let Some((path, source)) = &view {
             let bindings = web::view_module(&program, source, targets.len() == 1)
                 .map_err(|error| format!("{path}: {error}"))?;
+            if let Some(reviewed) = reviewed_schemas {
+                for (name, schema) in &reviewed {
+                    if bindings.json_schemas.get(name) != Some(schema) {
+                        return Err(format!(
+                            "{path}: contract-changed: JSON decoder `{name}` changed or missing"
+                        )
+                        .into());
+                    }
+                }
+                for name in bindings.json_schemas.keys() {
+                    if !reviewed.contains_key(name) {
+                        return Err(format!(
+                            "{path}: contract-changed: added JSON decoder `{name}`"
+                        )
+                        .into());
+                    }
+                }
+            }
             if !bindings.string_exports.is_empty() {
                 report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);
             }

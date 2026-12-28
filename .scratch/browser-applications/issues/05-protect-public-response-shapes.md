@@ -6,7 +6,7 @@
 
 **Blocked by:** 04: Decode bounded result lists
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Retain legacy builds.
-- [ ] Change one field type and one transition separately. Check that the reviewed snapshot remains byte-identical.
+- [x] Retain legacy builds.
+- [x] Change one field type and one transition separately. Check that the reviewed snapshot remains byte-identical.

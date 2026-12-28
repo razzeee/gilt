@@ -19,6 +19,7 @@ use std::{
 fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let file = args.get(1).ok_or("expected a source file")?;
     let mut baseline_file = None;
+    let mut view = None;
     let mut output = None;
     let mut evidence = None;
     let mut json = false;
@@ -38,6 +39,7 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
                 "--baseline" if args[0] == "prove" => &mut baseline_file,
                 "--emit" if args[0] == "prove" => &mut evidence,
                 "--out" if args[0] == "baseline" => &mut output,
+                "--view" if args[0] == "baseline" => &mut view,
                 _ => return Err(format!("unknown or duplicate option `{option}`").into()),
             };
             if slot.is_some() {
@@ -73,7 +75,17 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         };
         match snapshot {
             Ok(snapshot) => {
-                let content = serde_json::to_string_pretty(&snapshot)?;
+                let content = if let Some(view) = view {
+                    let source = fs::read_to_string(view)?;
+                    let bindings = gilt::web::view_module(&program, &source, true)
+                        .map_err(|error| format!("{view}: {error}"))?;
+                    serde_json::to_string_pretty(&build::WebBaseline {
+                        contracts: snapshot,
+                        json_schemas: bindings.json_schemas,
+                    })?
+                } else {
+                    serde_json::to_string_pretty(&snapshot)?
+                };
                 let mut file = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -485,7 +497,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "Project commands: init, check, test, bench, fmt, lint, verify, doc.\nUse `gilt help COMMAND`, `gilt help --json` or `gilt explain CODE`.\nRun `gilt --version` for the installed version.\nExplicit files use legacy checks unless you select --edition 1 or a new option."
         );
         println!(
-            "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--pin-dependencies] [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
+            "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--view FILE] [--pin-dependencies] [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
         );
         println!(
             "\n  gilt --cli-version 2 check [path]  Check types only\n  gilt --cli-version 2 prove [path]  Prove contracts without running examples\n  gilt exhaustive [path]  Enumerate inputs without running examples"

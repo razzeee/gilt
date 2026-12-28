@@ -27,7 +27,9 @@ and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
-shell. Use `second/gilt` for other commands. Each sample run checks only
+shell. `second/gilt-driver fmt examples/transfer.proof --check` checks the
+file without writing it. Omit `--check` to format it in place.
+Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
@@ -405,6 +407,20 @@ bound Unicode scalars. For example, add this declaration before building:
 json decodePage = { results: list(3, { title: optional nullable string(2) }) };
 ```
 
+To review both decoders and the policy together, run the first command on
+the approved revision. Keep `web.contracts.json` outside the candidate's
+control. Run the second command on each candidate with the same snapshot.
+
+```sh
+gilt baseline policy.gilt --view bindings.gilt --out web.contracts.json
+gilt build policy.gilt --baseline web.contracts.json --target web --view bindings.gilt --out app
+```
+
+The web build checks decoder names, nested fields, types, declared limits,
+optionality and nullability alongside the scalar contracts. It rejects a
+missing view. A baseline created without `--view` checks only the scalar
+contracts. Use a scalar baseline for `gilt prove`.
+
 ```js
 import {decodePage} from "./app/program.mjs";
 const {results} = decodePage('{"results":[{},{"title":null},{"title":""}]}');
@@ -509,9 +525,15 @@ With the Cargo compiler and the default `gilt runtime` backend, use
 inside `program`. It prints `42`. Spawn copies one `u64` into a child.
 The child can print, write or assert before returning one `u64`. Use
 `spawn` and `let name = join(handle);` directly in the scope. A handle
-cannot leave the scope or be joined twice. The single worker runs each
-child at join or drains it in creation order on fallthrough, `return;`
-or a runtime error. A scope accepts up to 64 children. Keep scopes and
+cannot leave the scope or be joined twice. The single worker runs a
+child at join. Inside a child, `yield;` runs the oldest pending sibling.
+Use `cancel(h);` directly in the scope before join to stop a pending
+child. Completed results survive cancellation. Joining a cancelled
+child raises `task cancelled`.
+Fallthrough and `return;` drain pending children in creation order.
+The first runtime error cancels pending and suspended children. The
+program reports the error and each outcome in spawn order on stderr,
+then exits with status 2. A scope accepts up to 64 children. Keep scopes and
 input readers separate. Nested scopes and `--verify` are unsupported.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.

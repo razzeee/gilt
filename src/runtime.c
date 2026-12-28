@@ -11,33 +11,70 @@ typedef uint64_t U;
 static char **args;
 static U nargs;
 #ifdef GILT_TASKS
-typedef struct { U (*run)(U); U input; } Task;
+typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED } TaskState;
+typedef struct { U (*run)(U); U input, result; TaskState state; } Task;
 static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
+static _Thread_local Task *active_task;
 static void spawn_task(U (*run)(U), U input) {
-    tasks[task_count++]=(Task){run,input};
+    tasks[task_count++]=(Task){.run=run,.input=input,.state=PENDING};
 }
-static U join_task(size_t slot) {
-    Task task=tasks[slot];
-    tasks[slot].run=NULL;
-    return task.run(task.input);
+static void cancel_task(size_t slot) {
+    Task *task=&tasks[slot];
+    if(task->state==PENDING || task->state==RUNNING) task->state=CANCELLED;
+}
+static void run_task(size_t slot) {
+    Task *task=&tasks[slot];
+    if(task->state==PENDING) {
+        Task *parent=active_task;
+        active_task=task;
+        task->state=RUNNING;
+        task->result=task->run(task->input);
+        task->state=SUCCEEDED;
+        active_task=parent;
+    }
+}
+static void yield_task(void) {
+    for(size_t i=0;i<task_count;i++) {
+        if(tasks[i].state==PENDING) {
+            run_task(i);
+            return;
+        }
+    }
 }
 static void drain_tasks(void) {
-    for(size_t i=0;i<task_count;i++)
-        if(tasks[i].run) join_task(i);
+    for(size_t i=0;i<task_count;i++) run_task(i);
     task_count=0;
 }
 #endif
 static _Noreturn void fail(const char *msg) {
-#ifdef GILT_TASKS
-    static _Thread_local const char *primary;
-    if(!primary) primary=msg;
-    drain_tasks();
-    msg=primary;
-#endif
     fprintf(stderr,"gilt: %s\n",msg);
+#ifdef GILT_TASKS
+    if(active_task) active_task->state=FAILED;
+    for(size_t i=0;i<task_count;i++) {
+        Task *task=&tasks[i];
+        cancel_task(i);
+        const char *outcome;
+        switch(task->state) {
+            case SUCCEEDED: outcome="succeeded"; break;
+            case FAILED: outcome="failed"; break;
+            case CANCELLED: outcome="cancelled"; break;
+            default:
+                fprintf(stderr,"gilt: task %zu has no terminal outcome\n",i);
+                exit(2);
+        }
+        fprintf(stderr,"task %zu: %s\n",i,outcome);
+    }
+#endif
     exit(2);
 }
+#ifdef GILT_TASKS
+static U join_task(size_t slot) {
+    run_task(slot);
+    if(tasks[slot].state==CANCELLED) fail("task cancelled");
+    return tasks[slot].result;
+}
+#endif
 static U checked(U i,U n) { if(i>=n) fail("index out of range"); return i; }
 static int reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
     if(extra>UINT64_MAX-len) return 0;

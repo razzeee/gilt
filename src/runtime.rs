@@ -733,11 +733,10 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
     fn statement(&mut self) -> Parsed<(String, Step)> {
         let at = self.tokens[self.i].start;
         if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "(")
+            && self.tokens.get(self.i + 2).is_some_and(|t| t.text == ")")
             && let Some(&id) = self.helper_ids.get(self.peek())
         {
-            self.i += 1;
-            self.expect("(")?;
-            self.expect(")")?;
+            self.i += 3;
             self.expect(";")?;
             self.output_call = self.output_call.or(self.helpers[id].output_call);
             return Ok((format!("helper_{id}(sink);"), Step::Call(id)));
@@ -765,6 +764,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         }
         if op == "spawn" && !matches!(self.tokens[self.i + 1].text, "=" | "[") {
             return self.spawn_task();
+        }
+        if op == "cancel" && self.tokens[self.i + 1].text == "(" {
+            return self.cancel_task();
         }
         if matches!(op.as_str(), "append" | "reserve" | "truncate")
             && self.tokens[self.i + 1].text == "("

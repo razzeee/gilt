@@ -34,6 +34,7 @@ jobs:
       - run: |
           python scripts/compare_linux.py first/*.tar.gz second/*.tar.gz
           (cd first && sha256sum -c *.sha256)
+          bash scripts/test-linux-provenance.sh first/*.tar.gz
           bash scripts/test-linux-manifest.sh first/*.tar.gz
           bash scripts/check-linux-archive.sh first/*.tar.gz
           sha256sum first/*.tar.gz
