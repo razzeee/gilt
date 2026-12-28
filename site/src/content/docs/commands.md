@@ -114,6 +114,12 @@ example and three independent examples. Each selected file needs both kinds.
 The `protected` policy checks formatting, types, configured lint rules,
 examples, exact contract agreement and symbolic proofs. The manifest,
 contract snapshots and selected independent examples must match the Git tree.
+Both review policies resolve each call and check the types used inside
+contract helpers against the reviewed source, even for older snapshots.
+If a file defines `invariant`, gilt also checks the initial states and
+the candidate `step` by induction. Changes to `initial`, `invariant`,
+`admitted` or their helpers require review. Other files report induction
+as skipped.
 
 To try an equivalent rewrite, change `x == 7` to `7 == x` in the
 `ensures` clause. Exact review rejects it. To allow compatible changes, run:

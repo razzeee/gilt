@@ -10,6 +10,7 @@ use std::{
 };
 mod bench;
 mod build;
+mod induction;
 mod versioned;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -401,22 +402,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             .and_then(Path::to_str)
             .ok_or("expected one policy file")?;
         let source = fs::read_to_string(file)?;
-        let proof = symbolic::induction::prove(&source);
-        let detail = format!(
-            "initial: {}; step: {}. Z3 checks every initial state and every admitted event in each invariant state (state: {}, event: {}). Skips histories, examples, fairness and completion.",
-            proof.initial,
-            proof.step,
-            proof.state_type.as_deref().unwrap_or("unknown"),
-            proof.event_type.as_deref().unwrap_or("unknown")
-        );
-        out.event(json!({
-            "phase":"symbolic-induction", "id":file, "scope":"file", "status":proof.status,
-            "state_type":proof.state_type, "event_type":proof.event_type,
-            "initial":proof.initial, "step":proof.step, "detail":detail
-        }));
-        if let Some(d) = proof.diagnostic {
-            out.diagnostic(file, &source, &d, false);
-        }
+        induction::check(file, &source, out);
         return Ok(());
     }
     if cmd == "init" {
@@ -806,10 +792,16 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 if let Err(d) = check {
                     out.diagnostic(name, &source, &d, false);
                     out.status("baseline", name, "failed");
+                    out.status("symbolic-induction", name, "blocked");
                     out.status("proof", name, "blocked");
                 } else {
                     out.status("baseline", name, "passed");
                     versioned::prove(name, &source, &p, &mut verifier, out);
+                    if p.functions.iter().any(|f| f.name == "invariant") {
+                        induction::check(name, &source, out);
+                    } else {
+                        out.status("symbolic-induction", name, "skipped");
+                    }
                 }
                 continue;
             }

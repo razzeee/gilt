@@ -32,7 +32,11 @@ fn obligations(program: &Program) -> Result<[Function; 2], Diagnostic> {
     let [(_, state), (_, event)] = step.params.as_slice() else {
         return Err(invalid(step, "expected step(state, event)"));
     };
-    if state.cases().is_some() || event.cases().is_some() || step.returns != *state {
+    if ![state, event]
+        .iter()
+        .all(|ty| matches!(ty, Type::Bool | Type::U8 | Type::U64))
+        || step.returns != *state
+    {
         return Err(invalid(
             step,
             "step must take scalar inputs and return the state type",

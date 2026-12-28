@@ -28,7 +28,7 @@ pub(in crate::project) fn check(
     let trusted = checked_program(old, "verify")
         .and_then(|p| {
             baseline::compare(&p, snapshot)?;
-            baseline::pinned_snapshot(&p)
+            baseline::protected_snapshot(&p)
         })
         .map_err(|d| {
             out.diagnostic(&format!("{tree}:{name}"), old, &d, false);
@@ -37,7 +37,7 @@ pub(in crate::project) fn check(
     if !compatible {
         baseline::compare(program, snapshot)?;
     }
-    let candidate = baseline::pinned_snapshot(program)?;
+    let candidate = baseline::protected_snapshot(program)?;
     if !trusted.functions.keys().eq(candidate.functions.keys()) {
         let added = candidate
             .functions

@@ -27,6 +27,48 @@ fn reviewed_program(source: &str, examples: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn protected_review_proves_step_and_pins_invariant_helpers() {
+    let original = "fn initial(s:u8)->bool {s == 0}
+        fn valid(s:u8)->bool {s == 0}
+        fn invariant(s:u8)->bool {valid(s)}
+        fn admitted(s:u8,e:bool)->bool {true}
+        fn step(s:u8,e:bool)->u8 {s}
+        test first {initial(0)}";
+    let d = reviewed_program(original, "test allowed {admitted(0,true)}");
+    let dir = d.path();
+    for (candidate, exit, detail) in [
+        (original.to_string(), 0, "passed  symbolic-induction"),
+        (original.replace("{s}", "{1}"), 1, "step-invariant"),
+        (
+            original.replace("valid(s)", "true"),
+            1,
+            "protected dependency `invariant`",
+        ),
+        (
+            original.replace(
+                "bool {s == 0}\n        fn invariant",
+                "bool {true}\n        fn invariant",
+            ),
+            1,
+            "protected dependency `valid`",
+        ),
+    ] {
+        fs::write(
+            dir.join("src/main.gilt"),
+            gilt::syntax::format(&candidate).unwrap(),
+        )
+        .unwrap();
+        for args in [
+            VERIFY,
+            "--cli-version 2 verify src/main.gilt --trusted-ref HEAD --allow-compatible",
+        ] {
+            let output = review(dir, args, exit);
+            assert!(output.contains(detail), "{output}");
+        }
+    }
+}
+
+#[test]
 fn protected_review_pins_local_types_and_each_constructor_binding() {
     let original = "enum Flag { Choice(bool) }
         record Gate { flag: bool }

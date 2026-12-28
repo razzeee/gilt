@@ -122,6 +122,9 @@ Use `gilt workspace` for modules with imports.
   compare changed promises against the source in that revision. Signatures
   and definitions used by contracts must stay fixed. Both policies report
   public layout changes and name direct callers in the candidate.
+  Both resolve calls and local types against the reviewed source, even
+  for old snapshots. A function named `invariant` requires induction.
+  Keep `initial`, `invariant`, `admitted` and their helpers fixed.
   A successful comparison still requires proofs of the candidate and its callers.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
@@ -430,7 +433,7 @@ adds a newline. Test actual stdout and error exits independently.
 Use the production compiler with Z3 for `gilt induction FILE --json`.
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions and `step(state, event)` as the next state. Use
-nonrecursive functions and scalar state and event types. Review the
+nonrecursive functions and `bool`, `u8` or `u64` states and events. Review the
 predicates independently. The command trusts the policy in this file.
 
 Require both `initial` and `step` to pass. Check the counterexample before

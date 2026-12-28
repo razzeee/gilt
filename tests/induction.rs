@@ -20,6 +20,25 @@ fn run(source: &str, flags: &[&str]) -> Output {
 }
 
 #[test]
+fn induction_requires_scalar_states_and_events() {
+    for source in [
+        format!(
+            "enum Event {{ Start, Stop }}\n{}",
+            SEARCH
+                .replace("event: bool", "event: Event")
+                .replace("if event { 1 } else { 0 }", "state")
+        ),
+        "fn initial(s:Option<Option<u8>>)->bool {true}
+        fn invariant(s:Option<Option<u8>>)->bool {true}
+        fn admitted(s:Option<Option<u8>>,e:bool)->bool {true}
+        fn step(s:Option<Option<u8>>,e:bool)->Option<Option<u8>> {s}"
+            .into(),
+    ] {
+        assert_eq!(failure(&source)["diagnostic"]["code"], "induction-policy");
+    }
+}
+
+#[test]
 fn symbolic_induction_allows_a_terminal_state() {
     let output = run(SEARCH, &["--json"]);
     assert!(output.status.success(), "{output:?}");

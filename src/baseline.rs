@@ -256,18 +256,28 @@ pub fn snapshot(program: &Program) -> Baseline {
 }
 
 pub fn pinned_snapshot(program: &Program) -> Result<Baseline, Diagnostic> {
-    pin(program, None)
+    pin(program, None, &[])
+}
+
+pub fn protected_snapshot(program: &Program) -> Result<Baseline, Diagnostic> {
+    let roots: &[&str] = if program.functions.iter().any(|f| f.name == "invariant") {
+        &["initial", "invariant", "admitted"]
+    } else {
+        &[]
+    };
+    pin(program, None, roots)
 }
 
 fn pin(
     program: &Program,
     reviewed: Option<&BTreeMap<String, String>>,
+    roots: &[&str],
 ) -> Result<Baseline, Diagnostic> {
     let mut program = program.clone();
     engine::typecheck(&mut program)?;
     let mut baseline = snapshot(&program);
     baseline.schema_version = 2;
-    let bodies = definitions(&program, reviewed)?;
+    let bodies = definitions(&program, reviewed, roots)?;
     let mut bindings = BTreeMap::new();
     for f in &program.functions {
         let body = bodies.contains_key(&f.name).then_some(&f.body);
@@ -303,6 +313,7 @@ fn pin(
 fn definitions(
     program: &Program,
     reviewed: Option<&BTreeMap<String, String>>,
+    roots: &[&str],
 ) -> Result<BTreeMap<String, String>, Diagnostic> {
     program.require_non_generic_functions("contract dependencies")?;
     let functions: BTreeMap<_, _> = program
@@ -312,6 +323,9 @@ fn definitions(
         .collect();
     let mut pending = Vec::new();
     for f in &program.functions {
+        if roots.contains(&f.name.as_str()) {
+            pending.push((f.name.as_str(), &f.body));
+        }
         for expr in f.requires.iter().chain(&f.ensures) {
             engine::visit_calls(expr, &mut |name, site| pending.push((name, site)));
         }
@@ -367,7 +381,7 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
     let pinned = baseline
         .definitions
         .as_ref()
-        .map(|expected| pin(program, Some(expected)))
+        .map(|expected| pin(program, Some(expected), &[]))
         .transpose()?;
     if let Some(error) = baseline.layout_change(&current, program) {
         return Err(error);
