@@ -97,6 +97,27 @@ versioned edits in one transaction. Preview the changes before applying
 them. If rename is unavailable, inspect references manually. The server
 leaves trusted contracts and examples unchanged. Review those separately.
 
+## Protect a shared eligibility rule
+
+With the Rust compiler and Z3, take a snapshot from the reviewed revision:
+
+```sh
+gilt baseline examples/eligibility.gilt --pin-dependencies --out reviewed.json
+```
+
+Keep that file in trusted storage. After editing the source, run:
+
+```sh
+gilt prove examples/eligibility.gilt --baseline reviewed.json
+```
+
+Both `debit` and `credit` use `eligible` in their contracts. The snapshot
+protects `eligible`, `funded` and `positive`. Changing `amount > 0` to
+`amount >= 0` in `positive` fails at its call in `funded`. You can still
+rewrite the debit and credit bodies if they satisfy the reviewed contracts.
+Each contract separately requires an unauthorized transfer to leave the
+balance unchanged.
+
 ## Replay a Boolean contract offline
 
 The Rust compiler can check a single call-free Boolean function without
