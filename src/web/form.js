@@ -28,15 +28,17 @@ function formView(fields) {
       throw new TypeError('expected one value per form field');
     const operations = fields.map(([field, kind]) => {
       const node = nodes?.[field];
-      let tag;
+      let tag, inputType;
       try {
         tag = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get.call(node);
+        if (kind === 'value' && tag === 'input')
+          inputType = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type').get.call(node);
       } catch {
         throw new TypeError(`invalid ${kind} target for ${field}`);
       }
       const key = kind === 'text' || kind === 'status' ? 'textContent' : kind;
       const valid = kind === 'value'
-        ? tag === 'textarea' || (tag === 'input' && ['text', 'search', 'tel', 'url', 'email', 'password'].includes(node.type))
+        ? tag === 'textarea' || ['text', 'search', 'tel', 'url', 'email', 'password'].includes(inputType)
         : kind === 'disabled'
           ? Object.hasOwn(controls, tag)
           : ['span', 'div', 'p', 'output', 'label', 'li', 'strong', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag);

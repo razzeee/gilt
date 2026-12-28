@@ -58,6 +58,8 @@ globalThis.Element = class Element extends Node {
   }
 };
 globalThis.HTMLInputElement = class extends Element {
+  get type() { return this.inputType; }
+  set type(value) { this.inputType = value; }
   #value = 'old';
   #disabled = false;
   get value() { return this.#value; }
@@ -77,6 +79,10 @@ globalThis.HTMLTextAreaElement = class extends Element {
   set disabled(value) { this.#disabled = value; }
 };
 const q = new HTMLInputElement('input', {type:'text'});
+const file = new HTMLInputElement('input', {type:'file'});
+Object.defineProperty(file, 'type', {get: () => 'text'});
+assert.throws(() => pair({q, late:file}, {q:'changed', late:'new'}), /late/);
+assert.equal(q.value, 'old');
 for (const [view, key, value] of [[pair, 'value', 'new'], [toggle, 'disabled', true]]) {
   const late = new HTMLInputElement('input', {type:'text'});
   const proto = Object.create(HTMLInputElement.prototype);
