@@ -53,7 +53,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "verify",
         "--changed-since REF --reviewed-comments REF --trusted-ref REF --modular",
-        "Check format, types, lint, examples and trusted contracts. Use --cli-version 2 verify [path] --trusted-ref REF for protected review.",
+        "Check format, types, lint, examples and trusted contracts. Use --cli-version 2 verify [path] --trusted-ref REF [--allow-compatible] for protected review.",
     ),
     ("doc", "", "Print module and function documentation."),
     (
@@ -566,6 +566,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         };
         out.status("scope", scope, "selected");
         policy.describe(out);
+        if o.has("--allow-compatible") {
+            out.status("contract-policy", "compatible", "selected");
+        }
         for file in &files {
             let name = file
                 .strip_prefix(&root)?
@@ -785,7 +788,21 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             };
             if protected {
-                if let Err(d) = baseline::compare(&p, &snapshot.to_string()) {
+                let check = if o.has("--allow-compatible") {
+                    let tree = tree.ok_or("compatibility requires a trusted tree")?;
+                    let old = git_text(&root, &["cat-file", "blob", &format!("{tree}:./{name}")])?;
+                    versioned::compatibility::check(
+                        name,
+                        &old,
+                        &source,
+                        &p,
+                        &snapshot.to_string(),
+                        out,
+                    )
+                } else {
+                    baseline::compare(&p, &snapshot.to_string())
+                };
+                if let Err(d) = check {
                     out.diagnostic(name, &source, &d, false);
                     out.status("baseline", name, "failed");
                     out.status("proof", name, "blocked");

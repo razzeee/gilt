@@ -3,6 +3,7 @@ use gilt::{Report, engine, syntax};
 use serde_json::json;
 use std::process::ExitCode;
 
+pub(super) mod compatibility;
 pub(super) mod examples;
 mod prove;
 pub(super) use prove::prove;
@@ -96,7 +97,7 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
         }
         options.remove(index);
         let allowed = match cmd {
-            "verify" => "--cli-version --trusted-ref",
+            "verify" => "--cli-version --trusted-ref --allow-compatible",
             "test" => "--cli-version --filter --exact --examples",
             "build" => {
                 "--cli-version --baseline --target --out --backend --emit --require-translation-validation --translation-timeout-ms --require-replay --replay-timeout-ms"
