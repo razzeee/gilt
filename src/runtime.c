@@ -7,7 +7,34 @@
 typedef uint64_t U;
 static char **args;
 static U nargs;
-static _Noreturn void fail(const char *msg) { fprintf(stderr,"gilt: %s\n",msg); exit(2); }
+#ifdef GILT_TASKS
+typedef struct { U (*run)(U); U input; } Task;
+static _Thread_local Task tasks[64];
+static _Thread_local size_t task_count;
+static void spawn_task(U (*run)(U), U input) {
+    tasks[task_count++]=(Task){run,input};
+}
+static U join_task(size_t slot) {
+    Task task=tasks[slot];
+    tasks[slot].run=NULL;
+    return task.run(task.input);
+}
+static void drain_tasks(void) {
+    for(size_t i=0;i<task_count;i++)
+        if(tasks[i].run) join_task(i);
+    task_count=0;
+}
+#endif
+static _Noreturn void fail(const char *msg) {
+#ifdef GILT_TASKS
+    static _Thread_local const char *primary;
+    if(!primary) primary=msg;
+    drain_tasks();
+    msg=primary;
+#endif
+    fprintf(stderr,"gilt: %s\n",msg);
+    exit(2);
+}
 static U checked(U i,U n) { if(i>=n) fail("index out of range"); return i; }
 #ifdef GILT_TABLES
 typedef struct { U **pages; size_t count; } Table;

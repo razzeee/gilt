@@ -441,6 +441,9 @@ impl Proof {
                     );
                 }
                 Step::Text(..) => (),
+                Step::Task => {
+                    return Err(diagnostic(*at, "task scopes are outside the verified numeric subset"));
+                }
                 Step::File | Step::Lines(..) => {
                     return Err(diagnostic(
                         *at,
