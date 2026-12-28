@@ -539,7 +539,8 @@ Runtime checks remain.
 
 - With the Rust compiler and Z3, run `gilt contract-quality FILE --json`
   to check the contract independently of the body. `multiple` shows two
-  replayed results. `empty-domain` means no input qualifies. `no-result`
+  replayed results. Check `no_result` for another input that allows none.
+  `empty-domain` means no input qualifies. `no-result`
   shows an admitted input without a safe answer. `exactly-one` proves
   existence and uniqueness on a nonempty domain. Check the policy against
   independent examples and prove the body separately. Treat `incomplete`

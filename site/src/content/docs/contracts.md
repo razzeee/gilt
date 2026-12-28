@@ -128,7 +128,11 @@ The rule `ensures result == balance;` also gives `exactly-one`. It would
 leave 100 after a withdrawal of 30. Keep independent examples that expect
 70 for that withdrawal, 0 for a withdrawal of 100 and 100 for one of 101.
 
-If gilt finds two answers, it reports `multiple` and stops there. Otherwise,
+If gilt finds two answers, it reports `multiple`. It also checks whether
+every admitted input has an answer. For example, `ensures x;` on a Boolean
+input and result allows both answers for `true`. The `no_result` field
+shows that `false` allows neither answer.
+
 `empty-domain` means no input satisfies the preconditions safely. `no-result`
 shows an admitted input for which no result of the declared type satisfies
 all the postconditions safely. These findings are advisory. A timeout or

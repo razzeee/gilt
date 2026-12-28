@@ -305,12 +305,9 @@ fn run_compare(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if flag != "--function" || !(flags.is_empty() || flags == ["--json"]) {
         return Err(usage.into());
     }
-    let outcome = compare(
-        &fs::read_to_string(old)?,
-        &fs::read_to_string(new)?,
-        name,
-        &symbolic::solver_path(),
-    );
+    let old_source = fs::read_to_string(old)?;
+    let new_source = fs::read_to_string(new)?;
+    let outcome = compare(&old_source, &new_source, name, &symbolic::solver_path());
     if !flags.is_empty() {
         let mut report = serde_json::to_value(&outcome)?;
         report["old"] = old.as_str().into();
@@ -345,7 +342,21 @@ fn run_compare(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             Comparison::LostInput { inputs } => {
                 println!("lost input {}", serde_json::to_string(inputs)?)
             }
-            Comparison::Incomplete { reason } => println!("incomplete: {reason}"),
+            Comparison::Incomplete {
+                reason,
+                revision,
+                diagnostic,
+            } => {
+                println!("incomplete: {reason}");
+                if let Some(d) = diagnostic {
+                    let (file, source) = if *revision == Some("old") {
+                        (old, &old_source)
+                    } else {
+                        (new, &new_source)
+                    };
+                    show_diagnostic(file, source, d, "error");
+                }
+            }
         }
     }
     Ok(outcome.preserves())
@@ -396,11 +407,23 @@ fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             let warn = f.has_advice();
             print!("{}: ", f.name);
             match f.outcome {
-                Outcome::Multiple { inputs, results } => println!(
-                    "multiple results {} for inputs {} (both replayed)",
-                    serde_json::to_string(&results)?,
-                    serde_json::to_string(&inputs)?
-                ),
+                Outcome::Multiple {
+                    inputs,
+                    results,
+                    no_result,
+                } => {
+                    println!(
+                        "multiple results {} for inputs {} (both replayed)",
+                        serde_json::to_string(&results)?,
+                        serde_json::to_string(&inputs)?
+                    );
+                    if let Some(missing) = no_result {
+                        println!(
+                            "  no safe result for inputs {}",
+                            serde_json::to_string(&missing)?
+                        );
+                    }
+                }
                 Outcome::ExactlyOne => println!("exactly one safe result per admitted input"),
                 Outcome::EmptyDomain => println!("empty input domain"),
                 Outcome::NoResult { inputs } => println!(

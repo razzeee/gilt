@@ -10,6 +10,21 @@ fn quality(source: &str, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn answers_ignore_invalid_bodies_and_report_both_gaps() {
+    let source = "fn identity(x:u8)->u8 ensures result == x; {false}
+        fn mixed(x:bool)->bool ensures x; {missing(x)}";
+    let out = quality(source, &["--json"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["functions"][0]["status"], "exactly-one", "{report}");
+    let mixed = &report["functions"][1];
+    assert_eq!(mixed["status"], "multiple");
+    assert_eq!(mixed["inputs"], json!({"x":true}));
+    assert_eq!(mixed["no_result"], json!({"x":false}));
+    let human = String::from_utf8(quality(source, &[]).stdout).unwrap();
+    assert!(human.contains("no safe result for inputs {\"x\":false}"));
+}
+
+#[test]
 #[ignore = "requires Z3"]
 fn withdrawal_answers_depend_only_on_the_contract() {
     for body in ["0", "balance", "balance / 0"] {

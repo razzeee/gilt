@@ -2,7 +2,7 @@ use super::{Encoder, ProofMode, Solver, and, model, range, solve};
 use crate::{
     Diagnostic,
     engine::{self, Env, Value},
-    syntax::{self, Function, Program, Type},
+    syntax::{self, Expr, Function, Kind, Program, Type},
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write};
@@ -20,11 +20,19 @@ pub struct Clause {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum Outcome {
-    Multiple { inputs: Env, results: [Value; 2] },
+    Multiple {
+        inputs: Env,
+        results: [Value; 2],
+        no_result: Option<Env>,
+    },
     ExactlyOne,
     EmptyDomain,
-    NoResult { inputs: Env },
-    Incomplete { reason: String },
+    NoResult {
+        inputs: Env,
+    },
+    Incomplete {
+        reason: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -48,13 +56,70 @@ impl Finding {
     }
 }
 
-pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
-    let mut program = syntax::parse(source)?;
+fn contract_program(source: &Program, target: &Function) -> Result<Program, Diagnostic> {
+    let mut program = Program::default();
+    let mut needed = std::collections::BTreeSet::from([target.name.as_str()]);
+    let mut pending = vec![target];
+    while let Some(function) = pending.pop() {
+        let is_target = function.name == target.name;
+        let body = (!is_target).then_some(&function.body);
+        for expr in function
+            .requires
+            .iter()
+            .chain(&function.ensures)
+            .chain(body)
+        {
+            engine::visit_calls(expr, &mut |name, _| {
+                if needed.insert(name)
+                    && let Some(helper) = source.functions.iter().find(|f| f.name == name)
+                {
+                    pending.push(helper);
+                }
+            });
+        }
+        let mut declaration = function.clone();
+        if is_target {
+            declaration.decreases = None;
+            declaration.body.kind = match target.returns {
+                Type::Bool => Kind::Bool(false),
+                Type::Option(_) => Kind::Name("None".into()),
+                Type::Result(t, _) => Kind::Call(
+                    "Ok".into(),
+                    vec![Expr {
+                        kind: if Type::from(t) == Type::Bool {
+                            Kind::Bool(false)
+                        } else {
+                            Kind::Number(0.into())
+                        },
+                        ..target.body.clone()
+                    }],
+                ),
+                _ => Kind::Number(0.into()),
+            };
+        }
+        program.functions.push(declaration);
+    }
     engine::validate(&mut program)?;
-    program.require_builtin_types("contract analysis")?;
+    Ok(program)
+}
+
+pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
+    let source = syntax::parse(source)?;
+    source.require_builtin_types("contract analysis")?;
+    let mut names = std::collections::BTreeSet::new();
     let solver = Solver::new(solver);
     let mut findings = Vec::new();
-    for function in &program.functions {
+    for target in &source.functions {
+        if !names.insert(&target.name) {
+            return Err(Diagnostic::new(
+                "name",
+                "duplicate function name",
+                target.name_start,
+                target.header_end,
+            ));
+        }
+        let program = contract_program(&source, target)?;
+        let function = &program.functions[0];
         let clauses = [
             ("requires", &function.requires),
             ("ensures", &function.ensures),
@@ -98,24 +163,23 @@ fn encoder(program: &Program) -> Encoder<'_> {
     }
 }
 
+fn sort(ty: Type) -> &'static str {
+    if ty == Type::Bool { "Bool" } else { "Int" }
+}
+
 fn domain(function: &Function) -> (String, BTreeMap<String, String>, &'static str) {
     let mut query = String::from("(set-logic ALL)\n(set-option :timeout 5000)\n");
     let mut env = BTreeMap::new();
     let mut constraints = Vec::new();
     for (i, (name, ty)) in function.params.iter().enumerate() {
         let symbol = format!("p{i}");
-        let sort = if *ty == Type::Bool { "Bool" } else { "Int" };
+        let sort = sort(*ty);
         writeln!(query, "(declare-const {symbol} {sort})").unwrap();
         constraints.push(range(&symbol, *ty));
         env.insert(name.clone(), symbol);
     }
     writeln!(query, "(assert {})", and(constraints)).unwrap();
-    let sort = if function.returns == Type::Bool {
-        "Bool"
-    } else {
-        "Int"
-    };
-    (query, env, sort)
+    (query, env, sort(function.returns))
 }
 
 fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<Outcome, String> {
@@ -145,24 +209,36 @@ fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<O
         "{query}(declare-const p{first} {sort})\n(declare-const p{second} {sort})\n\
          (assert (and (distinct p{first} p{second}) (legal p{first}) (legal p{second})))\n(check-sat)\n"
     );
-    if satisfiable(solver, &pair, "uniqueness")? {
+    let multiple = if satisfiable(solver, &pair, "uniqueness")? {
         let (mut inputs, _) = model(program, solver, &pair, &params)?;
         let results = answers.map(|name| inputs.remove(name).unwrap());
         replay(program, function, &inputs, &results)?;
-        return Ok(Outcome::Multiple { inputs, results });
-    }
-    if !satisfiable(solver, &format!("{query}(check-sat)\n"), "admission")? {
+        Some((inputs, results))
+    } else {
+        None
+    };
+    if multiple.is_none() && !satisfiable(solver, &format!("{query}(check-sat)\n"), "admission")? {
         return Ok(Outcome::EmptyDomain);
     }
     let missing = format!("{query}(assert (forall ((r {sort})) (not (legal r))))\n(check-sat)\n");
-    if satisfiable(solver, &missing, "existence")? {
+    let no_result = if satisfiable(solver, &missing, "existence")? {
         let (inputs, _) = model(program, solver, &missing, &function.params)?;
         if !engine::admitted(function, &inputs, program).map_err(|e| e.message)? {
             return Err("model needs an admitted input".into());
         }
-        return Ok(Outcome::NoResult { inputs });
-    }
-    Ok(Outcome::ExactlyOne)
+        Some(inputs)
+    } else {
+        None
+    };
+    Ok(match (multiple, no_result) {
+        (Some((inputs, results)), no_result) => Outcome::Multiple {
+            inputs,
+            results,
+            no_result,
+        },
+        (None, Some(inputs)) => Outcome::NoResult { inputs },
+        (None, None) => Outcome::ExactlyOne,
+    })
 }
 
 fn satisfiable(solver: &Solver, query: &str, check: &str) -> Result<bool, String> {
@@ -190,15 +266,11 @@ fn replay(
     let mut env = inputs.clone();
     for result in results {
         env.insert("result".into(), result.clone());
-        for clause in &function.ensures {
-            if engine::eval(clause, &env, program, true).map_err(|e| e.message)?
-                != Value::Bool(true)
-            {
-                return Err(format!(
-                    "model violates ensures at bytes {}..{}",
-                    clause.start, clause.end
-                ));
-            }
+        if let Some(clause) = comparison::failing_clause(program, function, &env)? {
+            return Err(format!(
+                "model violates ensures at bytes {}..{}",
+                clause.start, clause.end
+            ));
         }
     }
     Ok(())

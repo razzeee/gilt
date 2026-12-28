@@ -60,21 +60,21 @@ pub(super) fn layout(p: &Program, t: Type) -> Vec<u8> {
     out
 }
 
-pub(super) fn validate_input(p: &Program, out: &mut Vec<u8>, mut j: usize, t: Type) {
+pub(super) fn validate_input(p: &Program, out: &mut Vec<u8>, mut input_slot: usize, t: Type) {
     if let Type::Record(i) = t {
         for field in &p.records[i].fields {
-            validate_input(p, out, j, field.value);
-            j += layout(p, field.value).len();
+            validate_input(p, out, input_slot, field.value);
+            input_slot += layout(p, field.value).len();
         }
     } else if let Type::Enum(id) = t {
         let variants = &p.enums[id].variants;
-        local(out, j);
+        local(out, input_slot);
         constant(out, false, variants.len() as u64);
         out.extend([0x4f, 0x04, 0x40, 0x00, 0x0b]);
-        let mut slot = j + 1;
+        let mut slot = input_slot + 1;
         for variant in variants {
             if let Some(payload) = variant.payload {
-                local(out, j);
+                local(out, input_slot);
                 constant(out, false, variant.tag as u64);
                 out.extend([0x46, 0x04, 0x40]);
                 validate_input(p, out, slot, payload);
@@ -87,15 +87,15 @@ pub(super) fn validate_input(p: &Program, out: &mut Vec<u8>, mut j: usize, t: Ty
             }
         }
     } else if let Some([(_, a), (_, b)]) = t.cases() {
-        check(out, j, false, Some(Type::Bool));
-        local(out, j);
+        check(out, input_slot, false, Some(Type::Bool));
+        local(out, input_slot);
         out.extend([0x04, 0x40]);
-        check(out, j + 1, ty(t) == 0x7e, b);
+        check(out, input_slot + 1, ty(t) == 0x7e, b);
         out.push(0x05);
-        check(out, j + 1, ty(t) == 0x7e, a);
+        check(out, input_slot + 1, ty(t) == 0x7e, a);
         out.push(0x0b);
     } else {
-        check(out, j, false, Some(t));
+        check(out, input_slot, false, Some(t));
     }
 }
 

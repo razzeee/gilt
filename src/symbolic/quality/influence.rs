@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, Encoder, Function, Program, ProofMode, Serialize, Solver, Type, Write, and, range,
-    solve,
+    BTreeMap, Encoder, Function, Program, Serialize, Solver, Type, Write, and, range, satisfiable,
+    sort,
 };
 use crate::syntax::{Expr, Kind};
 
@@ -33,20 +33,11 @@ fn mentions(expr: &Expr, name: &str) -> bool {
 }
 
 pub(super) fn analyze(program: &Program, f: &Function, solver: &Solver) -> Result<Advice, String> {
-    let mut encoder = Encoder {
-        program,
-        induction: None,
-        result_sort: None,
-        definitions: Vec::new(),
-        nodes: 0,
-        mode: ProofMode::Inline,
-        assumptions: Vec::new(),
-        callees: Default::default(),
-    };
+    let mut encoder = super::encoder(program);
     let mut base = String::from("(set-logic ALL)\n(set-option :timeout 5000)\n");
     let mut env = BTreeMap::new();
     let mut declare = |symbol: &str, ty: Type| {
-        let sort = if ty == Type::Bool { "Bool" } else { "Int" };
+        let sort = sort(ty);
         writeln!(
             base,
             "(declare-const {symbol} {sort})\n(assert {})",
@@ -73,11 +64,7 @@ pub(super) fn analyze(program: &Program, f: &Function, solver: &Solver) -> Resul
     base.push_str(&encoder.definitions.join("\n"));
     let exists = |definitions: &str, condition: String| {
         let query = format!("{base}\n{definitions}\n(assert {condition})\n(check-sat)\n");
-        match solve(solver, &query)?.as_str() {
-            "sat" => Ok(true),
-            "unsat" => Ok(false),
-            _ => Err("influence check returned unknown or timed out".to_string()),
-        }
+        satisfiable(solver, &query, "influence")
     };
     let result_domain = if exists("", format!("(and {pre} (not {post}))"))? {
         "restricted"

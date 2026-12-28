@@ -21,6 +21,12 @@ fn compare(old: &str, new: &str, success: bool) -> Value {
     assert_eq!(human.status, out.status);
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let text = String::from_utf8(human.stdout).unwrap();
+    if let Some(revision) = report["revision"]
+        .as_str()
+        .filter(|_| report["diagnostic"].is_object())
+    {
+        assert!(text.contains(&format!("{revision}.gilt:2:")), "{text}");
+    }
     let expected = match report["status"].as_str().unwrap() {
         "lost-input" => "lost input",
         "new-result" => "newly permitted result",
@@ -29,6 +35,17 @@ fn compare(old: &str, new: &str, success: bool) -> Value {
     };
     assert!(text.contains(expected), "{text}");
     report
+}
+
+#[test]
+fn malformed_revision_keeps_the_expression_and_source() {
+    let valid = "fn debit(x:u8)->u8 {x}";
+    let bad = "\nfn debit(x:u8)->u8 {false}";
+    for (old, new, revision) in [(valid, bad, "new"), (bad, valid, "old")] {
+        let report = compare(old, new, false);
+        assert_eq!(report["revision"], revision);
+        assert_eq!(report["diagnostic"]["start"], bad.find("false").unwrap());
+    }
 }
 
 #[test]
