@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+archive=$(realpath "${1:?pass the Linux archive}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tar -xzf "$archive" -C "$work"
+root="$work/$(basename "$archive" .tar.gz)"
+
+check() {
+    python3 scripts/linux_manifest.py check "$archive" "$root"
+}
+
+check
+python3 - "$archive" <<'PY'
+import hashlib, json, pathlib, platform, subprocess, sys, tarfile, tomllib
+
+archive = pathlib.Path(sys.argv[1])
+manifest = json.loads(pathlib.Path(f"{archive}.json").read_bytes())
+package = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["package"]
+assert manifest["version"] == package["version"]
+assert manifest["revision"] == subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+assert manifest["host"] == "x86_64-unknown-linux-gnu"
+assert manifest["rustc"] == subprocess.check_output(["rustc", "--version"], text=True).strip()
+assert manifest["cargo"] == subprocess.check_output(["cargo", "--version"], text=True).strip()
+assert manifest["lock_sha256"] == hashlib.sha256(pathlib.Path("Cargo.lock").read_bytes()).hexdigest()
+assert manifest["archive_sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+assert "libc.so.6" in manifest["runtime"]["libraries"]
+minimum = tuple(map(int, manifest["runtime"]["glibc_min"].split(".")))
+assert (2, 0) <= minimum <= tuple(map(int, platform.libc_ver()[1].split(".")))
+assert "z3" in manifest["prerequisites"]["prove"]
+with tarfile.open(archive) as tar:
+    files = manifest["entries"].copy()
+    for member in tar:
+        entry = files.pop(member.name.split("/", 1)[1])
+        assert entry["type"] == ("directory" if member.isdir() else "file"), member.name
+        assert entry["mode"] == member.mode and entry["size"] == member.size, member.name
+        if member.isfile():
+            assert entry["sha256"] == hashlib.sha256(tar.extractfile(member).read()).hexdigest(), member.name
+    assert not files
+PY
+
+reject() {
+    if check >"$work/error" 2>&1; then
+        echo "Accepted a mismatch in $1" >&2
+        exit 1
+    fi
+    grep -F "$1" "$work/error"
+}
+
+chmod 600 "$root/bootstrap/report.gilt"
+reject "bootstrap/report.gilt: mode"
+chmod 644 "$root/bootstrap/report.gilt"
+mv "$root/bootstrap/response.gilt" "$work/"
+reject "bootstrap/response.gilt: missing"
+mv "$work/response.gilt" "$root/bootstrap/"
+touch "$root/unexpected"
+reject "unexpected: unexpected"
+rm "$root/unexpected"
+cp "$root/unions.gilt" "$work/"
+printf X | dd of="$root/unions.gilt" conv=notrunc status=none
+reject "unions.gilt: sha256"
+mv "$work/unions.gilt" "$root/"
+printf '#!/bin/sh\necho "gilt 999.0.0"\n' > "$root/gilt"
+reject "gilt: sha256"
+candidate="$work/$(basename "$archive")"
+cp "$archive" "$candidate"
+if python3 scripts/linux_manifest.py write "$candidate" "$root" 2>"$work/error"; then
+    echo "Accepted a compiler with the wrong version" >&2
+    exit 1
+fi
+grep -qF "gilt --version: expected gilt " "$work/error"
+grep -F "got gilt 999.0.0" "$work/error"
