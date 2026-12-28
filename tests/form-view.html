@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Form view preflight</title>
+<iframe></iframe>
+<pre>Pending</pre>
+<script src="../src/web/form.js"></script>
+<script>
+const result = document.querySelector('pre');
+const pair = formView([['q', 'value'], ['late', 'value']]);
+const q = document.createElement('input');
+const frame = document.querySelector('iframe').contentDocument;
+for (const doc of [document, frame]) {
+  const late = doc.createElement('input');
+  for (const type of ['text', 'search', 'tel', 'url', 'email', 'password']) {
+    late.type = type;
+    pair({q, late}, {q: 'old', late: type});
+    if (pair({q, late}).late !== type) throw new Error(type);
+  }
+  late.type = 'file';
+  Object.defineProperty(late, 'type', {get: () => 'text'});
+  let failure;
+  try {
+    pair({q, late}, {q: 'changed', late: 'new'});
+  } catch (error) {
+    failure = error;
+  }
+  if (q.value !== 'old' || !(failure instanceof TypeError) || !failure.message.includes('late')) {
+    result.textContent = `q=${q.value}, error=${failure}`;
+    throw new Error(result.textContent);
+  }
+}
+result.textContent = 'Passed';
+</script>
