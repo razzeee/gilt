@@ -431,6 +431,13 @@ runs examples. If the file differs on disk, save and verify again.
 
 ## Native programs with runtime checks
 
+With the Cargo compiler, put `import std.v1.output;` first inside `program`
+to declare stdout access. Use `output.write(value);` or `output.print(value);`
+as statements. Both accept unsigned numbers and printable ASCII literals.
+Only `print` adds a newline. The build report lists `std.v1.output` in
+`imports`. Pure functions, contracts and tests cannot call the service.
+Legacy `write` and `print` still work without imports.
+
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
 Workers can read outer variables. Writes to outer variables are errors.

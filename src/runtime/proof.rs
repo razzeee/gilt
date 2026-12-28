@@ -112,11 +112,13 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
     if answers.next().is_some() {
         return Err(diagnostic(0, "unexpected solver output"));
     }
-    Ok(
-        serde_json::json!({"status":"passed","loops":p.loops,"obligations":p.goals.len(),
+    let mut report = serde_json::json!({"status":"passed","loops":p.loops,"obligations":p.goals.len(),
         "u64_arguments":p.args,"query_sha256":baseline::hash(&p.query),
-        "properties":["array-bounds","u64-arithmetic","assertions","loop-termination"]}),
-    )
+        "properties":["array-bounds","u64-arithmetic","assertions","loop-termination"]});
+    if !program.imports.is_empty() {
+        report["imports"] = program.imports.into();
+    }
+    Ok(report)
 }
 
 fn writes(block: &Block, names: &mut BTreeSet<String>) {
