@@ -1,0 +1,413 @@
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from compare_installed import CHECKS, TARGETS, observe
+
+
+INSTALLED = {"native exe c", "native exe direct", "web module javascript", "wasm module c"}
+UNSUPPORTED = {"native module", "web exe", "wasm exe"}
+EXES = ("native exe c", "linux-arm64 exe direct", "macos-arm64 exe direct",
+        "macos-x86_64 exe direct", "windows-x86_64 exe direct", "windows-arm64 exe direct")
+MODULES = ("web module javascript", "wasm module wasm")
+ALL = {
+    "all": EXES + MODULES,
+    "all --emit exe": EXES,
+    "all --emit module": MODULES,
+    "all --emit object": ("native object direct", "linux-arm64 object direct"),
+    "all --emit sharedlib": ("native sharedlib direct", "linux-arm64 sharedlib direct",
+                             "macos-arm64 sharedlib llvm", "windows-x86_64 sharedlib llvm"),
+    "all --emit staticlib": ("native staticlib direct",),
+}
+INSTALLED_ALL = {
+    "all": ("native exe c", "web module javascript", "wasm module c"),
+    "all --emit exe": ("native exe c",),
+    "all --emit module": ("web module javascript", "wasm module c"),
+}
+RUNTIME_ABI = {
+    "web module javascript": ("gilt-js-v1", "program.mjs"),
+    "wasm module wasm": ("gilt-wasm-v1", "program.wasm"),
+    "native sharedlib c": ("x86_64-linux-sysv-gilt-v2", "libprogram.so"),
+}
+ABI = {
+    "native exe direct": ("x86_64-linux", "program"),
+    "native object direct": ("x86_64-linux-sysv-gilt-v1", "program.o"),
+    "native staticlib direct": ("x86_64-linux-sysv-gilt-v1", "libprogram.a"),
+    "native sharedlib direct": ("x86_64-linux-sysv-gilt-v1", "libprogram.so"),
+    "linux-arm64 exe direct": ("aarch64-linux", "program"),
+    "linux-arm64 object direct": ("aarch64-linux-aapcs64-gilt-v1", "program.o"),
+    "linux-arm64 sharedlib direct": ("aarch64-linux-aapcs64-gilt-v1", "libprogram.so"),
+    "macos-arm64 exe direct": ("aarch64-apple-darwin", "program"),
+    "macos-x86_64 exe direct": ("x86_64-apple-darwin", "program"),
+    "windows-x86_64 exe direct": ("x86_64-windows", "program.exe"),
+    "windows-arm64 exe direct": ("aarch64-windows", "program.exe"),
+    "windows-x86_64 sharedlib llvm": ("x86_64-windows-gilt-v1", "program.dll"),
+    "macos-arm64 sharedlib llvm": ("aarch64-apple-darwin-gilt-v1", "libprogram.dylib"),
+    "web module javascript": ("es-module", "program.mjs"),
+    "wasm module wasm": ("wasm", "program.wasm"),
+    "wasm module c": ("wasm32", "program.wasm"),
+}
+
+
+def advertised(compiler, listing):
+    expected = INSTALLED | UNSUPPORTED
+    if compiler == "production":
+        expected = set(TARGETS) - ALL.keys()
+        expected |= {route.split()[0] + " module" for route in expected if " exe " in route}
+        expected |= UNSUPPORTED
+    routes = {}
+    for line in listing.splitlines():
+        if not line or line.startswith(("verification ", "build missing ", "JSON baseline ")):
+            continue
+        if line == "translation validation unsupported":
+            continue
+        route, *details = re.split(r" (available|missing|unsupported)\b", line)
+        if route in routes or (not details and route != "linux-x86_64 alias native"):
+            raise ValueError(f"invalid target listing: {line}")
+        routes[route] = "missing" if "missing" in details else details[0] if details else "available"
+    if routes.keys() != expected:
+        raise ValueError(f"target matrix changed: {sorted(routes.keys() ^ expected)}")
+    for route, status in routes.items():
+        if (status == "unsupported") != (len(route.split()) == 2):
+            raise ValueError(f"support changed: {route}")
+    return routes
+
+
+def requires_validation(compiler, route, runtime):
+    return compiler == "production" and route == "native exe direct" and not runtime
+
+
+def evidence(compiler, route, report, runtime=False, combined=False):
+    target, _, backend = route.split()
+    if route in ("native exe c", "native exe llvm"):
+        cc = os.environ.get("CC", "gcc") if compiler == "installed" else "gcc"
+        tool = "clang" if backend == "llvm" else cc
+        abi = subprocess.check_output([tool, "-dumpmachine"], text=True).strip()
+        path = "program"
+    elif runtime and route in RUNTIME_ABI:
+        abi, path = RUNTIME_ABI[route]
+    else:
+        abi, path = ABI[route]
+    if combined and target not in ("native", "web", "wasm"):
+        path = f"{target}/{path}"
+    proof = (report["source_proof"] or {}).get("status", "not-run")
+    validate = requires_validation(compiler, route, runtime)
+    if proof != ("not-run" if runtime else "passed") or report["executables_validated"] is not validate:
+        raise ValueError("unexpected source proof or validation")
+    expected = dict(target=target, backend=backend, abi=abi, execution="not-run",
+                    translation_validation="not-run")
+    if validate:
+        expected.update(translation_validation="passed", inputs_checked=256)
+    if compiler == "production" and not runtime:
+        if report["certificate_replay"] != "not-run":
+            raise ValueError("unexpected certificate_replay")
+        expected["certificate_replay"] = "not-run"
+    if path not in [item["path"] for item in report["artifacts"]]:
+        raise ValueError(f"missing {path}")
+    for item in report["artifacts"]:
+        for field, value in expected.items():
+            if item[field] != value:
+                raise ValueError(f"{field}: expected {value}, got {item[field]}")
+    return {"source_proof": proof, "path": path, "certificate_replay": "not-run", **expected}
+
+
+IDENTITY = "fn identity(x: u8) -> u8 ensures result == x; { x }\n"
+RUNTIME_IDENTITY = "fn identity(x: u8) -> u8 { x }\n"
+
+
+def case(compiler, command, scalar, expected, **fields):
+    return dict(compiler=compiler, command=command, dialect="pure", type=scalar,
+                expected=expected, target=None, abi=None, source_proof="not-run",
+                execution="not-run", certificate_replay="not-run",
+                translation_validation="not-run", matches=False) | fields
+
+
+def run(work, *argv, data=""):
+    return subprocess.run(argv, cwd=work, input=data, capture_output=True, text=True,
+                          timeout=60, env=dict(os.environ, HOME=str(work), TMPDIR=str(work)))
+
+
+def type_rejection(compiler, status, scalar, error):
+    start = len("fn identity(x: ")
+    if (error["start"], error["end"]) != (start, start + len(scalar)):
+        return False
+    if compiler == "production":
+        return (status == 1 and error.get("code") == "syntax"
+                and error["message"] == "expected `u8`, `u16`, `u64`, or `bool`")
+    return (status == 2 and "code" not in error and error["message"] == "invalid parameter type"
+            and error["expression"] == scalar)
+
+
+def source_cases(compiler, tool):
+    for command, expected in CHECKS.items():
+        result = observe(tool, command, *expected)
+        if compiler == "installed" and "--edition" not in command:
+            result["matches"] = (result["exit"] == 2 and not result["stdout"]
+                                 and "does not support exhaustive check" in result["stderr"])
+            outcome = "unsupported"
+        else:
+            outcome = "type-checked" if "--edition" in command else "counterexample"
+        yield case(compiler, command, "u8", outcome, **result)
+    for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
+                   "f32", "f64", "string"):
+        supported = scalar in ("bool", "u8", "u64") or (compiler == "production" and scalar == "u16")
+        source = IDENTITY.replace("u8", scalar)
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, "probe.gilt").write_text(source)
+            result = run(work, tool, "prove", "probe.gilt", "--json")
+            row = case(compiler, "prove probe.gilt --json", scalar,
+                       "proved" if supported else "unsupported", exit=result.returncode,
+                       stdout=result.stdout, stderr=result.stderr)
+            report = json.loads(result.stdout)
+            if supported:
+                row["matches"] = result.returncode == 0 and report["status"] == "passed"
+                row["source_proof"] = report["status"]
+            else:
+                row["matches"] = report["status"] == "failed" and type_rejection(
+                    compiler, result.returncode, scalar, report["diagnostics"][0])
+            yield row
+    if compiler == "production":
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for scalar, action, replay in (("bool", "--generate", "not_run"),
+                                           ("bool", "--replay", "passed"),
+                                           ("u16", "--replay", "failed")):
+                inputs(root, scalar)
+                command = ("obligation probe.gilt --function identity --baseline base.json "
+                           f"{action} certificate --json")
+                result = run(root, tool, *command.split())
+                report = json.loads(result.stdout)
+                matches = (report["certificate_replay"] == replay and report["proof"] == "not_run"
+                           and report["execution"] == report["translation_validation"] == "not_run")
+                if scalar == "u16":
+                    error = report["diagnostic"]
+                    matches &= (result.returncode == 1 and error["code"] == "unsupported"
+                                and (error["start"], error["end"]) == (15, 18))
+                else:
+                    matches &= result.returncode == 0
+                yield case(compiler, command, scalar, "unsupported" if scalar == "u16" else "accepted",
+                           certificate_replay=report["certificate_replay"].replace("_", "-"),
+                           matches=matches, exit=result.returncode, stdout=result.stdout,
+                           stderr=result.stderr)
+
+
+def snapshot(root):
+    return {path.relative_to(root): (path.lstat().st_mode,
+            path.readlink() if path.is_symlink() else path.read_bytes() if path.is_file() else None)
+            for path in root.rglob("*")}
+
+
+def inputs(root, scalar="u8", guarded=False):
+    source = IDENTITY.replace("u8", scalar)
+    if guarded:
+        source = source.replace("ensures", "requires x < 10; ensures")
+    (root / "probe.gilt").write_text(source)
+    contract = {"parameters": [["x", scalar]], "returns": scalar,
+                "requires": ["(x < 10)"] if guarded else [], "ensures": ["(result == x)"]}
+    (root / "base.json").write_text(json.dumps({
+        "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+        "functions": {"identity": contract}}))
+
+
+BUILD = "build probe.gilt --baseline base.json"
+
+
+def rejected(compiler, tool, flags, reason, scalar="u8", guarded=False, out="candidate",
+             runtime=False):
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        if runtime:
+            (root / "probe.gilt").write_text(RUNTIME_IDENTITY)
+        else:
+            inputs(root, scalar, guarded)
+        prior = root / "release"
+        prior.mkdir()
+        for name in ("program", "program.mjs", "program.wasm", "build.json"):
+            (prior / name).write_bytes(b"previous " + name.encode())
+        before = snapshot(root)
+        command = f"{'runtime probe.gilt' if runtime else BUILD} {flags} --out {out}"
+        result = run(root, tool, *command.split())
+        unchanged = before == snapshot(root)
+        matches = result.returncode == 2 and reason in result.stderr
+        if guarded:
+            matches &= "targets: web,wasm" in result.stderr
+        if scalar == "u16":
+            error = json.loads(result.stdout)["diagnostics"][0]
+            matches = (result.returncode == 1 and error["code"] == "unsupported"
+                       and reason in error["message"] and (error["start"], error["end"]) == (15, 18))
+        return case(compiler, command, scalar, "rejected", exit=result.returncode,
+                    dialect="runtime" if runtime else "pure",
+                    source_proof="unreported" if guarded else "not-run",
+                    target=re.findall(r"--target (\S+)", flags), reason=reason,
+                    stdout=result.stdout, stderr=result.stderr, unchanged=unchanged,
+                    matches=matches and unchanged)
+
+
+def build_flags(route):
+    target, emit, backend = route.split()
+    if emit == "alias":
+        return f"--target {target} --emit exe", "native exe c"
+    flags = f"--target {target} --emit {emit}"
+    if emit != "module":
+        flags += f" --backend {backend}"
+    return flags, route
+
+
+def execute(out, route, runtime):
+    if route.startswith("native exe"):
+        result = run(out, "./program", data="" if runtime else "0 0\n0 255\n")
+        expected = "73\n" if runtime else "0\n255\n"
+    elif route == "native sharedlib c":
+        result = run(out, sys.executable, "-c", """
+import ctypes as c
+lib = c.CDLL("./libprogram.so")
+if lib.gilt_abi_version() != 2:
+    raise SystemExit(1)
+for value in (0, 255):
+    output = c.c_uint64(1)
+    if lib.gilt_v2_identity(c.byref(c.c_uint64(value)), c.c_size_t(1),
+                            c.byref(output), c.c_size_t(1)) or output.value != value:
+        raise SystemExit(1)
+""")
+        expected = ""
+    elif route.startswith("web "):
+        result = run(out, "node", "--input-type=module", "-e",
+                     "import {identity} from './program.mjs';"
+                     "if(identity(0n)!==0n || identity(255n)!==255n) process.exit(1)")
+        expected = ""
+    elif route.startswith("wasm "):
+        result = run(out, "node", "-e",
+                     "const bytes=require('fs').readFileSync('program.wasm');"
+                     "const {identity}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;"
+                     "if(identity(0)!==0 || identity(255)!==255) process.exit(1)")
+        expected = ""
+    else:
+        return "not-run"
+    return "passed" if result.returncode == 0 and result.stdout == expected else "failed"
+
+
+def publish(compiler, tool, route, runtime=False):
+    scalar = "u8"
+    if route in ALL:
+        command = f"{BUILD} --target {route} --out release"
+        outputs = INSTALLED_ALL[route] if compiler == "installed" else ALL[route]
+    elif runtime and route in ("module", "sharedlib"):
+        command = f"runtime probe.gilt --emit {route} --out release"
+        outputs = MODULES if route == "module" else ("native sharedlib c",)
+    elif runtime:
+        scalar = "u64"
+        outputs = (route,)
+        command = f"runtime probe.gilt --backend {route.split()[-1]} --out release"
+    else:
+        flags, resolved = build_flags(route)
+        outputs = (resolved,)
+        if requires_validation(compiler, resolved, runtime):
+            flags += " --require-translation-validation"
+        command = f"{BUILD} {flags} --out release"
+    row = case(compiler, command, scalar, "published",
+               dialect="runtime" if runtime else "pure", route=route, target=route.split()[0])
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        if runtime:
+            source = "program { print(73); }\n" if scalar == "u64" else RUNTIME_IDENTITY
+            (root / "probe.gilt").write_text(source)
+        else:
+            inputs(root)
+        result = run(root, tool, *command.split())
+        row.update(exit=result.returncode, stderr=result.stderr)
+        if result.returncode:
+            yield row | {"stdout": result.stdout}
+            return
+        out = root / "release"
+        try:
+            report = json.loads((out / "build.json").read_text())
+            artifacts = report["artifacts"]
+            if {a["target"] for a in artifacts} != {r.split()[0] for r in outputs}:
+                raise ValueError("unexpected published targets")
+            for resolved in outputs:
+                target = resolved.split()[0]
+                group = [a for a in artifacts if a["target"] == target]
+                checked = evidence(compiler, resolved, dict(report, artifacts=group),
+                                   runtime, route in ALL)
+                if not (out / checked["path"]).stat().st_size:
+                    raise ValueError(f"empty artifact: {checked['path']}")
+                checked["execution"] = execute(out, resolved, runtime)
+                yield row | checked | {"matches": checked["execution"] != "failed"}
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+            yield row | {"error": str(error)}
+
+
+def matrix(compiler, tool):
+    with tempfile.TemporaryDirectory() as work:
+        listing = run(work, tool, "build", "--list-targets")
+    listing.check_returncode()
+    routes = advertised(compiler, listing.stdout)
+    yield from source_cases(compiler, tool)
+    for route, status in routes.items():
+        if status == "unsupported":
+            target, emit = route.split()
+            yield rejected(compiler, tool, f"--target {target} --emit {emit}",
+                           f"unsupported target {target} with --emit {emit}")
+        elif status == "missing":
+            yield case(compiler, "build --list-targets", "u8", "published",
+                       route=route, target=route.split()[0], error="missing tools",
+                       listing=listing.stdout)
+        else:
+            yield from publish(compiler, tool, route)
+    for route in ALL:
+        if compiler == "installed" and route not in INSTALLED_ALL:
+            emit = route.split()[-1]
+            yield rejected(compiler, tool, f"--target {route}",
+                           f"unsupported target all with --emit {emit}")
+        else:
+            yield from publish(compiler, tool, route)
+    for backend in ("c", "direct"):
+        yield from publish(compiler, tool, f"native exe {backend}", runtime=True)
+    for emit in ("module", "sharedlib"):
+        if compiler == "production":
+            yield from publish(compiler, tool, emit, runtime=True)
+        else:
+            yield rejected(compiler, tool, f"--emit {emit}", "expected --out OUTPUT", runtime=True)
+    mixed = "--target web --target wasm"
+    if compiler == "production":
+        for target in ("native", "web", "wasm"):
+            yield rejected(compiler, tool, f"--target {target}",
+                           "code generation does not support `u16`", scalar="u16")
+        yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
+        conflict = "build output must be a new directory"
+    else:
+        yield rejected(compiler, tool, mixed + " --backend c", "unsupported backend c for web,wasm")
+        yield rejected(compiler, tool, "--target native --require-translation-validation",
+                       "standalone build does not support --require-translation-validation")
+        yield rejected(compiler, tool, "--target native --require-replay certificate",
+                       "unknown build option --require-replay")
+        conflict = "output already exists"
+    yield rejected(compiler, tool, mixed, conflict, out="release")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Check gilt support on Linux x86-64")
+    parser.add_argument("production", type=Path)
+    parser.add_argument("installed", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    rows = []
+    with args.out.open("x") as output:
+        for compiler in ("production", "installed"):
+            tool = getattr(args, compiler).resolve()
+            try:
+                rows.extend(matrix(compiler, tool))
+            except (ValueError, IndexError, KeyError, OSError, subprocess.SubprocessError) as error:
+                rows.append(dict(compiler=compiler, matches=False, error=str(error)))
+        json.dump(rows, output, indent=2)
+        output.write("\n")
+    return int(any(not row["matches"] for row in rows))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

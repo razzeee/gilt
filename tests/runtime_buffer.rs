@@ -44,6 +44,61 @@ fn bounded_buffer_checks_length_even_with_spare_capacity() {
 }
 
 #[test]
+fn append_grows_then_reuses_truncated_space() {
+    let dir = build(
+        r#"budget(3);
+        buffer a[1,1] {
+            a[0] = 42;
+            append(a,255) {} else { return; }
+            print(len(a)); print(capacity(a)); print(a[0]); print(a[1]);
+            truncate(a,1);
+            print(len(a)); print(capacity(a));
+            if arg(1) { print(a[1]); }
+            append(a,7) { print(a[0]); print(a[1]); } else { print("failed"); }
+        } else { return; }"#,
+    );
+    for (arg, status, expected) in [
+        ("0", 0, "2\n2\n42\n255\n1\n2\n42\n7\n"),
+        ("1", 2, "2\n2\n42\n255\n1\n2\n"),
+    ] {
+        let run = Command::new(dir.path().join("out/program"))
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(status), "{run:?}");
+        assert_eq!(run.stdout, expected.as_bytes());
+    }
+}
+
+#[test]
+fn resize_requires_an_unborrowed_live_owner() {
+    for operation in [
+        "append(a,1) {} else {}",
+        "reserve(a,0) {} else {}",
+        "truncate(a,1);",
+    ] {
+        let error = gilt::runtime::emit(&format!(
+            "program {{ budget(2); buffer a[1,2] {{
+                slice shared h = a[0,1] {{ {operation} print(h[0]); }}
+            }} else {{}} }}"
+        ))
+        .unwrap_err();
+        assert!(error.message.contains("cannot resize `a`"), "{error:?}");
+        for body in [
+            format!("let b = move(a); {operation}"),
+            format!("files(1,2) {{ {operation} }}"),
+        ] {
+            assert!(
+                gilt::runtime::emit(&format!(
+                    "program {{ budget(2); buffer a[1,2] {{ {body} }} else {{}} }}"
+                ))
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
 fn move_transfers_storage_and_requires_a_live_source_on_every_path() {
     let dir = build(
         r#"budget(2); buffer a[1,2] {
@@ -148,6 +203,7 @@ fn bounded_buffer_requires_a_budget_and_a_scoped_owner() {
         "budget(1); buffer a[1,1] { let b = a; } else {}",
         "budget(1); buffer a[1,1] { a = move(a); } else {}",
         "budget(1); buffer a[1,1] { files(1,2) { let b = move(a); } } else {}",
+        "budget(1); buffer a[1,1] { scope { spawn t(x=0) { return len(a); } } } else {}",
         "budget(2); buffer a[1,1] { buffer b = copy(a) {
             slice shared h = a[0,1] { a = move(b); print(h[0]); }
         } else {} } else {}",
@@ -189,6 +245,58 @@ fn bounded_buffer_rejects_unsupported_builds_before_publication() {
         );
         assert!(!dir.path().join("out").exists());
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn append_refusal_leaves_the_original_bytes_available_for_retry() {
+    let dir = build(
+        r#"budget(3);
+        buffer a[1,1] {
+            a[0] = 33;
+            append(a,77) { return; } else {
+                print(len(a)); print(capacity(a)); print(a[0]);
+                append(a,a[0]) { print(a[1]); return; } else { print("failed"); }
+            }
+        } else { return; }"#,
+    );
+    count_releases(&dir, &[("0", "2", "1\n1\n33\n33\n", "3 2 2\n")]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn growth_refusal_preserves_the_owner_and_allows_a_smaller_retry() {
+    let dir = build(
+        r#"budget(6);
+        buffer a[2,2] {
+            a[0] = 17; a[1] = 42;
+            reserve(a,arg(1)) { print("unexpected"); } else {
+                print(len(a)); print(capacity(a)); print(a[0]); print(a[1]);
+            }
+            let b = move(a);
+            reserve(b,2) { print(capacity(b)); } else {
+                print(len(b)); print(capacity(b)); print(b[0]); print(b[1]);
+            }
+            append(b,7) { print(len(b)); print(capacity(b)); print(b[2]); }
+            else { print("lost"); }
+            print(b[0]); print(b[1]);
+        } else { return; }
+        buffer full[0,6] { print("released"); } else { print("leaked"); }"#,
+    );
+    let success = "2\n2\n17\n42\n4\n3\n4\n7\n17\n42\nreleased\n";
+    count_releases(
+        &dir,
+        &[
+            ("18446744073709551615", "0", success, "3 3 3\n"),
+            ("3", "0", success, "3 3 3\n"),
+            (
+                "3",
+                "2",
+                "2\n2\n17\n42\n2\n2\n17\n42\n3\n3\n7\n17\n42\nreleased\n",
+                "4 3 3\n",
+            ),
+        ],
+    );
 }
 
 #[cfg(target_os = "linux")]
