@@ -1,0 +1,19 @@
+program {
+    record Item { sku: u64, count: u8 }
+    budget(27);
+    map<Item> stock[2] by sku {
+        insert(stock, Item { sku: 10, count: 0 }) {} else { return; }
+        insert(stock, Item { sku: 2, count: 7 }) {} else { return; }
+        let i = 0;
+        while i < len(stock) {
+            write(stock[i].sku);
+            write(": ");
+            print(stock[i].count);
+            i = i + 1;
+        }
+        lookup(stock, 10) as item { print(item.count); } else { print("missing"); }
+        replace(stock, Item { sku: 2, count: 8 }) as old { print(old.count); } else { return; }
+        remove(stock, 2) as removed { print(removed.count); } else { return; }
+        lookup(stock, 2) as item { print(item.count); } else { print("missing"); }
+    }
+}

@@ -242,7 +242,8 @@ struct Parser<'a> {
     budget: bool,
     buffers: Vec<String>,
     records: BTreeMap<String, lists::Record>,
-    lists: BTreeMap<String, String>,
+    lists: BTreeMap<String, lists::Collection>,
+    snapshots: BTreeMap<String, String>,
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
     loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
@@ -467,6 +468,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         buffers: Vec::new(),
         records: BTreeMap::new(),
         lists: BTreeMap::new(),
+        snapshots: BTreeMap::new(),
         moved: BTreeMap::new(),
         views: BTreeMap::new(),
         loop_origins: BTreeMap::new(),
@@ -572,6 +574,11 @@ pub(crate) fn reserved_variable(name: &str) -> bool {
     )
 }
 
+enum Binding<'a> {
+    Buffer(&'a str),
+    Snapshot(&'a str, &'a str),
+}
+
 impl Parser<'_> {
     fn error(&self, msg: &str) -> Diagnostic {
         let t = &self.tokens[self.i];
@@ -579,6 +586,18 @@ impl Parser<'_> {
     }
     fn peek(&self) -> &str {
         self.tokens[self.i].text
+    }
+    fn fresh_name(&mut self) -> Parsed<String> {
+        let name = self.peek().to_owned();
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || self.vars.contains_key(&name)
+            || self.tasks.handles.contains_key(&name)
+            || reserved_variable(&name)
+        {
+            return Err(self.error("expected a fresh variable name"));
+        }
+        self.i += 1;
+        Ok(name)
     }
     fn eat(&mut self, s: &str) -> bool {
         if self.peek() != s {
@@ -740,19 +759,29 @@ impl Parser<'_> {
         self.reachable = reachable;
         Ok(body)
     }
-    fn branches(&mut self, at: usize, buffer: Option<&str>) -> Parsed<(Block, Option<Block>)> {
+    fn branches(
+        &mut self,
+        at: usize,
+        binding: Option<Binding<'_>>,
+    ) -> Parsed<(Block, Option<Block>)> {
         let entry = self.views.clone();
         let moved = self.moved.clone();
         let outer_branch = self.branch.replace(at);
         let reachable = self.reachable;
-        if let Some(name) = buffer {
+        if let Some(Binding::Buffer(name)) = binding {
             self.vars.insert(name.into(), 0);
             self.buffers.push(name.into());
+        } else if let Some(Binding::Snapshot(name, element)) = binding {
+            self.vars.insert(name.into(), 1);
+            self.snapshots.insert(name.into(), element.into());
         }
         let yes = self.block()?;
-        if let Some(name) = buffer {
+        if let Some(Binding::Buffer(name)) = binding {
             self.buffers.pop();
             self.moved.remove(name);
+            self.vars.remove(name);
+        } else if let Some(Binding::Snapshot(name, _)) = binding {
+            self.snapshots.remove(name);
             self.vars.remove(name);
         }
         let then_reachable = std::mem::replace(&mut self.reachable, reachable);
@@ -805,9 +834,9 @@ impl Parser<'_> {
         let source = self.peek().to_owned();
         let site = self.tokens[self.i].start;
         self.check_buffer(&source)?;
-        let element = self.lists.get(&source).cloned();
-        if !fresh && self.lists.get(&name) != element.as_ref() {
-            return Err(self.error("move requires the same buffer or list type"));
+        let collection = self.lists.get(&source).cloned();
+        if !fresh && self.lists.get(&name) != collection.as_ref() {
+            return Err(self.error("move requires the same buffer or list type, or maps with the same record and key field"));
         }
         if source == name {
             return Err(self.error("cannot move a buffer into itself"));
@@ -826,8 +855,8 @@ impl Parser<'_> {
             format!("free(v_{name}); remaining+=cap_{name};")
         };
         self.moved.insert(source.clone(), site);
-        if let Some(element) = element {
-            self.lists.insert(name.clone(), element);
+        if let Some(collection) = collection {
+            self.lists.insert(name.clone(), collection);
             if fresh {
                 code += "U ";
             }
@@ -853,8 +882,8 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         if self.lists.contains_key(&name) {
             return self.edit_list(op, at, name, site);
         }
-        if matches!(op, "replace" | "remove") {
-            return Err(self.error("expected a typed list"));
+        if matches!(op, "replace" | "remove" | "insert" | "lookup") {
+            return Err(self.error("expected a typed list or map"));
         }
         let value = self.expr(1)?;
         self.expect(")")?;
@@ -939,7 +968,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         }
         if matches!(
             op.as_str(),
-            "append" | "reserve" | "truncate" | "replace" | "remove"
+            "append" | "reserve" | "truncate" | "replace" | "remove" | "insert" | "lookup"
         ) && self.tokens[self.i + 1].text == "("
         {
             return self.resize_buffer(&op, at);
@@ -1204,7 +1233,9 @@ Walk tree=walk({i}ULL);
         let code = if self.eat("let")
             || self.eat("bytes")
             || self.eat("slice")
-            || (op == "list" && self.tokens[self.i + 1].text == "<" && self.eat("list"))
+            || (matches!(op.as_str(), "list" | "map")
+                && self.tokens[self.i + 1].text == "<"
+                && self.eat(&op))
             || (op == "buffer" && !self.vars.contains_key(&op) && self.eat("buffer"))
         {
             let shared =
@@ -1212,7 +1243,7 @@ Walk tree=walk({i}ULL);
             if shared {
                 self.i += 1;
             }
-            let element = if op == "list" {
+            let element = if matches!(op.as_str(), "list" | "map") {
                 self.expect("<")?;
                 let element = self.peek().to_owned();
                 if !self.records.contains_key(&element) {
@@ -1224,17 +1255,9 @@ Walk tree=walk({i}ULL);
             } else {
                 None
             };
-            let name = self.peek().to_owned();
-            if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                || self.vars.contains_key(&name)
-                || self.tasks.handles.contains_key(&name)
-                || reserved_variable(&name)
-            {
-                return Err(self.error("expected a fresh variable name"));
-            }
-            self.i += 1;
+            let name = self.fresh_name()?;
             if let Some(element) = element {
-                return self.list(name, element);
+                return self.list(name, element, op == "map");
             }
             if op == "let"
                 && self.peek() == "="
@@ -1272,7 +1295,7 @@ Walk tree=walk({i}ULL);
                     self.expect("]")?;
                     (len.to_string(), cap.to_string(), String::new())
                 };
-                let (yes, no) = self.branches(at, Some(&name))?;
+                let (yes, no) = self.branches(at, Some(Binding::Buffer(&name)))?;
                 let no =
                     no.ok_or_else(|| self.error("expected `else` for buffer creation failure"))?;
                 let code = format!(
@@ -1460,6 +1483,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 return Err(self.error("cannot write through a shared slice"));
             }
             let dst = self.variable()?;
+            if self.snapshots.contains_key(&op) {
+                return Err(self.error("map snapshots are read-only"));
+            }
             if matches!(dst, Expr::ListField(..)) {
                 return Err(self.error("use replace to update a list item"));
             }
@@ -1490,6 +1516,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     fn list_element(&self, name: &str) -> Option<&String> {
         self.lists
             .get(name)
+            .map(|collection| &collection.element)
             .or_else(|| self.views.get(name)?.element.as_ref())
     }
 
@@ -1703,10 +1730,21 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if len == 0 && !buffer {
             return Ok(Expr::Var(name));
         }
-        self.expect("[")?;
-        let index = self.expr(1)?;
-        self.expect("]")?;
-        if let Some(element) = self.list_element(&name).cloned() {
+        let snapshot = self.snapshots.contains_key(&name);
+        let index = if snapshot {
+            Expr::Number(0)
+        } else {
+            self.expect("[")?;
+            let index = self.expr(1)?;
+            self.expect("]")?;
+            index
+        };
+        if let Some(element) = self
+            .snapshots
+            .get(&name)
+            .or_else(|| self.list_element(&name))
+            .cloned()
+        {
             self.expect(".")?;
             let record = &self.records[&element];
             let &(offset, width) = record
@@ -1714,7 +1752,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 .get(self.peek())
                 .ok_or_else(|| self.error(&format!("unknown field of `{element}`")))?;
             self.i += 1;
-            let index = if buffer {
+            let index = if buffer || snapshot {
                 index
             } else {
                 Expr::Offset(Box::new(index), name.clone())
@@ -1812,12 +1850,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.i += 1;
             self.expect(")")?;
             if op == "capacity"
-                && let Some(element) = self.lists.get(&name)
+                && let Some(collection) = self.lists.get(&name)
             {
                 return Ok(Expr::Binary(
                     "/".into(),
                     Box::new(Expr::BufferSize(name, "cap")),
-                    Box::new(Expr::Number(self.records[element].size as u64)),
+                    Box::new(Expr::Number(self.records[&collection.element].size as u64)),
                 ));
             }
             return Ok(Expr::BufferSize(

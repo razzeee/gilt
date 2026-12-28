@@ -822,6 +822,14 @@ growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
 list slice only between lists of the same record type. Finish using the
 slice before editing or moving either list. Lists require an unverified C build.
 
+For integer keys, run `gilt runtime examples/inventory-map.gilt --backend c
+--out inventory`. Use `map<Item> stock[item_limit] by sku` with the same
+budget and slice rules as lists. `insert(stock, Item { ... })` requires a
+new key. `lookup(stock, key) as item`, `replace(stock, Item { ... }) as old`
+and `remove(stock, key) as old` bind a read-only copy of the previous record
+on success. Handle failure with `else` on every operation. A stored zero
+succeeds on lookup. Traverse `stock[i]` by position in ascending key order.
+
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
 at offset 8. Use the slice for reads and writes while the borrow is active.
