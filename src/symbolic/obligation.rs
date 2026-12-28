@@ -72,7 +72,7 @@ fn reconstruct(
     let mut program = syntax::parse(source).map_err(&mut explain)?;
     engine::validate(&mut program).map_err(&mut explain)?;
     program
-        .reject_u16("proof obligation")
+        .reject_uncompiled_integers("proof obligation")
         .map_err(&mut explain)?;
     baseline::compare(&program, reviewed).map_err(explain)?;
     let index = program

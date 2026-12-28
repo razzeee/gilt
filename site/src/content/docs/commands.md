@@ -119,7 +119,7 @@ fn packet(length: u16) -> bool
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
-Compiled targets do not support `u16` yet.
+Compiled targets reject `u16` and `u32`.
 
 Replace the function with this one and run `gilt prove packet.gilt`:
 
@@ -135,6 +135,23 @@ fn packet(length: u16) -> u16
 The proof checks every length. The contract can compute 65536, and the
 body skips the increment at 65535. Replace the body with `{ length + 1 }`
 and run the proof again. It reports overflow at `length = 65535`.
+
+For a 32-bit field, save this as `field.gilt`:
+
+```gilt
+fn field(x: uint32) -> u32
+    ensures result == x;
+{
+    if x == 0 { 0 } else { x }
+}
+
+test maximum { field(4294967295) == 4294967295 }
+```
+
+`gilt samples field.gilt` checks the maximum. `gilt prove field.gilt`
+checks the contract for every `u32` value. `uint32` names the same type.
+`gilt check field.gilt` reports the exhaustive check as inconclusive
+because even one `u32` input exceeds the limit.
 
 ## Verify against a reviewed revision
 
@@ -386,7 +403,7 @@ belongs to.
 
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions. `step(state, event)` returns the next state.
-Use `u8`, `u16`, `u64` or `bool` for each input and omit recursion. The command
+Use `u8`, `u16`, `u32`, `u64` or `bool` for each input and omit recursion. The command
 checks that at least one initial state exists and every initial state
 satisfies the invariant. At least one invariant state must admit an event.
 For each admitted pair, `step` must meet its preconditions, execute safely
@@ -417,6 +434,11 @@ protects `eligible`, `funded` and `positive`. Changing `amount > 0` to
 rewrite the debit and credit bodies if they satisfy the reviewed contracts.
 Each contract separately requires an unauthorized transfer to leave the
 balance unchanged.
+
+An older snapshot can label both an integer and a record or enum `u16` or
+`u32`. If gilt reports `review-required` because the type is ambiguous,
+check each use in the original reviewed revision. Approve a new snapshot
+from that revision before checking the edit.
 
 ## Try faulty withdrawals
 
@@ -1426,6 +1448,31 @@ handles a capacity above the remaining budget or an allocator failure.
 Leaving the success block releases its storage, including on `return;`.
 Dynamic buffers do not support `--verify` or `--backend direct`.
 
+To retry a smaller request, run this example:
+
+```sh
+cat > grow.gilt <<'EOF'
+program {
+    budget(5);
+    buffer b[2,2] {
+        reserve(b,2) {} else {
+            print(len(b));
+            append(b,42) { print(b[2]); } else { return; }
+        }
+        truncate(b,1);
+        print(capacity(b));
+    } else { return; }
+}
+EOF
+gilt runtime grow.gilt --backend c --out grow
+./grow/program
+```
+
+The program prints `2`, `42` and `3`. Reserving two more bytes requires
+six bytes during the copy: two for the old buffer and four for the new one.
+The failed request leaves the length at two. Appending one byte fits the
+five-byte budget. Truncation keeps the new capacity of three.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:
@@ -1451,8 +1498,37 @@ gilt runtime child.gilt --out child
 The program prints `42` and then `40`. Each spawn copies its `u64` input
 before the parent changes `n`. The single worker runs `answer` at its
 join. Before `return;` ends the program, it runs `pending` and discards
-its result. Normal scope exit and runtime errors also drain unjoined
-children in creation order. The first runtime error determines the message.
+its result. Normal scope exit runs pending children in creation order.
+
+Inside a child, `yield;` lets the oldest pending sibling run. A later
+join reads that sibling's result without repeating its work. If the
+parent or a child fails, the worker cancels pending and suspended children.
+Output already written stays visible. The program exits with status 2
+and reports the first error on stderr, followed by each child's outcome
+in spawn order, starting at task 0.
+
+```sh
+cat > failure.gilt <<'EOF'
+program {
+    scope {
+        spawn waiting(x = 1) { print(x); yield; print(9); return x; }
+        spawn bad(x = 0) { return 1 / x; }
+        spawn pending(x = 3) { print(x); return x; }
+    }
+}
+EOF
+gilt runtime failure.gilt --out failure
+./failure/program
+```
+
+Only `1` reaches stdout. The division by zero stops `waiting` at its
+yield and prevents `pending` from starting. The outcomes are `cancelled`,
+`failed` and `cancelled`.
+
+The parent can call `cancel(pending);` directly in the scope before
+joining that handle. A pending child never starts. Repeated requests
+have no effect, and a completed child keeps its result. Scope cleanup
+skips cancelled children. Joining a cancelled child raises `task cancelled`.
 
 A child can print, write or assert before returning one `u64`. Put each
 spawn and join directly inside the same scope. You cannot store a handle

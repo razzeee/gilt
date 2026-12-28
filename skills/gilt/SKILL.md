@@ -139,7 +139,10 @@ Use `gilt workspace` for modules with imports.
   and definitions used by contracts must stay fixed. Both policies report
   public layout changes and name direct callers in the candidate.
   Both resolve calls and local types against the reviewed source, even
-  for old snapshots. A function named `invariant` requires induction.
+  for old snapshots. If `review-required` reports an ambiguous `u16` or
+  `u32` layout, check the original reviewed source. Never generate a
+  replacement baseline from the candidate.
+  A function named `invariant` requires induction.
   Keep `initial`, `invariant`, `admitted` and their helpers fixed.
   For exact review, add `--out DIR` with `--require-replay FILE` or
   `--backend direct --require-translation-validation` to require build
@@ -251,13 +254,16 @@ together can create at most 256 instances.
 
 Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
 and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
-accepts `u16` and its alias `uint16`. Run
-`gilt fmt` to restore the short names. It keeps `uint16` when a record or
-enum is named `u16`. `boolean` is an identifier.
+accepts `u16` and `u32` with aliases `uint16` and `uint32`. Run
+`gilt fmt` to restore the short names. It keeps the alias when a record or
+enum has the short name. Contract snapshots keep the alias when a layout
+in the same review would otherwise have the same name. `boolean` is an identifier.
 One `u16` input uses all 65,536 exhaustive assignments before preconditions
 apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
-the sum to a `u16` parameter. Compiled targets do not support `u16`.
+the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
+`gilt prove` for the full range of 0 through 4294967295. Compiled targets
+reject `u16` and `u32`.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -334,6 +340,21 @@ empty label. Both index a list of quoted ASCII labels by a `u8` or a bool
 with false first. A missing label throws before the DOM changes. Boolean
 policies also support `hidden` and `aria_pressed` without a list. The source
 proof covers the policy. Check the labels and DOM effects separately.
+
+In a web-only build, group form fields in one view:
+
+```gilt
+view search = { query: value, busy: disabled, title: text, notice: status };
+```
+
+Pass a record of DOM elements to `search(nodes)` to read the four fields.
+Use a text input or textarea for `query`, a button for `busy` and separate
+paragraphs for `title` and `notice`. To update them together, call
+`search(nodes, {query: "東京", busy: true, title: "Results", notice: "Loading"})`.
+The view checks every target and value before writing. `disabled` takes a
+boolean. Other fields take Unicode scalar strings. `text` and `status` write
+`textContent`. `status` also sets `role="status"`. Give the paragraph this
+role in the initial markup so assistive technology can observe the first update.
 
 For a web-only build, put these declarations in `bindings.gilt`:
 
@@ -528,9 +549,15 @@ With the Cargo compiler and the default `gilt runtime` backend, use
 inside `program`. It prints `42`. Spawn copies one `u64` into a child.
 The child can print, write or assert before returning one `u64`. Use
 `spawn` and `let name = join(handle);` directly in the scope. A handle
-cannot leave the scope or be joined twice. The single worker runs each
-child at join or drains it in creation order on fallthrough, `return;`
-or a runtime error. A scope accepts up to 64 children. Keep scopes and
+cannot leave the scope or be joined twice. The single worker runs a
+child at join. Inside a child, `yield;` runs the oldest pending sibling.
+Use `cancel(h);` directly in the scope before join to stop a pending
+child. Completed results survive cancellation. Joining a cancelled
+child raises `task cancelled`.
+Fallthrough and `return;` drain pending children in creation order.
+The first runtime error cancels pending and suspended children. The
+program reports the error and each outcome in spawn order on stderr,
+then exits with status 2. A scope accepts up to 64 children. Keep scopes and
 input readers separate. Nested scopes and `--verify` are unsupported.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
@@ -602,7 +629,7 @@ adds a newline. Test actual stdout and error exits independently.
 Use the production compiler with Z3 for `gilt induction FILE --json`.
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions and `step(state, event)` as the next state. Use
-nonrecursive functions and `bool`, `u8`, `u16` or `u64` states and events. Review the
+nonrecursive functions and `bool`, `u8`, `u16`, `u32` or `u64` states and events. Review the
 predicates independently. The command trusts the policy in this file.
 
 Require both `initial` and `step` to pass. Check the counterexample before
@@ -695,6 +722,11 @@ After the last slice use, `let next = move(b);` transfers ownership.
 Use `b = move(next);` to restore `b` before reading it again. The current
 owner releases storage on block exit or return. For an independent copy
 use `buffer other = copy(b) { other[0] = 1; } else { print("refused"); }`.
+After the last slice use, `reserve(b,3) {} else { return; }` makes room
+for three more bytes. `append(b,42) {} else { return; }` adds one byte.
+Growth charges both allocations during the copy. On refusal, `len(b)`,
+`capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
+one byte without reducing capacity.
 Use fixed buffers for `--verify` and `--backend direct`.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.

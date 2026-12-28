@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Freeze quantified proof cases
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Report time, memory, first failure and unresolved answers.
-- [ ] Force a timeout and a malformed response. Preserve both outcomes without ranking either as a completed proof.
+- [x] Report time, memory, first failure and unresolved answers.
+- [x] Force a timeout and a malformed response. Preserve both outcomes without ranking either as a completed proof.

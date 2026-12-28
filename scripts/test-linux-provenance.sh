@@ -17,13 +17,25 @@ ssh-keygen -Y sign -f "$work/publisher" -n gilt-release "$archive.json"
 
 verify() {
     python3 scripts/verify_linux.py "$archive" --allowed-signers "$work/allowed_signers" \
-        --revision "$revision" --host "$host"
+        --revision "$revision" --host "$host" "$@"
 }
 
 verify
 
+prefix="$work/user prefix"
+manual="$work/manual extraction"
+mkdir -m 700 "$prefix" "$manual"
+verify --prefix "$prefix"
+cp "$source_archive.sha256" "$archive.sha256"
+(cd "$work" && sha256sum -c *.sha256)
+tar -xzf "$archive" -C "$manual"
+name=$(basename "$archive" .tar.gz)
+diff -r "$manual/$name" "$prefix/$name"
+"$prefix/$name/gilt" --version
+"$manual/$name/gilt" --version
+
 reject() {
-    if verify >"$work/error" 2>&1; then
+    if verify "${@:2}" >"$work/error" 2>&1; then
         echo "Accepted $1" >&2
         exit 1
     fi
@@ -34,6 +46,9 @@ ssh-keygen -q -t ed25519 -N '' -C other -f "$work/other"
 mv "$work/allowed_signers" "$work/trusted"
 printf 'gilt %s\n' "$(cat "$work/other.pub")" > "$work/allowed_signers"
 reject "publisher signature verification failed"
+mkdir -m 700 "$work/rejected"
+reject "publisher signature verification failed" --prefix "$work/rejected"
+test ! -e "$work/rejected/$name"
 mv "$work/trusted" "$work/allowed_signers"
 revision=0000000000000000000000000000000000000000 reject "revision mismatch"
 host=aarch64-unknown-linux-gnu reject "host mismatch"
