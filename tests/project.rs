@@ -518,6 +518,98 @@ fn named_examples_and_stale_failures() {
 }
 
 #[test]
+fn protocol_field_preserves_the_full_u32_range() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    let source = "fn read(uint32: uint32) -> u32 ensures result == uint32; { uint32 }
+        fn field(x: u32) -> uint32
+            ensures result == x;
+            ensures result + 1 <= 4294967296;
+        { if x == 0 { 0 } else { read(x) } }
+        test u32 { field(4294967295) == 4294967295 && field(0) == 0 }";
+    fs::write(&file, source).unwrap();
+    run(dir, "samples src/main.gilt", 0);
+    for mode in ["", "--modular"] {
+        run(dir, &format!("prove src/main.gilt {mode} --json"), 0);
+    }
+    let report = json(dir, "exhaustive", 3);
+    assert_stream(dir, "exhaustive", 3, &report);
+    let total = usize::try_from(4294967296_u64).unwrap_or(usize::MAX);
+    assert!(
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "exhaustive"
+                && r["total_inputs"] == total
+                && r["admitted_inputs"] == 0),
+        "{report}"
+    );
+    run(dir, "fmt src/main.gilt", 0);
+    run(dir, "fmt src/main.gilt --check", 0);
+    let formatted = fs::read_to_string(&file).unwrap();
+    assert!(
+        formatted.contains("fn read(uint32: u32) -> u32"),
+        "{formatted}"
+    );
+    fs::write(
+        &file,
+        source.replace("field(4294967295)", "field(4294967296)"),
+    )
+    .unwrap();
+    let report: Value = serde_json::from_str(&run(dir, "samples src/main.gilt --json", 1)).unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "type", "{report}");
+    assert!(error["message"].as_str().unwrap().contains("4294967295"));
+}
+
+#[test]
+fn protocol_field_replays_out_of_range_u32_contract_calls() {
+    let d = tempfile::tempdir().unwrap();
+    let source = "fn read(x: u32) -> u32 ensures result == x; { x }
+        fn next(x: uint32) -> bool
+            ensures read(x + 1) > x;
+        { true }";
+    fs::write(d.path().join("field.gilt"), source).unwrap();
+    for mode in ["", "--modular"] {
+        let report: Value = serde_json::from_str(&run(
+            d.path(),
+            &format!("prove field.gilt {mode} --json"),
+            1,
+        ))
+        .unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "argument-range", "{report}");
+        assert_eq!(error["counterexample"]["x"], 4294967295_u64);
+        assert_eq!(report["functions"][1]["counterexample_replayed"], true);
+    }
+}
+
+#[test]
+fn protocol_field_rejects_u32_codegen_at_first_use() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    let source = "fn field(x: uint32) -> u32 { x }";
+    fs::write(dir.join("field.gilt"), source).unwrap();
+    run(dir, "baseline field.gilt --out reviewed.json", 0);
+    for target in ["native", "web", "wasm"] {
+        let report: Value = serde_json::from_str(&run(
+            dir,
+            &format!("build field.gilt --baseline reviewed.json --target {target} --out app"),
+            1,
+        ))
+        .unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "unsupported", "{report}");
+        assert!(error["message"].as_str().unwrap().contains("u32"));
+        assert_eq!(error["start"], source.find("uint32").unwrap());
+        assert_eq!(error["end"], source.find("uint32").unwrap() + 6);
+        assert!(!dir.join("app").exists());
+    }
+}
+
+#[test]
 fn packet_length_exhausts_the_unsigned_16_bit_domain() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();

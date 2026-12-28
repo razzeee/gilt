@@ -54,9 +54,9 @@ fn error(expr: &Expr, code: &str, message: impl Into<String>) -> Diagnostic {
 fn merge(a: Type, b: Type) -> Option<Type> {
     if a == b {
         Some(a)
-    } else if a == Type::Int && matches!(b, Type::U8 | Type::U16 | Type::U64) {
+    } else if a == Type::Int && b.is_unsigned() {
         Some(b)
-    } else if b == Type::Int && matches!(a, Type::U8 | Type::U16 | Type::U64) {
+    } else if b == Type::Int && a.is_unsigned() {
         Some(a)
     } else {
         None
@@ -82,7 +82,7 @@ impl Signatures<'_> {
         parameter(ty)
             || matches!(ty, Type::Enum(id) if self.enums[id].builtin
             && self.enums[id].variants.iter().filter_map(|v| v.payload)
-                .all(|t| parameter(t) || matches!(t, Type::Bool | Type::U8 | Type::U16 | Type::U64)))
+                .all(|t| parameter(t) || t.scalar().is_some()))
     }
 }
 
@@ -104,8 +104,7 @@ fn infer(
         )
     };
     let width_error = |expected: Type, actual: Type, value: &Expr| {
-        let integer = |ty| matches!(ty, Type::U8 | Type::U16 | Type::U64);
-        (expected != actual && integer(expected) && integer(actual)).then(|| {
+        (expected != actual && expected.is_unsigned() && actual.is_unsigned()).then(|| {
             let max = expected.maximum().unwrap();
             error(
                 value,
@@ -147,7 +146,7 @@ fn infer(
                 return Err(error(input, "type", "field selection requires a record"));
             };
             let ty = records::field_type(&program.records[id], field)?;
-            if spec && matches!(ty, Type::U8 | Type::U16 | Type::U64) {
+            if spec && ty.is_unsigned() {
                 Type::Int
             } else {
                 ty
@@ -201,7 +200,7 @@ fn infer(
             let ty = env.get(name).copied().ok_or_else(|| {
                 Diagnostic::new("name", format!("unknown variable `{name}`"), start, end)
             })?;
-            if spec && matches!(ty, Type::U8 | Type::U16 | Type::U64) {
+            if spec && ty.is_unsigned() {
                 Type::Int
             } else {
                 ty
@@ -270,7 +269,7 @@ fn infer(
                     return Err(mismatch());
                 }
             }
-            if spec && matches!(function.returns, Type::U8 | Type::U16 | Type::U64) {
+            if spec && function.returns.is_unsigned() {
                 Type::Int
             } else {
                 function.returns
