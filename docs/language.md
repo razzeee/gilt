@@ -30,8 +30,8 @@ supports file I/O and scoped byte slices. `buf[start,count]` evaluates both
 expressions once when the slice opens. The count must be positive and the
 entire range must fit. The compiler rejects invalid literal ranges. It checks
 dynamic ranges at runtime and proves them when you use `--verify`.
-Two slices of the same parent may overlap only if both use `slice shared`.
-This overlap check applies until the closing brace. A shared slice blocks
+Two live slices of the same parent may overlap only if both use `slice shared`.
+After the last use you can borrow the same range again. A shared slice blocks
 writes through its parent. An exclusive slice also blocks parent reads.
 You can derive a slice from another slice. Its range is relative to the
 parent and must fit inside it. A shared parent permits only shared slices.
@@ -46,7 +46,9 @@ after the `if`. You cannot return from a parallel `files` block.
 
 Use `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
 to select a range. The native C runtime evaluates `flag` once and evaluates
-only the selected start and count, once each. Both owners stay protected
+only the selected start and count, once each. If overlap depends on the
+choice, the runtime compares the selected range with each conflicting live
+slice on the same buffer. Both owners stay protected
 until the last use. Inside the block, `s = b[0,1];` replaces the borrow.
 After a branch, the compiler checks every range that can reach the next
 use. A replacement owner must already be in scope when `s` opens. Close

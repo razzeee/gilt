@@ -838,14 +838,17 @@ Guard a split with `if i > 0 && i < 256` before borrowing `buf[0,i]`
 and `buf[i,256-i]`. Both slices must be nonempty and inside the buffer.
 You can open another slice of the same buffer if their ranges are disjoint.
 `slice shared header = buf[0,16] { print(header[0]); }` borrows read-only.
-Slices of the same parent can overlap only if both are shared.
+Live slices of the same parent can overlap only if both are shared.
+After the last use, you can borrow the same range again inside the block.
 `slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
 to `header`. A shared parent allows only shared slices.
 
 In ordinary native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
-evaluates only the chosen range. Keep both owners available until the last
-use. Reassign with `s = b[0,1];` inside the block after closing any derived
-slices. The new owner must be in scope when `s` opens. `--verify` rejects
+evaluates only the chosen range. If overlap depends on the choice, the
+program checks the selected buffer and range on entry. Keep both owners
+available until the last use. Reassign with `s = b[0,1];` inside the block
+after closing any derived slices. The new owner must be in scope when
+`s` opens. `--verify` rejects
 selection and reassignment.
 
 You can write through the owner after
