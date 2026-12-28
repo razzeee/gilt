@@ -27,6 +27,26 @@ fn reviewed_program(source: &str, examples: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn integer_aliases_pass_review_but_require_short_formatted_names() {
+    let d = reviewed_program(
+        "fn echo(x:u8)->u8 ensures result == x; {x} test zero {echo(0) == 0}",
+        "test max {echo(255) == 255}",
+    );
+    let dir = d.path();
+    let path = dir.join("src/main.gilt");
+    let original = fs::read_to_string(&path).unwrap();
+    let aliases = original.replacen("u8", "byte", 1).replace("u8", "uint8");
+    fs::write(&path, &aliases).unwrap();
+    let text = review(dir, VERIFY, 1);
+    assert!(text.contains("passed  baseline"), "{text}");
+    assert!(text.contains("failed  fmt"), "{text}");
+    assert!(text.contains("`u8` for `byte` and `uint8`"), "{text}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), aliases);
+    fs::write(&path, original.replace("u8", "u64")).unwrap();
+    assert!(run(dir, VERIFY, 1).contains("failed  baseline"));
+}
+
+#[test]
 fn independent_examples_construct_records_and_locate_callee_errors() {
     let source = "record Item { count:u8 }
         fn more(n:u8)->Item {Item {count:n+1}}

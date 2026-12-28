@@ -716,7 +716,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     }
     let source = fs::read_to_string(&args[1])?;
     if command == "fmt" {
-        let formatted = match syntax::format(&source) {
+        let (formatted, hint) = match syntax::format_with_hint(&source) {
             Ok(s) => s,
             Err(e) => {
                 let mut r = Report::default();
@@ -728,6 +728,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         if flag == Some("--check") {
             if source != formatted {
                 eprintln!("{} needs formatting", args[1]);
+                if let Some(d) = hint {
+                    show_diagnostic(&args[1], &source, &d, "error");
+                }
                 return Ok(false);
             }
         } else if source != formatted {

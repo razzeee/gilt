@@ -688,13 +688,13 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             .map(|r| crate::comment_lint::original(file, r))
             .transpose()?;
         if verify || cmd == "fmt" {
-            match syntax::format(&source) {
+            match syntax::format_with_hint(&source) {
                 Err(d) => out.diagnostic(name, &source, &d, false),
-                Ok(text) if text == source => out.status("fmt", name, "passed"),
-                Ok(text) if syntax::format(&text).ok().as_ref() != Some(&text) => {
+                Ok((text, _)) if text == source => out.status("fmt", name, "passed"),
+                Ok((text, _)) if syntax::format(&text).ok().as_ref() != Some(&text) => {
                     return Err("formatter is not idempotent".into());
                 }
-                Ok(text) if o.has("--diff") => {
+                Ok((text, _)) if o.has("--diff") => {
                     let diff = format!(
                         "--- {name}\n+++ {name}\n@@ -1,{} +1,{} @@\n-{}\n+{}",
                         source.lines().count(),
@@ -704,8 +704,13 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                     );
                     out.event(json!({"phase":"fmt","status":"different","id":name,"detail":diff}));
                 }
-                Ok(_) if verify || o.has("--check") => out.status("fmt", name, "failed"),
-                Ok(text) => edits.push((file.clone(), text)),
+                Ok((_, hint)) if verify || o.has("--check") => {
+                    if let Some(d) = hint {
+                        out.diagnostic(name, &source, &d, false);
+                    }
+                    out.status("fmt", name, "failed");
+                }
+                Ok((text, _)) => edits.push((file.clone(), text)),
             }
             if cmd == "fmt" {
                 continue;
