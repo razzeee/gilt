@@ -32,47 +32,62 @@ enum Layout {
     Enum(Vec<String>),
 }
 
+fn reviewed_name<T>(program: &Program, ty: Type, layouts: &BTreeMap<String, T>) -> String {
+    let name = program.type_name(ty);
+    if matches!(ty, Type::Record(_) | Type::Enum(_)) || !layouts.contains_key(&name) {
+        return name;
+    }
+    ty.name_with(&program.records, &program.enums, |s| {
+        layouts.contains_key(s)
+    })
+}
+
 fn layouts(program: &Program, types: impl Iterator<Item = Type>) -> BTreeMap<String, Layout> {
-    let mut result = BTreeMap::new();
+    let mut reachable = BTreeMap::new();
     let mut pending: Vec<_> = types.collect();
     while let Some(ty) = pending.pop() {
         if !matches!(ty, Type::Record(_) | Type::Enum(_)) {
             continue;
         }
         let name = program.type_name(ty);
-        if result.contains_key(&name) {
+        if reachable.insert(name.clone(), ty).is_some() {
             continue;
         }
         if let Some(arguments) = program.type_arguments.get(&name) {
             pending.extend(arguments);
         }
+        match ty {
+            Type::Record(id) => pending.extend(program.records[id].fields.iter().map(|f| f.value)),
+            Type::Enum(id) => {
+                pending.extend(program.enums[id].variants.iter().filter_map(|v| v.payload))
+            }
+            _ => unreachable!(),
+        }
+    }
+    let mut result = BTreeMap::new();
+    for (name, &ty) in &reachable {
+        let type_name = |t| reviewed_name(program, t, &reachable);
         let layout = match ty {
             Type::Record(id) => Layout::Record(
                 program.records[id]
                     .fields
                     .iter()
-                    .map(|f| {
-                        pending.push(f.value);
-                        format!("{}: {}", f.name, program.type_name(f.value))
-                    })
+                    .map(|f| format!("{}: {}", f.name, type_name(f.value)))
                     .collect(),
             ),
             Type::Enum(id) => Layout::Enum(
                 program.enums[id]
                     .variants
                     .iter()
-                    .map(|case| {
-                        pending.extend(case.payload);
-                        match case.payload {
-                            Some(t) => format!("{}({})", case.name, program.type_name(t)),
-                            None => case.name.clone(),
-                        }
+                    .map(|case| match case.payload {
+                        Some(t) => format!("{}({})", case.name, type_name(t)),
+                        None => case.name.clone(),
                     })
                     .collect(),
             ),
             _ => unreachable!(),
         };
-        result.insert(name, layout);
+        result.insert(name.clone(), layout);
     }
     result
 }
@@ -249,16 +264,17 @@ pub fn snapshot(program: &Program) -> Baseline {
             .functions
             .iter()
             .map(|f| {
+                let layouts = layouts(program, f.params.iter().map(|p| p.1).chain([f.returns]));
                 (
                     f.name.clone(),
                     Contract {
                         parameters: f
                             .params
                             .iter()
-                            .map(|(n, t)| (n.clone(), program.type_name(*t)))
+                            .map(|(n, t)| (n.clone(), reviewed_name(program, *t, &layouts)))
                             .collect(),
-                        returns: program.type_name(f.returns),
-                        layouts: layouts(program, f.params.iter().map(|p| p.1).chain([f.returns])),
+                        returns: reviewed_name(program, f.returns, &layouts),
+                        layouts,
                         requires: f.requires.iter().map(ToString::to_string).collect(),
                         ensures: f.ensures.iter().map(ToString::to_string).collect(),
                         decreases: f.decreases.clone(),
@@ -305,19 +321,21 @@ fn pin(
                     Kind::Construct(case, _) => format!("constructor:{}", case.tag()),
                     _ => return,
                 };
-                targets.push((
-                    target,
-                    node.ty.map(|ty| program.type_name(ty)).unwrap_or_default(),
-                ));
+                targets.push((target, node.ty));
             });
         }
-        bindings.insert(
-            f.name.clone(),
-            Bindings {
-                targets,
-                layouts: layouts(&program, types.into_iter()),
-            },
-        );
+        let layouts = layouts(&program, types.into_iter());
+        let targets = targets
+            .into_iter()
+            .map(|(target, ty)| {
+                (
+                    target,
+                    ty.map(|t| reviewed_name(&program, t, &layouts))
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        bindings.insert(f.name.clone(), Bindings { targets, layouts });
     }
     baseline.bindings = Some(bindings);
     baseline.definitions = Some(bodies);

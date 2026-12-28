@@ -10,6 +10,7 @@ pub use records::{Field, Record, RecordExpr};
 pub enum Scalar {
     U8,
     U16,
+    U32,
     U64,
     Bool,
 }
@@ -19,6 +20,7 @@ impl From<Scalar> for Type {
         match s {
             Scalar::U8 => Self::U8,
             Scalar::U16 => Self::U16,
+            Scalar::U32 => Self::U32,
             Scalar::U64 => Self::U64,
             Scalar::Bool => Self::Bool,
         }
@@ -59,6 +61,7 @@ impl Case {
 pub enum Type {
     U8,
     U16,
+    U32,
     U64,
     Bool,
     Option(Scalar),
@@ -74,6 +77,7 @@ impl Display for Type {
         f.write_str(match self {
             Self::U8 => "u8",
             Self::U16 => "u16",
+            Self::U32 => "u32",
             Self::U64 => "u64",
             Self::Bool => "bool",
             Self::Record(id) => return write!(f, "record#{id}"),
@@ -87,26 +91,38 @@ impl Display for Type {
     }
 }
 
-fn u16_shadowed(records: &[Record], enums: &[EnumDecl]) -> bool {
-    records.iter().any(|r| r.name == "u16") || enums.iter().any(|e| e.name == "u16")
-}
-
 impl Type {
-    fn source_name(self, records: &[Record], enums: &[EnumDecl]) -> String {
-        let name = |t: Scalar| Self::from(t).source_name(records, enums);
+    fn source_name(
+        self,
+        records: &[Record],
+        enums: &[EnumDecl],
+        declared: &BTreeSet<String>,
+    ) -> String {
+        self.name_with(records, enums, |name| declared.contains(name))
+    }
+
+    pub(crate) fn name_with(
+        self,
+        records: &[Record],
+        enums: &[EnumDecl],
+        shadowed: impl Fn(&str) -> bool + Copy,
+    ) -> String {
+        let name = |t: Scalar| Self::from(t).name_with(records, enums, shadowed);
         match self {
             Self::Record(id) => records[id].name.clone(),
-            Self::U16 if u16_shadowed(records, enums) => "uint16".into(),
+            Self::U16 if shadowed("u16") => "uint16".into(),
+            Self::U32 if shadowed("u32") => "uint32".into(),
             Self::Option(t) => format!("Option<{}>", name(t)),
             Self::Result(t, e) => format!("Result<{}, {}>", name(t), name(e)),
             _ => self.display_name(enums),
         }
     }
 
-    fn scalar(self) -> Option<Scalar> {
+    pub(crate) fn scalar(self) -> Option<Scalar> {
         match self {
             Self::U8 => Some(Scalar::U8),
             Self::U16 => Some(Scalar::U16),
+            Self::U32 => Some(Scalar::U32),
             Self::U64 => Some(Scalar::U64),
             Self::Bool => Some(Scalar::Bool),
             _ => None,
@@ -121,10 +137,15 @@ impl Type {
         })
     }
 
+    pub fn is_unsigned(self) -> bool {
+        matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
+    }
+
     pub fn maximum(self) -> Option<BigInt> {
         match self {
             Self::U8 => Some(255.into()),
             Self::U16 => Some(u16::MAX.into()),
+            Self::U32 => Some(u32::MAX.into()),
             Self::U64 => Some(u64::MAX.into()),
             _ => None,
         }
@@ -186,7 +207,7 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
-    pub first_u16: Option<std::ops::Range<usize>>,
+    pub first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
     pub generic_functions: Vec<std::ops::Range<usize>>,
     pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
     pub records: Vec<Record>,
@@ -196,11 +217,11 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn reject_u16(&self, operation: &str) -> Result<(), Diagnostic> {
-        if let Some(span) = &self.first_u16 {
+    pub fn reject_uncompiled_integers(&self, operation: &str) -> Result<(), Diagnostic> {
+        if let Some((ty, span)) = &self.first_uncompiled_integer {
             return Err(Diagnostic::new(
                 "unsupported",
-                format!("{operation} does not support `u16`"),
+                format!("{operation} does not support `{ty}`"),
                 span.start,
                 span.end,
             ));
@@ -369,6 +390,7 @@ pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.
 
 #[derive(Default)]
 struct FormatInfo {
+    declared: BTreeSet<String>,
     hidden: BTreeSet<String>,
     alias: Option<std::ops::Range<usize>>,
 }
@@ -384,9 +406,10 @@ fn parse_mode(
 
 fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
     Ok(Parser {
+        declared: BTreeSet::new(),
         generics: Default::default(),
         alias: None,
-        first_u16: None,
+        first_uncompiled_integer: None,
         scalars: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
@@ -564,7 +587,8 @@ fn reference_scan(
 }
 
 struct Parser<'a> {
-    first_u16: Option<std::ops::Range<usize>>,
+    declared: BTreeSet<String>,
+    first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
     alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
     generics: generics::Generics,
@@ -666,27 +690,33 @@ impl<'a> Parser<'a> {
     fn scalar(&mut self) -> Result<Scalar, Diagnostic> {
         let ty = match self.token().text {
             "boolean" if self.web => Scalar::Bool,
-            "byte" | "uint8" | "uint16" | "uint64" if !self.web => {
+            "byte" | "uint8" | "uint16" | "uint32" | "uint64" if !self.web => {
                 let token = *self.token();
-                if token.text != "uint16" || !u16_shadowed(&self.records, &self.enums) {
-                    self.alias.get_or_insert(token.start..token.end());
-                }
-                match token.text {
+                let scalar = match token.text {
                     "uint16" => Scalar::U16,
+                    "uint32" => Scalar::U32,
                     "uint64" => Scalar::U64,
                     _ => Scalar::U8,
+                };
+                if Type::from(scalar).source_name(&self.records, &self.enums, &self.declared)
+                    != token.text
+                {
+                    self.alias.get_or_insert(token.start..token.end());
                 }
+                scalar
             }
             "u8" => Scalar::U8,
             "u16" if !self.web => Scalar::U16,
+            "u32" if !self.web => Scalar::U32,
             "u64" => Scalar::U64,
             "bool" if !self.web => Scalar::Bool,
             _ if self.web => return Err(self.error("expected `u8`, `u64`, or `bool`")),
-            _ => return Err(self.error("expected `u8`, `u16`, `u64`, or `bool`")),
+            _ => return Err(self.error("expected `u8`, `u16`, `u32`, `u64`, or `bool`")),
         };
         let token = self.take();
-        if ty == Scalar::U16 {
-            self.first_u16.get_or_insert(token.start..token.end());
+        if matches!(ty, Scalar::U16 | Scalar::U32) {
+            self.first_uncompiled_integer
+                .get_or_insert((ty.into(), token.start..token.end()));
         }
         if let Some(scalars) = &mut self.scalars {
             scalars.insert(token.start, (ty, token.text.len()));
@@ -777,10 +807,11 @@ impl<'a> Parser<'a> {
             self.expand_templates(&mut program)?;
         }
         program.records = self.records;
-        program.first_u16 = self.first_u16;
+        program.first_uncompiled_integer = self.first_uncompiled_integer;
         program.enums = self.enums;
         program.check_layouts()?;
         if let Some(info) = format {
+            info.declared = self.declared;
             info.alias = self.alias;
             self.generics.hide_instances(&program, &mut info.hidden);
         } else if !self.generics.ranges.is_empty() {
@@ -1130,7 +1161,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let mut info = FormatInfo::default();
     let program = parse_mode(source, false, Some(&mut info))?;
     let hidden = info.hidden;
-    let type_name = |ty: Type| ty.source_name(&program.records, &program.enums);
+    let type_name = |ty: Type| ty.source_name(&program.records, &program.enums, &info.declared);
     let mut output = String::new();
     if !comments.module.is_empty() {
         output.push_str(&comments.module.join("\n"));
@@ -1202,7 +1233,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let hint = info.alias.map(|span| {
         Diagnostic::new(
             "format-type",
-            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, and `u64` for `uint64`",
+            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, `u32` for `uint32`, and `u64` for `uint64`",
             span.start,
             span.end,
         )
