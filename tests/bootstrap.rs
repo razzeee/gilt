@@ -222,7 +222,7 @@ fn compiled_byte_classes_match_rust() {
             | (u8::from(b.is_ascii_digit()) << 1)
             | (u8::from(b.is_ascii_alphabetic() || b == b'_') << 2)
             | (u8::from(b.is_ascii_alphanumeric() || b == b'_') << 3)
-            | (u8::from(b"(){}:,;+-*/%<>!".contains(&b)) << 4)
+            | (u8::from(b"(){}:,;+-*/%<>!.".contains(&b)) << 4)
             | (u8::from(b == b'?') << 5)
             | (u8::from(b"[]=".contains(&b)) << 6);
         assert_eq!(classes[b as usize], expected, "byte {b}");
