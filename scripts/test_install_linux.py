@@ -18,23 +18,37 @@ class LinuxInstall(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
         self.env = dict(os.environ, HOME=work.name, SSH_AUTH_SOCK="", LC_ALL="C")
+        for key in ("GILT_NATIVE_CACHE", "GILT_PROOF_CACHE"):
+            self.env.pop(key, None)
         self.prefix = self.root / "user prefix"
         self.prefix.mkdir(mode=0o700)
         self.keep = self.prefix / "project"
         self.keep.write_bytes(b"trusted")
         self.keep.chmod(0o640)
         self.host = "x86_64-unknown-linux-gnu"
-        self.name = f"gilt-1.0.0-{self.host}"
-        self.destination = self.prefix / self.name
-        self.archive = self.root / (self.name + ".tar.gz")
+        self.select("1.0.0")
         self.key = self.root / "publisher"
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.key],
                        check=True, env=self.env)
         self.signers = self.root / "allowed_signers"
         self.signers.write_text("gilt " + self.key.with_suffix(".pub").read_text())
 
-    def reject(self, reason, extra=None, minimum="2.17", size=None, prefix=None,
-               compiler=b"#!/bin/sh\necho gilt 1.0.0\n"):
+    def select(self, version):
+        self.version = version
+        self.name = f"gilt-{version}-{self.host}"
+        self.destination = self.prefix / self.name
+        self.archive = self.root / (self.name + ".tar.gz")
+
+    def package(self, extra=None, minimum="2.17", size=None, compiler=None):
+        if compiler is None:
+            compiler = f"""#!/bin/sh
+case "$1" in
+    --version) echo gilt {self.version} ;;
+    samples) test -f "$2" && echo '1 tests passed. Examples only' ;;
+    caches) printf '%s\\n' "$GILT_NATIVE_CACHE" "$GILT_PROOF_CACHE" ;;
+    *) exit 1 ;;
+esac
+""".encode()
         entries = {}
         with tarfile.open(self.archive, "w:gz") as package:
             for name in sorted(PACKAGE_FILES | {"bootstrap"}):
@@ -62,23 +76,131 @@ class LinuxInstall(unittest.TestCase):
             entries["gilt"]["size"] = size
         manifest = self.archive.with_suffix(".gz.json")
         manifest.write_text(json.dumps(dict(
-            name="gilt", version="1.0.0", revision="a" * 40, host=self.host,
+            name="gilt", version=self.version, revision="a" * 40, host=self.host,
             runtime=dict(glibc_min=minimum), entries=entries,
             archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
         )))
         subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", self.key,
                         "-n", "gilt-release", manifest], check=True, env=self.env)
-        result = subprocess.run([
+
+    def verify(self, *options, prefix=None):
+        return subprocess.run([
             sys.executable, Path(__file__).with_name("verify_linux.py"), self.archive,
             "--allowed-signers", self.signers, "--revision", "a" * 40,
-            "--host", self.host, "--prefix", prefix or self.prefix,
+            "--host", self.host, "--prefix", prefix or self.prefix, *options,
         ], env=self.env, capture_output=True, text=True)
+
+    def reject(self, reason, prefix=None, **options):
+        self.package(**options)
+        result = self.verify(prefix=prefix)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(reason, result.stderr)
         self.assertEqual(self.keep.read_bytes(), b"trusted")
         self.assertEqual(self.keep.stat().st_mode & 0o777, 0o640)
         self.assertEqual(self.prefix.stat().st_mode & 0o777, 0o700)
         self.assertFalse((self.destination / "gilt").exists())
+
+    def active(self, version):
+        output = subprocess.check_output([self.prefix / "gilt", "--version"], env=self.env)
+        self.assertEqual(output, f"gilt {version}\n".encode())
+
+    def succeed(self, *options):
+        result = self.verify(*options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_upgrade_rollback_and_remove(self):
+        baseline = self.prefix / "contracts.json"
+        baseline.write_bytes(b"reviewed")
+        other = self.prefix / "gilt-0.8.0"
+        other.mkdir()
+        (other / "gilt").write_bytes(b"other installation")
+        files = [self.keep, baseline, other / "gilt"]
+        before = [hashlib.sha256(path.read_bytes()).digest() for path in files]
+        self.package()
+        self.succeed()
+        self.succeed("--activate")
+        self.active("1.0.0")
+        self.select("2.0.0")
+        self.package()
+        self.succeed()
+        self.active("1.0.0")
+        self.succeed("--activate")
+        self.active("2.0.0")
+        self.assertIn("active version", self.verify("--remove").stderr)
+        self.active("2.0.0")
+        self.select("1.0.0")
+        self.succeed("--activate")
+        self.active("1.0.0")
+        self.select("2.0.0")
+        self.succeed("--remove")
+        self.active("1.0.0")
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(before, [hashlib.sha256(path.read_bytes()).digest() for path in files])
+
+    def test_selected_compiler_separates_opt_in_caches(self):
+        for key in ("GILT_NATIVE_CACHE", "GILT_PROOF_CACHE"):
+            directory = self.root / key
+            directory.mkdir(mode=0o700)
+            self.env[key] = str(directory)
+
+        def caches():
+            output = subprocess.check_output([self.prefix / "gilt", "caches"],
+                                             env=self.env, text=True)
+            return [Path(line) for line in output.splitlines()]
+
+        self.package()
+        self.succeed()
+        self.succeed("--activate")
+        first = caches()
+        self.assertEqual(len(first), 2)
+        for directory in first:
+            (directory / "entry").write_bytes(b"old")
+        self.select("2.0.0")
+        self.package()
+        self.succeed()
+        self.succeed("--activate")
+        for directory in caches():
+            self.assertTrue(directory.is_dir())
+            self.assertFalse((directory / "entry").exists())
+        self.select("1.0.0")
+        self.succeed("--activate")
+        self.assertEqual(caches(), first)
+        for directory in first:
+            self.assertEqual((directory / "entry").read_bytes(), b"old")
+
+    def test_candidate_must_pass_the_packaged_sample_before_switching(self):
+        self.package()
+        self.succeed()
+        self.succeed("--activate")
+        self.select("2.0.0")
+        self.package(compiler=b"""#!/bin/sh
+case "$1" in
+    --version) echo gilt 2.0.0 ;;
+    samples) echo '11 tests passed. Examples only' ;;
+esac
+""")
+        self.succeed()
+        self.assertIn("samples failed", self.verify("--activate").stderr)
+        self.active("1.0.0")
+
+    def test_preserve_unmanaged_files_and_changed_installation(self):
+        self.package()
+        self.succeed()
+        active = self.prefix / "gilt"
+        active.symlink_to(self.keep)
+        self.assertIn("unrelated entry", self.verify("--activate").stderr)
+        self.assertEqual(active.readlink(), self.keep)
+        active.unlink()
+        extra = self.destination / "bootstrap" / "review.json"
+        extra.write_bytes(b"trusted")
+        self.assertIn("unexpected installed entry", self.verify("--remove").stderr)
+        self.assertEqual(extra.read_bytes(), b"trusted")
+        extra.unlink()
+        sample = self.destination / "unions.gilt"
+        sample.write_bytes(b"edited")
+        for action in ("--activate", "--remove"):
+            self.assertIn("installed entry changed", self.verify(action).stderr)
+            self.assertEqual(sample.read_bytes(), b"edited")
 
     def test_existing_empty_directory(self):
         self.destination.mkdir()
