@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** blocked
+**Status:** ready-for-agent
 
 - [ ] Compare empty, appended, replaced and removed items with an ordered reference sequence after every operation.
 - [ ] Reject invalid indices, allocation refusal and structural mutation during a live view without changing existing items.
