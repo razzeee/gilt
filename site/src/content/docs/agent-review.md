@@ -75,3 +75,58 @@ Review the wording of proposed documentation separately.
 If a requirement changes, review the new contract and examples separately
 before accepting them as the next baseline. Regenerating a baseline from a
 failing patch can hide the bug you asked the agent to fix.
+
+## Decide whether to release a transfer
+
+Run this example in a trusted checkout on Linux x86-64 with Python 3, GCC,
+Node and Z3. The reviewer selects the compiler, the transfer contract in
+`scripts/transfer_policy.gilt`, the checkers and each `--require` list.
+Keep those inputs outside the candidate's control.
+
+```sh
+compiler=$(command -v gilt)
+source=examples/transfer_result.gilt
+mkdir candidate
+"$compiler" runtime "$source" --emit sharedlib --out candidate/native
+"$compiler" runtime "$source" --emit module --out candidate/modules
+```
+
+Review the two `build.json` files in this trusted build. Save their digests
+before handing off the artifacts. For an incoming release, retrieve those
+saved digests from the reviewer. Computing new pins from incoming files
+would let a replacement artifact supply its own evidence.
+
+```sh
+native=$(sha256sum candidate/native/build.json | cut -d' ' -f1)
+modules=$(sha256sum candidate/modules/build.json | cut -d' ' -f1)
+```
+
+Require the source proof and sampled execution for all three targets:
+
+```sh
+python3 scripts/release_transfer.py --gilt "$compiler" --source "$source" \
+  --input candidate --out release \
+  --native-sha256 "$native" --modules-sha256 "$modules" \
+  --require native=execution,source_proof \
+  --require web=execution,source_proof \
+  --require wasm=execution,source_proof
+```
+
+`published` (exit 0) means the new local directory contains the checked
+`libprogram.so`, `program.mjs` and `program.wasm` bytes. Only listed targets
+publish. The command uploads nothing. `blocked` (exit 1) leaves existing
+outputs alone. Add `--json` for the report or `--jsonl` for one decision
+per line. Each checker has a 15 second deadline by default. Try
+`--timeout-ms 0` to see a blocked decision.
+
+The proof checks the source against `reviewed_transfer` once. It trusts
+gilt's translation and Z3. The samples call `gilt_v2_transfer` on native
+and `transfer` on both modules. They trust the host, runtime and worked
+examples. Run only trusted builds or use an isolated host. A passing sample
+does not prove equivalence for all inputs. Requiring only `execution` skips
+the source proof for that target.
+
+The record ABI has no `translation_validation` check. `certificate_replay`
+uses `gilt obligation` with `--baseline` and `--certificate` supplied to
+the release command. The Boolean checker cannot replay the record transfer.
+Requiring either check blocks publication. Omitted checks show `not-run`.

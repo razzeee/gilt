@@ -1,17 +1,6 @@
 use gilt::symbolic::{Verifier, solver_path};
 
-const TRANSFER_POLICY: &str = "
-fn reviewed_transfer(sender: u64, recipient: u64, amount: u64, authorized: bool) -> TransferResult
-    ensures result.accepted == eligible(sender, recipient, amount, authorized);
-    ensures result.accepted == (authorized && amount != 0 && sender >= amount
-        && recipient <= 18446744073709551615 - amount);
-    ensures sender - result.sender == result.recipient - recipient;
-    ensures if result.accepted {
-        sender - result.sender == amount && result.recipient - recipient == amount
-    } else { result.sender == sender && result.recipient == recipient };
-{
-    transfer(sender, recipient, amount, authorized)
-}";
+const TRANSFER_POLICY: &str = include_str!("../scripts/transfer_policy.gilt");
 
 #[test]
 #[ignore = "requires Z3"]

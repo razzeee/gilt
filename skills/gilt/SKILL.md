@@ -266,6 +266,13 @@ enums and nested tagged types reserve slots for all payloads after the
 tag. Zero the inactive slots. Cases start at tag zero in declaration
 order. Read unsigned `i64` results with `BigInt.asUintN(64, value)`.
 
+For a local transfer release, follow `site/src/content/docs/agent-review.md`.
+Run `python3 scripts/release_transfer.py` from a trusted checkout with the
+reviewer's build manifest digests and one `--require` per target. For example,
+`--require web=execution,source_proof` requires JavaScript samples and
+the separate source proof. Record transfers lack certificate replay and
+translation validation. Requiring either blocks publication.
+
 ## Replay search responses
 
 Run `gilt history examples/search-history.gilt --json` with the production
