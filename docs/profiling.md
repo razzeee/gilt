@@ -284,9 +284,11 @@ second/gilt-driver samples examples/transfer.proof
 ```
 
 On GNU/Linux x86-64, `gilt-driver` runs `samples`, `fmt`, `init` and project
-`check` without the shell driver. `second/gilt-driver init demo` creates an
+`check` and `test` without the shell driver. `second/gilt-driver init demo` creates an
 edition 1 project. `second/gilt-driver check demo --jsonl` checks its source
-types. `second/gilt-driver fmt examples/transfer.proof --check` exits with
+types. `second/gilt-driver test demo --exact src/main.gilt::seven` runs
+one candidate example and the project's trusted examples.
+`second/gilt-driver fmt examples/transfer.proof --check` exits with
 status 1 if the file needs formatting. Omit `--check` to rewrite it.
 Use `gilt` for other commands. Both rebuild routes compile
 [driver.gilt](../bootstrap/driver.gilt) with the existing compiler operations.
