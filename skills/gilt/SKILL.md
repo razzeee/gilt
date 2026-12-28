@@ -219,6 +219,20 @@ signature requires no caller checks. For a single check, run
 `second/gilt workspace modules.json </dev/null`. Require `typechecked: true`
 and exit 0.
 
+## Verify an open document
+
+`gilt lsp` publishes syntax and type diagnostics on open and edit. To prove
+the functions in an unsaved document, send a `gilt/verify` request with
+`{"textDocument":{"uri":"file:///example.gilt","version":2},"proofMode":"inline"}`.
+Use the open document's exact version. The default mode is `inline`.
+Use `modular` to check calls against their contracts.
+
+Only `status: "proved"` establishes a proof. `checked` means there were
+no functions to prove. Read `report.diagnostics` for failures and incomplete
+proofs. This request is unprotected. It uses no project baseline and runs
+no examples. A new request replaces the previous proof. Editing or closing
+the document cancels its proof.
+
 ## Native programs with runtime checks
 
 `files(1, 8)` requests eight OpenMP workers for independent files.

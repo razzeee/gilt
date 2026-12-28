@@ -16,6 +16,10 @@ use std::{
     io::{Read, Write},
     path::Path,
     process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -391,18 +395,63 @@ pub fn solver_path() -> String {
 }
 
 pub(crate) fn process(solver: &str, args: &[&str], input: &str) -> Result<String, String> {
-    process_parts(solver, args, &[input])
+    process_parts(&Solver::new(solver), args, &[input])
 }
 
-fn process_parts(solver: &str, args: &[&str], input: &[&str]) -> Result<String, String> {
+struct Solver {
+    path: String,
+    budget: Option<(Arc<AtomicBool>, Instant)>,
+}
+
+impl Solver {
+    fn new(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            budget: None,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.budget.as_ref().is_some_and(|(cancel, deadline)| {
+            cancel.load(Ordering::Relaxed) || Instant::now() >= *deadline
+        })
+    }
+
+    fn wait(&self, child: &mut std::process::Child) -> bool {
+        let timeout = Duration::from_secs(10);
+        if self.budget.is_none() {
+            return matches!(child.wait_timeout(timeout), Ok(Some(_)));
+        }
+        let start = Instant::now();
+        while !self.stopped() && start.elapsed() < timeout {
+            match child.wait_timeout(Duration::from_millis(20)) {
+                Ok(Some(_)) => return true,
+                Err(_) => break,
+                Ok(None) => {}
+            }
+        }
+        false
+    }
+}
+
+fn process_parts(solver: &Solver, args: &[&str], input: &[&str]) -> Result<String, String> {
+    if solver.stopped() {
+        return Err("proof cancelled or deadline exceeded".into());
+    }
     let spawn = profile::span("proof.spawn");
-    let mut child = Command::new(solver)
+    let mut command = Command::new(&solver.path);
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    if solver.budget.is_some() {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot start Z3 `{solver}`: {e}"))?;
+        .map_err(|e| format!("cannot start Z3 `{}`: {e}", solver.path))?;
     drop(spawn);
     profile::count(
         "proof.sent_bytes",
@@ -431,7 +480,12 @@ fn process_parts(solver: &str, args: &[&str], input: &[&str]) -> Result<String, 
                 .iter()
                 .try_for_each(|part| stdin.write_all(part.as_bytes()))
         });
-        let timed_out = !matches!(child.wait_timeout(Duration::from_secs(10)), Ok(Some(_)));
+        let timed_out = !solver.wait(&mut child);
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        if solver.budget.is_some() {
+            use rustix::process::{Pid, Signal, kill_process_group};
+            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+        }
         if timed_out {
             let _ = child.kill();
         }
@@ -463,15 +517,15 @@ fn process_parts(solver: &str, args: &[&str], input: &[&str]) -> Result<String, 
     String::from_utf8(stdout).map_err(|e| e.to_string())
 }
 
-fn solve(solver: &str, query: &str) -> Result<String, String> {
-    let output = process(solver, &["-in", "-smt2"], query)?;
+fn solve(solver: &Solver, query: &str) -> Result<String, String> {
+    let output = process_parts(solver, &["-in", "-smt2"], &[query])?;
     match output.trim() {
         "sat" | "unsat" | "unknown" => Ok(output.trim().into()),
         _ => Err(format!("invalid solver response: {output}")),
     }
 }
 
-fn model(solver: &str, query: &str, function: &Function) -> Result<(Env, String), String> {
+fn model(solver: &Solver, query: &str, function: &Function) -> Result<(Env, String), String> {
     if function.params.is_empty() {
         return Ok((Env::new(), query.into()));
     }
@@ -479,7 +533,7 @@ fn model(solver: &str, query: &str, function: &Function) -> Result<(Env, String)
         .map(|i| format!("p{i}"))
         .collect::<Vec<_>>();
     let query = format!("{query}(get-value ({}))\n", names.join(" "));
-    let output = process(solver, &["-in", "-smt2"], &query)?;
+    let output = process_parts(solver, &["-in", "-smt2"], &[&query])?;
     Ok((decode_model(&output, function)?, query))
 }
 
@@ -653,7 +707,7 @@ mod proof_cache;
 
 /// Session-local cache: no externally supplied proof results are accepted.
 pub struct Verifier {
-    solver: String,
+    solver: Solver,
     cache: BTreeMap<String, String>,
     mode: ProofMode,
 }
@@ -661,7 +715,7 @@ pub struct Verifier {
 impl Verifier {
     pub fn new(solver: &str) -> Self {
         Self {
-            solver: solver.into(),
+            solver: Solver::new(solver),
             cache: BTreeMap::new(),
             mode: ProofMode::Inline,
         }
@@ -669,10 +723,15 @@ impl Verifier {
 
     pub fn modular(solver: &str) -> Self {
         Self {
-            solver: solver.into(),
+            solver: Solver::new(solver),
             cache: BTreeMap::new(),
             mode: ProofMode::Modular,
         }
+    }
+
+    pub(crate) fn bounded(mut self, cancel: Arc<AtomicBool>, deadline: Instant) -> Self {
+        self.solver.budget = Some((cancel, deadline));
+        self
     }
 
     pub fn prove(&mut self, source: &str, protected: Option<&str>) -> ProofRun {
@@ -718,7 +777,7 @@ pub fn prove_build(source: &str, protected: &str, solver: &str, options: &str) -
 }
 
 fn cached_solve(
-    solver: &str,
+    solver: &Solver,
     query: &str,
     cache: &mut BTreeMap<String, String>,
     report: &mut ProofReport,
@@ -749,7 +808,7 @@ fn remember(cache: &mut BTreeMap<String, String>, key: String, result: &str) {
 }
 
 fn solve_pair(
-    solver: &str,
+    solver: &Solver,
     reach: &str,
     failure: &str,
     shared: usize,
@@ -793,7 +852,7 @@ fn solve_pair(
 fn prove_cached(
     source: &str,
     protected: Option<&str>,
-    solver: &str,
+    solver: &Solver,
     cache: &mut BTreeMap<String, String>,
     mode: ProofMode,
     examples: bool,
@@ -853,7 +912,7 @@ fn prove_cached(
     }
     let version = {
         let _version = profile::span("proof.solver_version");
-        process(solver, &["-version"], "")
+        process_parts(solver, &["-version"], &[""])
     };
     match version {
         Ok(version) if version.trim().starts_with("Z3 version ") => {
@@ -874,7 +933,7 @@ fn prove_cached(
         }
     }
     let persistent = build.zip(protected).and_then(|(options, trusted)| {
-        proof_cache::ProofCache::open(solver, &run.report.solver, options, trusted)
+        proof_cache::ProofCache::open(&solver.path, &run.report.solver, options, trusted)
     });
     if persistent.is_some() {
         run.report
@@ -890,6 +949,15 @@ fn prove_cached(
     };
     for index in order {
         let function = &program.functions[index];
+        if solver.stopped() {
+            run.fail(Diagnostic::new(
+                "proof-inconclusive",
+                "proof cancelled or deadline exceeded",
+                function.body.start,
+                function.body.end,
+            ));
+            break;
+        }
         let _function = profile::function(&function.name);
         let dependencies = engine::dependencies(function)
             .into_iter()
