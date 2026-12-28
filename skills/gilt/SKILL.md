@@ -33,6 +33,10 @@ file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver check demo --jsonl` checks its source types. For a single
 file, use `second/gilt-driver check demo/src/main.gilt --edition 1` or
 `second/gilt-driver check --json demo/src/main.gilt`.
+Use `second/gilt-driver test demo --list` to find example IDs.
+`--exact ID` and `--filter TEXT` select candidate examples. The driver
+still runs the trusted examples for each selected file. Retry failures
+with `second/gilt-driver test demo --failed` after a completed run.
 Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
