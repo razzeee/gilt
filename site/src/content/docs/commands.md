@@ -17,6 +17,14 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Format integer types
+
+Save `fn echo(byte: uint8) -> byte { byte }` as `echo.gilt`. Run
+`gilt check echo.gilt` with the production compiler to check all 256 inputs.
+Run `gilt fmt echo.gilt` to get `fn echo(byte: u8) -> u8`. The parameter
+keeps its name. The formatter also writes `uint64` as `u64`. Use `bool`
+for Boolean types.
+
 ## Match inventory errors
 
 Save this example as `inventory.gilt`:
