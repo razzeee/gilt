@@ -700,7 +700,7 @@ cd modules
 ```
 
 This command publishes both modules and `build.json` together. It checks
-arguments and arithmetic at runtime. It rejects contracts and recursion
+arguments and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
 
 JavaScript copies records by

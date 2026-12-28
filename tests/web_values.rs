@@ -10,6 +10,19 @@ fn build(dir: &std::path::Path, source: &str, out: &str) -> std::process::Output
 }
 
 #[test]
+fn generic_functions_do_not_publish_invalid_export_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let failed = build(
+        temp.path(),
+        include_str!("../examples/inventory-lookup.gilt"),
+        "modules",
+    );
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("generic function"));
+    assert!(!temp.path().join("modules").exists());
+}
+
+#[test]
 fn runtime_modules_reject_contracts_without_publication() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

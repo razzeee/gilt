@@ -253,7 +253,7 @@ payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 
 Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
 to export `program.mjs` and `program.wasm` together. This mode checks
-inputs and arithmetic at runtime. It rejects contracts and recursion
+inputs and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
 Web value ABI v1 uses exact field names in JavaScript and declaration
 order in Wasm. JavaScript pairs carry the selected payload. Wasm named

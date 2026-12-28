@@ -11,6 +11,9 @@ pub(crate) fn build(
     if out.is_symlink() || out.try_exists()? {
         return Err("runtime output must be a new directory".into());
     }
+    program
+        .require_non_generic_functions("web module")
+        .map_err(|d| d.message)?;
     if program.functions.is_empty() {
         return Err("runtime module requires at least one function".into());
     }
