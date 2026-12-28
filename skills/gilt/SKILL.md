@@ -183,7 +183,17 @@ Declare `record Item { sku: u64, count: u8 }` before functions and tests. Constr
 fields from the same record type. Fields accept scalars, records, enums,
 `Option` and `Result`. Use `==` or `!=` to compare records of the same type.
 Project `check` checks the types and project `test` runs the examples.
-Pure records do not yet support proofs, exports or the standalone compiler.
+Pure records do not yet support proofs or the standalone compiler.
+
+On Linux x86-64 with GCC, use the production compiler to run
+`gilt runtime examples/transfer_result.gilt --emit sharedlib --out lib`.
+Check `gilt_abi_version() == 2` before calling `gilt_v2_transfer` from
+`lib/program.h`. Pass four caller-owned `uint64_t` words and space for
+three output words. Pass both exact word counts. Read the balances and
+acceptance only on status 0. Pack fields in declaration order. For nested
+unions, precede the payload with a zero-based tag and zero-fill to the
+largest payload. Values occupy 1 to 1024 words. This runtime mode rejects
+contracts and recursion. It provides no source proof or translation check.
 
 ## Handle missing values and errors
 
@@ -191,11 +201,11 @@ For interpreter checks, declare `enum InventoryError { Missing, Underflow(u8), O
 before the functions. Use a function argument or return type to select the
 enum. Match each case once, with a fresh binding for each payload.
 Run `gilt test examples/inventory-error.gilt` to check all 513 values.
-Named enums are unavailable in symbolic proofs, exports, workspace imports
+Named enums are unavailable in symbolic proofs, ABI v1, workspace imports
 and the standalone compiler.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
-or `Err(error)`. For proofs and exports use `bool`, `u8` or `u64` payloads.
+or `Err(error)`. For proofs and ABI v1 use `bool`, `u8` or `u64` payloads.
 In `gilt samples`, nest values such as `Option<Result<Item, InventoryError>>`.
 Keep layouts acyclic. Named enums and nested unions compare by case and
 payload with `==` and `!=`. Use `match` for scalar unions. Construct

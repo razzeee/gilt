@@ -47,7 +47,8 @@ test preserved { reply(Err(Underflow(7))) == Some(Err(Underflow(7))) }
 ```
 
 This checks that the nested result preserves the error case and its value.
-Symbolic proofs, exports and the standalone compiler do not support nested values.
+The [native runtime library](#return-records-to-c) supports nested values.
+Symbolic proofs and the standalone compiler do not.
 
 ## Choose type checking or exhaustive checking
 
@@ -995,7 +996,7 @@ The production compiler can also run `gilt samples examples/inventory_item.gilt`
 This example checks that `Item { count: item.count + 1, ..item }` keeps the
 SKU and leaves the original count unchanged. Project `check` checks record
 types and project `test` runs examples. The standalone compiler, exhaustive
-checks, proofs and exports do not support pure records yet.
+checks and proofs do not support pure records yet.
 
 ### Run functions with a standalone stage
 
@@ -1575,6 +1576,39 @@ PY
 
 This checks the loaded library's version and one successful call after a
 failed precondition.
+
+## Return records to C
+
+On Linux x86-64, use the production compiler and GCC. Run this from
+the repository root:
+
+```sh
+gilt runtime examples/transfer_result.gilt --emit sharedlib --out transfers
+cat > client.c <<'EOF'
+#include "transfers/program.h"
+#include <assert.h>
+int main(void) {
+    assert(gilt_abi_version() == 2);
+    uint64_t input[] = {100, 20, 30, 1}, output[3];
+    assert(gilt_v2_transfer(input, 4, output, 3) == GILT_V2_OK);
+    assert(output[0] == 70 && output[1] == 50 && output[2] == 1);
+}
+EOF
+gcc client.c -Ltransfers -lprogram -Wl,-rpath,'$ORIGIN/transfers' -o client
+./client
+```
+
+This checks both balances and acceptance for one transfer. `build.json`
+lists the library hash, exported symbols and exact word counts. The
+runtime command does not prove the source or test the library. It rejects
+`--verify`, `--backend direct`, recursion and functions with contracts.
+The `build` command keeps its proof requirement and version 1 ABI.
+
+The caller owns both arrays. Pass a `uint64_t` word per scalar, in
+parameter and field declaration order. Use 0 or 1 for booleans. A union
+uses a zero-based case number followed by its payload and enough zero
+words to fill the largest case. `None` and `Ok` are case 0. The library
+retains no pointers and leaves the output unchanged on error.
 
 ## Pass tagged values from C
 

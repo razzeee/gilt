@@ -482,6 +482,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\n  gilt --cli-version 2 build [path] [--baseline FILE] [--target TARGET] --out DIRECTORY [--json|--jsonl]  File builds require --baseline\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         println!(
+            "  gilt runtime <source> --emit sharedlib --out <new-directory>  Linux x86-64 ABI v2, runtime checks only"
+        );
+        println!(
             "  gilt contract-quality <file> [--strict] [--json]  Check result existence, uniqueness and input influence with Z3"
         );
         println!(
@@ -534,6 +537,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     if args[0] == "runtime" {
         let file = args.get(1).ok_or("expected runtime SOURCE")?;
         let mut flags = args[2..].iter();
+        let mut sharedlib = false;
         let (mut verify, mut baseline, mut out, mut backend) = (false, None, None, None);
         while let Some(flag) = flags.next() {
             let mut value = || {
@@ -544,6 +548,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             };
             match flag.as_str() {
                 "--verify" if !verify => verify = true,
+                "--emit" if !sharedlib && value()? == "sharedlib" => sharedlib = true,
                 "--baseline" if baseline.is_none() => baseline = Some(value()?),
                 "--out" if out.is_none() => out = Some(value()?),
                 "--backend" if backend.is_none() => {
@@ -563,6 +568,25 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             return Err("expected runtime --out DIRECTORY".into());
         }
         let source = fs::read_to_string(file)?;
+        if sharedlib {
+            if verify || backend == Some(true) {
+                return Err(
+                    "runtime --emit sharedlib requires the C backend without --verify".into(),
+                );
+            }
+            let program = match syntax::parse(&source).and_then(|mut p| {
+                engine::typecheck(&mut p)?;
+                Ok(p)
+            }) {
+                Ok(p) => p,
+                Err(d) => {
+                    show_diagnostic(file, &source, &d, "error");
+                    return Ok(false);
+                }
+            };
+            build::records::build(&source, &program, Path::new(out.unwrap()))?;
+            return Ok(true);
+        }
         let result = if let Some(path) = baseline {
             if fs::canonicalize(file)? == fs::canonicalize(path)? {
                 return Err("runtime baseline must be a separate reviewed source".into());
