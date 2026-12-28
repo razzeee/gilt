@@ -951,6 +951,17 @@ impl<'a> Parser<'a> {
             }
             self.take();
             let field = self.field_name()?;
+            if self.at("(")
+                && matches!(&lhs.kind, Kind::Name(name) if name == "output")
+                && matches!(field.name.as_str(), "print" | "write")
+            {
+                return Err(Diagnostic::new(
+                    "syntax",
+                    "output calls are not allowed in a pure expression",
+                    lhs.start,
+                    field.start + field.name.len(),
+                ));
+            }
             lhs = Expr {
                 start: lhs.start,
                 end: field.start + field.name.len(),

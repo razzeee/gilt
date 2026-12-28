@@ -242,8 +242,8 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Write `u8`, `u64` and `bool` in pure signatures. The production compiler
-also accepts `byte` and `uint8` for `u8`, and `uint64` for `u64`. Run
+Write `u8`, `u64` and `bool` in pure signatures. Both compilers
+also accept `byte` and `uint8` for `u8`, and `uint64` for `u64`. Run
 `gilt fmt` to restore the short names. `boolean` is an identifier.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
@@ -405,6 +405,13 @@ project's trusted contract. Standalone replay uses `gilt prove example.gilt
 runs examples. If the file differs on disk, save and verify again.
 
 ## Native programs with runtime checks
+
+With the Cargo compiler, put `import std.v1.output;` first inside `program`
+to declare stdout access. Use `output.write(value);` or `output.print(value);`
+as statements. Both accept unsigned numbers and printable ASCII literals.
+Only `print` adds a newline. The build report lists `std.v1.output` in
+`imports`. Pure functions, contracts and tests cannot call the service.
+Legacy `write` and `print` still work without imports.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.

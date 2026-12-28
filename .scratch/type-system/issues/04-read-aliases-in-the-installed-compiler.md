@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Accept integer aliases
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The installed stage and production compiler accept the same alias fixture under its original snapshot.
-- [ ] A bad alias points to the original span. Scanner regeneration and both bootstrap routes still pass.
+- [x] The installed stage and production compiler accept the same alias fixture under its original snapshot.
+- [x] A bad alias points to the original span. Scanner regeneration and both bootstrap routes still pass.

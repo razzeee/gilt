@@ -626,18 +626,15 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             }
             return Ok(true);
         }
-        let result = if let Some(path) = baseline {
+        let reviewed = if let Some(path) = baseline {
             if fs::canonicalize(file)? == fs::canonicalize(path)? {
                 return Err("runtime baseline must be a separate reviewed source".into());
             }
-            gilt::runtime::verify_against(&source, &fs::read_to_string(path)?)
-                .map(|(c, proof)| (c, Some(proof)))
-        } else if verify {
-            gilt::runtime::verify(&source).map(|(c, proof)| (c, Some(proof)))
+            Some(fs::read_to_string(path)?)
         } else {
-            gilt::runtime::emit(&source).map(|c| (c, None))
+            None
         };
-        let (c, proof) = match result {
+        let program = match gilt::runtime::compile(&source, verify, reviewed.as_deref()) {
             Ok(result) => result,
             Err(d) => {
                 show_diagnostic(file, &source, &d, "error");
@@ -645,9 +642,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             }
         };
         if let Some(out) = out {
-            build::runtime(&source, &c, proof, Path::new(out), backend.unwrap_or(false))?;
+            build::runtime(&source, program, Path::new(out), backend.unwrap_or(false))?;
         } else {
-            println!("{}", serde_json::to_string(&proof)?);
+            println!("{}", serde_json::to_string(&program.proof)?);
         }
         return Ok(true);
     }
