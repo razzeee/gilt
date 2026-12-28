@@ -177,10 +177,11 @@ The binary uses the host's glibc. Install Z3 separately for `gilt prove`.
 
 ### Editor and contributor tools
 
-Run `gilt lsp` for diagnostics, formatting, hover and symbols. It offers
-function completion within a parsed document. In a document that passes
-type checking, you can jump to a function, find its calls or rename it. Build
-with `--features editor` to enable incremental [Tree-sitter recovery](vendor/tree-sitter-gilt/README.md).
+Start `gilt lsp` over standard input and output for `.gilt` and `.proof`
+files. It provides diagnostics, formatting, hover, symbols, function
+completion, navigation and rename. [Try a repair in Neovim](site/src/content/docs/commands.md#verify-an-edit-in-neovim)
+to check an unsaved body against its project contract. Build with
+`--features editor` for incremental [Tree-sitter recovery](vendor/tree-sitter-gilt/README.md).
 For multi-file type checking, see the [workspace protocol](skills/gilt/SKILL.md#incremental-type-checks).
 
 - [Contributor checks](AGENTS.md) and [CI workflow](.github/workflows/ci.yml)

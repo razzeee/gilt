@@ -221,7 +221,18 @@ and exit 0.
 
 ## Verify an open document
 
-`gilt lsp` publishes syntax and type diagnostics on open and edit. To prove
+Start `gilt lsp` over stdio for `.gilt` and `.proof`. Send full documents
+on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
+is UTF-16. Use definition and references for parameters, match bindings,
+runtime locals and direct imports in `modules.json`. Edition 1 sources
+remain independent. Check `prepareRename` before requesting edits and
+reject stale document versions. Workspace rename requires all affected
+files open, `workspace.workspaceEdit.documentChanges` and `failureHandling`
+set to `transactional` or `textOnlyTransactional`. Review contract changes
+separately.
+
+The server publishes syntax and type diagnostics on open and edit. Check
+`capabilities.experimental.giltVerify` before requesting a proof. To prove
 the functions in an unsaved document, send a `gilt/verify` request with
 `{"textDocument":{"uri":"file:///example.gilt","version":2},"proofMode":"inline"}`.
 Use the open document's exact version. The default mode is `inline`.
@@ -233,7 +244,10 @@ proofs. In an edition 1 project, `protection: "project"` checks the
 document against its saved contract. `report.baseline_sha256` identifies
 the selected contract. Save the manifest and trusted inputs before you
 verify. Missing or unsaved project inputs block the proof. Other documents
-use `protection: "unprotected"`. The server proves only the document's
+use `protection: "unprotected"`. A missing Z3 executable returns `blocked`
+with diagnostic code `solver`. Navigation still works. `incomplete` means
+the solver could not decide. Runtime programs and views are `unsupported`
+by this request. The server proves only the document's
 functions. It does not prove imported calls or run examples.
 
 Keep only the latest request's result. Clear it on edit or close and
