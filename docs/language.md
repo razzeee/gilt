@@ -182,6 +182,25 @@ operation preserves every entry, length and capacity. The item limit, byte
 budget, growth costs and slice rules match lists. A move transfers the limit
 and requires the same record and key field at the destination.
 
+### Proving a two-item inventory policy
+
+```sh
+gilt check examples/inventory-adjust.gilt
+gilt prove examples/inventory-adjust.gilt --baseline examples/inventory-adjust.contracts.json
+```
+
+Each key, 0 or 1, is missing or holds zero, one or two units. `check`
+enumerates all 16 inventories and all 256 `u8` keys. The precondition
+admits 32 lookups and 64 single-unit adjustments across both directions.
+`prove` checks lookup and both fields of the new inventory against the
+reviewed rules. A missing key, a decrement at zero or an increment at two
+leaves the inventory unchanged. The other key never changes.
+
+This proof covers one operation on an immutable record. It does not cover
+runtime map mutation, allocation, larger inventories or generic collections.
+
+### Reviewing runtime programs
+
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
 `--out app` to build after verification. Both inputs are runtime sources.
