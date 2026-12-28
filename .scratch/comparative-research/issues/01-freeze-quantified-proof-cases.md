@@ -6,7 +6,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check a size ladder of valid, faulty and inadmissible cases against small exhaustive controls and inspect retained quantifiers.
-- [ ] Mutate a bound and compare the changed outcome with an independently enumerated small domain.
+- [x] Check a size ladder of valid, faulty and inadmissible cases against small exhaustive controls and inspect retained quantifiers.
+- [x] Mutate a bound and compare the changed outcome with an independently enumerated small domain.
+
+The four-slot controls matched Z3. The 64-slot result remains inconclusive.
+The manifest records expected outcomes for larger sizes.
