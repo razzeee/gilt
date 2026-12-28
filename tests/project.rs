@@ -36,6 +36,178 @@ fn project() -> tempfile::TempDir {
 }
 
 #[test]
+fn versioned_build_identifies_the_exact_module_and_skipped_checks() {
+    use sha2::{Digest, Sha256};
+    let d = project();
+    let dir = d.path();
+    run(dir, "baseline src/main.gilt --out reviewed.json", 0);
+    let args =
+        "build src/main.gilt --cli-version 2 --baseline reviewed.json --target web --out app";
+    let report = json(dir, args, 0);
+    let rows = report["results"].as_array().unwrap();
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(fs::read(dir.join("app/program.mjs")).unwrap())
+    );
+    let artifact = rows.iter().find(|r| r["phase"] == "artifact").unwrap();
+    assert_eq!(artifact["sha256"], digest);
+    assert_eq!(artifact["entry_points"][0], "matches_byte");
+    assert_eq!(artifact["target"], "web");
+    fs::remove_dir_all(dir.join("app")).unwrap();
+    let human = run(dir, args, 0);
+    for text in [
+        "scope  file",
+        "source  src/main.gilt",
+        "passed  source-proof",
+        "skipped  certificate-replay",
+        "skipped  executable-validation",
+        "app/program.mjs",
+        "matches_byte",
+        &digest,
+    ] {
+        assert!(human.contains(text), "{human}");
+    }
+    fs::remove_dir_all(dir.join("app")).unwrap();
+    let stream = run(dir, &format!("{args} --jsonl"), 0);
+    let events: Vec<Value> = stream
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(events.last().unwrap()["exit"], 0);
+    assert_eq!(
+        events
+            .iter()
+            .filter_map(|e| e.get("result"))
+            .collect::<Vec<_>>(),
+        rows.iter().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn versioned_build_publishes_all_reviewed_project_sources_together() {
+    let d = project();
+    let dir = d.path();
+    fs::copy(dir.join("src/main.gilt"), dir.join("src/other.proof")).unwrap();
+    let mut trusted: Value =
+        serde_json::from_slice(&fs::read(dir.join("contracts.json")).unwrap()).unwrap();
+    trusted["src/other.proof"] = trusted["src/main.gilt"].clone();
+    fs::write(dir.join("contracts.json"), trusted.to_string()).unwrap();
+    let args = "--cli-version 2 build --target wasm --out app";
+    fs::write(
+        dir.join("src/other.proof"),
+        "fn matches_byte(x:u8)->bool ensures result == (x == 7); {false}",
+    )
+    .unwrap();
+    let failure = json(dir, args, 1);
+    assert!(
+        failure["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "diagnostic" && r["id"] == "src/other.proof")
+    );
+    assert!(!dir.join("app").exists());
+    fs::copy(dir.join("src/main.gilt"), dir.join("src/other.proof")).unwrap();
+    let report = json(dir, args, 0);
+    let rows = report["results"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["phase"] == "scope" && r["id"] == "project")
+    );
+    for file in ["src/main.gilt", "src/other.proof"] {
+        let path = format!("app/{file}/program.wasm");
+        assert!(dir.join(&path).is_file());
+        assert!(
+            rows.iter()
+                .any(|r| r["phase"] == "artifact" && r["id"] == path && r["source"] == file)
+        );
+    }
+}
+
+#[test]
+fn versioned_build_rejects_unsupported_validation_before_proving() {
+    let d = project();
+    let dir = d.path();
+    let args = "--cli-version 2 build --target web --require-translation-validation --out app";
+    let report = json(dir, args, 2);
+    let human = run(dir, args, 2);
+    assert!(human.contains("unsupported"), "{human}");
+    let rows = report["results"].as_array().unwrap();
+    assert!(human.contains(rows.last().unwrap()["detail"].as_str().unwrap()));
+    assert!(!rows.iter().any(|r| r["phase"] == "source-proof"));
+    json(dir, "--cli-version 2 build src/main.gilt --out app", 2);
+    assert!(!dir.join("app").exists());
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn versioned_build_binds_required_validation_to_native_bytes() {
+    let d = project();
+    let dir = d.path();
+    let args = "--cli-version 2 build --backend direct --require-translation-validation --out app";
+    let timeout = json(dir, &format!("{args} --translation-timeout-ms 0"), 3);
+    assert!(
+        timeout["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "executable-validation" && r["status"] == "timed-out")
+    );
+    assert!(!dir.join("app").exists());
+    let report = json(dir, args, 0);
+    let rows = report["results"].as_array().unwrap();
+    let check = rows
+        .iter()
+        .find(|r| r["phase"] == "executable-validation")
+        .unwrap();
+    assert_eq!(check["status"], "passed");
+    assert_eq!(check["inputs_checked"], 256);
+    assert_eq!(check["entry_points"][0], "matches_byte");
+    assert_eq!(
+        check["sha256"],
+        rows.iter().find(|r| r["phase"] == "artifact").unwrap()["sha256"]
+    );
+}
+
+#[test]
+fn versioned_build_reports_required_certificate_replay() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    fs::write(
+        dir.join("flag.gilt"),
+        "fn flag(x: bool) -> bool requires x; ensures result; { x }",
+    )
+    .unwrap();
+    run(dir, "baseline flag.gilt --out review.json", 0);
+    run(
+        dir,
+        "obligation flag.gilt --function flag --baseline review.json --generate proof",
+        0,
+    );
+    let args = "--cli-version 2 build flag.gilt --baseline review.json --target web --out app --require-replay proof";
+    let report = json(dir, args, 0);
+    let check = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["phase"] == "certificate-replay")
+        .unwrap();
+    assert_eq!(check["status"], "passed");
+    assert_eq!(check["evidence"]["function"], "flag");
+    assert_eq!(check["evidence"]["limits"]["timeout_ms"], 10000);
+    fs::write(dir.join("proof"), "{}").unwrap();
+    let rejected = json(dir, &args.replace("app", "rejected"), 1);
+    assert!(
+        rejected["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "certificate-replay" && r["status"] == "failed")
+    );
+    assert!(!dir.join("rejected").exists());
+}
+
+#[test]
 fn versioned_check_reports_the_same_type_error_at_both_scopes() {
     let d = project();
     let dir = d.path();

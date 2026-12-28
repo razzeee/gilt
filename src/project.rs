@@ -9,6 +9,7 @@ use std::{
     process::{Command, ExitCode},
 };
 mod bench;
+mod build;
 mod versioned;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -168,6 +169,13 @@ impl Options {
                     | "--reviewed-comments"
                     | "--trusted-ref"
                     | "--target"
+                    | "--baseline"
+                    | "--out"
+                    | "--backend"
+                    | "--emit"
+                    | "--translation-timeout-ms"
+                    | "--require-replay"
+                    | "--replay-timeout-ms"
                     | "--samples"
                     | "--save"
                     | "--compare"
@@ -467,7 +475,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         if verify || test {
             examples = m.verify.examples;
         }
-        if verify {
+        if verify || (cmd == "build" && (directory.is_some() || path.is_none())) {
             deny = m.verify.deny_warnings;
             let trusted = root.join(&m.verify.contracts);
             if !trusted.is_file() {
@@ -559,6 +567,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     }
     if test {
         return versioned::examples::run(&root, &files, examples.as_ref(), full, o, out);
+    }
+    if cmd == "build" {
+        let project = (directory.is_some() || path.is_none()).then_some(&contracts);
+        return build::run(o, &root, &files, project, full, out);
     }
     if verify {
         out.status(

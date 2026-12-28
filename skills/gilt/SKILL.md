@@ -518,6 +518,12 @@ Runtime checks remain.
   when the implementation and its contract share the same off-by-one error.
 - For native validation, `gilt native-check FILE --out NEW_DIRECTORY`
   compares GCC output with the interpreter for supported finite inputs.
+- With the Cargo compiler, `gilt --cli-version 2 build --target web --out app`
+  builds each project source against its entry in the project contracts.
+  For one file, pass its path and `--baseline FILE`. Use `--json` or
+  `--jsonl` to match each artifact's SHA-256, target and entry points to
+  its source. Check `source-proof`, `certificate-replay` and
+  `executable-validation` separately. A skipped check supplies no evidence.
 - Run `gilt build --list-targets` to check output kinds, backends and
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.
