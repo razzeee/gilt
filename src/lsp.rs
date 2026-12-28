@@ -1,5 +1,6 @@
 //! Minimal LSP transport. All diagnostics use the same checker as the CLI.
 use crate::{check, syntax};
+mod imports;
 #[cfg(feature = "editor")]
 mod recovery;
 use serde_json::{Value, json};
@@ -177,6 +178,23 @@ fn call_sites(expr: &syntax::Expr, name: &str, sites: &mut Vec<usize>) {
     }
 }
 
+fn calls(program: &syntax::Program, tokens: &[syntax::Token], name: &str) -> Option<Vec<usize>> {
+    let mut sites = vec![];
+    for f in &program.functions {
+        for expr in f.requires.iter().chain(&f.ensures).chain([&f.body]) {
+            call_sites(expr, name, &mut sites);
+        }
+    }
+    for test in &program.tests {
+        call_sites(&test.body, name, &mut sites);
+    }
+    for start in &mut sites {
+        let index = tokens.partition_point(|t| t.start < *start);
+        *start = tokens[index..].iter().find(|t| t.text != "(")?.start;
+    }
+    Some(sites)
+}
+
 fn symbols(program: &syntax::Program, source: &str, encoding: Encoding) -> Vec<Value> {
     program.functions.iter().map(|f| {
         let name_end = f.name_start + f.name.len();
@@ -188,6 +206,24 @@ fn symbols(program: &syntax::Program, source: &str, encoding: Encoding) -> Vec<V
             "selectionRange": {"start": encoding.position(source, f.name_start), "end": encoding.position(source, name_end)}
         })
     }).collect()
+}
+
+fn ranges(source: &str, encoding: Encoding, width: usize) -> impl FnMut(usize) -> Value + '_ {
+    let mut previous = 0;
+    let mut line = 0;
+    let mut column = 0;
+    move |start: usize| {
+        for c in source[previous..start].chars() {
+            if c == '\n' {
+                line += 1;
+                column = 0;
+            } else {
+                column += encoding.width(c);
+            }
+        }
+        previous = start;
+        json!({"start":{"line":line,"character":column},"end":{"line":line,"character":column+width}})
+    }
 }
 
 fn function_request(
@@ -236,19 +272,8 @@ fn function_request(
         .iter()
         .find(|f| f.name == name)?
         .name_start;
-    let mut sites = vec![declaration];
-    for f in &program.functions {
-        for expr in f.requires.iter().chain(&f.ensures).chain([&f.body]) {
-            call_sites(expr, name, &mut sites);
-        }
-    }
-    for test in &program.tests {
-        call_sites(&test.body, name, &mut sites);
-    }
-    for start in &mut sites[1..] {
-        let index = tokens.partition_point(|t| t.start < *start);
-        *start = tokens[index..].iter().find(|t| t.text != "(")?.start;
-    }
+    let mut sites = calls(&program, &tokens, name)?;
+    sites.push(declaration);
     if !sites.contains(&token.start) {
         return None;
     }
@@ -258,21 +283,7 @@ fn function_request(
         );
     }
     sites.sort_unstable();
-    let mut previous = 0;
-    let mut line = 0;
-    let mut column = 0;
-    let mut range = |start: usize| {
-        for c in source[previous..start].chars() {
-            if c == '\n' {
-                line += 1;
-                column = 0;
-            } else {
-                column += encoding.width(c);
-            }
-        }
-        previous = start;
-        json!({"start":{"line":line,"character":column},"end":{"line":line,"character":column+name.len()}})
-    };
+    let mut range = ranges(source, encoding, name.len());
     match method {
         "textDocument/references" => {
             let include = params["context"]["includeDeclaration"] == true;
@@ -374,7 +385,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                     encoding = Encoding::negotiate(params);
                     send(
                         &mut output,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
+                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"workspace":{"fileOperations":{"didRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.{gilt,proof,json}"}}]}}},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
                     )?;
                 }
             }
@@ -412,6 +423,26 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                     publish(&mut output, uri, version, text, encoding)?;
                 }
             }
+            "workspace/didRenameFiles" => {
+                for file in params["files"].as_array().into_iter().flatten() {
+                    if let (Some(old), Some(new)) =
+                        (file["oldUri"].as_str(), file["newUri"].as_str())
+                        && let Some(document) = documents.remove(old)
+                    {
+                        #[cfg(feature = "editor")]
+                        recovery.close(old);
+                        if !documents.contains_key(new) {
+                            #[cfg(feature = "editor")]
+                            recovery.update(new, None, &document.1);
+                            documents.insert(new.into(), document);
+                        }
+                        send(
+                            &mut output,
+                            json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":old,"diagnostics":[]}}),
+                        )?;
+                    }
+                }
+            }
             "textDocument/didClose" => {
                 if let Some(uri) = params["textDocument"]["uri"].as_str() {
                     documents.remove(uri);
@@ -440,14 +471,24 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                             json!({"jsonrpc":"2.0","id":id,"result":hover(source,&params["position"],encoding)})
                         }
                         Some(source) if method != "textDocument/formatting" => {
-                            let result = function_request(
+                            let result = imports::navigate(
                                 method,
-                                source,
                                 params,
                                 encoding,
+                                &documents,
                                 #[cfg(feature = "editor")]
                                 &recovery,
-                            );
+                            )
+                            .or_else(|| {
+                                function_request(
+                                    method,
+                                    source,
+                                    params,
+                                    encoding,
+                                    #[cfg(feature = "editor")]
+                                    &recovery,
+                                )
+                            });
                             json!({"jsonrpc":"2.0","id":id,"result":result})
                         }
                         Some(source) => match syntax::format(source) {

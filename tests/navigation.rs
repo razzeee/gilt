@@ -1,5 +1,8 @@
 use serde_json::{Value, json};
 
+#[path = "navigation/imports.rs"]
+mod imports;
+
 #[test]
 fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
     let source = "// 🦀 Some(true)\nfn Some(x:bool)->bool{x}\nfn wrap(Some:bool)->bool ensures Some(result); { ((Some(Some))) }\nfn lift(x:bool)->Option<bool>{Some(x)}\ntest example {Some(true)}";

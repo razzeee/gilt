@@ -17,6 +17,7 @@ pub mod syntax;
 pub mod web;
 mod web_records;
 pub mod workflow;
+pub mod workspace_manifest;
 
 use serde::Serialize;
 use std::collections::BTreeMap;
