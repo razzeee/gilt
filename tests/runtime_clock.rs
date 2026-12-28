@@ -23,6 +23,10 @@ fn run_with_clock(body: &str, unavailable: &str) -> std::process::Output {
 int scripted_time(clockid_t id, struct timespec *out) {
     static int wall, tick;
     char missing=*getenv("UNAVAILABLE_CLOCK");
+    if(missing=='t' && id==CLOCK_MONOTONIC) {
+        *out=(struct timespec){0,tick++};
+        return 0;
+    }
     if((missing=='w' && id==CLOCK_REALTIME) || (missing=='m' && id==CLOCK_MONOTONIC)) return -1;
     static const struct timespec dates[]={{0,0},{20,42},{10,1}};
     static const struct timespec ticks[]={{0,0},{1,999999999},{2,0},{2,2},{2,3}};
@@ -51,6 +55,60 @@ int scripted_time(clockid_t id, struct timespec *out) {
         .env("UNAVAILABLE_CLOCK", unavailable)
         .output()
         .unwrap()
+}
+
+#[test]
+fn nested_scopes_stop_suspended_children_at_the_earliest_deadline() {
+    for (outer, inner) in [(9, 100), (100, 8)] {
+        let result = run_with_clock(
+            &format!(
+                "let parent = clock.deadline_ns({outer});
+                 let child = clock.deadline_ns({inner});
+                 scope(parent) {{
+                     scope(child) {{
+                         spawn skipped(x = 0) {{ assert(x); return x; }}
+                         cancel(skipped);
+                         spawn waiting(x = 0) {{ yield; assert(x); return x; }}
+                         spawn done(x = 1) {{ return x; }}
+                         spawn pending(x = 0) {{ assert(x); return x; }}
+                     }}
+                 }}
+                 output.print(9);"
+            ),
+            "ticks",
+        );
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        assert_eq!(result.stderr, b"gilt: deadline expired\ntask 0: cancelled\ntask 1: expired\ntask 2: succeeded\ntask 3: expired\n");
+    }
+}
+
+#[test]
+fn inner_timeout_cancels_outer_work_but_inherited_timeout_expires_both() {
+    for (inner, outer_outcome) in [("scope(short)", "cancelled"), ("scope", "expired")] {
+        let result = run_with_clock(
+            &format!(
+                "let end = clock.deadline_ns(10);
+                 let short = clock.deadline_ns(4);
+                 scope(end) {{
+                     spawn outer(x = 0) {{ assert(x); return x; }}
+                     {inner} {{
+                         spawn inner(x = 0) {{ assert(x); return x; }}
+                         let i = 0;
+                         while i < 20 {{ i = i + 1; }}
+                     }}
+                 }}
+                 output.print(9);"
+            ),
+            "ticks",
+        );
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(
+            result.stderr,
+            format!("gilt: deadline expired\ntask 0: {outer_outcome}\ntask 1: expired\n")
+                .as_bytes()
+        );
+    }
 }
 
 #[test]
