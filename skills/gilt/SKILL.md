@@ -543,7 +543,9 @@ You can open another slice of the same buffer if their ranges are disjoint.
 Shared slices can overlap one another. Overlap with an exclusive slice is
 forbidden. In the slice's own block, you can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.
-An exclusive slice also blocks owner reads until its last use. Nested blocks
+An exclusive slice also blocks owner reads until its last use. A store
+through the slice keeps the borrow through its index and value. Loop
+conditions can use the slice again on each iteration. Nested blocks
 still enforce enclosing borrows.
 `--verify` checks dynamic ranges, overlap, index bounds and byte writes.
 Runtime checks remain.

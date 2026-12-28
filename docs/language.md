@@ -16,7 +16,10 @@ Two slices may overlap only if both use `slice shared`.
 A shared slice permits reads through
 the view and prevents writes through the owner. An exclusive slice also
 prevents reads through the owner. In the slice's own block, you can access
-the owner after the last use of the slice. Nested blocks still enforce
+the owner after the last use of the slice. A slice store keeps the borrow
+until the index and value have been evaluated. A loop can read its
+condition again, so an exclusive slice and its owner cannot both appear
+in the condition. Nested blocks still enforce
 the enclosing borrow, and overlap checks apply until the closing brace.
 
 Save this program as `reuse.gilt` and run

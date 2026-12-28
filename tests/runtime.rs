@@ -353,6 +353,46 @@ fn owner_write_conflict_locates_the_borrow_write_and_later_read() {
 }
 
 #[test]
+fn exclusive_slice_access_follows_index_and_value_evaluation() {
+    for body in ["s[0] = b[0];", "s[b[0]] = 0;", "emit(s[b[0]]);"] {
+        assert_exclusive_conflict(body);
+    }
+}
+
+fn assert_exclusive_conflict(body: &str) {
+    let source = format!("program {{ bytes b[1]; let i=0; slice s=b[0,1] {{ {body} }} }}");
+    for result in [
+        gilt::runtime::emit(&source).map(|_| ()),
+        gilt::runtime::verify(&source).map(|_| ()),
+    ] {
+        let error = result.expect_err(body);
+        assert_eq!(error.start, source.find("b[0]").unwrap(), "{body}");
+        assert!(error.message.contains("exclusive slice `s`"), "{body}");
+    }
+}
+
+#[test]
+fn exclusive_slice_in_a_loop_header_is_used_again() {
+    for body in [
+        "while s[0] == b[0] && i < 2 invariant i <= 2; decreases 2-i; { i=i+1; }",
+        "while b[0] == s[0] && i < 2 invariant i <= 2; decreases 2-i; { i=i+1; }",
+        "while s[0] == i invariant b[0] == 0; { i=i+1; }",
+        "while s[0] == i decreases b[0]; { i=i+1; }",
+    ] {
+        assert_exclusive_conflict(body);
+    }
+}
+
+#[test]
+fn owner_access_can_follow_a_final_slice_read_in_an_index_or_value() {
+    for body in ["emit(b[s[0]]);", "b[0] = s[0];", "b[s[0]] = 42;"] {
+        let source = format!("program {{ bytes b[1]; slice s=b[0,1] {{ {body} emit(b[0]); }} }}");
+        gilt::runtime::emit(&source).unwrap();
+        gilt::runtime::verify(&source).unwrap();
+    }
+}
+
+#[test]
 fn disjoint_slices_agree_with_byte_sets() {
     let ranges: Vec<_> = (0..8)
         .flat_map(|i| (1..=8 - i).map(move |n| (i, n)))

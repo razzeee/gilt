@@ -97,8 +97,33 @@ struct View {
     bounds: Option<(u64, u64)>,
     shared: bool,
     borrow: usize,
+    last_use: usize,
     block: usize,
     owner_access: Option<(usize, bool)>,
+}
+
+impl View {
+    fn check_use(&self, name: &str, repeated: bool) -> Parsed<()> {
+        let Some((at, write)) = self.owner_access else {
+            return Ok(());
+        };
+        let kind = if self.shared { "shared" } else { "exclusive" };
+        let action = if write { "write to" } else { "read from" };
+        let context = if repeated {
+            " on the next loop iteration"
+        } else {
+            ""
+        };
+        Err(Diagnostic::new(
+            "runtime",
+            format!(
+                "cannot {action} `{}`: {kind} slice `{name}` borrowed at byte {} is used again at byte {}{context}",
+                self.owner, self.borrow, self.last_use
+            ),
+            at,
+            at + self.owner.len(),
+        ))
+    }
 }
 
 struct Parser<'a> {
@@ -406,6 +431,11 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                for (name, view) in &self.views {
+                    if view.last_use >= at {
+                        view.check_use(name, true)?;
+                    }
+                }
                 let body = self.block()?;
                 return Ok((
                     format!("while ({cond}) {}", body.code),
@@ -626,6 +656,7 @@ Walk tree=walk({i}ULL);
                         bounds,
                         shared,
                         borrow: at,
+                        last_use: at,
                         block: self.i,
                         owner_access: None,
                     },
@@ -774,7 +805,7 @@ Walk tree=walk({i}ULL);
             }
             self.expect("=")?;
             let e = self.expr(1)?;
-            self.owner_access(&op, at, true)?;
+            self.access(&op, at, true)?;
             let byte = matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
             let code = if byte {
                 format!("{dst}=checked({e},256);")
@@ -786,7 +817,11 @@ Walk tree=walk({i}ULL);
         self.expect(";")?;
         Ok(code)
     }
-    fn owner_access(&mut self, name: &str, at: usize, write: bool) -> Parsed<()> {
+    fn access(&mut self, name: &str, at: usize, write: bool) -> Parsed<()> {
+        if let Some(view) = self.views.get_mut(name) {
+            view.last_use = at;
+            view.check_use(name, false)?;
+        }
         for (slice, view) in &mut self.views {
             if view.owner != name || (!write && view.shared) {
                 continue;
@@ -808,21 +843,6 @@ Walk tree=walk({i}ULL);
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
-        if let Some(view) = self.views.get(&name)
-            && let Some((at, write)) = view.owner_access
-        {
-            let kind = if view.shared { "shared" } else { "exclusive" };
-            let action = if write { "write to" } else { "read from" };
-            return Err(Diagnostic::new(
-                "runtime",
-                format!(
-                    "cannot {action} `{}`: {kind} slice `{name}` borrowed at byte {} is used again at byte {}",
-                    view.owner, view.borrow, self.tokens[self.i].start
-                ),
-                at,
-                at + view.owner.len(),
-            ));
-        }
         let len = *self
             .vars
             .get(&name)
@@ -907,9 +927,10 @@ Walk tree=walk({i}ULL);
             self.expect(")")?;
             return Ok(Expr::Call(op, Box::new(a), extra));
         }
-        let token = &self.tokens[self.i];
-        self.owner_access(token.text, token.start, false)?;
-        self.variable()
+        let at = self.tokens[self.i].start;
+        let value = self.variable()?;
+        self.access(&op, at, false)?;
+        Ok(value)
     }
     fn expr(&mut self, min: u8) -> Parsed<Expr> {
         self.enter()?;
