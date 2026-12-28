@@ -421,6 +421,17 @@ fn compatible_review_requires_evidence_for_each_changed_promise() {
     assert_eq!(row["status"], "new-result");
     assert_eq!(row["comparison"]["inputs"]["x"], "9");
     assert_eq!(row["comparison"]["result"], true);
+    let diagnostic = &report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["diagnostic"]["code"] == "review-required")
+        .unwrap()["diagnostic"];
+    let start = diagnostic["start"].as_u64().unwrap() as usize;
+    let end = diagnostic["end"].as_u64().unwrap() as usize;
+    let candidate = fs::read_to_string(&file).unwrap();
+    assert!(candidate[start..end].contains("x == 9"));
+    assert!(!candidate[start..end].contains("fn matches_byte"));
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir)
         .args(COMPATIBLE.split_whitespace())

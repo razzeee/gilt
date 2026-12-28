@@ -1,6 +1,6 @@
 use crate::{
     Diagnostic, engine,
-    syntax::{Kind, Program, Type},
+    syntax::{Function, Kind, Program, Type},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -92,6 +92,20 @@ fn callers(program: &Program, function: &str) -> String {
 }
 
 impl Contract {
+    pub fn change_span(&self, function: &Function) -> std::ops::Range<usize> {
+        for (clauses, expected) in [
+            (&function.requires, &self.requires),
+            (&function.ensures, &self.ensures),
+        ] {
+            for (index, clause) in clauses.iter().enumerate() {
+                if expected.get(index) != Some(&clause.to_string()) {
+                    return clause.start..clause.end;
+                }
+            }
+        }
+        function.name_start..function.header_end
+    }
+
     pub fn layout_change(
         &self,
         candidate: &Self,
@@ -392,14 +406,7 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
                 .functions
                 .iter()
                 .find(|f| f.name == *name)
-                .map(|f| {
-                    f.requires
-                        .iter()
-                        .zip(&contract.requires)
-                        .chain(f.ensures.iter().zip(&contract.ensures))
-                        .find(|(expr, expected)| expr.to_string() != **expected)
-                        .map_or(f.name_start..f.header_end, |(expr, _)| expr.start..expr.end)
-                })
+                .map(|f| contract.change_span(f))
                 .unwrap_or_default();
             return Err(Diagnostic::new(
                 "contract-changed",
@@ -411,13 +418,14 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
             ));
         }
     }
-    for name in current.functions.keys() {
+    for f in &program.functions {
+        let name = &f.name;
         if !baseline.functions.contains_key(name) {
             return Err(Diagnostic::new(
                 "contract-added",
                 format!("new contract `{name}` needs an explicitly reviewed baseline update"),
-                0,
-                0,
+                f.name_start,
+                f.header_end,
             ));
         }
     }

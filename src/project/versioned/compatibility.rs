@@ -16,15 +16,6 @@ pub(in crate::project) fn check(
     out: &mut Output,
 ) -> Result<(), Diagnostic> {
     let (tree, old) = revision;
-    let review = |function: &str, reason: String| {
-        let span = program
-            .functions
-            .iter()
-            .find(|f| f.name == function)
-            .map(|f| f.span.clone())
-            .unwrap_or_default();
-        Diagnostic::new("review-required", reason, span.start, span.end)
-    };
     let trusted = checked_program(old, "verify")
         .and_then(|p| {
             baseline::compare(&p, snapshot)?;
@@ -32,12 +23,32 @@ pub(in crate::project) fn check(
         })
         .map_err(|d| {
             out.diagnostic(&format!("{tree}:{name}"), old, &d, false);
-            review("", format!("trusted revision: {}", d.message))
+            Diagnostic::new(
+                "review-required",
+                format!("trusted revision: {}", d.message),
+                0,
+                0,
+            )
         })?;
     if !compatible {
         baseline::compare(program, snapshot)?;
     }
     let candidate = baseline::protected_snapshot(program)?;
+    let review = |function: &str, reason: String| {
+        let span = program
+            .functions
+            .iter()
+            .find(|f| f.name == function)
+            .map(|f| match trusted.functions.get(function) {
+                Some(contract) if candidate.functions.get(function) != Some(contract) => {
+                    contract.change_span(f)
+                }
+                Some(_) => f.body.start..f.body.end,
+                None => f.name_start..f.header_end,
+            })
+            .unwrap_or_default();
+        Diagnostic::new("review-required", reason, span.start, span.end)
+    };
     if !trusted.functions.keys().eq(candidate.functions.keys()) {
         let added = candidate
             .functions
@@ -87,7 +98,11 @@ pub(in crate::project) fn check(
         }
         let outcome = comparison::compare(old, source, function, &symbolic::solver_path());
         let mut evidence = json!(outcome);
-        crate::project::decimal_witness(&mut evidence);
+        for key in ["inputs", "result"] {
+            if let Some(value) = evidence.get_mut(key) {
+                crate::project::decimal_witness(value);
+            }
+        }
         out.event(json!({
             "phase":"comparison", "id":format!("{name}::{function}"),
             "status":evidence["status"], "comparison":evidence, "detail":evidence.to_string()
