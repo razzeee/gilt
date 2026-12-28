@@ -59,6 +59,10 @@ reject "unexpected: unexpected"
 rm "$root/unexpected"
 
 candidate="$work/$(basename "$archive")"
+cp "$archive" "$candidate"
+CARGO_HOME=/cargo python3 scripts/linux_manifest.py write "$candidate" "$root"
+CARGO_HOME=/cargo check
+
 reject_write() {
     if python3 scripts/linux_manifest.py write "$candidate" "$root" 2>"$work/error"; then
         echo "Approved $1" >&2
@@ -81,12 +85,20 @@ reject_compiler_path() {
     reject "gilt: machine path"
 }
 reject_compiler_path "/home/builder/private checkout/src/main.rs"
+reject_compiler_path "/build/runner42/gilt/src/main.rs"
+reject_compiler_path "/usr/libexec/buildbot/gilt/src/main.rs"
+reject_compiler_path "/usr/lib/buildbot/gilt/src/main.rs"
+reject_compiler_path "/cargo/registry/runner42/gilt/src/main.rs"
+reject_compiler_path "/gilt/runner42/src/main.rs"
+reject_compiler_path "/rustc/runner42/src/main.rs"
 reject_compiler_path "/srv/ci/runner42/gilt/src/main.rs"
 reject_compiler_path "/opt/buildbot/gilt/src/main.rs"
 reject_compiler_path "/custom volume/runner/artifacts/output"
 CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache"
 CARGO_HOME=/srv/ci/runner42/cargo reject_compiler_path "/srv/ci/runner42/cargo"
 CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache/registry"
+CARGO_HOME=/cargo reject_compiler_path "/cargo"
+CARGO_HOME=/cargo reject_compiler_path "/cargo/runner42/gilt/src/main.rs"
 mv "$work/gilt" "$root/"
 cp "$root/unions.gilt" "$work/"
 printf X | dd of="$root/unions.gilt" conv=notrunc status=none

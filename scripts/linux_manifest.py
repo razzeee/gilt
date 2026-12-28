@@ -20,10 +20,19 @@ scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
 ABSOLUTE_PATH = re.compile(rb"(?<![\w./-])/[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-]")
-PACKAGE_PATHS = (
-    b"/gilt/", b"/cargo/", b"/build/", b"/rustc/",
-    b"/bin/sh", b"/dev/", b"/proc/", b"/sys/", b"/lib64/ld-linux-", b"/usr/lib",
-    b"/nodefaultlib/machine:", b"/checkout/src/llvm-project/llvm ",
+RUST_SOURCE = re.compile(
+    rb"/(?:rustc/[0-9a-f]{40}/library/(?:core|alloc|std(?:/src/\.\./\.\./backtrace)?)|"
+    rb"cargo/registry/(?:src/index\.crates\.io-)?[0-9a-f]{16}/[\w-]+-\d+\.\d+\.\d+)"
+    rb"/src/(?:[\w-]+/)*[\w-]+\.rs(?![\w./-])"
+)
+RUNTIME_PATH = re.compile(
+    rb"/(?:bin/sh|dev/(?:null|urandom|random(?:poll)?)|proc/self/exe|"
+    rb"sys/fs/cgroup/cpu/sys/fs/cgroup/cpu,cpuacct|lib64/ld-linux-x86-64\.so\.2|"
+    rb"usr/lib/libSystem\.B\.dylib|"
+    rb"checkout/src/llvm-project/llvm [0-9a-f]{40}|"
+    rb"(?:dev/ran|dev/ura|proc/se|sys/fs/|usr/lib)[HK](?=[^\x20-\x7e]))(?![\w./-])"
+    rb"|/usr/lib/libSystem\.B\.dylib(?=programprogram\.mjs)"
+    rb"|/nodefaultlib/machine:x64/timestamp:0/implib:program\.lib(?=program\.obj)"
 )
 
 
@@ -103,9 +112,13 @@ def inventory(root, writing):
             data = path.read_bytes()
             if (
                 any(prefix in data for prefix in prefixes)
-                or (roots and configured_path.search(data))
+                or (roots and any(
+                    not RUST_SOURCE.match(data, match.start())
+                    for match in configured_path.finditer(data)
+                ))
                 or any(
-                    not data.startswith(PACKAGE_PATHS, match.start())
+                    not RUST_SOURCE.match(data, match.start())
+                    and not RUNTIME_PATH.match(data, match.start())
                     for match in ABSOLUTE_PATH.finditer(data)
                 )
             ):
