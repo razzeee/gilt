@@ -69,6 +69,142 @@ fn versioned_output_preserves_review_and_legacy_names() {
 }
 
 #[test]
+fn versioned_output_checks_reachable_helpers_before_running() {
+    let helpers = r#"import std.v1.output;
+        fn ready() { output.print("ready"); }
+        fn announce() { ready(); }"#;
+    let tmp = compile(&format!("{helpers} assert(0); if 0 {{ announce(); }}"));
+    let read_only = |tmp: &tempfile::TempDir| {
+        Command::new(tmp.path().join("out/program"))
+            .stdout(fs::File::open(tmp.path().join("app.gilt")).unwrap())
+            .output()
+            .unwrap()
+    };
+    let result = read_only(&tmp);
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(
+        result.stderr,
+        b"gilt: std.v1.output requires writable stdout\n"
+    );
+    let unused = compile(helpers);
+    assert!(read_only(&unused).status.success());
+    assert_eq!(run(&format!("{helpers} announce();")).stdout, b"ready\n");
+}
+
+#[test]
+fn versioned_output_rechecks_interface_and_backend_before_publication() {
+    let edited = tempfile::tempdir().unwrap();
+    let clean = tempfile::tempdir().unwrap();
+    let source = "program { import std.v1.output; fn send() { output.print(7); } send(); }";
+    let build = |dir: &tempfile::TempDir, source: &str, backend, out| {
+        fs::write(dir.path().join("app.gilt"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(["runtime", "app.gilt", "--backend", backend, "--out", out])
+            .output()
+            .unwrap()
+    };
+    let initial = build(&edited, source, "c", "prior");
+    assert!(initial.status.success(), "{initial:?}");
+    let prior = edited.path().join("prior/program");
+    let original = fs::read(&prior).unwrap();
+    for (candidate, backend, expected) in [
+        (source.to_owned(), "direct", "output.print"),
+        (source.replace("v1", "v2"), "c", "std.v1.output"),
+        (
+            source.replace("import std.v1.output;", ""),
+            "c",
+            "output.print",
+        ),
+    ] {
+        let result = build(&edited, &candidate, backend, "new");
+        let fresh = build(&clean, &candidate, backend, "new");
+        assert!(!result.status.success(), "{result:?}");
+        assert_eq!(result, fresh);
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains(expected),
+            "{result:?}"
+        );
+        assert!(!edited.path().join("new").exists());
+        assert_eq!(fs::read(&prior).unwrap(), original);
+    }
+    let report: serde_json::Value = serde_json::from_slice(&initial.stdout).unwrap();
+    assert_eq!(report["required_services"], serde_json::json!(["stdout"]));
+}
+
+#[test]
+#[ignore = "requires GCC and Z3"]
+fn versioned_output_protects_helper_effects_and_verifies_the_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "program { import std.v1.output;
+        fn send() { output.print(40+2); }
+        fn report() { send(); }
+        report();
+    }";
+    fs::write(dir.path().join("reviewed.gilt"), source).unwrap();
+    let build = |source: &str, options: &[&str], out| {
+        fs::write(dir.path().join("app.gilt"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(["runtime", "app.gilt", "--out", out])
+            .args(options)
+            .output()
+            .unwrap()
+    };
+    let reviewed = &["--verify", "--baseline", "reviewed.gilt"];
+    let good = build(source, reviewed, "prior");
+    assert!(good.status.success(), "{good:?}");
+    let report: serde_json::Value = serde_json::from_slice(&good.stdout).unwrap();
+    assert_eq!(
+        report["source_proof"]["required_services"],
+        serde_json::json!(["stdout"])
+    );
+    let prior = dir.path().join("prior/program");
+    let original = fs::read(&prior).unwrap();
+    let result = Command::new(&prior)
+        .stdout(fs::File::open(dir.path().join("app.gilt")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(
+        result.stderr,
+        b"gilt: std.v1.output requires writable stdout\n"
+    );
+    for (candidate, options, expected) in [
+        (
+            source.replace("print", "write"),
+            &reviewed[..],
+            "contract-changed",
+        ),
+        (
+            source.replace("40+2", "0-1"),
+            &["--verify"][..],
+            "runtime-proof",
+        ),
+        (
+            source.to_owned(),
+            &["--emit", "module"][..],
+            "runtime-target",
+        ),
+        (
+            source.to_owned(),
+            &["--emit", "sharedlib"][..],
+            "runtime-target",
+        ),
+    ] {
+        let result = build(&candidate, options, "new");
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        let diagnostic = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            diagnostic.contains(expected) && diagnostic.contains("output."),
+            "{result:?}"
+        );
+        assert!(!dir.path().join("new").exists());
+        assert_eq!(fs::read(&prior).unwrap(), original);
+    }
+}
+
+#[test]
 fn versioned_output_runs_and_records_the_service() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(

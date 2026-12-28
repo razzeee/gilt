@@ -1303,8 +1303,9 @@ program. The import applies to nested blocks in that program.
 cat > ready.gilt <<'EOF'
 program {
     import std.v1.output;
-    output.write("count: ");
-    output.print(42);
+    fn count() { output.print(42); }
+    fn report() { output.write("count: "); count(); }
+    report();
 }
 EOF
 gilt runtime ready.gilt --out ready
@@ -1316,8 +1317,19 @@ prints `count: 42` followed by a newline. Both calls accept unsigned numbers
 and printable ASCII literals. Removing the import rejects both calls.
 Pure expressions, contracts and tests cannot use them.
 
-The native host supplies stdout. The compiler checks the declaration but
-does not sandbox the process or prove that a write succeeds. Legacy `print`
+Declare up to 64 helpers before the program statements. A helper takes no
+parameters and can call earlier helpers, use `if` and `assert`, and write
+through `output`. With `--verify`, gilt checks each called helper for all
+numeric arguments. A baseline protects helper definitions and calls.
+
+The report lists `stdout` in `required_services` because `report()` uses
+output. The native C executable checks the stdout descriptor for write
+access before the first statement. Conditional calls count even when the
+branch does not run. Remove `report();` and rebuild in a new directory to
+see an empty list. The direct backend, modules and shared libraries reject
+calls that need this check.
+
+The check does not sandbox the process or prove that a write succeeds. Legacy `print`
 and `write` still work without imports. Use those forms with the standalone
 compiler.
 

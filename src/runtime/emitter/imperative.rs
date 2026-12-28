@@ -24,6 +24,9 @@ const ARG_IS: u64 = 218;
 
 pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     let block = parse(source).map_err(|d| d.message)?;
+    block
+        .check_output_target("direct")
+        .map_err(|d| format!("{} at byte {}", d.message, d.start))?;
     let mut program = Program {
         words: vec![RUNTIME, 0, 0],
         slots: BTreeMap::new(),

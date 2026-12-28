@@ -46,6 +46,8 @@ impl Display for Expr {
 
 struct Block {
     imports: &'static [&'static str],
+    helpers: Vec<Block>,
+    output_call: Option<usize>,
     code: String,
     steps: Vec<(usize, Step)>,
 }
@@ -57,6 +59,7 @@ struct Invariant {
 }
 
 enum Step {
+    Call(usize),
     Init(String, Expr),
     Array(String, usize, bool),
     Assign(Expr, Expr, bool),
@@ -129,6 +132,10 @@ impl View {
 
 struct Parser<'a> {
     imports: &'static [&'static str],
+    helper_ids: BTreeMap<String, usize>,
+    helpers: Vec<Block>,
+    in_helper: bool,
+    output_call: Option<usize>,
     emitter: bool,
     tokens: Vec<Token<'a>>,
     i: usize,
@@ -157,7 +164,38 @@ pub fn emit(source: &str) -> Parsed<String> {
 pub struct Compilation {
     pub code: String,
     pub imports: &'static [&'static str],
+    pub required_services: &'static [&'static str],
     pub proof: Option<serde_json::Value>,
+}
+
+impl Block {
+    fn required_services(&self) -> &'static [&'static str] {
+        if self.output_call.is_some() {
+            &["stdout"]
+        } else {
+            &[]
+        }
+    }
+    fn check_output_target(&self, target: &str) -> Parsed<()> {
+        if let Some(at) = self.output_call {
+            return Err(Diagnostic::new(
+                "runtime-target",
+                format!(
+                    "`{target}` cannot check std.v1.output at startup; use the native C backend"
+                ),
+                at,
+                at + "output".len(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
+    if target == "c" || !source.contains("output") {
+        return None;
+    }
+    parse(source).ok()?.check_output_target(target).err()
 }
 
 pub fn compile(source: &str, verify: bool, reviewed: Option<&str>) -> Parsed<Compilation> {
@@ -168,6 +206,7 @@ pub fn compile(source: &str, verify: bool, reviewed: Option<&str>) -> Parsed<Com
         (parse(source)?, None)
     };
     Ok(Compilation {
+        required_services: program.required_services(),
         code: program.code,
         imports: program.imports,
         proof,
@@ -266,6 +305,10 @@ fn parse(source: &str) -> Parsed<Block> {
 fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
     let mut p = Parser {
         imports: &[],
+        helper_ids: BTreeMap::new(),
+        helpers: Vec::new(),
+        in_helper: false,
+        output_call: None,
         emitter,
         tokens: tokenize(source, false, true)?,
         i: 0,
@@ -288,6 +331,22 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
     let mut body = p.block()?;
     p.expect("")?;
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
+    let mut runtime = include_str!("runtime.c").to_owned();
+    if p.uses_json || !p.helpers.is_empty() {
+        let mut definitions = String::new();
+        if p.uses_json {
+            definitions.push_str(include_str!("json.c"));
+        }
+        for (id, helper) in p.helpers.iter_mut().enumerate() {
+            definitions += &format!("\nstatic void helper_{id}(FILE *sink) {}\n", helper.code);
+            helper.code = String::new();
+        }
+        runtime = runtime.replace("int main(", &format!("{definitions}\nint main("));
+    }
+    body.helpers = p.helpers;
+    if body.output_call.is_some() {
+        runtime.insert_str(0, "#define GILT_STDOUT\n");
+    }
     body.code = format!(
         "{regex}{}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
         if p.parallel {
@@ -300,14 +359,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         } else {
             ""
         },
-        if p.uses_json {
-            include_str!("runtime.c").replace(
-                "int main(",
-                &format!("{}\nint main(", include_str!("json.c")),
-            )
-        } else {
-            include_str!("runtime.c").into()
-        },
+        runtime,
         body.code
     );
     Ok(body)
@@ -407,6 +459,29 @@ impl Parser<'_> {
             }
             self.imports = &["std.v1.output"];
         }
+        if self.depth == 1 {
+            while self.eat("fn") {
+                let name = self.peek().to_owned();
+                if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    || reserved_variable(&name)
+                    || self.helper_ids.contains_key(&name)
+                {
+                    return Err(self.error("expected a fresh helper name"));
+                }
+                if self.helpers.len() >= 64 {
+                    return Err(self.error("at most 64 runtime helpers are supported"));
+                }
+                self.i += 1;
+                self.expect("(")?;
+                self.expect(")")?;
+                self.in_helper = true;
+                let helper = self.block()?;
+                self.in_helper = false;
+                self.output_call = None;
+                self.helper_ids.insert(name, self.helpers.len());
+                self.helpers.push(helper);
+            }
+        }
         let outer = self.vars.clone();
         let outer_bytes = self.bytes.clone();
         let mut code = String::from("{\n");
@@ -424,12 +499,24 @@ impl Parser<'_> {
         self.depth -= 1;
         Ok(Block {
             imports: self.imports,
+            helpers: Vec::new(),
+            output_call: self.output_call,
             code: code + "}",
             steps,
         })
     }
     fn statement(&mut self) -> Parsed<(String, Step)> {
         let at = self.tokens[self.i].start;
+        if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "(")
+            && let Some(&id) = self.helper_ids.get(self.peek())
+        {
+            self.i += 1;
+            self.expect("(")?;
+            self.expect(")")?;
+            self.expect(";")?;
+            self.output_call = self.output_call.or(self.helpers[id].output_call);
+            return Ok((format!("helper_{id}(sink);"), Step::Call(id)));
+        }
         if self.peek() == "output" && self.tokens[self.i + 1].text == "." {
             if !self.imports.contains(&"std.v1.output") {
                 return Err(
@@ -440,6 +527,9 @@ impl Parser<'_> {
             if !matches!(self.peek(), "print" | "write") {
                 return Err(self.error("expected `output.print` or `output.write`"));
             }
+            self.output_call.get_or_insert(at);
+        } else if self.in_helper && !matches!(self.peek(), "assert" | "if") {
+            return Err(self.error("expected output, assertion, if or a call to an earlier helper"));
         }
         let op = self.peek().to_owned();
         if self.eat("while") || self.eat("if") {
