@@ -6,7 +6,12 @@
 
 **Blocked by:** 01: Inspect a GNU/Linux release candidate
 
-**Status:** ready-for-agent
+**Status:** blocked
 
-- [ ] Account for project grants, shipped source, linked dependencies and runtime notices separately from external prerequisites.
+- [x] Account for project grants, shipped source, linked dependencies and runtime notices separately from external prerequisites.
 - [ ] Removing a required notice or leaving a grant unresolved blocks distribution. Record the human review decision.
+
+The local inventory found no project grants. The project must supply
+`LICENSE-MIT` and `LICENSE-APACHE`. A trusted human reviewer must then
+resolve any remaining obligations and record a decision for the exact
+archive digest before upload.
