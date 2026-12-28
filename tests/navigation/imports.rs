@@ -1,6 +1,156 @@
 use super::{json, request};
 use std::fs;
 
+fn transactional_client() -> serde_json::Value {
+    json!({"method":"initialize","id":0,"params":{"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true,"failureHandling":"textOnlyTransactional"}}}}})
+}
+
+#[test]
+fn workspace_rename_never_falls_back_to_an_unversioned_declaration_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let a = format!("file://{}/a.gilt", root.display());
+    let b = format!("file://{}/b.gilt", root.display());
+    let caller = "fn g()->bool{f()}";
+    let path = root.join("b.gilt");
+    fs::write(&path, caller).unwrap();
+    let manifest = root.join("modules.json");
+    fs::write(
+        &manifest,
+        r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
+    )
+    .unwrap();
+    let preview = |client, open: Option<&str>, new: &str| {
+        let mut messages = vec![
+            client,
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":a,"version":1,"text":"fn f()->bool{true}"}}}),
+        ];
+        if let Some(text) = open {
+            messages.push(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":b,"version":2,"text":text}}}));
+        }
+        messages.push(json!({"method":"textDocument/rename","id":1,"params":{"textDocument":{"uri":a},"position":{"line":0,"character":3},"newName":new}}));
+        request(messages).pop().unwrap()
+    };
+    assert!(preview(transactional_client(), Some(caller), "h").is_object());
+    assert!(preview(transactional_client(), None, "h").is_null());
+    assert!(preview(json!({"method":"initialize","id":0}), Some(caller), "h").is_null());
+    assert!(preview(transactional_client(), Some("fn g()->bool{"), "h").is_null());
+    assert!(preview(transactional_client(), Some(caller), "g").is_null());
+    assert!(preview(transactional_client(), Some("fn g()->bool{true}"), "g").is_null());
+    fs::write(
+        &manifest,
+        r#"[{"file":"a.gilt"},{"file":"other.gilt"},{"file":"b.gilt","imports":[0]}]"#,
+    )
+    .unwrap();
+    assert!(preview(transactional_client(), Some(caller), "h").is_object());
+    fs::write(
+        &manifest,
+        r#"[{"file":"a.gilt"},{"file":"other.gilt"},{"file":"b.gilt","imports":[0,1]}]"#,
+    )
+    .unwrap();
+    assert!(preview(transactional_client(), Some(caller), "h").is_null());
+    fs::write(root.join("other.gilt"), "fn f()->bool{false}").unwrap();
+    assert!(preview(transactional_client(), Some(caller), "h").is_null());
+    fs::write(root.join("other.gilt"), "fn x()->bool{false}").unwrap();
+    assert!(preview(transactional_client(), Some(caller), "x").is_null());
+    assert!(preview(transactional_client(), Some(caller), "h").is_object());
+    let writable = path.metadata().unwrap().permissions();
+    let mut readonly = writable.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&path, readonly).unwrap();
+    assert!(preview(transactional_client(), Some(caller), "h").is_null());
+    fs::set_permissions(&path, writable).unwrap();
+    fs::write(
+        root.join("gilt.json"),
+        r#"{"edition":1,"sources":["a.gilt"],"verify":{"contracts":"b.gilt","proof":"required"}}"#,
+    )
+    .unwrap();
+    assert!(preview(transactional_client(), Some(caller), "h").is_null());
+    assert_eq!(fs::read_to_string(path).unwrap(), caller);
+    fs::write(manifest, "[").unwrap();
+    assert!(preview(transactional_client(), Some(caller), "h").is_null());
+}
+
+#[test]
+fn workspace_rename_previews_one_transaction_for_the_open_revisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = root.join("modules.json");
+    fs::write(
+        &manifest,
+        r#"[{"file":"a.gilt"},{"file":"b.proof","imports":[0]}]"#,
+    )
+    .unwrap();
+    let a = format!("file://{}/a.gilt", root.display());
+    let b = format!("file://{}/b.proof", root.display());
+    let provider = "fn f()->bool{true}";
+    let caller = "fn g()->bool ensures f(); {f()}";
+    let updated = "fn g()->bool{ f()}";
+    let preview = |id| json!({"method":"textDocument/rename","id":id,"params":{"textDocument":{"uri":b},"position":{"line":0,"character":21},"newName":"ready"}});
+    let responses = super::responses([
+        transactional_client(),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":a,"version":3,"text":provider}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":b,"version":7,"text":caller}}}),
+        json!({"method":"textDocument/prepareRename","id":1,"params":{"textDocument":{"uri":b},"position":{"line":0,"character":21}}}),
+        preview(2),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":b,"version":8},"contentChanges":[{"text":updated}]}}),
+        json!({"method":"textDocument/rename","id":3,"params":{"textDocument":{"uri":a},"position":{"line":0,"character":3},"newName":"ready"}}),
+    ]);
+    let result = |id: i32| &responses.iter().find(|r| r["id"] == id).unwrap()["result"];
+    let range =
+        |col: i32| json!({"start":{"line":0,"character":col},"end":{"line":0,"character":col+1}});
+    assert_eq!(*result(1), range(21));
+    let edit = |col| json!({"range":range(col),"newText":"ready"});
+    let declaration = json!({"textDocument":{"uri":a,"version":3},"edits":[edit(3)]});
+    assert_eq!(
+        *result(2),
+        json!({"documentChanges":[declaration,{"textDocument":{"uri":b,"version":7},"edits":[edit(21),edit(27)]}]})
+    );
+    assert!(responses.iter().any(|r| {
+        r["method"] == "window/showMessage"
+            && r["params"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("contract")
+    }));
+    let mut buffers = [(3, provider.to_string()), (8, updated.to_string())];
+    let apply = |buffers: &mut [(i32, String)], preview: &serde_json::Value| {
+        let changes = preview["documentChanges"].as_array().unwrap();
+        assert_eq!(changes.len(), buffers.len());
+        if changes
+            .iter()
+            .zip(buffers.iter())
+            .any(|(c, (v, _))| c["textDocument"]["version"] != *v)
+        {
+            return false;
+        }
+        for (c, (_, text)) in changes.iter().zip(buffers) {
+            for e in c["edits"].as_array().unwrap().iter().rev() {
+                let offset = |end: &str| e["range"][end]["character"].as_u64().unwrap() as usize;
+                text.replace_range(
+                    offset("start")..offset("end"),
+                    e["newText"].as_str().unwrap(),
+                );
+            }
+        }
+        true
+    };
+    assert!(!apply(&mut buffers, result(2)));
+    assert_eq!(buffers[0].1, provider);
+    assert_eq!(buffers[1].1, updated);
+    assert!(apply(&mut buffers, result(3)));
+    assert_eq!(buffers[0].1, "fn ready()->bool{true}");
+    assert_eq!(buffers[1].1, "fn g()->bool{ ready()}");
+    fs::write(root.join("a.gilt"), &buffers[0].1).unwrap();
+    fs::write(root.join("b.proof"), &buffers[1].1).unwrap();
+    let check = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .arg("workspace")
+        .arg(manifest)
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+}
+
 #[test]
 fn renamed_open_provider_follows_the_manifest_and_stops_at_an_edition_one_project() {
     let dir = tempfile::tempdir().unwrap();

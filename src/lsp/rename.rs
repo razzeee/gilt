@@ -1,6 +1,17 @@
 use crate::manifest::Manifest;
 use std::{collections::BTreeMap, fs};
 
+pub(super) fn replace(source: &str, sites: &[usize], name: &str, new: &str) -> Option<String> {
+    if new.is_empty()
+        || !new.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || crate::syntax::Case::named(new).is_some()
+        || new == "match"
+    {
+        return None;
+    }
+    candidate(source, sites, name.len(), new)
+}
+
 pub(super) fn candidate(source: &str, sites: &[usize], width: usize, new: &str) -> Option<String> {
     let size =
         (source.len() - sites.len() * width).checked_add(sites.len().checked_mul(new.len())?)?;
@@ -23,8 +34,12 @@ pub(super) fn editable(uri: &str) -> Option<()> {
     let parent = path.parent()?;
     let file = match fs::canonicalize(&path) {
         Ok(file) => {
+            let metadata = file.metadata().ok()?;
+            if !metadata.is_file() || metadata.permissions().readonly() {
+                return None;
+            }
             #[cfg(unix)]
-            if std::os::unix::fs::MetadataExt::nlink(&file.metadata().ok()?) > 1 {
+            if std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
                 return None;
             }
             file

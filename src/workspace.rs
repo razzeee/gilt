@@ -1,4 +1,4 @@
-use gilt::{engine, syntax};
+use gilt::workspace_manifest::check_module;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -6,37 +6,6 @@ use std::{
     io::{self, BufRead, Write},
     path::Path,
 };
-
-fn signatures<'a>(source: &str, imports: impl Iterator<Item = &'a str>) -> Result<String, String> {
-    let mut program = syntax::parse(source).map_err(|d| d.message)?;
-    let mut public = String::new();
-    for f in &program.functions {
-        let args = f
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, (_, ty))| format!("a{i}:{ty}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let value = match f.returns {
-            syntax::Type::Bool => "false",
-            syntax::Type::Option(_) => "None",
-            syntax::Type::Result(syntax::Scalar::Bool, _) => "Ok(false)",
-            syntax::Type::Result(..) => "Ok(0)",
-            _ => "0",
-        };
-        public.push_str(&format!(
-            "fn {}({args})->{} {{ {value} }}\n",
-            f.name, f.returns
-        ));
-    }
-    for header in imports {
-        let p = syntax::parse(header).map_err(|d| d.message)?;
-        program.functions.extend(p.functions);
-    }
-    engine::validate(&mut program).map_err(|d| d.message)?;
-    Ok(public)
-}
 
 pub fn serve(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
     let modules = gilt::workspace_manifest::parse(&fs::read(path)?)?;
@@ -65,10 +34,11 @@ pub fn serve(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
                 fs::read_to_string(root.join(&m.file))
                     .map_err(|e| e.to_string())
                     .and_then(|src| {
-                        signatures(
+                        check_module(
                             &src,
                             m.imports.iter().map(|&j| headers[j].as_deref().unwrap()),
                         )
+                        .map(|(_, public)| public)
                     })
             };
             checked += 1;

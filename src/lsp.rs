@@ -262,16 +262,12 @@ fn function_request(
         }
         "textDocument/rename" => {
             let new = params["newName"].as_str()?;
-            if new.is_empty()
-                || !new.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                || syntax::Case::named(new).is_some()
-                || new == "match"
-                || binding.local_type.is_some()
-                    && matches!(new, "decreases" | "Option" | "Result" | "_")
+            if binding.local_type.is_some()
+                && matches!(new, "decreases" | "Option" | "Result" | "_")
             {
                 return None;
             }
-            let candidate = rename::candidate(source, &sites, name.len(), new)?;
+            let candidate = rename::replace(source, &sites, name, new)?;
             crate::engine::validate(&mut syntax::parse(&candidate).ok()?).ok()?;
             let edits = sites
                 .into_iter()
@@ -332,6 +328,7 @@ fn dispatch<'s>(
     let mut recovery = recovery::Index::new()?;
     let mut shutdown = false;
     let mut encoding = Encoding::Utf16;
+    let mut transactional = false;
     while let Some(message) = receive(&mut input)? {
         let id = message.get("id");
         let method = message["method"].as_str().unwrap_or("");
@@ -356,6 +353,12 @@ fn dispatch<'s>(
             "initialize" => {
                 if let Some(id) = id {
                     encoding = Encoding::negotiate(params);
+                    let edits = &params["capabilities"]["workspace"]["workspaceEdit"];
+                    transactional = edits["documentChanges"] == true
+                        && matches!(
+                            edits["failureHandling"].as_str(),
+                            Some("transactional" | "textOnlyTransactional")
+                        );
                     send(
                         output,
                         json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"experimental":{"giltVerify":true},"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true},"fileOperations":{"didRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.{gilt,proof,json}"}}]}}},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
@@ -483,10 +486,21 @@ fn dispatch<'s>(
                                 params,
                                 encoding,
                                 &documents,
+                                transactional,
                                 #[cfg(feature = "editor")]
                                 &recovery,
-                            )
-                            .or_else(|| {
+                            );
+                            if method == "textDocument/rename"
+                                && result
+                                    .as_ref()
+                                    .is_some_and(|r| r["documentChanges"].is_array())
+                            {
+                                send(
+                                    output,
+                                    json!({"jsonrpc":"2.0","method":"window/showMessage","params":{"type":2,"message":"Review contracts and trusted examples before applying this rename. Trusted files will stay unchanged."}}),
+                                )?;
+                            }
+                            let result = result.or_else(|| {
                                 function_request(
                                     method,
                                     source,
