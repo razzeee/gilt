@@ -19,6 +19,8 @@ fn legacy_reviews_keep_the_same_json() {
         expected.trim_end()
     );
     baseline::compare(&program, expected).unwrap();
+    let aliases = syntax::parse(&source.replace("u64", "uint64")).unwrap();
+    baseline::compare(&aliases, expected).unwrap();
 }
 
 #[test]

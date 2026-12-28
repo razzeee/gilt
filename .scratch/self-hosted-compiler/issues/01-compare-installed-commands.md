@@ -6,8 +6,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Inventory public commands, options, formats, supported targets and expected rejections. List standalone extensions separately.
-- [ ] Run a reviewed fixture through both binaries. Preserve the command, input, exit status, streams and evidence for a deliberate mismatch.
-- [ ] Distinguish failures from untested entries and document any normalized fields.
+- [x] Inventory public commands, options, formats, supported targets and expected rejections. List standalone extensions separately.
+- [x] Run a reviewed fixture through both binaries. Preserve the command, input, exit status, streams and evidence for a deliberate mismatch.
+- [x] Distinguish failures from untested entries and document any normalized fields.

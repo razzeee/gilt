@@ -322,18 +322,25 @@ pub fn parse_web(source: &str) -> Result<Program, Diagnostic> {
 
 pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.in");
 
+#[derive(Default)]
+struct FormatInfo {
+    hidden: BTreeSet<String>,
+    alias: Option<std::ops::Range<usize>>,
+}
+
 fn parse_mode(
     source: &str,
     web: bool,
-    hidden: Option<&mut BTreeSet<String>>,
+    format: Option<&mut FormatInfo>,
 ) -> Result<Program, Diagnostic> {
     let _parse = crate::profile::span("parse");
-    parser(source, web)?.program(hidden)
+    parser(source, web)?.program(format)
 }
 
 fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
     Ok(Parser {
         generics: Default::default(),
+        alias: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
         index: 0,
@@ -510,6 +517,7 @@ fn reference_scan(
 }
 
 struct Parser<'a> {
+    alias: Option<std::ops::Range<usize>>,
     generics: generics::Generics,
     records: Vec<Record>,
     enums: Vec<EnumDecl>,
@@ -609,6 +617,15 @@ impl<'a> Parser<'a> {
     fn scalar(&mut self) -> Result<Scalar, Diagnostic> {
         let ty = match self.token().text {
             "boolean" if self.web => Scalar::Bool,
+            "byte" | "uint8" | "uint64" if !self.web => {
+                let token = *self.token();
+                self.alias.get_or_insert(token.start..token.end());
+                if token.text == "uint64" {
+                    Scalar::U64
+                } else {
+                    Scalar::U8
+                }
+            }
             "u8" => Scalar::U8,
             "u64" => Scalar::U64,
             "bool" if !self.web => Scalar::Bool,
@@ -684,7 +701,7 @@ impl<'a> Parser<'a> {
         self.expect("}")?;
         Ok(Kind::Match(Box::new(input), arms.into_boxed_slice()))
     }
-    fn program(mut self, hidden: Option<&mut BTreeSet<String>>) -> Result<Program, Diagnostic> {
+    fn program(mut self, format: Option<&mut FormatInfo>) -> Result<Program, Diagnostic> {
         let mut program = Program::default();
         if !self.web {
             self.declare_types()?;
@@ -703,18 +720,14 @@ impl<'a> Parser<'a> {
         program.records = self.records;
         program.enums = self.enums;
         program.check_layouts()?;
-        if !self.generics.ranges.is_empty() {
-            if let Some(hidden) = hidden {
-                self.generics.hide_instances(&program, hidden);
-            } else {
-                crate::engine::typecheck_with_parameters(
-                    &mut program.clone(),
-                    &self.generics.opaque,
-                )?;
-                program.records.truncate(counts.0);
-                program.enums.truncate(counts.1);
-                program.functions.truncate(counts.2);
-            }
+        if let Some(info) = format {
+            info.alias = self.alias;
+            self.generics.hide_instances(&program, &mut info.hidden);
+        } else if !self.generics.ranges.is_empty() {
+            crate::engine::typecheck_with_parameters(&mut program.clone(), &self.generics.opaque)?;
+            program.records.truncate(counts.0);
+            program.enums.truncate(counts.1);
+            program.functions.truncate(counts.2);
         }
         Ok(program)
     }
@@ -1024,6 +1037,10 @@ impl Display for Expr {
 }
 
 pub fn format(source: &str) -> Result<String, Diagnostic> {
+    format_with_hint(source).map(|(text, _)| text)
+}
+
+pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Diagnostic> {
     let comments = if source.contains("//") {
         crate::comments::collect(source)?
     } else {
@@ -1038,8 +1055,9 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
             note.end,
         ));
     }
-    let mut hidden = BTreeSet::new();
-    let program = parse_mode(source, false, Some(&mut hidden))?;
+    let mut info = FormatInfo::default();
+    let program = parse_mode(source, false, Some(&mut info))?;
+    let hidden = info.hidden;
     let mut output = String::new();
     if !comments.module.is_empty() {
         output.push_str(&comments.module.join("\n"));
@@ -1108,5 +1126,13 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
     for test in program.tests {
         output.push_str(&format!("test {} {{\n    {}\n}}\n\n", test.name, test.body));
     }
-    Ok(format!("{}\n", output.trim_end()))
+    let hint = info.alias.map(|span| {
+        Diagnostic::new(
+            "format-type",
+            "formatted types use `u8` for `byte` and `uint8`, and `u64` for `uint64`",
+            span.start,
+            span.end,
+        )
+    });
+    Ok((format!("{}\n", output.trim_end()), hint))
 }

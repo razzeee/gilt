@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Formatting twice produces identical short spellings without changing comments or identifiers.
-- [ ] Both source extensions reject boolean as a type while accepting it as a function or parameter name.
+- [x] Formatting twice produces identical short spellings without changing comments or identifiers.
+- [x] Both source extensions reject boolean as a type while accepting it as a function or parameter name.
