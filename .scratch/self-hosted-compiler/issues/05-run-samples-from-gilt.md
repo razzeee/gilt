@@ -6,8 +6,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Build the driver from the previous supported stage through C and direct routes. Document any necessary intermediate generation.
-- [ ] Run passing and failing examples from a relocated installation with spaces in its path. Compare diagnostics and status without shell or Rust delegation.
-- [ ] Exercise argument and buffer boundaries, missing tools and child failures. Keep the existing driver available for commands awaiting migration.
+- [x] Build the driver from the previous supported stage through C and direct routes. Document any necessary intermediate generation.
+- [x] Run passing and failing examples from a relocated installation with spaces in its path. Compare diagnostics and status without shell or Rust delegation.
+- [x] Exercise argument and buffer boundaries, missing tools and child failures. Keep the existing driver available for commands awaiting migration.
