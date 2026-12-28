@@ -31,6 +31,9 @@ assert (2, 0) <= minimum <= tuple(map(int, platform.libc_ver()[1].split(".")))
 assert "z3" in manifest["prerequisites"]["prove"]
 with tarfile.open(archive) as tar:
     files = manifest["entries"].copy()
+    for driver in ("bootstrap/driver.c", "bootstrap/driver.gilt"):
+        member = f"{archive.name.removesuffix('.tar.gz')}/{driver}"
+        assert tar.extractfile(member).read() == pathlib.Path(driver).read_bytes(), driver
     for member in tar:
         entry = files.pop(member.name.split("/", 1)[1])
         assert entry["type"] == ("directory" if member.isdir() else "file"), member.name
@@ -54,20 +57,82 @@ chmod 644 "$root/bootstrap/report.gilt"
 mv "$root/bootstrap/response.gilt" "$work/"
 reject "bootstrap/response.gilt: missing"
 mv "$work/response.gilt" "$root/bootstrap/"
+for driver in driver.c driver.gilt; do
+    mv "$root/bootstrap/$driver" "$work/"
+    reject "bootstrap/$driver: missing"
+    mv "$work/$driver" "$root/bootstrap/"
+done
 touch "$root/unexpected"
 reject "unexpected: unexpected"
 rm "$root/unexpected"
+
+candidate="$work/$(basename "$archive")"
+cp "$archive" "$candidate"
+CARGO_HOME=/cargo python3 scripts/linux_manifest.py write "$candidate" "$root"
+CARGO_HOME=/cargo check
+
+reject_write() {
+    if python3 scripts/linux_manifest.py write "$candidate" "$root" 2>"$work/error"; then
+        echo "Approved $1" >&2
+        exit 1
+    fi
+    grep -F "$1" "$work/error"
+}
+touch "$root/bootstrap/private-trial.json"
+(cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+reject "bootstrap/private-trial.json: unexpected"
+reject_write "bootstrap/private-trial.json: unexpected"
+rm "$root/bootstrap/private-trial.json"
+reject_write "bootstrap/private-trial.json: unexpected"
+for driver in driver.c driver.gilt; do
+    cp "$root/bootstrap/$driver" "$work/"
+    printf '\n"/proc/self/fd/runner42/gilt"\n' >> "$root/bootstrap/$driver"
+    (cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+    reject_write "bootstrap/$driver: machine path"
+    reject "bootstrap/$driver: machine path"
+    mv "$work/$driver" "$root/bootstrap/"
+done
+cp "$root/gilt" "$work/"
+printf '\0-I/cargo/registry/src/index.crates.io-0123456789abcdef/example-1.2.3/src/lib.rs\0' >> "$root/gilt"
+printf '\0\x49\xb9/dev/ranL\x89\0/usr/lib/libSystem.B.dylibprogram.obj\0/nodefaultlib/machine:x64\0' >> "$root/gilt"
+(cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+python3 scripts/linux_manifest.py write "$candidate" "$root"
+python3 scripts/linux_manifest.py check "$candidate" "$root"
+reject_compiler_path() {
+    cp "$work/gilt" "$root/"
+    printf '\0%s\0' "$1" >> "$root/gilt"
+    (cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+    reject_write "gilt: machine path"
+    reject "gilt: machine path"
+}
+for option in -I -L -B -F -R -o -MF -isystem -iquote -include -idirafter -isysroot -imacros -Wl,-rpath, --sysroot=; do
+    reject_compiler_path "${option}/build/runner42/gilt/src/main.rs"
+done
+reject_compiler_path "/usr/libH"
+reject_compiler_path "/usr/lib/libSystem.B.dylib/runner42"
+reject_compiler_path "/nodefaultlib/runner42"
+reject_compiler_path "/home/builder/private checkout/src/main.rs"
+reject_compiler_path "/build/runner42/gilt/src/main.rs"
+reject_compiler_path "/usr/libexec/buildbot/gilt/src/main.rs"
+reject_compiler_path "/usr/lib/buildbot/gilt/src/main.rs"
+reject_compiler_path "/cargo/registry/runner42/gilt/src/main.rs"
+reject_compiler_path "/gilt/runner42/src/main.rs"
+reject_compiler_path "/rustc/runner42/src/main.rs"
+reject_compiler_path "/srv/ci/runner42/gilt/src/main.rs"
+reject_compiler_path "/opt/buildbot/gilt/src/main.rs"
+reject_compiler_path "/custom volume/runner/artifacts/output"
+CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache"
+CARGO_HOME=/srv/ci/runner42/cargo reject_compiler_path "/srv/ci/runner42/cargo"
+CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache/registry"
+CARGO_HOME=/cargo reject_compiler_path "/cargo"
+CARGO_HOME=/cargo reject_compiler_path "/cargo/runner42/gilt/src/main.rs"
+mv "$work/gilt" "$root/"
 cp "$root/unions.gilt" "$work/"
 printf X | dd of="$root/unions.gilt" conv=notrunc status=none
 reject "unions.gilt: sha256"
 mv "$work/unions.gilt" "$root/"
 printf '#!/bin/sh\necho "gilt 999.0.0"\n' > "$root/gilt"
 reject "gilt: sha256"
-candidate="$work/$(basename "$archive")"
 cp "$archive" "$candidate"
-if python3 scripts/linux_manifest.py write "$candidate" "$root" 2>"$work/error"; then
-    echo "Accepted a compiler with the wrong version" >&2
-    exit 1
-fi
-grep -qF "gilt --version: expected gilt " "$work/error"
+reject_write "gilt --version: expected gilt "
 grep -F "got gilt 999.0.0" "$work/error"
