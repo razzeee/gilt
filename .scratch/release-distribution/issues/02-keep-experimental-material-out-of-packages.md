@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Inspect a GNU/Linux release candidate
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Inject an unexpected file and a build-machine path separately. Both prevent package approval.
-- [ ] Report stale references separately and compare archived evidence digests before and after the audit.
+- [x] Inject an unexpected file and a build-machine path separately. Both prevent package approval.
+- [x] Report stale references separately and compare archived evidence digests before and after the audit.
