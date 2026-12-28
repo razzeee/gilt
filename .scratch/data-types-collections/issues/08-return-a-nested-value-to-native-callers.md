@@ -6,7 +6,7 @@
 
 **Blocked by:** 03: Return a nested inventory result
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent native caller consumes both nested success and error values using the documented version, layout and ownership rules.
-- [ ] Reject invalid tags and out-of-range fields before exposing results. Existing scalar and tagged callers retain their layouts.
+- [x] An independent native caller consumes both nested success and error values using the documented version, layout and ownership rules.
+- [x] Reject invalid tags and out-of-range fields before exposing results. Existing scalar and tagged callers retain their layouts.

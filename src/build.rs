@@ -10,6 +10,7 @@ mod evidence;
 mod llvm;
 mod macos;
 mod object;
+pub(crate) mod records;
 mod replay;
 mod sharedlib;
 mod staticlib;

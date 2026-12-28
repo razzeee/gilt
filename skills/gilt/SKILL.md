@@ -118,6 +118,10 @@ Use `gilt workspace` for modules with imports.
   needs a contract snapshot, a source test and independent tests in
   `verify.examples`. Check `scope`, `source` and skipped rows before
   reporting coverage. Keep the revision fixed while testing a patch.
+  Exact contract matching is the default. Add `--allow-compatible` to
+  compare changed promises against the source in that revision. Signatures
+  and definitions used by contracts must stay fixed. A successful comparison
+  still requires proofs of the candidate and its callers.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
   object keyed by project-relative source paths. Each value is an
@@ -185,7 +189,17 @@ fields from the same record type. Fields accept scalars, records, enums,
 Project `check` checks the types and project `test` runs the examples.
 Use `gilt prove` for field relations such as `ensures result.count <= result.capacity;`.
 Exhaustive checks multiply field counts and add case counts before applying
-`requires`. Pure exports and the standalone compiler do not support records.
+`requires`. ABI v1 and the standalone compiler do not support records.
+
+On Linux x86-64 with GCC, use the production compiler to run
+`gilt runtime examples/transfer_result.gilt --emit sharedlib --out lib`.
+Check `gilt_abi_version() == 2` before calling `gilt_v2_transfer` from
+`lib/program.h`. Pass four caller-owned `uint64_t` words and space for
+three output words. Pass both exact word counts. Read the balances and
+acceptance only on status 0. Pack fields in declaration order. For nested
+unions, precede the payload with a zero-based tag and zero-fill to the
+largest payload. Values occupy 1 to 1024 words. This runtime mode rejects
+contracts and recursion. It provides no source proof or translation check.
 
 ## Handle missing values and errors
 
@@ -194,11 +208,11 @@ before the functions. Use a function argument or return type to select the
 enum. Match each case once, with a fresh binding for each payload.
 Run `gilt test examples/inventory-error.gilt` to check all 513 values.
 Match payloads in `requires` and `ensures` to prove bounds on their fields.
-Named enums are unavailable in exports, workspace imports
+Named enums are unavailable in ABI v1, workspace imports
 and the standalone compiler.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
-or `Err(error)`. For exports use `bool`, `u8` or `u64` payloads.
+or `Err(error)`. For ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.
 Keep layouts acyclic. Named enums and nested unions compare by case and
 payload with `==` and `!=`. Use `match` for scalar unions. Construct

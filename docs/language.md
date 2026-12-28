@@ -111,8 +111,9 @@ a precondition. A count of 255 makes the increment overflow. Add
 after the precondition. Run `gilt prove` again to check the increment and the unchanged
 SKU for every admitted item. Exhaustive checks multiply field counts and
 add case counts before filtering inputs. This example exceeds the 65,536
-input limit because the SKU is a `u64`. The standalone compiler and pure
-exports do not support records. Browser records use their own syntax.
+input limit because the SKU is a `u64`. The standalone compiler and ABI v1
+do not support records. The [native runtime ABI](#native-runtime-abi) accepts
+records. Browser records use their own syntax.
 
 ### Direct tail calls
 
@@ -143,7 +144,7 @@ budget. Mutual recursion and other self calls are unsupported.
 ### Tagged unions
 
 `Option<T>` has cases `None` and `Some(value)`. `Result<T, E>` has cases
-`Ok(value)` and `Err(error)`. Symbolic proofs and exports require scalar
+`Ok(value)` and `Err(error)`. Symbolic proofs and ABI v1 require scalar
 payloads. A function return, argument or record field supplies the constructor's type,
 including inside `if` branches and `match` arms.
 
@@ -171,7 +172,7 @@ Match every case exactly once. Only the selected arm runs. The production
 interpreter supports examples and exhaustive checks. Run
 `gilt test examples/inventory-error.gilt` to check all 513 inputs per
 function and run the two examples. Use `gilt prove` for contracts over
-matched payloads, including nested records. Compiled exports,
+matched payloads, including nested records. ABI v1,
 workspace imports and the standalone compiler do not support named enums.
 
 ### Nested values
@@ -200,6 +201,41 @@ that wrapping the error preserves its case and the item's count. For named
 enums and nested unions, `==` requires the same type, case and equal payloads.
 The left operand supplies the type for a constructor on the right. Ordering
 and arithmetic require individual numeric fields or payloads.
+
+### Native runtime ABI
+
+On Linux x86-64, run `gilt runtime reply.gilt --emit sharedlib --out lib`
+with the production compiler and GCC. Check `gilt_abi_version() == 2`.
+The generated `program.h` declares `gilt_v2_NAME` for each function:
+
+```c
+int32_t gilt_v2_wrap(const uint64_t *input, size_t input_words,
+                     uint64_t *output, size_t output_words);
+```
+
+Pass caller-owned, aligned arrays of native `uint64_t` words. The input
+must be readable and the output writable for the entire call. They can
+overlap. The library retains no pointers. Use the exact word counts in
+`GILT_V2_INPUT_WORDS_NAME` and `GILT_V2_OUTPUT_WORDS_NAME`. Only an empty
+argument list permits a null input.
+
+- A scalar occupies one word. `bool` accepts 0 or 1, `u8` accepts 0 through
+  255 and `u64` accepts every bit pattern.
+- Concatenate parameters and record fields in declaration order.
+- A union starts with a one-word tag. Number cases from zero in declaration
+  order. `None` and `Ok` use 0. `Some` and `Err` use 1. Follow the tag with
+  the selected payload, then zero words up to the largest payload size.
+  Apply these rules recursively.
+
+`GILT_V2_OK` (0) means the library wrote a complete result.
+`GILT_V2_INVALID_ARGUMENT` (1) covers null pointers, incorrect lengths,
+invalid tags, nonzero padding and out-of-range fields.
+`GILT_V2_CHECK_FAILED` (2) covers arithmetic errors and invalid results.
+Both failures leave the output unchanged.
+
+Each value must occupy 1 to 1024 words. This mode rejects recursion and
+functions with `requires` or `ensures`. It checks calls at runtime. It
+does not run examples, prove contracts or validate the translation.
 
 ## Execution and specification arithmetic
 
