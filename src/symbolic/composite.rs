@@ -9,9 +9,14 @@ pub(super) fn size(program: &Program, ty: Type) -> Result<BigInt, String> {
 }
 
 fn digit(value: &str, stride: &BigInt, radix: &BigInt, ty: Type) -> String {
-    let n = format!("(mod (div {value} {stride}) {radix})");
+    decode(format!("(mod (div {value} {stride}) {radix})"), ty)
+}
+
+fn decode(n: String, ty: Type) -> String {
     if ty == Type::Bool {
         format!("(= {n} 1)")
+    } else if !ty.minimum().is_zero() {
+        format!("(- {n} {})", -ty.minimum())
     } else {
         n
     }
@@ -20,6 +25,8 @@ fn digit(value: &str, stride: &BigInt, radix: &BigInt, ty: Type) -> String {
 fn integer(value: String, ty: Type) -> String {
     if ty == Type::Bool {
         format!("(ite {value} 1 0)")
+    } else if !ty.minimum().is_zero() {
+        format!("(+ {value} {})", -ty.minimum())
     } else {
         value
     }
@@ -132,14 +139,7 @@ impl Encoder<'_> {
             let mut local = env.clone();
             if let Some(name) = &arm.binding {
                 let payload = format!("(- {} {end})", v.value);
-                local.insert(
-                    name.clone(),
-                    if arm.payload == Some(Type::Bool) {
-                        format!("(= {payload} 1)")
-                    } else {
-                        payload
-                    },
-                );
+                local.insert(name.clone(), decode(payload, arm.payload.unwrap()));
             }
             let next = self.term(&arm.body, &local, spec)?;
             result = Some(if let Some(other) = result {

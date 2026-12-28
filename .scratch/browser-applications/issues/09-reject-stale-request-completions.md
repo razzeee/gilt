@@ -6,7 +6,7 @@
 
 **Blocked by:** 04: Decode bounded result lists; 07: Bind and dispose form handlers
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Ignore reversed, repeated, cancelled and remounted callbacks. Reject epoch overflow.
-- [ ] Complete two requests in reverse order, then deliver an old error after remount. Only the current response may update the page.
+- [x] Ignore reversed, repeated, cancelled and remounted callbacks. Reject epoch overflow.
+- [x] Complete two requests in reverse order, then deliver an old error after remount. Only the current response may update the page.

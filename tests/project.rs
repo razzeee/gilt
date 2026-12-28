@@ -610,7 +610,121 @@ fn protocol_field_rejects_u32_codegen_at_first_use() {
 }
 
 #[test]
-fn signed_temperature_rejects_unsupported_proofs_and_targets() {
+fn signed_temperature_proves_guarded_operations() {
+    let d = tempfile::tempdir().unwrap();
+    let reviewed = "fn adjust(reading: i8, delta: i8) -> i8
+        ensures result == (if reading + delta < -128 || reading + delta > 127 { reading } else { reading + delta });
+        {
+            if delta < 0 && reading < -128 - delta { reading }
+            else { if delta > 0 && reading > 127 - delta { reading } else { reading + delta } }
+        }
+        fn flip(x: i8) -> i8
+        ensures result == (if -x > 127 { x } else { -x });
+        { if x == -128 { x } else { -x } }
+        fn cold(x: i8) -> i8 requires x == -128; ensures result == -127;
+        { adjust(x, 1) }";
+    fs::write(d.path().join("reviewed.gilt"), reviewed).unwrap();
+    run(d.path(), "baseline reviewed.gilt --out reviewed.json", 0);
+    let path = d.path().join("adjust.gilt");
+    for mode in ["", "--modular"] {
+        fs::write(&path, reviewed).unwrap();
+        let args = format!("prove adjust.gilt --baseline reviewed.json {mode} --json");
+        let report: Value = serde_json::from_str(&run(d.path(), &args, 0)).unwrap();
+        let functions = report["functions"].as_array().unwrap();
+        assert_eq!(functions.len(), 3);
+        for proof in functions {
+            assert_eq!(proof["non_vacuity"], "sat");
+            assert_eq!(proof["counterexample_query"], "unsat");
+        }
+        for (guard, lower) in [
+            ("delta < 0 && reading < -128 - delta", true),
+            ("delta > 0 && reading > 127 - delta", false),
+        ] {
+            let broken = reviewed.replace(guard, "false");
+            fs::write(&path, &broken).unwrap();
+            let report: Value = serde_json::from_str(&run(d.path(), &args, 1)).unwrap();
+            let error = &report["diagnostics"][0];
+            assert_eq!(error["code"], "arithmetic", "{report}");
+            assert_eq!(report["functions"][0]["counterexample_replayed"], true);
+            let start = broken.rfind("reading + delta").unwrap();
+            assert_eq!(error["start"], start);
+            assert_eq!(error["end"], start + "reading + delta".len());
+            let pair = &error["counterexample"];
+            let input = |key: &str| i8::try_from(pair[key].as_i64().unwrap()).unwrap();
+            let (reading, delta) = (input("reading"), input("delta"));
+            let sum = i16::from(reading) + i16::from(delta);
+            assert!(if lower { sum < -128 } else { sum > 127 });
+            assert!(
+                error["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&sum.to_string())
+            );
+            fs::write(
+                &path,
+                format!("{broken}\ntest replay {{ adjust({reading}, {delta}) == {reading} }}"),
+            )
+            .unwrap();
+            let replay: Value =
+                serde_json::from_str(&run(d.path(), "samples adjust.gilt --json", 1)).unwrap();
+            assert_eq!(replay["diagnostics"][0]["code"], "arithmetic");
+            assert_eq!(replay["diagnostics"][0]["start"], start);
+        }
+        fs::write(&path, reviewed.replace("if x == -128", "if false")).unwrap();
+        let report: Value = serde_json::from_str(&run(d.path(), &args, 1)).unwrap();
+        assert_eq!(report["functions"][1]["counterexample_replayed"], true);
+        assert_eq!(report["diagnostics"][0]["counterexample"]["x"], -128);
+    }
+}
+
+#[test]
+fn signed_temperature_project_reports_the_exact_pair() {
+    let d = project();
+    let source = "fn adjust(reading: i8, delta: i8) -> i8
+        requires reading == -128 && delta == -1;
+        ensures result == reading;
+        { if reading == -128 { reading } else { reading + delta } }";
+    for (candidate, exit) in [
+        (source.to_owned(), 0),
+        (source.replace("if reading == -128", "if false"), 1),
+    ] {
+        fs::write(d.path().join("src/main.gilt"), candidate).unwrap();
+        let args = "--cli-version 2 prove";
+        let report = json(d.path(), args, exit);
+        assert_stream(d.path(), args, exit, &report);
+        let human = run(d.path(), args, exit);
+        if exit == 1 {
+            let rows = report["results"].as_array().unwrap();
+            let error = &rows.iter().find(|r| r["phase"] == "diagnostic").unwrap()["diagnostic"];
+            assert_eq!(error["counterexample"]["reading"], "-128");
+            assert_eq!(error["counterexample"]["delta"], "-1");
+            assert!(
+                human.contains("reading + delta") && human.contains("-128"),
+                "{human}"
+            );
+        }
+    }
+}
+
+#[test]
+fn signed_temperature_preserves_negative_fields_and_payloads() {
+    let d = tempfile::tempdir().unwrap();
+    let source = "record Sensor { reading: i8 }
+        fn read(s: Sensor) -> i8 requires s.reading == -128; ensures result == -128; { s.reading }
+        fn extract(t: Option<i8>) -> i8
+        requires match t { None => false, Some(n) => n == -128 }; ensures result == -128;
+        { match t { Some(x) => x, None => 0 } }
+        fn warm(t: Option<i8>) -> bool
+        requires match t { None => false, Some(n) => n == 127 }; { true }
+        fn encode(x: i8) -> Option<i8>
+        ensures match result { None => false, Some(n) => n == x }; { Some(x) }";
+    fs::write(d.path().join("sensor.gilt"), source).unwrap();
+    run(d.path(), "prove sensor.gilt --json", 0);
+    run(d.path(), "prove sensor.gilt --modular --json", 0);
+}
+
+#[test]
+fn signed_temperature_rejects_unsupported_targets() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
     let source = "fn read(x: int8) -> i8 { x } test cold { read(-128) == -128 }";
@@ -618,7 +732,6 @@ fn signed_temperature_rejects_unsupported_proofs_and_targets() {
     run(dir, "test read.gilt", 0);
     fs::write(dir.join("reviewed.gilt"), "fn read(x: i8) -> i8 { x }").unwrap();
     for args in [
-        "prove read.gilt --json",
         "build read.gilt --baseline reviewed.gilt --target native --out app",
         "build read.gilt --baseline reviewed.gilt --target web --out app",
         "build read.gilt --baseline reviewed.gilt --target wasm --out app",

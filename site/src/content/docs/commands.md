@@ -166,9 +166,12 @@ fn adjust(reading: i8, delta: i8) -> i8
 ```
 
 The check considers all 65,536 pairs and verifies the 49,152 whose sum
-fits `i8`. Remove the lower bound and the first failure is -128 plus -128.
-`int8` names the same type as `i8`. Symbolic proofs and compiled targets
-reject signed bytes and unary minus.
+fits `i8`. Run `gilt prove adjust.gilt` to prove that the guard admits
+inputs and that every admitted sum fits `i8`. Remove the lower bound and
+run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
+-128. The contract can compute -256, but the body overflows on that pair.
+`int8` names the same type
+as `i8`. Compiled targets reject signed bytes and unary minus.
 
 ## Verify against a reviewed revision
 
@@ -1550,6 +1553,19 @@ the list to two items. Each item takes nine bytes. `budget(27)` covers
 the first item and the new two-item allocation during growth. With
 `budget(26)` the second append takes `else` and the program returns
 before printing. Lists require a C build without `--verify`.
+
+To report inventory in numeric key order, run:
+
+```sh
+gilt runtime examples/inventory-map.gilt --backend c --out indexed
+./indexed/program
+```
+
+`map<Item> stock[2] by sku` puts key 2 before key 10 even though the
+program inserts 10 first. After the report, lookup prints `0` for key 10.
+Replacement prints the previous count `7` for key 2. Removal prints `8`,
+then lookup takes `else` and prints `missing`. Maps use the same byte
+budget and C build as lists.
 
 ### Join a scoped child
 

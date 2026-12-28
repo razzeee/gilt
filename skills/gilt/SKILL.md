@@ -266,11 +266,13 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Compiled targets
 reject `u16` and `u32`.
 
-For signed bytes, use `i8` or `int8` with the production interpreter.
+For signed bytes, use `i8` or `int8` with the production compiler.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
 directly. Negating that value in an executable expression overflows.
-Symbolic proofs and compiled targets reject `i8` and unary minus.
+`gilt prove` checks that each evaluated `i8` operation stays within range.
+Contracts can compute `-x` even when `x` is -128. Compiled targets reject
+`i8` and unary minus.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -829,6 +831,14 @@ growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
 `else` blocks. A refused edit preserves the list. Select or reassign a
 list slice only between lists of the same record type. Finish using the
 slice before editing or moving either list. Lists require an unverified C build.
+
+For integer keys, run `gilt runtime examples/inventory-map.gilt --backend c
+--out inventory`. Use `map<Item> stock[item_limit] by sku` with the same
+budget and slice rules as lists. `insert(stock, Item { ... })` requires a
+new key. `lookup(stock, key) as item`, `replace(stock, Item { ... }) as old`
+and `remove(stock, key) as old` bind a read-only copy of the previous record
+on success. Handle failure with `else` on every operation. A stored zero
+succeeds on lookup. Traverse `stock[i]` by position in ascending key order.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively

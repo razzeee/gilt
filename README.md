@@ -216,6 +216,29 @@ An existing version directory stops the install. Run the compiler at the
 printed path, such as `"$prefix/gilt-0.1.0-x86_64-unknown-linux-gnu/gilt"`.
 The installer leaves `PATH` and shell configuration unchanged.
 
+Keep each archive, signed manifest and trusted revision. Install each version
+in the same prefix with the command above. To select one, repeat its command
+with `--activate`:
+
+```sh
+python3 scripts/verify_linux.py "${ARCHIVE:?set one archive path}" \
+  --allowed-signers ./allowed_signers --revision "${EXPECTED_REVISION:?}" \
+  --host x86_64-unknown-linux-gnu --prefix "$prefix" --activate
+"$prefix/gilt" --version
+```
+
+The verifier locks the prefix, checks the installed files against the signed
+inventory and runs the bundled sample in a private directory. On success it
+atomically switches `"$prefix/gilt"` to the selected launcher. The sample
+checks one example. It does not prove the program. If you set `GILT_NATIVE_CACHE`
+or `GILT_PROOF_CACHE` to an existing trusted private directory, the launcher
+uses a subdirectory named for the archive digest. Calling a version's binary
+directly bypasses the launcher.
+
+To roll back, activate the previous archive with its own revision. To remove
+an inactive version, use its archive and revision with `--remove` in place of
+`--activate`. Removal refuses changed or extra files and leaves caches intact.
+
 For the [offline package check](docs/development.md#check-an-installed-linux-compiler-offline),
 copy `scripts/check_linux_offline.py` to the host before disconnecting.
 The guide lists prerequisites for each operation.
