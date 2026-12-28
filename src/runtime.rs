@@ -919,10 +919,18 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
 
     fn statement(&mut self) -> Parsed<(String, Step)> {
         let at = self.tokens[self.i].start;
-        if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "(")
-            && self.tokens.get(self.i + 2).is_some_and(|t| t.text == ")")
-            && let Some(&id) = self.helper_ids.get(self.peek())
+        let helper =
+            self.helper_ids.get(self.peek()).copied().filter(|_| {
+                self.tokens[self.i + 1].text == "(" && self.tokens[self.i + 2].text == ")"
+            });
+        if self.tasks.timed
+            && (matches!(self.peek(), "print" | "write" | "emit" | "hex")
+                || (self.peek() == "output" && self.tokens[self.i + 1].text == ".")
+                || helper.is_some_and(|id| self.helpers[id].output_call.is_some()))
         {
+            return Err(self.error("output has no bounded completion or cancellation contract; write after the deadline scope"));
+        }
+        if let Some(id) = helper {
             self.i += 3;
             self.expect(";")?;
             self.output_call = self.output_call.or(self.helpers[id].output_call);
@@ -946,7 +954,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "record" && !self.vars.contains_key(&op) {
             return self.record();
         }
-        if op == "scope" && self.tokens[self.i + 1].text == "{" {
+        if op == "scope" && matches!(self.tokens[self.i + 1].text, "{" | "(") {
             return self.task_scope();
         }
         if self.in_scope() && matches!(op.as_str(), "files" | "document" | "lines" | "matching") {
@@ -987,7 +995,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             }
             let mut code = String::new();
             if self.in_scope() {
-                code += "drain_tasks();";
+                code += "while(task_scope) drain_tasks();";
             }
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
@@ -1043,10 +1051,12 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
                     None
                 };
                 let body = self.loop_body(at)?;
-                return Ok((
-                    format!("while ({cond}) {}", body.code),
-                    Step::Loop(cond, invariants, decreases, body),
-                ));
+                let code = if self.tasks.timed {
+                    format!("while ({cond}) {{ check_deadline(); {} }}", body.code)
+                } else {
+                    format!("while ({cond}) {}", body.code)
+                };
+                return Ok((code, Step::Loop(cond, invariants, decreases, body)));
             }
             let (yes, no) = self.branches(at, None)?;
             let mut s = format!("if ({cond}) {}", yes.code);
@@ -1771,6 +1781,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         Ok(Expr::Index(name, Box::new(index), len))
     }
+    fn deadline_name(&mut self) -> Parsed<String> {
+        if !self.deadlines.contains(self.peek()) {
+            return Err(self.error("expected a deadline created by `clock.deadline_ns`"));
+        }
+        let name = self.peek().to_owned();
+        self.i += 1;
+        Ok(name)
+    }
     fn clock_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         if !self.imports.contains(&"std.v1.clock") {
             return Err(self.error("declare `import std.v1.clock;` at the start of the program"));
@@ -1798,14 +1816,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 self.deadlines.insert(name.clone());
                 format!("deadline_ns({duration})")
             }
-            _ => {
-                if !self.deadlines.contains(self.peek()) {
-                    return Err(self.error("expected a deadline created by `clock.deadline_ns`"));
-                }
-                let call = format!("remaining_ns(v_{})", self.peek());
-                self.i += 1;
-                call
-            }
+            _ => format!("remaining_ns(v_{})", self.deadline_name()?),
         };
         self.expect(")")?;
         self.expect(";")?;

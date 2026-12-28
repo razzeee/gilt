@@ -380,6 +380,14 @@ fn json_fields<'a>(
     Ok(serde_json::json!(fields.into_iter().collect::<Vec<_>>()))
 }
 
+fn json_field<'a>(fields: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    fields
+        .as_array()?
+        .iter()
+        .find(|pair| pair[0] == name)?
+        .get(1)
+}
+
 pub fn view_module<'a>(
     program: &Program,
     source: &'a str,
@@ -425,7 +433,7 @@ pub fn view_module<'a>(
             }
             json_exports.push(name);
             output.push_str(&format!(
-                "const json_{name} = jsonDecoder({schema});\nexport {{ json_{name} as {name} }};\n"
+                "const json_{name} = jsonDecoder('{name}', {schema});\nexport {{ json_{name} as {name} }};\n"
             ));
             json_schemas.insert(name.to_owned(), schema);
             continue;
@@ -514,7 +522,36 @@ export {{ string_{name} as {name} }};
                     Some(property @ ("value" | "disabled" | "text" | "status"))
                         if events.is_empty() =>
                     {
-                        fields.push((field, property));
+                        fields.push(serde_json::json!([field, property]));
+                    }
+                    Some("list") if events.is_empty() => {
+                        let invalid = || {
+                            format!(
+                                "expected list(decoder, label) with a declared `{field}` list and required string label at byte {offset}"
+                            )
+                        };
+                        it.next_if_eq(&"(").ok_or_else(invalid)?;
+                        let decoder = it.next().ok_or_else(invalid)?;
+                        it.next_if_eq(&",").ok_or_else(invalid)?;
+                        let label = it.next().ok_or_else(invalid)?;
+                        it.next_if_eq(&")").ok_or_else(invalid)?;
+                        let schema = json_schemas.get(decoder).ok_or_else(invalid)?;
+                        let list = json_field(schema, field).ok_or_else(invalid)?;
+                        let text = json_field(&list["fields"], label).ok_or_else(invalid)?;
+                        if text["type"] != "string"
+                            || text["optional"] != false
+                            || text["nullable"] != false
+                        {
+                            return Err(invalid());
+                        }
+                        fields.push(serde_json::json!([
+                            field,
+                            "list",
+                            decoder,
+                            label,
+                            list["limit"],
+                            text["limit"]
+                        ]));
                     }
                     Some(event @ ("input" | "submit" | "click" | "cancel"))
                         if fields.is_empty() =>

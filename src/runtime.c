@@ -11,11 +11,28 @@ typedef uint64_t U;
 static char **args;
 static U nargs;
 #ifdef GILT_TASKS
-typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED } TaskState;
+#include <signal.h>
+#include <sys/time.h>
+typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
 typedef struct { U (*run)(U); U input, result; TaskState state; } Task;
+typedef struct TaskScope {
+    struct TaskScope *parent;
+    size_t base;
+    int timed;
+    U deadline;
+} TaskScope;
+static _Thread_local TaskScope *task_scope;
 static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
 static _Thread_local Task *active_task;
+static void check_deadline(void);
+static void begin_scope(TaskScope *scope,int timed,U deadline) {
+    if(task_scope && task_scope->timed && task_scope->deadline<deadline)
+        deadline=task_scope->deadline;
+    *scope=(TaskScope){task_scope,task_count,timed,deadline};
+    task_scope=scope;
+    check_deadline();
+}
 static void spawn_task(U (*run)(U), U input) {
     tasks[task_count++]=(Task){.run=run,.input=input,.state=PENDING};
 }
@@ -26,39 +43,63 @@ static void cancel_task(size_t slot) {
 static void run_task(size_t slot) {
     Task *task=&tasks[slot];
     if(task->state==PENDING) {
+        check_deadline();
         Task *parent=active_task;
         active_task=task;
         task->state=RUNNING;
         task->result=task->run(task->input);
+        check_deadline();
         task->state=SUCCEEDED;
         active_task=parent;
     }
 }
 static void yield_task(void) {
-    for(size_t i=0;i<task_count;i++) {
+    check_deadline();
+    for(size_t i=task_scope->base;i<task_count;i++) {
         if(tasks[i].state==PENDING) {
             run_task(i);
+            check_deadline();
             return;
         }
     }
 }
 static void drain_tasks(void) {
-    for(size_t i=0;i<task_count;i++) run_task(i);
-    task_count=0;
+    for(size_t i=task_scope->base;i<task_count;i++) run_task(i);
+    check_deadline();
+    task_count=task_scope->base;
+    task_scope=task_scope->parent;
+}
+static void stop_reporting(int signum) {
+    (void)signum;
+    _Exit(2);
+}
+static void bound_failure_output(void) {
+    sigset_t alarms;
+    sigemptyset(&alarms);
+    sigaddset(&alarms,SIGALRM);
+    struct itimerval limit={.it_value={.tv_usec=100000}};
+    if(signal(SIGPIPE,SIG_IGN)==SIG_ERR ||
+       signal(SIGALRM,stop_reporting)==SIG_ERR ||
+       sigprocmask(SIG_UNBLOCK,&alarms,NULL) ||
+       setitimer(ITIMER_REAL,&limit,NULL)) _Exit(2);
 }
 #endif
 static _Noreturn void fail(const char *msg) {
+#ifdef GILT_TASKS
+    if(active_task && active_task->state==RUNNING) active_task->state=FAILED;
+    for(size_t i=0;i<task_count;i++) cancel_task(i);
+    if(task_scope && task_scope->timed) bound_failure_output();
+#endif
     fprintf(stderr,"gilt: %s\n",msg);
 #ifdef GILT_TASKS
-    if(active_task) active_task->state=FAILED;
     for(size_t i=0;i<task_count;i++) {
         Task *task=&tasks[i];
-        cancel_task(i);
         const char *outcome;
         switch(task->state) {
             case SUCCEEDED: outcome="succeeded"; break;
             case FAILED: outcome="failed"; break;
             case CANCELLED: outcome="cancelled"; break;
+            case EXPIRED: outcome="expired"; break;
             default:
                 fprintf(stderr,"gilt: task %zu has no terminal outcome\n",i);
                 exit(2);
@@ -70,6 +111,7 @@ static _Noreturn void fail(const char *msg) {
 }
 #ifdef GILT_TASKS
 static U join_task(size_t slot) {
+    if(tasks[slot].state!=PENDING) check_deadline();
     run_task(slot);
     if(tasks[slot].state==CANCELLED) fail("task cancelled");
     return tasks[slot].result;
@@ -155,6 +197,21 @@ static U deadline_ns(U duration) {
 static U remaining_ns(U end) {
     U now=clock_ns(CLOCK_MONOTONIC);
     return now<end ? end-now : 0;
+}
+#endif
+#ifdef GILT_TASKS
+static void check_deadline(void) {
+#ifdef GILT_MONOTONIC_CLOCK
+    if(!task_scope->timed) return;
+    U now=clock_ns(CLOCK_MONOTONIC);
+    if(now<task_scope->deadline) return;
+    TaskScope *expired=task_scope;
+    while(expired->parent && expired->parent->timed && now>=expired->parent->deadline)
+        expired=expired->parent;
+    for(size_t i=expired->base;i<task_count;i++)
+        if(tasks[i].state==PENDING || tasks[i].state==RUNNING) tasks[i].state=EXPIRED;
+    fail("deadline expired");
+#endif
 }
 #endif
 static U arg_is(U i,const char *s) { return !strcmp(args[checked(i,nargs)],s); }
