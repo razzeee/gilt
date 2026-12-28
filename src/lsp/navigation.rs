@@ -50,7 +50,13 @@ fn function_request(
     let uri = params["textDocument"]["uri"].as_str()?;
     #[cfg(feature = "editor")]
     let recovered;
-    let (mut program, input) = match syntax::parse(source) {
+    let parse = |text: &str| match method {
+        "textDocument/hover" | "textDocument/semanticTokens/full" => {
+            syntax::parse_with_scalars(text)
+        }
+        _ => syntax::parse(text).map(|p| (p, Default::default())),
+    };
+    let ((mut program, scalars), input) = match parse(source) {
         Ok(program) => (program, source),
         #[cfg(feature = "editor")]
         Err(_)
@@ -58,15 +64,33 @@ fn function_request(
                 method,
                 "textDocument/definition"
                     | "textDocument/hover"
+                    | "textDocument/semanticTokens/full"
                     | "textDocument/references"
                     | "textDocument/documentSymbol"
             ) =>
         {
             recovered = recovery.recover(uri, source)?;
-            (syntax::parse(&recovered).ok()?, recovered.as_str())
+            (parse(&recovered).ok()?, recovered.as_str())
         }
         Err(_) => return None,
     };
+    if method == "textDocument/semanticTokens/full" {
+        let mut data = Vec::with_capacity(scalars.len() * 5);
+        let mut previous = 0;
+        for (start, (_, length)) in scalars {
+            let gap = &source[previous..start];
+            let lines = gap.matches('\n').count();
+            let column: usize = gap
+                .rsplit('\n')
+                .next()?
+                .chars()
+                .map(|c| encoding.width(c))
+                .sum();
+            data.extend([lines, column, length, 0, 0]);
+            previous = start;
+        }
+        return Some(json!({"data":data}));
+    }
     if method == "textDocument/documentSymbol" {
         return Some(Value::Array(symbols(&program, source, encoding)));
     }
@@ -92,6 +116,23 @@ fn function_request(
         .iter()
         .find(|t| t.start <= pos && pos < t.start + t.text.len())?;
     let name = token.text;
+    if method == "textDocument/hover"
+        && let Some(&(scalar, _)) = scalars.get(&token.start)
+    {
+        let canonical = program.type_name(scalar.into());
+        let mut value = if name == canonical {
+            canonical
+        } else {
+            format!("{name}: {canonical}")
+        };
+        match scalar {
+            syntax::Scalar::U8 => value.push_str(" (0 through 255)"),
+            syntax::Scalar::U64 => value.push_str(" (0 through 18446744073709551615)"),
+            syntax::Scalar::Bool => value.push_str(" (false or true)"),
+        }
+        return Some(json!({"contents":{"kind":"plaintext","value":value},
+            "range":ranges(source, encoding, name.len())(token.start)}));
+    }
     let binding = bindings::resolve(&program, &tokens, *token)?;
     if binding.local_type.is_none()
         && matches!(method, "textDocument/prepareRename" | "textDocument/rename")
