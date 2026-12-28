@@ -134,6 +134,13 @@ fn function_request(
         }
         "textDocument/rename" => {
             let new = params["newName"].as_str()?;
+            if program
+                .enums
+                .iter()
+                .any(|d| d.variants.iter().any(|v| v.name == new))
+            {
+                return None;
+            }
             if binding.local_type.is_some()
                 && matches!(new, "decreases" | "Option" | "Result" | "_")
             {

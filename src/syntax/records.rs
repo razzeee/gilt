@@ -39,7 +39,7 @@ impl Program {
     pub fn type_name(&self, ty: Type) -> String {
         match ty {
             Type::Record(id) => self.records[id].name.clone(),
-            _ => ty.to_string(),
+            _ => ty.display_name(&self.enums),
         }
     }
 }
@@ -61,7 +61,10 @@ impl Parser<'_> {
         self.expect("record")?;
         let start = self.token().start;
         let name = self.name()?;
-        if self.record_id(&name).is_some() || matches!(name.as_str(), "Option" | "Result") {
+        if self.record_id(&name).is_some()
+            || self.enums.iter().any(|d| d.name == name)
+            || matches!(name.as_str(), "Option" | "Result")
+        {
             return Err(Diagnostic::new(
                 "name",
                 format!("duplicate type `{name}`"),

@@ -1,6 +1,26 @@
 const SOURCE: &str = include_str!("../examples/inventory_item.gilt");
 
 #[test]
+fn records_and_enums_share_the_type_namespace() {
+    let source = "enum Action { Clear, Keep } record Item { count: u8 }
+        fn apply(action: Action, item: Item) -> Item {
+            match action { Clear => Item { count: 0, ..item }, Keep => item }
+        }
+        test reset { apply(Clear, Item { count: 3 }).count == 0 }";
+    let formatted = gilt::syntax::format(source).unwrap();
+    for text in [source, &formatted] {
+        let report = gilt::examples(text);
+        assert_eq!(report.tests_passed, 1, "{:?}", report.diagnostics);
+        let bad = text.replace("Action", "Item");
+        assert!(
+            gilt::examples(&bad).diagnostics[0]
+                .message
+                .contains("duplicate type")
+        );
+    }
+}
+
+#[test]
 fn named_construction_and_update_preserve_the_original() {
     let report = gilt::examples(SOURCE);
     assert_eq!(report.tests_passed, 1, "{:?}", report.diagnostics);

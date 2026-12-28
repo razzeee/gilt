@@ -71,6 +71,7 @@ struct Signature {
 struct Signatures<'a> {
     functions: BTreeMap<String, Signature>,
     records: &'a [crate::syntax::Record],
+    enums: &'a [crate::syntax::EnumDecl],
 }
 
 fn infer(
@@ -90,16 +91,21 @@ fn infer(
             end,
         )
     };
-    if let Some(cases) = expected.and_then(Type::cases) {
+    if let Some(ty) = expected.filter(|t| t.tagged()) {
         match &mut expr.kind {
-            Kind::Name(n) if n == "None" && !env.contains_key(n) => {
-                expr.kind = Kind::Construct(Case::None, None);
+            Kind::Name(n)
+                if !env.contains_key(n)
+                    && let Some(case) = ty
+                        .variants(program.enums)
+                        .find(|c| c.name() == n && c.payload(ty).is_none()) =>
+            {
+                expr.kind = Kind::Construct(case, None);
             }
             Kind::Call(n, args)
-                if let Some(case) = Case::named(n)
-                    && case != Case::None
-                    && args.len() == 1
-                    && cases[case.tag()].0 == case =>
+                if args.len() == 1
+                    && let Some(case) = ty
+                        .variants(program.enums)
+                        .find(|c| c.name() == n && c.payload(ty).is_some()) =>
             {
                 expr.kind = Kind::Construct(case, args.pop().map(Box::new));
             }
@@ -121,8 +127,10 @@ fn infer(
         }
         Kind::Construct(case, payload) => {
             let ty = expected.ok_or_else(mismatch)?;
-            let (variant, t) = ty.cases().ok_or_else(mismatch)?[case.tag()];
-            if *case != variant || payload.is_some() != t.is_some() {
+            let t = case.payload(ty);
+            if ty.variants(program.enums).nth(case.tag()).as_ref() != Some(case)
+                || payload.is_some() != t.is_some()
+            {
                 return Err(mismatch());
             }
             if let (Some(value), Some(t)) = (payload, t)
@@ -131,26 +139,18 @@ fn infer(
                 return Err(error(
                     value,
                     "type",
-                    format!("expected `{t}` payload for `{case:?}`"),
+                    format!("expected `{t}` payload for `{case}`"),
                 ));
             }
             ty
         }
         Kind::Match(input, arms) => {
             let ty = infer(input, env, program, spec, None)?;
-            let cases = ty
-                .cases()
-                .ok_or_else(|| error(input, "type", "match requires an Option or Result"))?;
-            for (arm, (case, payload)) in arms.iter_mut().zip(cases) {
-                if arm.case != case {
-                    return Err(error(
-                        &arm.body,
-                        "type",
-                        format!("expected `{case:?}` arm for {ty}"),
-                    ));
-                }
+            ty.check_arms(program.enums, input, arms)?;
+            let mut result = None;
+            for arm in arms.iter_mut() {
                 let mut local = env.clone();
-                if let (Some(name), Some(t)) = (&arm.binding, payload)
+                if let (Some(name), Some(t)) = (&arm.binding, arm.payload)
                     && (name == "_" || local.insert(name.clone(), t).is_some())
                 {
                     return Err(error(
@@ -159,9 +159,13 @@ fn infer(
                         "match payload requires a fresh name",
                     ));
                 }
-                infer(&mut arm.body, &local, program, spec, expected)?;
+                let body = infer(&mut arm.body, &local, program, spec, expected)?;
+                result = Some(match result {
+                    Some(previous) => merge(previous, body).ok_or_else(mismatch)?,
+                    None => body,
+                });
             }
-            merge(arms[0].body.ty.unwrap(), arms[1].body.ty.unwrap()).ok_or_else(mismatch)?
+            result.ok_or_else(mismatch)?
         }
         Kind::Number(_) => Type::Int,
         Kind::Bool(_) => Type::Bool,
@@ -194,11 +198,11 @@ fn infer(
                     "select a field before comparing or computing with records",
                 ));
             }
-            if ty.cases().is_some() {
+            if ty.tagged() {
                 return Err(error(
                     expr,
                     "type",
-                    "use match to inspect an Option or Result",
+                    "use match to inspect an enum, Option or Result",
                 ));
             }
             match op.as_str() {
@@ -244,7 +248,7 @@ fn infer(
     {
         let name = |t: Type| match t {
             Type::Record(id) => program.records[id].name.clone(),
-            _ => t.to_string(),
+            _ => t.display_name(program.enums),
         };
         return Err(error(
             expr,
@@ -286,12 +290,9 @@ fn resolve(
             }
         }
         Kind::Not(inner) => resolve(inner, Type::Bool, program, spec)?,
-        Kind::Construct(case, Some(value)) => resolve(
-            value,
-            ty.cases().unwrap()[case.tag()].1.unwrap(),
-            program,
-            spec,
-        )?,
+        Kind::Construct(case, Some(value)) => {
+            resolve(value, case.payload(ty).unwrap(), program, spec)?
+        }
         Kind::Match(input, arms) => {
             resolve(input, input.ty.unwrap(), program, spec)?;
             for arm in arms.iter_mut() {
@@ -439,7 +440,7 @@ fn validate_tail(f: &Function) -> Result<(), Diagnostic> {
             "decreases needs a u8 or u64 parameter and a direct self call in one branch of the outer if",
         ));
     };
-    if f.params.iter().any(|(_, ty)| ty.cases().is_some()) || f.returns.cases().is_some() {
+    if f.params.iter().any(|(_, ty)| ty.tagged()) || f.returns.tagged() {
         return Err(error(
             t.call,
             "unsupported",
@@ -547,6 +548,7 @@ pub fn typecheck(program: &mut Program) -> Result<(), Diagnostic> {
     let mut signatures = Signatures {
         functions: BTreeMap::new(),
         records: &program.records,
+        enums: &program.enums,
     };
     for (index, function) in program.functions.iter().enumerate() {
         let signature = Signature {
@@ -666,7 +668,7 @@ impl Budget {
             Kind::Construct(case, payload) => {
                 let value = if let Some(inner) = payload {
                     let v = self.eval(inner, env, program, spec)?;
-                    let ty = expr.ty.unwrap().cases().unwrap()[case.tag()].1.unwrap();
+                    let ty = case.payload(expr.ty.unwrap()).unwrap();
                     if let Value::Number(n) = &v
                         && (n < &BigInt::zero() || n > &ty.maximum().unwrap())
                     {
@@ -680,7 +682,7 @@ impl Budget {
                 } else {
                     None
                 };
-                Ok(Value::Tagged(*case, value))
+                Ok(Value::Tagged(case.clone(), value))
             }
             Kind::Match(input, arms) => {
                 let Value::Tagged(case, payload) = self.eval(input, env, program, spec)? else {
@@ -929,23 +931,27 @@ impl Budget {
     }
 }
 
-pub(crate) fn cardinality(ty: Type) -> Option<usize> {
+pub(crate) fn cardinality(program: &Program, ty: Type) -> Option<usize> {
     match ty {
         Type::Bool => Some(2),
         Type::U8 => Some(256),
-        _ => ty
-            .cases()?
-            .into_iter()
-            .try_fold(0, |n, (_, t)| Some(n + t.map_or(Some(1), cardinality)?)),
+        _ if ty.tagged() => ty.variants(&program.enums).try_fold(0usize, |n, case| {
+            n.checked_add(
+                case.payload(ty)
+                    .map_or(Some(1), |t| cardinality(program, t))?,
+            )
+        }),
+        _ => None,
     }
 }
 
-pub(crate) fn enumerate(ty: Type, mut index: usize) -> Value {
-    if let Some(cases) = ty.cases() {
-        for (case, t) in cases {
-            let count = t.map_or(1, |t| cardinality(t).unwrap());
+pub(crate) fn enumerate(program: &Program, ty: Type, mut index: usize) -> Value {
+    if ty.tagged() {
+        for case in ty.variants(&program.enums) {
+            let t = case.payload(ty);
+            let count = t.map_or(1, |t| cardinality(program, t).unwrap());
             if index < count {
-                return Value::Tagged(case, t.map(|t| Box::new(enumerate(t, index))));
+                return Value::Tagged(case, t.map(|t| Box::new(enumerate(program, t, index))));
             }
             index -= count;
         }
@@ -964,7 +970,7 @@ pub fn verify(program: &Program, report: &mut Report) {
         let total = function
             .params
             .iter()
-            .try_fold(1usize, |n, (_, t)| n.checked_mul(cardinality(*t)?));
+            .try_fold(1usize, |n, (_, t)| n.checked_mul(cardinality(program, *t)?));
         let Some(total) = total.filter(|n| *n <= MAX_CASES) else {
             report.functions.push(FunctionResult {
                 name: function.name.clone(),
@@ -983,16 +989,16 @@ pub fn verify(program: &Program, report: &mut Report) {
         };
         let mut env = Env::new();
         for (name, ty) in &function.params {
-            let initial = enumerate(*ty, 0);
+            let initial = enumerate(program, *ty, 0);
             env.insert(name.clone(), initial);
         }
         for index in 0..total {
             if index != 0 {
                 let mut remaining = index;
                 for (name, ty) in &function.params {
-                    let radix = cardinality(*ty).unwrap();
+                    let radix = cardinality(program, *ty).unwrap();
                     let digit = remaining % radix;
-                    *env.get_mut(name).unwrap() = enumerate(*ty, digit);
+                    *env.get_mut(name).unwrap() = enumerate(program, *ty, digit);
                     if digit != 0 {
                         break;
                     }
