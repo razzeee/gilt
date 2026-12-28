@@ -161,17 +161,10 @@ contains the compiler, the standalone bootstrap sources, dependency
 licenses and a union example. To bootstrap offline, install a POSIX shell,
 GCC with binutils and libc development files, GNU coreutils, sed, cmp and
 Z3 before disconnecting. The unpacked archive needs neither Rust nor Cargo.
-To check the archive and run the example:
+Check the archive and extract it from the checkout root:
 
 ```sh
-cd dist
-sha256sum -c *.sha256
-tar -xzf *.tar.gz
-cd gilt-*/
-./gilt --version
-./gilt samples unions.gilt
-bootstrap/gilt bootstrap first
-first/gilt prove unions.gilt
+(cd dist && sha256sum -c *.sha256 && tar -xzf *.tar.gz)
 ```
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
@@ -181,8 +174,9 @@ Cargo versions, Git revision, `Cargo.lock` digest, runtime libraries and
 the minimum glibc version required by the binary's symbols. Install Z3
 separately for `gilt prove`.
 
-To check your own build after extraction, run this in the original checkout
-with the same toolchain:
+For your own build, check the manifest in the original checkout with the
+same toolchain before bootstrapping. The check rejects extra entries,
+including the `first` directory that the bootstrap command creates.
 
 ```sh
 python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
@@ -191,6 +185,17 @@ python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
 The check compares each extracted entry with the manifest and runs
 `gilt --version`. Only use it with trusted builds. The manifest and checksum
 do not authenticate the publisher.
+
+Run the example with the packaged compiler, then bootstrap a compiler
+and use it to prove the example:
+
+```sh
+cd dist/gilt-*/
+./gilt --version
+./gilt samples unions.gilt
+bootstrap/gilt bootstrap first
+first/gilt prove unions.gilt
+```
 
 ### Editor and contributor tools
 
