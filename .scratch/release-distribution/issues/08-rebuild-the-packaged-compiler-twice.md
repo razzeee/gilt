@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Install under a user-owned prefix
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Build two successive stages from the packaged C seed and compare stage contents, permissions and regenerated scanner data.
-- [ ] Omit a bootstrap input or prerequisite. Report the missing requirement without reading a source checkout.
+- [x] Build two successive stages from the packaged C seed and compare stage contents, permissions and regenerated scanner data.
+- [x] Omit a bootstrap input or prerequisite. Report the missing requirement without reading a source checkout.

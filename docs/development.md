@@ -129,22 +129,38 @@ machine cannot qualify a clean host.
 
 ### Compare compiler generations
 
+To check a verified GNU/Linux x86-64 archive without a checkout, copy
+`scripts/check-linux-archive.sh` to the host. Install the standalone
+prerequisites above plus Bash, GNU tar, gzip, diffutils and grep.
+
+```sh
+bash check-linux-archive.sh --bootstrap-only gilt-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+```
+
+The script removes the production compiler from its temporary extraction.
+It checks that bootstrap reports a missing `response.gilt` and a missing
+`sed` separately. It builds the first stage from the C seed, removes the
+extraction and rebuilds with the installed compiler. It compares bytes
+and permissions across two C stages and two direct stages. Each stage
+regenerates and checks the scanner tables. The script also changes a table
+to check that the next rebuild rejects it, then proves the union example
+with the relocated C stage.
+
 On GNU/Linux x86-64, use a Linux archive built from the current commit.
-The check runs the offline package check first. It also needs Bash, Git,
-GNU tar and coreutils, diffutils and sed on `PATH`.
+For the full comparison, run this command in the checkout with Git and
+the prerequisites for both checks on `PATH`:
 
 ```sh
 bash scripts/check-linux-archive.sh first/*.tar.gz
 ```
 
-The script builds separately from the unpacked archive and a clean copy
-of the bootstrap inputs at `HEAD`. It excludes Rust, Cargo and system
-copies of gilt from the build path. Direct rebuilds also exclude GCC and
-binutils. For each backend it compares file contents and permissions
-across generations and between the two builds. This includes the generated
-C seed and scanner tables. After removing the source copies and earlier
-stages, it runs each relocated compiler against the reviewed transfer
-contracts. Identical stages can still share a compiler bug.
+The full comparison runs the offline package check first. It compares
+the archive stages with stages built from a clean copy of the bootstrap
+inputs at `HEAD`. Both builds exclude Rust, Cargo and system copies of
+gilt from the build path. Direct rebuilds also exclude GCC and binutils.
+After removing the source copies and earlier stages, the script runs each
+relocated compiler against the reviewed transfer contracts. Identical
+stages can still share a compiler bug.
 
 ### Compare an installed stage
 
