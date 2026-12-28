@@ -1550,14 +1550,25 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         ))
     }
     fn use_view(&mut self, name: &str, at: usize) -> Parsed<()> {
-        if self.reachable
-            && let Some(view) = self.views.get_mut(name)
+        if !self.reachable {
+            return Ok(());
+        }
+        self.use_view_once(name, at, &mut BTreeSet::new())
+    }
+    fn use_view_once(
+        &mut self,
+        name: &str,
+        at: usize,
+        visited: &mut BTreeSet<String>,
+    ) -> Parsed<()> {
+        if let Some(view) = self.views.get_mut(name)
+            && visited.insert(name.to_owned())
         {
             view.last_use = at;
             view.check_use(name, false, self.branch)?;
             let owners: BTreeSet<_> = view.origins.iter().map(|o| o.owner.clone()).collect();
             for owner in owners {
-                self.use_view(&owner, at)?;
+                self.use_view_once(&owner, at, visited)?;
             }
         }
         Ok(())

@@ -654,6 +654,38 @@ fn selected_slice_captures_only_the_chosen_range_and_releases_both_owners() {
 }
 
 #[test]
+fn selected_slice_follows_shared_ancestors_in_a_deep_chain() {
+    let mut body = String::from(
+        "bytes a[1]; bytes b[1]; a[0]=65; b[0]=66; let i=arg(2);
+         slice shared s0=a[0,1] { slice shared s1=b[0,1] {",
+    );
+    for n in 2..=45 {
+        body.push_str(&format!(
+            "slice shared s{n}=if i {{ s{}[0,1] }} else {{ s{}[0,1] }} {{",
+            n - 1,
+            n - 2
+        ));
+    }
+    body.push_str("emit(s45[0]); a[0]=1; b[0]=1;");
+    body.push_str(&"}".repeat(46));
+    let output = run(&body);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"B");
+}
+
+#[test]
+fn selected_slice_is_rejected_at_the_declaration_by_direct() {
+    let source = "program { bytes a[1]; bytes b[1];
+        slice shared s=if arg(1) { a[0,1] } else { b[0,1] } { emit(s[0]); }
+    }";
+    let at = source.find("slice").unwrap();
+    assert_eq!(
+        gilt::runtime::direct_runtime(source).unwrap_err(),
+        format!("direct: unsupported runtime statement at byte {at}")
+    );
+}
+
+#[test]
 fn selected_slice_protects_each_owner_through_reassignment_and_joins() {
     for (initial, change) in [
         ("if i { a[0,1] } else { b[1,1] }", ""),
