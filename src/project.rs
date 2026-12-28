@@ -381,7 +381,7 @@ fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
 
 fn checked_program(source: &str, cmd: &str) -> std::result::Result<syntax::Program, Diagnostic> {
     let mut p = syntax::parse(source)?;
-    if matches!(cmd, "check" | "test" | "lint") {
+    if matches!(cmd, "check" | "test" | "lint" | "exhaustive" | "prove") {
         engine::typecheck(&mut p)?;
     } else {
         engine::validate(&mut p)?;

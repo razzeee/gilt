@@ -76,7 +76,7 @@ and booleans; arithmetic mixing different concrete widths is rejected.
 Calls between functions form an acyclic graph with at most 64 edges on a
 path. This includes calls in contracts.
 
-### Named records in examples
+### Named records
 
 Declare records before functions and tests. Fields can hold scalars, records,
 enums, `Option` or `Result`. Two declarations define distinct types even when
@@ -102,9 +102,17 @@ every field by name and `!=` negates that comparison.
 Run `gilt samples examples/inventory_item.gilt` with the production compiler.
 It checks both field orders, the new count, the preserved SKU and the original
 count. It makes no claim about other inputs. Project `check` and `test`, `fmt`
-and single-file editor navigation and rename support these records. The
-standalone compiler, exhaustive verification, symbolic proofs and exports
-do not support them. Browser records still use their own declaration syntax.
+and single-file editor navigation and rename support these records.
+
+Run `gilt prove examples/inventory_item.gilt` to see why `restock` needs
+a precondition. A count of 255 makes the increment overflow. Add
+`requires item.count < 255;` to both functions. In `restock`, add
+`ensures result.count == item.count + 1 && result.sku == item.sku;`
+after the precondition. Run `gilt prove` again to check the increment and the unchanged
+SKU for every admitted item. Exhaustive checks multiply field counts and
+add case counts before filtering inputs. This example exceeds the 65,536
+input limit because the SKU is a `u64`. The standalone compiler and pure
+exports do not support records. Browser records use their own syntax.
 
 ### Direct tail calls
 
@@ -162,7 +170,8 @@ test distinct { code(Underflow(7)) != code(Overflow(7)) }
 Match every case exactly once. Only the selected arm runs. The production
 interpreter supports examples and exhaustive checks. Run
 `gilt test examples/inventory-error.gilt` to check all 513 inputs per
-function and run the two examples. Symbolic proofs, compiled exports,
+function and run the two examples. Use `gilt prove` for contracts over
+matched payloads, including nested records. Compiled exports,
 workspace imports and the standalone compiler do not support named enums.
 
 ### Nested values

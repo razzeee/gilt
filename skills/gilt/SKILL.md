@@ -183,7 +183,9 @@ Declare `record Item { sku: u64, count: u8 }` before functions and tests. Constr
 fields from the same record type. Fields accept scalars, records, enums,
 `Option` and `Result`. Use `==` or `!=` to compare records of the same type.
 Project `check` checks the types and project `test` runs the examples.
-Pure records do not yet support proofs, exports or the standalone compiler.
+Use `gilt prove` for field relations such as `ensures result.count <= result.capacity;`.
+Exhaustive checks multiply field counts and add case counts before applying
+`requires`. Pure exports and the standalone compiler do not support records.
 
 ## Handle missing values and errors
 
@@ -191,12 +193,13 @@ For interpreter checks, declare `enum InventoryError { Missing, Underflow(u8), O
 before the functions. Use a function argument or return type to select the
 enum. Match each case once, with a fresh binding for each payload.
 Run `gilt test examples/inventory-error.gilt` to check all 513 values.
-Named enums are unavailable in symbolic proofs, exports, workspace imports
+Match payloads in `requires` and `ensures` to prove bounds on their fields.
+Named enums are unavailable in exports, workspace imports
 and the standalone compiler.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
-or `Err(error)`. For proofs and exports use `bool`, `u8` or `u64` payloads.
-In `gilt samples`, nest values such as `Option<Result<Item, InventoryError>>`.
+or `Err(error)`. For exports use `bool`, `u8` or `u64` payloads.
+In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.
 Keep layouts acyclic. Named enums and nested unions compare by case and
 payload with `==` and `!=`. Use `match` for scalar unions. Construct
 values where a function return or argument supplies the union type. Inspect

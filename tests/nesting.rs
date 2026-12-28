@@ -70,13 +70,7 @@ fn nested_builtins_keep_their_types_and_stay_out_of_scalar_exports() {
     let d = program.require_builtin_types("export").unwrap_err();
     assert_eq!(&source[d.start..d.end], "Result<Option<bool>,u8>");
     assert!(gilt::native::emit(&program).is_err());
-    assert_eq!(
-        gilt::symbolic::prove(source, None, "unused")
-            .report
-            .diagnostics[0]
-            .code,
-        "unsupported"
-    );
+    assert_eq!(gilt::check(source, true).functions[0].total_inputs, 259);
 }
 
 #[test]

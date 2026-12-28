@@ -15,7 +15,13 @@ fn replay_solver_models_at_integer_boundaries() {
         engine::validate(&mut program).unwrap();
         let f = &program.functions[0];
         let (_, violation, _) = queries(&program, f, ProofMode::Inline).unwrap();
-        let (inputs, query) = model(&Solver::new(&solver_path()), &violation, &f.params).unwrap();
+        let (inputs, query) = model(
+            &program,
+            &Solver::new(&solver_path()),
+            &violation,
+            &f.params,
+        )
+        .unwrap();
         let check = |inputs: Env| {
             assert_eq!(inputs["x"], Value::Number(expected.into()));
             assert!(engine::replay(f, &inputs, &program).is_some());
@@ -28,7 +34,7 @@ fn replay_solver_models_at_integer_boundaries() {
                 &query.replace("(set-option :timeout 5000)\n", ""),
             )
             .unwrap();
-            check(decode_model(&output, &f.params).unwrap());
+            check(decode_model(&program, &output, &f.params).unwrap());
         }
     }
 }

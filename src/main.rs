@@ -685,7 +685,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     }
     if command == "bench" && report.status == "passed" {
         let mut program = syntax::parse(&source).unwrap();
-        engine::validate(&mut program).unwrap();
+        engine::typecheck(&mut program).unwrap();
         if program.tests.is_empty() {
             return Err("bench requires at least one test workload".into());
         }

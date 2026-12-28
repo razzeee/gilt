@@ -146,7 +146,7 @@ fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<O
          (assert (and (distinct p{first} p{second}) (legal p{first}) (legal p{second})))\n(check-sat)\n"
     );
     if satisfiable(solver, &pair, "uniqueness")? {
-        let (mut inputs, _) = model(solver, &pair, &params)?;
+        let (mut inputs, _) = model(program, solver, &pair, &params)?;
         let results = answers.map(|name| inputs.remove(name).unwrap());
         replay(program, function, &inputs, &results)?;
         return Ok(Outcome::Multiple { inputs, results });
@@ -156,7 +156,7 @@ fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<O
     }
     let missing = format!("{query}(assert (forall ((r {sort})) (not (legal r))))\n(check-sat)\n");
     if satisfiable(solver, &missing, "existence")? {
-        let (inputs, _) = model(solver, &missing, &function.params)?;
+        let (inputs, _) = model(program, solver, &missing, &function.params)?;
         if !engine::admitted(function, &inputs, program).map_err(|e| e.message)? {
             return Err("model needs an admitted input".into());
         }

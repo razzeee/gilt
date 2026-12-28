@@ -112,23 +112,31 @@ fn project_type_check_and_example_execution_accept_records() {
     }
 }
 
+fn inventory_report(command: &str, success: bool) -> serde_json::Value {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .args([command, "examples/inventory_item.gilt", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.success(), success, "{command}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 #[test]
-fn records_run_as_examples_only() {
-    let path = "examples/inventory_item.gilt";
-    for (command, success) in [("samples", true), ("check", false), ("prove", false)] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .args([command, path, "--json"])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.success(), success, "{command}");
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        if success {
-            assert_eq!(report["evidence_kind"], "examples-only");
-            assert_eq!(report["tests_passed"], 1);
-        } else {
-            assert_eq!(report["diagnostics"][0]["code"], "unsupported");
-        }
-    }
+fn inventory_examples_pass_but_the_domain_exceeds_the_exhaustive_limit() {
+    let report = inventory_report("samples", true);
+    assert_eq!(report["evidence_kind"], "examples-only");
+    assert_eq!(report["tests_passed"], 1);
+    let report = inventory_report("check", false);
+    assert_eq!(report["diagnostics"][0]["code"], "verification-limit");
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn restock_overflows_at_the_largest_count() {
+    let report = inventory_report("prove", false);
+    let diagnostic = &report["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "arithmetic");
+    assert_eq!(diagnostic["counterexample"]["item"]["fields"]["count"], 255);
 }
 
 #[test]

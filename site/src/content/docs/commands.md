@@ -994,8 +994,11 @@ Use the production compiler for exhaustive single-file `check` and `test`.
 The production compiler can also run `gilt samples examples/inventory_item.gilt`.
 This example checks that `Item { count: item.count + 1, ..item }` keeps the
 SKU and leaves the original count unchanged. Project `check` checks record
-types and project `test` runs examples. The standalone compiler, exhaustive
-checks, proofs and exports do not support pure records yet.
+types and project `test` runs examples. Run `gilt prove examples/inventory_item.gilt`
+to find the overflow at count 255. Exhaustive checks count all field
+combinations before applying preconditions. The `u64` SKU alone exceeds
+the 65,536 input limit. The standalone compiler and pure exports do not
+support records.
 
 ### Run functions with a standalone stage
 

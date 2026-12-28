@@ -28,6 +28,7 @@ use wait_timeout::ChildExt;
 const MAX_NODES: usize = 50_000;
 const MAX_OUTPUT: u64 = 4_194_304;
 
+mod composite;
 pub mod induction;
 pub mod obligation;
 pub mod quality;
@@ -118,56 +119,19 @@ impl Encoder<'_> {
             ));
         }
         let result = match &expr.kind {
-            Kind::Record(_) | Kind::Field(..) => return Err("unsupported symbolic record".into()),
-            Kind::Construct(case, payload) => {
-                let cases = expr.ty.unwrap().cases().unwrap();
-                let mut term = if let Some(e) = payload {
-                    let mut t = self.term(e, env, spec)?;
-                    let ty = cases[case.tag()].1.unwrap();
-                    if ty == Type::Bool {
-                        t.value = format!("(ite {} 1 0)", t.value);
-                    } else {
-                        t.safe = and([t.safe, range(&t.value, ty)]);
-                    }
-                    t
-                } else {
-                    Term {
-                        value: "0".into(),
-                        safe: "true".into(),
-                    }
+            Kind::Record(record) => self.record(record, env, spec)?,
+            Kind::Field(input, field) => {
+                let mut term = self.term(input, env, spec)?;
+                let Type::Record(id) = input.ty.unwrap() else {
+                    unreachable!()
                 };
-                if case.tag() == 1 {
-                    term.value = format!("(+ {} {})", case_size(cases[0].1), term.value);
-                }
+                term.value = self.field(id, &term.value, &field.name)?;
                 term
             }
-            Kind::Match(input, arms) => {
-                let cases = input.ty.unwrap().cases().unwrap();
-                let split = case_size(cases[0].1);
-                let v = self.term(input, env, spec)?;
-                let first = format!("(< {} {split})", v.value);
-                let mut arm = |i: usize| {
-                    let mut local = env.clone();
-                    if let Some(name) = &arms[i].binding {
-                        let mut payload = if i == 0 {
-                            v.value.clone()
-                        } else {
-                            format!("(- {} {split})", v.value)
-                        };
-                        if cases[i].1 == Some(Type::Bool) {
-                            payload = format!("(= {payload} 1)");
-                        }
-                        local.insert(name.clone(), payload);
-                    }
-                    self.term(&arms[i].body, &local, spec)
-                };
-                let a = arm(0)?;
-                let b = arm(1)?;
-                Term {
-                    value: format!("(ite {first} {} {})", a.value, b.value),
-                    safe: and([v.safe, format!("(ite {first} {} {})", a.safe, b.safe)]),
-                }
+            Kind::Construct(case, payload) => {
+                self.construct(expr.ty.unwrap(), case, payload.as_deref(), env, spec)?
             }
+            Kind::Match(input, arms) => self.match_arms(input, arms, env, spec)?,
             Kind::Number(n) => Term {
                 value: n.to_string(),
                 safe: "true".into(),
@@ -251,7 +215,7 @@ impl Encoder<'_> {
                 let mut safety = Vec::new();
                 for (arg, (name, ty)) in args.iter().zip(&function.params) {
                     let arg = self.term(arg, env, spec)?;
-                    safety.extend([arg.safe, range(&arg.value, *ty)]);
+                    safety.extend([arg.safe, self.bounds(&arg.value, *ty)?]);
                     arguments.insert(name.clone(), arg.value);
                 }
                 let pre = self.contracts(&function.requires, &arguments)?;
@@ -281,7 +245,11 @@ impl Encoder<'_> {
                     let post = self.contracts(&function.ensures, &arguments)?;
                     self.assumptions.push(format!(
                         "(=> {guard} {})",
-                        and([range(&value, function.returns), post.safe, post.value])
+                        and([
+                            self.bounds(&value, function.returns)?,
+                            post.safe,
+                            post.value
+                        ])
                     ));
                     Term { value, safe: guard }
                 } else {
@@ -535,7 +503,12 @@ fn solve(solver: &Solver, query: &str) -> Result<String, String> {
     }
 }
 
-fn model(solver: &Solver, query: &str, params: &[(String, Type)]) -> Result<(Env, String), String> {
+fn model(
+    program: &Program,
+    solver: &Solver,
+    query: &str,
+    params: &[(String, Type)],
+) -> Result<(Env, String), String> {
     if params.is_empty() {
         return Ok((Env::new(), query.into()));
     }
@@ -544,10 +517,10 @@ fn model(solver: &Solver, query: &str, params: &[(String, Type)]) -> Result<(Env
         .collect::<Vec<_>>();
     let query = format!("{query}(get-value ({}))\n", names.join(" "));
     let output = process_parts(solver, &["-in", "-smt2"], &[&query])?;
-    Ok((decode_model(&output, params)?, query))
+    Ok((decode_model(program, &output, params)?, query))
 }
 
-fn decode_model(output: &str, params: &[(String, Type)]) -> Result<Env, String> {
+fn decode_model(program: &Program, output: &str, params: &[(String, Type)]) -> Result<Env, String> {
     let tokens: Vec<_> = output
         .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
         .filter(|s| !s.is_empty())
@@ -568,32 +541,11 @@ fn decode_model(output: &str, params: &[(String, Type)]) -> Result<Env, String> 
                 _ => return Err("invalid model boolean".into()),
             })
         } else {
-            let mut value: BigInt = raw.parse().map_err(|_| "invalid model integer")?;
-            if let Some(cases) = ty.cases() {
-                let split = case_size(cases[0].1);
-                let tag = usize::from(value >= split);
-                if tag == 1 {
-                    value -= split;
-                }
-                let (case, t) = cases[tag].clone();
-                if value < BigInt::zero() || value >= case_size(t) {
-                    return Err("model input outside declared domain".into());
-                }
-                Value::Tagged(
-                    case,
-                    t.map(|ty| {
-                        Box::new(if ty == Type::Bool {
-                            Value::Bool(!value.is_zero())
-                        } else {
-                            Value::Number(value)
-                        })
-                    }),
-                )
-            } else if value < BigInt::zero() || value > ty.maximum().unwrap() {
+            let value: BigInt = raw.parse().map_err(|_| "invalid model integer")?;
+            if value < BigInt::zero() || value >= composite::size(program, *ty)? {
                 return Err("model input outside declared domain".into());
-            } else {
-                Value::Number(value)
             }
+            engine::domain::value(program, *ty, value)
         };
         env.insert(name.clone(), value);
     }
@@ -625,7 +577,7 @@ fn queries(
             "(declare-const {symbol} {})\n",
             if *ty == Type::Bool { "Bool" } else { "Int" }
         ));
-        domains.push(range(&symbol, *ty));
+        domains.push(encoder.bounds(&symbol, *ty)?);
         env.insert(name.clone(), symbol);
     }
     // Non-vacuity must refer to actual implementations, not existential abstract results.
@@ -903,9 +855,7 @@ fn prove_cached(
             return run;
         }
     };
-    if let Err(e) = engine::validate(&mut program)
-        .and_then(|_| program.require_builtin_types("symbolic verification"))
-    {
+    if let Err(e) = engine::typecheck(&mut program) {
         run.fail(e);
         return run;
     }
@@ -1053,7 +1003,12 @@ fn prove_cached(
                 }
                 let (inputs, query) = {
                     let _model = profile::span("proof.model");
-                    model(solver, &run.queries[&concrete_failure], &function.params)?
+                    model(
+                        &program,
+                        solver,
+                        &run.queries[&concrete_failure],
+                        &function.params,
+                    )?
                 };
                 run.queries
                     .insert(format!("{}.counterexample.smt2", function.name), query);

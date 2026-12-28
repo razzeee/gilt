@@ -96,7 +96,7 @@ fn check(old: &str, new: &str, name: &str, solver: &Solver) -> Result<Comparison
         let admitted = &pre.value;
         let unsafe_pre = query(format!("(not {})", pre.safe));
         if satisfiable(solver, &unsafe_pre, &format!("{revision} requires safety"))? {
-            let (inputs, _) = model(solver, &unsafe_pre, &a.params)?;
+            let (inputs, _) = model(&old, solver, &unsafe_pre, &a.params)?;
             return Ok(invalid("unsafe requires", Some(inputs), None));
         }
         if !satisfiable(
@@ -108,7 +108,7 @@ fn check(old: &str, new: &str, name: &str, solver: &Solver) -> Result<Comparison
         }
         let unsafe_post = query(format!("(and {admitted} (not {}))", post.safe));
         if satisfiable(solver, &unsafe_post, &format!("{revision} ensures safety"))? {
-            let (mut inputs, _) = model(solver, &unsafe_post, &params)?;
+            let (mut inputs, _) = model(&old, solver, &unsafe_post, &params)?;
             let result = inputs.remove("result");
             return Ok(invalid("unsafe ensures", Some(inputs), result));
         }
@@ -117,13 +117,13 @@ fn check(old: &str, new: &str, name: &str, solver: &Solver) -> Result<Comparison
             post.value
         ));
         if satisfiable(solver, &missing, &format!("{revision} existence"))? {
-            let (inputs, _) = model(solver, &missing, &a.params)?;
+            let (inputs, _) = model(&old, solver, &missing, &a.params)?;
             return Ok(invalid("no result", Some(inputs), None));
         }
     }
     let lost = query(format!("(and {} (not {}))", before.value, after.value));
     if satisfiable(solver, &lost, "admission")? {
-        let (inputs, _) = model(solver, &lost, &a.params)?;
+        let (inputs, _) = model(&old, solver, &lost, &a.params)?;
         if !engine::admitted(a, &inputs, &old).map_err(|e| e.message)?
             || engine::admitted(b, &inputs, &new).map_err(|e| e.message)?
         {
@@ -136,7 +136,7 @@ fn check(old: &str, new: &str, name: &str, solver: &Solver) -> Result<Comparison
         before.value, revised.value, original.value
     ));
     if satisfiable(solver, &added, "results")? {
-        let (mut inputs, _) = model(solver, &added, &params)?;
+        let (mut inputs, _) = model(&old, solver, &added, &params)?;
         let result = inputs.remove("result").unwrap();
         if !engine::admitted(a, &inputs, &old).map_err(|e| e.message)?
             || !engine::admitted(b, &inputs, &new).map_err(|e| e.message)?

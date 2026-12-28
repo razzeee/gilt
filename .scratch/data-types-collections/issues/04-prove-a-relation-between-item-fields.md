@@ -6,7 +6,7 @@
 
 **Blocked by:** 03: Return a nested inventory result
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove an admitted stock relation, then replay an independently invalid field pair against the original contract.
-- [ ] Compare nested finite domains with independent enumeration. Crossing the limit by one yields an incomplete check.
+- [x] Prove an admitted stock relation, then replay an independently invalid field pair against the original contract.
+- [x] Compare nested finite domains with independent enumeration. Crossing the limit by one yields an incomplete check.

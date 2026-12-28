@@ -138,7 +138,7 @@ pub fn check(source: &str, run_tests: bool) -> Report {
             return report;
         }
     };
-    if let Err(e) = engine::validate(&mut program) {
+    if let Err(e) = engine::typecheck(&mut program) {
         report.fail(e);
         return report;
     }

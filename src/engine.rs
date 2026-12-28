@@ -6,6 +6,7 @@ use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) mod domain;
 mod records;
 
 pub const MAX_CASES: usize = 65_536;
@@ -536,7 +537,7 @@ pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
     if let Some(record) = program.records.first() {
         return Err(Diagnostic::new(
             "unsupported",
-            "pure records support type checks and examples only; run `gilt samples`",
+            "this operation does not support pure records",
             record.start,
             record.start + record.name.len(),
         ));
@@ -936,33 +937,12 @@ pub(crate) fn cardinality(program: &Program, ty: Type) -> Option<usize> {
     match ty {
         Type::Bool => Some(2),
         Type::U8 => Some(256),
-        _ if ty.tagged() => ty.variants(&program.enums).try_fold(0usize, |n, case| {
-            n.checked_add(
-                case.payload(ty)
-                    .map_or(Some(1), |t| cardinality(program, t))?,
-            )
-        }),
-        _ => None,
+        _ => domain::size(program, ty)?.to_usize(),
     }
 }
 
-pub(crate) fn enumerate(program: &Program, ty: Type, mut index: usize) -> Value {
-    if ty.tagged() {
-        for case in ty.variants(&program.enums) {
-            let t = case.payload(ty);
-            let count = t.map_or(1, |t| cardinality(program, t).unwrap());
-            if index < count {
-                return Value::Tagged(case, t.map(|t| Box::new(enumerate(program, t, index))));
-            }
-            index -= count;
-        }
-        unreachable!()
-    }
-    if ty == Type::Bool {
-        Value::Bool(index != 0)
-    } else {
-        Value::Number(index.into())
-    }
+pub(crate) fn enumerate(program: &Program, ty: Type, index: usize) -> Value {
+    domain::value(program, ty, index.into())
 }
 
 pub fn verify(program: &Program, report: &mut Report) {
