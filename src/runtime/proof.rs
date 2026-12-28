@@ -462,6 +462,12 @@ impl Proof {
                     );
                 }
                 Step::Text(..) => (),
+                Step::Select => {
+                    return Err(diagnostic(
+                        *at,
+                        "slice selection and reassignment are outside the verified numeric subset",
+                    ));
+                }
                 Step::Buffer => {
                     return Err(diagnostic(
                         *at,

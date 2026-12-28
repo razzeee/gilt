@@ -29,8 +29,13 @@ impl Display for Expr {
         match self {
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) => write!(f, "v_{n}"),
-            Self::Index(n, i, len) => write!(f, "v_{n}[checked({i},{len})]"),
-            Self::BufferIndex(n, i) => write!(f, "v_{n}[checked({i},len_{n})]"),
+            Self::Index(n, i, _) | Self::BufferIndex(n, i) => match &**i {
+                Self::Offset(_, name) => write!(f, "v_{name}[{i}]"),
+                _ => match self {
+                    Self::Index(_, _, len) => write!(f, "v_{n}[checked({i},{len})]"),
+                    _ => write!(f, "v_{n}[checked({i},len_{n})]"),
+                },
+            },
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
             Self::Call(op, a, None) => write!(f, "{op}({a})"),
@@ -70,6 +75,7 @@ enum Step {
     Init(String, Expr),
     Array(String, usize, bool),
     Buffer,
+    Select,
     Assign(Expr, Expr, bool),
     Slice(Box<Slice>, Block),
     Assert(Expr),
@@ -109,12 +115,19 @@ struct Slice {
 
 #[derive(Clone)]
 struct View {
-    owner: String,
-    root: String,
-    bounds: Option<(u64, u64)>,
+    origins: Vec<Origin>,
+    available: BTreeSet<String>,
     shared: bool,
-    borrow: usize,
+    capacity: usize,
     last_use: usize,
+}
+
+#[derive(Clone)]
+struct Origin {
+    owner: String,
+    roots: BTreeSet<String>,
+    bounds: Option<(u64, u64)>,
+    borrow: usize,
     owner_access: Option<OwnerAccess>,
 }
 
@@ -134,15 +147,41 @@ struct OwnerAccess {
 }
 
 impl View {
+    fn roots(&self) -> impl Iterator<Item = &String> {
+        self.origins.iter().flat_map(|o| &o.roots)
+    }
+
+    fn join(&mut self, other: &Self) -> bool {
+        let mut changed = self.capacity < other.capacity;
+        self.capacity = self.capacity.max(other.capacity);
+        self.last_use = self.last_use.max(other.last_use);
+        for origin in &other.origins {
+            if let Some(existing) = self.origins.iter_mut().find(|o| {
+                o.borrow == origin.borrow && o.owner == origin.owner && o.bounds == origin.bounds
+            }) {
+                changed |= existing.owner_access.is_none() && origin.owner_access.is_some();
+                existing.owner_access = existing.owner_access.or(origin.owner_access);
+                let count = existing.roots.len();
+                existing.roots.extend(origin.roots.iter().cloned());
+                changed |= existing.roots.len() != count;
+            } else {
+                self.origins.push(origin.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn check_use(&self, name: &str, repeated: bool, branch: Option<usize>) -> Parsed<()> {
-        let Some(OwnerAccess {
-            at,
-            action,
-            branch: access_branch,
-        }) = self.owner_access
+        let Some((origin, access)) = self.origins.iter().find_map(|o| Some((o, o.owner_access?)))
         else {
             return Ok(());
         };
+        let OwnerAccess {
+            at,
+            action,
+            branch: access_branch,
+        } = access;
         let kind = if self.shared { "shared" } else { "exclusive" };
         let action = match action {
             Access::Read => "read from",
@@ -157,17 +196,19 @@ impl View {
         if let Some(start) = access_branch.or(branch) {
             context += &format!(" (branch at byte {start})");
         }
-        if self.root != self.owner {
-            context += &format!(" (buffer `{}`)", self.root);
+        for root in &origin.roots {
+            if root != &origin.owner {
+                context += &format!(" (buffer `{root}`)");
+            }
         }
         Err(Diagnostic::new(
             "runtime",
             format!(
                 "cannot {action} `{}`: {kind} slice `{name}` borrowed at byte {} is used again at byte {}{context}",
-                self.owner, self.borrow, self.last_use
+                origin.owner, origin.borrow, self.last_use
             ),
             at,
-            at + self.owner.len(),
+            at + origin.owner.len(),
         ))
     }
 }
@@ -191,6 +232,8 @@ struct Parser<'a> {
     buffers: Vec<String>,
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
+    loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
+    recheck: bool,
     reachable: bool,
     branch: Option<usize>,
     lines: bool,
@@ -375,7 +418,24 @@ fn parse(source: &str) -> Parsed<Block> {
 }
 
 fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
-    let mut p = Parser {
+    let mut tokens = tokenize(source, false, true)?;
+    let mut loop_origins = BTreeMap::new();
+    loop {
+        let mut p = parser(tokens, emitter);
+        p.loop_origins = loop_origins;
+        p.expect("program")?;
+        let body = p.block()?;
+        p.expect("")?;
+        if !p.recheck {
+            return Ok(emit_program(p, body));
+        }
+        tokens = p.tokens;
+        loop_origins = p.loop_origins;
+    }
+}
+
+fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
+    Parser {
         imports: &[],
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
@@ -385,7 +445,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         wall_clock: false,
         monotonic_clock: false,
         emitter,
-        tokens: tokenize(source, false, true)?,
+        tokens,
         i: 0,
         vars: BTreeMap::new(),
         deadlines: BTreeSet::new(),
@@ -394,6 +454,8 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         buffers: Vec::new(),
         moved: BTreeMap::new(),
         views: BTreeMap::new(),
+        loop_origins: BTreeMap::new(),
+        recheck: false,
         reachable: true,
         branch: None,
         lines: false,
@@ -407,10 +469,10 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         uses_json: false,
         depth: 0,
         tasks: tasks::Tasks::default(),
-    };
-    p.expect("program")?;
-    let mut body = p.block()?;
-    p.expect("")?;
+    }
+}
+
+fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
     if p.uses_json || !p.helpers.is_empty() || p.tasks.used {
@@ -455,7 +517,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         runtime,
         body.code
     );
-    Ok(body)
+    body
 }
 
 pub(crate) fn reserved_variable(name: &str) -> bool {
@@ -615,7 +677,15 @@ impl Parser<'_> {
             steps,
         })
     }
+    fn enter_loop(&mut self, at: usize) {
+        if let Some(back_edge) = self.loop_origins.get(&at) {
+            for (name, view) in back_edge {
+                self.views.get_mut(name).unwrap().join(view);
+            }
+        }
+    }
     fn loop_body(&mut self, at: usize) -> Parsed<Block> {
+        self.enter_loop(at);
         let entry = self.views.clone();
         let moved = self.moved.clone();
         let reachable = self.reachable;
@@ -634,10 +704,22 @@ impl Parser<'_> {
         }
         self.moved = moved;
         for (name, view) in &mut self.views {
-            if self.reachable && view.last_use >= at {
+            if !self.reachable {
+                view.clone_from(&entry[name]);
+                continue;
+            }
+            if view.origins.iter().any(|o| o.borrow >= at) {
+                let back_edge = self.loop_origins.entry(at).or_default();
+                if let Some(previous) = back_edge.get_mut(name) {
+                    self.recheck |= previous.join(view);
+                } else {
+                    back_edge.insert(name.clone(), view.clone());
+                    self.recheck = true;
+                }
+            } else if view.last_use >= at {
                 view.check_use(name, true, self.branch)?;
             }
-            view.owner_access = view.owner_access.or(entry[name].owner_access);
+            view.join(&entry[name]);
         }
         self.reachable = reachable;
         Ok(body)
@@ -671,13 +753,18 @@ impl Parser<'_> {
         if then_reachable {
             self.moved.extend(then_moved);
         }
-        self.reachable |= then_reachable;
-        self.branch = outer_branch;
         for (name, view) in &mut self.views {
             let other = &then_views[name];
-            view.last_use = view.last_use.max(other.last_use);
-            view.owner_access = other.owner_access.or(view.owner_access);
+            let last_use = view.last_use.max(other.last_use);
+            if !self.reachable {
+                view.clone_from(other);
+            } else if then_reachable {
+                view.join(other);
+            }
+            view.last_use = last_use;
         }
+        self.reachable |= then_reachable;
+        self.branch = outer_branch;
         Ok((yes, no))
     }
     fn check_buffer(&self, name: &str) -> Parsed<()> {
@@ -828,8 +915,8 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             }
             self.i += 2;
             self.reachable = false;
-            for view in self.views.values_mut() {
-                view.owner_access = None;
+            for origin in self.views.values_mut().flat_map(|v| &mut v.origins) {
+                origin.owner_access = None;
             }
             let mut code = String::new();
             if self.in_scope() {
@@ -842,6 +929,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             return Ok((code, Step::Return));
         }
         if self.eat("while") || self.eat("if") {
+            if op == "while" {
+                self.enter_loop(at);
+            }
             let cond = self.expr(1)?;
             if op == "while" {
                 let mut invariants = Vec::new();
@@ -1037,6 +1127,32 @@ Walk tree=walk({i}ULL);
             self.i += 1;
             return self.move_buffer(op, false, at);
         }
+        if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "=")
+            && let Some(view) = self.views.get(&op)
+        {
+            if self
+                .captured
+                .as_ref()
+                .is_some_and(|vars| vars.contains(&op))
+            {
+                return Err(self.error("parallel files cannot reassign outer slices"));
+            }
+            if self
+                .views
+                .values()
+                .any(|v| v.origins.iter().any(|o| o.owner == op))
+            {
+                return Err(self.error("cannot reassign a slice with a derived slice in scope"));
+            }
+            let shared = view.shared;
+            self.i += 2;
+            let (code, origins, _) = self.slice_value(&op, shared, at)?;
+            self.expect(";")?;
+            let view = self.views.get_mut(&op).unwrap();
+            view.origins = origins;
+            view.capacity = usize::MAX;
+            return Ok((code, Step::Select));
+        }
         let code = if self.eat("let")
             || self.eat("bytes")
             || self.eat("slice")
@@ -1109,106 +1225,41 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
             if op == "slice" {
                 self.expect("=")?;
-                let owner = self.peek().to_owned();
-                let owner_at = self.tokens[self.i].start;
-                let parent = self.views.contains_key(&owner).then(|| owner.clone());
-                let dynamic = self.buffers.contains(&owner);
-                if dynamic {
-                    self.check_buffer(&owner)?;
-                } else if parent.is_none() && !self.bytes.contains(&owner) {
-                    return Err(self.error("expected a byte buffer or slice"));
-                }
-                if !shared && self.views.get(&owner).is_some_and(|view| view.shared) {
-                    return Err(self.error("cannot borrow a shared slice exclusively"));
-                }
-                self.i += 1;
-                self.expect("[")?;
-                let start = self.expr(1)?;
-                self.expect(",")?;
-                let count = self.expr(1)?;
-                self.expect("]")?;
-                self.use_view(&owner, owner_at)?;
-                let capacity = if dynamic {
-                    usize::MAX
-                } else {
-                    self.vars[&owner]
-                };
-                let bounds = match (&start, &count) {
-                    (Expr::Number(a), Expr::Number(n)) => {
-                        if *n == 0 || a.checked_add(*n).is_none_or(|end| end > capacity as u64) {
-                            return Err(self.error("slice must be nonempty and inside the buffer"));
-                        }
-                        Some((*a, a + n))
-                    }
-                    _ => None,
-                };
-                let mut code = format!("{{U start_{name}={start}; U count_{name}={count};");
-                if dynamic || bounds.is_none() || parent.is_some() {
-                    let limit = if dynamic {
-                        format!("len_{owner}")
-                    } else if let Some(p) = &parent {
-                        format!("count_{p}")
-                    } else {
-                        capacity.to_string()
-                    };
-                    code += &format!(
-                        "if(!count_{name} || start_{name}>={limit} || count_{name}>{limit}-start_{name}) fail(\"slice outside buffer\");"
-                    );
-                }
-                if let Some(p) = &parent {
-                    code += &format!("start_{name}+=start_{p};");
-                }
-                let mut disjoint = Vec::new();
-                for (view, active) in &self.views {
-                    if active.owner != owner || shared && active.shared {
-                        continue;
-                    }
-                    if let (Some((a, b)), Some((c, d))) = (bounds, active.bounds) {
-                        if a < d && c < b {
-                            return Err(
-                                self.error(&format!("slice overlaps active slice `{view}`"))
-                            );
-                        }
-                    } else {
-                        code += &format!(
-                            "if(start_{name}<start_{view}+count_{view} && start_{view}<start_{name}+count_{name}) fail(\"overlapping slices\");"
-                        );
-                        disjoint.push(view.clone());
-                    }
-                }
-                let length = match count {
-                    Expr::Number(n) if n > 0 && n <= capacity as u64 => n as usize,
-                    _ => capacity,
-                };
-                let root = self.views.get(&owner).map_or(&owner, |v| &v.root).clone();
-                self.vars.insert(name.clone(), length);
+                let mut code = format!(
+                    "{{uint8_t *v_{name}; U start_{name}, count_{name}; uintptr_t base_{name};"
+                );
+                let (init, origins, slice) = self.slice_value(&name, shared, at)?;
+                code += &init;
+                let length = slice
+                    .as_ref()
+                    .map_or(usize::MAX, |slice| match slice.count {
+                        Expr::Number(n) => n as usize,
+                        _ => slice.capacity,
+                    });
                 self.views.insert(
                     name.clone(),
                     View {
-                        owner,
-                        root,
-                        bounds,
+                        origins,
                         shared,
-                        borrow: at,
+                        capacity: length,
                         last_use: at,
-                        owner_access: None,
+                        available: self.vars.keys().cloned().collect(),
                     },
                 );
+                self.vars.insert(name.clone(), length);
                 let mut body = self.block()?;
                 self.views.remove(&name);
                 self.vars.remove(&name);
                 code += &body.code;
                 body.code = String::new();
                 code.push('}');
-                let slice = Slice {
-                    name,
-                    parent,
-                    start,
-                    count,
-                    capacity,
-                    disjoint,
-                };
-                return Ok((code, Step::Slice(Box::new(slice), body)));
+                return Ok((
+                    code,
+                    match slice {
+                        Some(slice) => Step::Slice(Box::new(slice), body),
+                        None => Step::Select,
+                    },
+                ));
             }
             let byte = op == "bytes";
             if byte && self.peek() != "[" {
@@ -1340,8 +1391,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 return Err(self.error("cannot write through a shared slice"));
             }
             let dst = self.variable()?;
-            if matches!(&dst,Expr::Var(n)|Expr::Index(n,..)|Expr::BufferIndex(n,_) if self.captured.as_ref().is_some_and(|vars| vars.contains(n)))
-            {
+            if self.captured.as_ref().is_some_and(|vars| {
+                vars.contains(&op)
+                    || self
+                        .views
+                        .get(&op)
+                        .is_some_and(|v| v.roots().any(|root| vars.contains(root)))
+            }) {
                 return Err(self.error("parallel files cannot write outer variables"));
             }
             self.expect("=")?;
@@ -1359,14 +1415,161 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.expect(";")?;
         Ok(code)
     }
+    fn slice_value(
+        &mut self,
+        name: &str,
+        shared: bool,
+        at: usize,
+    ) -> Parsed<(String, Vec<Origin>, Option<Slice>)> {
+        if self.eat("if") {
+            let condition = self.expr(1)?;
+            self.expect("{")?;
+            let (yes, a, _) = self.slice_range(name, shared, at)?;
+            self.expect("}")?;
+            self.expect("else")?;
+            self.expect("{")?;
+            let (no, b, _) = self.slice_range(name, shared, at)?;
+            self.expect("}")?;
+            Ok((format!("if({condition}) {yes} else {no}"), vec![a, b], None))
+        } else {
+            let (code, origin, slice) = self.slice_range(name, shared, at)?;
+            Ok((code, vec![origin], Some(slice)))
+        }
+    }
+
+    fn slice_range(
+        &mut self,
+        name: &str,
+        shared: bool,
+        at: usize,
+    ) -> Parsed<(String, Origin, Slice)> {
+        let owner = self.peek().to_owned();
+        let owner_at = self.tokens[self.i].start;
+        if self
+            .views
+            .get(name)
+            .is_some_and(|v| !v.available.contains(&owner))
+        {
+            return Err(self.error(&format!("slice `{name}` would outlive owner `{owner}`")));
+        }
+        let parent = self.views.contains_key(&owner).then(|| owner.clone());
+        let dynamic = self.buffers.contains(&owner);
+        if dynamic {
+            self.check_buffer(&owner)?;
+        } else if parent.is_none() && !self.bytes.contains(&owner) {
+            return Err(self.error("expected a byte buffer or slice"));
+        }
+        if !shared && self.views.get(&owner).is_some_and(|view| view.shared) {
+            return Err(self.error("cannot borrow a shared slice exclusively"));
+        }
+        self.i += 1;
+        self.expect("[")?;
+        let start = self.expr(1)?;
+        self.expect(",")?;
+        let count = self.expr(1)?;
+        self.expect("]")?;
+        self.use_view(&owner, owner_at)?;
+        let capacity = if dynamic {
+            usize::MAX
+        } else if let Some(view) = self.views.get(&owner) {
+            view.capacity
+        } else {
+            self.vars[&owner]
+        };
+        let bounds = match (&start, &count) {
+            (Expr::Number(a), Expr::Number(n)) => {
+                if *n == 0 || a.checked_add(*n).is_none_or(|end| end > capacity as u64) {
+                    return Err(self.error("slice must be nonempty and inside the buffer"));
+                }
+                Some((*a, a + n))
+            }
+            _ => None,
+        };
+        let mut code = format!("{{U start={start}; U count={count};");
+        if dynamic || bounds.is_none() || parent.is_some() {
+            let limit = if dynamic {
+                format!("len_{owner}")
+            } else if let Some(p) = &parent {
+                format!("count_{p}")
+            } else {
+                capacity.to_string()
+            };
+            code += &format!(
+                "if(!count || start>={limit} || count>{limit}-start) fail(\"slice outside buffer\");"
+            );
+        }
+        if let Some(p) = &parent {
+            code += &format!("start+=start_{p};");
+        }
+        let mut disjoint = Vec::new();
+        for (view, active) in &self.views {
+            if view == name || shared && active.shared {
+                continue;
+            }
+            let mut guard = false;
+            for origin in active.origins.iter().filter(|o| o.owner == owner) {
+                if let (Some((a, b)), Some((c, d))) = (bounds, origin.bounds) {
+                    if a < d && c < b {
+                        return Err(self.error(&format!("slice overlaps active slice `{view}`")));
+                    }
+                } else {
+                    guard = true;
+                }
+            }
+            if guard {
+                code += &format!(
+                    "if((uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) fail(\"overlapping slices\");"
+                );
+                disjoint.push(view.clone());
+            }
+        }
+        code += &format!(
+            "v_{name}=v_{owner}; base_{name}=(uintptr_t)v_{owner}; start_{name}=start; count_{name}=count;}}"
+        );
+        let roots = self.views.get(&owner).map_or_else(
+            || BTreeSet::from([owner.clone()]),
+            |v| v.roots().cloned().collect(),
+        );
+        Ok((
+            code,
+            Origin {
+                owner,
+                roots,
+                bounds,
+                borrow: at,
+                owner_access: None,
+            },
+            Slice {
+                name: name.into(),
+                parent,
+                start,
+                count,
+                capacity,
+                disjoint,
+            },
+        ))
+    }
     fn use_view(&mut self, name: &str, at: usize) -> Parsed<()> {
-        if self.reachable
-            && let Some(view) = self.views.get_mut(name)
+        if !self.reachable {
+            return Ok(());
+        }
+        self.use_view_once(name, at, &mut BTreeSet::new())
+    }
+    fn use_view_once(
+        &mut self,
+        name: &str,
+        at: usize,
+        visited: &mut BTreeSet<String>,
+    ) -> Parsed<()> {
+        if let Some(view) = self.views.get_mut(name)
+            && visited.insert(name.to_owned())
         {
             view.last_use = at;
             view.check_use(name, false, self.branch)?;
-            let owner = view.owner.clone();
-            return self.use_view(&owner, at);
+            let owners: BTreeSet<_> = view.origins.iter().map(|o| o.owner.clone()).collect();
+            for owner in owners {
+                self.use_view_once(&owner, at, visited)?;
+            }
         }
         Ok(())
     }
@@ -1376,14 +1579,16 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         self.use_view(name, at)?;
         for view in self.views.values_mut() {
-            if view.owner != name || (matches!(action, Access::Read) && view.shared) {
+            if matches!(action, Access::Read) && view.shared {
                 continue;
             }
-            view.owner_access.get_or_insert(OwnerAccess {
-                at,
-                action,
-                branch: self.branch,
-            });
+            for origin in view.origins.iter_mut().filter(|o| o.owner == name) {
+                origin.owner_access.get_or_insert(OwnerAccess {
+                    at,
+                    action,
+                    branch: self.branch,
+                });
+            }
         }
         Ok(())
     }
@@ -1414,15 +1619,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(Expr::BufferIndex(name, Box::new(index)));
         }
         if let Some(view) = self.views.get(&name) {
-            let offset = Box::new(Expr::Offset(Box::new(index), name));
-            if self.buffers.contains(&view.root) {
-                return Ok(Expr::BufferIndex(view.root.clone(), offset));
+            let offset = Box::new(Expr::Offset(Box::new(index), name.clone()));
+            let mut roots = view.roots();
+            if let Some(root) = roots.next()
+                && roots.next().is_none()
+                && self.bytes.contains(root)
+            {
+                return Ok(Expr::Index(root.clone(), offset, self.vars[root]));
             }
-            return Ok(Expr::Index(
-                view.root.clone(),
-                offset,
-                self.vars[&view.root],
-            ));
+            return Ok(Expr::BufferIndex(name, offset));
         }
         Ok(Expr::Index(name, Box::new(index), len))
     }
