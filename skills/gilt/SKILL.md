@@ -509,9 +509,15 @@ With the Cargo compiler and the default `gilt runtime` backend, use
 inside `program`. It prints `42`. Spawn copies one `u64` into a child.
 The child can print, write or assert before returning one `u64`. Use
 `spawn` and `let name = join(handle);` directly in the scope. A handle
-cannot leave the scope or be joined twice. The single worker runs each
-child at join or drains it in creation order on fallthrough, `return;`
-or a runtime error. A scope accepts up to 64 children. Keep scopes and
+cannot leave the scope or be joined twice. The single worker runs a
+child at join. Inside a child, `yield;` runs the oldest pending sibling.
+Use `cancel(h);` directly in the scope before join to stop a pending
+child. Completed results survive cancellation. Joining a cancelled
+child raises `task cancelled`.
+Fallthrough and `return;` drain pending children in creation order.
+The first runtime error cancels pending and suspended children. The
+program reports the error and each outcome in spawn order on stderr,
+then exits with status 2. A scope accepts up to 64 children. Keep scopes and
 input readers separate. Nested scopes and `--verify` are unsupported.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.

@@ -633,6 +633,9 @@ impl Parser<'_> {
         if op == "spawn" && !matches!(self.tokens[self.i + 1].text, "=" | "[") {
             return self.spawn_task();
         }
+        if op == "cancel" && self.tokens[self.i + 1].text == "(" {
+            return self.cancel_task();
+        }
         if op == "budget" && self.tokens[self.i + 1].text == "(" {
             if self.depth != 1 || self.budget {
                 return Err(self.error("declare one buffer budget at program scope"));
