@@ -17,6 +17,26 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Match inventory errors
+
+Save this example as `inventory.gilt`:
+
+```gilt
+enum InventoryError { Missing, Underflow(u8), Overflow(u8) }
+
+fn code(error: InventoryError) -> u8 {
+    match error { Missing => 0, Underflow(n) => 1, Overflow(n) => 2 }
+}
+
+test distinct { code(Underflow(7)) != code(Overflow(7)) }
+```
+
+Run `gilt samples inventory.gilt` to check that the cases keep their
+identity when their payloads are equal. Add `Locked` to the enum and
+run the command again. The diagnostic names the missing arm.
+The production interpreter supports named enums with scalar payloads.
+Symbolic proofs, exports and the standalone compiler do not.
+
 ## Verify an edit in Neovim
 
 Start `gilt lsp` over standard input and output for `.gilt` and legacy

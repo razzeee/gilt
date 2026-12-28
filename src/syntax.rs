@@ -19,17 +19,24 @@ impl From<Scalar> for Type {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+mod enums;
+pub use enums::{EnumDecl, Variant};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Case {
     None,
     Some,
     Ok,
     Err,
+    Variant(std::sync::Arc<Variant>),
 }
 
 impl Case {
-    pub fn tag(self) -> usize {
-        usize::from(matches!(self, Self::Some | Self::Err))
+    pub fn tag(&self) -> usize {
+        match self {
+            Self::Variant(v) => v.tag,
+            _ => usize::from(matches!(self, Self::Some | Self::Err)),
+        }
     }
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -49,6 +56,7 @@ pub enum Type {
     Bool,
     Option(Scalar),
     Result(Scalar, Scalar),
+    Enum(usize),
     /// Internal type for specification integers and unresolved numeric literals.
     Int,
 }
@@ -59,6 +67,7 @@ impl Display for Type {
             Self::U8 => "u8",
             Self::U64 => "u64",
             Self::Bool => "bool",
+            Self::Enum(id) => return write!(f, "enum#{id}"),
             Self::Option(t) => return write!(f, "Option<{}>", Type::from(*t)),
             Self::Result(t, e) => {
                 return write!(f, "Result<{}, {}>", Type::from(*t), Type::from(*e));
@@ -104,12 +113,14 @@ pub enum Kind {
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
     Construct(Case, Option<Box<Expr>>),
-    Match(Box<Expr>, Box<[Arm; 2]>),
+    Match(Box<Expr>, Box<[Arm]>),
 }
 
 #[derive(Clone, Debug)]
 pub struct Arm {
-    pub case: Case,
+    pub name: String,
+    pub payload: Option<Type>,
+    pub start: usize,
     pub binding: Option<String>,
     pub body: Expr,
 }
@@ -137,6 +148,7 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    pub enums: Vec<EnumDecl>,
     pub functions: Vec<Function>,
     pub tests: Vec<Test>,
 }
@@ -294,6 +306,7 @@ fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
         tokens: tokenize(source, web, false)?,
         index: 0,
         depth: 0,
+        enums: Vec::new(),
         web,
     }
     .program()
@@ -450,6 +463,7 @@ fn reference_scan(
 }
 
 struct Parser<'a> {
+    enums: Vec<EnumDecl>,
     tokens: Vec<Token<'a>>,
     index: usize,
     depth: usize,
@@ -495,6 +509,10 @@ impl<'a> Parser<'a> {
         Ok(self.take().text.into())
     }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
+        if let Some(id) = self.enums.iter().position(|d| d.name == self.token().text) {
+            self.take();
+            return Ok(Type::Enum(id));
+        }
         if !self.web && (self.at("Option") || self.at("Result")) {
             let option = self.take().text == "Option";
             self.expect("<")?;
@@ -538,11 +556,12 @@ impl<'a> Parser<'a> {
                         let mut following = self.tokens[i + 1..].iter().map(|t| t.text);
                         return following.next() == Some("{")
                             && match following.next() {
-                                Some("None") => following.next() == Some("=>"),
-                                Some("Some" | "Ok" | "Err") => {
-                                    following.next() == Some("(")
-                                        && following.nth(1) == Some(")")
-                                        && following.next() == Some("=>")
+                                Some(_) => {
+                                    let next = following.next();
+                                    next == Some("=>")
+                                        || next == Some("(")
+                                            && following.nth(1) == Some(")")
+                                            && following.next() == Some("=>")
                                 }
                                 _ => false,
                             };
@@ -556,15 +575,11 @@ impl<'a> Parser<'a> {
     fn match_expr(&mut self) -> Result<Kind, Diagnostic> {
         let input = self.expr(0)?;
         self.expect("{")?;
-        let mut arms: [Option<Arm>; 2] = [None, None];
+        let mut arms = Vec::new();
         while !self.at("}") {
-            let case = Case::named(self.token().text)
-                .ok_or_else(|| self.error("expected `None`, `Some`, `Ok` or `Err`"))?;
-            if arms[case.tag()].is_some() {
-                return Err(self.error("duplicate or incompatible match arm"));
-            }
-            self.take();
-            let binding = if case == Case::None {
+            let start = self.token().start;
+            let name = self.name()?;
+            let binding = if !self.at("(") {
                 None
             } else {
                 self.expect("(")?;
@@ -573,8 +588,10 @@ impl<'a> Parser<'a> {
                 Some(name)
             };
             self.expect("=>")?;
-            arms[case.tag()] = Some(Arm {
-                case,
+            arms.push(Arm {
+                start,
+                name,
+                payload: None,
                 binding,
                 body: self.expr(0)?,
             });
@@ -583,14 +600,17 @@ impl<'a> Parser<'a> {
             }
             self.take();
         }
-        let [Some(a), Some(b)] = arms else {
-            return Err(self.error("non-exhaustive match: provide both cases"));
-        };
+        if self.enums.is_empty() {
+            arms.sort_by_key(|arm| Case::named(&arm.name).map(|c| c.tag()));
+        }
         self.expect("}")?;
-        Ok(Kind::Match(Box::new(input), Box::new([a, b])))
+        Ok(Kind::Match(Box::new(input), arms.into_boxed_slice()))
     }
     fn program(mut self) -> Result<Program, Diagnostic> {
         let mut program = Program::default();
+        while !self.web && self.at("enum") {
+            self.enum_decl()?;
+        }
         while !self.at("") {
             if !self.web && self.at("test") {
                 self.take();
@@ -675,6 +695,7 @@ impl<'a> Parser<'a> {
                 body,
             });
         }
+        program.enums = self.enums;
         Ok(program)
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
@@ -812,8 +833,8 @@ impl Display for Expr {
             Kind::Number(n) => write!(f, "{n}"),
             Kind::Bool(b) => write!(f, "{b}"),
             Kind::Name(n) => f.write_str(n),
-            Kind::Construct(case, Some(value)) => write!(f, "{case:?}({value})"),
-            Kind::Construct(case, None) => write!(f, "{case:?}"),
+            Kind::Construct(case, Some(value)) => write!(f, "{case}({value})"),
+            Kind::Construct(case, None) => write!(f, "{case}"),
             Kind::Match(input, arms) => {
                 if matches!(&input.kind, Kind::Call(name, _) if name == "match") {
                     write!(f, "match ({input}) {{ ")?;
@@ -824,7 +845,7 @@ impl Display for Expr {
                     if i != 0 {
                         f.write_str(", ")?;
                     }
-                    write!(f, "{:?}", arm.case)?;
+                    f.write_str(&arm.name)?;
                     if let Some(name) = &arm.binding {
                         write!(f, "({name})")?;
                     }
@@ -868,6 +889,18 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         output.push_str(&comments.module.join("\n"));
         output.push_str("\n\n");
     }
+    for decl in &program.enums {
+        let variants = decl
+            .variants
+            .iter()
+            .map(|v| match v.payload {
+                Some(t) => format!("{}({})", v.name, t.display_name(&program.enums)),
+                None => v.name.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        output.push_str(&format!("enum {} {{ {variants} }}\n\n", decl.name));
+    }
     for function in program.functions {
         if let Some(lines) = comments.declarations.get(&function.span.start) {
             output.push_str(&lines.join("\n"));
@@ -876,12 +909,13 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         let params = function
             .params
             .iter()
-            .map(|(n, t)| format!("{n}: {t}"))
+            .map(|(n, t)| format!("{n}: {}", t.display_name(&program.enums)))
             .collect::<Vec<_>>()
             .join(", ");
         output.push_str(&format!(
             "fn {}({params}) -> {}\n",
-            function.name, function.returns
+            function.name,
+            function.returns.display_name(&program.enums)
         ));
         for expr in function.requires {
             output.push_str(&format!("    requires {expr};\n"));

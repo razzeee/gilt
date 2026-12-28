@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Distinguish two variants carrying the same value and evaluate only the chosen arm. Preserve existing Option and Result behavior.
-- [ ] Adding a variant exposes an incomplete match. Duplicate and impossible arms identify the offending case.
+- [x] Distinguish two variants carrying the same value and evaluate only the chosen arm. Preserve existing Option and Result behavior.
+- [x] Adding a variant exposes an incomplete match. Duplicate and impossible arms identify the offending case.

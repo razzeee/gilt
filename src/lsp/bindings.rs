@@ -122,10 +122,7 @@ impl Lookup<'_> {
                 for arm in arms.iter() {
                     let scope = if arm.binding.as_deref() == Some(self.name) {
                         let body = self.tokens.partition_point(|t| t.start < arm.body.start);
-                        let payload = input
-                            .ty
-                            .and_then(Type::cases)
-                            .and_then(|cases| cases[arm.case.tag()].1);
+                        let payload = arm.payload;
                         let binding = self.tokens[..body].iter().rfind(|t| t.text == self.name);
                         binding
                             .zip(payload)

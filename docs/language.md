@@ -115,6 +115,26 @@ payload needs a fresh name visible only in its arm. Both arms must have
 compatible types. Only the selected arm runs. Whole unions have no equality
 or arithmetic operators. See [examples and target conventions](union-types.md).
 
+Declare named enums before functions and tests. Each case is empty or
+carries one `u8`, `u64` or `bool`. The expected argument or return type
+selects the enum. Two enums with identical declarations are distinct types.
+
+```gilt
+enum InventoryError { Missing, Underflow(u8), Overflow(u8) }
+
+fn code(error: InventoryError) -> u8 {
+    match error { Missing => 0, Underflow(n) => 1, Overflow(n) => 2 }
+}
+
+test distinct { code(Underflow(7)) != code(Overflow(7)) }
+```
+
+Match every case exactly once. Only the selected arm runs. The production
+interpreter supports examples and exhaustive checks. Run
+`gilt test examples/inventory-error.gilt` to check all 513 inputs per
+function and run the two examples. Symbolic proofs, compiled exports,
+workspace imports and the standalone compiler do not support named enums.
+
 ## Execution and specification arithmetic
 
 Executable integers use checked unsigned arithmetic at **every intermediate
