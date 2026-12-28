@@ -592,7 +592,8 @@ program {
     }
     let issue = arg_is(1,"issue");
     let workspace_error = arg_is(1,"workspace-error");
-    if arg_is(1,"diagnostic") || issue || workspace_error {
+    let context = arg_is(1,"context");
+    if arg_is(1,"diagnostic") || context || issue || workspace_error {
         let start = 0;
         let end = 0;
         let message[];
@@ -702,6 +703,43 @@ program {
                 i = 0;
                 while i < count { emit(name[i]); i = i+1; }
                 emit(10);
+                if context {
+                    pos = 0;
+                    lines(3) {
+                        if pos <= start && start <= pos+length {
+                            write(line); write(" | ");
+                            let col = start-pos;
+                            let left = 0;
+                            if col > 48 { left = col-48; write("..."); }
+                            i = left;
+                            while i < length && i < col+96 && byte(i) != 13 {
+                                if (byte(i) < 32 && byte(i) != 9) || byte(i) == 127 { emit(63); }
+                                else { emit(byte(i)); }
+                                i = i+1;
+                            }
+                            if i < length && byte(i) != 13 { write("..."); }
+                            emit(10);
+                            while line { emit(32); line = line/10; }
+                            write(" | ");
+                            if left { write("   "); }
+                            i = left;
+                            while i < col {
+                                if byte(i) == 9 { emit(9); } else { emit(32); }
+                                i = i+1;
+                            }
+                            emit(94);
+                            i = 1;
+                            while start+i < end && i < 96 { emit(94); i = i+1; }
+                            emit(10);
+                        }
+                        pos = pos+length+1;
+                    }
+                    if line {
+                        write(line); print(" | ");
+                        while line { emit(32); line = line/10; }
+                        print(" | ^");
+                    }
+                }
             }
         }
     }
