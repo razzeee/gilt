@@ -2,6 +2,8 @@ use gilt::preview;
 use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workflow};
 mod build;
 mod comment_lint;
+mod contract_alternatives;
+mod history;
 mod project;
 mod translation;
 mod wasm;
@@ -322,8 +324,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--pin-dependencies] [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
         );
         println!(
+            "\n  gilt --cli-version 2 check [path]  Check types only\n  gilt exhaustive [path]  Enumerate inputs without running examples"
+        );
+        println!(
             "\n  gilt workspace MANIFEST.json  Type-check modules and read changed indices from stdin\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
         );
+        println!("  gilt contract-alternatives FILE --examples FILE [--json]");
         println!(
             "\nVerified changes:\n  gilt chunk <base> <candidate> --baseline <trusted-file> --out <new-chunk.json> [--json] [--modular]\n  gilt merge <base> <chunk.json>... --baseline <trusted-file> --out <new-source> [--json] [--modular]\n  gilt bench-workflow <manifest.json> --out <new-report.json> [--rounds 3] [--json]\n\nAdd --modular to prove, baseline, chunk or merge to verify calls through independently checked contracts."
         );
@@ -336,6 +342,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         println!(
             "\n  gilt obligation <file> --function NAME --baseline <trusted-file> (--out <new-file> | --check <bundle> | --generate <new-certificate> | --replay <certificate>) [--json]"
         );
+        println!("  gilt history FILE [--json | --jsonl]  Explore search response histories");
         println!(
             "\nLinux x86-64 direct builds support tail recursion in one scalar function without requires."
         );
@@ -347,6 +354,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         );
         return Ok(true);
     }
+    if args[0] == "history" {
+        return history::run(&args[1..]);
+    }
     if args[0] == "obligation" {
         return symbolic::obligation::run(&args[1..]);
     }
@@ -355,6 +365,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     }
     if args[0] == "preview" {
         return preview::run(&args);
+    }
+    if args[0] == "contract-alternatives" {
+        return contract_alternatives::run(&args[1..]);
     }
     if args[0] == "audit" && args.len() == 2 {
         let report = gilt::audit::audit(&fs::read_to_string(&args[1])?);
