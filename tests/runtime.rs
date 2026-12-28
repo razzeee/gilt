@@ -3,6 +3,94 @@ use std::{
     process::{Command, Output},
 };
 
+#[test]
+fn versioned_output_cannot_enter_pure_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str], source| {
+        fs::write(tmp.path().join("policy.gilt"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(tmp.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (cmd, source) in [
+        ("check", "fn f() -> bool requires output.write(1); { true }"),
+        ("prove", "fn f() -> bool ensures output.print(1); { true }"),
+        ("test", "test bad { output.print(1) }"),
+    ] {
+        let result = run(&[cmd, "policy.gilt"], source);
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("pure expression"),
+            "{result:?}"
+        );
+    }
+    let independent = run(
+        &["check", "policy.gilt", "--edition", "1"],
+        "fn output(import: u8) -> u8 { import }",
+    );
+    assert!(independent.status.success(), "{independent:?}");
+}
+
+#[test]
+fn versioned_output_requires_a_program_import() {
+    for (body, expected) in [
+        ("if 1 { output.print(1); }", "import std.v1.output;"),
+        (
+            "import std.v2.output; output.print(1);",
+            "import std.v1.output;",
+        ),
+        ("import std.v1.output; output.assert(1);", "output.print"),
+        (
+            "import std.v1.output; assert(output.print(1));",
+            "pure expression",
+        ),
+    ] {
+        let source = format!("program {{ {body} }}");
+        let error = gilt::runtime::verify(&source).unwrap_err();
+        assert!(error.message.contains(expected), "{error:?}");
+    }
+}
+
+#[test]
+#[ignore = "requires GCC and Z3"]
+fn versioned_output_preserves_review_and_legacy_names() {
+    let source = "program { import std.v1.output; if 1 { output.write(40+2); } print(7); }";
+    let (_, proof) = gilt::runtime::verify_against(source, source).unwrap();
+    assert_eq!(proof["imports"], serde_json::json!(["std.v1.output"]));
+    let legacy = "program { if 1 { write(40+2); } print(7); }";
+    let changed = gilt::runtime::verify_against(legacy, source).unwrap_err();
+    assert_eq!(changed.code, "contract-changed");
+    assert_eq!(
+        run("let output = 42; let import = 7; write(output); print(import);").stdout,
+        b"427\n"
+    );
+}
+
+#[test]
+fn versioned_output_runs_and_records_the_service() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("app.gilt"),
+        r#"program { import std.v1.output; output.print("ready"); }"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(tmp.path())
+        .args(["runtime", "app.gilt", "--out", "out"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let report: serde_json::Value = serde_json::from_slice(&build.stdout).unwrap();
+    assert_eq!(report["imports"], serde_json::json!(["std.v1.output"]));
+    let run = Command::new(tmp.path().join("out/program"))
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"ready\n");
+}
+
 fn run(body: &str) -> Output {
     run_input(body, b"before\nmatch\0line\nmatch")
 }

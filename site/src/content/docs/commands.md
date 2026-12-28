@@ -21,8 +21,8 @@ The nearest `gilt.json` up to the Git root defines the project.
 
 Save `fn echo(byte: uint8) -> byte { byte }` as `echo.gilt`. Run
 `gilt check echo.gilt` with the production compiler to check all 256 inputs.
-Run `gilt fmt echo.gilt` to get `fn echo(byte: u8) -> u8`. The parameter
-keeps its name. The formatter also writes `uint64` as `u64`. Use `bool`
+Run `gilt fmt echo.gilt` with either compiler to get `fn echo(byte: u8) -> u8`.
+The parameter keeps its name. The formatter also writes `uint64` as `u64`. Use `bool`
 for Boolean types.
 
 ## Match inventory errors
@@ -105,6 +105,22 @@ files. Neither runs examples or compares against a reviewed baseline.
 The limit is 65,536 possible inputs per function before preconditions
 filter them. A larger domain leaves the check incomplete with exit 3.
 The original file command keeps its JSON v1 report and exit codes.
+
+Save this function as `packet.gilt` and run `gilt exhaustive packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> bool
+    ensures result == (length <= 1500);
+{
+    length <= 1500
+}
+```
+
+The check covers every length from 0 through 65535. Adding a `bool` input
+doubles the domain and exceeds the limit. The production compiler accepts
+`uint16` and formats it as `u16` unless a record or enum has that name.
+Use interpreted tests and exhaustive checks
+for this type. Symbolic proof and compiled targets do not support it yet.
 
 ## Verify against a reviewed revision
 
@@ -1298,6 +1314,33 @@ The runner prints `10` then `20`. Each call evaluates both sides of the
 swap before updating either parameter. The stack stays within 256 KiB for
 both inputs. If you replace `n - 1` with `n`, the build fails the
 `decreases` check against the same baseline.
+
+### Declare standard output
+
+With the Cargo compiler, declare the output service at the start of the
+program. The import applies to nested blocks in that program.
+
+```sh
+cat > ready.gilt <<'EOF'
+program {
+    import std.v1.output;
+    output.write("count: ");
+    output.print(42);
+}
+EOF
+gilt runtime ready.gilt --out ready
+./ready/program
+```
+
+The build report lists `std.v1.output` in `imports`. Running the executable
+prints `count: 42` followed by a newline. Both calls accept unsigned numbers
+and printable ASCII literals. Removing the import rejects both calls.
+Pure expressions, contracts and tests cannot use them.
+
+The native host supplies stdout. The compiler checks the declaration but
+does not sandbox the process or prove that a write succeeds. Legacy `print`
+and `write` still work without imports. Use those forms with the standalone
+compiler.
 
 ### Run a numeric loop without GCC
 

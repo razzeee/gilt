@@ -3,6 +3,7 @@ use gilt::syntax::RecordExpr;
 use std::collections::BTreeMap;
 
 pub(super) fn validate(p: &Program) -> Result<(), String> {
+    p.reject_u16("Wasm export").map_err(|d| d.message)?;
     if let Some(r) = p.records.iter().find(|r| r.fields.is_empty()) {
         return Err(format!(
             "Wasm export does not support empty record `{}`",

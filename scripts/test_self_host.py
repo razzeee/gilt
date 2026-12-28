@@ -2138,6 +2138,48 @@ process.on('beforeExit', () => {
                 self.assertNotEqual(self.build().returncode, 0)
                 self.assertFalse(self.out.exists())
 
+    def test_reviewed_integer_aliases(self):
+        reference = self.reference()
+        reviewed = """fn byte(uint8:u8)->u8 ensures result==uint8; {uint8}
+fn boolean(boolean:bool)->bool {boolean}
+fn convert(uint64:Option<u8>)->Result<u8,u64> {
+    match uint64 { Some(byte) => Ok(byte), None => Err(0) }
+}
+test uint64 {boolean(byte(2)<3)}"""
+        aliases = reviewed.replace(":u8", ":byte").replace("->u8", "->uint8").replace(
+            "Option<u8>", "Option<uint8>").replace("Result<u8,u64>", "Result<byte,uint64>")
+        self.trusted.write_text(reviewed)
+        snapshot = self.work / "reviewed.json"
+        run(reference, "baseline", self.trusted, "--out", snapshot, check=True)
+        original = snapshot.read_bytes()
+        for suffix in (".gilt", ".proof"):
+            source = self.source.with_suffix(suffix)
+            source.write_text(aliases)
+            for tool in (reference, self.tool):
+                run(tool, "prove", source, "--baseline", snapshot, check=True)
+            run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
+            run(self.tool, "fmt", source, check=True)
+            run(self.tool, "fmt", source, "--check", check=True)
+            formatted = source.read_text()
+            self.assertIn("fn byte(uint8: u8) -> u8", formatted)
+            self.assertIn("fn convert(uint64: Option<u8>) -> Result<u8, u64>", formatted)
+            self.assertIn("Some(byte) => Ok(byte)", formatted)
+        self.assertEqual(snapshot.read_bytes(), original)
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_invalid_integer_alias_spans(self):
+        for ty, bad in [("boolean", "boolean"), ("Option<boolean>", "boolean"),
+                        ("Result<Byte,uint64>", "Byte"), ("Result<byte,boolean>", "boolean")]:
+            with self.subTest(ty=ty):
+                source = f"// café\nfn f(x:uint64)->{ty} {{ x }}"
+                self.source.write_text(source)
+                start = source.encode().index(bad.encode())
+                result = run(self.tool, "prove", self.source, "--json")
+                self.assertEqual(result.returncode, 2)
+                error, = json.loads(result.stdout)["diagnostics"]
+                self.assertEqual((error["start"], error["end"], error["expression"]),
+                                 (start, start + len(bad), bad))
+
     def test_installed_source_diagnostics(self):
         source = self.work / 'bad "input".proof'
         for body, expression in [("x @ 1", "@"), ("missing(x)", "missing(x)"),

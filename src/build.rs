@@ -38,8 +38,7 @@ fn byte_entry<'a>(
 
 pub fn runtime(
     source: &str,
-    c: &str,
-    proof: Option<serde_json::Value>,
+    program: gilt::runtime::Compilation,
     out: &Path,
     direct: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -59,12 +58,13 @@ pub fn runtime(
         direct_program(&dir, gilt::runtime::direct_runtime(source)?)?
     } else {
         let path = dir.join("program.c");
-        fs::write(&path, c)?;
+        fs::write(&path, program.code)?;
         let log = dir.join("compiler.log");
         native::compile_runtime(&path, &dir.join("program"), &log)
             .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
         evidence::native(&dir)?
     };
+    let proof = program.proof;
     let kind = if proof.is_some() {
         "inductive-source-proof"
     } else {
@@ -75,6 +75,9 @@ pub fn runtime(
         "baseline_sha256": proof.as_ref().and_then(|p| p.get("baseline_sha256")),
         "evidence_kind": kind, "source_proof": proof, "executables_validated": false
     });
+    if !program.imports.is_empty() {
+        report["imports"] = program.imports.into();
+    }
     evidence::write(&dir, &mut report, vec![artifact])?;
     fs::rename(dir, out)?;
     println!("{report}");
@@ -530,7 +533,9 @@ pub(crate) fn execute(
     if view.is_some() && (file.ends_with(".vts") || !targets.contains(&"web")) {
         return Err("--view requires a scalar web build".into());
     }
-    let view = view.map(fs::read_to_string).transpose()?;
+    let view = view
+        .map(|path| fs::read_to_string(path).map(|source| (path, source)))
+        .transpose()?;
     let protected = fs::read_to_string(trusted)?;
     let mut lowered = source.as_str();
     let mut contracts = protected.as_str();
@@ -601,8 +606,13 @@ pub(crate) fn execute(
     let mut artifacts = Vec::new();
     if targets.contains(&"web") {
         let mut js = javascript.unwrap_or_else(|| web::emit(&program));
-        if let Some(view) = &view {
-            js.push_str(&web::views(&program, view)?)
+        if let Some((path, source)) = &view {
+            let bindings = web::view_module(&program, source, targets.len() == 1)
+                .map_err(|error| format!("{path}: {error}"))?;
+            if !bindings.string_exports.is_empty() {
+                report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);
+            }
+            js.push_str(&bindings.javascript);
         }
         profile::count("web.javascript_bytes", js.len());
         fs::write(dir.join("program.mjs"), js)?;
@@ -686,7 +696,7 @@ pub(crate) fn execute(
         .map(|f| &f.name)
         .collect::<Vec<_>>();
     report["native_entry_order"] = serde_json::json!(entries);
-    if let Some(view) = view {
+    if let Some((_, view)) = view {
         report["view_sha256"] = serde_json::json!(baseline::hash(view));
     }
     let mut passed = true;

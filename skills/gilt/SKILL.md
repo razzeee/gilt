@@ -244,9 +244,13 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Write `u8`, `u64` and `bool` in pure signatures. The production compiler
-also accepts `byte` and `uint8` for `u8`, and `uint64` for `u64`. Run
-`gilt fmt` to restore the short names. `boolean` is an identifier.
+Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
+and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
+accepts `u16` and its alias `uint16`. Run
+`gilt fmt` to restore the short names. It keeps `uint16` when a record or
+enum is named `u16`. `boolean` is an identifier.
+Use `u16` for interpreted examples and exhaustive checks only. One `u16`
+input uses all 65,536 assignments before preconditions apply.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -324,6 +328,27 @@ with false first. A missing label throws before the DOM changes. Boolean
 policies also support `hidden` and `aria_pressed` without a list. The source
 proof covers the policy. Check the labels and DOM effects separately.
 
+For a web-only build, put these declarations in `bindings.gilt`:
+
+```gilt
+string join = concat;
+string same = equal;
+```
+
+```sh
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --target web --view bindings.gilt --out app
+node --input-type=module -e 'import {join,same} from "./app/program.mjs";
+  console.log(same(join("e", "\u0301\0🦊"), "e\u0301\0🦊"))'
+```
+
+This prints `true`. Each export takes exactly two JavaScript strings and
+throws `TypeError` for other values or unpaired surrogates. `concat` preserves
+empty strings and embedded zeroes. `equal` compares Unicode scalar sequences
+without normalization, so `"é"` and `"e\u0301"` differ. The manifest lists
+these exports under `runtime_only_strings`. The proof covers the scalar
+policy alone.
+
 ## Incremental type checks
 
 Run `gilt workspace modules.json` with a manifest such as
@@ -386,6 +411,13 @@ project's trusted contract. Standalone replay uses `gilt prove example.gilt
 runs examples. If the file differs on disk, save and verify again.
 
 ## Native programs with runtime checks
+
+With the Cargo compiler, put `import std.v1.output;` first inside `program`
+to declare stdout access. Use `output.write(value);` or `output.print(value);`
+as statements. Both accept unsigned numbers and printable ASCII literals.
+Only `print` adds a newline. The build report lists `std.v1.output` in
+`imports`. Pure functions, contracts and tests cannot call the service.
+Legacy `write` and `print` still work without imports.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
