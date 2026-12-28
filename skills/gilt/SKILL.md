@@ -184,7 +184,8 @@ With the production compiler, run `gilt samples examples/inventory_item.gilt`.
 Declare `record Item { sku: u64, count: u8 }` before functions and tests. Construct
 `Item { count: 5, sku: 300 }`, read `item.count` and return a copy with
 `Item { count: 6, ..item }`. Supply each field once or copy the remaining
-fields from the same record type. Fields accept `u8`, `u64` and `bool`.
+fields from the same record type. Fields accept scalars, records, enums,
+`Option` and `Result`. Use `==` or `!=` to compare records of the same type.
 Project `check` checks the types and project `test` runs the examples.
 Pure records do not yet support proofs, exports or the standalone compiler.
 
@@ -192,13 +193,16 @@ Pure records do not yet support proofs, exports or the standalone compiler.
 
 For interpreter checks, declare `enum InventoryError { Missing, Underflow(u8), Overflow(u8) }`
 before the functions. Use a function argument or return type to select the
-enum. Match each case once, with a fresh binding for each scalar payload.
+enum. Match each case once, with a fresh binding for each payload.
 Run `gilt test examples/inventory-error.gilt` to check all 513 values.
 Named enums are unavailable in symbolic proofs, exports, workspace imports
 and the standalone compiler.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
-or `Err(error)`. Each payload type must be `bool`, `u8` or `u64`. Construct
+or `Err(error)`. For proofs and exports use `bool`, `u8` or `u64` payloads.
+In `gilt samples`, nest values such as `Option<Result<Item, InventoryError>>`.
+Keep layouts acyclic. Named enums and nested unions compare by case and
+payload with `==` and `!=`. Use `match` for scalar unions. Construct
 values where a function return or argument supplies the union type. Inspect
 them with `match` in bodies, contracts and tests. Write both cases exactly
 once and give each payload a fresh name scoped to its arm.
@@ -527,7 +531,9 @@ Runtime checks remain.
   to `gilt build`. The Rust compiler still requires Z3 and reruns the
   checker on proof cache hits. `--replay-timeout-ms` accepts 0 through
   60000 and defaults to 10000. Check `source_proof.status` and
-  `certificate_replay` separately. Replay does not check the executable.
+  `certificate_replay` separately. Without `--require-replay`, the build
+  and each artifact report `certificate_replay: "not-run"`. Replay does
+  not check the executable.
   An invalid replay budget or missing solver exits with status 2. Read
   `error` and the `not-run` verdicts from stdout before looking for artifacts.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.

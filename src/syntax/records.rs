@@ -36,6 +36,82 @@ pub struct RecordExpr {
 }
 
 impl Program {
+    pub(super) fn check_layouts(&self) -> Result<(), Diagnostic> {
+        let mut heights = vec![None; self.records.len() + self.enums.len()];
+        let mut path = Vec::new();
+        for ty in (0..self.records.len())
+            .map(Type::Record)
+            .chain((0..self.enums.len()).map(Type::Enum))
+        {
+            self.layout_height(ty, &mut path, &mut heights)?;
+        }
+        Ok(())
+    }
+
+    fn layout_height(
+        &self,
+        ty: Type,
+        path: &mut Vec<Type>,
+        heights: &mut [Option<usize>],
+    ) -> Result<usize, Diagnostic> {
+        let (index, start, end) = match ty {
+            Type::Record(i) => (
+                i,
+                self.records[i].start,
+                self.records[i].start + self.records[i].name.len(),
+            ),
+            Type::Enum(i) => (
+                self.records.len() + i,
+                self.enums[i].start,
+                self.enums[i].end,
+            ),
+            _ => return Ok(0),
+        };
+        let error = |message| Diagnostic::new("type", message, start, end);
+        let declared = |t: &Type| !matches!(t, Type::Enum(i) if self.enums[*i].builtin);
+        if declared(&ty)
+            && let Some(first) = path.iter().position(|t| *t == ty)
+        {
+            let chain = path[first..]
+                .iter()
+                .copied()
+                .chain([ty])
+                .filter(declared)
+                .map(|t| self.type_name(t))
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            return Err(error(format!("cyclic by-value layout: {chain}")));
+        }
+        if path.len() + heights[index].unwrap_or(1) > 128 {
+            return Err(error("type nesting exceeds 128".into()));
+        }
+        if let Some(height) = heights[index] {
+            return Ok(height);
+        }
+        path.push(ty);
+        let mut height = 1;
+        let visit = |child| -> Result<(), Diagnostic> {
+            height = height.max(1 + self.layout_height(child, path, heights)?);
+            Ok(())
+        };
+        match ty {
+            Type::Record(i) => self.records[i]
+                .fields
+                .iter()
+                .map(|f| f.value)
+                .try_for_each(visit)?,
+            Type::Enum(i) => self.enums[i]
+                .variants
+                .iter()
+                .filter_map(|v| v.payload)
+                .try_for_each(visit)?,
+            _ => unreachable!(),
+        }
+        path.pop();
+        heights[index] = Some(height);
+        Ok(height)
+    }
+
     pub fn type_name(&self, ty: Type) -> String {
         match ty {
             Type::Record(id) => self.records[id].name.clone(),
@@ -59,19 +135,8 @@ impl Parser<'_> {
 
     pub(super) fn record_declaration(&mut self) -> Result<(), Diagnostic> {
         self.expect("record")?;
-        let start = self.token().start;
         let name = self.name()?;
-        if self.record_id(&name).is_some()
-            || self.enums.iter().any(|d| d.name == name)
-            || matches!(name.as_str(), "Option" | "Result")
-        {
-            return Err(Diagnostic::new(
-                "name",
-                format!("duplicate type `{name}`"),
-                start,
-                start + name.len(),
-            ));
-        }
+        let id = self.record_id(&name).unwrap();
         self.expect("{")?;
         let mut fields = Vec::new();
         let mut names = BTreeSet::new();
@@ -84,7 +149,7 @@ impl Parser<'_> {
             fields.push(Field {
                 name: field.name,
                 start: field.start,
-                value: self.scalar()?.into(),
+                value: self.ty()?,
             });
             if !self.at(",") {
                 break;
@@ -92,12 +157,7 @@ impl Parser<'_> {
             self.take();
         }
         self.expect("}")?;
-        self.records.push(Record {
-            name,
-            start,
-            uses: Vec::new(),
-            fields,
-        });
+        self.records[id].fields = fields;
         Ok(())
     }
 

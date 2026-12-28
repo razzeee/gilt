@@ -82,6 +82,15 @@ impl Display for Type {
 }
 
 impl Type {
+    fn scalar(self) -> Option<Scalar> {
+        match self {
+            Self::U8 => Some(Scalar::U8),
+            Self::U64 => Some(Scalar::U64),
+            Self::Bool => Some(Scalar::Bool),
+            _ => None,
+        }
+    }
+
     pub fn cases(self) -> Option<[(Case, Option<Type>); 2]> {
         Some(match self {
             Self::Option(t) => [(Case::None, None), (Case::Some, Some(t.into()))],
@@ -530,17 +539,26 @@ impl<'a> Parser<'a> {
             return Ok(Type::Enum(id));
         }
         if !self.web && (self.at("Option") || self.at("Result")) {
-            let option = self.take().text == "Option";
+            if self.depth >= 128 {
+                return Err(self.error("type nesting exceeds 128"));
+            }
+            self.depth += 1;
+            let token = self.take();
             self.expect("<")?;
-            let first = self.scalar()?;
-            let ty = if option {
-                Type::Option(first)
-            } else {
+            let first = self.ty()?;
+            let second = if token.text == "Result" {
                 self.expect(",")?;
-                Type::Result(first, self.scalar()?)
+                Some(self.ty()?)
+            } else {
+                None
             };
             self.expect(">")?;
-            return Ok(ty);
+            self.depth -= 1;
+            return Ok(match (first.scalar(), second.map(Type::scalar)) {
+                (Some(t), None) => Type::Option(t),
+                (Some(t), Some(Some(e))) => Type::Result(t, e),
+                _ => self.nested_union(token.start, first, second),
+            });
         }
         self.scalar().map(Type::from)
     }
@@ -624,6 +642,9 @@ impl<'a> Parser<'a> {
     }
     fn program(mut self) -> Result<Program, Diagnostic> {
         let mut program = Program::default();
+        if !self.web {
+            self.declare_types()?;
+        }
         while !self.web && (self.at("enum") || self.at("record")) {
             if self.at("record") {
                 self.record_declaration()?;
@@ -717,6 +738,7 @@ impl<'a> Parser<'a> {
         }
         program.records = self.records;
         program.enums = self.enums;
+        program.check_layouts()?;
         Ok(program)
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
@@ -945,16 +967,20 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
     for record in &program.records {
         output.push_str(&format!("record {} {{\n", record.name));
         for field in &record.fields {
-            output.push_str(&format!("    {}: {},\n", field.name, field.value));
+            output.push_str(&format!(
+                "    {}: {},\n",
+                field.name,
+                program.type_name(field.value)
+            ));
         }
         output.push_str("}\n\n");
     }
-    for decl in &program.enums {
+    for decl in program.enums.iter().filter(|d| !d.builtin) {
         let variants = decl
             .variants
             .iter()
             .map(|v| match v.payload {
-                Some(t) => format!("{}({})", v.name, t.display_name(&program.enums)),
+                Some(t) => format!("{}({})", v.name, program.type_name(t)),
                 None => v.name.clone(),
             })
             .collect::<Vec<_>>()

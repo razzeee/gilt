@@ -2,7 +2,8 @@
 
 Use `Option<T>` when a value can be absent. Use `Result<T, E>` when the
 caller needs a reason for failure. The [pure language](language.md#syntax-and-types)
-accepts `bool`, `u8` and `u64` as payload types. Unions cannot nest.
+accepts `bool`, `u8` and `u64` as payload types across targets. The production
+interpreter also accepts [nested values](language.md#nested-values).
 Run `gilt test examples/unions.gilt` or `gilt prove examples/unions.gilt`
 to check the [examples](../examples/unions.gilt).
 
@@ -44,7 +45,7 @@ same result type and execute only the selected arm. Report missing, repeated
 and foreign cases even under restrictive preconditions. With no guards,
 wildcards or nested patterns, a set of seen constructors suffices for
 [exhaustiveness and reachability](https://rustc-dev-guide.rust-lang.org/pat-exhaustive-checking.html).
-Use `match` to access a payload. Whole unions have no operators.
+Use `match` to access a payload. Scalar unions have no operators.
 
 ## Verification
 

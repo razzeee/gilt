@@ -51,7 +51,7 @@ fn reject_incomplete_matches_and_ill_typed_dead_code() {
         "fn f(x:Option<u8>)->bool { x == x }",
         "fn f(x:Option<u8>)->u8 { x + 1 }",
         "fn f()->Option<u8> { if true { None } else { Some(256) } }",
-        "fn f()->Option<Option<u8>> { None }",
+        "fn f()->Option<Option<u8>> { Some(Some(false)) }",
         "fn f()->Result<u8,bool> { Err(1) }",
         "fn f()->bool { match Some(1) { Some(x) => true, None => false } }",
         "fn f(x:Option<u8>)->u8 { match x {None => 0, Some(a) => f(Some(a))} }",

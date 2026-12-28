@@ -197,6 +197,19 @@ fn versioned_build_reports_required_certificate_replay() {
     assert_eq!(check["status"], "passed");
     assert_eq!(check["evidence"]["function"], "flag");
     assert_eq!(check["evidence"]["limits"]["timeout_ms"], 10000);
+    let human = run(dir, &args.replace("app", "human"), 0);
+    assert!(human.contains("Boolean split checker"));
+    let stream = run(
+        dir,
+        &format!("{} --jsonl", args.replace("app", "stream")),
+        0,
+    );
+    let events: Vec<Value> = stream
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.last().unwrap()["exit"], 0);
+    assert!(events.iter().any(|event| event["result"] == *check));
     fs::write(dir.join("proof"), "{}").unwrap();
     let rejected = json(dir, &args.replace("app", "rejected"), 1);
     assert!(

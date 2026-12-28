@@ -78,8 +78,9 @@ path. This includes calls in contracts.
 
 ### Named records in examples
 
-Declare records before functions and tests. Each field has type `u8`, `u64` or
-`bool`. Two declarations define distinct types even when their fields match.
+Declare records before functions and tests. Fields can hold scalars, records,
+enums, `Option` or `Result`. Two declarations define distinct types even when
+their fields match.
 
 ```gilt
 record Item { sku: u64, count: u8 }
@@ -95,7 +96,8 @@ test one_more {
 
 Supply each field once, in any order. A final `..item` copies the remaining
 fields from a value of the same type. The original value stays unchanged.
-Select a field with `item.count`. Compare individual fields for now.
+Select a field with `item.count`. For records of the same type, `==` compares
+every field by name and `!=` negates that comparison.
 
 Run `gilt samples examples/inventory_item.gilt` with the production compiler.
 It checks both field orders, the new count, the preserved SKU and the original
@@ -133,18 +135,18 @@ budget. Mutual recursion and other self calls are unsupported.
 ### Tagged unions
 
 `Option<T>` has cases `None` and `Some(value)`. `Result<T, E>` has cases
-`Ok(value)` and `Err(error)`. Each type argument must be `u8`, `u64` or
-`bool`. A function return or argument supplies the constructor's type,
+`Ok(value)` and `Err(error)`. Symbolic proofs and exports require scalar
+payloads. A function return, argument or record field supplies the constructor's type,
 including inside `if` branches and `match` arms.
 
 Use `match x { None => 0, Some(n) => n }` to inspect an `Option<u8>`.
 The input runs once. Each case must occur once, in either order. Each
 payload needs a fresh name visible only in its arm. Both arms must have
-compatible types. Only the selected arm runs. Whole unions have no equality
-or arithmetic operators. See [examples and target conventions](union-types.md).
+compatible types. Only the selected arm runs. Use `match` to compare scalar
+unions. See [examples and target conventions](union-types.md).
 
 Declare named enums before functions and tests. Each case is empty or
-carries one `u8`, `u64` or `bool`. The expected argument or return type
+carries one value. The expected argument or return type
 selects the enum. Two enums with identical declarations are distinct types.
 
 ```gilt
@@ -162,6 +164,33 @@ interpreter supports examples and exhaustive checks. Run
 `gilt test examples/inventory-error.gilt` to check all 513 inputs per
 function and run the two examples. Symbolic proofs, compiled exports,
 workspace imports and the standalone compiler do not support named enums.
+
+### Nested values
+
+The production interpreter accepts forward references between declarations.
+Layouts must be finite. A cycle through `Option` or `Result` still counts as
+a cycle. The compiler reports the declarations involved and limits type
+nesting to 128 levels.
+
+```gilt
+record Item { count: u8 }
+enum Failure { Missing, Full(Item) }
+record Reply { outcome: Option<Result<Item, Failure>> }
+
+fn wrap(x: Result<Item, Failure>) -> Reply {
+    Reply { outcome: Some(x) }
+}
+
+test full {
+    wrap(Err(Full(Item { count: 4 }))).outcome == Some(Err(Full(Item { count: 4 })))
+}
+```
+
+Save this as `reply.gilt` and run `gilt samples reply.gilt`. The test checks
+that wrapping the error preserves its case and the item's count. For named
+enums and nested unions, `==` requires the same type, case and equal payloads.
+The left operand supplies the type for a constructor on the right. Ordering
+and arithmetic require individual numeric fields or payloads.
 
 ## Execution and specification arithmetic
 
