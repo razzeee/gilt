@@ -26,7 +26,11 @@ pub(super) fn policy(cmd: &str, opts: &Options) -> Option<Policy> {
     match cmd {
         "verify" if opts.has("--cli-version") => Some(Policy {
             name: "protected",
-            skipped: &["exhaustive", "bounded", "certificate", "executable"],
+            skipped: if opts.has("--out") {
+                &["exhaustive", "bounded"]
+            } else {
+                &["exhaustive", "bounded", "certificate", "executable"]
+            },
         }),
         "prove" if opts.has("--cli-version") => Some(Policy {
             name: "symbolic",
@@ -96,15 +100,24 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
             return Err("expected --cli-version 2 and a command".into());
         }
         options.remove(index);
+        let build = "--target --out --backend --emit --require-translation-validation --translation-timeout-ms --require-replay --replay-timeout-ms";
         let allowed = match cmd {
-            "verify" => "--cli-version --trusted-ref --allow-compatible",
-            "test" => "--cli-version --filter --exact --examples",
-            "build" => {
-                "--cli-version --baseline --target --out --backend --emit --require-translation-validation --translation-timeout-ms --require-replay --replay-timeout-ms"
-            }
-            _ => "--cli-version",
+            "verify" => format!("--cli-version --trusted-ref --allow-compatible {build}"),
+            "test" => "--cli-version --filter --exact --examples".into(),
+            "build" => format!("--cli-version --baseline {build}"),
+            _ => "--cli-version".into(),
         };
-        let opts = Options::parse(&options, allowed)?;
+        let opts = Options::parse(&options, &allowed)?;
+        if cmd == "verify" && build.split_whitespace().any(|flag| opts.has(flag)) {
+            if !opts.has("--out")
+                || !(opts.has("--require-replay") || opts.has("--require-translation-validation"))
+            {
+                return Err("protected builds require --out and --require-replay or --require-translation-validation".into());
+            }
+            if opts.has("--allow-compatible") {
+                return Err("protected builds require exact contract matching".into());
+            }
+        }
         if opts.get("--cli-version") != Some("2") {
             return Err("expected --cli-version 2".into());
         }

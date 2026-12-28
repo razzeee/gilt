@@ -6,7 +6,10 @@ fn proof(name: &str, source: &str, report: &ProofReport, out: &mut Output) {
     let contracts = program.as_ref().map(baseline::snapshot);
     let functions = json!(contracts.as_ref().map(|b| &b.functions));
     let trust = json!(report.trust);
-    let status = if report.functions.is_empty() {
+    let status = if super::incomplete(report) {
+        out.exit = 3;
+        "incomplete"
+    } else if report.functions.is_empty() {
         "skipped"
     } else if program
         .as_ref()
@@ -47,6 +50,7 @@ pub(super) fn run(
     files: &BTreeSet<PathBuf>,
     project: Option<&BTreeMap<String, Value>>,
     full: bool,
+    review: Option<(&str, &BTreeMap<PathBuf, String>)>,
     out: &mut Output,
 ) -> Result<()> {
     let dest = Path::new(o.get("--out").ok_or("expected --out DIRECTORY")?);
@@ -100,6 +104,26 @@ pub(super) fn run(
             return Ok(());
         }
     }
+    let unchanged = |out: &mut Output| -> Result<bool> {
+        if let Some((_, hashes)) = review {
+            for (path, digest) in hashes {
+                if baseline::hash(fs::read(path)?) != *digest {
+                    out.status(
+                        "source-changed",
+                        path.strip_prefix(root)?
+                            .to_str()
+                            .ok_or("expected UTF-8 path")?,
+                        "failed",
+                    );
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    };
+    if !unchanged(out)? {
+        return Ok(());
+    }
     let mut artifacts = Vec::new();
     for file in files {
         let name = file
@@ -133,7 +157,13 @@ pub(super) fn run(
         for (flag, value) in &o.flags {
             if matches!(
                 flag.as_str(),
-                "--baseline" | "--out" | "--json" | "--jsonl" | "--edition" | "--cli-version"
+                "--trusted-ref"
+                    | "--baseline"
+                    | "--out"
+                    | "--json"
+                    | "--jsonl"
+                    | "--edition"
+                    | "--cli-version"
             ) {
                 continue;
             }
@@ -144,6 +174,12 @@ pub(super) fn run(
         }
         let (passed, report) =
             crate::build::execute(&args, true, |source, r| proof(name, source, r, out))?;
+        if let Some((_, hashes)) = review
+            && report["source_sha256"] != hashes[file]
+        {
+            out.status("source-changed", name, "failed");
+            return Ok(());
+        }
         if let Some(replay) = report.get("replay") {
             let detail = format!(
                 "Checker: {} for {}\nLimits: {}\nTrusted: {}\n{}",
@@ -156,10 +192,26 @@ pub(super) fn run(
             out.event(json!({"phase":"certificate-replay","id":name,
                 "status":report["certificate_replay"],"evidence":replay,"detail":detail}));
         } else {
-            out.status("certificate-replay", name, "skipped");
+            out.status(
+                "certificate-replay",
+                name,
+                if o.has("--require-replay") {
+                    "blocked"
+                } else {
+                    "skipped"
+                },
+            );
         }
         if !o.has("--require-translation-validation") || report["artifacts"].is_null() {
-            out.status("executable-validation", name, "skipped");
+            out.status(
+                "executable-validation",
+                name,
+                if o.has("--require-translation-validation") {
+                    "blocked"
+                } else {
+                    "skipped"
+                },
+            );
         }
         for artifact in report["artifacts"].as_array().into_iter().flatten() {
             let mut row = artifact.clone();
@@ -167,6 +219,9 @@ pub(super) fn run(
             row["path"] = json!(path);
             row["id"] = json!(path);
             row["source"] = name.into();
+            if let Some((tree, _)) = review {
+                row["trusted_tree"] = tree.into();
+            }
             row["source_sha256"] = report["source_sha256"].clone();
             row["phase"] = "artifact".into();
             row["status"] = "built".into();
@@ -202,6 +257,9 @@ pub(super) fn run(
             out.exit = out.exit.max(1);
             return Ok(());
         }
+    }
+    if !unchanged(out)? {
+        return Ok(());
     }
     crate::build::publish(&products, dest)?;
     for row in artifacts {

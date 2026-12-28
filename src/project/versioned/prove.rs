@@ -10,7 +10,8 @@ pub(in crate::project) fn prove(
     out: &mut Output,
 ) {
     let report = verifier.prove_functions(source, None).report;
-    let mut incomplete = report.functions.len() != program.functions.len();
+    let incomplete =
+        report.functions.len() != program.functions.len() || crate::project::incomplete(&report);
     for function in &program.functions {
         let id = format!("{name}::{}", function.name);
         let Some(f) = report
@@ -22,7 +23,6 @@ pub(in crate::project) fn prove(
             continue;
         };
         let status = if f.status == "inconclusive" {
-            incomplete = true;
             "incomplete"
         } else {
             f.status

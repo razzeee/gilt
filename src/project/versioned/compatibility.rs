@@ -86,7 +86,8 @@ pub(in crate::project) fn check(
             ));
         }
         let outcome = comparison::compare(old, source, function, &symbolic::solver_path());
-        let evidence = json!(outcome);
+        let mut evidence = json!(outcome);
+        crate::project::decimal_witness(&mut evidence);
         out.event(json!({
             "phase":"comparison", "id":format!("{name}::{function}"),
             "status":evidence["status"], "comparison":evidence, "detail":evidence.to_string()

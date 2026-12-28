@@ -54,7 +54,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "verify",
         "--changed-since REF --reviewed-comments REF --trusted-ref REF --modular",
-        "Check format, types, lint, examples and trusted contracts. Use --cli-version 2 verify [path] --trusted-ref REF [--allow-compatible] for protected review.",
+        "Check format, types, lint, examples and trusted contracts. Use --cli-version 2 verify [path] --trusted-ref REF [--allow-compatible] for protected review. Exact review accepts --out DIR with --require-replay FILE or --backend direct --require-translation-validation.",
     ),
     ("doc", "", "Print module and function documentation."),
     (
@@ -223,6 +223,23 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn decimal_witness(value: &mut Value) {
+    match value {
+        Value::Number(n) => *value = Value::String(n.to_string()),
+        Value::Object(map) => map.values_mut().for_each(decimal_witness),
+        Value::Array(values) => values.iter_mut().for_each(decimal_witness),
+        _ => (),
+    }
+}
+
+fn incomplete(report: &symbolic::ProofReport) -> bool {
+    report.functions.iter().any(|f| f.status == "inconclusive")
+        || report
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "proof-inconclusive" | "solver"))
+}
+
 #[derive(Default)]
 struct Output {
     rows: Vec<Value>,
@@ -275,11 +292,7 @@ impl Output {
         }
         let before = &source[..source.floor_char_boundary(d.start.min(source.len()))];
         let mut row = json!({"phase":"diagnostic","id":file,"status":level,"line":before.lines().count()+usize::from(before.is_empty()||before.ends_with('\n')),"column":before.rsplit('\n').next().unwrap().chars().count()+1,"diagnostic":d});
-        if let Some(map) = row["diagnostic"]["counterexample"].as_object_mut() {
-            for value in map.values_mut().filter(|v| v.is_number()) {
-                *value = json!(value.to_string());
-            }
-        }
+        decimal_witness(&mut row["diagnostic"]["counterexample"]);
         if self.stream {
             println!(
                 "{}",
@@ -572,7 +585,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     }
     if cmd == "build" {
         let project = (directory.is_some() || path.is_none()).then_some(&contracts);
-        return build::run(o, &root, &files, project, full, out);
+        return build::run(o, &root, &files, project, full, None, out);
     }
     if verify {
         if !protected {
@@ -628,16 +641,22 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     };
     let mut source_examples = versioned::examples::Counts::default();
     let mut independent = versioned::examples::Counts::default();
-    for file in files {
+    let mut reviewed = BTreeMap::new();
+    for file in &files {
         let name = file
             .strip_prefix(&root)?
             .to_str()
             .ok_or("expected UTF-8 path")?;
-        let source = fs::read_to_string(&file)?;
+        let source = fs::read_to_string(file)?;
+        if protected && o.has("--out") {
+            let digest = baseline::hash(&source);
+            out.event(json!({"phase":"reviewed-source","id":name,"status":"selected","source_sha256":digest,"trusted_tree":tree,"detail":format!("Source SHA-256: {digest}")}));
+            reviewed.insert(file.clone(), digest);
+        }
         let revision = o
             .get("--changed-since")
             .or_else(|| o.get("--reviewed-comments"))
-            .map(|r| crate::comment_lint::original(&file, r))
+            .map(|r| crate::comment_lint::original(file, r))
             .transpose()?;
         if verify || cmd == "fmt" {
             match syntax::format(&source) {
@@ -757,7 +776,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                     || !trusted.is_file()
                     || trusted.is_symlink()
                     || !trusted.canonicalize()?.starts_with(&root)
-                    || trusted.canonicalize()? == file
+                    || trusted.canonicalize()? == *file
                 {
                     return Err(
                         format!("expected a separate trusted example file for {name}").into(),
@@ -808,10 +827,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             let proof = verifier
                 .prove_functions(&source, Some(&snapshot.to_string()))
                 .report;
-            let incomplete = proof
-                .diagnostics
-                .iter()
-                .any(|d| matches!(d.code.as_str(), "proof-inconclusive" | "solver"));
+            let incomplete = incomplete(&proof);
             for f in proof.functions {
                 out.status("function", &format!("{name}::{}", f.name), f.status)
             }
@@ -887,6 +903,29 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     if protected {
         source_examples.report("source", out);
         independent.report("independent", out);
+        if o.has("--out") {
+            if out.exit == 0 {
+                return build::run(
+                    o,
+                    &root,
+                    &files,
+                    Some(&contracts),
+                    full,
+                    Some((tree.unwrap(), &reviewed)),
+                    out,
+                );
+            }
+            for (flag, phase) in [
+                ("--require-replay", "certificate-replay"),
+                ("--require-translation-validation", "executable-validation"),
+            ] {
+                out.status(
+                    phase,
+                    "protected",
+                    if o.has(flag) { "blocked" } else { "skipped" },
+                );
+            }
+        }
     }
     Ok(())
 }

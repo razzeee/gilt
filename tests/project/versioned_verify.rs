@@ -27,6 +27,76 @@ fn reviewed_program(source: &str, examples: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn protected_build_requires_the_reviewed_certificate() {
+    let d = reviewed_program(
+        "fn flag(x:bool)->bool ensures result == x; {x} test yes {flag(true)}",
+        "test no {!flag(false)}",
+    );
+    let dir = d.path();
+    let args = format!("{VERIFY} src/main.gilt --require-replay proof --out app --target web");
+    let text = run(dir, &args, 1);
+    assert!(text.contains("failed  certificate-replay"), "{text}");
+    assert!(!dir.join("app").exists());
+    let contracts: Value =
+        serde_json::from_slice(&fs::read(dir.join("contracts.json")).unwrap()).unwrap();
+    fs::write(
+        dir.join("review.json"),
+        contracts["src/main.gilt"].to_string(),
+    )
+    .unwrap();
+    run(
+        dir,
+        "obligation src/main.gilt --function flag --baseline review.json --generate proof",
+        0,
+    );
+    let report = json(dir, &args, 0);
+    let rows = report["results"].as_array().unwrap();
+    let row = |phase: &str| rows.iter().find(|r| r["phase"] == phase).unwrap();
+    assert_eq!(row("certificate-replay")["status"], "passed");
+    assert_eq!(
+        row("artifact")["source_sha256"],
+        row("reviewed-source")["source_sha256"]
+    );
+    assert_eq!(row("artifact")["trusted_tree"], row("trusted-tree")["id"]);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn protected_build_rejects_source_changes_during_review() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = project();
+    let dir = d.path();
+    commit_review(dir);
+    let args = format!("{VERIFY} --backend direct --require-translation-validation --out app");
+    let solver = dir.join("solver");
+    fs::write(
+        &solver,
+        format!(
+            "#!/bin/sh\nprintf '\\n' >> src/main.gilt\nexec '{}' \"$@\"\n",
+            gilt::symbolic::solver_path()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args(args.split_whitespace())
+        .env("GILT_Z3", solver)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(text.contains("failed  source-changed"), "{text}");
+    assert!(!dir.join("app").exists());
+    Command::new("git")
+        .current_dir(dir)
+        .args(["restore", "src/main.gilt"])
+        .output()
+        .unwrap();
+    assert!(run(dir, &args, 0).contains("passed  executable-validation"));
+}
+
+#[test]
 fn protected_review_proves_step_and_pins_invariant_helpers() {
     let original = "fn initial(s:u8)->bool {s == 0}
         fn valid(s:u8)->bool {s == 0}
@@ -291,7 +361,7 @@ fn compatible_review_requires_evidence_for_each_changed_promise() {
         .find(|r| r["phase"] == "comparison")
         .unwrap();
     assert_eq!(row["status"], "new-result");
-    assert_eq!(row["comparison"]["inputs"]["x"], 9);
+    assert_eq!(row["comparison"]["inputs"]["x"], "9");
     assert_eq!(row["comparison"]["result"], true);
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir)

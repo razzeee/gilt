@@ -2,6 +2,71 @@ use super::*;
 
 const POLICY: &str = "if amount <= balance { balance - amount } else { balance }";
 
+#[test]
+fn nested_witnesses_preserve_u64_precision() {
+    let d = project();
+    fs::write(
+        d.path().join("src/main.gilt"),
+        "record Item { count: u64 }
+        fn more(item:Item)->u64 {item.count + 1}",
+    )
+    .unwrap();
+    let args = "--cli-version 2 prove";
+    let report = json(d.path(), args, 1);
+    let stream = run(d.path(), &format!("{args} --jsonl"), 1);
+    for text in [report.to_string(), stream] {
+        assert!(
+            text.contains("\"count\":\"18446744073709551615\""),
+            "{text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unknown_build_proof_is_incomplete_in_each_format() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = project();
+    let dir = d.path();
+    run(dir, "baseline src/main.gilt --out reviewed.json", 0);
+    let solver = dir.join("solver");
+    fs::write(&solver,"#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; else cat >/dev/null; echo sat; echo unknown; fi\n").unwrap();
+    fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
+    for selection in ["", "src/main.gilt --baseline reviewed.json"] {
+        for format in ["", "--json", "--jsonl"] {
+            let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+                .current_dir(dir)
+                .args(
+                    format!("--cli-version 2 build {selection} --out app {format}")
+                        .split_whitespace(),
+                )
+                .env("GILT_Z3", &solver)
+                .output()
+                .unwrap();
+            let text = String::from_utf8(result.stdout).unwrap();
+            assert_eq!(result.status.code(), Some(3), "{text}");
+            assert!(text.contains("solver returned unknown"), "{text}");
+            if format.is_empty() {
+                assert!(text.contains("incomplete  source-proof"), "{text}");
+            } else {
+                let events: Vec<Value> = text
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                let rows = events[0]["results"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_else(|| events.iter().map(|e| e["result"].clone()).collect());
+                assert!(
+                    rows.iter()
+                        .any(|r| r["phase"] == "source-proof" && r["status"] == "incomplete")
+                );
+            }
+            assert!(!dir.join("app").exists());
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn solver_errors_and_unknown_answers_never_pass() {

@@ -141,9 +141,23 @@ Missing definitions and inconclusive comparisons block approval.
 gilt still proves the candidate
 and its callers and leaves the snapshot unchanged.
 
-Read `scope` and `source` before relying on a passing result. The skipped
-rows list exhaustive enumeration, bounded exploration, certificate replay
-and executable validation. A passing source proof still relies on Z3.
+Read `scope` and `source` before relying on a passing result. Review skips
+exhaustive enumeration and bounded exploration. A passing source proof
+still relies on Z3. To require executable validation for the example on
+Linux x86-64, run:
+
+```sh
+gilt --cli-version 2 verify --trusted-ref "$base" --out checked \
+  --backend direct --require-translation-validation
+```
+
+For one Boolean function without calls, you can require certificate replay
+with `--out checked --target web --require-replay proof.json`. Generate the
+certificate against the selected contract entry serialized as compact JSON
+with sorted keys and no trailing newline. Both options require exact review.
+Without them, gilt reports the checks as skipped. Check `trusted_tree` and
+`source_sha256` on the artifact against the `reviewed-source` row. gilt
+withholds the output directory if the source changes or a required check fails.
 
 ## Prove contracts without running examples
 

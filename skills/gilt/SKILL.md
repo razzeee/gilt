@@ -125,6 +125,11 @@ Use `gilt workspace` for modules with imports.
   Both resolve calls and local types against the reviewed source, even
   for old snapshots. A function named `invariant` requires induction.
   Keep `initial`, `invariant`, `admitted` and their helpers fixed.
+  For exact review, add `--out DIR` with `--require-replay FILE` or
+  `--backend direct --require-translation-validation` to require build
+  evidence. Match `trusted_tree` and `source_sha256` on the artifact to
+  `reviewed-source`. Use the compact, sorted contract entry without a
+  trailing newline as the baseline for certificate generation.
   A successful comparison still requires proofs of the candidate and its callers.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
