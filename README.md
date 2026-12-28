@@ -161,10 +161,12 @@ contains the compiler, the standalone bootstrap sources, dependency
 licenses and a union example. To bootstrap offline, install a POSIX shell,
 GCC with binutils and libc development files, GNU coreutils, sed, cmp and
 Z3 before disconnecting. The unpacked archive needs neither Rust nor Cargo.
-For your own build, check the archive and extract it from the checkout root:
+For your own build, check the archive and extract it manually into a new
+directory from the checkout root:
 
 ```sh
-(cd dist && sha256sum -c *.sha256 && tar -xzf *.tar.gz)
+(cd dist && sha256sum -c *.sha256 && mkdir unpacked && tar -xzf *.tar.gz -C unpacked)
+dist/unpacked/gilt-*/gilt --version
 ```
 
 An adjacent checksum detects corruption. Anyone who replaces the archive
@@ -191,6 +193,28 @@ python3 scripts/verify_linux.py dist/*.tar.gz --allowed-signers ./allowed_signer
 Stop on any error. Success means the key authorized for `gilt` signed
 the manifest for the expected revision and compiler host, and the archive
 matches its SHA-256 digest. Independent rebuilds check the build claim.
+
+To install a signed download, keep a trusted copy of `scripts/linux_manifest.py`
+beside the verifier from the same revision. Choose an existing directory you
+own, with no symlinks in its path and no group or other write access. For
+example, create a private prefix once and install without `sudo`:
+
+```sh
+prefix="$HOME/gilt versions"
+mkdir -m 700 "$prefix"
+python3 scripts/verify_linux.py dist/*.tar.gz --allowed-signers ./allowed_signers \
+  --revision "${EXPECTED_REVISION:?set the trusted Git revision}" \
+  --host x86_64-unknown-linux-gnu --prefix "$prefix"
+```
+
+The installer repeats verification, checks the local host, glibc and free
+space, then checks the archive against the signed inventory and permitted
+paths. Allow space for a private copy of the archive and its unpacked files.
+It runs the staged compiler with `--version` before moving the directory
+into place. This step requires `renameat2` with no replacement support.
+An existing version directory stops the install. Run the compiler at the
+printed path, such as `"$prefix/gilt-0.1.0-x86_64-unknown-linux-gnu/gilt"`.
+The installer leaves `PATH` and shell configuration unchanged.
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
 builds on one runner. A different user builds a third archive on a fresh
@@ -225,7 +249,7 @@ same toolchain before bootstrapping. The check rejects extra entries,
 including the `first` directory that the bootstrap command creates.
 
 ```sh
-python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
+python3 scripts/linux_manifest.py check dist/*.tar.gz dist/unpacked/gilt-*/
 ```
 
 Both manifest creation and verification reject files outside the package
@@ -270,7 +294,7 @@ Run the example with the packaged compiler, then bootstrap a compiler
 and use it to prove the example:
 
 ```sh
-cd dist/gilt-*/
+cd dist/unpacked/gilt-*/
 ./gilt --version
 ./gilt samples unions.gilt
 bootstrap/gilt bootstrap first
