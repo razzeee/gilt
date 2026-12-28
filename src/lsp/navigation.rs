@@ -101,7 +101,7 @@ fn function_request(
     if method == "textDocument/hover" {
         let value = if let Some(ty) = binding.local_type {
             validation.ok()?;
-            format!("{name}: {ty}")
+            format!("{name}: {}", ty.display_name(&program.enums))
         } else {
             let function = program
                 .functions
@@ -134,6 +134,13 @@ fn function_request(
         }
         "textDocument/rename" => {
             let new = params["newName"].as_str()?;
+            if program
+                .enums
+                .iter()
+                .any(|d| d.variants.iter().any(|v| v.name == new))
+            {
+                return None;
+            }
             if binding.local_type.is_some()
                 && matches!(new, "decreases" | "Option" | "Result" | "_")
             {

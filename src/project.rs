@@ -326,7 +326,7 @@ fn trusted_examples(
     let text = protected_text(root, path, tree)?;
     let mut cases =
         syntax::parse(&text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
-    if !cases.functions.is_empty() || cases.tests.is_empty() {
+    if !cases.functions.is_empty() || !cases.enums.is_empty() || cases.tests.is_empty() {
         return Err(format!(
             "{} must contain only named tests and at least one test",
             path.display()
@@ -334,6 +334,7 @@ fn trusted_examples(
         .into());
     }
     cases.functions.clone_from(&p.functions);
+    cases.enums.clone_from(&p.enums);
     if let Err(d) = engine::validate(&mut cases) {
         out.diagnostic(
             path.to_str().ok_or("expected UTF-8 path")?,
@@ -622,6 +623,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 if cmd == "exhaustive" {
                     out.status(cmd, name, "blocked");
                 }
+                if cmd == "prove" {
+                    out.status("proof", name, "blocked");
+                }
                 if verify {
                     for phase in ["lint", "test", "proof"] {
                         out.status(phase, name, "blocked")
@@ -630,8 +634,12 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             }
         };
-        if verify || matches!(cmd, "check" | "exhaustive") {
+        if verify || matches!(cmd, "check" | "exhaustive" | "prove") {
             out.status("types", name, "passed")
+        }
+        if cmd == "prove" {
+            versioned::prove(name, &source, &p, &mut verifier, out);
+            continue;
         }
         if cmd == "exhaustive" {
             versioned::exhaustive(name, &source, &p, out);

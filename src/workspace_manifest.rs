@@ -6,6 +6,9 @@ pub fn check_module<'a>(
     imports: impl Iterator<Item = &'a str>,
 ) -> Result<(syntax::Program, String), String> {
     let mut program = syntax::parse(source).map_err(|d| d.message)?;
+    program
+        .require_builtin_types("workspace signatures")
+        .map_err(|d| d.message)?;
     let public = signatures(&program);
     validate(&mut program, imports).map_err(|d| d.message)?;
     Ok((program, public))
@@ -43,6 +46,7 @@ pub(crate) fn validate<'a>(
     let local = program.functions.len();
     for header in imports {
         let p = syntax::parse(header)?;
+        p.require_builtin_types("workspace imports")?;
         program.functions.extend(p.functions);
     }
     let result = crate::engine::validate(program);

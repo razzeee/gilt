@@ -3,6 +3,9 @@ use gilt::{Report, engine, syntax};
 use serde_json::json;
 use std::process::ExitCode;
 
+mod prove;
+pub(super) use prove::prove;
+
 pub(super) struct Policy {
     name: &'static str,
     skipped: &'static [&'static str],
@@ -19,6 +22,16 @@ impl Policy {
 
 pub(super) fn policy(cmd: &str, opts: &Options) -> Option<Policy> {
     match cmd {
+        "prove" if opts.has("--cli-version") => Some(Policy {
+            name: "symbolic",
+            skipped: &[
+                "examples",
+                "exhaustive",
+                "baseline",
+                "certificate",
+                "executable",
+            ],
+        }),
         "check" if opts.has("--cli-version") => Some(Policy {
             name: "types",
             skipped: &["examples", "exhaustive", "proof", "baseline"],

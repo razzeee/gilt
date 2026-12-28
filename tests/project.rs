@@ -1,6 +1,9 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+#[path = "project/prove.rs"]
+mod prove;
+
 fn run(dir: &Path, args: &str, code: i32) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir)
