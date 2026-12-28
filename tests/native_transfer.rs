@@ -50,7 +50,7 @@ fn native_samples_identify_the_runtime_library_and_coverage() {
     assert_eq!(evidence["entry_point"], "gilt_v2_transfer");
     assert_eq!(evidence["execution"], "passed");
     assert_eq!(evidence["translation_validation"], "not-run");
-    assert_eq!(evidence["standalone"], "unsupported");
+    assert_eq!(evidence["standalone"], "not-run");
     assert_eq!(evidence["cases_checked"], 9);
 }
 

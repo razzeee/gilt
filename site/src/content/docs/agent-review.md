@@ -78,6 +78,18 @@ failing patch can hide the bug you asked the agent to fix.
 
 ## Decide whether to release a transfer
 
+The standalone compiler rejects the `TransferResult` declaration. To check
+that limit and compare the scalar eligibility, debit and credit results
+against the same seven worked cases on both compilers, run:
+
+```sh
+cargo build --locked --bin gilt
+python3 -m unittest scripts.test_self_host.SelfHost.test_transfer_policy_on_both_compilers
+```
+
+The artifact checkers run the supplied bytes. They report the standalone
+compiler as `not-run` because they do not compile the source.
+
 Run this example in a trusted checkout on Linux x86-64 with Python 3, GCC,
 Node and Z3. The reviewer selects the compiler, the transfer contract in
 `scripts/transfer_policy.gilt`, the checkers and each `--require` list.

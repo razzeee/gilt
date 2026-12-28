@@ -13,6 +13,11 @@ separate contract review.
 
 ## Standalone compiler
 
+For transfer checks, run
+`python3 -m unittest scripts.test_self_host.SelfHost.test_transfer_policy_on_both_compilers`
+after building the debug compiler. It checks standalone record rejection
+and compares both scalar executables with independent expected results.
+
 In the compiler checkout, run `bootstrap/gilt bootstrap first` and
 `first/gilt rebuild second` with GCC and Z3 on GNU/Linux. Use new output
 directories. Run `second/gilt prove examples/transfer.proof --baseline

@@ -46,7 +46,7 @@ fn sample_transfer_module() {
     assert_eq!(report["cases_checked"], 8);
     assert_eq!(report["source_proof"], "not-run");
     assert_eq!(report["translation_validation"], "not-run");
-    assert_eq!(report["standalone"], "unsupported");
+    assert_eq!(report["standalone"], "not-run");
 }
 
 #[test]

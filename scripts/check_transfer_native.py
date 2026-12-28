@@ -87,7 +87,7 @@ def main():
         "abi": ABI,
         "artifact": str(path),
         "entry_point": ENTRY["symbol"],
-        "standalone": "unsupported",
+        "standalone": "not-run",
         "coverage": "sampled",
         "cases_checked": 0,
         "cases_total": len(CASES),

@@ -2477,6 +2477,32 @@ process.on('beforeExit', () => {
             self.skipTest("build the reference with cargo build --locked --bin gilt")
         return binary.resolve()
 
+    def test_transfer_policy_on_both_compilers(self):
+        reference = self.reference()
+        record = ROOT / "examples/transfer_result.gilt"
+        run(reference, "--cli-version", "2", "test", record, check=True)
+        rejected = run(self.tool, "samples", record)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("record", rejected.stderr)
+        scalar = ROOT / "examples/eligibility.gilt"
+        baseline = self.work / "policy.json"
+        run(reference, "baseline", scalar, "--out", baseline, check=True)
+        cases = [
+            ("100 20 30 1", (1, 70, 50)),
+            ("100 20 30 0", (0, 100, 20)),
+            ("100 20 0 1", (0, 100, 20)),
+            ("9 20 10 1", (0, 9, 20)),
+            (f"10 {MAX} 1 1", (0, 10, MAX)),
+            (f"{MAX} 0 {MAX} 1", (1, 0, MAX)),
+            (f"{MAX} {MAX-1} 1 1", (1, MAX-1, MAX)),
+        ]
+        inputs = "".join(f"{index} {args}\n" for args, _ in cases for index in (2, 3, 4))
+        expected = "".join(f"{answer}\n" for _, answers in cases for answer in answers)
+        for name, tool in [("standalone", self.tool), ("production", reference)]:
+            out = self.work / name
+            run(tool, "build", scalar, "--baseline", baseline, "--out", out, check=True)
+            self.assertEqual(run(out / "program", input=inputs, check=True).stdout, expected)
+
     def test_modular_contracts(self):
         weak = ("fn left() -> u8 ensures result <= 1; { 0 } "
                 "fn right() -> u8 ensures result <= 1; { 0 } "

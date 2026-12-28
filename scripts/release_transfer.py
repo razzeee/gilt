@@ -7,12 +7,22 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
+
+
+class Target(NamedTuple):
+    group: str
+    artifact: str
+    backend: str
+    abi: str
+    entry: str
+    checker: str
 
 
 TARGETS = {
-    "native": ("native", "libprogram.so", "c", "x86_64-linux-sysv-gilt-v2", "gilt_v2_transfer", "native"),
-    "web": ("modules", "program.mjs", "javascript", "gilt-js-v1", "transfer", "javascript"),
-    "wasm": ("modules", "program.wasm", "wasm", "gilt-wasm-v1", "transfer", "wasm"),
+    "native": Target("native", "libprogram.so", "c", "x86_64-linux-sysv-gilt-v2", "gilt_v2_transfer", "native"),
+    "web": Target("modules", "program.mjs", "javascript", "gilt-js-v1", "transfer", "javascript"),
+    "wasm": Target("modules", "program.wasm", "wasm", "gilt-wasm-v1", "transfer", "wasm"),
 }
 
 
@@ -21,26 +31,27 @@ def digest(data):
 
 
 def check_target(args, report, target, work):
-    group, name, backend, abi, entry, checker = TARGETS[target]
+    spec = TARGETS[target]
+    name = spec.artifact
     evidence = report["targets"][target]
-    directory = args.input / group
+    directory = args.input / spec.group
     manifest = (directory / "build.json").read_bytes()
-    pin = getattr(args, group + "_sha256")
+    pin = getattr(args, spec.group + "_sha256")
     if digest(manifest) != pin:
-        raise ValueError(f"{group}: missing or mismatched reviewed manifest digest")
+        raise ValueError(f"{spec.group}: missing or mismatched reviewed manifest digest")
     build = json.loads(manifest)
     if (build["source_sha256"] != report["source_sha256"]
             or build["compiler_sha256"] != report["compiler_sha256"]
             or build["evidence_kind"] != "runtime-checks-only"):
         raise ValueError(f"{target}: wrong source, compiler or build kind")
     data = (directory / name).read_bytes()
-    identity = dict(target=target, path=name, backend=backend, abi=abi, sha256=digest(data))
+    identity = dict(target=target, path=name, backend=spec.backend, abi=spec.abi, sha256=digest(data))
     artifacts = [a for a in build["artifacts"] if a["path"] == name]
     if len(artifacts) != 1 or not identity.items() <= artifacts[0].items():
         raise ValueError(f"{target}: {name} does not match the reviewed manifest")
-    script = Path(__file__).with_name(f"check_transfer_{checker}.py")
+    script = Path(__file__).with_name(f"check_transfer_{spec.checker}.py")
     evidence.update(artifact_sha256=digest(data), manifest_sha256=pin,
-                    backend=backend, abi=abi, checker_sha256=digest(script.read_bytes()))
+                    backend=spec.backend, abi=spec.abi, checker_sha256=digest(script.read_bytes()))
     (work / "build.json").write_bytes(manifest)
     (work / name).write_bytes(data)
     evidence["execution"] = "failed"
@@ -51,7 +62,7 @@ def check_target(args, report, target, work):
     evidence["sample"] = sample
     if (result.returncode or sample["execution"] != "passed"
             or sample["artifact_sha256"] != digest(data) or sample["target"] != target
-            or sample["entry_point"] != entry or sample["abi"] != abi
+            or sample["entry_point"] != spec.entry or sample["abi"] != spec.abi
             or sample["cases_checked"] <= 0):
         raise ValueError(f"{target}: {sample.get('error', 'sampled execution failed')}")
     evidence.update(execution="passed", coverage="sampled")
@@ -115,7 +126,7 @@ def release(args, report):
                                     "translation_validation"}):
             raise ValueError(f"unsupported or duplicate requirement: {requirement}")
         targets[target] = dict(required=required, execution="not-run",
-                               artifact=TARGETS[target][1], entry_point=TARGETS[target][4],
+                               artifact=TARGETS[target].artifact, entry_point=TARGETS[target].entry,
                                source_proof="not-run", certificate_replay="not-run",
                                translation_validation="not-run")
     checks = {check for item in targets.values() for check in item["required"]}

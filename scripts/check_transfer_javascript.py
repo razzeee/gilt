@@ -49,7 +49,7 @@ def main():
         "artifact": str(args.artifact),
         "entry_point": "transfer",
         "compiler": args.compiler,
-        "standalone": {"status": "unsupported", "reason": "No record exports."},
+        "standalone": {"status": "not-run"},
         "target": "web",
         "backend": "javascript",
         "abi": "gilt-js-v1",
@@ -59,10 +59,6 @@ def main():
         "limits": "Sampled execution only. No source proof or translation validation.",
         "trusted": ["Python checker and expected values", "Node", "declared compiler identity"],
     }
-    if args.compiler == "standalone":
-        report["execution"] = "unsupported"
-        print(json.dumps(report))
-        return 1
     try:
         module = args.artifact.read_bytes()
         report["artifact_sha256"] = hashlib.sha256(module).hexdigest()

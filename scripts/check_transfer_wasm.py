@@ -90,8 +90,7 @@ def main():
         "target": "wasm", "entry_point": "transfer", "artifact": str(args.artifact),
         "execution": "failed", "coverage": "sampled", "cases_checked": 0,
         "timeout_seconds": TIMEOUT, "source_proof": "not-run", "replay": "not-run",
-        "translation_validation": "not-run", "standalone": "unsupported",
-        "standalone_reason": "standalone rejects the TransferResult record declaration",
+        "translation_validation": "not-run", "standalone": "not-run",
         "trusted": ["build.json provenance", "Node WebAssembly runtime", "transfer cases and checker"],
     }
     try:
