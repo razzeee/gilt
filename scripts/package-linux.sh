@@ -30,6 +30,7 @@ mkdir "$work/$name"
 install -m755 "$binary" "$work/$name/gilt"
 install -m644 examples/unions.gilt "$work/$name/"
 mkdir "$work/$name/bootstrap"
+chmod 00755 "$work/$name/bootstrap"
 install -m755 bootstrap/gilt "$work/$name/bootstrap/"
 install -m644 bootstrap/{compiler,scan,rules,tables,pure,project,operator,precedence,punctuation}.gilt \
     bootstrap/{lexer,identifier}.proof bootstrap/{compiler,scan,byte_classes,operator_pairs,precedence}.in \
@@ -37,6 +38,7 @@ install -m644 bootstrap/{compiler,scan,rules,tables,pure,project,operator,preced
     bootstrap/{scalar.h,scalar.mjs,scalar.smt2} src/{runtime,native_io}.c \
     "$work/$name/bootstrap/"
 python3 scripts/linux_notices.py write "$work/$name"
+chmod 644 "$work/$name/licenses.txt" "$work/$name/COPYRIGHT-library.html"
 cd "$work"
 tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
     -cf - "$name/gilt" "$name/unions.gilt" "$name/bootstrap" "$name/licenses.txt" \
