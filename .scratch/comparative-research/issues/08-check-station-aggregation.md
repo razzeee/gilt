@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Label reduced 1BRC runs and enforce resource limits.
-- [ ] Merge two station keys without changing total rows. The independent per-key check must reject the result.
+- [x] Label reduced 1BRC runs and enforce resource limits.
+- [x] Merge two station keys without changing total rows. The independent per-key check must reject the result.
