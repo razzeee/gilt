@@ -187,6 +187,14 @@ payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 `u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
 
+## Replay search responses
+
+Run `gilt history examples/search-history.gilt --json` with the production
+compiler. It checks `publish` and `keep_active` on responses reachable
+within four events. Read `history` in order and inspect `diagnostic` for
+the failing inputs. A pass covers only the reported event domains and
+depth. It cannot establish induction, fairness or eventual completion.
+
 ## Browser views
 
 Append `--view views.gilt` to `gilt build` for a scalar source when the
@@ -368,6 +376,16 @@ one arbitrary iteration, strict decrease and exit. It checks the measure
 after the final iteration too. Keep assertions independent of the body.
 Never weaken an assertion to make a proof pass. An inconclusive solver
 response blocks the verified build.
+
+## Try faulty withdrawals
+
+Run `gilt contract-alternatives review.gilt --examples cases.gilt --json`
+with one reviewed `(balance: u64, amount: u64) -> u64` function and a
+separate file of `test` declarations. The command replaces the body in
+memory with zero, the unchanged balance and a withdrawal that skips amount
+7. Check `contract` and `rejected_by` separately. A survivor passes both
+checks. An incomplete attempt exits nonzero. Rejecting three bodies leaves
+other implementations untested.
 
 ## Preview a body change
 

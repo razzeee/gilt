@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Start, cancel, start another request and deliver the old response. Reject both publishing stale results and clearing the new request. Accept a correct policy.
-- [ ] Show the failing history, event domains, depth and cutoffs. Document why bounded success cannot prove induction, fairness or eventual completion.
+- [x] Start, cancel, start another request and deliver the old response. Reject both publishing stale results and clearing the new request. Accept a correct policy.
+- [x] Show the failing history, event domains, depth and cutoffs. Document why bounded success cannot prove induction, fairness or eventual completion.
