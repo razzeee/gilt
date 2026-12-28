@@ -48,6 +48,7 @@ fn symbolic_paths_include_every_concrete_byte_state() {
         program: &program,
         induction: None,
         definitions: Vec::new(),
+        result_sort: None,
         nodes: 0,
         mode: ProofMode::Inline,
         assumptions: Vec::new(),

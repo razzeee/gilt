@@ -450,9 +450,12 @@ all slice blocks end before writing through the owner.
 Runtime checks remain.
 
 - With the Rust compiler and Z3, run `gilt contract-quality FILE --json`
-  to look for two legal results for one input. `multiple` shows both
-  results after replay against the contract. `no-pair` leaves existence
-  unchecked. Treat `incomplete` as unresolved. Check the body separately.
+  to check the contract independently of the body. `multiple` shows two
+  replayed results. `empty-domain` means no input qualifies. `no-result`
+  shows an admitted input without a safe answer. `exactly-one` proves
+  existence and uniqueness on a nonempty domain. Check the policy against
+  independent examples and prove the body separately. Treat `incomplete`
+  as unresolved.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
