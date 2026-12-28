@@ -29,6 +29,10 @@ named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
 shell. `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
+`second/gilt-driver init demo` creates an edition 1 project.
+`second/gilt-driver check demo --jsonl` checks its source types. For a single
+file, use `second/gilt-driver check demo/src/main.gilt --edition 1` or
+`second/gilt-driver check --json demo/src/main.gilt`.
 Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
