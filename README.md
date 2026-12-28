@@ -157,7 +157,9 @@ build for projects, editor support and verified imperative programs.
 On GNU/Linux, run `bash scripts/package-linux.sh dist` with Rust, Python 3,
 GNU tar and gzip installed. Use a new directory for each build. The archive
 contains the compiler, the standalone bootstrap sources, dependency
-licenses and a union example. Install GCC and Z3 for the bootstrap steps.
+licenses and a union example. To bootstrap offline, install a POSIX shell,
+GCC with binutils and libc development files, GNU coreutils, sed, cmp and
+Z3 before disconnecting. The unpacked archive needs neither Rust nor Cargo.
 To check the archive and run the example:
 
 ```sh
