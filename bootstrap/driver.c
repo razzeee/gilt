@@ -49,6 +49,10 @@ int main(int argc, char **argv) {
     if (length <= 0 || length == (ssize_t)sizeof root) fail("cannot locate installation");
     root[length] = 0;
     *strrchr(root, '/') = 0;
+    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+        if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd)
+            fail("cannot initialize standard streams");
+    }
     int files[6];
     char paths[6][32];
     for (int i = 0; i < 6; i++) {

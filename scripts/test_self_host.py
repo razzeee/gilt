@@ -2010,6 +2010,14 @@ process.on('beforeExit', () => {
                 self.assertIn(message, actual.stderr if status else actual.stdout)
                 self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
                                  (expected.returncode, expected.stdout, expected.stderr))
+                for closed in ("0<&-", "1>&-", "2>&-", "0<&- 1>&-", "0<&- 2>&-",
+                               "1>&- 2>&-", "0<&- 1>&- 2>&-"):
+                    with self.subTest(backend=backend, closed=closed, status=status):
+                        result = run("/bin/sh", "-c", f'exec "$@" {closed}', "sh",
+                                     "./gilt-driver", "samples", source, cwd=stage, env={"PATH": ""})
+                        self.assertEqual(result.returncode, status, result.stderr)
+                        self.assertEqual(result.stdout, "" if "1>&-" in closed else expected.stdout)
+                        self.assertEqual(result.stderr, "" if "2>&-" in closed else expected.stderr)
             for args in ((), ("",), ("-bad",), (source, source), ("a" * 65537,)):
                 expected = run(self.tool, "samples", *args, cwd=self.work)
                 actual = run(driver, "samples", *args, cwd=self.work, env={"PATH": ""})
