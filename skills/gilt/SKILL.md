@@ -544,13 +544,17 @@ Guard a split with `if i > 0 && i < 256` before borrowing `buf[0,i]`
 and `buf[i,256-i]`. Both slices must be nonempty and inside the buffer.
 You can open another slice of the same buffer if their ranges are disjoint.
 `slice shared header = buf[0,16] { print(header[0]); }` borrows read-only.
-Shared slices can overlap one another. Overlap with an exclusive slice is
-forbidden. In the slice's own block, you can write through the owner after
+Slices of the same parent can overlap only if both are shared.
+`slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
+to `header`. A shared parent allows only shared slices.
+You can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.
 An exclusive slice also blocks owner reads until its last use. A store
-through the slice keeps the borrow through its index and value. Loop
-conditions can use the slice again on each iteration. Nested blocks
-still enforce enclosing borrows.
+through the slice keeps the borrow through its index and value. Count uses
+through derived slices and on later loop iterations, including the condition.
+Check each branch separately. `return;` ends the program, so later reads
+outside that branch do not keep its borrow live. Parallel `files` blocks
+forbid `return;`.
 `--verify` checks dynamic ranges, overlap, index bounds and byte writes.
 Runtime checks remain.
 
