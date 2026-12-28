@@ -142,6 +142,58 @@ fn record_transitions_prove_reject_mutants_and_drive_the_actual_adapter() {
 }
 
 #[test]
+#[ignore = "requires Z3 and Node; run with --include-ignored"]
+fn only_the_current_search_can_publish_decoded_results() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let policy = Command::new(env!("CARGO_BIN_EXE_gilt-web"))
+        .args([
+            "build",
+            "examples/browser-search/transitions.vts",
+            "examples/browser-search/transitions.contracts.json",
+        ])
+        .arg(dir.join("policy.mjs"))
+        .output()
+        .unwrap();
+    assert!(policy.status.success(), "{policy:?}");
+    let bindings = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .args([
+            "build",
+            "examples/transfer.proof",
+            "--baseline",
+            "examples/transfer.contracts.json",
+            "--target",
+            "web",
+            "--view",
+            "tests/search-response.gilt",
+            "--out",
+        ])
+        .arg(dir.join("app"))
+        .output()
+        .unwrap();
+    assert!(bindings.status.success(), "{bindings:?}");
+    fs::copy(
+        "examples/browser-search/lifecycle.mjs",
+        dir.join("lifecycle.mjs"),
+    )
+    .unwrap();
+    let check = Command::new("node")
+        .current_dir(dir)
+        .args([
+            "--input-type=module",
+            "-e",
+            include_str!("search-lifecycle.mjs"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
 #[ignore = "requires Z3, Node and GCC; run with --include-ignored"]
 fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
     let dir = tempfile::tempdir().unwrap();
