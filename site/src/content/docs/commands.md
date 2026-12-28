@@ -98,6 +98,21 @@ The `protected` policy checks formatting, types, configured lint rules,
 examples, exact contract agreement and symbolic proofs. The manifest,
 contract snapshots and selected independent examples must match the Git tree.
 
+To try an equivalent rewrite, change `x == 7` to `7 == x` in the
+`ensures` clause. Exact review rejects it. To allow compatible changes, run:
+
+```sh
+gilt --cli-version 2 verify --trusted-ref "$base" --allow-compatible
+```
+
+gilt checks the source at `base` against its snapshot and resolves each
+revision separately. A changed promise must still admit every old input
+and allow only previously permitted results on those inputs. Look for
+`equivalent` or `compatible` in the comparison rows. Changes to signatures
+or definitions used by contracts require review. Missing definitions and
+inconclusive comparisons block approval. gilt still proves the candidate
+and its callers and leaves the snapshot unchanged.
+
 Read `scope` and `source` before relying on a passing result. The skipped
 rows list exhaustive enumeration, bounded exploration, certificate replay
 and executable validation. A passing source proof still relies on Z3.

@@ -118,6 +118,10 @@ Use `gilt workspace` for modules with imports.
   needs a contract snapshot, a source test and independent tests in
   `verify.examples`. Check `scope`, `source` and skipped rows before
   reporting coverage. Keep the revision fixed while testing a patch.
+  Exact contract matching is the default. Add `--allow-compatible` to
+  compare changed promises against the source in that revision. Signatures
+  and definitions used by contracts must stay fixed. A successful comparison
+  still requires proofs of the candidate and its callers.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
   object keyed by project-relative source paths. Each value is an
