@@ -622,6 +622,13 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 ## Choose the check
 
+For dynamic storage in the Cargo compiler's ordinary C runtime, declare
+`budget(8);` once at program scope. Use `buffer b[2,8] { print(b[1]); }
+else { print("refused"); }` for two zeroed bytes with capacity eight.
+The budget covers all live buffer capacities. Index by length. The owner
+exists only in the success block. Leaving it releases the storage.
+Use fixed buffers for slices, `--verify` and `--backend direct`.
+
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
 at offset 8. Use the slice for reads and writes while the borrow is active.
