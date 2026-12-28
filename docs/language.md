@@ -7,7 +7,8 @@ In pure type positions, both compilers accept `byte` and `uint8` as `u8`
 and `uint64` as `u64`. The production compiler also accepts `uint16` as
 `u16` and `uint32` as `u32`. These aliases apply to `Option` and `Result` payloads.
 The formatter uses short names unless a record or enum declares that name,
-including generic declarations. Contract snapshots use the long integer name
+including generic declarations. A type parameter shadows a short name only
+inside its declaration. Contract snapshots use the long integer name
 when the short spelling would match a layout in the same review. Changing only the
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
@@ -486,6 +487,12 @@ Swapping the `sender` and `recipient` declarations in `TransferResult`
 fails this review even when the named constructors still set both balances
 correctly. Project `verify --allow-compatible` also requires the same
 layouts. Generic functions remain outside symbolic verification.
+
+Older snapshots can use `u16` or `u32` for both an integer and a named type.
+For example, two `u16` parameters and a `u16` record layout do not say which
+parameter takes the record. gilt reports `review-required` for either
+interpretation. Check the original reviewed source before approving a new
+snapshot. Unambiguous snapshots still work.
 
 `gilt prove source.gilt --baseline trusted.json` compares the snapshot before
 invoking the solver. Added/removed functions, renamed parameters, changed types,

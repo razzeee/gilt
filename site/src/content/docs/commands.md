@@ -435,6 +435,11 @@ rewrite the debit and credit bodies if they satisfy the reviewed contracts.
 Each contract separately requires an unauthorized transfer to leave the
 balance unchanged.
 
+An older snapshot can label both an integer and a record or enum `u16` or
+`u32`. If gilt reports `review-required` because the type is ambiguous,
+check each use in the original reviewed revision. Approve a new snapshot
+from that revision before checking the edit.
+
 ## Try faulty withdrawals
 
 Use the Rust compiler and Z3 to check which mistakes a withdrawal contract

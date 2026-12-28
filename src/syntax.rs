@@ -92,15 +92,6 @@ impl Display for Type {
 }
 
 impl Type {
-    fn source_name(
-        self,
-        records: &[Record],
-        enums: &[EnumDecl],
-        declared: &BTreeSet<String>,
-    ) -> String {
-        self.name_with(records, enums, |name| declared.contains(name))
-    }
-
     pub(crate) fn name_with(
         self,
         records: &[Record],
@@ -391,6 +382,7 @@ pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.
 #[derive(Default)]
 struct FormatInfo {
     declared: BTreeSet<String>,
+    parameters: BTreeMap<String, Vec<String>>,
     hidden: BTreeSet<String>,
     alias: Option<std::ops::Range<usize>>,
 }
@@ -687,6 +679,12 @@ impl<'a> Parser<'a> {
         }
         self.scalar().map(Type::from)
     }
+    fn source_name(&self, ty: Type) -> String {
+        ty.name_with(&self.records, &self.enums, |name| {
+            self.declared.contains(name)
+                || matches!(self.generics.bindings.get(name), Some(Type::Record(id)) if self.generics.opaque.contains(id))
+        })
+    }
     fn scalar(&mut self) -> Result<Scalar, Diagnostic> {
         let ty = match self.token().text {
             "boolean" if self.web => Scalar::Bool,
@@ -698,9 +696,7 @@ impl<'a> Parser<'a> {
                     "uint64" => Scalar::U64,
                     _ => Scalar::U8,
                 };
-                if Type::from(scalar).source_name(&self.records, &self.enums, &self.declared)
-                    != token.text
-                {
+                if self.source_name(scalar.into()) != token.text {
                     self.alias.get_or_insert(token.start..token.end());
                 }
                 scalar
@@ -814,6 +810,7 @@ impl<'a> Parser<'a> {
             info.declared = self.declared;
             info.alias = self.alias;
             self.generics.hide_instances(&program, &mut info.hidden);
+            info.parameters = self.generics.originals;
         } else if !self.generics.ranges.is_empty() {
             crate::engine::typecheck_with_parameters(&mut program.clone(), &self.generics.opaque)?;
             program.records.truncate(counts.0);
@@ -1161,7 +1158,15 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let mut info = FormatInfo::default();
     let program = parse_mode(source, false, Some(&mut info))?;
     let hidden = info.hidden;
-    let type_name = |ty: Type| ty.source_name(&program.records, &program.enums, &info.declared);
+    let type_name = |declaration: &str, ty: Type| {
+        ty.name_with(&program.records, &program.enums, |name| {
+            info.declared.contains(name)
+                || info
+                    .parameters
+                    .get(declaration)
+                    .is_some_and(|params| params.iter().any(|p| p == name))
+        })
+    };
     let mut output = String::new();
     if !comments.module.is_empty() {
         output.push_str(&comments.module.join("\n"));
@@ -1176,7 +1181,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
             output.push_str(&format!(
                 "    {}: {},\n",
                 field.name,
-                type_name(field.value)
+                type_name(&record.name, field.value)
             ));
         }
         output.push_str("}\n\n");
@@ -1190,7 +1195,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
             .variants
             .iter()
             .map(|v| match v.payload {
-                Some(t) => format!("{}({})", v.name, type_name(t)),
+                Some(t) => format!("{}({})", v.name, type_name(&decl.name, t)),
                 None => v.name.clone(),
             })
             .collect::<Vec<_>>()
@@ -1208,13 +1213,13 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
         let params = function
             .params
             .iter()
-            .map(|(n, t)| format!("{n}: {}", type_name(*t)))
+            .map(|(n, t)| format!("{n}: {}", type_name(&function.name, *t)))
             .collect::<Vec<_>>()
             .join(", ");
         output.push_str(&format!(
             "fn {}({params}) -> {}\n",
             function.name,
-            type_name(function.returns)
+            type_name(&function.name, function.returns)
         ));
         for expr in &function.requires {
             output.push_str(&format!("    requires {expr};\n"));

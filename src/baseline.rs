@@ -32,6 +32,57 @@ enum Layout {
     Enum(Vec<String>),
 }
 
+fn ambiguous_type<'a>(
+    layouts: &'a BTreeMap<String, Layout>,
+    roots: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    if !layouts.contains_key("u16") && !layouts.contains_key("u32") {
+        return None;
+    }
+    let builtin = |name: &str| name.starts_with("Option<") || name.starts_with("Result<");
+    let members = layouts
+        .iter()
+        .filter(|(name, _)| !builtin(name))
+        .flat_map(|(_, layout)| {
+            let entries = match layout {
+                Layout::Record(entries) | Layout::Enum(entries) => entries,
+            };
+            entries.iter().filter_map(|entry| match layout {
+                Layout::Record(_) => Some(entry.split_once(": ")?.1),
+                Layout::Enum(_) => entry.split_once('(')?.1.strip_suffix(')'),
+            })
+        });
+    let mut seen = std::collections::BTreeSet::new();
+    for name in layouts.keys() {
+        let Some((_, args)) = name.split_once('<') else {
+            continue;
+        };
+        let mut depth = 0;
+        let mut start = 0;
+        for (i, ch) in args.char_indices() {
+            match ch {
+                ',' | '>' if depth == 0 => {
+                    seen.insert(args[start..i].trim());
+                    start = i + 1;
+                }
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    roots.chain(members).find(|ty| {
+        layouts.contains_key(*ty)
+            && (matches!(*ty, "u16" | "u32")
+                || builtin(ty)
+                    && ty
+                        .split(['<', '>', ',', ' '])
+                        .skip(1)
+                        .all(|arg| matches!(arg, "" | "u8" | "u16" | "u32" | "u64" | "bool")))
+            && !seen.insert(*ty)
+    })
+}
+
 fn reviewed_name<T>(program: &Program, ty: Type, layouts: &BTreeMap<String, T>) -> String {
     let name = program.type_name(ty);
     if matches!(ty, Type::Record(_) | Type::Enum(_)) || !layouts.contains_key(&name) {
@@ -204,6 +255,8 @@ pub struct Baseline {
     pub schema_version: u32,
     pub semantics: String,
     pub functions: BTreeMap<String, Contract>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    distinct_integer_types: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definitions: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,6 +270,23 @@ struct Bindings {
 }
 
 impl Baseline {
+    fn ambiguous_reference(&self) -> Option<(&str, &str)> {
+        for (name, contract) in &self.functions {
+            let types = contract
+                .parameters
+                .iter()
+                .map(|(_, ty)| ty.as_str())
+                .chain([contract.returns.as_str()]);
+            if let Some(ty) = ambiguous_type(&contract.layouts, types) {
+                return Some((name, ty));
+            }
+        }
+        self.bindings.as_ref()?.iter().find_map(|(name, binding)| {
+            let types = binding.targets.iter().map(|(_, ty)| ty.as_str());
+            ambiguous_type(&binding.layouts, types).map(|ty| (name.as_str(), ty))
+        })
+    }
+
     pub fn same_bindings(&self, other: &Self, name: &str) -> bool {
         self.bindings.as_ref().and_then(|b| b.get(name))
             == other.bindings.as_ref().and_then(|b| b.get(name))
@@ -255,7 +325,8 @@ pub fn snapshot(program: &Program) -> Baseline {
     } else {
         program
     };
-    Baseline {
+    let mut baseline = Baseline {
+        distinct_integer_types: false,
         schema_version: 1,
         definitions: None,
         bindings: None,
@@ -282,7 +353,9 @@ pub fn snapshot(program: &Program) -> Baseline {
                 )
             })
             .collect(),
-    }
+    };
+    baseline.distinct_integer_types = baseline.ambiguous_reference().is_some();
+    baseline
 }
 
 pub fn pinned_snapshot(program: &Program) -> Result<Baseline, Diagnostic> {
@@ -338,6 +411,7 @@ fn pin(
         bindings.insert(f.name.clone(), Bindings { targets, layouts });
     }
     baseline.bindings = Some(bindings);
+    baseline.distinct_integer_types = baseline.ambiguous_reference().is_some();
     baseline.definitions = Some(bodies);
     Ok(baseline)
 }
@@ -407,6 +481,24 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
             "baseline schema or semantics version does not match",
             0,
             0,
+        ));
+    }
+    if !baseline.distinct_integer_types
+        && let Some((name, ty)) = baseline.ambiguous_reference()
+    {
+        let span = program
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.name_start..f.header_end)
+            .unwrap_or_default();
+        return Err(Diagnostic::new(
+            "review-required",
+            format!(
+                "ambiguous type `{ty}` in the baseline for `{name}`; review the original source to distinguish integers from named types before approving a new snapshot"
+            ),
+            span.start,
+            span.end,
         ));
     }
     let current = snapshot(program);

@@ -134,7 +134,10 @@ Use `gilt workspace` for modules with imports.
   and definitions used by contracts must stay fixed. Both policies report
   public layout changes and name direct callers in the candidate.
   Both resolve calls and local types against the reviewed source, even
-  for old snapshots. A function named `invariant` requires induction.
+  for old snapshots. If `review-required` reports an ambiguous `u16` or
+  `u32` layout, check the original reviewed source. Never generate a
+  replacement baseline from the candidate.
+  A function named `invariant` requires induction.
   Keep `initial`, `invariant`, `admitted` and their helpers fixed.
   For exact review, add `--out DIR` with `--require-replay FILE` or
   `--backend direct --require-translation-validation` to require build
