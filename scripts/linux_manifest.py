@@ -20,9 +20,7 @@ driver.c driver.gilt scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
 ABSOLUTE_PATH = re.compile(
-    rb"/(?:(?<![\w./-]/)|(?<=-[BILFRo]/)|(?<=-isystem/)|(?<=-iquote/)|(?<=-include/)"
-    rb"|(?<=-idirafter/)|(?<=-isysroot/)|(?<=-imacros/)|(?<=-M[FTQ]/))"
-    rb"[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-]"
+    rb"(?<![\w./-])(?:-[A-Za-z][\w-]*)?(?P<path>/[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-])"
 )
 RUST_SOURCE = re.compile(
     rb"/(?:rustc/[0-9a-f]{40}/library/(?:core|alloc|std(?:/src/\.\./\.\./backtrace)?)|"
@@ -126,15 +124,15 @@ def inventory(root, writing):
                     for match in configured_path.finditer(data)
                 ))
                 or any(
-                    not RUST_SOURCE.match(data, match.start())
-                    and not RUNTIME_PATH.match(data, match.start())
+                    not RUST_SOURCE.match(data, start)
+                    and not RUNTIME_PATH.match(data, start)
                     and not (name == "gilt" and (
-                        X86_MOVABS_PATH.match(data, match.start())
-                        or LINKER_ARGUMENTS.match(data, match.start())
+                        X86_MOVABS_PATH.match(data, start)
+                        or LINKER_ARGUMENTS.match(data, start)
                     ))
                     and not (name == "bootstrap/driver.c"
-                             and data.startswith(b'"/proc/self/fd/%d"', match.start() - 1))
-                    for match in ABSOLUTE_PATH.finditer(data)
+                             and data.startswith(b'"/proc/self/fd/%d"', start - 1))
+                    for start in (match.start("path") for match in ABSOLUTE_PATH.finditer(data))
                 )
             ):
                 raise SystemExit(f"{name}: machine path in package")
