@@ -82,6 +82,15 @@ static U list_field(const uint8_t *data,U offset,U width) {
     memcpy(&value,data+offset,sizeof value);
     return value;
 }
+static U map_position(const uint8_t *data,U len,U stride,U offset,U width,U key) {
+    U lo=0, hi=len;
+    while(lo<hi) {
+        U mid=lo+(hi-lo)/2;
+        if(list_field(data,mid*stride+offset,width)<key) lo=mid+1;
+        else hi=mid;
+    }
+    return lo;
+}
 static void remove_item(uint8_t *data,U index,U new_len,U width) {
     uint8_t *dest=data+index*width;
     memmove(dest,dest+width,(new_len-index)*width);
