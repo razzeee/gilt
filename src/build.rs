@@ -430,6 +430,20 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         list_targets();
         return Ok(true);
     }
+    let (passed, report) = execute(args, false, |_, _| {})?;
+    if report["source_proof"]["status"] != "passed" && report.get("certificate_replay").is_none() {
+        println!("{}", serde_json::to_string_pretty(&report["source_proof"])?);
+    } else {
+        println!("{report}");
+    }
+    Ok(passed)
+}
+
+pub(crate) fn execute(
+    args: &[String],
+    versioned: bool,
+    proof_result: impl FnOnce(&str, &symbolic::ProofReport),
+) -> Result<(bool, serde_json::Value), Box<dyn std::error::Error>> {
     let Build {
         file,
         trusted,
@@ -441,12 +455,14 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         out,
         view,
     } = parse(args).inspect_err(|error| {
-        if args.iter().any(|arg| arg == "--require-replay") {
+        if !versioned && args.iter().any(|arg| arg == "--require-replay") {
             replay::preflight_error(error);
         }
     })?;
     let selection = targets.join(",");
-    eprintln!("targets: {selection}");
+    if !versioned {
+        eprintln!("targets: {selection}");
+    }
     if library == Some("sharedlib") {
         for (target, tools) in sharedlib::TOOLS {
             if targets.contains(&target) {
@@ -466,7 +482,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let solver = symbolic::solver_path();
     if !available(&solver) {
         let error = format!("{selection}: verification missing {solver}");
-        if replay.is_some() {
+        if !versioned && replay.is_some() {
             replay::preflight_error(&error);
         }
         return Err(error.into());
@@ -511,6 +527,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             baseline::hash(&protected)
         ),
     );
+    proof_result(lowered, &proof.report);
     let mut report = serde_json::json!({
         "target": selection, "targets": targets, "source_sha256": baseline::hash(&source),
         "baseline_sha256": baseline::hash(&protected), "source_proof": proof.report,
@@ -525,11 +542,8 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             );
             report["execution"] = "not-run".into();
             report["translation_validation"] = "not-run".into();
-            println!("{report}");
-            return Ok(false);
         }
-        println!("{}", serde_json::to_string_pretty(&proof.report)?);
-        return Ok(false);
+        return Ok((false, report));
     }
     let mut program = syntax::parse(lowered).map_err(|e| e.message)?;
     engine::validate(&mut program).map_err(|e| e.message)?;
@@ -539,8 +553,7 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         eprintln!("execution: not-run; translation validation: not-run");
         report["execution"] = "not-run".into();
         report["translation_validation"] = "not-run".into();
-        println!("{report}");
-        return Ok(false);
+        return Ok((false, report));
     }
     let parent = out
         .parent()
@@ -666,16 +679,19 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     }
     evidence::write(&dir, &mut report, artifacts)?;
     if !passed {
-        println!("{report}");
-        return Ok(false);
+        return Ok((false, report));
     }
+    publish(&dir, out)?;
+    Ok((true, report))
+}
+
+pub(crate) fn publish(dir: &Path, out: &Path) -> std::io::Result<()> {
     #[cfg(any(target_os = "linux", target_vendor = "apple"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
-        renameat_with(CWD, &dir, CWD, out, RenameFlags::NOREPLACE)?;
+        renameat_with(CWD, dir, CWD, out, RenameFlags::NOREPLACE)?;
     }
     #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-    fs::rename(&dir, out)?;
-    println!("{report}");
-    Ok(true)
+    fs::rename(dir, out)?;
+    Ok(())
 }
