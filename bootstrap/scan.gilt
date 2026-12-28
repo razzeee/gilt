@@ -40,7 +40,7 @@ program {
                                     if i < length && ((byte(i) == 61 && (c == 33 || (c >= 60 && c <= 62))) || (byte(i) == 62 && (c == 45 || c == 61)) || (byte(i) == c && (c == 38 || c == 124))) {
                                         i = i + 1;
                                     } else {
-                                        let common = c == 33 || c == 37 || (c >= 40 && c <= 45) || c == 47 || c == 58 || c == 59 || c == 60 || c == 62 || c == 123 || c == 125;
+                                        let common = c == 33 || c == 37 || (c >= 40 && c <= 47) || c == 58 || c == 59 || c == 60 || c == 62 || c == 123 || c == 125;
                                         let extra = (web && c == 63) || (runtime && (c == 61 || c == 91 || c == 93));
                                         if common == 0 && extra == 0 {
                                             event = 4;

@@ -1,12 +1,12 @@
 fn punctuation(byte: u8) -> u8
-    ensures (result == 1) == (byte == 40 || byte == 41 || byte == 123 || byte == 125 || byte == 58 || byte == 44 || byte == 59 || byte == 43 || byte == 45 || byte == 42 || byte == 47 || byte == 37 || byte == 60 || byte == 62 || byte == 33);
+    ensures (result == 1) == (byte == 40 || byte == 41 || byte == 123 || byte == 125 || byte == 58 || byte == 44 || byte == 59 || byte == 43 || byte == 45 || byte == 42 || byte == 46 || byte == 47 || byte == 37 || byte == 60 || byte == 62 || byte == 33);
     ensures (result == 2) == (byte == 63);
     ensures (result == 4) == (byte == 91 || byte == 93 || byte == 61);
     ensures result == 0 || result == 1 || result == 2 || result == 4;
 {
     if byte == 63 { 2 } else {
         if byte == 61 || byte == 91 || byte == 93 { 4 } else {
-            if (40 <= byte && byte <= 45) || (58 <= byte && byte <= 60) ||
+            if (40 <= byte && byte <= 46) || (58 <= byte && byte <= 60) ||
                 byte == 33 || byte == 37 || byte == 47 || byte == 62 ||
                 byte == 123 || byte == 125 { 1 } else { 0 }
         }

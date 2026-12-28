@@ -28,7 +28,11 @@ fn main() {
                 match ty {
                     Type::Bool => Value::Bool(value.parse().unwrap()),
                     Type::U64 | Type::U8 => Value::Number(value.parse::<u64>().unwrap().into()),
-                    Type::Int | Type::Option(_) | Type::Result(..) | Type::Enum(_) => {
+                    Type::Int
+                    | Type::Option(_)
+                    | Type::Result(..)
+                    | Type::Enum(_)
+                    | Type::Record(_) => {
                         panic!("unsupported entry type")
                     }
                 },

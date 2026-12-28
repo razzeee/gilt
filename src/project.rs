@@ -9,6 +9,7 @@ use std::{
     process::{Command, ExitCode},
 };
 mod bench;
+mod build;
 mod versioned;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -52,7 +53,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "verify",
         "--changed-since REF --reviewed-comments REF --trusted-ref REF --modular",
-        "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
+        "Check format, types, lint, examples and trusted contracts. Use --cli-version 2 verify [path] --trusted-ref REF for protected review.",
     ),
     ("doc", "", "Print module and function documentation."),
     (
@@ -168,6 +169,13 @@ impl Options {
                     | "--reviewed-comments"
                     | "--trusted-ref"
                     | "--target"
+                    | "--baseline"
+                    | "--out"
+                    | "--backend"
+                    | "--emit"
+                    | "--translation-timeout-ms"
+                    | "--require-replay"
+                    | "--replay-timeout-ms"
                     | "--samples"
                     | "--save"
                     | "--compare"
@@ -357,7 +365,11 @@ fn trusted_examples(
 
 fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
     let cases = syntax::parse(text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
-    if !cases.functions.is_empty() || !cases.enums.is_empty() || cases.tests.is_empty() {
+    if !cases.functions.is_empty()
+        || !cases.enums.is_empty()
+        || !cases.records.is_empty()
+        || cases.tests.is_empty()
+    {
         return Err(format!(
             "{} must contain only named tests and at least one test",
             path.display()
@@ -367,9 +379,13 @@ fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
     Ok(cases)
 }
 
-fn checked_program(source: &str) -> std::result::Result<syntax::Program, Diagnostic> {
+fn checked_program(source: &str, cmd: &str) -> std::result::Result<syntax::Program, Diagnostic> {
     let mut p = syntax::parse(source)?;
-    engine::validate(&mut p)?;
+    if matches!(cmd, "check" | "test" | "lint") {
+        engine::typecheck(&mut p)?;
+    } else {
+        engine::validate(&mut p)?;
+    }
     Ok(p)
 }
 
@@ -428,6 +444,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         return Ok(());
     }
     let verify = cmd == "verify";
+    let protected = verify && o.has("--cli-version");
     let test = cmd == "test" && o.has("--cli-version");
     let explicit = path.map(Path::canonicalize).transpose()?;
     let directory = explicit.as_deref().filter(|p| p.is_dir());
@@ -467,7 +484,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         if verify || test {
             examples = m.verify.examples;
         }
-        if verify {
+        if verify || (cmd == "build" && (directory.is_some() || path.is_none())) {
             deny = m.verify.deny_warnings;
             let trusted = root.join(&m.verify.contracts);
             if !trusted.is_file() {
@@ -560,12 +577,18 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     if test {
         return versioned::examples::run(&root, &files, examples.as_ref(), full, o, out);
     }
+    if cmd == "build" {
+        let project = (directory.is_some() || path.is_none()).then_some(&contracts);
+        return build::run(o, &root, &files, project, full, out);
+    }
     if verify {
-        out.status(
-            "scope",
-            if full { "project" } else { "selection" },
-            "selected",
-        );
+        if !protected {
+            out.status(
+                "scope",
+                if full { "project" } else { "selection" },
+                "selected",
+            );
+        }
         if full {
             for name in contracts
                 .keys()
@@ -610,6 +633,8 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     } else {
         symbolic::Verifier::new(&solver)
     };
+    let mut source_examples = versioned::examples::Counts::default();
+    let mut independent = versioned::examples::Counts::default();
     for file in files {
         let name = file
             .strip_prefix(&root)?
@@ -645,7 +670,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             }
         }
-        let p = match checked_program(&source) {
+        let p = match checked_program(&source, cmd) {
             Ok(p) => p,
             Err(d) => {
                 complete = false;
@@ -725,30 +750,51 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             );
         }
         if verify {
-            run_examples(&p, name, &source, out);
-            if let Some(paths) = &examples {
-                if let Some(path) = paths.get(name) {
-                    let trusted = root.join(path);
-                    if path.is_absolute()
-                        || !trusted.is_file()
-                        || trusted.is_symlink()
-                        || !trusted.canonicalize()?.starts_with(&root)
-                        || trusted.canonicalize()? == file
-                    {
-                        return Err(
-                            format!("expected a separate trusted example file for {name}").into(),
-                        );
-                    }
-                    trusted_examples(&root, path, tree, name, &p, out)?;
-                } else {
-                    out.status("missing-trusted-examples", name, "failed")
+            if protected {
+                if p.tests.is_empty() {
+                    out.status("missing-source-examples", name, "failed");
                 }
+                source_examples.evaluate(&p, name, &source, "source", o, out);
+            } else {
+                run_examples(&p, name, &source, out);
+            }
+            if let Some(path) = examples.as_ref().and_then(|paths| paths.get(name)) {
+                let trusted = root.join(path);
+                if path.is_absolute()
+                    || !trusted.is_file()
+                    || trusted.is_symlink()
+                    || !trusted.canonicalize()?.starts_with(&root)
+                    || trusted.canonicalize()? == file
+                {
+                    return Err(
+                        format!("expected a separate trusted example file for {name}").into(),
+                    );
+                }
+                if protected {
+                    let text = protected_text(&root, path, tree)?;
+                    independent.evaluate_file(path, &text, &p, name, o, out)?;
+                } else {
+                    trusted_examples(&root, path, tree, name, &p, out)?;
+                }
+            } else if protected || examples.is_some() {
+                out.status("missing-trusted-examples", name, "failed")
             }
             let Some(snapshot) = contracts.get(name) else {
                 out.status("missing-contract", name, "failed");
                 out.status("proof", name, "blocked");
                 continue;
             };
+            if protected {
+                if let Err(d) = baseline::compare(&p, &snapshot.to_string()) {
+                    out.diagnostic(name, &source, &d, false);
+                    out.status("baseline", name, "failed");
+                    out.status("proof", name, "blocked");
+                } else {
+                    out.status("baseline", name, "passed");
+                    versioned::prove(name, &source, &p, &mut verifier, out);
+                }
+                continue;
+            }
             let proof = verifier
                 .prove_functions(&source, Some(&snapshot.to_string()))
                 .report;
@@ -827,6 +873,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         if cmd == "bench" && out.exit == 0 {
             benchmarks.finish(o)?
         }
+    }
+    if protected {
+        source_examples.report("source", out);
+        independent.report("independent", out);
     }
     Ok(())
 }

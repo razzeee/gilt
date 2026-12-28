@@ -113,6 +113,11 @@ Use `gilt workspace` for modules with imports.
   `gilt explain missing-postcondition` for an example. Set
   `lint.denyImplementationComments` or `lint.denyComments` in the manifest
   to enforce a project policy.
+- `gilt --cli-version 2 verify --trusted-ref REF [path]` requires a
+  reviewed Git revision at either scope. Each selected project source
+  needs a contract snapshot, a source test and independent tests in
+  `verify.examples`. Check `scope`, `source` and skipped rows before
+  reporting coverage. Keep the revision fixed while testing a patch.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
   object keyed by project-relative source paths. Each value is an
@@ -168,6 +173,16 @@ Use `gilt verify --reviewed-comments REF` or `gilt lint --reviewed-comments REF`
 to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
+
+## Run a named record example
+
+With the production compiler, run `gilt samples examples/inventory_item.gilt`.
+Declare `record Item { sku: u64, count: u8 }` before functions and tests. Construct
+`Item { count: 5, sku: 300 }`, read `item.count` and return a copy with
+`Item { count: 6, ..item }`. Supply each field once or copy the remaining
+fields from the same record type. Fields accept `u8`, `u64` and `bool`.
+Project `check` checks the types and project `test` runs the examples.
+Pure records do not yet support proofs, exports or the standalone compiler.
 
 ## Handle missing values and errors
 
@@ -529,6 +544,12 @@ Runtime checks remain.
   when the implementation and its contract share the same off-by-one error.
 - For native validation, `gilt native-check FILE --out NEW_DIRECTORY`
   compares GCC output with the interpreter for supported finite inputs.
+- With the Cargo compiler, `gilt --cli-version 2 build --target web --out app`
+  builds each project source against its entry in the project contracts.
+  For one file, pass its path and `--baseline FILE`. Use `--json` or
+  `--jsonl` to match each artifact's SHA-256, target and entry points to
+  its source. Check `source-proof`, `certificate-replay` and
+  `executable-validation` separately. A skipped check supplies no evidence.
 - Run `gilt build --list-targets` to check output kinds, backends and
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.

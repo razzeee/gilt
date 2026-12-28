@@ -8,14 +8,14 @@ use std::{
 };
 
 #[derive(Default)]
-struct Counts {
+pub(in crate::project) struct Counts {
     selected: usize,
     failed: usize,
     filtered: usize,
 }
 
 impl Counts {
-    fn evaluate(
+    pub(in crate::project) fn evaluate(
         &mut self,
         p: &syntax::Program,
         name: &str,
@@ -48,7 +48,32 @@ impl Counts {
         }
     }
 
-    fn report(self, kind: &str, out: &mut Output) {
+    pub(in crate::project) fn evaluate_file(
+        &mut self,
+        path: &Path,
+        text: &str,
+        p: &syntax::Program,
+        name: &str,
+        opts: &Options,
+        out: &mut Output,
+    ) -> Result<()> {
+        let id = path.to_str().ok_or("expected UTF-8 path")?;
+        out.event(json!({"phase":"independent", "id":id, "status":"selected",
+            "source":name, "detail":format!("Examples for {name}")}));
+        let mut cases = parse_examples(path, text)?;
+        cases.functions.clone_from(&p.functions);
+        cases.enums.clone_from(&p.enums);
+        cases.records.clone_from(&p.records);
+        if let Err(d) = engine::typecheck(&mut cases) {
+            out.diagnostic(id, text, &d, false);
+            out.status("test", id, "blocked");
+        } else {
+            self.evaluate(&cases, id, text, "independent", opts, out);
+        }
+        Ok(())
+    }
+
+    pub(in crate::project) fn report(self, kind: &str, out: &mut Output) {
         let Self {
             selected,
             failed,
@@ -85,7 +110,7 @@ pub(in crate::project) fn run(
             .to_str()
             .ok_or("expected UTF-8 path")?;
         let text = fs::read_to_string(file)?;
-        let p = match checked_program(&text) {
+        let p = match checked_program(&text, "test") {
             Ok(p) => p,
             Err(d) => {
                 out.diagnostic(name, &text, &d, false);
@@ -110,19 +135,8 @@ pub(in crate::project) fn run(
             {
                 return Err(format!("expected a separate example file for {name}").into());
             }
-            let id = path.to_str().ok_or("expected UTF-8 path")?;
-            out.event(json!({"phase":"independent", "id":id, "status":"selected",
-                "source":name, "detail":format!("Examples for {name}")}));
             let text = fs::read_to_string(input)?;
-            let mut cases = parse_examples(path, &text)?;
-            cases.functions = p.functions;
-            cases.enums = p.enums;
-            if let Err(d) = engine::validate(&mut cases) {
-                out.diagnostic(id, &text, &d, false);
-                out.status("test", id, "blocked");
-                continue;
-            }
-            independent.evaluate(&cases, id, &text, "independent", opts, out);
+            independent.evaluate_file(path, &text, &p, name, opts, out)?;
         }
     }
     if source.selected + independent.selected == 0 && (opts.has("--filter") || opts.has("--exact"))

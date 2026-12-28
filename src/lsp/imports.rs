@@ -263,6 +263,9 @@ pub(super) struct Signatures(Vec<String>);
 
 impl Signatures {
     pub fn validate(&self, program: &mut syntax::Program) -> Result<(), crate::Diagnostic> {
+        if self.0.is_empty() && !program.records.is_empty() {
+            return crate::engine::typecheck(program);
+        }
         workspace_manifest::validate(program, self.0.iter().map(String::as_str))
     }
 }

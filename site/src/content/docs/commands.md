@@ -62,6 +62,33 @@ The limit is 65,536 possible inputs per function before preconditions
 filter them. A larger domain leaves the check incomplete with exit 3.
 The original file command keeps its JSON v1 report and exit codes.
 
+## Verify against a reviewed revision
+
+Start in an empty directory with Git configured. Review the generated
+contract and independent examples before committing them.
+
+```sh
+git init
+gilt init
+touch tests/.gitkeep
+git add gilt.json contracts.json expected.gilt src/main.gilt tests/.gitkeep
+git commit -m "Require matches_byte to accept only seven"
+base=$(git rev-parse HEAD)
+gilt --cli-version 2 verify --trusted-ref "$base" src/main.gilt
+gilt --cli-version 2 verify --trusted-ref "$base" --jsonl
+```
+
+Keep `base` outside the candidate's control. The first review covers one
+file. The second covers the project. Both should pass with one source
+example and three independent examples. Each selected file needs both kinds.
+The `protected` policy checks formatting, types, configured lint rules,
+examples, exact contract agreement and symbolic proofs. The manifest,
+contract snapshots and selected independent examples must match the Git tree.
+
+Read `scope` and `source` before relying on a passing result. The skipped
+rows list exhaustive enumeration, bounded exploration, certificate replay
+and executable validation. A passing source proof still relies on Z3.
+
 ## Prove contracts without running examples
 
 ```sh
@@ -106,6 +133,29 @@ with the legacy file command. To enumerate before running both groups:
 ```sh
 gilt exhaustive src/main.gilt && gilt --cli-version 2 test src/main.gilt
 ```
+
+## Identify what a build checked
+
+Run this in a fresh `gilt init` project with the Cargo compiler and Z3:
+
+```sh
+gilt --cli-version 2 build --target web --out app --json
+sha256sum app/src/main.gilt/program.mjs
+```
+
+Compare the digest with the `artifact` row for `src/main.gilt`. The module
+exports `matches_byte`. The build checks the source examples and proves the
+source contract against the project baseline. It skips certificate replay
+and executable validation. The digest identifies the module, but the proof
+alone cannot tell you whether the JavaScript implements the contract.
+
+For one file, supply its own reviewed baseline with `--baseline FILE`.
+The output directory must be new. Project builds put each source's outputs
+under its relative path and publish them together after all checks pass.
+Use `--jsonl` to stream results. A single source can require a Boolean
+certificate with `--require-replay FILE`. For supported Linux x86-64 native
+executables, use `--backend direct` or `--backend llvm` with
+`--require-translation-validation`. Unsupported checks block publication.
 
 ## Verify an edit in Neovim
 
@@ -923,6 +973,12 @@ one input to the executable. They do not prove the generated code correct.
 `samples` runs the seven named examples without Z3. It checks the calls in
 the examples and reports a failed test's name and expression byte range.
 Use the production compiler for exhaustive single-file `check` and `test`.
+
+The production compiler can also run `gilt samples examples/inventory_item.gilt`.
+This example checks that `Item { count: item.count + 1, ..item }` keeps the
+SKU and leaves the original count unchanged. Project `check` checks record
+types and project `test` runs examples. The standalone compiler, exhaustive
+checks, proofs and exports do not support pure records yet.
 
 ### Run functions with a standalone stage
 
