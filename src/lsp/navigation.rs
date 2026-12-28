@@ -128,6 +128,7 @@ fn function_request(
         match scalar {
             syntax::Scalar::U8 => value.push_str(" (0 through 255)"),
             syntax::Scalar::U16 => value.push_str(" (0 through 65535)"),
+            syntax::Scalar::I8 => value.push_str(" (-128 through 127)"),
             syntax::Scalar::U32 => value.push_str(" (0 through 4294967295)"),
             syntax::Scalar::U64 => value.push_str(" (0 through 18446744073709551615)"),
             syntax::Scalar::Bool => value.push_str(" (false or true)"),

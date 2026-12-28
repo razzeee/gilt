@@ -8,6 +8,7 @@ pub use records::{Field, Record, RecordExpr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
+    I8,
     U8,
     U16,
     U32,
@@ -18,6 +19,7 @@ pub enum Scalar {
 impl From<Scalar> for Type {
     fn from(s: Scalar) -> Self {
         match s {
+            Scalar::I8 => Self::I8,
             Scalar::U8 => Self::U8,
             Scalar::U16 => Self::U16,
             Scalar::U32 => Self::U32,
@@ -59,6 +61,7 @@ impl Case {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
+    I8,
     U8,
     U16,
     U32,
@@ -75,6 +78,7 @@ pub enum Type {
 impl Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::I8 => "i8",
             Self::U8 => "u8",
             Self::U16 => "u16",
             Self::U32 => "u32",
@@ -101,6 +105,7 @@ impl Type {
         let name = |t: Scalar| Self::from(t).name_with(records, enums, shadowed);
         match self {
             Self::Record(id) => records[id].name.clone(),
+            Self::I8 if shadowed("i8") => "int8".into(),
             Self::U16 if shadowed("u16") => "uint16".into(),
             Self::U32 if shadowed("u32") => "uint32".into(),
             Self::Option(t) => format!("Option<{}>", name(t)),
@@ -111,6 +116,7 @@ impl Type {
 
     pub(crate) fn scalar(self) -> Option<Scalar> {
         match self {
+            Self::I8 => Some(Scalar::I8),
             Self::U8 => Some(Scalar::U8),
             Self::U16 => Some(Scalar::U16),
             Self::U32 => Some(Scalar::U32),
@@ -132,8 +138,21 @@ impl Type {
         matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
     }
 
+    pub(crate) fn is_integer(self) -> bool {
+        self == Self::I8 || self.is_unsigned()
+    }
+
+    pub(crate) fn minimum(self) -> BigInt {
+        if self == Self::I8 {
+            i8::MIN.into()
+        } else {
+            0.into()
+        }
+    }
+
     pub fn maximum(self) -> Option<BigInt> {
         match self {
+            Self::I8 => Some(i8::MAX.into()),
             Self::U8 => Some(255.into()),
             Self::U16 => Some(u16::MAX.into()),
             Self::U32 => Some(u32::MAX.into()),
@@ -157,6 +176,7 @@ pub enum Kind {
     Bool(bool),
     Name(String),
     Not(Box<Expr>),
+    Neg(Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
@@ -198,6 +218,7 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    pub first_signed: Option<std::ops::Range<usize>>,
     pub first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
     pub generic_functions: Vec<std::ops::Range<usize>>,
     pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
@@ -208,6 +229,18 @@ pub struct Program {
 }
 
 impl Program {
+    pub(crate) fn reject_signed(&self, operation: &str) -> Result<(), Diagnostic> {
+        if let Some(span) = &self.first_signed {
+            return Err(Diagnostic::new(
+                "unsupported",
+                format!("{operation} does not support signed arithmetic (`i8`)"),
+                span.start,
+                span.end,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn reject_uncompiled_integers(&self, operation: &str) -> Result<(), Diagnostic> {
         if let Some((ty, span)) = &self.first_uncompiled_integer {
             return Err(Diagnostic::new(
@@ -402,6 +435,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
         generics: Default::default(),
         alias: None,
         first_uncompiled_integer: None,
+        first_signed: None,
         scalars: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
@@ -581,6 +615,7 @@ fn reference_scan(
 struct Parser<'a> {
     declared: BTreeSet<String>,
     first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
+    first_signed: Option<std::ops::Range<usize>>,
     alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
     generics: generics::Generics,
@@ -688,9 +723,10 @@ impl<'a> Parser<'a> {
     fn scalar(&mut self) -> Result<Scalar, Diagnostic> {
         let ty = match self.token().text {
             "boolean" if self.web => Scalar::Bool,
-            "byte" | "uint8" | "uint16" | "uint32" | "uint64" if !self.web => {
+            "byte" | "uint8" | "uint16" | "uint32" | "uint64" | "int8" if !self.web => {
                 let token = *self.token();
                 let scalar = match token.text {
+                    "int8" => Scalar::I8,
                     "uint16" => Scalar::U16,
                     "uint32" => Scalar::U32,
                     "uint64" => Scalar::U64,
@@ -702,15 +738,19 @@ impl<'a> Parser<'a> {
                 scalar
             }
             "u8" => Scalar::U8,
+            "i8" if !self.web => Scalar::I8,
             "u16" if !self.web => Scalar::U16,
             "u32" if !self.web => Scalar::U32,
             "u64" => Scalar::U64,
             "bool" if !self.web => Scalar::Bool,
             _ if self.web => return Err(self.error("expected `u8`, `u64`, or `bool`")),
-            _ => return Err(self.error("expected `u8`, `u16`, `u32`, `u64`, or `bool`")),
+            _ => return Err(self.error("expected `i8`, `u8`, `u16`, `u32`, `u64`, or `bool`")),
         };
         let token = self.take();
-        if matches!(ty, Scalar::U16 | Scalar::U32) {
+        if ty == Scalar::I8 {
+            self.first_signed.get_or_insert(token.start..token.end());
+        }
+        if matches!(ty, Scalar::I8 | Scalar::U16 | Scalar::U32) {
             self.first_uncompiled_integer
                 .get_or_insert((ty.into(), token.start..token.end()));
         }
@@ -804,6 +844,7 @@ impl<'a> Parser<'a> {
         }
         program.records = self.records;
         program.first_uncompiled_integer = self.first_uncompiled_integer;
+        program.first_signed = self.first_signed;
         program.enums = self.enums;
         program.check_layouts()?;
         if let Some(info) = format {
@@ -933,6 +974,17 @@ impl<'a> Parser<'a> {
             "true" => Kind::Bool(true),
             "false" => Kind::Bool(false),
             "!" => Kind::Not(Box::new(self.expr(7)?)),
+            "-" if !self.web => {
+                self.first_signed.get_or_insert(token.start..token.end());
+                self.first_uncompiled_integer
+                    .get_or_insert((Type::I8, token.start..token.end()));
+                let decimal = self.token().text.starts_with(|c: char| c.is_ascii_digit());
+                let inner = self.expr(7)?;
+                match inner.kind {
+                    Kind::Number(n) if decimal && n != BigInt::ZERO => Kind::Number(-n),
+                    _ => Kind::Neg(Box::new(inner)),
+                }
+            }
             "match" if !self.web && self.starts_match() => self.match_expr()?,
             "(" => {
                 let expr = self.expr(0)?;
@@ -1092,7 +1144,7 @@ impl Display for Expr {
         match &self.kind {
             Kind::Record(record) => record.fmt(f),
             Kind::Field(value, field) => {
-                if matches!(value.kind, Kind::If(..) | Kind::Not(_)) {
+                if matches!(value.kind, Kind::If(..) | Kind::Not(_) | Kind::Neg(_)) {
                     write!(f, "({value}).{}", field.name)
                 } else {
                     write!(f, "{value}.{}", field.name)
@@ -1122,6 +1174,7 @@ impl Display for Expr {
                 f.write_str(" }")
             }
             Kind::Not(e) => write!(f, "!({e})"),
+            Kind::Neg(e) => write!(f, "-({e})"),
             Kind::Binary(op, a, b) => write!(f, "({a} {op} {b})"),
             Kind::If(c, a, b) => write!(f, "if {c} {{ {a} }} else {{ {b} }}"),
             Kind::Call(n, args) => write!(
@@ -1246,7 +1299,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let hint = info.alias.map(|span| {
         Diagnostic::new(
             "format-type",
-            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, `u32` for `uint32`, and `u64` for `uint64`",
+            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, `u32` for `uint32`, `u64` for `uint64`, and `i8` for `int8`",
             span.start,
             span.end,
         )
