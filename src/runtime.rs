@@ -16,6 +16,7 @@ enum Expr {
     Var(String),
     Index(String, Box<Expr>, usize),
     BufferIndex(String, Box<Expr>),
+    BufferSize(String, &'static str),
     Offset(Box<Expr>, String),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
@@ -30,6 +31,7 @@ impl Display for Expr {
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, len) => write!(f, "v_{n}[checked({i},{len})]"),
             Self::BufferIndex(n, i) => write!(f, "v_{n}[checked({i},len_{n})]"),
+            Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
             Self::Call(op, a, None) => write!(f, "{op}({a})"),
             Self::Call(op, a, Some(text)) => write!(f, "{op}({a},{})", c_string(text)),
@@ -119,6 +121,7 @@ enum Access {
     Read,
     Write,
     Move,
+    Resize,
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +146,7 @@ impl View {
             Access::Read => "read from",
             Access::Write => "write to",
             Access::Move => "move",
+            Access::Resize => "resize",
         };
         let mut context = String::new();
         if repeated {
@@ -639,7 +643,7 @@ impl Parser<'_> {
         Ok((yes, no))
     }
     fn check_buffer(&self, name: &str) -> Parsed<()> {
-        if !self.buffers.iter().any(|n| n == name) {
+        if !self.vars.contains_key(name) || !self.buffers.iter().any(|n| n == name) {
             return Err(self.error("expected a buffer owner"));
         }
         if let Some(site) = self.moved.get(name) {
@@ -684,6 +688,48 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         Ok((code, Step::Buffer))
     }
 
+    fn resize_buffer(&mut self, op: &str, at: usize) -> Parsed<(String, Step)> {
+        if self.captured.is_some() {
+            return Err(self.error("parallel files cannot resize buffers"));
+        }
+        self.i += 2;
+        let name = self.peek().to_owned();
+        let site = self.tokens[self.i].start;
+        self.check_buffer(&name)?;
+        self.i += 1;
+        self.expect(",")?;
+        let value = self.expr(1)?;
+        self.expect(")")?;
+        self.access(&name, site, Access::Resize)?;
+        if op == "truncate" {
+            self.expect(";")?;
+            return Ok((
+                format!("{{U limit={value}; if(limit<len_{name}) len_{name}=limit;}}"),
+                Step::Buffer,
+            ));
+        }
+        let (yes, no) = self.branches(at, None)?;
+        let no = no.ok_or_else(|| self.error("expected `else` for buffer growth failure"))?;
+        let (prepare, extra, append) = if op == "append" {
+            (
+                format!("U item=checked({value},256);"),
+                "1".to_owned(),
+                format!("v_{name}[len_{name}++]=item;"),
+            )
+        } else {
+            (String::new(), value.to_string(), String::new())
+        };
+        let code = format!(
+            "{{{prepare}
+if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
+    {append}
+    {}
+}} else {} }}",
+            yes.code, no.code
+        );
+        Ok((code, Step::Buffer))
+    }
+
     fn statement(&mut self) -> Parsed<(String, Step)> {
         let at = self.tokens[self.i].start;
         if self.tokens.get(self.i + 1).is_some_and(|t| t.text == "(")
@@ -719,6 +765,11 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         }
         if op == "spawn" && !matches!(self.tokens[self.i + 1].text, "=" | "[") {
             return self.spawn_task();
+        }
+        if matches!(op.as_str(), "append" | "reserve" | "truncate")
+            && self.tokens[self.i + 1].text == "("
+        {
+            return self.resize_buffer(&op, at);
         }
         if op == "budget" && self.tokens[self.i + 1].text == "(" {
             if self.depth != 1 || self.budget {
@@ -1342,6 +1393,18 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(Expr::Number(self.number()?));
         }
         let op = self.peek().to_owned();
+        if matches!(op.as_str(), "len" | "capacity") && self.tokens[self.i + 1].text == "(" {
+            self.i += 2;
+            let name = self.peek().to_owned();
+            self.check_buffer(&name)?;
+            self.access(&name, self.tokens[self.i].start, Access::Read)?;
+            self.i += 1;
+            self.expect(")")?;
+            return Ok(Expr::BufferSize(
+                name,
+                if op == "len" { "len" } else { "cap" },
+            ));
+        }
         if matches!(
             op.as_str(),
             "byte" | "length" | "find" | "matches" | "line_number"

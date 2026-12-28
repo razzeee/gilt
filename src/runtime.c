@@ -39,6 +39,20 @@ static _Noreturn void fail(const char *msg) {
     exit(2);
 }
 static U checked(U i,U n) { if(i>=n) fail("index out of range"); return i; }
+static int reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
+    if(extra>UINT64_MAX-len) return 0;
+    U need=len+extra;
+    if(need<=*cap) return 1;
+    if(need>*remaining || need>SIZE_MAX) return 0;
+    uint8_t *next=calloc(need,1);
+    if(!next) return 0;
+    if(len) memcpy(next,*data,len);
+    free(*data);
+    *remaining=*remaining-need+*cap;
+    *data=next;
+    *cap=need;
+    return 1;
+}
 #ifdef GILT_TABLES
 typedef struct { U **pages; size_t count; } Table;
 static U *cell(Table *table,U i) {

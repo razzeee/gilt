@@ -1398,6 +1398,31 @@ handles a capacity above the remaining budget or an allocator failure.
 Leaving the success block releases its storage, including on `return;`.
 Dynamic buffers do not support `--verify` or `--backend direct`.
 
+To retry a smaller request, run this example:
+
+```sh
+cat > grow.gilt <<'EOF'
+program {
+    budget(5);
+    buffer b[2,2] {
+        reserve(b,2) {} else {
+            print(len(b));
+            append(b,42) { print(b[2]); } else { return; }
+        }
+        truncate(b,1);
+        print(capacity(b));
+    } else { return; }
+}
+EOF
+gilt runtime grow.gilt --backend c --out grow
+./grow/program
+```
+
+The program prints `2`, `42` and `3`. Reserving two more bytes requires
+six bytes during the copy: two for the old buffer and four for the new one.
+The failed request leaves the length at two. Appending one byte fits the
+five-byte budget. Truncation keeps the new capacity of three.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:

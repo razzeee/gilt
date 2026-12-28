@@ -676,6 +676,11 @@ After the last slice use, `let next = move(b);` transfers ownership.
 Use `b = move(next);` to restore `b` before reading it again. The current
 owner releases storage on block exit or return. For an independent copy
 use `buffer other = copy(b) { other[0] = 1; } else { print("refused"); }`.
+After the last slice use, `reserve(b,3) {} else { return; }` makes room
+for three more bytes. `append(b,42) {} else { return; }` adds one byte.
+Growth charges both allocations during the copy. On refusal, `len(b)`,
+`capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
+one byte without reducing capacity.
 Use fixed buffers for `--verify` and `--backend direct`.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
