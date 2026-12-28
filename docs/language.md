@@ -41,6 +41,15 @@ and includes later loop iterations, starting with the loop condition.
 returns can reuse the owner even if the other branch reads the slice
 after the `if`. You cannot return from a parallel `files` block.
 
+Use `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
+to select a range. The native C runtime evaluates `flag` once and evaluates
+only the selected start and count, once each. Both owners stay protected
+until the last use. Inside the block, `s = b[0,1];` replaces the borrow.
+After a branch, the compiler checks every range that can reach the next
+use. A replacement owner must already be in scope when `s` opens. Close
+any slices derived from `s` before reassigning it. Selection and
+reassignment are outside the `--verify` subset.
+
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
 It prints `AB`. Moving the write of `66` before the header read causes a

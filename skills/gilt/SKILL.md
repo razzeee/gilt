@@ -781,6 +781,13 @@ You can open another slice of the same buffer if their ranges are disjoint.
 Slices of the same parent can overlap only if both are shared.
 `slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
 to `header`. A shared parent allows only shared slices.
+
+In ordinary native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
+evaluates only the chosen range. Keep both owners available until the last
+use. Reassign with `s = b[0,1];` inside the block after closing any derived
+slices. The new owner must be in scope when `s` opens. `--verify` rejects
+selection and reassignment.
+
 You can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.
 An exclusive slice also blocks owner reads until its last use. A store
