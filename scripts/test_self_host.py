@@ -2477,6 +2477,43 @@ process.on('beforeExit', () => {
             self.skipTest("build the reference with cargo build --locked --bin gilt")
         return binary.resolve()
 
+    def test_installed_comparison_retains_boundary_failure(self):
+        reference = self.reference()
+        with reference.open("rb") as binary:
+            digest = hashlib.file_digest(binary, "sha256").hexdigest()
+        rejected = run("python3", ROOT / "scripts/compare_installed.py", reference,
+                       self.tool, "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn("SHA-256 mismatch", rejected.stderr)
+        self.assertFalse(self.out.exists())
+        result = run("python3", ROOT / "scripts/compare_installed.py", reference,
+                     self.tool, "--sha256", digest, "--out", self.out, cwd=self.work)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(self.out.read_text())
+        self.assertEqual(report["production_sha256"], digest)
+        self.assertIn("if x == 255 { 0 }", report["input"])
+        cases = report["cases"]
+        self.assertEqual(cases["check boundary.gilt --edition 1 --json"]["status"], "passing")
+        failed = cases["check boundary.gilt --json"]
+        self.assertEqual(failed["status"], "failing")
+        production = failed["production"]
+        self.assertEqual(production["argv"], [str(reference), "check", "boundary.gilt", "--json"])
+        self.assertEqual(production["exit"], 1)
+        self.assertEqual(production["stderr"], "")
+        evidence = json.loads(production["stdout"])
+        self.assertEqual(evidence["diagnostics"][0]["counterexample"], {"x": 255})
+        self.assertEqual(failed["installed"]["exit"], 2)
+        self.assertIn("exhaustive check", failed["installed"]["stderr"])
+        self.assertEqual(failed["installed"]["stdout"], "")
+        inventory = report["inventory"]
+        self.assertEqual(inventory["production"]["check FILE --json"], "failing")
+        self.assertEqual(inventory["production"]["check FILE --edition 1 --json"], "passing")
+        self.assertEqual(inventory["production"]["check FILE"], "untested")
+        self.assertEqual(inventory["targets"]["native sharedlib direct"], "untested")
+        self.assertEqual(inventory["rejections"]["web exe"], "untested")
+        self.assertEqual(inventory["standalone"]["rebuild OUTPUT"], "untested")
+        self.assertEqual(inventory["standalone"]["-h"], "untested")
+
     def test_transfer_policy_on_both_compilers(self):
         reference = self.reference()
         record = ROOT / "examples/transfer_result.gilt"
