@@ -75,6 +75,12 @@ Run `gilt samples lookup.gilt`. The tests distinguish a stored zero from
 a missing key. Remove `<u8>` from a call to see where gilt requires an
 explicit type argument.
 
+Run `GILT_SPECIALIZATION_LIMIT=3 gilt samples lookup.gilt`. Both calls
+share `lookup<u8>`, `Entry<u8>` and `Lookup<u8>`. Lower the limit to `2`
+to see which expansion requests the third instance. The limit applies
+separately to concrete uses and generic declaration checks. The compiler
+allows up to 256 instances in total.
+
 ## Choose type checking or exhaustive checking
 
 Run these commands in the project created by `gilt init`:

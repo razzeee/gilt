@@ -324,6 +324,14 @@ fields. Comparing two `T` values directly also fails because a caller could
 pass `Option<u8>`, which requires `match`. The compiler checks the declaration
 even if no caller uses it.
 
+Repeated uses of the same declaration with the same type arguments share
+one specialization per parse. `GILT_SPECIALIZATION_LIMIT` accepts 1 through
+256. It limits concrete instances and declaration checks separately. The
+combined limit remains 256. When a new instance would exceed either limit,
+the diagnostic shows the expansion chain at the use that requested it.
+`GILT_PROFILE` reports `parse.specializations` for concrete records, enums
+and functions, summed across parses.
+
 Use generics in `gilt samples`. Symbolic proofs, exports and the standalone
 compiler do not support generic functions.
 
