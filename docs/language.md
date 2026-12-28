@@ -16,7 +16,7 @@ as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `i8`, `u8`, `u16`, `u32`, `u64`, `bool`,
 `Option<T>` and `Result<T, E>`. Use `i8` for values from -128 through 127
-in interpreted examples and exhaustive checks. Symbolic proofs and compiled
+in interpreted examples, exhaustive checks and symbolic proofs. Compiled
 targets reject `i8` and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
