@@ -286,6 +286,73 @@ fn json_validates_before_finishing_and_preserves_tokens() {
 }
 
 #[test]
+#[ignore = "requires Z3 and GCC"]
+fn owner_writes_after_the_last_slice_read_produce_the_new_bytes() {
+    for file in ["app.gilt", "app.proof"] {
+        for mode in ["shared ", ""] {
+            let source = format!(
+                "program {{ bytes b[1]; b[0] = 65;
+                    slice {mode}header = b[0,1] {{
+                        emit(header[0]);
+                        b[0] = 66;
+                        emit(b[0]);
+                    }}
+                }}"
+            );
+            for verify in [false, true] {
+                let tmp = tempfile::tempdir().unwrap();
+                fs::write(tmp.path().join(file), &source).unwrap();
+                let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+                    .current_dir(tmp.path())
+                    .args(["runtime", file])
+                    .args(verify.then_some("--verify"))
+                    .args(["--out", "out"])
+                    .output()
+                    .unwrap();
+                assert!(build.status.success(), "{build:?}");
+                let output = execute(&tmp, b"", "");
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(output.stdout, b"AB");
+            }
+        }
+    }
+}
+
+#[test]
+fn owner_write_conflict_locates_the_borrow_write_and_later_read() {
+    for mode in ["shared ", ""] {
+        let source = format!(
+            "program {{ bytes b[1]; b[0] = 65;
+                slice {mode}header = b[0,1] {{
+                    b[0] = 66;
+                    emit(header[0]);
+                }}
+            }}"
+        );
+        let borrow = source.find("slice").unwrap();
+        let write = source.find("b[0] = 66").unwrap();
+        let read = source.find("header[0]").unwrap();
+        for error in [
+            gilt::runtime::emit(&source).unwrap_err(),
+            gilt::runtime::verify(&source).unwrap_err(),
+        ] {
+            assert_eq!((error.start, error.end), (write, write + 1));
+            assert!(error.message.contains("write to `b`"));
+            assert!(
+                error
+                    .message
+                    .contains(&format!("`header` borrowed at byte {borrow}"))
+            );
+            assert!(
+                error
+                    .message
+                    .contains(&format!("used again at byte {read}"))
+            );
+        }
+    }
+}
+
+#[test]
 fn disjoint_slices_agree_with_byte_sets() {
     let ranges: Vec<_> = (0..8)
         .flat_map(|i| (1..=8 - i).map(move |n| (i, n)))
