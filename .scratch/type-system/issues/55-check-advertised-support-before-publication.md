@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Match advertised capabilities with public invocations by compiler, dialect, command, target and ABI. Include a negative case per unsupported combination tested.
-- [ ] Fail a requested mixed build without changing prior outputs. Report source proof, execution, certificate replay and translation validation independently.
+- [x] Match advertised capabilities with public invocations by compiler, dialect, command, target and ABI. Include a negative case per unsupported combination tested.
+- [x] Fail a requested mixed build without changing prior outputs. Report source proof, execution, certificate replay and translation validation independently.
