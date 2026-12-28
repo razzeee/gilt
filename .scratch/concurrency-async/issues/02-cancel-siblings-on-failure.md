@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Join a scoped child task
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Schedule competing cancellation, success and failure decisions. Each child reaches exactly one terminal state.
-- [ ] The first unhandled failure cancels siblings before start or at suspension. Report outcomes in creation order and preserve the primary error.
+- [x] Schedule competing cancellation, success and failure decisions. Each child reaches exactly one terminal state.
+- [x] The first unhandled failure cancels siblings before start or at suspension. Report outcomes in creation order and preserve the primary error.
