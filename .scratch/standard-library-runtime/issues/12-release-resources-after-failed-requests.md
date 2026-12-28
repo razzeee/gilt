@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** blocked
+**Status:** ready-for-agent
 
 - [ ] Exercise limits on handles, allocations, pending bytes and outstanding transfers under small budgets.
 - [ ] Fail each stage of initialization and repeat early returns. Resource counts recover and each transferred handle closes once.

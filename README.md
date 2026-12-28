@@ -168,9 +168,30 @@ Check the archive and extract it from the checkout root:
 ```
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
-builds on the same runner before uploading the archive, checksum and
-`.tar.gz.json` manifest. The manifest records the compiler host, Rust and
-Cargo versions, Git revision, `Cargo.lock` digest, runtime libraries and
+builds on one runner. A different user builds a third archive on a fresh
+runner. Leave `review` blank to run both builds on the first runner and
+the independent build without transferring files or comparing across hosts.
+With a review, each runner checks its archive against the reviewed digest
+and notices before upload. The comparison job checks the first archive
+again before uploading `gilt-linux`.
+
+Only a successful comparison qualifies the `gilt-linux` workflow
+artifact for that revision, toolchain and archive digest. The intermediate
+build artifacts alone establish no agreement. To compare two downloaded
+builds with their adjacent `.tar.gz.json` manifests, run:
+
+```sh
+python3 scripts/compare_linux.py first/*.tar.gz rebuilt/*.tar.gz
+```
+
+The command requires identical unsigned archives and manifests. It reports
+the first differing tar entry or a difference in the archive encoding.
+Append `--attestations first.statement rebuilt.statement` to report external
+statement differences separately. This byte comparison does not authenticate
+the publisher.
+
+The manifest records the compiler host, Rust and Cargo versions,
+Git revision, `Cargo.lock` digest, runtime libraries and
 the minimum glibc version required by the binary's symbols. Install Z3
 separately for `gilt prove`.
 
@@ -182,9 +203,43 @@ including the `first` directory that the bootstrap command creates.
 python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
 ```
 
-The check compares each extracted entry with the manifest and runs
+Both manifest creation and verification reject files outside the package
+inventory and scan file contents for build paths, including the checkout,
+home and temporary directories. The check compares the archive and each
+extracted entry with the manifest and runs
 `gilt --version`. Only use it with trusted builds. The manifest and checksum
 do not authenticate the publisher.
+
+Run `python3 scripts/audit_evidence.py` separately in the checkout to list
+missing `evidence/` references in Markdown by file and line. Private trials
+may be absent. These reports do not block packaging. The audit compares
+SHA-256 digests of the evidence files before and after the scan and fails
+if any file changed, appeared or disappeared.
+
+Before distribution, review `licenses.txt` in the archive. This JSON file
+lists the project tools and sources, Cargo dependencies by version and
+license, and their notice texts. `linked` covers normal dependencies for
+the host. `build_only` includes build dependencies and procedural macros.
+Check the Rust runtime terms in `COPYRIGHT-library.html` separately.
+The manifest's system libraries and command prerequisites are external.
+
+Distribution is blocked until the project supplies `LICENSE-MIT` and
+`LICENSE-APACHE` for the declaration in `Cargo.toml`. A human reviewer must
+check that the grants cover the shipped files and resolve all obligations.
+Keep their decision in a separate JSON file with `reviewer`, `decision`,
+`archive_sha256`, `project_license` and an `unresolved` list. Run this in
+the original checkout with the same toolchain:
+
+```sh
+python3 scripts/linux_notices.py check dist/*.tar.gz review.json
+```
+
+The check requires `approved`, the exact archive digest, the declared
+license expression and an empty list of unresolved obligations. It compares
+the archived notices with local sources. It cannot authenticate the reviewer
+or decide whether the grants suffice. Supply the trusted record as the
+workflow's `review` input to upload the matching candidate, checksum and
+manifest. Public release requires separate authorization.
 
 Run the example with the packaged compiler, then bootstrap a compiler
 and use it to prove the example:
