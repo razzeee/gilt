@@ -8,6 +8,7 @@ use std::fmt::{self, Display};
 pub mod bounded;
 mod emitter;
 mod proof;
+mod tasks;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
 
 enum Expr {
@@ -74,6 +75,7 @@ enum Step {
     EmitByte(Expr),
     Lines(u64, Block),
     File,
+    Task,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
 }
@@ -179,6 +181,7 @@ struct Parser<'a> {
     json: bool,
     uses_json: bool,
     depth: usize,
+    tasks: tasks::Tasks,
 }
 
 type Parsed<T> = Result<T, Diagnostic>;
@@ -367,13 +370,14 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         json: false,
         uses_json: false,
         depth: 0,
+        tasks: tasks::Tasks::default(),
     };
     p.expect("program")?;
     let mut body = p.block()?;
     p.expect("")?;
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
-    if p.uses_json || !p.helpers.is_empty() {
+    if p.uses_json || !p.helpers.is_empty() || p.tasks.used {
         let mut definitions = String::new();
         if p.uses_json {
             definitions.push_str(include_str!("json.c"));
@@ -382,6 +386,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
             definitions += &format!("\nstatic void helper_{id}(FILE *sink) {}\n", helper.code);
             helper.code = String::new();
         }
+        definitions.push_str(&p.tasks.functions);
         runtime = runtime.replace("int main(", &format!("{definitions}\nint main("));
     }
     body.helpers = p.helpers;
@@ -389,7 +394,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         runtime.insert_str(0, "#define GILT_STDOUT\n");
     }
     body.code = format!(
-        "{regex}{}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
+        "{regex}{}{}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
         if p.parallel {
             "#define GILT_PARALLEL\n"
         } else {
@@ -397,6 +402,11 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         },
         if p.uses_files {
             "#define GILT_FILES\n"
+        } else {
+            ""
+        },
+        if p.tasks.used {
+            "#define GILT_TASKS\n"
         } else {
             ""
         },
@@ -533,6 +543,7 @@ impl Parser<'_> {
             code.push_str(&statement);
             code.push('\n');
         }
+        self.finish_scope(&mut code);
         self.vars = outer;
         self.bytes = outer_bytes;
         self.depth -= 1;
@@ -613,6 +624,15 @@ impl Parser<'_> {
             return Err(self.error("expected output, assertion, if or a call to an earlier helper"));
         }
         let op = self.peek().to_owned();
+        if op == "scope" && self.tokens[self.i + 1].text == "{" {
+            return self.task_scope();
+        }
+        if self.in_scope() && matches!(op.as_str(), "files" | "document" | "lines" | "matching") {
+            return Err(self.error("input readers cannot run inside a task scope"));
+        }
+        if op == "spawn" && !matches!(self.tokens[self.i + 1].text, "=" | "[") {
+            return self.spawn_task();
+        }
         if op == "budget" && self.tokens[self.i + 1].text == "(" {
             if self.depth != 1 || self.budget {
                 return Err(self.error("declare one buffer budget at program scope"));
@@ -634,6 +654,9 @@ impl Parser<'_> {
                 view.owner_access = None;
             }
             let mut code = String::new();
+            if self.in_scope() {
+                code += "drain_tasks();";
+            }
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
             }
@@ -845,6 +868,7 @@ Walk tree=walk({i}ULL);
             let name = self.peek().to_owned();
             if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 || self.vars.contains_key(&name)
+                || self.tasks.handles.contains_key(&name)
                 || reserved_variable(&name)
             {
                 return Err(self.error("expected a fresh variable name"));
@@ -1004,6 +1028,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 )
             } else {
                 self.expect("=")?;
+                if self.peek() == "join" && self.tokens[self.i + 1].text == "(" {
+                    return self.join_task(name);
+                }
                 let e = self.expr(1)?;
                 (0, format!("U v_{name}={e};"), Step::Init(name.clone(), e))
             };
@@ -1142,6 +1169,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.tasks.handles.contains_key(&name) {
+            return Err(self.error("task handle cannot be used as a scalar; use join"));
+        }
         let len = *self
             .vars
             .get(&name)

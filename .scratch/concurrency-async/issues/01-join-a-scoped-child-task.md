@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A cooperative child returns one typed result observed once by join or cleanup on normal and early exits.
-- [ ] Reject escaping handles and duplicate joins. Parent storage stays live until all children finish.
+- [x] A cooperative child returns one typed result observed once by join or cleanup on normal and early exits.
+- [x] Reject escaping handles and duplicate joins. Parent storage stays live until all children finish.

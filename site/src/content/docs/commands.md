@@ -1395,6 +1395,40 @@ handles a capacity above the remaining budget or an allocator failure.
 Leaving the success block releases its storage, including on `return;`.
 Dynamic buffers do not support `--verify` or `--backend direct`.
 
+### Join a scoped child
+
+Use the Cargo compiler with the default native backend:
+
+```sh
+cat > child.gilt <<'EOF'
+program {
+    let n = 40;
+    scope {
+        spawn answer(x = n) { return x + 2; }
+        spawn pending(y = n) { print(y); return y; }
+        n = 0;
+        let value = join(answer);
+        print(value);
+        if n == 0 { return; }
+    }
+}
+EOF
+gilt runtime child.gilt --out child
+./child/program
+```
+
+The program prints `42` and then `40`. Each spawn copies its `u64` input
+before the parent changes `n`. The single worker runs `answer` at its
+join. Before `return;` ends the program, it runs `pending` and discards
+its result. Normal scope exit and runtime errors also drain unjoined
+children in creation order. The first runtime error determines the message.
+
+A child can print, write or assert before returning one `u64`. Put each
+spawn and join directly inside the same scope. You cannot store a handle
+in a variable or join it twice. A scope allows up to 64 children and
+cannot nest with another scope or an input reader. Task scopes require
+runtime checks and do not support `--verify`.
+
 ### Run a numeric loop without GCC
 
 On Linux x86-64, the Cargo compiler can build a numeric `program` directly.

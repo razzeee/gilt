@@ -20,7 +20,8 @@
 - [Direct tail calls](examples/tail.gilt) use a decreasing parameter.
   The [backend tests](tests/tail.rs) exercise a million steps on small stacks.
 - The [Linux packaging workflow](.github/workflows/package.yml) compares two
-  clean builds on the same host and runs an example with the extracted binary.
+  clean builds on the same host and a third on a separate runner. It runs an
+  example with the extracted binary.
 
 ## Verification and language
 
