@@ -77,12 +77,24 @@ fn host_executable_is_the_default() {
 #[test]
 fn browser_json_rejects_malformed_declarations_before_emission() {
     let program = syntax::parse("fn keep(x: u8) -> u8 { x }").unwrap();
+    assert!(
+        web::views(
+            &program,
+            "json decode = { a:list(1,{b:list(1,{c:list(1,{d:list(1,{id:u8})})})}) };"
+        )
+        .is_ok()
+    );
     for bad in [
         "json keep = { id: u64 };",
         "json decode = { id: u64, id: string };",
         "json decode = { id: number };",
         "json decode = { };",
         "json decode = { id: u64,",
+        "json decode = { hits: list(0, { id: u64 }) };",
+        "json decode = { hits: list(2, string) };",
+        "json decode = { hits: list(2, { id: optional optional u8 }) };",
+        "json decode = { hits: list(2, { id: string(1048577) }) };",
+        "json decode = { a:list(1,{b:list(1,{c:list(1,{d:list(1,{e:list(1,{id:u8})})})})}) };",
     ] {
         let error = web::views(&program, bad).unwrap_err();
         assert!(error.contains("at byte"), "{bad}: {error}");
@@ -97,7 +109,8 @@ fn browser_json_decodes_exact_immutable_records() {
     let view = temp.path().join("bindings.gilt");
     fs::write(
         &view,
-        "json decodeHit = { title: string, active: bool, rank: u8, id: u64 };",
+        "json decodeHit = { title: string, active: bool, rank: u8, id: u64 };
+         json decodePage = { results: list(3, { title: optional nullable string(2), rank: optional u8 }), next: optional list(1, { id: nullable u64 }) };",
     )
     .unwrap();
     let out = temp.path().join("app");
@@ -121,7 +134,7 @@ fn browser_json_decodes_exact_immutable_records() {
         serde_json::from_slice(&fs::read(out.join("build.json")).unwrap()).unwrap();
     assert_eq!(
         manifest["runtime_only_json"],
-        serde_json::json!(["decodeHit"])
+        serde_json::json!(["decodeHit", "decodePage"])
     );
     let result = Command::new("node")
         .current_dir(out)
@@ -130,7 +143,34 @@ fn browser_json_decodes_exact_immutable_records() {
             "-e",
             r#"
             import assert from 'node:assert/strict';
-            import {decodeHit} from './program.mjs';
+            import {decodeHit, decodePage} from './program.mjs';
+            const page = decodePage('{"results":[{},{"title":null},{"title":""}]}');
+            assert.deepEqual(page.results, [{}, {title:null}, {title:''}]);
+            assert(Object.isFrozen(page.results) && page.results.every(Object.isFrozen));
+            assert.deepEqual(decodePage('{"results":[]}'), {results:[]});
+            assert.deepEqual(decodePage('{"results":[],"next":[{"id":null}]}').next, [{id:null}]);
+            assert.equal(decodePage('{"results":[{"title":"🦊東"}]}').results[0].title, '🦊東');
+            let current = page;
+            function invalid(input, path, expected, reason) {
+              assert.throws(() => { current = decodePage(input); }, error => {
+                assert(error instanceof TypeError);
+                assert.deepEqual([error.path, error.expected, error.reason], [path, expected, reason]);
+                assert(!String(error).includes('secret') && !JSON.stringify(error).includes('secret'));
+                return true;
+              });
+              assert.equal(current, page);
+            }
+            invalid('{"results":[{},{"title":"secret"}]}', '$.results[1].title', 'string', 'scalar limit exceeded');
+            invalid('{"results":[{},{},{},{}]}', '$.results[3]', 'record', 'item limit exceeded');
+            invalid('{"results":[{"title":{}}]}', '$.results[0].title', 'string', 'expected JSON string');
+            invalid('{"results":[{"title":null,"title":""}]}', '$.results[0].title', 'string', 'duplicate field');
+            invalid('{"results":null}', '$.results', 'list', 'expected list');
+            invalid('{"results":[{"rank":null}]}', '$.results[0].rank', 'u8', 'invalid value');
+            invalid('{"results":[],"next":[{}]}', '$.next[0].id', 'u64', 'missing field');
+            invalid('{}', '$.results', 'list', 'missing field');
+            const full = '{"results":[{"title":"🦊"}]}'.padEnd(1048574);
+            assert.equal(decodePage(full).results.length, 1);
+            invalid(full + ' ', '$', 'record', 'input byte limit exceeded');
             const text = String.raw` { "id":"18446744073709551615","rank":255,
               "active":true,"title":"東京\ud83e\udd8a\u0000\""} `;
             const hit = decodeHit(text);
