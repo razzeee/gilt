@@ -6,8 +6,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Show the same type error at both scopes. Identify selected sources in human, JSON and supported JSONL output.
-- [ ] Preserve legacy file enumeration, existing .proof inputs and baselines. Document how to request the same exhaustive check explicitly.
-- [ ] Reject unknown versions, unsupported combinations and domains above the enumeration limit without silently changing checks.
+- [x] Show the same type error at both scopes. Identify selected sources in human, JSON and supported JSONL output.
+- [x] Preserve legacy file enumeration, existing .proof inputs and baselines. Document how to request the same exhaustive check explicitly.
+- [x] Reject unknown versions, unsupported combinations and domains above the enumeration limit without silently changing checks.

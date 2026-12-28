@@ -30,6 +30,7 @@ const MAX_OUTPUT: u64 = 4_194_304;
 
 pub mod induction;
 pub mod obligation;
+pub mod quality;
 
 #[cfg(test)]
 mod tests;
@@ -526,28 +527,28 @@ fn solve(solver: &Solver, query: &str) -> Result<String, String> {
     }
 }
 
-fn model(solver: &Solver, query: &str, function: &Function) -> Result<(Env, String), String> {
-    if function.params.is_empty() {
+fn model(solver: &Solver, query: &str, params: &[(String, Type)]) -> Result<(Env, String), String> {
+    if params.is_empty() {
         return Ok((Env::new(), query.into()));
     }
-    let names = (0..function.params.len())
+    let names = (0..params.len())
         .map(|i| format!("p{i}"))
         .collect::<Vec<_>>();
     let query = format!("{query}(get-value ({}))\n", names.join(" "));
     let output = process_parts(solver, &["-in", "-smt2"], &[&query])?;
-    Ok((decode_model(&output, function)?, query))
+    Ok((decode_model(&output, params)?, query))
 }
 
-fn decode_model(output: &str, function: &Function) -> Result<Env, String> {
+fn decode_model(output: &str, params: &[(String, Type)]) -> Result<Env, String> {
     let tokens: Vec<_> = output
         .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
         .filter(|s| !s.is_empty())
         .collect();
-    if tokens.first() != Some(&"sat") || tokens.len() != 1 + 2 * function.params.len() {
+    if tokens.first() != Some(&"sat") || tokens.len() != 1 + 2 * params.len() {
         return Err("invalid counterexample model".into());
     }
     let mut env = Env::new();
-    for (i, (name, ty)) in function.params.iter().enumerate() {
+    for (i, (name, ty)) in params.iter().enumerate() {
         if tokens[1 + 2 * i] != format!("p{i}") {
             return Err("unexpected model variable".into());
         }
@@ -1040,7 +1041,7 @@ fn prove_cached(
                 }
                 let (inputs, query) = {
                     let _model = profile::span("proof.model");
-                    model(solver, &run.queries[&concrete_failure], function)?
+                    model(solver, &run.queries[&concrete_failure], &function.params)?
                 };
                 run.queries
                     .insert(format!("{}.counterexample.smt2", function.name), query);

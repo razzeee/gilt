@@ -2,6 +2,8 @@ use gilt::preview;
 use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workflow};
 mod build;
 mod comment_lint;
+mod contract_alternatives;
+mod history;
 mod project;
 mod translation;
 mod wasm;
@@ -21,6 +23,7 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let mut evidence = None;
     let mut json = false;
     let mut modular = false;
+    let mut pin_dependencies = false;
     let mut index = 2;
     while index < args.len() {
         let option = args[index].as_str();
@@ -28,6 +31,8 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             json = true;
         } else if option == "--modular" && !modular {
             modular = true;
+        } else if option == "--pin-dependencies" && args[0] == "baseline" && !pin_dependencies {
+            pin_dependencies = true;
         } else {
             let slot = match option {
                 "--baseline" if args[0] == "prove" => &mut baseline_file,
@@ -53,7 +58,7 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     } else {
         symbolic::Verifier::new(&symbolic::solver_path())
     };
-    let run = verifier.prove(&source, protected.as_deref());
+    let mut run = verifier.prove(&source, protected.as_deref());
     if let Some(directory) = evidence {
         run.save(Path::new(directory), &source, protected.as_deref())?;
     }
@@ -61,12 +66,25 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         && let Some(path) = output
     {
         let program = syntax::parse(&source).unwrap();
-        let content = serde_json::to_string_pretty(&baseline::snapshot(&program))?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        writeln!(file, "{content}")?;
+        let snapshot = if pin_dependencies {
+            baseline::pinned_snapshot(&program)
+        } else {
+            Ok(baseline::snapshot(&program))
+        };
+        match snapshot {
+            Ok(snapshot) => {
+                let content = serde_json::to_string_pretty(&snapshot)?;
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)?;
+                writeln!(file, "{content}")?;
+            }
+            Err(error) => {
+                run.report.status = "failed";
+                run.report.diagnostics.push(error);
+            }
+        }
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&run.report)?);
@@ -278,6 +296,59 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     Ok(report.status == "passed")
 }
 
+fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    use symbolic::quality::{Outcome, analyze};
+    let (file, json) = match args {
+        [file] => (file, false),
+        [file, flag] if flag == "--json" => (file, true),
+        _ => return Err("usage: gilt contract-quality FILE [--json]".into()),
+    };
+    let source = fs::read_to_string(file)?;
+    let (functions, diagnostics) = match analyze(&source, &symbolic::solver_path()) {
+        Ok(findings) => (findings, vec![]),
+        Err(error) => (vec![], vec![error]),
+    };
+    let complete = diagnostics.is_empty()
+        && functions
+            .iter()
+            .all(|f| !matches!(f.outcome, Outcome::Incomplete { .. }));
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "source": file, "status": if complete { "complete" } else { "incomplete" },
+                "functions": functions, "diagnostics": diagnostics
+            })
+        );
+    } else {
+        for diagnostic in diagnostics {
+            show_diagnostic(file, &source, &diagnostic, "error");
+        }
+        for f in functions {
+            print!("{}: ", f.name);
+            match f.outcome {
+                Outcome::Multiple { inputs, results } => println!(
+                    "multiple results {} for inputs {} (both replayed)",
+                    serde_json::to_string(&results)?,
+                    serde_json::to_string(&inputs)?
+                ),
+                Outcome::NoPair => println!("no pair of distinct results; existence unchecked"),
+                Outcome::Incomplete { reason } => println!("incomplete: {reason}"),
+            }
+            for clause in f.clauses {
+                println!(
+                    "  {file}: bytes {}..{}: {} {}",
+                    clause.start,
+                    clause.end,
+                    clause.kind,
+                    &source[clause.start..clause.end]
+                );
+            }
+        }
+    }
+    Ok(complete)
+}
+
 fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args == ["--version"] || args == ["-V"] {
@@ -303,11 +374,15 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "Project commands: init, check, test, bench, fmt, lint, verify, doc.\nUse `gilt help COMMAND`, `gilt help --json` or `gilt explain CODE`.\nRun `gilt --version` for the installed version.\nExplicit files use legacy checks unless you select --edition 1 or a new option."
         );
         println!(
-            "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
+            "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--pin-dependencies] [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
+        );
+        println!(
+            "\n  gilt --cli-version 2 check [path]  Check types only\n  gilt exhaustive [path]  Enumerate inputs without running examples"
         );
         println!(
             "\n  gilt workspace MANIFEST.json  Type-check modules and read changed indices from stdin\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
         );
+        println!("  gilt contract-alternatives FILE --examples FILE [--json]");
         println!(
             "\nVerified changes:\n  gilt chunk <base> <candidate> --baseline <trusted-file> --out <new-chunk.json> [--json] [--modular]\n  gilt merge <base> <chunk.json>... --baseline <trusted-file> --out <new-source> [--json] [--modular]\n  gilt bench-workflow <manifest.json> --out <new-report.json> [--rounds 3] [--json]\n\nAdd --modular to prove, baseline, chunk or merge to verify calls through independently checked contracts."
         );
@@ -318,8 +393,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         println!(
+            "  gilt contract-quality <file> [--json]  Seek two legal results for one input with Z3"
+        );
+        println!(
             "\n  gilt obligation <file> --function NAME --baseline <trusted-file> (--out <new-file> | --check <bundle> | --generate <new-certificate> | --replay <certificate>) [--json]"
         );
+        println!("  gilt history FILE [--json | --jsonl]  Explore search response histories");
         println!(
             "\nLinux x86-64 direct builds support tail recursion in one scalar function without requires."
         );
@@ -331,6 +410,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         );
         return Ok(true);
     }
+    if args[0] == "contract-quality" {
+        return run_quality(&args[1..]);
+    }
+    if args[0] == "history" {
+        return history::run(&args[1..]);
+    }
     if args[0] == "obligation" {
         return symbolic::obligation::run(&args[1..]);
     }
@@ -339,6 +424,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     }
     if args[0] == "preview" {
         return preview::run(&args);
+    }
+    if args[0] == "contract-alternatives" {
+        return contract_alternatives::run(&args[1..]);
     }
     if args[0] == "audit" && args.len() == 2 {
         let report = gilt::audit::audit(&fs::read_to_string(&args[1])?);

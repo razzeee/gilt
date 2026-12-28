@@ -86,6 +86,12 @@ Use `gilt workspace` for modules with imports.
   contracts. An explicit file keeps the original exhaustive `check` and
   `test` behavior and JSON v1. Use `--edition 1` for project semantics
   on a file. New project options also select edition 1.
+- `gilt --cli-version 2 check [path]` checks types only. Read the scope,
+  policy and selected sources in human, `--json` or `--jsonl` output.
+  To keep the enumeration of `gilt check src/main.gilt`, run
+  `gilt exhaustive src/main.gilt`. Omit the path to enumerate project
+  sources. A domain above 65,536 inputs per function leaves the check
+  incomplete with exit 3. Neither command runs examples or checks a baseline.
 - `gilt test --list` lists IDs such as `src/main.gilt::seven`. Select
   with `--exact ID`, `--filter TEXT` or `--failed`. The last option reads
   `.gilt/failed.json` from the last completed selection. `--show-output`
@@ -186,6 +192,14 @@ JavaScript uses `[tag, payload]` with a numeric tag and a boolean or BigInt
 payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 `u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
+
+## Replay search responses
+
+Run `gilt history examples/search-history.gilt --json` with the production
+compiler. It checks `publish` and `keep_active` on responses reachable
+within four events. Read `history` in order and inspect `diagnostic` for
+the failing inputs. A pass covers only the reported event domains and
+depth. It cannot establish induction, fairness or eventual completion.
 
 ## Browser views
 
@@ -382,6 +396,16 @@ after the final iteration too. Keep assertions independent of the body.
 Never weaken an assertion to make a proof pass. An inconclusive solver
 response blocks the verified build.
 
+## Try faulty withdrawals
+
+Run `gilt contract-alternatives review.gilt --examples cases.gilt --json`
+with one reviewed `(balance: u64, amount: u64) -> u64` function and a
+separate file of `test` declarations. The command replaces the body in
+memory with zero, the unchanged balance and a withdrawal that skips amount
+7. Check `contract` and `rejected_by` separately. A survivor passes both
+checks. An incomplete attempt exits nonzero. Rejecting three bodies leaves
+other implementations untested.
+
 ## Preview a body change
 
 Use `.gilt` for new scalar programs. Existing `.proof` files use the same
@@ -425,9 +449,18 @@ all slice blocks end before writing through the owner.
 `--verify` checks dynamic ranges, overlap, index bounds and byte writes.
 Runtime checks remain.
 
+- With the Rust compiler and Z3, run `gilt contract-quality FILE --json`
+  to look for two legal results for one input. `multiple` shows both
+  results after replay against the contract. `no-pair` leaves existence
+  unchecked. Treat `incomplete` as unresolved. Check the body separately.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
+- To protect helpers called by contracts, run `gilt baseline FILE
+  --pin-dependencies --out TRUSTED.json` with the Rust compiler on the
+  reviewed revision. Keep the snapshot outside the candidate's control.
+  `prove --baseline` checks the resolved definitions transitively. Changes
+  to those bodies need review, even if the contract text stays the same.
 - With the Rust compiler, use `gilt obligation FILE --function NAME
   --baseline TRUSTED.json --out bundle.json` for a call-free function with
   only Boolean types and expressions. Replace `--out` with `--check` to

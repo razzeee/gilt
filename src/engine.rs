@@ -297,27 +297,33 @@ fn typed(
 }
 
 fn calls(expr: &Expr, result: &mut BTreeSet<String>) {
+    visit_calls(expr, &mut |name, _| {
+        result.insert(name.to_owned());
+    });
+}
+
+pub(crate) fn visit_calls<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a str, &'a Expr)) {
     match &expr.kind {
         Kind::Call(name, args) => {
-            result.insert(name.clone());
+            visit(name, expr);
             for arg in args {
-                calls(arg, result);
+                visit_calls(arg, visit);
             }
         }
         Kind::Binary(_, a, b) => {
-            calls(a, result);
-            calls(b, result);
+            visit_calls(a, visit);
+            visit_calls(b, visit);
         }
         Kind::If(c, a, b) => {
-            calls(c, result);
-            calls(a, result);
-            calls(b, result);
+            visit_calls(c, visit);
+            visit_calls(a, visit);
+            visit_calls(b, visit);
         }
-        Kind::Not(e) | Kind::Construct(_, Some(e)) => calls(e, result),
+        Kind::Not(e) | Kind::Construct(_, Some(e)) => visit_calls(e, visit),
         Kind::Match(input, arms) => {
-            calls(input, result);
+            visit_calls(input, visit);
             for arm in arms.iter() {
-                calls(&arm.body, result);
+                visit_calls(&arm.body, visit);
             }
         }
         _ => (),
@@ -417,7 +423,7 @@ fn acyclic(program: &Program, signatures: &Signatures) -> Result<(), Diagnostic>
         depth: usize,
     ) -> Result<usize, Diagnostic> {
         let function = &program.functions[index];
-        if states[index] == 1 || depth + heights[index] > 64 {
+        if depth + heights[index] > 64 {
             return Err(error(
                 &function.body,
                 "unsupported",
@@ -430,6 +436,26 @@ fn acyclic(program: &Program, signatures: &Signatures) -> Result<(), Diagnostic>
         states[index] = 1;
         for name in dependencies(function) {
             let next = signatures[&name].index;
+            if states[next] == 1 {
+                let mut site = &function.body;
+                for expr in function
+                    .requires
+                    .iter()
+                    .chain(&function.ensures)
+                    .chain([&function.body])
+                {
+                    visit_calls(expr, &mut |callee, call| {
+                        if callee == name {
+                            site = call;
+                        }
+                    });
+                }
+                return Err(error(
+                    site,
+                    "unsupported",
+                    format!("recursive call to `{name}` closes a cycle"),
+                ));
+            }
             heights[index] = heights[index]
                 .max(1 + visit(next, program, signatures, states, heights, depth + 1)?);
         }

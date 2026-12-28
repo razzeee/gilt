@@ -92,7 +92,7 @@ fn check(program: &Program, f: &Function) -> Result<Option<Diagnostic>, String> 
     let (domain, violation, _) = queries(program, f, ProofMode::Inline)?;
     match solve(&solver, &violation)?.as_str() {
         "sat" => {
-            let (inputs, _) = model(&solver, &violation, f)?;
+            let (inputs, _) = model(&solver, &violation, &f.params)?;
             let mut diagnostic = engine::replay(f, &inputs, program)
                 .ok_or("induction counterexample did not reproduce in the interpreter")?;
             if diagnostic.code == "execution-limit" {
