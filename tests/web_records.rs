@@ -142,7 +142,7 @@ fn record_transitions_prove_reject_mutants_and_drive_the_actual_adapter() {
 }
 
 #[test]
-#[ignore = "requires Z3 and Node; run with --include-ignored"]
+#[ignore = "requires Z3, Node and GCC; run with --include-ignored"]
 fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
     let dir = tempfile::tempdir().unwrap();
     let example = std::path::Path::new("examples/browser-search");
@@ -178,6 +178,25 @@ fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
     fs::copy(example.join("check-pair.mjs"), &check).unwrap();
     let node = Command::new("node").arg(check).output().unwrap();
     assert!(node.status.success(), "{node:?}");
+
+    let out = dir.path().join("tasks");
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .arg("runtime")
+        .arg(example.join("scripted.gilt"))
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    for file in ["pair-controller.mjs", "check-scripted.mjs"] {
+        fs::copy(example.join(file), dir.path().join(file)).unwrap();
+    }
+    let scripted = Command::new("node")
+        .arg(dir.path().join("check-scripted.mjs"))
+        .arg(out.join("program"))
+        .output()
+        .unwrap();
+    assert!(scripted.status.success(), "{scripted:?}");
 }
 
 #[test]
