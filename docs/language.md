@@ -395,7 +395,11 @@ The server uses the first UTF-8, UTF-16 or UTF-32 position encoding the client
 offers. It defaults to UTF-16. With `--features editor`, document symbols,
 definitions, references and hover can survive an incomplete declaration. Navigation
 requires the recovered declarations to type check. Rename requires the full
-document to parse and type check.
+document to parse and type check. Use `textDocument/prepareRename` to select
+a parameter or match payload. `textDocument/rename` returns edits for the
+open document version. The server rejects names that capture another binding
+and skips contracts and trusted examples listed in `gilt.json`. Renaming a
+parameter can require a separate review of the contract baseline.
 
 The server remains synchronous; `u64` functions currently receive
 an exhaustive-limit diagnostic directing the developer to `prove`. Background

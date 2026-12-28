@@ -4,6 +4,7 @@ mod bindings;
 mod imports;
 #[cfg(feature = "editor")]
 mod recovery;
+mod rename;
 mod runtime;
 mod snapshot;
 mod verification;
@@ -178,11 +179,15 @@ fn ranges(source: &str, encoding: Encoding, width: usize) -> impl FnMut(usize) -
 fn function_request(
     method: &str,
     source: &str,
+    version: i64,
     params: &Value,
     encoding: Encoding,
     #[cfg(feature = "editor")] recovery: &recovery::Index,
 ) -> Option<Value> {
     let uri = params["textDocument"]["uri"].as_str()?;
+    if matches!(method, "textDocument/prepareRename" | "textDocument/rename") {
+        rename::editable(uri)?;
+    }
     #[cfg(feature = "editor")]
     let recovered;
     let (mut program, input) = match syntax::parse(source) {
@@ -234,9 +239,6 @@ fn function_request(
         };
         return Some(json!({"contents":{"kind":"plaintext","value":value}}));
     }
-    if method == "textDocument/rename" && binding.local_type.is_some() {
-        return None;
-    }
     let mut sites = binding.sites;
     let declaration = sites[0];
     if method == "textDocument/definition" {
@@ -247,6 +249,7 @@ fn function_request(
     sites.sort_unstable();
     let mut range = ranges(source, encoding, name.len());
     match method {
+        "textDocument/prepareRename" => Some(range(token.start)),
         "textDocument/references" => {
             let include = params["context"]["includeDeclaration"] == true;
             Some(Value::Array(
@@ -263,6 +266,8 @@ fn function_request(
                 || !new.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 || syntax::Case::named(new).is_some()
                 || new == "match"
+                || binding.local_type.is_some()
+                    && matches!(new, "decreases" | "Option" | "Result" | "_")
             {
                 return None;
             }
@@ -284,7 +289,13 @@ fn function_request(
                 .into_iter()
                 .map(|start| json!({"range":range(start),"newText":new}))
                 .collect::<Vec<_>>();
-            Some(json!({"changes":{(uri):edits}}))
+            if binding.local_type.is_some() {
+                Some(
+                    json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]}),
+                )
+            } else {
+                Some(json!({"changes":{(uri):edits}}))
+            }
         }
         _ => None,
     }
@@ -359,7 +370,7 @@ fn dispatch<'s>(
                     encoding = Encoding::negotiate(params);
                     send(
                         output,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"experimental":{"giltVerify":true},"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true},"fileOperations":{"didRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.{gilt,proof,json}"}}]}}},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
+                        json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{"experimental":{"giltVerify":true},"positionEncoding":encoding,"textDocumentSync":{"openClose":true,"change":1},"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true},"fileOperations":{"didRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.{gilt,proof,json}"}}]}}},"documentFormattingProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{}},"serverInfo":{"name":"gilt","version":env!("CARGO_PKG_VERSION")}}}),
                     )?;
                 }
             }
@@ -455,15 +466,15 @@ fn dispatch<'s>(
             | "textDocument/hover"
             | "textDocument/definition"
             | "textDocument/references"
+            | "textDocument/prepareRename"
             | "textDocument/rename"
             | "textDocument/completion" => {
                 if let Some(id) = id {
                     let source = params["textDocument"]["uri"]
                         .as_str()
-                        .and_then(|uri| documents.get(uri))
-                        .map(|(_, s)| s);
+                        .and_then(|uri| documents.get(uri));
                     let result = match source {
-                        Some(source)
+                        Some((_, source))
                             if runtime::is_program(source)
                                 && matches!(
                                     method,
@@ -475,7 +486,7 @@ fn dispatch<'s>(
                             let result = runtime::request(method, source, params, encoding);
                             json!({"jsonrpc":"2.0","id":id,"result":result})
                         }
-                        Some(source) if method != "textDocument/formatting" => {
+                        Some((version, source)) if method != "textDocument/formatting" => {
                             let result = imports::navigate(
                                 method,
                                 params,
@@ -488,6 +499,7 @@ fn dispatch<'s>(
                                 function_request(
                                     method,
                                     source,
+                                    *version,
                                     params,
                                     encoding,
                                     #[cfg(feature = "editor")]
@@ -496,7 +508,7 @@ fn dispatch<'s>(
                             });
                             json!({"jsonrpc":"2.0","id":id,"result":result})
                         }
-                        Some(source) => match syntax::format(source) {
+                        Some((_, source)) => match syntax::format(source) {
                             Ok(text) => {
                                 json!({"jsonrpc":"2.0","id":id,"result":[{"range":{"start":{"line":0,"character":0},"end":encoding.position(source,source.len())},"newText":text}]})
                             }

@@ -17,7 +17,7 @@ fn relative(path: &Path) -> bool {
     !path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
 }
 
-fn read(path: &Path) -> Result<String> {
+pub(super) fn read(path: &Path) -> Result<String> {
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || meta.len() > super::DOCUMENT_LIMIT as u64 || path.canonicalize()? != path
     {
