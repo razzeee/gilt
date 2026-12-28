@@ -1,0 +1,170 @@
+use super::{Access, BTreeMap, Parsed, Parser, Step};
+
+#[derive(Default)]
+pub(super) struct Record {
+    pub fields: BTreeMap<String, (usize, usize)>,
+    pub size: usize,
+}
+
+impl Parser<'_> {
+    pub(super) fn record(&mut self) -> Parsed<(String, Step)> {
+        if self.depth != 1 {
+            return Err(self.error("declare list records at program scope"));
+        }
+        self.i += 1;
+        let name = self.peek().to_owned();
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || self.records.contains_key(&name)
+        {
+            return Err(self.error("expected a fresh record name"));
+        }
+        self.i += 1;
+        self.expect("{")?;
+        let mut record = Record::default();
+        loop {
+            let field = self.peek().to_owned();
+            if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                || record.fields.contains_key(&field)
+            {
+                return Err(self.error("expected a fresh field name"));
+            }
+            self.i += 1;
+            self.expect(":")?;
+            let width = match self.peek() {
+                "u64" => 8,
+                "u8" => 1,
+                _ => return Err(self.error("list fields require u8 or u64")),
+            };
+            self.i += 1;
+            record.fields.insert(field, (record.size, width));
+            record.size += width;
+            if !self.eat(",") || self.peek() == "}" {
+                break;
+            }
+        }
+        self.expect("}")?;
+        self.records.insert(name, record);
+        Ok((String::new(), Step::Buffer))
+    }
+
+    pub(super) fn list(&mut self, name: String, element: String) -> Parsed<(String, Step)> {
+        if !self.budget || self.captured.is_some() {
+            return Err(self.error("list creation requires a program budget and serial execution"));
+        }
+        self.expect("[")?;
+        let limit = self.expr(1)?;
+        self.expect("]")?;
+        self.lists.insert(name.clone(), element);
+        self.vars.insert(name.clone(), 0);
+        self.buffers.push(name.clone());
+        let body = self.block()?;
+        self.buffers.pop();
+        self.moved.remove(&name);
+        self.vars.remove(&name);
+        self.lists.remove(&name);
+        Ok((
+            format!(
+                "{{U limit_{name}={limit}, len_{name}=0, cap_{name}=0;
+uint8_t *v_{name}=NULL;
+{}
+free(v_{name}); remaining+=cap_{name};}}",
+                body.code
+            ),
+            Step::Buffer,
+        ))
+    }
+
+    pub(super) fn edit_list(
+        &mut self,
+        op: &str,
+        at: usize,
+        name: String,
+        site: usize,
+    ) -> Parsed<(String, Step)> {
+        let element = self.lists[&name].clone();
+        let size = self.records[&element].size;
+        let (prepare, condition, edit) = match op {
+            "append" => {
+                let (prepare, validate, store) = self.item(&element)?;
+                (
+                    prepare,
+                    format!(
+                        "{validate}len_{name}<limit_{name} &&
+                    reserve_bytes(&v_{name},len_{name}*{size},&cap_{name},{size},&remaining)"
+                    ),
+                    format!("uint8_t *dest=v_{name}+len_{name}*{size}; {store} len_{name}++;"),
+                )
+            }
+            "replace" => {
+                let index = self.expr(1)?;
+                self.expect(",")?;
+                let (prepare, validate, store) = self.item(&element)?;
+                (
+                    format!("U index={index}; {prepare}"),
+                    format!("{validate}index<len_{name}"),
+                    format!("uint8_t *dest=v_{name}+index*{size}; {store}"),
+                )
+            }
+            "remove" => {
+                let index = self.expr(1)?;
+                (
+                    format!("U index={index};"),
+                    format!("index<len_{name}"),
+                    format!("remove_item(v_{name},index,--len_{name},{size});"),
+                )
+            }
+            _ => return Err(self.error("expected append, replace or remove for a typed list")),
+        };
+        self.expect(")")?;
+        self.access(
+            &name,
+            site,
+            if op == "replace" {
+                Access::Write
+            } else {
+                Access::Resize
+            },
+        )?;
+        let (yes, no) = self.branches(at, None)?;
+        let no = no.ok_or_else(|| self.error("expected `else` for list edit failure"))?;
+        Ok((
+            format!(
+                "{{{prepare} if({condition}) {{ {edit} {} }} else {} }}",
+                yes.code, no.code
+            ),
+            Step::Buffer,
+        ))
+    }
+
+    fn item(&mut self, element: &str) -> Parsed<(String, String, String)> {
+        let mut fields = self.records[element].fields.clone();
+        self.expect(element)?;
+        self.expect("{")?;
+        let mut prepare = String::new();
+        let mut validate = String::new();
+        let mut store = String::new();
+        loop {
+            let (offset, width) = fields
+                .remove(self.peek())
+                .ok_or_else(|| self.error(&format!("unknown or duplicate field of `{element}`")))?;
+            self.i += 1;
+            self.expect(":")?;
+            let value = self.expr(1)?;
+            prepare += &format!("U field_{offset}={value};\n");
+            if width == 1 {
+                validate += &format!("field_{offset}<=255 && ");
+                store += &format!("dest[{offset}]=field_{offset};\n");
+            } else {
+                store += &format!("memcpy(dest+{offset},&field_{offset},8);\n");
+            }
+            if !self.eat(",") || self.peek() == "}" {
+                break;
+            }
+        }
+        if let Some(field) = fields.keys().next() {
+            return Err(self.error(&format!("missing field `{field}` of `{element}`")));
+        }
+        self.expect("}")?;
+        Ok((prepare, validate, store))
+    }
+}

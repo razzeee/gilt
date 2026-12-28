@@ -5,7 +5,8 @@ files. Both extensions use the same semantics and protected contracts.
 
 In pure type positions, both compilers accept `byte` and `uint8` as `u8`
 and `uint64` as `u64`. The production compiler also accepts `uint16` as
-`u16` and `uint32` as `u32`. These aliases apply to `Option` and `Result` payloads.
+`u16`, `uint32` as `u32` and `int8` as `i8`. These aliases apply to `Option`
+and `Result` payloads.
 The formatter uses short names unless a record or enum declares that name,
 including generic declarations. A type parameter shadows a short name only
 inside its declaration. Contract snapshots use the long integer name
@@ -13,8 +14,10 @@ when the short spelling would match a layout in the same review. Changing only t
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
-Pure functions accept and return `u8`, `u16`, `u32`, `u64`, `bool`, `Option<T>` and
-`Result<T, E>`. They support executable tests and contracts. Use `u16` for
+Pure functions accept and return `i8`, `u8`, `u16`, `u32`, `u64`, `bool`,
+`Option<T>` and `Result<T, E>`. Use `i8` for values from -128 through 127
+in interpreted examples and exhaustive checks. Symbolic proofs and compiled
+targets reject `i8` and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
@@ -40,6 +43,15 @@ and includes later loop iterations, starting with the loop condition.
 `return;` ends the program and flushes standard output. A branch that
 returns can reuse the owner even if the other branch reads the slice
 after the `if`. You cannot return from a parallel `files` block.
+
+Use `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
+to select a range. The native C runtime evaluates `flag` once and evaluates
+only the selected start and count, once each. Both owners stay protected
+until the last use. Inside the block, `s = b[0,1];` replaces the borrow.
+After a branch, the compiler checks every range that can reach the next
+use. A replacement owner must already be in scope when `s` opens. Close
+any slices derived from `s` before reassigning it. Selection and
+reassignment are outside the `--verify` subset.
 
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
@@ -113,6 +125,39 @@ same owner with its original bytes, length and capacity.
 with the same length and capacity. Both capacities count against the budget.
 If the request fails, the `else` block can still use `b`.
 
+### Bounded lists of records
+
+Run `gilt runtime examples/inventory-list.gilt --backend c --out inventory`
+and `./inventory/program` with the Cargo compiler. The program prints
+`500: 0` and `300: 8` in insertion order, then `300` after removing the
+first item. Lists require the ordinary C runtime. The installed imperative
+compiler, direct backend and `--verify` do not support them.
+
+Inside `program`, declare a record such as `record Item { sku: u64, count: u8 }`.
+Runtime list records accept only `u64` and `u8` fields. `list<Item> stock[n]`
+owns an initially empty list in its block. It evaluates the item limit `n`
+once. `len(stock)` and `capacity(stock)` count items. The shared `budget`
+counts bytes, including both allocations during growth. An `Item` takes
+nine bytes, so growing from one to two items needs 27 bytes.
+
+Each edit takes a success block and a required `else` block:
+
+- `append(stock, Item { sku: 300, count: 0 })` adds an item at the end.
+  Growth requests exactly one more slot when full.
+- `replace(stock, i, Item { sku: 300, count: 1 })` replaces one whole item.
+  Supply each named field exactly once, in any order.
+- `remove(stock, i)` shifts later items left and retains capacity.
+
+An invalid edit index, an out-of-range field, a full list or refused
+allocation takes `else` with all items, length and capacity unchanged.
+Read `stock[i].sku` only when `i < len(stock)`. An invalid read traps,
+including any read of an empty list. Slice offsets and lengths count
+items. A conditional or reassigned list slice requires the same named
+record type for every possible owner. Finish using the slice before
+editing or moving any possible owner. A move
+transfers the list and its item limit to a binding of the same record type.
+Leaving the block releases the storage still owned there.
+
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
 `--out app` to build after verification. Both inputs are runtime sources.
@@ -149,15 +194,17 @@ Expressions include decimal integer literals, booleans, variables, parentheses,
 and `if condition { expression } else { expression }`.
 
 Precedence from lowest to highest: `||`, `&&`, equality, ordering, addition and
-subtraction, multiplication/division/remainder, then `!`. Binary operators are
-left-associative. There is no unary minus; subtraction can express negative
-specification values.
+subtraction, multiplication/division/remainder, unary `!` and `-`, then calls.
+Binary operators are left-associative. The compiler checks a directly negated
+decimal literal as one value, so `-128` fits `i8`. Negating an expression
+whose value is -128 overflows `i8` if the operation executes.
 
 Both branches are type checked; only the selected branch executes. `&&` and `||`
 short-circuit. Unsuffixed integer literals acquire their width from an enclosing
-return type, call parameter, or other operand. Numeric expressions with no such
-context default to `u8`. There are no implicit conversions between `u8`, `u16`, `u32`, `u64`,
-and booleans; arithmetic mixing different concrete widths is rejected.
+return type, call parameter, or other operand. Executable unary minus requires
+a signed context. Other unconstrained numeric expressions default to `u8`.
+Executable arithmetic cannot mix concrete widths or signedness. Booleans
+do not convert to integers.
 
 Calls between functions form an acyclic graph with at most 64 edges on a
 path. This includes calls in contracts.
@@ -395,7 +442,7 @@ compiler do not support generic functions.
 
 ## Execution and specification arithmetic
 
-Executable integers use checked unsigned arithmetic at **every intermediate
+Executable integers use checked arithmetic at **every intermediate
 operation**. Literals must fit the inferred width, even in unreachable branches.
 Overflow, underflow, division by zero, and remainder by zero are errors. There is
 no wrapping arithmetic. A later subtraction cannot make an earlier overflowing
@@ -428,7 +475,7 @@ Tests are statically checked even when not executed.
 ### Exhaustive (`check`, `test`)
 
 The enumerator visits the complete Cartesian product of each function's input
-types. `u8` has 256 values, `u16` has 65,536, `u32` has 4,294,967,296
+types. `i8` and `u8` each have 256 values in ascending order, `u16` has 65,536, `u32` has 4,294,967,296
 and `bool` has two. A union
 adds the sizes of its cases, counting `None` once. Zero-argument functions have one
 assignment. More than 65,536 combinations, including any `u64` parameter, is

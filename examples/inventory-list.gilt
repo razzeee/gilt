@@ -1,0 +1,17 @@
+program {
+    record Item { sku: u64, count: u8 }
+    budget(27);
+    list<Item> stock[2] {
+        append(stock, Item { sku: 500, count: 0 }) {} else { return; }
+        append(stock, Item { sku: 300, count: 7 }) {} else { return; }
+        replace(stock, 1, Item { sku: stock[1].sku, count: 8 }) {} else { return; }
+        let i = 0;
+        while i < len(stock) {
+            write(stock[i].sku);
+            write(": ");
+            print(stock[i].count);
+            i = i + 1;
+        }
+        remove(stock, 0) { print(stock[0].sku); } else { return; }
+    }
+}

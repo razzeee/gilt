@@ -511,7 +511,7 @@ pub fn compile(source: &str) -> Result<web::Compiled, Diagnostic> {
         .functions
         .retain(|name, _| !implementation_helpers.contains(name));
     let protected = serde_json::json!({"schema_version":1,"semantics":"proof-web-record-v1","records":records,"signatures":functions.iter().map(|f|&f.signature).collect::<Vec<_>>(),"lowered":public_contracts});
-    let javascript = web::emit(&program)
+    let javascript = web::emit(&program)?
         .lines()
         .filter(|line| !line.starts_with("export {"))
         .collect::<Vec<_>>()

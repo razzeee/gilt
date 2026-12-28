@@ -75,6 +75,7 @@ fn expression(
             )
         }
         Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
+        Kind::Neg(_) => return Err("unsupported signed negation".into()),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
             expression(c, program, names)?,

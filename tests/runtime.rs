@@ -632,6 +632,183 @@ fn owner_write_conflict_locates_the_borrow_write_and_later_read() {
 }
 
 #[test]
+fn selected_slice_captures_only_the_chosen_range_and_releases_both_owners() {
+    let tmp = compile(
+        "bytes a[2]; bytes b[3]; a[1]=65; b[2]=66;
+        let i=arg(1);
+        slice shared s=if i { a[1/i,1] } else { b[2/(1-i),1] } {
+            i=1-i;
+            emit(s[0]);
+            a[1]=67; b[2]=68;
+            emit(a[1]); emit(b[2]);
+        }",
+    );
+    for (arg, expected) in [("1", b"ACD"), ("0", b"BCD")] {
+        let output = Command::new(tmp.path().join("out/program"))
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected);
+    }
+}
+
+#[test]
+fn selected_slice_follows_shared_ancestors_in_a_deep_chain() {
+    let mut body = String::from(
+        "bytes a[1]; bytes b[1]; a[0]=65; b[0]=66; let i=arg(2);
+         slice shared s0=a[0,1] { slice shared s1=b[0,1] {",
+    );
+    for n in 2..=45 {
+        body.push_str(&format!(
+            "slice shared s{n}=if i {{ s{}[0,1] }} else {{ s{}[0,1] }} {{",
+            n - 1,
+            n - 2
+        ));
+    }
+    body.push_str("emit(s45[0]); a[0]=1; b[0]=1;");
+    body.push_str(&"}".repeat(46));
+    let output = run(&body);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"B");
+}
+
+#[test]
+fn selected_slice_is_rejected_at_the_declaration_by_direct() {
+    let source = "program { bytes a[1]; bytes b[1];
+        slice shared s=if arg(1) { a[0,1] } else { b[0,1] } { emit(s[0]); }
+    }";
+    let at = source.find("slice").unwrap();
+    assert_eq!(
+        gilt::runtime::direct_runtime(source).unwrap_err(),
+        format!("direct: unsupported runtime statement at byte {at}")
+    );
+}
+
+#[test]
+fn selected_slice_protects_each_owner_through_reassignment_and_joins() {
+    for (initial, change) in [
+        ("if i { a[0,1] } else { b[1,1] }", ""),
+        ("a[0,1]", "if i { s=b[1,1]; }"),
+        ("b[1,1]", "s=if i { a[0,1] } else { b[1,1] };"),
+    ] {
+        for owner in ["a", "b"] {
+            let source = format!(
+                "program {{ bytes a[2]; bytes b[2]; let i=arg(1);
+                slice shared s={initial} {{ {change}
+                    slice shared t=s[0,1] {{ {owner}[0]=1; emit(t[0]); }}
+                }}
+            }}"
+            );
+            let error = gilt::runtime::emit(&source).unwrap_err();
+            assert!(
+                error.message.contains(&format!("write to `{owner}`")),
+                "{error:?}"
+            );
+            assert_eq!(error.start, source.find(&format!("{owner}[0]=1")).unwrap());
+            gilt::runtime::emit(&source.replace("emit(t[0]);", "")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn reassigned_slice_cannot_escape_a_local_owner() {
+    for range in ["local[0,1]", "if i { a[0,1] } else { local[0,1] }"] {
+        let source = format!(
+            "program {{ bytes a[2]; let i=arg(1);
+            slice shared s=a[0,1] {{
+                if i {{ bytes local[1]; s={range}; }}
+                emit(s[0]);
+            }}
+        }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert!(error.message.contains("outlive owner `local`"), "{error:?}");
+    }
+}
+
+#[test]
+fn reassigned_slice_releases_overwritten_and_returning_origins() {
+    let output = run("bytes a[1]; bytes b[2]; b[1]=65;
+        slice s=a[0,1] {
+            if arg(2) { s=b[0,2]; } else { return; }
+            a[0]=1;
+            slice shared t=s[1,1] { emit(t[0]); }
+            s=a[0,1]; b[1]=66;
+            s[0]=67; emit(a[0]); emit(b[1]);
+        }");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"ACB");
+}
+
+#[test]
+fn reassigned_slice_protects_the_next_iteration_and_the_zero_iteration_path() {
+    let source = "program { bytes a[1]; bytes b[1]; let i=arg(1);
+        slice shared s=a[0,1] {
+            while i { b[0]=1; emit(s[0]); s=b[0,1]; i=i-1; }
+        }
+    }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert!(error.message.contains("write to `b`"), "{error:?}");
+    let after = source
+        .replace("b[0]=1; emit(s[0]); ", "")
+        .replace("i=i-1; }", "i=i-1; } a[0]=1; emit(s[0]);");
+    let error = gilt::runtime::emit(&after).unwrap_err();
+    assert!(error.message.contains("write to `a`"), "{error:?}");
+    let third = source.replace(
+        "b[0]=1; emit(s[0]); s=b[0,1];",
+        "if i==3 { s=b[0,1]; } else { emit(s[0]); b[0]=1; }",
+    );
+    let error = gilt::runtime::emit(&third).unwrap_err();
+    assert!(error.message.contains("write to `b`"), "{error:?}");
+}
+
+#[test]
+fn selected_slice_checks_overlap_only_on_the_selected_buffer() {
+    let tmp = compile(
+        "bytes a[2]; bytes b[2];
+        slice s=if arg(1) { a[0,1] } else { b[0,1] } {
+            slice t=b[arg(2),1] { s[0]=65; t[0]=66; emit(s[0]); emit(t[0]); }
+        }",
+    );
+    for (flag, start, exit) in [("0", "0", 2), ("0", "1", 0), ("1", "0", 0)] {
+        let output = Command::new(tmp.path().join("out/program"))
+            .args([flag, start])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        if exit == 0 {
+            assert_eq!(output.stdout, b"AB");
+        } else {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("overlapping slices"));
+        }
+    }
+}
+
+#[test]
+fn selected_slice_blocks_moves_and_growth_of_either_buffer_until_last_use() {
+    for change in [
+        "let c=move(a);",
+        "reserve(b,1) {} else {}",
+        "truncate(a,0);",
+        "append(b,1) {} else {}",
+    ] {
+        let source = format!(
+            "program {{ budget(8);
+            buffer a[1,2] {{ buffer b[1,2] {{
+                slice shared s=if arg(1) {{ a[0,1] }} else {{ b[0,1] }} {{
+                    {change} emit(s[0]);
+                }}
+            }} else {{}} }} else {{}}
+        }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert!(error.message.contains("shared slice `s`"), "{error:?}");
+        gilt::runtime::emit(&source.replace("emit(s[0]);", "")).unwrap();
+    }
+}
+
+#[test]
 fn slice_reuse_follows_each_branch_and_its_continuation() {
     for body in [
         "if i { b[0]=1; } else { emit(s[0]); }",

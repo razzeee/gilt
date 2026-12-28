@@ -76,6 +76,16 @@ static U join_task(size_t slot) {
 }
 #endif
 static U checked(U i,U n) { if(i>=n) fail("index out of range"); return i; }
+static U list_field(const uint8_t *data,U offset,U width) {
+    if(width==1) return data[offset];
+    U value;
+    memcpy(&value,data+offset,sizeof value);
+    return value;
+}
+static void remove_item(uint8_t *data,U index,U new_len,U width) {
+    uint8_t *dest=data+index*width;
+    memmove(dest,dest+width,(new_len-index)*width);
+}
 static int reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
     if(extra>UINT64_MAX-len) return 0;
     U need=len+extra;

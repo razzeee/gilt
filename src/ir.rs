@@ -57,7 +57,7 @@ impl<'a> Node<'a> {
     pub fn lower(expr: &'a Expr) -> Option<Self> {
         let ty = expr.ty?;
         let op = match &expr.kind {
-            Kind::Record(_) | Kind::Field(..) => return None,
+            Kind::Record(_) | Kind::Field(..) | Kind::Neg(_) => return None,
             Kind::Bool(v) => Op::Constant(u64::from(*v)),
             Kind::Number(n) => Op::Constant(n.to_u64()?),
             Kind::Name(name) => Op::Load(name),

@@ -96,7 +96,7 @@ fn emitted_javascript_matches_all_u8_inputs_for_branching_and_calls() {
     let p = web::parse(source).unwrap();
     assert_eq!(gilt::check(&web::lower(&p), true).status, "passed");
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("policy.mjs"), web::emit(&p)).unwrap();
+    fs::write(dir.path().join("policy.mjs"), web::emit(&p).unwrap()).unwrap();
     fs::write(dir.path().join("check.mjs"), "import {choose} from './policy.mjs';\nfor(let x=0n;x<256n;x++) for(const yes of [false,true]) { const expected=yes?(x===255n?x:x+1n):(x===0n?0n:x-1n); if(choose(x,yes)!==expected) throw Error('mismatch'); }").unwrap();
     assert!(
         Command::new("node")
