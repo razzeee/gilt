@@ -2063,15 +2063,27 @@ process.on('beforeExit', () => {
                     self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
                     self.assertEqual(source.read_bytes(), formatted)
                     self.assertEqual(source.stat().st_mode & 0o777, 0o640)
-                invalid = b"fn f(x:u8)->u8{\n  @\n}"
-                source.write_bytes(invalid)
-                for args in ((), ("--check",)):
-                    result = run(*command, *args, **context)
-                    self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                     (1, "error[syntax]: unexpected character\n"
-                                      f" --> {source}:2:3\n2 |   @\n  |   ^\n"
-                                      "failed; 0 tests passed\n", ""))
-                    self.assertEqual(source.read_bytes(), invalid)
+                for invalid, message, location in (
+                    (b"fn f(x:u8)->u8{\n  @\n}", "unexpected character", "2:3\n2 |   @\n  |   ^"),
+                    (b"fn f(x:u8)->u8{\n x\n", "expected `}`", "3:1\n3 | \n  | ^"),
+                    (b"fn f(x:u8)->u8\n{", "expected expression", "2:2\n2 | {\n  |  ^"),
+                    (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
+                    (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
+                    (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
+                    (b"fn f(x:)->u8{x}", "expected `u8`, `u16`, `u64`, or `bool`",
+                     "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
+                    (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
+                    (b"fn f()->u8{0}\n}", "expected `fn`", "2:1\n2 | }\n  | ^"),
+                    (b"oops", "expected `fn`", "1:1\n1 | oops\n  | ^^^^"),
+                ):
+                    source.write_bytes(invalid)
+                    for args in ((), ("--check",)):
+                        with self.subTest(backend=backend, source=source, invalid=invalid, args=args):
+                            result = run(*command, *args, **context)
+                            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                             (1, f"error[syntax]: {message}\n --> {source}:{location}\n"
+                                              "failed; 0 tests passed\n", ""))
+                            self.assertEqual(source.read_bytes(), invalid)
                 source.write_bytes(original)
                 if os.geteuid() != 0:
                     source.chmod(0o440)

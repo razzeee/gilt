@@ -107,10 +107,10 @@ int main(int argc, char **argv) {
             fail("cannot store environment");
     }
     if (dprintf(files[5], "%s\n", source) < 0) fail("cannot store argument");
-    char count[16], status[16] = "0", state[32] = "start";
+    char count[16], status[16] = "0", state[32] = "start", bytes[32] = "0";
     snprintf(count, sizeof count, "%d", argc);
     char *driver[] = {"driver", state, status, count, argc > 1 ? argv[1] : "",
-                      paths[5], paths[0], paths[4], argc > 3 ? argv[3] : "", paths[1], NULL};
+                      paths[5], paths[0], paths[4], argc > 3 ? argv[3] : "", paths[1], bytes, NULL};
     int request = memfd_create("request", MFD_CLOEXEC);
     if (request < 0) fail("cannot allocate request");
     for (;;) {
@@ -136,6 +136,10 @@ int main(int argc, char **argv) {
             code = fd < 0 || (regular && (fstat(fd, &st) || !S_ISREG(st.st_mode))) ||
                    copy(fd, files[0]) ? 2 : 0;
             if (fd >= 0) close(fd);
+            if (!code && regular) {
+                if (fstat(files[0], &st)) code = 2;
+                else snprintf(bytes, sizeof bytes, "%lld", (long long)st.st_size);
+            }
         } else if (sscanf(line, "compare %31s", state) == 1) {
             code = compare(files[0], files[3]);
         } else if (sscanf(line, "replace %31s", state) == 1) {
