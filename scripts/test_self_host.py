@@ -187,7 +187,7 @@ class SelfHost(unittest.TestCase):
                 self.assertEqual(path.lstat().st_mode, other.lstat().st_mode, other)
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1985,6 +1985,60 @@ process.on('beforeExit', () => {
                 failed = run(*command, env=env)
                 self.assertNotEqual(failed.returncode, 0)
                 self.assertIn("test unsafe", failed.stderr)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_gilt_samples_driver(self):
+        source = self.work / "named examples.proof"
+        program = "fn f(x:u8)->u8 { x } test zero { f(0)==0 }"
+        for backend in ("c", "direct"):
+            stage = self.work / backend
+            run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+            stage = stage.rename(self.work / f"moved {backend}")
+            (stage / "gilt").unlink()
+            driver = stage / "gilt-driver"
+            for text, status, message in (
+                (program, 0, "examples passed: 1"),
+                (program.replace("f(0)", "f(1)"), 1, "test zero failed at bytes"),
+                (program.replace("f(0)", "missing(0)"), 2, "missing"),
+                (program, 0, "examples passed: 1"),
+            ):
+                source.write_text(text)
+                expected = run(self.tool, "samples", source, cwd=self.work)
+                actual = run(driver, "samples", source, cwd=self.work, env={"PATH": ""})
+                self.assertEqual(actual.returncode, status, actual.stderr)
+                self.assertIn(message, actual.stderr if status else actual.stdout)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                                 (expected.returncode, expected.stdout, expected.stderr))
+                for closed in ("0<&-", "1>&-", "2>&-", "0<&- 1>&-", "0<&- 2>&-",
+                               "1>&- 2>&-", "0<&- 1>&- 2>&-"):
+                    with self.subTest(backend=backend, closed=closed, status=status):
+                        result = run("/bin/sh", "-c", f'exec "$@" {closed}', "sh",
+                                     "./gilt-driver", "samples", source, cwd=stage, env={"PATH": ""})
+                        self.assertEqual(result.returncode, status, result.stderr)
+                        self.assertEqual(result.stdout, "" if "1>&-" in closed else expected.stdout)
+                        self.assertEqual(result.stderr, "" if "2>&-" in closed else expected.stderr)
+            for args in ((), ("",), ("-bad",), (source, source), ("a" * 65537,)):
+                expected = run(self.tool, "samples", *args, cwd=self.work)
+                actual = run(driver, "samples", *args, cwd=self.work, env={"PATH": ""})
+                self.assertEqual(actual.returncode, 2)
+                self.assertEqual(actual.stderr, expected.stderr)
+            for key, value in (("GILT_TOKEN_BYTES", "1"), ("GILT_ARITHMETIC_WORDS", "0")):
+                expected = run(self.tool, "samples", source, env=dict(os.environ, **{key: value}))
+                actual = run(driver, "samples", source, env={"PATH": "", key: value})
+                self.assertEqual(actual.returncode, 2, actual.stdout)
+                self.assertEqual(actual.stderr, expected.stderr)
+            source.write_text(" " * 65537 + program)
+            self.assertEqual(run(driver, "samples", source, env={"PATH": ""}, check=True).stdout,
+                             "examples passed: 1\n")
+            (stage / "samples").unlink()
+            missing = run(driver, "samples", source, env={"PATH": ""})
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn(str(stage / "samples"), missing.stderr)
+            (stage / "samples").symlink_to(shutil.which("false"))
+            failed = run(driver, "samples", source, env={"PATH": ""})
+            self.assertEqual(failed.returncode, 2)
+            self.assertEqual(failed.stderr, f"gilt: {source}: example execution failed or timed out\n")
 
     def test_examples_are_not_proofs(self):
         source = "fn f(x:u8)->u8 ensures result==x; {0} test zero { f(0)==0 }"
