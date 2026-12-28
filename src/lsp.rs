@@ -3,6 +3,7 @@ use crate::syntax;
 mod bindings;
 #[cfg(feature = "editor")]
 mod recovery;
+mod runtime;
 mod verification;
 use serde_json::{Value, json};
 use std::{
@@ -290,9 +291,13 @@ fn publish(
     source: &str,
     encoding: Encoding,
 ) -> io::Result<()> {
-    let error = syntax::parse(source)
-        .and_then(|mut program| crate::engine::validate(&mut program))
-        .err();
+    let error = if runtime::is_program(source) {
+        crate::runtime::emit(source).err()
+    } else {
+        syntax::parse(source)
+            .and_then(|mut program| crate::engine::validate(&mut program))
+            .err()
+    };
     let diagnostics: Vec<Value> = error.iter().map(|d| {
         let mut message = d.message.clone();
         if let Some(help) = d.help() {
@@ -421,6 +426,18 @@ fn dispatch<'s>(
                         .and_then(|uri| documents.get(uri))
                         .map(|(_, s)| s);
                     let result = match source {
+                        Some(source)
+                            if runtime::is_program(source)
+                                && matches!(
+                                    method,
+                                    "textDocument/hover"
+                                        | "textDocument/definition"
+                                        | "textDocument/references"
+                                ) =>
+                        {
+                            let result = runtime::request(method, source, params, encoding);
+                            json!({"jsonrpc":"2.0","id":id,"result":result})
+                        }
                         Some(source) if method != "textDocument/formatting" => {
                             let result = function_request(
                                 method,
