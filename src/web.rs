@@ -310,6 +310,7 @@ pub struct ViewModule<'a> {
     pub javascript: String,
     pub string_exports: Vec<&'a str>,
     pub json_exports: Vec<&'a str>,
+    pub json_schemas: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 fn json_fields<'a>(
@@ -389,6 +390,7 @@ pub fn view_module<'a>(
     let mut output = String::new();
     let mut string_exports = Vec::new();
     let mut json_exports = Vec::new();
+    let mut json_schemas = std::collections::BTreeMap::new();
     while it.peek() != Some(&"") {
         let start = tokens[tokens.len() - it.len()].start;
         let declaration = it.next();
@@ -421,6 +423,7 @@ pub fn view_module<'a>(
             output.push_str(&format!(
                 "const json_{name} = jsonDecoder({schema});\nexport {{ json_{name} as {name} }};\n"
             ));
+            json_schemas.insert(name.to_owned(), schema);
             continue;
         }
         if declaration == Some("string") {
@@ -554,5 +557,6 @@ export {{ string_{name} as {name} }};
         javascript: output,
         string_exports,
         json_exports,
+        json_schemas,
     })
 }

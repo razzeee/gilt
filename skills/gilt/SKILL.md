@@ -405,6 +405,20 @@ bound Unicode scalars. For example, add this declaration before building:
 json decodePage = { results: list(3, { title: optional nullable string(2) }) };
 ```
 
+To review both decoders and the policy together, run the first command on
+the approved revision. Keep `web.contracts.json` outside the candidate's
+control. Run the second command on each candidate with the same snapshot.
+
+```sh
+gilt baseline policy.gilt --view bindings.gilt --out web.contracts.json
+gilt build policy.gilt --baseline web.contracts.json --target web --view bindings.gilt --out app
+```
+
+The web build checks decoder names, nested fields, types, declared limits,
+optionality and nullability alongside the scalar contracts. It rejects a
+missing view. A baseline created without `--view` checks only the scalar
+contracts. Use a scalar baseline for `gilt prove`.
+
 ```js
 import {decodePage} from "./app/program.mjs";
 const {results} = decodePage('{"results":[{},{"title":null},{"title":""}]}');
