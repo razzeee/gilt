@@ -113,6 +113,11 @@ Use `gilt workspace` for modules with imports.
   `gilt explain missing-postcondition` for an example. Set
   `lint.denyImplementationComments` or `lint.denyComments` in the manifest
   to enforce a project policy.
+- `gilt --cli-version 2 verify --trusted-ref REF [path]` requires a
+  reviewed Git revision at either scope. Each selected project source
+  needs a contract snapshot, a source test and independent tests in
+  `verify.examples`. Check `scope`, `source` and skipped rows before
+  reporting coverage. Keep the revision fixed while testing a patch.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
   object keyed by project-relative source paths. Each value is an
@@ -491,6 +496,12 @@ Runtime checks remain.
   from those proved irrelevant to admission and permitted results.
   Add `--strict` to fail on multiple results or absent or irrelevant
   parameters. Otherwise these findings are advisory.
+- With the Rust compiler and Z3, run `gilt contract-compare OLD NEW
+  --function NAME --json` on two source files. `compatible` preserves all
+  old inputs and permits only old results on those inputs. `equivalent`
+  also proves the reverse. Review any other outcome. Check protected
+  dependencies, the implementation and callers separately. This command
+  leaves exact baseline checks unchanged.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
@@ -516,7 +527,9 @@ Runtime checks remain.
   to `gilt build`. The Rust compiler still requires Z3 and reruns the
   checker on proof cache hits. `--replay-timeout-ms` accepts 0 through
   60000 and defaults to 10000. Check `source_proof.status` and
-  `certificate_replay` separately. Replay does not check the executable.
+  `certificate_replay` separately. Without `--require-replay`, the build
+  and each artifact report `certificate_replay: "not-run"`. Replay does
+  not check the executable.
   An invalid replay budget or missing solver exits with status 2. Read
   `error` and the `not-run` verdicts from stdout before looking for artifacts.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.

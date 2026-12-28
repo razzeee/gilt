@@ -53,7 +53,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "verify",
         "--changed-since REF --reviewed-comments REF --trusted-ref REF --modular",
-        "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
+        "Check format, types, lint, examples and trusted contracts. Use --cli-version 2 verify [path] --trusted-ref REF for protected review.",
     ),
     ("doc", "", "Print module and function documentation."),
     (
@@ -444,6 +444,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         return Ok(());
     }
     let verify = cmd == "verify";
+    let protected = verify && o.has("--cli-version");
     let test = cmd == "test" && o.has("--cli-version");
     let explicit = path.map(Path::canonicalize).transpose()?;
     let directory = explicit.as_deref().filter(|p| p.is_dir());
@@ -581,11 +582,13 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         return build::run(o, &root, &files, project, full, out);
     }
     if verify {
-        out.status(
-            "scope",
-            if full { "project" } else { "selection" },
-            "selected",
-        );
+        if !protected {
+            out.status(
+                "scope",
+                if full { "project" } else { "selection" },
+                "selected",
+            );
+        }
         if full {
             for name in contracts
                 .keys()
@@ -630,6 +633,8 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     } else {
         symbolic::Verifier::new(&solver)
     };
+    let mut source_examples = versioned::examples::Counts::default();
+    let mut independent = versioned::examples::Counts::default();
     for file in files {
         let name = file
             .strip_prefix(&root)?
@@ -745,30 +750,51 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             );
         }
         if verify {
-            run_examples(&p, name, &source, out);
-            if let Some(paths) = &examples {
-                if let Some(path) = paths.get(name) {
-                    let trusted = root.join(path);
-                    if path.is_absolute()
-                        || !trusted.is_file()
-                        || trusted.is_symlink()
-                        || !trusted.canonicalize()?.starts_with(&root)
-                        || trusted.canonicalize()? == file
-                    {
-                        return Err(
-                            format!("expected a separate trusted example file for {name}").into(),
-                        );
-                    }
-                    trusted_examples(&root, path, tree, name, &p, out)?;
-                } else {
-                    out.status("missing-trusted-examples", name, "failed")
+            if protected {
+                if p.tests.is_empty() {
+                    out.status("missing-source-examples", name, "failed");
                 }
+                source_examples.evaluate(&p, name, &source, "source", o, out);
+            } else {
+                run_examples(&p, name, &source, out);
+            }
+            if let Some(path) = examples.as_ref().and_then(|paths| paths.get(name)) {
+                let trusted = root.join(path);
+                if path.is_absolute()
+                    || !trusted.is_file()
+                    || trusted.is_symlink()
+                    || !trusted.canonicalize()?.starts_with(&root)
+                    || trusted.canonicalize()? == file
+                {
+                    return Err(
+                        format!("expected a separate trusted example file for {name}").into(),
+                    );
+                }
+                if protected {
+                    let text = protected_text(&root, path, tree)?;
+                    independent.evaluate_file(path, &text, &p, name, o, out)?;
+                } else {
+                    trusted_examples(&root, path, tree, name, &p, out)?;
+                }
+            } else if protected || examples.is_some() {
+                out.status("missing-trusted-examples", name, "failed")
             }
             let Some(snapshot) = contracts.get(name) else {
                 out.status("missing-contract", name, "failed");
                 out.status("proof", name, "blocked");
                 continue;
             };
+            if protected {
+                if let Err(d) = baseline::compare(&p, &snapshot.to_string()) {
+                    out.diagnostic(name, &source, &d, false);
+                    out.status("baseline", name, "failed");
+                    out.status("proof", name, "blocked");
+                } else {
+                    out.status("baseline", name, "passed");
+                    versioned::prove(name, &source, &p, &mut verifier, out);
+                }
+                continue;
+            }
             let proof = verifier
                 .prove_functions(&source, Some(&snapshot.to_string()))
                 .report;
@@ -847,6 +873,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         if cmd == "bench" && out.exit == 0 {
             benchmarks.finish(o)?
         }
+    }
+    if protected {
+        source_examples.report("source", out);
+        independent.report("independent", out);
     }
     Ok(())
 }

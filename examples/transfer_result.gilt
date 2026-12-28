@@ -1,0 +1,37 @@
+record TransferResult {
+    sender: u64,
+    recipient: u64,
+    accepted: bool,
+}
+
+fn eligible(sender: u64, recipient: u64, amount: u64, authorized: bool) -> bool
+{
+    (((authorized && (amount > 0)) && (amount <= sender)) && (amount <= (18446744073709551615 - recipient)))
+}
+
+fn transfer(sender: u64, recipient: u64, amount: u64, authorized: bool) -> TransferResult
+{
+    if eligible(sender, recipient, amount, authorized) { TransferResult { sender: (sender - amount), recipient: (recipient + amount), accepted: true } } else { TransferResult { accepted: false, recipient: recipient, sender: sender } }
+}
+
+fn has_balances(outcome: TransferResult, sender: u64, recipient: u64) -> bool
+{
+    ((outcome.sender == sender) && (outcome.recipient == recipient))
+}
+
+fn preserves_original(original: TransferResult) -> bool
+{
+    (has_balances(TransferResult { recipient: 55, ..original }, 70, 55) && has_balances(original, 70, 50))
+}
+
+test balances {
+    (has_balances(transfer(100, 20, 30, true), 70, 50) && has_balances(transfer(70, 50, 30, false), 70, 50))
+}
+
+test immutable_update {
+    preserves_original(transfer(100, 20, 30, true))
+}
+
+test acceptance {
+    (transfer(100, 20, 30, true).accepted && !(transfer(70, 50, 30, false).accepted))
+}

@@ -1,4 +1,59 @@
 const SOURCE: &str = include_str!("../examples/inventory_item.gilt");
+const TRANSFER: &str = include_str!("../examples/transfer_result.gilt");
+
+#[test]
+fn identical_final_balances_can_have_different_transfer_decisions() {
+    let report = gilt::examples(TRANSFER);
+    assert_eq!(report.status, "passed", "{:?}", report.diagnostics);
+    assert_eq!(report.tests_passed, 3);
+    assert_eq!(gilt::syntax::format(TRANSFER).unwrap(), TRANSFER);
+    for (field, wrong) in [
+        ("accepted: true", "accepted: false"),
+        ("accepted: false", "accepted: true"),
+        ("sender - amount", "sender"),
+        ("recipient + amount", "recipient"),
+        ("recipient: 55", "recipient: 50"),
+    ] {
+        let mutant = TRANSFER.replacen(field, wrong, 1);
+        assert_eq!(gilt::examples(&mutant).status, "failed", "{field}");
+    }
+}
+
+#[test]
+fn invalid_transfer_results_point_to_the_offending_use() {
+    let missing = "TransferResult { sender: 70, recipient: 50 }";
+    for (body, span, message) in [
+        (missing, missing, "missing field `accepted`"),
+        (
+            "TransferResult { sender: 70, recipient: 50, sender: 50, accepted: true }",
+            "sender",
+            "duplicate field `sender`",
+        ),
+        (
+            "TransferResult { sender: 70, recipient: 50, valid: true }",
+            "valid",
+            "unknown field `valid`",
+        ),
+        (
+            "TransferResult { sender: 70, recipient: 50, accepted: 1 }",
+            "1",
+            "TransferResult.accepted",
+        ),
+        ("other", "other", "TransferResult"),
+    ] {
+        let source = format!(
+            "record Receipt {{ sender: u64, recipient: u64, accepted: bool }}
+             {TRANSFER}
+             fn invalid(other: Receipt) -> TransferResult {{ {body} }}"
+        );
+        let report = gilt::examples(&source);
+        assert_eq!(report.status, "failed", "{body}");
+        let d = &report.diagnostics[0];
+        assert_eq!(&source[d.start..d.end], span, "{d:?}");
+        assert_eq!(d.start, source.rfind(span).unwrap(), "{d:?}");
+        assert!(d.message.contains(message), "{d:?}");
+    }
+}
 
 #[test]
 fn records_and_enums_share_the_type_namespace() {
