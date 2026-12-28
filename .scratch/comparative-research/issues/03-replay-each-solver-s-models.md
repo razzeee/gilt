@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Separate weak contracts, genuine failures and incomplete classifications.
-- [ ] Swap two arguments and truncate a payload independently. Reject any witness that fails admission or replay.
+- [x] Separate weak contracts, genuine failures and incomplete classifications.
+- [x] Swap two arguments and truncate a payload independently. Reject any witness that fails admission or replay.
