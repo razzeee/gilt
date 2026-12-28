@@ -1190,7 +1190,25 @@ second/gilt-driver fmt examples/transfer.proof --check
 The second command leaves the file untouched. It exits silently with status
 0 if the file matches the standalone formatter and reports status 1 if it
 needs formatting. The standalone formatter rejects comments and symbolic
-links. Use `second/gilt` for other commands.
+links.
+
+To create a project and check it from a subdirectory without the shell
+driver, run:
+
+```sh
+second/gilt-driver init demo
+(cd demo/src && ../../second/gilt-driver check --jsonl)
+second/gilt-driver check demo/src/main.gilt --edition 1
+```
+
+The project check finds the nearest `gilt.json` up to the repository
+boundary. It checks `.gilt` and `.proof` files in the manifest's source
+paths. Expect a result for `src/main.gilt` and a final summary with exit 0.
+The last command checks only the selected file. Both checks cover types
+without running examples or enumerating inputs. For JSON output, run
+`second/gilt-driver check --json demo/src/main.gilt`. Putting `--json`
+after the file without `--edition 1` requests a legacy exhaustive check,
+which requires the production compiler. Use `second/gilt` for other commands.
 
 `prove` checks signatures and contracts against the JSON snapshot and asks
 Z3 to prove the source. `build` repeats that check. The four replies check

@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Preserve unsupported cases and minimize disagreements.
-- [ ] Change an expected span by one byte and require a localized failure even if both scanners agree.
+- [x] Preserve unsupported cases and minimize disagreements.
+- [x] Change an expected span by one byte and require a localized failure even if both scanners agree.

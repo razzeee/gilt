@@ -2040,6 +2040,148 @@ process.on('beforeExit', () => {
             self.assertEqual(failed.returncode, 2)
             self.assertEqual(failed.stderr, f"gilt: {source}: example execution failed or timed out\n")
 
+    def test_project_discovery_stops_at_first_marker(self):
+        driver = self.tool.with_name("gilt-driver")
+        root = self.work / "project"
+        env = {"PATH": ""}
+        run(driver, "init", root, env=env, check=True)
+        (self.work / "gilt.json").symlink_to("gilt.json")
+        (root / ".git").symlink_to(".git")
+        result = run(driver, "check", cwd=root / "src", env=env)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, "passed  types  src/main.gilt\ncheck: passed\n", ""))
+        (root / ".git").unlink()
+        (root / ".git").mkdir()
+        (root / "gilt.json").unlink()
+        blocked = run(driver, "check", "--json", cwd=root / "src", env=env)
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("no gilt.json found", json.loads(blocked.stdout)["results"][0]["detail"])
+
+    def test_project_check_json_before_file_selects_types(self):
+        driver = self.tool.with_name("gilt-driver")
+        env = {"PATH": ""}
+        run(driver, "init", cwd=self.work, env=env, check=True)
+        (self.work / "tests/broken.proof").write_text("fn f(x:u8)->bool { x }\n")
+        result = run(driver, "check", "--json", "src/main.gilt", cwd=self.work, env=env)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout)["results"], [
+            {"phase": "types", "id": "src/main.gilt", "status": "passed"}])
+        legacy = run(driver, "check", "src/main.gilt", "--json", cwd=self.work, env=env)
+        self.assertEqual(legacy.returncode, 2)
+        self.assertIn("exhaustive check unavailable", json.loads(legacy.stdout)["results"][0]["detail"])
+
+    def test_project_init_requires_immediate_edition_value(self):
+        driver = self.tool.with_name("gilt-driver")
+        result = run(driver, "init", "--edition", "--json", "1", "demo",
+                     cwd=self.work, env={"PATH": ""})
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.assertEqual((result.returncode, result.stderr), (2, ""))
+        self.assertEqual(json.loads(result.stdout)["results"], [
+            {"phase": "command", "id": "init", "status": "error",
+             "detail": "--edition requires a value"}])
+
+    def test_gilt_project_driver(self):
+        for backend in ("c", "direct"):
+            stage = self.work / backend
+            run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+            stage = stage.rename(self.work / f"moved {backend}")
+            (stage / "gilt").unlink()
+            driver = stage / "gilt-driver"
+            root = self.work / f"new project {backend}"
+            env = {"PATH": ""}
+            created = run(driver, "init", root, cwd=self.work, env=env)
+            self.assertEqual((created.returncode, created.stdout, created.stderr),
+                             (0, "passed  init  gilt.json\ninit: passed\n", ""))
+            self.assertEqual(json.loads((root / "gilt.json").read_text())["sources"],
+                             ["src", "tests"])
+            main = root / "src/main.gilt"
+            self.assertEqual(main.read_bytes(), (root / "benches/byte.gilt").read_bytes())
+            self.assertIn("matches_byte(6)", (root / "expected.gilt").read_text())
+            contracts = json.loads((root / "contracts.json").read_text())
+            self.assertEqual(contracts["src/main.gilt"]["functions"]["matches_byte"]["ensures"],
+                             ["(result == (x == 7))"])
+            nested = root / "src/sub"
+            nested.mkdir()
+            legacy = root / "tests/a.proof"
+            legacy.write_text("fn f(x:u8)->u8 { x }\n")
+
+            def check(*args):
+                return run(driver, "check", *args, cwd=nested, env=env)
+
+            both = "passed  types  src/main.gilt\npassed  types  tests/a.proof\ncheck: passed\n"
+            result = check()
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, both, ""))
+            boundary = nested.parent / ".git"
+            boundary.touch()
+            blocked = check("--json")
+            self.assertEqual(blocked.returncode, 2)
+            self.assertIn("no gilt.json found", json.loads(blocked.stdout)["results"][0]["detail"])
+            boundary.unlink()
+            selected = check("../main.gilt", "--edition", "1")
+            self.assertEqual(selected.stdout, "passed  types  src/main.gilt\ncheck: passed\n")
+            legacy.write_text("fn f(x:u8)->bool {\n    x\n}\n")
+            failure = check()
+            message = "expression does not match its required type"
+            self.assertEqual((failure.returncode, failure.stdout, failure.stderr), (1,
+                f"passed  types  src/main.gilt\nerror[type]: {message}\n"
+                " --> tests/a.proof:2:5\n2 |     x\n  |     ^\n"
+                "failed  types  tests/a.proof\ncheck: failed\n", ""))
+            good = {"phase": "types", "id": "src/main.gilt", "status": "passed"}
+            bad = {"phase": "types", "id": "tests/a.proof", "status": "failed"}
+            diagnostic = {"phase": "diagnostic", "id": bad["id"], "status": "error",
+                          "line": 2, "column": 5,
+                          "diagnostic": {"start": 23, "end": 24, "code": "type",
+                                         "message": message, "counterexample": None}}
+            summary = {"schema_version": 2, "event": "summary", "command": "check",
+                       "exit": 1, "status": "failed", "rerun": ["gilt", "check", "--json"]}
+            report = check("--json")
+            self.assertEqual((report.returncode, report.stderr), (1, ""))
+            self.assertEqual(json.loads(report.stdout), dict(summary, results=[good, diagnostic, bad]))
+            stream = check("--jsonl")
+            self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+            self.assertEqual([json.loads(line) for line in stream.stdout.splitlines()], [
+                {"schema_version": 2, "event": "result", "result": good},
+                {"schema_version": 2, "event": "diagnostic", "result": diagnostic},
+                {"schema_version": 2, "event": "result", "result": bad},
+                dict(summary, rerun=["gilt", "check", "--jsonl"])])
+            self.assertEqual(check("../main.gilt", "--jsonl").returncode, 0)
+            legacy.write_text("fn f(x:u8)->bool {\n    x == 7\n}\n")
+            repaired = check()
+            self.assertEqual((repaired.returncode, repaired.stdout, repaired.stderr), (0, both, ""))
+            limited = run(driver, "check", "--jsonl", cwd=nested,
+                          env=dict(env, GILT_TOKEN_BYTES="1"))
+            self.assertEqual(limited.returncode, 3)
+            self.assertEqual(json.loads(limited.stdout.splitlines()[-1])["status"], "incomplete")
+            main.write_text("keep")
+            self.assertEqual(run(driver, "init", root, env=env).returncode, 2)
+            self.assertEqual(main.read_text(), "keep")
+
+    def test_project_driver_matches_reference(self):
+        reference = self.reference()
+        driver = self.tool.with_name("gilt-driver")
+        expected = self.work / "reference"
+        root = self.work / "standalone"
+        fixtures = ((reference, expected), (driver, root))
+        for tool, directory in fixtures:
+            directory.mkdir()
+            run(tool, "init", cwd=directory, env={"PATH": ""}, check=True)
+        for path in expected.rglob("*"):
+            if path.is_file():
+                self.assertEqual((root / path.relative_to(expected)).read_bytes(), path.read_bytes())
+        for body in ("x == 7", "x", "x == 7"):
+            for _, directory in fixtures:
+                (directory / "tests/legacy.proof").write_text(f"fn f(x:u8)->bool {{\n    {body}\n}}\n")
+            for args in ((), ("--json",), ("--jsonl",), ("../tests/legacy.proof", "--jsonl"),
+                         ("--json", "main.gilt")):
+                results = []
+                for tool, directory in fixtures:
+                    result = run(tool, "check", *args, cwd=directory / "src", env={"PATH": ""})
+                    output = result.stdout
+                    if args:
+                        output = [json.loads(row) for row in output.splitlines()]
+                    results.append((result.returncode, output, result.stderr))
+                self.assertEqual(*results)
+
     def test_gilt_fmt_driver(self):
         original = b" " * 65537 + b"fn f(x:u8)->u8{x}"
         formatted = b"fn f(x: u8) -> u8\n{\n    x\n}\n"

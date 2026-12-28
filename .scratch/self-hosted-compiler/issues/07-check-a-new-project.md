@@ -6,8 +6,8 @@
 
 **Blocked by:** 05: Run samples from gilt
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Create a project, discover its manifest and check both source extensions. Respect the repository boundary and explicit file selection.
-- [ ] Introduce a type error and compare its span, status and supported human, JSON and JSONL results, including the final summary.
-- [ ] Repair the source and verify the error disappears.
+- [x] Create a project, discover its manifest and check both source extensions. Respect the repository boundary and explicit file selection.
+- [x] Introduce a type error and compare its span, status and supported human, JSON and JSONL results, including the final summary.
+- [x] Repair the source and verify the error disappears.

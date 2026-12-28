@@ -29,6 +29,10 @@ named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
 shell. `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
+`second/gilt-driver init demo` creates an edition 1 project.
+`second/gilt-driver check demo --jsonl` checks its source types. For a single
+file, use `second/gilt-driver check demo/src/main.gilt --edition 1` or
+`second/gilt-driver check --json demo/src/main.gilt`.
 Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
@@ -352,6 +356,33 @@ The view checks every target and value before writing. `disabled` takes a
 boolean. Other fields take Unicode scalar strings. `text` and `status` write
 `textContent`. `status` also sets `role="status"`. Give the paragraph this
 role in the initial markup so assistive technology can observe the first update.
+
+Declare event bindings in a separate web view. Each event needs `allow`
+or `prevent` for the browser's default action.
+
+```gilt
+view mount = { query: input allow, search: submit prevent, retry: click allow, stop: cancel prevent };
+```
+
+Pass a text input or textarea, a form and two buttons under those names.
+`submit` handles Enter and the form's submit button. `click` and `cancel`
+handle button clicks. `cancel` calls your cancellation handler. Use
+`type="button"` for retry to avoid submitting the form twice.
+
+```js
+const dispose = mount(nodes, {
+  query: (value, signal) => console.log(value),
+  search: signal => request(nodes.query.value, signal),
+  retry: signal => request(nodes.query.value, signal),
+  stop: signal => cancelRequest()
+});
+```
+
+`input` passes a Unicode scalar string before the mount's `AbortSignal`.
+Call `dispose()` on unmount. Mounting the same view again on any shared
+target also removes the old listeners and aborts their signal. Check
+`signal.aborted` before publishing asynchronous results. A cancel click
+leaves the view mounted so the user can retry.
 
 For a web-only build, put these declarations in `bindings.gilt`:
 
