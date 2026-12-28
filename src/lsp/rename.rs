@@ -1,16 +1,5 @@
-use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::PathBuf};
-
-#[derive(Deserialize)]
-struct Manifest {
-    verify: TrustedInputs,
-}
-
-#[derive(Deserialize)]
-struct TrustedInputs {
-    contracts: PathBuf,
-    examples: Option<BTreeMap<String, PathBuf>>,
-}
+use crate::manifest::Manifest;
+use std::{collections::BTreeMap, fs};
 
 pub(super) fn editable(uri: &str) -> Option<()> {
     let path = super::imports::file_path(uri)?;
@@ -33,11 +22,7 @@ pub(super) fn editable(uri: &str) -> Option<()> {
         if !manifest.try_exists().ok()? {
             continue;
         }
-        let metadata = manifest.metadata().ok()?;
-        if !metadata.is_file() || metadata.len() > super::DOCUMENT_LIMIT as u64 {
-            return None;
-        }
-        let manifest: Manifest = serde_json::from_slice(&fs::read(manifest).ok()?).ok()?;
+        let manifest = Manifest::parse(&super::snapshot::read(&manifest).ok()?).ok()?;
         let trusted = manifest.verify;
         let examples = trusted.examples.into_iter().flat_map(BTreeMap::into_values);
         for relative in std::iter::once(trusted.contracts).chain(examples) {

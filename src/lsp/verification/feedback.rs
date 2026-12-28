@@ -26,7 +26,7 @@ fn file_path(uri: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-pub(super) fn replay(uri: &str, source: &str, mode: ProofMode) -> Value {
+pub(super) fn replay(uri: &str, source: &str, mode: ProofMode, project: bool) -> Value {
     let Some(path) = file_path(uri) else {
         return json!({"saved":false,"message":"Save this document to a local file before replaying it."});
     };
@@ -39,11 +39,19 @@ pub(super) fn replay(uri: &str, source: &str, mode: ProofMode) -> Value {
     {
         return json!({"saved":false,"message":"The CLI reads the file on disk. Save this revision and verify again before replaying it."});
     }
+    if project && mode == ProofMode::Inline {
+        return json!({"saved":true,"argv":["gilt","verify",path,"--json"],"message":"The CLI also checks formatting, lint and examples."});
+    }
     let mut argv = vec!["gilt", "prove", &path, "--json"];
     if mode == ProofMode::Modular {
         argv.push("--modular");
     }
-    json!({"saved":true,"argv":argv,"message":"The CLI also runs examples. The editor proves functions only."})
+    let message = if project {
+        "The CLI runs modular proof without the project baseline. Run gilt verify separately for project checks."
+    } else {
+        "The CLI also runs examples. The editor proves functions only."
+    };
+    json!({"saved":true,"argv":argv,"message":message})
 }
 
 fn exact(value: &mut Value) {
