@@ -2,7 +2,7 @@ use super::{Encoder, ProofMode, Solver, and, model, range, solve};
 use crate::{
     Diagnostic,
     engine::{self, Env, Value},
-    syntax::{self, Expr, Function, Kind, Program, Type},
+    syntax::{self, Case, Expr, Function, Kind, Program, Type},
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write};
@@ -82,17 +82,17 @@ fn contract_program(source: &Program, target: &Function) -> Result<Program, Diag
             declaration.decreases = None;
             declaration.body.kind = match target.returns {
                 Type::Bool => Kind::Bool(false),
-                Type::Option(_) => Kind::Name("None".into()),
-                Type::Result(t, _) => Kind::Call(
-                    "Ok".into(),
-                    vec![Expr {
+                Type::Option(_) => Kind::Construct(Case::None, None),
+                Type::Result(t, _) => Kind::Construct(
+                    Case::Ok,
+                    Some(Box::new(Expr {
                         kind: if Type::from(t) == Type::Bool {
                             Kind::Bool(false)
                         } else {
                             Kind::Number(0.into())
                         },
                         ..target.body.clone()
-                    }],
+                    })),
                 ),
                 _ => Kind::Number(0.into()),
             };
