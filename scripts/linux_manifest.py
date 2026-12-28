@@ -19,7 +19,11 @@ driver.c driver.gilt scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 """.split()
 PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
-ABSOLUTE_PATH = re.compile(rb"(?<![\w./-])/[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-]")
+ABSOLUTE_PATH = re.compile(
+    rb"/(?:(?<![\w./-]/)|(?<=-[BILFRo]/)|(?<=-isystem/)|(?<=-iquote/)|(?<=-include/)"
+    rb"|(?<=-idirafter/)|(?<=-isysroot/)|(?<=-imacros/)|(?<=-M[FTQ]/))"
+    rb"[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-]"
+)
 RUST_SOURCE = re.compile(
     rb"/(?:rustc/[0-9a-f]{40}/library/(?:core|alloc|std(?:/src/\.\./\.\./backtrace)?)|"
     rb"cargo/registry/(?:src/index\.crates\.io-)?[0-9a-f]{16}/[\w-]+-\d+\.\d+\.\d+)"
