@@ -94,6 +94,24 @@ withdrawal of 30 from 100 permits both 0 and 70. Z3 can choose another
 example. Change the body to `balance` and run the command again. The
 contract still permits the same answers.
 
+The report says `balance: results` because changing the balance changes
+which results are legal. The result domain is `restricted`: a balance of
+100 rules out 101. Remove the `ensures` clause and run the command again.
+Now the result is `unrestricted`: every value of the return type is legal
+for every admitted input.
+
+Restore `ensures result <= balance;`. The report says `amount: absent`.
+Add `requires amount == amount;` and it changes to `amount: irrelevant`.
+Varying the amount alone cannot change admission or the permitted results.
+Replace that requirement with `requires amount <= balance;`. Now `amount`
+affects `admission`, and `balance` affects `both`. gilt compares permitted
+results only when both inputs are admitted.
+
+Run `gilt contract-quality debit.gilt --strict`. Multiple legal results
+and absent or irrelevant parameters each cause exit status 1 under this
+policy. Without `--strict`, they produce advice and the command succeeds.
+Remove the `requires` clause before continuing.
+
 Replace the `ensures` clause with this rule:
 
 ```text

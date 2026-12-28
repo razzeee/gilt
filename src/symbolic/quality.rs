@@ -7,6 +7,8 @@ use crate::{
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write};
 
+mod influence;
+
 #[derive(Serialize)]
 pub struct Clause {
     pub kind: &'static str,
@@ -29,7 +31,20 @@ pub struct Finding {
     pub name: String,
     pub clauses: Vec<Clause>,
     #[serde(flatten)]
+    pub advice: Option<influence::Advice>,
+    #[serde(flatten)]
     pub outcome: Outcome,
+}
+
+impl Finding {
+    pub fn has_advice(&self) -> bool {
+        matches!(self.outcome, Outcome::Multiple { .. })
+            || self.advice.as_ref().is_some_and(|a| {
+                a.influence
+                    .values()
+                    .any(|effect| matches!(*effect, "absent" | "irrelevant"))
+            })
+    }
 }
 
 pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
@@ -52,11 +67,18 @@ pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
             })
         })
         .collect();
+        let analysis = classify(&program, function, &solver).and_then(|outcome| {
+            influence::analyze(&program, function, &solver).map(|advice| (outcome, advice))
+        });
+        let (outcome, advice) = match analysis {
+            Ok((outcome, advice)) => (outcome, Some(advice)),
+            Err(reason) => (Outcome::Incomplete { reason }, None),
+        };
         findings.push(Finding {
             name: function.name.clone(),
             clauses,
-            outcome: classify(&program, function, &solver)
-                .unwrap_or_else(|reason| Outcome::Incomplete { reason }),
+            outcome,
+            advice,
         });
     }
     Ok(findings)

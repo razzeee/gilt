@@ -104,6 +104,7 @@ pub fn lower(program: &Program) -> String {
 
 fn js(e: &Expr) -> String {
     match &e.kind {
+        Kind::Record(_) | Kind::Field(..) => unreachable!("pure records have no JS representation"),
         Kind::Number(n) => format!("{n}n"),
         Kind::Bool(b) => b.to_string(),
         Kind::Name(n) => format!("v_{n}"),

@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Select consistent type checks
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Identify selected sources, target, entry point and exact artifact. Report source proof, certificate replay and executable validation separately with assumptions and bounds.
-- [ ] Show a source-only success with executable validation omitted. Reject an unsupported requested combination. Compare human and supported machine output.
+- [x] Identify selected sources, target, entry point and exact artifact. Report source proof, certificate replay and executable validation separately with assumptions and bounds.
+- [x] Show a source-only success with executable validation omitted. Reject an unsupported requested combination. Compare human and supported machine output.

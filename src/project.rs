@@ -9,6 +9,7 @@ use std::{
     process::{Command, ExitCode},
 };
 mod bench;
+mod build;
 mod versioned;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -168,6 +169,13 @@ impl Options {
                     | "--reviewed-comments"
                     | "--trusted-ref"
                     | "--target"
+                    | "--baseline"
+                    | "--out"
+                    | "--backend"
+                    | "--emit"
+                    | "--translation-timeout-ms"
+                    | "--require-replay"
+                    | "--replay-timeout-ms"
                     | "--samples"
                     | "--save"
                     | "--compare"
@@ -357,7 +365,11 @@ fn trusted_examples(
 
 fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
     let cases = syntax::parse(text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
-    if !cases.functions.is_empty() || !cases.enums.is_empty() || cases.tests.is_empty() {
+    if !cases.functions.is_empty()
+        || !cases.enums.is_empty()
+        || !cases.records.is_empty()
+        || cases.tests.is_empty()
+    {
         return Err(format!(
             "{} must contain only named tests and at least one test",
             path.display()
@@ -367,9 +379,13 @@ fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
     Ok(cases)
 }
 
-fn checked_program(source: &str) -> std::result::Result<syntax::Program, Diagnostic> {
+fn checked_program(source: &str, cmd: &str) -> std::result::Result<syntax::Program, Diagnostic> {
     let mut p = syntax::parse(source)?;
-    engine::validate(&mut p)?;
+    if matches!(cmd, "check" | "test" | "lint") {
+        engine::typecheck(&mut p)?;
+    } else {
+        engine::validate(&mut p)?;
+    }
     Ok(p)
 }
 
@@ -468,7 +484,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         if verify || test {
             examples = m.verify.examples;
         }
-        if verify {
+        if verify || (cmd == "build" && (directory.is_some() || path.is_none())) {
             deny = m.verify.deny_warnings;
             let trusted = root.join(&m.verify.contracts);
             if !trusted.is_file() {
@@ -561,6 +577,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     if test {
         return versioned::examples::run(&root, &files, examples.as_ref(), full, o, out);
     }
+    if cmd == "build" {
+        let project = (directory.is_some() || path.is_none()).then_some(&contracts);
+        return build::run(o, &root, &files, project, full, out);
+    }
     if verify {
         if !protected {
             out.status(
@@ -650,7 +670,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             }
         }
-        let p = match checked_program(&source) {
+        let p = match checked_program(&source, cmd) {
             Ok(p) => p,
             Err(d) => {
                 complete = false;

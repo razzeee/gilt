@@ -298,11 +298,16 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
 
 fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     use symbolic::quality::{Outcome, analyze};
-    let (file, json) = match args {
-        [file] => (file, false),
-        [file, flag] if flag == "--json" => (file, true),
-        _ => return Err("usage: gilt contract-quality FILE [--json]".into()),
-    };
+    let usage = "usage: gilt contract-quality FILE [--strict] [--json]";
+    let (file, flags) = args.split_first().ok_or(usage)?;
+    let (mut strict, mut json) = (false, false);
+    for flag in flags {
+        match flag.as_str() {
+            "--strict" if !strict => strict = true,
+            "--json" if !json => json = true,
+            _ => return Err(usage.into()),
+        }
+    }
     let source = fs::read_to_string(file)?;
     let (functions, diagnostics) = match analyze(&source, &symbolic::solver_path()) {
         Ok(findings) => (findings, vec![]),
@@ -312,11 +317,19 @@ fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         && functions
             .iter()
             .all(|f| !matches!(f.outcome, Outcome::Incomplete { .. }));
+    let rejected = strict && functions.iter().any(|f| f.has_advice());
+    let status = if !complete {
+        "incomplete"
+    } else if rejected {
+        "failed"
+    } else {
+        "complete"
+    };
     if json {
         println!(
             "{}",
             serde_json::json!({
-                "source": file, "status": if complete { "complete" } else { "incomplete" },
+                "source": file, "status": status, "strict": strict,
                 "functions": functions, "diagnostics": diagnostics
             })
         );
@@ -325,6 +338,7 @@ fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             show_diagnostic(file, &source, &diagnostic, "error");
         }
         for f in functions {
+            let warn = f.has_advice();
             print!("{}: ", f.name);
             match f.outcome {
                 Outcome::Multiple { inputs, results } => println!(
@@ -340,6 +354,20 @@ fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
                 ),
                 Outcome::Incomplete { reason } => println!("incomplete: {reason}"),
             }
+            if let Some(advice) = f.advice {
+                println!("  result domain: {}", advice.result_domain);
+                for (name, effect) in advice.influence {
+                    println!("  {name}: {effect}");
+                }
+                if warn {
+                    let label = if strict {
+                        "strict policy failed"
+                    } else {
+                        "advice"
+                    };
+                    println!("  {label}: review multiple results or unused inputs");
+                }
+            }
             for clause in f.clauses {
                 println!(
                     "  {file}: bytes {}..{}: {} {}",
@@ -351,7 +379,7 @@ fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             }
         }
     }
-    Ok(complete)
+    Ok(complete && !rejected)
 }
 
 fn run() -> Result<bool, Box<dyn std::error::Error>> {
@@ -395,10 +423,10 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt validate-translation <source> <executable>  Check Linux x86-64 direct results and traps or linked LLVM comparisons for all 256 byte inputs, direct guarded u64 arithmetic with Z3, or direct tagged returns\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
         );
         println!(
-            "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
+            "\n  gilt --cli-version 2 build [path] [--baseline FILE] [--target TARGET] --out DIRECTORY [--json|--jsonl]  File builds require --baseline\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         println!(
-            "  gilt contract-quality <file> [--json]  Check result existence and uniqueness with Z3"
+            "  gilt contract-quality <file> [--strict] [--json]  Check result existence, uniqueness and input influence with Z3"
         );
         println!(
             "\n  gilt obligation <file> --function NAME --baseline <trusted-file> (--out <new-file> | --check <bundle> | --generate <new-certificate> | --replay <certificate>) [--json]"

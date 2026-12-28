@@ -174,6 +174,16 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Run a named record example
+
+With the production compiler, run `gilt samples examples/inventory_item.gilt`.
+Declare `record Item { sku: u64, count: u8 }` before functions and tests. Construct
+`Item { count: 5, sku: 300 }`, read `item.count` and return a copy with
+`Item { count: 6, ..item }`. Supply each field once or copy the remaining
+fields from the same record type. Fields accept `u8`, `u64` and `bool`.
+Project `check` checks the types and project `test` runs the examples.
+Pure records do not yet support proofs, exports or the standalone compiler.
+
 ## Handle missing values and errors
 
 For interpreter checks, declare `enum InventoryError { Missing, Underflow(u8), Overflow(u8) }`
@@ -477,6 +487,11 @@ Runtime checks remain.
   existence and uniqueness on a nonempty domain. Check the policy against
   independent examples and prove the body separately. Treat `incomplete`
   as unresolved.
+  `result_domain: unrestricted` means every typed result is legal for
+  every admitted input. `influence` distinguishes absent parameters
+  from those proved irrelevant to admission and permitted results.
+  Add `--strict` to fail on multiple results or absent or irrelevant
+  parameters. Otherwise these findings are advisory.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
@@ -523,6 +538,12 @@ Runtime checks remain.
   when the implementation and its contract share the same off-by-one error.
 - For native validation, `gilt native-check FILE --out NEW_DIRECTORY`
   compares GCC output with the interpreter for supported finite inputs.
+- With the Cargo compiler, `gilt --cli-version 2 build --target web --out app`
+  builds each project source against its entry in the project contracts.
+  For one file, pass its path and `--baseline FILE`. Use `--json` or
+  `--jsonl` to match each artifact's SHA-256, target and entry points to
+  its source. Check `source-proof`, `certificate-replay` and
+  `executable-validation` separately. A skipped check supplies no evidence.
 - Run `gilt build --list-targets` to check output kinds, backends and
   missing tools. Check Z3 separately on the verification line. Both
   compilers default to `--target native --emit exe` for the host.

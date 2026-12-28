@@ -156,7 +156,7 @@ pub fn examples(source: &str) -> Report {
         ..Report::default()
     };
     match syntax::parse(source).and_then(|mut program| {
-        engine::validate(&mut program)?;
+        engine::typecheck(&mut program)?;
         Ok(program)
     }) {
         Ok(program) => engine::run_tests(&program, &mut report),

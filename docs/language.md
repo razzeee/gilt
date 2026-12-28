@@ -76,6 +76,34 @@ and booleans; arithmetic mixing different concrete widths is rejected.
 Calls between functions form an acyclic graph with at most 64 edges on a
 path. This includes calls in contracts.
 
+### Named records in examples
+
+Declare records before functions and tests. Each field has type `u8`, `u64` or
+`bool`. Two declarations define distinct types even when their fields match.
+
+```gilt
+record Item { sku: u64, count: u8 }
+
+fn restock(item: Item) -> Item {
+    Item { count: item.count + 1, ..item }
+}
+
+test one_more {
+    restock(Item { count: 5, sku: 300 }).count == 6
+}
+```
+
+Supply each field once, in any order. A final `..item` copies the remaining
+fields from a value of the same type. The original value stays unchanged.
+Select a field with `item.count`. Compare individual fields for now.
+
+Run `gilt samples examples/inventory_item.gilt` with the production compiler.
+It checks both field orders, the new count, the preserved SKU and the original
+count. It makes no claim about other inputs. Project `check` and `test`, `fmt`
+and single-file editor navigation and rename support these records. The
+standalone compiler, exhaustive verification, symbolic proofs and exports
+do not support them. Browser records still use their own declaration syntax.
+
 ### Direct tail calls
 
 A function with scalar parameters and result can call itself as the entire

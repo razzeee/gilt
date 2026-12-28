@@ -41,6 +41,10 @@ pub(super) fn policy(cmd: &str, opts: &Options) -> Option<Policy> {
             name: "examples",
             skipped: &["exhaustive", "proof", "baseline"],
         }),
+        "build" if opts.has("--cli-version") => Some(Policy {
+            name: "build",
+            skipped: &["exhaustive", "bounded-exploration", "trusted-examples"],
+        }),
         "check" if opts.has("--cli-version") => Some(Policy {
             name: "types",
             skipped: &["examples", "exhaustive", "proof", "baseline"],
@@ -94,6 +98,9 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
         let allowed = match cmd {
             "verify" => "--cli-version --trusted-ref",
             "test" => "--cli-version --filter --exact --examples",
+            "build" => {
+                "--cli-version --baseline --target --out --backend --emit --require-translation-validation --translation-timeout-ms --require-replay --replay-timeout-ms"
+            }
             _ => "--cli-version",
         };
         let opts = Options::parse(&options, allowed)?;
