@@ -1,3 +1,4 @@
+mod feedback;
 use super::send;
 use crate::symbolic::{self, ProofReport, Verifier};
 use serde_json::{Value, json};
@@ -108,6 +109,7 @@ impl<'s> Proofs<'s> {
         id: &Value,
         params: &Value,
         documents: &BTreeMap<String, (i64, String)>,
+        encoding: super::Encoding,
     ) -> io::Result<()> {
         let doc = &params["textDocument"];
         let (Some(uri), Some(version)) = (doc["uri"].as_str(), doc["version"].as_i64()) else {
@@ -130,22 +132,25 @@ impl<'s> Proofs<'s> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel = cancelled.clone();
         let source = source.clone();
-        let document = json!({"uri":uri,"version":version});
+        let document_uri = uri.to_owned();
         let request = id.clone();
         let worker = scope.spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);
-            let report = verifier
+            let run = verifier
                 .bounded(cancel.clone(), deadline)
-                .prove_functions(&source, None)
-                .report;
+                .prove_functions(&source, None);
             if cancel.load(Ordering::Relaxed) {
                 return Ok(false);
             }
+            let uri = document_uri.as_str();
+            let diagnostics = feedback::diagnostics(uri, &source, encoding, &run);
+            let report = run.report;
             let reply = json!({
                 "jsonrpc":"2.0","id":request,
                 "result":{
-                    "textDocument":document,"scope":"document","target":"functions",
+                    "textDocument":{"uri":uri,"version":version},"scope":"document","target":"functions",
                     "protection":"unprotected","proofMode":report.proof_mode,
+                    "diagnostics":diagnostics,"replay":feedback::replay(uri,&source,report.proof_mode),
                     "status":status(&report,&source),"report":report
                 }
             });
