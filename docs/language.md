@@ -248,6 +248,28 @@ Each value must occupy 1 to 1024 words. This mode rejects recursion and
 functions with `requires` or `ensures`. It checks calls at runtime. It
 does not run examples, prove contracts or validate the translation.
 
+To check the native transfer example, run these commands from the repository root:
+
+```sh
+gilt runtime examples/transfer_result.gilt --emit sharedlib --out lib
+python3 scripts/check_transfer_native.py lib/libprogram.so
+```
+
+The checker matches the library bytes against `lib/build.json` and calls
+`gilt_v2_transfer` on a copy of those bytes. It compares all three output
+words with nine worked examples. For example, if the transfer omits the
+credit, input `[100, 20, 30, 1]` returns `[70, 20, 1]` instead of
+`[70, 50, 1]`. The last word means authorization on input and acceptance
+on output. Exit status 0 means all samples passed, 1 means a call failed
+or disagreed, and 2 means the checker could not run the samples.
+
+Use a trusted build directory. Python loads native code and trusts the
+build report for compiler and source identity. Compare the JSON digests
+with the reviewed inputs and final library before relying on the result.
+These samples establish no proof of translation or behavior on other inputs.
+Only the production C backend supports this ABI. The standalone compiler
+and direct backend cannot emit this shared library.
+
 ## Explicit type arguments
 
 Declare type parameters after the name of a record, enum or function.
