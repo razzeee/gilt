@@ -332,7 +332,12 @@ fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
                     serde_json::to_string(&results)?,
                     serde_json::to_string(&inputs)?
                 ),
-                Outcome::NoPair => println!("no pair of distinct results; existence unchecked"),
+                Outcome::ExactlyOne => println!("exactly one safe result per admitted input"),
+                Outcome::EmptyDomain => println!("empty input domain"),
+                Outcome::NoResult { inputs } => println!(
+                    "no safe result for inputs {}",
+                    serde_json::to_string(&inputs)?
+                ),
                 Outcome::Incomplete { reason } => println!("incomplete: {reason}"),
             }
             for clause in f.clauses {
@@ -393,7 +398,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         println!(
-            "  gilt contract-quality <file> [--json]  Seek two legal results for one input with Z3"
+            "  gilt contract-quality <file> [--json]  Check result existence and uniqueness with Z3"
         );
         println!(
             "\n  gilt obligation <file> --function NAME --baseline <trusted-file> (--out <new-file> | --check <bundle> | --generate <new-certificate> | --replay <certificate>) [--json]"

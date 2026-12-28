@@ -18,7 +18,9 @@ pub struct Clause {
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum Outcome {
     Multiple { inputs: Env, results: [Value; 2] },
-    NoPair,
+    ExactlyOne,
+    EmptyDomain,
+    NoResult { inputs: Env },
     Incomplete { reason: String },
 }
 
@@ -53,18 +55,19 @@ pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
         findings.push(Finding {
             name: function.name.clone(),
             clauses,
-            outcome: pair(&program, function, &solver)
+            outcome: classify(&program, function, &solver)
                 .unwrap_or_else(|reason| Outcome::Incomplete { reason }),
         });
     }
     Ok(findings)
 }
 
-fn pair(program: &Program, function: &Function, solver: &Solver) -> Result<Outcome, String> {
+fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<Outcome, String> {
     let mut encoder = Encoder {
         program,
         induction: None,
         definitions: Vec::new(),
+        result_sort: None,
         nodes: 0,
         mode: ProofMode::Inline,
         assumptions: Vec::new(),
@@ -76,7 +79,7 @@ fn pair(program: &Program, function: &Function, solver: &Solver) -> Result<Outco
     let mut query = String::from("(set-logic ALL)\n(set-option :timeout 5000)\n");
     let mut env = BTreeMap::new();
     let mut constraints = Vec::new();
-    for (i, (name, ty)) in params.iter().enumerate() {
+    for (i, (name, ty)) in function.params.iter().enumerate() {
         let symbol = format!("p{i}");
         let sort = if *ty == Type::Bool { "Bool" } else { "Int" };
         writeln!(query, "(declare-const {symbol} {sort})").unwrap();
@@ -85,34 +88,60 @@ fn pair(program: &Program, function: &Function, solver: &Solver) -> Result<Outco
     }
     let pre = encoder.contracts(&function.requires, &env)?;
     constraints.extend([pre.safe, pre.value]);
-    constraints.push(format!(
-        "(distinct {} {})",
-        env[answers[0]], env[answers[1]]
-    ));
-    for answer in answers {
-        env.insert("result".into(), env[answer].clone());
-        let post = encoder.contracts(&function.ensures, &env)?;
-        constraints.extend([post.safe, post.value]);
-    }
+    let sort = if function.returns == Type::Bool {
+        "Bool"
+    } else {
+        "Int"
+    };
+    encoder.result_sort = Some(sort);
+    env.insert("result".into(), "r".into());
+    let post = encoder.contracts(&function.ensures, &env)?;
+    let legal = and([range("r", function.returns), post.safe, post.value]);
     if !encoder.callees.is_empty() {
         return Err("contracts that call recursive functions are unsupported".into());
     }
     writeln!(
         query,
-        "{}\n(assert {})\n(check-sat)",
+        "{}\n(assert {})\n(define-fun legal ((r {sort})) Bool {legal})",
         encoder.definitions.join("\n"),
         and(constraints)
     )
     .unwrap();
-    match solve(solver, &query)?.as_str() {
-        "unsat" => return Ok(Outcome::NoPair),
-        "sat" => (),
-        _ => return Err("solver returned unknown or timed out".into()),
+    let first = function.params.len();
+    let second = first + 1;
+    let pair = format!(
+        "{query}(declare-const p{first} {sort})\n(declare-const p{second} {sort})\n\
+         (assert (and (distinct p{first} p{second}) (legal p{first}) (legal p{second})))\n(check-sat)\n"
+    );
+    if satisfiable(solver, &pair, "uniqueness")? {
+        let (mut inputs, _) = model(solver, &pair, &params)?;
+        let results = answers.map(|name| inputs.remove(name).unwrap());
+        replay(program, function, &inputs, &results)?;
+        return Ok(Outcome::Multiple { inputs, results });
     }
-    let (mut inputs, _) = model(solver, &query, &params)?;
-    let results = answers.map(|name| inputs.remove(name).unwrap());
-    replay(program, function, &inputs, &results)?;
-    Ok(Outcome::Multiple { inputs, results })
+    if !satisfiable(solver, &format!("{query}(check-sat)\n"), "admission")? {
+        return Ok(Outcome::EmptyDomain);
+    }
+    let missing = format!("{query}(assert (forall ((r {sort})) (not (legal r))))\n(check-sat)\n");
+    if satisfiable(solver, &missing, "existence")? {
+        let (inputs, _) = model(solver, &missing, &function.params)?;
+        if !engine::admitted(function, &inputs, program).map_err(|e| e.message)? {
+            return Err("model needs an admitted input".into());
+        }
+        return Ok(Outcome::NoResult { inputs });
+    }
+    Ok(Outcome::ExactlyOne)
+}
+
+fn satisfiable(solver: &Solver, query: &str, check: &str) -> Result<bool, String> {
+    match solve(solver, query)
+        .map_err(|e| format!("{check}: {e}"))?
+        .as_str()
+    {
+        "sat" => Ok(true),
+        "unsat" => Ok(false),
+        _ => Err(format!("{check}: solver returned unknown or timed out")),
+    }
 }
 
 fn replay(
