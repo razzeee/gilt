@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#ifdef GILT_STDOUT
+#include <fcntl.h>
+#endif
 typedef uint64_t U;
 static char **args;
 static U nargs;
@@ -438,6 +441,11 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
 }
 #endif
 int main(int argc,char **argv) {
+#ifdef GILT_STDOUT
+    int flags=fcntl(fileno(stdout),F_GETFL);
+    int mode=flags&O_ACCMODE;
+    if(flags<0 || (mode!=O_WRONLY && mode!=O_RDWR)) fail("std.v1.output requires writable stdout");
+#endif
     FILE *sink=stdout;
     args=argv;
     nargs=argc;

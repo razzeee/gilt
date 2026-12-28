@@ -54,6 +54,8 @@ program {
     let constant_u8 = 2;
     let functions = 50;
     let runtime = 200;
+    let requires_stdout = operation == 221;
+    if requires_stdout { operation = runtime; }
     let assign_slot = 201;
     let cli_argument = 202;
     let check = 203;
@@ -179,6 +181,21 @@ program {
             buffer = 32;
             input_error = 2;
             trap = invalid;
+            if requires_stdout {
+                let fcntl = 72;
+                let get_flags = 3;
+                let access_mode = 3;
+                image[pc] = mov_eax; image[pc+1] = fcntl; pc = pc+5;
+                image[pc] = 191; image[pc+1] = 1; pc = pc+5;
+                image[pc] = 190; image[pc+1] = get_flags; pc = pc+5;
+                image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                image[pc] = 133; image[pc+1] = 192; pc = pc+2;
+                image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
+                image[pc] = 36; image[pc+1] = access_mode; pc = pc+2;
+                image[pc] = 254; image[pc+1] = 200; pc = pc+2;
+                image[pc] = compare_al; image[pc+1] = 1; pc = pc+2;
+                image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
+            }
             image[pc] = 72; image[pc+1] = 137; image[pc+2] = 230; pc = pc+3;
             image[pc] = 72; image[pc+1] = 129; image[pc+2] = 236; pc = pc+3;
             let frame = parameter*8;
