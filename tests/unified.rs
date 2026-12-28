@@ -143,6 +143,95 @@ fn browser_strings_preserve_scalar_sequences() {
 }
 
 #[test]
+#[ignore = "requires Z3 and Node"]
+fn browser_string_length_drives_a_proved_policy() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(temp.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let policy = "fn fits(n:u64)->bool ensures result == (n <= 2); { n < 3 }";
+    let file = temp.path().join("policy.gilt");
+    fs::write(&file, policy).unwrap();
+    assert!(
+        run(&["baseline", "policy.gilt", "--out", "base"])
+            .status
+            .success()
+    );
+    fs::write(
+        temp.path().join("bindings.gilt"),
+        "string count = length;\nstring part = slice;",
+    )
+    .unwrap();
+    let build = || {
+        run(&[
+            "build",
+            "policy.gilt",
+            "--baseline",
+            "base",
+            "--target",
+            "web",
+            "--view",
+            "bindings.gilt",
+            "--out",
+            "app",
+        ])
+    };
+    let unsupported = policy.replace("(n <= 2)", "part(n, 0, 1)");
+    fs::write(&file, &unsupported).unwrap();
+    let invalid = build();
+    assert!(!invalid.status.success());
+    let report: Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    let diagnostic = &report["diagnostics"][0];
+    let start = diagnostic["start"].as_u64().unwrap() as usize;
+    let end = diagnostic["end"].as_u64().unwrap() as usize;
+    assert_eq!(&unsupported[start..end], "part(n, 0, 1)");
+    fs::write(&file, policy.replace("n < 3", "n < 4")).unwrap();
+    let rejected = build();
+    assert!(!rejected.status.success());
+    let report: Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["counterexample"]["n"], 3);
+    assert!(!temp.path().join("app").exists());
+    fs::write(&file, policy).unwrap();
+    let built = build();
+    assert!(built.status.success(), "{built:?}");
+    let result = Command::new("node")
+        .current_dir(temp.path())
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import assert from 'node:assert/strict';
+            import {count, fits, part} from './app/program.mjs';
+            assert.equal(count(''), 0n);
+            assert.equal(count('🦊'), 1n);
+            assert.equal(count('e\u0301\0🦊'), 4n);
+            assert.equal(fits(count('🦊東')), true);
+            assert.equal(fits(count('🦊e\u0301')), false);
+            assert.throws(() => count('\ud800'), TypeError);
+            assert.throws(() => count('a', 'b'), TypeError);
+            const text = 'e\u0301\0🦊東京';
+            assert.equal(part(text, 1n, 4n), '\u0301\0🦊');
+            assert.equal(part(text, 4n, 6n), '東京');
+            assert.equal(part(text, 6n, 6n), '');
+            assert.equal(part('', 0n, 0n), '');
+            for (const [start, end] of [[-1n, 1n], [2n, 1n], [3n, 7n], [7n, 7n], [0n, 2n**64n]]) {
+                assert.throws(() => part(text, start, end), RangeError);
+            }
+            assert.throws(() => part('a\ud800', 0n, 1n), TypeError);
+            assert.throws(() => part(text, 0, 1), TypeError);
+            assert.throws(() => part(text, 0n), TypeError);
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 #[ignore = "requires Z3, GCC and Node"]
 fn repeated_targets_publish_one_artifact_each_with_web_views() {
     let temp = tempfile::tempdir().unwrap();

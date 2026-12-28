@@ -342,9 +342,36 @@ pub fn view_module<'a>(
             string_exports.push(name);
             let offset = tokens[tokens.len() - it.len()].start;
             let operation = it.next().ok_or("expected string operation")?;
-            let expression = match operation {
-                "concat" => "left + right",
-                "equal" => "left === right",
+            let (params, arity, strings, body) = match operation {
+                "concat" => ("left, right", 2, "left, right", "return left + right;"),
+                "equal" => ("left, right", 2, "left, right", "return left === right;"),
+                "length" => (
+                    "text",
+                    1,
+                    "text",
+                    r#"let count = 0;
+  for (const scalar of text) count++;
+  return BigInt(count);"#,
+                ),
+                "slice" => (
+                    "text, start, end",
+                    3,
+                    "text",
+                    r#"if (typeof start !== 'bigint' || typeof end !== 'bigint')
+    throw new TypeError('expected bigint scalar indices');
+  if (start < 0n || end < start || end > text.length)
+    throw new RangeError('invalid scalar range');
+  const from = Number(start), to = Number(end);
+  let index = 0, offset = 0, first = 0;
+  for (const scalar of text) {
+    if (index === to) break;
+    offset += scalar.length;
+    index++;
+    if (index === from) first = offset;
+  }
+  if (index !== to) throw new RangeError('invalid scalar range');
+  return text.slice(first, offset);"#,
+                ),
                 _ => {
                     return Err(format!(
                         "unknown string operation `{operation}` at byte {offset}"
@@ -357,13 +384,13 @@ pub fn view_module<'a>(
                 ));
             }
             output.push_str(&format!(
-                r#"function string_{name}(left, right) {{
-  if (arguments.length !== 2) throw new TypeError('expected two strings');
-  for (const value of [left, right]) {{
+                r#"function string_{name}({params}) {{
+  if (arguments.length !== {arity}) throw new TypeError('expected argument count: {arity}');
+  for (const value of [{strings}]) {{
     if (typeof value !== 'string' || /[\uD800-\uDFFF]/u.test(value))
       throw new TypeError('expected Unicode scalar string');
   }}
-  return {expression};
+  {body}
 }}
 export {{ string_{name} as {name} }};
 "#
