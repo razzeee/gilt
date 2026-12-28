@@ -3,6 +3,7 @@ program {
     let stream = arg_is(1,"jsonl");
     let code = arg(2);
     let check = arg_is(3,"check");
+    let init = arg_is(3,"init");
     let test = arg_is(3,"test");
     let text[];
     let raw[];
@@ -77,6 +78,7 @@ program {
         let outcome = kind;
         let i = id;
         let diagnostic = kind == issue || kind == failed;
+        let context = kind == failed && header+2 == line[row+1];
         row = row+2;
         if kind == issue {
             span = header+3;
@@ -224,6 +226,12 @@ program {
                         while i+1 < field[span+4] { emit(text[i]); i = i+1; }
                     }
                     emit(10);
+                    if context {
+                        assert(row+2 <= rows);
+                        i = field[line[row]];
+                        row = row+2;
+                        while i < field[line[row]] { emit(text[i]); i = i+1; }
+                    }
                 } else { write("}}"); }
                 done = kind == issue;
                 event = 0;
@@ -281,7 +289,9 @@ program {
                         }
                     } else {
                         if kind == error {
-                            if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+                            if init { write("init"); } else {
+                                if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+                            }
                         } else {
                             if kind == selection { write("test"); } else {
                                 i = id;
@@ -352,7 +362,9 @@ program {
         emit(34); write("schema_version"); emit(34); write(":2,"); emit(34); write("event"); emit(34); emit(58);
         emit(34); write("summary"); emit(34); emit(44); emit(34); write("command"); emit(34); emit(58); emit(34);
     }
-    if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+    if init { write("init"); } else {
+        if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+    }
     if human { write(": "); } else {
         emit(34); emit(44); emit(34); write("exit"); emit(34); emit(58); write(code);
         emit(44); emit(34); write("status"); emit(34); emit(58); emit(34);
@@ -363,7 +375,9 @@ program {
     if code == 3 { write("incomplete"); }
     if human { emit(10); } else {
         emit(34); emit(44); emit(34); write("rerun"); emit(34); write(":["); emit(34); write("gilt"); emit(34); emit(44); emit(34);
-        if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+        if init { write("init"); } else {
+            if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+        }
         emit(34);
         lines(4) {
             emit(44); emit(34);
