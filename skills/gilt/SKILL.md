@@ -338,6 +338,21 @@ with false first. A missing label throws before the DOM changes. Boolean
 policies also support `hidden` and `aria_pressed` without a list. The source
 proof covers the policy. Check the labels and DOM effects separately.
 
+In a web-only build, group form fields in one view:
+
+```gilt
+view search = { query: value, busy: disabled, title: text, notice: status };
+```
+
+Pass a record of DOM elements to `search(nodes)` to read the four fields.
+Use a text input or textarea for `query`, a button for `busy` and separate
+paragraphs for `title` and `notice`. To update them together, call
+`search(nodes, {query: "東京", busy: true, title: "Results", notice: "Loading"})`.
+The view checks every target and value before writing. `disabled` takes a
+boolean. Other fields take Unicode scalar strings. `text` and `status` write
+`textContent`. `status` also sets `role="status"`. Give the paragraph this
+role in the initial markup so assistive technology can observe the first update.
+
 For a web-only build, put these declarations in `bindings.gilt`:
 
 ```gilt
@@ -704,6 +719,11 @@ After the last slice use, `let next = move(b);` transfers ownership.
 Use `b = move(next);` to restore `b` before reading it again. The current
 owner releases storage on block exit or return. For an independent copy
 use `buffer other = copy(b) { other[0] = 1; } else { print("refused"); }`.
+After the last slice use, `reserve(b,3) {} else { return; }` makes room
+for three more bytes. `append(b,42) {} else { return; }` adds one byte.
+Growth charges both allocations during the copy. On refusal, `len(b)`,
+`capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
+one byte without reducing capacity.
 Use fixed buffers for `--verify` and `--backend direct`.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
