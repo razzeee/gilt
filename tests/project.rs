@@ -546,7 +546,9 @@ fn packet_length_limit_precedes_filtering() {
     .unwrap();
     let report = json(dir, "exhaustive", 3);
     assert_stream(dir, "exhaustive", 3, &report);
-    assert!(!report.to_string().contains("gilt prove"), "{report}");
+    assert!(report.to_string().contains("gilt prove"), "{report}");
+    let proof = json(dir, "--cli-version 2 prove", 0);
+    assert_stream(dir, "--cli-version 2 prove", 0, &proof);
     assert!(
         report["results"]
             .as_array()
@@ -560,15 +562,84 @@ fn packet_length_limit_precedes_filtering() {
 }
 
 #[test]
-fn packet_length_proof_is_unsupported_at_the_type() {
+fn packet_length_proof_checks_the_increment_and_lifts_the_contract_sum() {
     let d = tempfile::tempdir().unwrap();
-    let source = "fn size(x: uint16) -> u16 { x }";
-    fs::write(d.path().join("size.gilt"), source).unwrap();
-    let report: Value = serde_json::from_str(&run(d.path(), "prove size.gilt --json", 1)).unwrap();
+    let source = "fn packet(length: uint16) -> u16
+        ensures length + 1 <= 65536;
+        ensures result == if length == 65535 { length } else { length + 1 };
+        { if length == 65535 { length } else { length + 1 } }";
+    let file = d.path().join("packet.gilt");
+    fs::write(&file, source).unwrap();
+    run(d.path(), "baseline packet.gilt --out reviewed.json", 0);
+    let broken = source.replace(
+        "if length == 65535 { length } else { length + 1 } }",
+        "length + 1 }",
+    );
+    fs::write(&file, &broken).unwrap();
+    let report: Value = serde_json::from_str(&run(
+        d.path(),
+        "prove packet.gilt --baseline reviewed.json --json",
+        1,
+    ))
+    .unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "arithmetic", "{report}");
+    let length = error["counterexample"]["length"].as_u64().unwrap();
+    assert_eq!(length, 65535);
+    assert_eq!(u16::try_from(length).unwrap().checked_add(1), None);
+    assert_eq!(error["start"], broken.rfind("length + 1").unwrap());
+    assert_eq!(report["functions"][0]["counterexample_replayed"], true);
+    fs::write(
+        &file,
+        format!("{broken}\ntest replay {{ packet({length}) == 65535 }}"),
+    )
+    .unwrap();
+    let replay: Value =
+        serde_json::from_str(&run(d.path(), "samples packet.gilt --json", 1)).unwrap();
+    assert_eq!(replay["diagnostics"][0]["code"], "arithmetic", "{replay}");
+}
+
+#[test]
+fn packet_length_proof_does_not_enable_compiled_targets() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    fs::write(dir.join("size.gilt"), "fn size(x: uint16) -> u16 { x }").unwrap();
+    run(dir, "baseline size.gilt --out reviewed.json", 0);
+    let report: Value = serde_json::from_str(&run(
+        dir,
+        "build size.gilt --baseline reviewed.json --target web --out app",
+        1,
+    ))
+    .unwrap();
     let error = &report["diagnostics"][0];
     assert_eq!(error["code"], "unsupported", "{report}");
     assert_eq!(error["start"], 11);
     assert_eq!(error["end"], 17);
+    assert!(!dir.join("app").exists());
+}
+
+#[test]
+fn packet_length_contract_calls_check_the_final_argument_in_both_proof_modes() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("packet.gilt");
+    let source = "fn size(x: u16) -> u16 ensures result == x; { x }
+        fn packet(length: uint16) -> bool
+            ensures length == 65535 || size(length + 1) > length;
+            ensures result == (length < 65535);
+        { length < 65535 && length + 1 > length }";
+    for mode in ["", "--modular"] {
+        let args = format!("prove packet.gilt {mode} --json");
+        fs::write(&file, source).unwrap();
+        run(d.path(), &args, 0);
+        let broken = source.replace("length == 65535 || ", "");
+        fs::write(&file, &broken).unwrap();
+        let report: Value = serde_json::from_str(&run(d.path(), &args, 1)).unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "argument-range", "{report}");
+        assert_eq!(error["counterexample"]["length"], 65535);
+        assert_eq!(error["start"], broken.find("size(length").unwrap());
+        assert_eq!(report["functions"][1]["counterexample_replayed"], true);
+    }
 }
 
 #[test]

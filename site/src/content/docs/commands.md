@@ -119,8 +119,22 @@ fn packet(length: u16) -> bool
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
-Use interpreted tests and exhaustive checks
-for this type. Symbolic proof and compiled targets do not support it yet.
+Compiled targets do not support `u16` yet.
+
+Replace the function with this one and run `gilt prove packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> u16
+    ensures length + 1 <= 65536;
+    ensures result == if length == 65535 { length } else { length + 1 };
+{
+    if length == 65535 { length } else { length + 1 }
+}
+```
+
+The proof checks every length. The contract can compute 65536, and the
+body skips the increment at 65535. Replace the body with `{ length + 1 }`
+and run the proof again. It reports overflow at `length = 65535`.
 
 ## Verify against a reviewed revision
 
@@ -372,7 +386,7 @@ belongs to.
 
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions. `step(state, event)` returns the next state.
-Use `u8`, `u64` or `bool` for each input and omit recursion. The command
+Use `u8`, `u16`, `u64` or `bool` for each input and omit recursion. The command
 checks that at least one initial state exists and every initial state
 satisfies the invariant. At least one invariant state must admit an event.
 For each admitted pair, `step` must meet its preconditions, execute safely
@@ -1353,6 +1367,32 @@ The native host supplies stdout. The compiler checks the declaration but
 does not sandbox the process or prove that a write succeeds. Legacy `print`
 and `write` still work without imports. Use those forms with the standalone
 compiler.
+
+### Limit byte buffer storage
+
+Use the Cargo compiler with the C backend for a buffer whose length comes
+from an argument.
+
+```sh
+cat > packet.gilt <<'EOF'
+program {
+    budget(8);
+    buffer packet[arg(1),8] {
+        if arg(1) { print(packet[0]); }
+    } else { print("refused"); }
+}
+EOF
+gilt runtime packet.gilt --backend c --out packet
+./packet/program 4
+./packet/program 9
+```
+
+The first run prints `0`. The buffer has four zeroed bytes and capacity
+for eight. Reading `packet[4]` would exit with status 2. The second run
+prints `refused` because nine bytes exceed the capacity. The same branch
+handles a capacity above the remaining budget or an allocator failure.
+Leaving the success block releases its storage, including on `return;`.
+Dynamic buffers do not support `--verify` or `--backend direct`.
 
 ### Run a numeric loop without GCC
 
