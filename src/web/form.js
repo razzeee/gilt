@@ -26,7 +26,7 @@ function formView(fields) {
     const write = arguments.length === 2;
     if (write && (!values || typeof values !== 'object' || Object.keys(values).length !== fields.length))
       throw new TypeError('expected one value per form field');
-    const operations = fields.map(([field, kind]) => {
+    const operations = fields.map(([field, kind, decoder, label]) => {
       const node = nodes?.[field];
       let tag, inputType;
       try {
@@ -35,6 +35,24 @@ function formView(fields) {
           inputType = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type').get.call(node);
       } catch {
         throw new TypeError(`invalid ${kind} target for ${field}`);
+      }
+      if (kind === 'list') {
+        const doc = node.ownerDocument;
+        const prototype = (doc?.defaultView?.Element ?? Element).prototype;
+        if (!doc || (tag !== 'ul' && tag !== 'ol') ||
+            typeof prototype.replaceChildren !== 'function' ||
+            node.replaceChildren !== prototype.replaceChildren)
+          throw new TypeError(`invalid list target for ${field}`);
+        const items = write && Object.hasOwn(values, field) && values[field];
+        if (decodedLists.get(items) !== `${decoder}.${field}`)
+          throw new TypeError(`expected decoded ${decoder}.${field} list`);
+        const value = doc.createDocumentFragment();
+        for (const item of items) {
+          const li = doc.createElement('li');
+          li.append(doc.createTextNode(item[label]));
+          value.append(li);
+        }
+        return {field, node, key: 'textContent', kind, value};
       }
       const key = kind === 'text' || kind === 'status' ? 'textContent' : kind;
       const valid = kind === 'value'
@@ -66,7 +84,8 @@ function formView(fields) {
     }
     for (const {node, key, kind, value} of operations) {
       if (kind === 'status') node.setAttribute('role', 'status');
-      node[key] = value;
+      if (kind === 'list') node.replaceChildren(value);
+      else node[key] = value;
     }
   };
 }

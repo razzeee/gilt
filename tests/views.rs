@@ -13,7 +13,10 @@ fn form_views_preflight_every_field_before_writing() {
             "view search = { query: value, busy: disabled, title: text, notice: status };
          view progress = { q: value, notice: status };
          view pair = { q: value, late: value };
-         view toggle = { q: value, late: disabled };"
+         view toggle = { q: value, late: disabled };
+         json page = { results: list(2, { title: string, id: u8 }) };
+         json other = { results: list(3, { title: string }) };
+         view show = { results: list(page, title), notice: status };"
         ),
     )
     .unwrap();
@@ -40,7 +43,7 @@ fn form_views_preflight_every_field_before_writing() {
             "--input-type=module",
             "-e",
             r#"
-import {search, progress, pair, toggle, mount} from './program.mjs';
+import {search, progress, pair, toggle, mount, page, other, show} from './program.mjs';
 import assert from 'node:assert/strict';
 assert.throws(() => mount({}, {}), /handler/);
 globalThis.Node = class Node {
@@ -56,6 +59,7 @@ globalThis.Element = class Element extends Node {
     Object.assign(this, properties);
   }
   get localName() { return this.#tag; }
+  replaceChildren(fragment) { this.children = fragment.children; }
   setAttribute(k,v) {
     if (!(#tag in this)) throw new TypeError('Illegal invocation');
     this[k] = v;
@@ -149,6 +153,36 @@ search(nodes, next);
 assert.deepEqual(search(nodes), next);
 assert.equal(nodes.title.textContent, '<img src=x>');
 assert.equal(nodes.notice.role, 'status');
+const ownerDocument = {
+  createDocumentFragment: () => ({children: [], append(item) { this.children.push(item); }}),
+  createElement: tag => new Element(tag, {append(text) { this.childNodes = [text]; }}),
+  createTextNode: data => ({nodeType: 3, data})
+};
+const results = new Element('ul', {ownerDocument});
+const targets = {results, notice: nodes.notice};
+const data = page('{"results":[{"title":"<img src=x>","id":1},{"title":"東京","id":2}]}');
+show(targets, {...data, notice:'Found'});
+assert.deepEqual(results.children.map(item => [item.localName, item.childNodes]), [
+  ['li', [{nodeType:3, data:'<img src=x>'}]],
+  ['li', [{nodeType:3, data:'東京'}]]
+]);
+const previous = results.children;
+const empty = {...page('{"results":[]}'), notice:'Empty'};
+assert.throws(() => show({...targets, notice:null}, empty), /notice/);
+assert.throws(() => show(targets, {...empty, notice:1}), /notice/);
+assert.throws(() => show(targets, {...empty, results:[{title:'fake'}]}), /results/);
+assert.throws(() => show(targets, {...empty, ...other('{"results":[]}')}), /results/);
+assert.throws(() => show({...targets, results:new Element('div', {ownerDocument})}, empty), /results/);
+results.contains = child => child === nodes.notice;
+assert.throws(() => show(targets, empty), /overlap/);
+delete results.contains;
+results.replaceChildren = Set.prototype.add;
+assert.throws(() => show(targets, empty), /results/);
+delete results.replaceChildren;
+assert.equal(results.children, previous);
+assert.equal(nodes.notice.textContent, 'Found');
+show(targets, empty);
+assert.deepEqual(results.children, []);
 search(nodes, before);
 assert.deepEqual(search(nodes), before);
 "#,
@@ -165,6 +199,11 @@ fn form_views_reject_invalid_declarations() {
         "view search = {};",
         "view search = {query: value, query: disabled};",
         "view search = {query: innerHTML};",
+        "view show = {results: list(page, title)};",
+        "json page = {results: u8}; view show = {results: list(page, title)};",
+        "json page = {results: list(1,{id:u8})}; view show = {results: list(page, id)};",
+        "json page = {r:list(1,{t:optional string})}; view show = {r:list(page,t)};",
+        "json page = {r:list(1,{t:nullable string})}; view show = {r:list(page,t)};",
         "view search = {query: text,};",
         "view search = {query: status",
         "view search = {query: value}; view search = enabled hidden;",
