@@ -20,16 +20,19 @@ fn run(source: &str, flags: &[&str]) -> Output {
 }
 
 #[test]
-fn induction_rejects_u16_in_a_helper() {
-    let source = format!(
-        "fn valid(x: uint16) -> bool {{ x <= 65535 }}\n{}",
-        SEARCH.replace("state <= 2", "valid(65535)")
-    );
-    let report = failure(&source);
-    let error = &report["diagnostic"];
-    assert_eq!(error["code"], "unsupported", "{report}");
-    assert_eq!(error["start"], 12);
-    assert_eq!(error["end"], 18);
+fn induction_checks_u16_states_events_and_helpers() {
+    let source = "fn valid(x: uint16) -> bool { x <= 65535 }
+        fn initial(s: u16) -> bool { s == 0 }
+        fn invariant(s: u16) -> bool { valid(s) }
+        fn admitted(s: u16, e: uint16) -> bool { e == 1 && s < 65535 }
+        fn step(s: u16, e: u16) -> u16 { s + e }";
+    let output = run(source, &["--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report = failure(&source.replace(" && s < 65535", ""));
+    assert_eq!(report["step"], "failed");
+    assert_eq!(report["diagnostic"]["code"], "arithmetic");
+    assert_eq!(report["diagnostic"]["counterexample"]["state"], "65535");
+    assert_eq!(report["diagnostic"]["counterexample"]["event"], "1");
 }
 
 #[test]

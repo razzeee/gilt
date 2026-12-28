@@ -34,7 +34,7 @@ fn obligations(program: &Program) -> Result<[Function; 2], Diagnostic> {
     };
     if ![state, event]
         .iter()
-        .all(|ty| matches!(ty, Type::Bool | Type::U8 | Type::U64))
+        .all(|ty| matches!(ty, Type::Bool | Type::U8 | Type::U16 | Type::U64))
         || step.returns != *state
     {
         return Err(invalid(
@@ -149,7 +149,6 @@ pub fn prove(source: &str) -> Report {
     let result = (|| {
         let mut program = syntax::parse(source)?;
         engine::validate(&mut program)?;
-        program.reject_u16("symbolic induction")?;
         let [base, step] = obligations(&program)?;
         report.state_type = Some(step.params[0].1.to_string());
         report.event_type = Some(step.params[1].1.to_string());

@@ -1041,16 +1041,11 @@ pub fn verify(program: &Program, report: &mut Report) {
                 total_inputs: total.unwrap_or(usize::MAX),
                 admitted_inputs: 0,
             });
-            let hint = if program.first_u16.is_some() {
-                "; symbolic verification does not support `u16`"
-            } else {
-                "; use `gilt prove` for symbolic verification"
-            };
             report.fail(error(
                 &function.body,
                 "verification-limit",
                 format!(
-                    "`{}` exceeds the {MAX_CASES}-input exhaustive verification limit{hint}",
+                    "`{}` exceeds the {MAX_CASES}-input exhaustive verification limit; use `gilt prove` for symbolic verification",
                     function.name
                 ),
             ));
