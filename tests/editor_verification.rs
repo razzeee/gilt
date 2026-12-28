@@ -10,6 +10,91 @@ use std::{
 const URI: &str = "file:///unsaved.gilt";
 const SOURCE: &str = "fn identity(x:u64)->u64 ensures result == x; {x}";
 
+fn project() -> (tempfile::TempDir, String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .arg("init")
+            .arg(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let file = dir.path().join("src/main.gilt");
+    let source = std::fs::read_to_string(&file).unwrap();
+    (dir, format!("file://{}", file.display()), source)
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn unsaved_contract_changes_cannot_authorize_a_project_proof() {
+    let (dir, uri, source) = project();
+    let mut client = Client::open(Command::new(env!("CARGO_BIN_EXE_gilt")));
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source.replace('7',"8")}}}));
+    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+    client.send(
+        json!({"method":"gilt/verify","id":1,"params":{"textDocument":{"uri":uri,"version":1}}}),
+    );
+    let reply = client.receive();
+    assert_eq!(reply["result"]["status"], "blocked", "{reply}");
+    assert_eq!(
+        reply["result"]["report"]["diagnostics"][0]["code"],
+        "contract-changed"
+    );
+    client.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":source}]}}));
+    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+    client.send(
+        json!({"method":"gilt/verify","id":2,"params":{"textDocument":{"uri":uri,"version":2}}}),
+    );
+    let result = &client.receive()["result"];
+    assert_eq!(result["status"], "proved", "{result}");
+    assert_eq!(result["protection"], "project");
+    assert!(result["report"]["baseline_sha256"].is_string());
+    std::fs::write(dir.path().join("contracts.json"), "{}").unwrap();
+    let update = client.receive();
+    assert_eq!(update["method"], "gilt/verificationInvalidated");
+    assert_eq!(update["params"]["textDocument"], result["textDocument"]);
+    client.send(
+        json!({"method":"gilt/verify","id":3,"params":{"textDocument":{"uri":uri,"version":2}}}),
+    );
+    let blocked = client.receive();
+    assert_eq!(blocked["result"]["status"], "blocked");
+    assert_eq!(
+        blocked["result"]["report"]["diagnostics"][0]["code"],
+        "project-input"
+    );
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn editing_an_import_invalidates_a_document_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("client.gilt");
+    let provider = dir.path().join("provider.gilt");
+    std::fs::write(&file, SOURCE).unwrap();
+    std::fs::write(&provider, "fn increment(x:u8)->u8 {x}").unwrap();
+    std::fs::write(
+        dir.path().join("modules.json"),
+        r#"[{"file":"provider.gilt"},{"file":"client.gilt","imports":[0]}]"#,
+    )
+    .unwrap();
+    let uri = format!("file://{}", file.display());
+    let mut client = Client::open(Command::new(env!("CARGO_BIN_EXE_gilt")));
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":SOURCE}}}));
+    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+    client.send(
+        json!({"method":"gilt/verify","id":1,"params":{"textDocument":{"uri":uri,"version":1}}}),
+    );
+    let result = &client.receive()["result"];
+    assert_eq!(result["scope"], "document");
+    assert_eq!(result["status"], "proved");
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":format!("file://{}",provider.display()),"version":2,"text":"fn increment(x:bool)->bool {x}"}}}));
+    let update = client.receive();
+    assert_eq!(update["method"], "gilt/verificationInvalidated");
+    assert_eq!(update["params"]["textDocument"], result["textDocument"]);
+    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+}
+
 struct Client {
     child: Child,
     messages: Receiver<Value>,
@@ -162,6 +247,55 @@ fn unknown_is_incomplete_even_if_a_solver_wrapper_leaves_a_pipe_open() {
         reply["result"]["report"]["functions"][0]["counterexample_query"],
         "unknown"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replacing_trusted_inputs_and_closing_a_workspace_stop_project_solvers() {
+    use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
+    let (dir, uri, source) = project();
+    let solver = dir.path().join("solver");
+    let pid = dir.path().join("pid");
+    fs::write(
+        &solver,
+        "#!/bin/sh\necho $$ > \"$PID_FILE\"\nexec sleep 30\n",
+    )
+    .unwrap();
+    fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
+    command.env("GILT_Z3", solver).env("PID_FILE", &pid);
+    let mut client = Client::open(command);
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}));
+    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+    for (id, name) in ["contracts.json", "expected.gilt", "gilt.json", ""]
+        .into_iter()
+        .enumerate()
+    {
+        client.send(json!({"method":"gilt/verify","id":id+1,"params":{"textDocument":{"uri":uri,"version":1}}}));
+        let start = Instant::now();
+        let child = loop {
+            if let Ok(text) = fs::read_to_string(&pid)
+                && let Ok(n) = text.trim().parse::<u32>()
+            {
+                break std::path::PathBuf::from(format!("/proc/{n}"));
+            }
+            assert!(start.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(10));
+        };
+        fs::remove_file(&pid).unwrap();
+        if name.is_empty() {
+            client.send(json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{"removed":[{"uri":format!("file://{}",dir.path().display()),"name":"test"}],"added":[]}}}));
+        } else {
+            let path = dir.path().join(name);
+            let replacement = dir.path().join("replacement");
+            fs::write(&replacement, fs::read_to_string(&path).unwrap() + "\n").unwrap();
+            fs::rename(replacement, path).unwrap();
+        }
+        let reply = client.receive();
+        assert_eq!(reply["id"], id + 1);
+        assert_eq!(reply["error"]["code"], -32801, "{reply}");
+        assert!(!child.exists());
+    }
 }
 
 #[cfg(target_os = "linux")]

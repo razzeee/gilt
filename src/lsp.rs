@@ -2,6 +2,7 @@
 use crate::syntax;
 #[cfg(feature = "editor")]
 mod recovery;
+mod snapshot;
 mod verification;
 use serde_json::{Value, json};
 use std::{
@@ -397,6 +398,12 @@ fn dispatch<'s>(
             }
             "$/cancelRequest" => {
                 proofs.cancel(output, Some(&params["id"]))?;
+            }
+            "workspace/didChangeWatchedFiles"
+            | "workspace/didChangeConfiguration"
+            | "workspace/didChangeWorkspaceFolders"
+            | "workspace/didRenameFiles" => {
+                proofs.workspace_changed(output, method, params)?;
             }
             "shutdown" => {
                 proofs.cancel(output, None)?;

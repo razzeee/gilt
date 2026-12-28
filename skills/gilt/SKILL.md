@@ -229,9 +229,17 @@ Use `modular` to check calls against their contracts.
 
 Only `status: "proved"` establishes a proof. `checked` means there were
 no functions to prove. Read `report.diagnostics` for failures and incomplete
-proofs. This request is unprotected. It uses no project baseline and runs
-no examples. A new request replaces the previous proof. Editing or closing
-the document cancels its proof.
+proofs. In an edition 1 project, `protection: "project"` checks the
+document against its saved contract. `report.baseline_sha256` identifies
+the selected contract. Save the manifest and trusted inputs before you
+verify. Missing or unsaved project inputs block the proof. Other documents
+use `protection: "unprotected"`. The server proves only the document's
+functions. It does not prove imported calls or run examples.
+
+Keep only the latest request's result. Clear it on edit or close and
+when `gilt/verificationInvalidated` names its `textDocument`. Changes to
+imports, configuration or trusted inputs cancel a pending proof with
+error `-32801`.
 
 ## Native programs with runtime checks
 

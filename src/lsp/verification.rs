@@ -1,4 +1,4 @@
-use super::send;
+use super::{send, snapshot::Snapshot};
 use crate::symbolic::{self, ProofReport, Verifier};
 use serde_json::{Value, json};
 use std::{
@@ -15,8 +15,22 @@ use std::{
 struct Job<'s> {
     id: Value,
     uri: String,
+    snapshot: Arc<Snapshot>,
     cancelled: Arc<AtomicBool>,
-    worker: ScopedJoinHandle<'s, io::Result<bool>>,
+    worker: ScopedJoinHandle<'s, io::Result<Outcome>>,
+}
+
+enum Outcome {
+    Cancelled,
+    Invalidated,
+    Published(Value),
+}
+
+fn clear(output: &Mutex<impl Write>, document: &Value) -> io::Result<()> {
+    send(
+        output,
+        json!({"jsonrpc":"2.0","method":"gilt/verificationInvalidated","params":{"textDocument":document}}),
+    )
 }
 
 #[derive(Default)]
@@ -26,6 +40,7 @@ impl Drop for Proofs<'_> {
     fn drop(&mut self) {
         if let Some(job) = &self.0 {
             job.cancelled.store(true, Ordering::Relaxed);
+            job.worker.thread().unpark();
         }
     }
 }
@@ -66,8 +81,53 @@ fn status(report: &ProofReport, source: &str) -> &'static str {
 
 impl<'s> Proofs<'s> {
     pub(super) fn invalidate(&mut self, output: &Mutex<impl Write>, uri: &str) -> io::Result<()> {
-        if self.0.as_ref().is_some_and(|job| job.uri == uri) {
-            self.stop(output, -32801, "document changed")?;
+        if let Some(job) = &self.0 {
+            if job.uri == uri {
+                self.stop(output, -32801, "document changed")?;
+            } else if job.snapshot.includes(uri) {
+                self.inputs_changed(output)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn inputs_changed(&mut self, output: &Mutex<impl Write>) -> io::Result<()> {
+        if let Outcome::Published(doc) = self.stop(output, -32801, "verification inputs changed")? {
+            clear(output, &doc)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn workspace_changed(
+        &mut self,
+        output: &Mutex<impl Write>,
+        method: &str,
+        params: &Value,
+    ) -> io::Result<()> {
+        let Some(job) = &self.0 else { return Ok(()) };
+        let obsolete = match method {
+            "workspace/didChangeWorkspaceFolders" => params["event"]["removed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|folder| {
+                    folder["uri"]
+                        .as_str()
+                        .is_some_and(|uri| Snapshot::within(&job.uri, uri))
+                }),
+            "workspace/didChangeWatchedFiles" => params["changes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|change| {
+                    change["uri"]
+                        .as_str()
+                        .is_some_and(|uri| job.snapshot.includes(uri))
+                }),
+            _ => true,
+        };
+        if obsolete {
+            self.inputs_changed(output)?;
         }
         Ok(())
     }
@@ -87,18 +147,25 @@ impl<'s> Proofs<'s> {
         Ok(())
     }
 
-    fn stop(&mut self, output: &Mutex<impl Write>, code: i32, message: &str) -> io::Result<()> {
+    fn stop(
+        &mut self,
+        output: &Mutex<impl Write>,
+        code: i32,
+        message: &str,
+    ) -> io::Result<Outcome> {
         if let Some(job) = self.0.take() {
             job.cancelled.store(true, Ordering::Relaxed);
-            let sent = job
+            job.worker.thread().unpark();
+            let outcome = job
                 .worker
                 .join()
                 .map_err(|_| io::Error::other("verification worker failed"))??;
-            if !sent {
+            if matches!(outcome, Outcome::Cancelled) {
                 error(output, &job.id, code, message)?;
             }
+            return Ok(outcome);
         }
-        Ok(())
+        Ok(Outcome::Cancelled)
     }
 
     pub(super) fn start(
@@ -127,37 +194,56 @@ impl<'s> Proofs<'s> {
             _ => return error(output, id, -32602, "expected inline or modular proof mode"),
         };
         self.cancel(output, None)?;
+        let snapshot = match Snapshot::capture(uri, documents) {
+            Ok(snapshot) => Arc::new(snapshot),
+            Err(e) => {
+                return send(
+                    output,
+                    json!({"jsonrpc":"2.0","id":id,"result":{"textDocument":doc,"scope":"document","target":"functions","status":"blocked","protection":"project","report":{"diagnostics":[{"code":"project-input","message":e.to_string()}]}}}),
+                );
+            }
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel = cancelled.clone();
         let source = source.clone();
         let document = json!({"uri":uri,"version":version});
         let request = id.clone();
+        let inputs = snapshot.clone();
         let worker = scope.spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);
-            let report = verifier
+            let (report,stale) = inputs.monitor(&cancel, || verifier
                 .bounded(cancel.clone(), deadline)
-                .prove_functions(&source, None)
-                .report;
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(false);
-            }
+                .prove_functions(&source, inputs.baseline.as_deref())
+                .report);
             let reply = json!({
                 "jsonrpc":"2.0","id":request,
                 "result":{
                     "textDocument":document,"scope":"document","target":"functions",
-                    "protection":"unprotected","proofMode":report.proof_mode,
+                    "protection":if inputs.baseline.is_some() {"project"} else {"unprotected"},"proofMode":report.proof_mode,
                     "status":status(&report,&source),"report":report
                 }
             });
+            if stale || inputs.changed() {
+                error(output,&request,-32801,"verification inputs changed")?;
+                return Ok(Outcome::Invalidated);
+            }
             if cancel.load(Ordering::Relaxed) {
-                return Ok(false);
+                return Ok(Outcome::Cancelled);
             }
             send(output, reply)?;
-            Ok(true)
+            while !cancel.load(Ordering::Relaxed) {
+                std::thread::park_timeout(Duration::from_millis(250));
+                if inputs.changed() {
+                    clear(output,&document)?;
+                    return Ok(Outcome::Invalidated);
+                }
+            }
+            Ok(Outcome::Published(document))
         });
         self.0 = Some(Job {
             id: id.clone(),
             uri: uri.into(),
+            snapshot,
             cancelled,
             worker,
         });
