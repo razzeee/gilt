@@ -441,6 +441,141 @@ fn owner_write_conflict_locates_the_borrow_write_and_later_read() {
 }
 
 #[test]
+fn slice_reuse_follows_each_branch_and_its_continuation() {
+    for body in [
+        "if i { b[0]=1; } else { emit(s[0]); }",
+        "if i { emit(s[0]); } else { b[0]=1; }",
+        "while i { b[0]=1; i=0; }",
+    ] {
+        let source = format!("program {{ bytes b[1]; let i=arg(1); slice s=b[0,1] {{ {body} }} }}");
+        gilt::runtime::emit(&source).unwrap();
+    }
+    assert_exclusive_conflict("if i { b[0]=1; } emit(s[0]);");
+    assert_exclusive_conflict("if i { emit(s[0]); } else { b[0]=1; } emit(s[0]);");
+    for body in [
+        "if i { b[0]=1; } emit(s[0]);",
+        "b[0]=1; if i { emit(s[0]); }",
+    ] {
+        let source = format!("program {{ bytes b[1]; let i=arg(1); slice s=b[0,1] {{ {body} }} }}");
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains(&format!("branch at byte {}", source.find("if").unwrap()))
+        );
+    }
+}
+
+#[test]
+fn slice_reads_on_a_loop_back_edge_prevent_owner_reuse() {
+    for body in [
+        "while i { emit(s[0]); b[0]=1; }",
+        "while i { if i { b[0]=1; } else { emit(s[0]); } }",
+        "while s[0] { b[0]=1; }",
+        "lines(0) { emit(s[0]); b[0]=1; }",
+    ] {
+        let source =
+            format!("program {{ bytes b[1]; let i=arg(1); slice shared s=b[0,1] {{ {body} }} }}");
+        for error in [
+            gilt::runtime::emit(&source).unwrap_err(),
+            gilt::runtime::verify(&source).unwrap_err(),
+        ] {
+            assert_eq!(error.start, source.find("b[0]=").unwrap());
+            assert!(error.message.contains("next loop iteration"));
+            assert!(error.message.contains(&format!(
+                "used again at byte {}",
+                source.find("s[0]").unwrap()
+            )));
+        }
+    }
+}
+
+#[test]
+fn return_only_exits_a_sequential_file_walk() {
+    let prefix = "files(1,2) { print(1); }";
+    let sequential = format!("program {{ {prefix} files(1) {{ return; }} }}");
+    gilt::runtime::emit(&sequential).unwrap();
+    let parallel = "program { files(1,2) { return; } }";
+    assert!(gilt::runtime::emit(parallel).is_err());
+}
+
+#[test]
+#[ignore = "requires Z3 and GCC"]
+fn slice_reuse_on_return_does_not_reach_a_loop_or_join() {
+    let source = "program { bytes b[1]; b[0]=65; let i=arg(1);
+        slice shared s=b[0,1] {
+            while i invariant i <= 18446744073709551615; decreases i; {
+                emit(s[0]);
+                if i == 1 { b[0]=66; emit(b[0]); return; }
+                i=i-1;
+            }
+            assert(i == 0);
+            emit(s[0]);
+        }
+    }";
+    for verify in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("app.gilt"), source).unwrap();
+        let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(tmp.path())
+            .args(["runtime", "app.gilt"])
+            .args(verify.then_some("--verify"))
+            .args(["--out", "out"])
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{build:?}");
+        for (arg, expected) in [("0", "A"), ("2", "AAB")] {
+            let output = Command::new(tmp.path().join("out/program"))
+                .arg(arg)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, expected.as_bytes());
+        }
+    }
+    assert!(gilt::runtime::emit(&source.replace("return;", "")).is_err());
+}
+
+#[test]
+#[ignore = "requires Z3 and GCC"]
+fn derived_slice_reads_keep_the_owner_borrowed() {
+    let body = "bytes b[5]; b[3]=65; slice s=b[1,3] {
+        slice shared t=s[1,2] {
+            slice shared u=t[1,1] { emit(u[0]); b[3]=66; emit(b[3]); }
+        }
+    }";
+    let source = format!("program {{ {body} }}");
+    gilt::runtime::verify(&source).unwrap();
+    assert_eq!(run(body).stdout, b"AB");
+    for write in ["b[3]=66;", "s[2]=66;"] {
+        let bad = source.replace("emit(u[0]); b[3]=66;", &format!("{write} emit(u[0]);"));
+        for error in [
+            gilt::runtime::emit(&bad).unwrap_err(),
+            gilt::runtime::verify(&bad).unwrap_err(),
+        ] {
+            assert_eq!(error.start, bad.find(write).unwrap());
+            assert!(
+                error
+                    .message
+                    .contains(&format!("used again at byte {}", bad.find("u[0]").unwrap()))
+            );
+        }
+    }
+    assert!(gilt::runtime::emit(&source.replace("t[1,1]", "t[2,1]")).is_err());
+    assert!(gilt::runtime::emit(&source.replace("shared u", "u")).is_err());
+    let dynamic = body.replace("s[1,2]", "s[1,arg(2)]");
+    let tmp = compile(&dynamic);
+    assert_eq!(execute(&tmp, b"", "2").stdout, b"AB");
+    let outside = execute(&tmp, b"", "1");
+    assert_eq!(outside.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("slice outside buffer"));
+    let invalid = format!("program {{ {dynamic} }}");
+    assert!(gilt::runtime::verify(&invalid).is_err());
+    let guarded = format!("program {{ if arg(2) == 2 {{ {dynamic} }} }}");
+    gilt::runtime::verify(&guarded).unwrap();
+}
+
+#[test]
 fn exclusive_slice_access_follows_index_and_value_evaluation() {
     for body in ["s[0] = b[0];", "s[b[0]] = 0;", "emit(s[b[0]]);"] {
         assert_exclusive_conflict(body);

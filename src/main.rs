@@ -610,6 +610,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             }
             let program = match syntax::parse(&source).and_then(|mut p| {
                 engine::typecheck(&mut p)?;
+                p.reject_u16(kind)?;
                 Ok(p)
             }) {
                 Ok(p) => p,

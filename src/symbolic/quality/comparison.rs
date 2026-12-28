@@ -64,6 +64,7 @@ fn revision(source: &str) -> Result<Program, Diagnostic> {
     let mut program = syntax::parse(source)?;
     engine::validate(&mut program)?;
     program.require_builtin_types("contract comparison")?;
+    program.reject_u16("contract comparison")?;
     Ok(program)
 }
 
