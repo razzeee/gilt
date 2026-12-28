@@ -270,6 +270,9 @@ For signed bytes, use `i8` or `int8` with the production compiler.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
 directly. Negating that value in an executable expression overflows.
+Division truncates toward zero. Guard `x / y` with
+`requires y != 0 && (x != -128 || y != -1);`. For `x % y`, only exclude
+zero divisors. `-128 % -1` yields zero.
 `gilt prove` checks that each evaluated `i8` operation stays within range.
 Contracts can compute `-x` even when `x` is -128. Compiled targets reject
 `i8` and unary minus.
