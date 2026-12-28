@@ -42,6 +42,23 @@ The limit is 65,536 possible inputs per function before preconditions
 filter them. A larger domain leaves the check incomplete with exit 3.
 The original file command keeps its JSON v1 report and exit codes.
 
+## Prove contracts without running examples
+
+```sh
+gilt --cli-version 2 prove src/main.gilt
+gilt --cli-version 2 prove --jsonl
+```
+
+The first command checks one file. The second checks every project source.
+For each function, `non_vacuity: sat` means at least one input satisfies
+the preconditions. `counterexample_query: unsat` means Z3 found no possible
+safety or contract violation. The proof uses the contracts in the selected
+sources and skips baseline comparison and examples.
+
+Exit 1 indicates a failure. For a replayed violation, inspect the diagnostic
+for the expression and input. Unsupported obligations, solver errors,
+timeouts and unknown answers leave the proof incomplete with exit 3.
+
 ## Verify an edit in Neovim
 
 Start `gilt lsp` over standard input and output for `.gilt` and legacy
