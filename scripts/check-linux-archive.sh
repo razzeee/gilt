@@ -3,24 +3,35 @@ set -euo pipefail
 
 work=$(realpath "$(mktemp -d)")
 trap 'rm -rf "$work"' EXIT
-mkdir "$work"/{bin,cc,checkout,archive}
+origins=(archive)
+repo=
+if [[ ${1:-} == --bootstrap-only ]]; then
+    shift
+else
+    origins+=(checkout)
+    repo=$(realpath "$(dirname "$0")/..")
+fi
+mkdir "$work"/{bin,cc,archive}
 tar -xzf "${1:?pass the Linux archive}" -C "$work/archive"
-cd "$(dirname "$0")/.."
-python3 scripts/check_linux_offline.py "$work"/archive/gilt-*/
-git archive HEAD bootstrap src/runtime.c src/native_io.c examples/transfer.{proof,contracts.json} |
-    tar -xf - -C "$work/checkout"
-mv "$work/checkout/examples/"transfer.* "$work/"
-for tool in cat chmod cmp cp dirname mkdir mktemp mv rm timeout uname wc z3; do
-    path=$(type -P "$tool")
-    ln -s "$path" "$work/bin/$tool"
-done
-for tool in as gcc ld sed; do
-    path=$(type -P "$tool")
-    ln -s "$path" "$work/cc/$tool"
-done
+link_tools() {
+    local dir=$1 tool path
+    shift
+    for tool in "$@"; do
+        path=$(type -P "$tool") || {
+            echo "bootstrap: missing $tool" >&2
+            exit 1
+        }
+        ln -s "$path" "$work/$dir/$tool"
+    done
+}
+link_tools bin cat chmod cmp cp dirname mkdir mktemp mv rm timeout uname wc z3
+link_tools cc as gcc ld sed
 cd "$work"/archive/gilt-*/
-./gilt --version
-./gilt samples unions.gilt
+if [[ -n $repo ]]; then
+    python3 "$repo/scripts/check_linux_offline.py" "$PWD"
+    ./gilt --version
+    ./gilt samples unions.gilt
+fi
 rm ./gilt
 mv unions.gilt "$work/"
 archive=$PWD
@@ -53,18 +64,29 @@ compare() {
     diff -u first.modes second.modes
 }
 
-mv "$archive/bootstrap/response.gilt" .
-if with_cc "$archive/bootstrap/gilt" bootstrap stage1 2>error; then
-    echo "Bootstrap succeeded without response.gilt" >&2
-    exit 1
-fi
-grep -F response.gilt error
-test ! -e stage1
-mv response.gilt "$archive/bootstrap/"
+check_missing() {
+    local input=$1 expected=$2
+    mv "$input" missing
+    if with_cc "$archive/bootstrap/gilt" bootstrap stage1 2>error; then
+        echo "Bootstrap succeeded without $input" >&2
+        exit 1
+    fi
+    grep -F "$expected" error || { cat error >&2; exit 1; }
+    test ! -e stage1
+    mv missing "$input"
+}
+check_missing "$archive/bootstrap/response.gilt" response.gilt
+check_missing cc/sed 'gilt: C bootstrap: missing sed'
 
-for origin in checkout archive; do
-    source=$work/checkout
-    if [[ $origin == archive ]]; then source=$archive; fi
+for origin in "${origins[@]}"; do
+    source=$archive
+    if [[ $origin == checkout ]]; then
+        source=$work/checkout
+        mkdir "$source"
+        git -C "$repo" archive HEAD bootstrap src/runtime.c src/native_io.c examples/transfer.{proof,contracts.json} |
+            tar -xf - -C "$source"
+        mv "$source/examples/"transfer.* "$work/"
+    fi
     echo "Comparing C and direct stages from $origin"
     with_cc "$source/bootstrap/gilt" bootstrap stage1
     rm -rf "$work/$origin"
@@ -86,6 +108,8 @@ for origin in checkout archive; do
 done
 
 rm -rf cc
+standalone archive-c/gilt prove unions.gilt
+if [[ -z $repo ]]; then exit 0; fi
 for backend in c direct; do
     compare "checkout-$backend" "archive-$backend"
     for origin in checkout archive; do
@@ -94,4 +118,3 @@ for backend in c direct; do
             grep -Fx 'passed: 15 solver checks'
     done
 done
-standalone archive-c/gilt prove unions.gilt
