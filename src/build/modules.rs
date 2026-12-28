@@ -27,7 +27,7 @@ pub(crate) fn build(
         }
     }
     let wasm = crate::wasm::emit_runtime(program)?;
-    let javascript = web::emit_runtime(program);
+    let javascript = web::emit_runtime(program).map_err(|e| e.message)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
