@@ -2,6 +2,7 @@
 use crate::{check, syntax};
 #[cfg(feature = "editor")]
 mod recovery;
+mod runtime;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -324,8 +325,12 @@ fn publish(
     source: &str,
     encoding: Encoding,
 ) -> io::Result<()> {
-    let report = check(source, false);
-    let diagnostics: Vec<Value> = report.diagnostics.iter().map(|d| {
+    let errors = if runtime::is_program(source) {
+        crate::runtime::emit(source).err().into_iter().collect()
+    } else {
+        check(source, false).diagnostics
+    };
+    let diagnostics: Vec<Value> = errors.iter().map(|d| {
         let mut message = d.message.clone();
         if let Some(inputs) = &d.counterexample {
             message.push_str(&format!("\nCounterexample: {}", serde_json::to_string(inputs).unwrap()));
@@ -436,6 +441,18 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                         .and_then(|uri| documents.get(uri))
                         .map(|(_, s)| s);
                     let result = match source {
+                        Some(source)
+                            if runtime::is_program(source)
+                                && matches!(
+                                    method,
+                                    "textDocument/hover"
+                                        | "textDocument/definition"
+                                        | "textDocument/references"
+                                ) =>
+                        {
+                            let result = runtime::request(method, source, params, encoding);
+                            json!({"jsonrpc":"2.0","id":id,"result":result})
+                        }
                         Some(source) if method == "textDocument/hover" => {
                             json!({"jsonrpc":"2.0","id":id,"result":hover(source,&params["position"],encoding)})
                         }
