@@ -211,6 +211,12 @@ Match payloads in `requires` and `ensures` to prove bounds on their fields.
 Named enums are unavailable in native ABI v1, workspace imports
 and the standalone compiler.
 
+In `gilt samples`, declare `record Entry<T> { value: T }`, `enum Lookup<T>
+{ Found(T), Missing }` and `fn lookup<T>(e: Entry<T>) -> Lookup<T> { Found(e.value) }`.
+Supply explicit arguments as in `lookup<u8>(Entry<u8> { value: 0 })`.
+Do not assume `T` has fields or supports arithmetic. Keep generic functions
+out of proofs, exports and standalone builds.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.

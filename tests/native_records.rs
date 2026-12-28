@@ -98,6 +98,11 @@ fn unsupported_inputs_never_publish() {
             &[],
             "contracts",
         ),
+        (
+            include_str!("../examples/inventory-lookup.gilt"),
+            &[],
+            "generic function",
+        ),
     ] {
         fs::write(dir.join("app.gilt"), source).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
