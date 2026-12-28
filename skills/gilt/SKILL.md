@@ -644,6 +644,14 @@ and suspended work. Expired children report `expired` on stderr. On failure
 in a timed scope, diagnostics and buffered output share a 100 ms limit.
 Blocked output can be lost. The program exits with status 2.
 
+For cooperative task tests, compile the generated C with
+`gcc -DGILT_TASK_TRACE=256 out/program.c -o traced`. Run
+`GILT_TASK_RECORD=run.trace ./traced` with a new file, then
+`GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
+recorded clock readings and checks task decisions. It repeats effects.
+Task values stay out of the trace. Replay reports the first divergent
+event or rejects a trace that filled its buffer with status 3.
+
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
 Workers can read outer variables. Writes to outer variables are errors.
