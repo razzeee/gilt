@@ -9,6 +9,7 @@ pub use records::{Field, Record, RecordExpr};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
     U8,
+    U16,
     U64,
     Bool,
 }
@@ -17,6 +18,7 @@ impl From<Scalar> for Type {
     fn from(s: Scalar) -> Self {
         match s {
             Scalar::U8 => Self::U8,
+            Scalar::U16 => Self::U16,
             Scalar::U64 => Self::U64,
             Scalar::Bool => Self::Bool,
         }
@@ -56,6 +58,7 @@ impl Case {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
     U8,
+    U16,
     U64,
     Bool,
     Option(Scalar),
@@ -70,6 +73,7 @@ impl Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::U8 => "u8",
+            Self::U16 => "u16",
             Self::U64 => "u64",
             Self::Bool => "bool",
             Self::Record(id) => return write!(f, "record#{id}"),
@@ -87,6 +91,7 @@ impl Type {
     fn scalar(self) -> Option<Scalar> {
         match self {
             Self::U8 => Some(Scalar::U8),
+            Self::U16 => Some(Scalar::U16),
             Self::U64 => Some(Scalar::U64),
             Self::Bool => Some(Scalar::Bool),
             _ => None,
@@ -104,6 +109,7 @@ impl Type {
     pub fn maximum(self) -> Option<BigInt> {
         match self {
             Self::U8 => Some(255.into()),
+            Self::U16 => Some(u16::MAX.into()),
             Self::U64 => Some(u64::MAX.into()),
             _ => None,
         }
@@ -165,12 +171,27 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    pub first_u16: Option<std::ops::Range<usize>>,
     pub generic_functions: Vec<std::ops::Range<usize>>,
     pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
     pub records: Vec<Record>,
     pub enums: Vec<EnumDecl>,
     pub functions: Vec<Function>,
     pub tests: Vec<Test>,
+}
+
+impl Program {
+    pub fn reject_u16(&self, operation: &str) -> Result<(), Diagnostic> {
+        if let Some(span) = &self.first_u16 {
+            return Err(Diagnostic::new(
+                "unsupported",
+                format!("{operation} does not support `u16`"),
+                span.start,
+                span.end,
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,6 +362,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
     Ok(Parser {
         generics: Default::default(),
         alias: None,
+        first_u16: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
         index: 0,
@@ -517,6 +539,7 @@ fn reference_scan(
 }
 
 struct Parser<'a> {
+    first_u16: Option<std::ops::Range<usize>>,
     alias: Option<std::ops::Range<usize>>,
     generics: generics::Generics,
     records: Vec<Record>,
@@ -617,21 +640,26 @@ impl<'a> Parser<'a> {
     fn scalar(&mut self) -> Result<Scalar, Diagnostic> {
         let ty = match self.token().text {
             "boolean" if self.web => Scalar::Bool,
-            "byte" | "uint8" | "uint64" if !self.web => {
+            "byte" | "uint8" | "uint16" | "uint64" if !self.web => {
                 let token = *self.token();
                 self.alias.get_or_insert(token.start..token.end());
-                if token.text == "uint64" {
-                    Scalar::U64
-                } else {
-                    Scalar::U8
+                match token.text {
+                    "uint16" => Scalar::U16,
+                    "uint64" => Scalar::U64,
+                    _ => Scalar::U8,
                 }
             }
             "u8" => Scalar::U8,
+            "u16" if !self.web => Scalar::U16,
             "u64" => Scalar::U64,
             "bool" if !self.web => Scalar::Bool,
-            _ => return Err(self.error("expected `u8`, `u64`, or `bool`")),
+            _ if self.web => return Err(self.error("expected `u8`, `u64`, or `bool`")),
+            _ => return Err(self.error("expected `u8`, `u16`, `u64`, or `bool`")),
         };
-        self.take();
+        let token = self.take();
+        if ty == Scalar::U16 {
+            self.first_u16.get_or_insert(token.start..token.end());
+        }
         Ok(ty)
     }
     fn starts_match(&self) -> bool {
@@ -718,6 +746,7 @@ impl<'a> Parser<'a> {
             self.expand_templates(&mut program)?;
         }
         program.records = self.records;
+        program.first_u16 = self.first_u16;
         program.enums = self.enums;
         program.check_layouts()?;
         if let Some(info) = format {
@@ -1130,7 +1159,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let hint = info.alias.map(|span| {
         Diagnostic::new(
             "format-type",
-            "formatted types use `u8` for `byte` and `uint8`, and `u64` for `uint64`",
+            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, and `u64` for `uint64`",
             span.start,
             span.end,
         )

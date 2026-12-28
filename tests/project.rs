@@ -518,6 +518,90 @@ fn named_examples_and_stale_failures() {
 }
 
 #[test]
+fn packet_length_exhausts_the_unsigned_16_bit_domain() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    fs::write(
+        dir.join("packet.gilt"),
+        "fn packet(uint16: uint16) -> u16 ensures result == uint16; {
+            if uint16 < 65535 { uint16 } else { 65535 }
+        }
+        test u16 { packet(65535) == 65535 && packet(0) == 0 }",
+    )
+    .unwrap();
+    run(dir, "test packet.gilt", 0);
+    let report: Value = serde_json::from_str(&run(dir, "check packet.gilt --json", 0)).unwrap();
+    assert_eq!(report["functions"][0]["total_inputs"], 65536);
+    assert_eq!(report["functions"][0]["admitted_inputs"], 65536);
+}
+
+#[test]
+fn packet_length_limit_precedes_filtering() {
+    let d = project();
+    let dir = d.path();
+    fs::write(
+        dir.join("src/main.gilt"),
+        "fn packet(length:u16, flag:bool)->bool requires length == 0; {flag}",
+    )
+    .unwrap();
+    let report = json(dir, "exhaustive", 3);
+    assert_stream(dir, "exhaustive", 3, &report);
+    assert!(!report.to_string().contains("gilt prove"), "{report}");
+    assert!(
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "exhaustive"
+                && r["total_inputs"] == 131072
+                && r["admitted_inputs"] == 0),
+        "{report}"
+    );
+}
+
+#[test]
+fn packet_length_proof_is_unsupported_at_the_type() {
+    let d = tempfile::tempdir().unwrap();
+    let source = "fn size(x: uint16) -> u16 { x }";
+    fs::write(d.path().join("size.gilt"), source).unwrap();
+    let report: Value = serde_json::from_str(&run(d.path(), "prove size.gilt --json", 1)).unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "unsupported", "{report}");
+    assert_eq!(error["start"], 11);
+    assert_eq!(error["end"], 17);
+}
+
+#[test]
+fn packet_length_literals_obey_their_executable_context() {
+    let d = tempfile::tempdir().unwrap();
+    for (source, literal, ty, max) in [
+        ("fn size() -> u16 { 65536 }", "65536", "u16", "65535"),
+        (
+            "fn size() -> uint16 { if true { 1 } else { 65536 } }",
+            "65536",
+            "u16",
+            "65535",
+        ),
+        ("test default { 256 == 256 }", "256", "u8", "255"),
+    ] {
+        fs::write(d.path().join("size.proof"), source).unwrap();
+        let report: Value =
+            serde_json::from_str(&run(d.path(), "check size.proof --json", 1)).unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "type");
+        let start = error["start"].as_u64().unwrap() as usize;
+        let end = error["end"].as_u64().unwrap() as usize;
+        assert_eq!(&source[start..end], literal);
+        for expected in [ty, literal, max] {
+            assert!(
+                error["message"].as_str().unwrap().contains(expected),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn integer_aliases_are_contextual_in_both_source_extensions() {
     let d = tempfile::tempdir().unwrap();
     let source = "/// Reads a byte from uint8.\nfn byte(uint8:byte)->uint8{uint8}

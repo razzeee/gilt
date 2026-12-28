@@ -242,9 +242,11 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Write `u8`, `u64` and `bool` in pure signatures. The production compiler
-also accepts `byte` and `uint8` for `u8`, and `uint64` for `u64`. Run
+Write `u8`, `u16`, `u64` and `bool` in pure signatures. The production compiler
+also accepts `byte` and `uint8` for `u8`, `uint16` for `u16`, and `uint64` for `u64`. Run
 `gilt fmt` to restore the short names. `boolean` is an identifier.
+Use `u16` for interpreted examples and exhaustive checks only. One `u16`
+input uses all 65,536 assignments before preconditions apply.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.

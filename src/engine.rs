@@ -54,9 +54,9 @@ fn error(expr: &Expr, code: &str, message: impl Into<String>) -> Diagnostic {
 fn merge(a: Type, b: Type) -> Option<Type> {
     if a == b {
         Some(a)
-    } else if a == Type::Int && matches!(b, Type::U8 | Type::U64) {
+    } else if a == Type::Int && matches!(b, Type::U8 | Type::U16 | Type::U64) {
         Some(b)
-    } else if b == Type::Int && matches!(a, Type::U8 | Type::U64) {
+    } else if b == Type::Int && matches!(a, Type::U8 | Type::U16 | Type::U64) {
         Some(a)
     } else {
         None
@@ -82,7 +82,7 @@ impl Signatures<'_> {
         parameter(ty)
             || matches!(ty, Type::Enum(id) if self.enums[id].builtin
             && self.enums[id].variants.iter().filter_map(|v| v.payload)
-                .all(|t| parameter(t) || matches!(t, Type::Bool | Type::U8 | Type::U64)))
+                .all(|t| parameter(t) || matches!(t, Type::Bool | Type::U8 | Type::U16 | Type::U64)))
     }
 }
 
@@ -131,7 +131,7 @@ fn infer(
                 return Err(error(input, "type", "field selection requires a record"));
             };
             let ty = records::field_type(&program.records[id], field)?;
-            if spec && matches!(ty, Type::U8 | Type::U64) {
+            if spec && matches!(ty, Type::U8 | Type::U16 | Type::U64) {
                 Type::Int
             } else {
                 ty
@@ -185,7 +185,7 @@ fn infer(
             let ty = env.get(name).copied().ok_or_else(|| {
                 Diagnostic::new("name", format!("unknown variable `{name}`"), start, end)
             })?;
-            if spec && matches!(ty, Type::U8 | Type::U64) {
+            if spec && matches!(ty, Type::U8 | Type::U16 | Type::U64) {
                 Type::Int
             } else {
                 ty
@@ -256,7 +256,7 @@ fn infer(
                     return Err(mismatch());
                 }
             }
-            if spec && matches!(function.returns, Type::U8 | Type::U64) {
+            if spec && matches!(function.returns, Type::U8 | Type::U16 | Type::U64) {
                 Type::Int
             } else {
                 function.returns
@@ -304,11 +304,15 @@ fn resolve(
         Kind::Field(input, _) => resolve(input, input.ty.unwrap(), program, spec)?,
         Kind::Record(_) => (),
         Kind::Number(n) => {
-            if !spec && ty.maximum().is_some_and(|max| *n > max) {
-                return Err(error(
-                    expr,
+            if !spec
+                && let Some(max) = ty.maximum()
+                && *n > max
+            {
+                return Err(Diagnostic::new(
                     "type",
-                    format!("integer literal does not fit {ty}"),
+                    format!("integer literal does not fit {ty}: {n} is outside 0..={max}"),
+                    expr.start,
+                    expr.end,
                 ));
             }
         }
@@ -1020,7 +1024,19 @@ pub fn verify(program: &Program, report: &mut Report) {
                 total_inputs: total.unwrap_or(usize::MAX),
                 admitted_inputs: 0,
             });
-            report.fail(error(&function.body, "verification-limit", format!("`{}` exceeds the {MAX_CASES}-input exhaustive verification limit; use `gilt prove` for symbolic verification", function.name)));
+            let hint = if program.first_u16.is_some() {
+                "; symbolic verification does not support `u16`"
+            } else {
+                "; use `gilt prove` for symbolic verification"
+            };
+            report.fail(error(
+                &function.body,
+                "verification-limit",
+                format!(
+                    "`{}` exceeds the {MAX_CASES}-input exhaustive verification limit{hint}",
+                    function.name
+                ),
+            ));
             continue;
         };
         let mut result = FunctionResult {
