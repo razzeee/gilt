@@ -6,7 +6,7 @@
 
 **Blocked by:** 03: Decode strict JSON records
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Enforce size, depth and item limits with precise error paths.
-- [ ] Reject one oversized nested item with its exact path and without echoing the full response.
+- [x] Enforce size, depth and item limits with precise error paths.
+- [x] Reject one oversized nested item with its exact path and without echoing the full response.
