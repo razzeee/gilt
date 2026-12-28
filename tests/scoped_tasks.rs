@@ -43,6 +43,61 @@ fn early_return_drains_children_before_releasing_parent_buffers() {
 }
 
 #[test]
+fn deadline_scopes_reject_unbounded_output_at_the_call() {
+    for (body, call) in [
+        ("print(1);", "print"),
+        ("emit(65);", "emit"),
+        ("hex(1);", "hex"),
+        ("scope { indirect(); }", "indirect"),
+        ("spawn h(x = 1) { output.write(x); return x; }", "output"),
+    ] {
+        let source = format!(
+            "program {{ import std.v1.clock; import std.v1.output;
+             fn send() {{ output.print(1); }}
+             fn indirect() {{ send(); }}
+             let end = clock.deadline_ns(10);
+             scope(end) {{ {body} }} }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(&source[error.start..error.end], call);
+        assert!(error.message.contains("bounded completion"), "{error:?}");
+    }
+}
+
+#[test]
+fn nested_cleanup_restores_outer_handles_and_deadline() {
+    let result = run("import std.v1.clock;
+        let end = clock.deadline_ns(10000000000);
+        scope {
+            spawn outer(x = 1) { write(x); return x; }
+            scope(end) {
+                spawn inner(x = 2) { yield; return x; }
+                let value = join(inner);
+                assert(value == 2);
+            }
+            write(3);
+            let value = join(outer);
+            print(value);
+        }");
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"311\n");
+    for body in [
+        "scope(end) { let value = join(outer); }",
+        "scope(end) { cancel(outer); }",
+    ] {
+        let source = format!(
+            "program {{ import std.v1.clock; let end = clock.deadline_ns(10);
+            scope {{ spawn outer(x = 1) {{ return x; }} {body} }} }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(&source[error.start..error.end], "outer");
+    }
+    let source = "program { import std.v1.clock; let t = clock.wall_ns(); scope(t) {} }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert!(error.message.contains("clock.deadline_ns"), "{error:?}");
+}
+
+#[test]
 fn helper_calls_cannot_introduce_a_nested_task_scope() {
     let source = "program {
         fn nested() { if 1 { scope {} } }

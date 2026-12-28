@@ -567,8 +567,15 @@ child raises `task cancelled`.
 Fallthrough and `return;` drain pending children in creation order.
 The first runtime error cancels pending and suspended children. The
 program reports the error and each outcome in spawn order on stderr,
-then exits with status 2. A scope accepts up to 64 children. Keep scopes and
-input readers separate. Nested scopes and `--verify` are unsupported.
+then exits with status 2. Active scopes share a limit of 64 children.
+Keep scopes and input readers separate. Task scopes reject `--verify`.
+
+Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
+then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
+deadline. A nested scope must supply or inherit a deadline. The earliest
+deadline applies. Keep output outside timed scopes, including calls through
+helpers. At a cooperative checkpoint, `deadline expired` stops pending
+and suspended work. Expired children report `expired` on stderr.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
