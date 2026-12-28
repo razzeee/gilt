@@ -1396,7 +1396,8 @@ cat > packet.gilt <<'EOF'
 program {
     budget(8);
     buffer packet[arg(1),8] {
-        if arg(1) { print(packet[0]); }
+        let next = move(packet);
+        if arg(1) { print(next[0]); }
     } else { print("refused"); }
 }
 EOF
@@ -1406,7 +1407,9 @@ gilt runtime packet.gilt --backend c --out packet
 ```
 
 The first run prints `0`. The buffer has four zeroed bytes and capacity
-for eight. Reading `packet[4]` would exit with status 2. The second run
+for eight. The move transfers those bytes to `next` without allocating.
+Reading `packet[0]` after the move is a compile error. Reading `next[4]`
+would exit with status 2. The second run
 prints `refused` because nine bytes exceed the capacity. The same branch
 handles a capacity above the remaining budget or an allocator failure.
 Leaving the success block releases its storage, including on `return;`.

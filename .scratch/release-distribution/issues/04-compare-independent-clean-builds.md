@@ -6,7 +6,13 @@
 
 **Blocked by:** 01: Inspect a GNU/Linux release candidate
 
-**Status:** ready-for-agent
+**Status:** blocked
 
 - [ ] Compare clean same-host and independent-host builds with controlled inputs, different directories and normalized metadata.
-- [ ] Inject a timestamp or content difference and identify the first mismatched entry. Separate external attestations from payload comparisons.
+- [x] Inject a timestamp or content difference and identify the first mismatched entry. Separate external attestations from payload comparisons.
+
+The timestamp test identified `bootstrap/compiler.gilt` as the first
+mismatch. A reproducibility claim still requires a successful comparison
+of the unsigned archives and manifests from separate clean hosted runners.
+The workflow requires the grants and trusted review in ticket 03 before
+it can transfer those archives.

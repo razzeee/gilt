@@ -80,10 +80,21 @@ evaluates each size once. The success block owns `b` and can read and write
 zero-initialized bytes at indices below `length`. Zero capacity needs no
 allocation. Creation takes the `else` branch if length exceeds capacity,
 capacity exceeds the remaining budget or the allocator refuses the request.
-The owner cannot escape or be copied. Block exit and `return;` release the
-allocation and end its charge against the budget. A terminating trap exits
-the process without unwinding blocks. Dynamic buffers cannot be sliced,
-created in parallel file loops or used with `--verify` or `--backend direct`.
+Block exit and `return;` release the current owner's allocation and restore
+its budget. A terminating trap exits the process without unwinding blocks.
+Parallel file loops cannot create or move buffers. Dynamic buffers require
+an ordinary C build without `--verify` or `--backend direct`.
+
+`let next = move(b);` transfers the allocation to a new owner without
+copying bytes. `b = move(next);` transfers it back. Assigning to an existing
+owner releases any storage it still owns. A moved binding needs a new value
+on every path that reaches a use. A loop must restore any buffer it owned
+on entry before the next iteration. Slices use the initialized length as
+their bound. Finish using all slices before moving or replacing their owner.
+
+`buffer other = copy(b) { ... } else { ... }` requests independent storage
+with the same length and capacity. Both capacities count against the budget.
+If the request fails, the `else` block can still use `b`.
 
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
