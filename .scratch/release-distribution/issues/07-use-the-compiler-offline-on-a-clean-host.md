@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Install under a user-owned prefix
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Without a checkout or network, exercise version, help, samples, guidance, a passing and failing proof and a native example using both extensions.
-- [ ] Remove each declared tool separately. Unaffected commands still run and requested operations fail without fallback or altered outputs.
+- [x] Without a checkout or network, exercise version, help, samples, guidance, a passing and failing proof and a native example using both extensions.
+- [x] Remove each declared tool separately. Unaffected commands still run and requested operations fail without fallback or altered outputs.
