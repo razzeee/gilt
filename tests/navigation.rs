@@ -145,6 +145,43 @@ fn local_rename_rejects_capture_and_reserved_names() {
 }
 
 #[test]
+fn rename_protects_both_saved_and_unsaved_trusted_examples() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = |examples| {
+        json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":examples}}}).to_string()
+    };
+    std::fs::write(root.join("gilt.json"), manifest("saved.gilt")).unwrap();
+    for (text, character) in [
+        ("fn f(x:bool)->bool{x}", 5),
+        ("program { bytes data[8]; }", 16),
+    ] {
+        for file in [
+            "new.gilt",
+            "saved.gilt",
+            "ordinary.gilt",
+            "ordinary.gilt?x",
+            "ordinary.gilt#x",
+        ] {
+            let uri = format!("file://{}/{file}", root.display());
+            let results = request([
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":format!("file://{}/gilt.json",root.display()),"version":1,"text":manifest("new.gilt")}}}),
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}}),
+                json!({"method":"textDocument/prepareRename","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":character}}}),
+                json!({"method":"textDocument/rename","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":character},"newName":"other"}}),
+            ]);
+            for result in results {
+                assert_eq!(
+                    result.is_object(),
+                    file == "ordinary.gilt",
+                    "{text}: {file}: {result}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn parameter_rename_only_edits_the_current_source_revision() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

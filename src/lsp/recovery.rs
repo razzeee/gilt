@@ -1,6 +1,7 @@
 #[cfg(test)]
 use super::position;
-use super::{BTreeMap, io, syntax};
+use super::{io, syntax};
+use std::collections::BTreeMap;
 use tree_sitter::{InputEdit, Parser, Point, Tree};
 
 unsafe extern "C" {
@@ -93,7 +94,11 @@ impl Index {
     #[cfg(test)]
     fn symbols(&self, uri: &str, source: &str) -> Option<Vec<super::Value>> {
         let program = syntax::parse(&self.recover(uri, source)?).ok()?;
-        Some(super::symbols(&program, source, super::Encoding::Utf16))
+        Some(super::navigation::symbols(
+            &program,
+            source,
+            super::Encoding::Utf16,
+        ))
     }
 }
 

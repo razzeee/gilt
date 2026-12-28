@@ -3,7 +3,6 @@ use super::{send, snapshot::Snapshot};
 use crate::symbolic::{self, ProofReport, Verifier};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     io::{self, Write},
     sync::{
         Arc, Mutex,
@@ -175,17 +174,17 @@ impl<'s> Proofs<'s> {
         output: &'s Mutex<impl Write + Send>,
         id: &Value,
         params: &Value,
-        documents: &BTreeMap<String, (i64, String)>,
+        documents: &super::documents::Documents,
         encoding: super::Encoding,
     ) -> io::Result<()> {
         let doc = &params["textDocument"];
         let (Some(uri), Some(version)) = (doc["uri"].as_str(), doc["version"].as_i64()) else {
             return error(output, id, -32602, "expected a document URI and version");
         };
-        let Some((current, source)) = documents.get(uri) else {
+        let Some(document) = documents.get(uri) else {
             return error(output, id, -32602, "document is not open");
         };
-        if *current != version {
+        if document.version != version {
             return error(output, id, -32801, "document version changed");
         }
         let solver = symbolic::solver_path();
@@ -213,7 +212,7 @@ impl<'s> Proofs<'s> {
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel = cancelled.clone();
-        let source = source.clone();
+        let source = document.text.clone();
         let document_uri = uri.to_owned();
         let request = id.clone();
         let inputs = snapshot.clone();

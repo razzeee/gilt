@@ -1,4 +1,9 @@
+use super::{
+    Encoding,
+    documents::{Document, Open},
+};
 use crate::manifest::Manifest;
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
 pub(super) fn replace(source: &str, sites: &[usize], name: &str, new: &str) -> Option<String> {
@@ -29,8 +34,24 @@ pub(super) fn candidate(source: &str, sites: &[usize], width: usize, new: &str) 
     Some(candidate)
 }
 
-pub(super) fn editable(uri: &str) -> Option<()> {
-    let path = super::imports::file_path(uri)?;
+pub(super) fn change(
+    uri: &str,
+    document: &Document,
+    sites: Vec<usize>,
+    width: usize,
+    new: &str,
+    encoding: Encoding,
+) -> Value {
+    let mut range = super::ranges(&document.text, encoding, width);
+    let edits = sites
+        .into_iter()
+        .map(|start| json!({"range":range(start),"newText":new}))
+        .collect::<Vec<_>>();
+    json!({"textDocument":{"uri":uri,"version":document.version},"edits":edits})
+}
+
+pub(super) fn editable(uri: &str, open: &Open) -> Option<()> {
+    let path = super::documents::file_path(uri)?;
     let parent = path.parent()?;
     let file = match fs::canonicalize(&path) {
         Ok(file) => {
@@ -51,16 +72,22 @@ pub(super) fn editable(uri: &str) -> Option<()> {
     };
     for root in file.parent()?.ancestors() {
         let manifest = root.join("gilt.json");
-        if !manifest.try_exists().ok()? {
-            continue;
-        }
-        let manifest = Manifest::parse(&super::snapshot::read(&manifest).ok()?).ok()?;
-        let trusted = manifest.verify;
-        let examples = trusted.examples.into_iter().flat_map(BTreeMap::into_values);
-        for relative in std::iter::once(trusted.contracts).chain(examples) {
-            let input = root.join(relative);
-            if input == file || (input.try_exists().ok()? && input.canonicalize().ok()? == file) {
-                return None;
+        let saved = manifest
+            .try_exists()
+            .ok()?
+            .then(|| super::snapshot::read(&manifest))
+            .transpose()
+            .ok()?;
+        let current = open.get(&manifest).map(|file| file.document.text.as_str());
+        for text in saved.as_deref().into_iter().chain(current) {
+            let trusted = Manifest::parse(text).ok()?.verify;
+            let examples = trusted.examples.into_iter().flat_map(BTreeMap::into_values);
+            for relative in std::iter::once(trusted.contracts).chain(examples) {
+                let input = root.join(relative);
+                if input == file || (input.try_exists().ok()? && input.canonicalize().ok()? == file)
+                {
+                    return None;
+                }
             }
         }
     }

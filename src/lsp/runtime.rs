@@ -48,11 +48,11 @@ fn declaration(tokens: &[Token], i: usize) -> Option<Binding> {
 
 pub(super) fn request(
     method: &str,
-    source: &str,
-    version: i64,
+    document: &super::documents::Document,
     params: &Value,
     encoding: Encoding,
 ) -> Option<Value> {
+    let source = document.text.as_str();
     let pos = encoding.offset(source, &params["position"])?;
     let tokens = syntax::tokenize(source, false, true).ok()?;
     let selected = tokens
@@ -121,7 +121,6 @@ pub(super) fn request(
                 return None;
             }
             let uri = params["textDocument"]["uri"].as_str()?;
-            super::rename::editable(uri)?;
             crate::runtime::emit(source).ok()?;
             let mut range = super::ranges(source, encoding, selected.text.len());
             if method == "textDocument/prepareRename" {
@@ -141,13 +140,9 @@ pub(super) fn request(
                 .collect();
             let candidate = super::rename::candidate(source, &starts, selected.text.len(), new)?;
             crate::runtime::emit(&candidate).ok()?;
-            let edits: Vec<_> = starts
-                .into_iter()
-                .map(|start| json!({"range":range(start),"newText":new}))
-                .collect();
-            Some(
-                json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]}),
-            )
+            let change =
+                super::rename::change(uri, document, starts, selected.text.len(), new, encoding);
+            Some(json!({"documentChanges":[change]}))
         }
         "textDocument/hover" => Some(hover(selected.text, &detail(&tokens, declaration)?)),
         "textDocument/definition" => Some(location(tokens[declaration].start)),

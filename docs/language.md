@@ -386,8 +386,11 @@ ten times, then times 1,000 test-workload iterations. It includes interpreter,
 dynamic contract, and harness overhead; it is not a native performance benchmark
 or statistical regression system. These commands remain small-domain tools.
 
-The stdio LSP advertises full-document synchronization and formatting, publishes
-version-tagged exhaustive diagnostics, ignores stale versions, and clears on close.
+The stdio LSP supports full-document synchronization and formatting. It publishes
+syntax and type diagnostics for each open or edited source version, ignores stale
+versions and clears diagnostics on close. Type checking uses direct imports in
+`modules.json`, including unsaved signatures. A saved or open `gilt.json` takes
+precedence. Edition 1 sources remain independent.
 In `.gilt` and `.proof` files, definitions, references and hover follow
 functions, parameters and match payloads. Hover shows the function signature
 or the type of the binding. Each match arm has its own payload scope.
@@ -396,12 +399,18 @@ offers. It defaults to UTF-16. With `--features editor`, document symbols,
 definitions, references and hover can survive an incomplete declaration. Navigation
 requires the recovered declarations to type check. Rename requires the full
 document to parse and type check. Use `textDocument/prepareRename` to select
-a parameter or match payload. `textDocument/rename` returns edits for the
-open document version. The server rejects names that capture another binding
-and skips contracts and trusted examples listed in `gilt.json`. Renaming a
-parameter can require a separate review of the contract baseline.
+a parameter or match payload. `textDocument/rename` returns versioned
+`documentChanges` for local bindings and workspace functions. Workspace
+function rename requires every affected file to be open and a client that
+supports transactional text edits. Standalone function rename returns
+unversioned `changes`. The server rejects names that capture another binding
+and protects contracts and trusted examples in both saved and unsaved versions
+of `gilt.json`. Review the contract baseline separately after a parameter rename.
 
-The server remains synchronous; `u64` functions currently receive
-an exhaustive-limit diagnostic directing the developer to `prove`. Background
-symbolic checking and cancellation remain future
-work. stdout is reserved for protocol messages.
+Request symbolic verification with `gilt/verify`, for example with params
+`{"textDocument":{"uri":"file:///example.gilt","version":2},"proofMode":"inline"}`.
+The version must match the open document. The server proves that document's
+functions in the background while navigation remains available. Only `proved`
+establishes a proof. Send `$/cancelRequest` with the request ID to stop it.
+A newer verification request replaces the active one. Changes to the document
+or its inputs invalidate the proof. The server reserves stdout for protocol messages.

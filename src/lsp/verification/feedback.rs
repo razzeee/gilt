@@ -1,30 +1,11 @@
 use crate::{
     engine,
-    lsp::Encoding,
+    lsp::{Encoding, documents::file_path},
     symbolic::{ProofMode, ProofRun},
     syntax,
 };
 use serde_json::{Value, json};
 use std::{fs, io::Read};
-
-fn file_path(uri: &str) -> Option<String> {
-    let path = uri.strip_prefix("file://")?;
-    if !path.starts_with('/') || path.contains(['?', '#']) {
-        return None;
-    }
-    let mut bytes = path.bytes();
-    let mut decoded = Vec::new();
-    while let Some(byte) = bytes.next() {
-        decoded.push(if byte == b'%' {
-            let high = char::from(bytes.next()?).to_digit(16)?;
-            let low = char::from(bytes.next()?).to_digit(16)?;
-            (high * 16 + low) as u8
-        } else {
-            byte
-        });
-    }
-    String::from_utf8(decoded).ok()
-}
 
 pub(super) fn replay(uri: &str, source: &str, mode: ProofMode, project: bool) -> Value {
     let Some(path) = file_path(uri) else {
@@ -40,7 +21,7 @@ pub(super) fn replay(uri: &str, source: &str, mode: ProofMode, project: bool) ->
         return json!({"saved":false,"message":"The CLI reads the file on disk. Save this revision and verify again before replaying it."});
     }
     let command = if project { "verify" } else { "prove" };
-    let mut argv = vec!["gilt", command, &path, "--json"];
+    let mut argv = vec!["gilt", command, path.to_str().unwrap(), "--json"];
     if mode == ProofMode::Modular {
         argv.push("--modular");
     }
@@ -94,7 +75,12 @@ pub(super) fn diagnostics(
                 "contract-insufficient" | "dependency-unverified" => engine::dependencies(f),
                 "precondition" => syntax::tokenize(&source[d.start..d.end], false, true)
                     .ok()
-                    .and_then(|tokens| tokens.first().map(|t| t.text.to_owned()))
+                    .and_then(|tokens| {
+                        tokens
+                            .iter()
+                            .find(|t| t.text != "(")
+                            .map(|t| t.text.to_owned())
+                    })
                     .into_iter()
                     .collect(),
                 _ => Default::default(),

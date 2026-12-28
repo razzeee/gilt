@@ -310,6 +310,22 @@ fn replays_maximum_input_without_rounding_in_editor_clients() {
 
 #[test]
 #[ignore = "requires Z3"]
+fn parenthesized_precondition_failure_links_the_callee_contract() {
+    let result = replay(
+        "fn f(x:bool)->bool requires x; {x}\nfn g()->bool{((f(false)))}",
+        "inline",
+    );
+    let failure = &result["diagnostics"][0];
+    assert_eq!(failure["code"], "precondition");
+    assert_eq!(failure["expression"], "((f(false)))");
+    assert_eq!(
+        failure["relatedInformation"][0]["message"],
+        "fn f(x:bool)->bool requires x;"
+    );
+}
+
+#[test]
+#[ignore = "requires Z3"]
 fn insufficient_contract_links_the_callee_without_inventing_inputs() {
     let result = replay(
         "fn leaf()->u8 ensures result <= 1; {0}\nfn caller()->u8 ensures result == 0; {leaf()}",
@@ -403,12 +419,10 @@ fn unknown_is_incomplete_even_if_a_solver_wrapper_leaves_a_pipe_open() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn replacing_trusted_inputs_and_closing_a_workspace_stop_project_solvers() {
+fn delayed_solver(dir: &std::path::Path) -> (Client, impl Fn() -> std::path::PathBuf + use<>) {
     use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
-    let (dir, uri, source) = project();
-    let solver = dir.path().join("solver");
-    let pid = dir.path().join("pid");
+    let solver = dir.join("solver");
+    let pid = dir.join("pid");
     fs::write(
         &solver,
         "#!/bin/sh\necho $$ > \"$PID_FILE\"\nexec sleep 30\n",
@@ -417,14 +431,9 @@ fn replacing_trusted_inputs_and_closing_a_workspace_stop_project_solvers() {
     fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
     command.env("GILT_Z3", solver).env("PID_FILE", &pid);
-    let mut client = Client::open(command);
-    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}));
-    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
-    for (id, name) in ["contracts.json", "expected.gilt", "gilt.json", ""]
-        .into_iter()
-        .enumerate()
-    {
-        client.send(json!({"method":"gilt/verify","id":id+1,"params":{"textDocument":{"uri":uri,"version":1}}}));
+    let client = Client::open(command);
+    assert!(!pid.exists());
+    let wait = move || {
         let start = Instant::now();
         let child = loop {
             if let Ok(text) = fs::read_to_string(&pid)
@@ -436,6 +445,26 @@ fn replacing_trusted_inputs_and_closing_a_workspace_stop_project_solvers() {
             thread::sleep(Duration::from_millis(10));
         };
         fs::remove_file(&pid).unwrap();
+        assert!(child.exists());
+        child
+    };
+    (client, wait)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replacing_trusted_inputs_and_closing_a_workspace_stop_project_solvers() {
+    use std::fs;
+    let (dir, uri, source) = project();
+    let (mut client, wait) = delayed_solver(dir.path());
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}));
+    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+    for (id, name) in ["contracts.json", "expected.gilt", "gilt.json", ""]
+        .into_iter()
+        .enumerate()
+    {
+        client.send(json!({"method":"gilt/verify","id":id+1,"params":{"textDocument":{"uri":uri,"version":1}}}));
+        let child = wait();
         if name.is_empty() {
             client.send(json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{"removed":[{"uri":format!("file://{}",dir.path().display()),"name":"test"}],"added":[]}}}));
         } else {
@@ -454,34 +483,11 @@ fn replacing_trusted_inputs_and_closing_a_workspace_stop_project_solvers() {
 #[cfg(target_os = "linux")]
 #[test]
 fn navigation_continues_and_edits_cancel_the_solver() {
-    use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
     let dir = tempfile::tempdir().unwrap();
-    let solver = dir.path().join("solver");
-    let pid = dir.path().join("pid");
-    fs::write(
-        &solver,
-        "#!/bin/sh\necho $$ > \"$PID_FILE\"\nexec sleep 30\n",
-    )
-    .unwrap();
-    fs::set_permissions(&solver, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_gilt"));
-    command.env("GILT_Z3", solver).env("PID_FILE", &pid);
-    let mut client = Client::open(command);
-    assert!(!pid.exists());
+    let (mut client, wait) = delayed_solver(dir.path());
     for id in 1..=3 {
         client.verify(id, id.min(2));
-        let start = Instant::now();
-        let child = loop {
-            if let Ok(text) = fs::read_to_string(&pid)
-                && let Ok(n) = text.trim().parse::<u32>()
-            {
-                break std::path::PathBuf::from(format!("/proc/{n}"));
-            }
-            assert!(start.elapsed() < Duration::from_secs(3));
-            thread::sleep(Duration::from_millis(10));
-        };
-        fs::remove_file(&pid).unwrap();
-        assert!(child.exists());
+        let child = wait();
         client.send(json!({"method":"textDocument/definition","id":9,"params":{"textDocument":{"uri":URI},"position":{"line":0,"character":4}}}));
         assert_eq!(client.receive()["result"]["uri"], URI);
         match id {

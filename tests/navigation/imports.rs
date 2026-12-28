@@ -1,6 +1,114 @@
 use super::{json, request};
 use std::fs;
 
+#[test]
+fn manifest_edits_refresh_callers_without_gilt_diagnostics_on_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = |name: &str| format!("file://{}/{name}", root.display());
+    fs::write(root.join("a.gilt"), "fn f()->bool{true}").unwrap();
+    let open = |name, text| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri(name),"version":1,"text":text}}});
+    let replies = super::responses([
+        open("b.gilt", "fn g()->bool{f()}"),
+        open(
+            "modules.json",
+            r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
+        ),
+        open(
+            "gilt.json",
+            r#"{"edition":1,"sources":["b.gilt"],"verify":{"contracts":"contracts.json","proof":"required"}}"#,
+        ),
+    ]);
+    assert!(replies.iter().all(|r| r["params"]["uri"] == uri("b.gilt") || r["params"]["diagnostics"] == json!([])));
+    let caller: Vec<_> = replies
+        .iter()
+        .filter(|r| r["params"]["uri"] == uri("b.gilt"))
+        .map(|r| &r["params"]["diagnostics"])
+        .collect();
+    assert_eq!(caller[0][0]["code"], "name");
+    assert_eq!(caller[1], &json!([]));
+    assert_eq!(caller[2][0]["code"], "name");
+}
+
+#[test]
+fn edition_one_overrides_modules_on_disk_and_in_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = |name: &str| format!("file://{}/{name}", root.display());
+    fs::write(
+        root.join("modules.json"),
+        r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
+    )
+    .unwrap();
+    fs::write(root.join("a.gilt"), "fn f()->bool{true}").unwrap();
+    let manifest = r#"{"edition":1,"sources":["a.gilt","b.gilt"],"verify":{"contracts":"contracts.json","proof":"required"}}"#;
+    let definition = |id| json!({"method":"textDocument/definition","id":id,"params":{"textDocument":{"uri":uri("b.gilt")},"position":{"line":0,"character":13}}});
+    let caller = json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri("b.gilt"),"version":1,"text":"fn g()->bool{f()}"}}});
+    let results = request([
+        caller.clone(),
+        definition(1),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri("gilt.json"),"version":1,"text":manifest}}}),
+        definition(2),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri("gilt.json")}}}),
+        definition(3),
+    ]);
+    assert_eq!(results[0]["uri"], uri("a.gilt"));
+    assert!(results[1].is_null());
+    assert_eq!(results[2], results[0]);
+    fs::write(root.join("gilt.json"), manifest).unwrap();
+    assert!(request([caller, definition(4)])[0].is_null());
+}
+
+#[test]
+fn caller_locals_use_the_current_import_signature() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let a = format!("file://{}/a.gilt", root.display());
+    let b = format!("file://{}/b.gilt", root.display());
+    fs::write(
+        root.join("modules.json"),
+        r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
+    )
+    .unwrap();
+    fs::write(root.join("a.gilt"), "fn f(x:bool)->bool{x}").unwrap();
+    let caller = "fn g(x:bool)->bool{f(x)}";
+    let local = |id, method| json!({"method":format!("textDocument/{method}"),"id":id,"params":{"textDocument":{"uri":b},"position":{"line":0,"character":21},"context":{"includeDeclaration":true},"newName":"flag"}});
+    let replies = super::responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":b,"version":3,"text":caller}}}),
+        local(1, "definition"),
+        local(2, "references"),
+        local(3, "hover"),
+        local(4, "rename"),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":a,"version":1,"text":"fn f(x:u8)->u8{x}"}}}),
+        local(5, "rename"),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":a,"version":2},"contentChanges":[{"text":"fn f(flag:bool)->bool{flag}"}]}}),
+        json!({"method":"textDocument/hover","id":7,"params":{"textDocument":{"uri":b},"position":{"line":0,"character":19}}}),
+        local(8, "rename"),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":a}}}),
+        local(6, "prepareRename"),
+    ]);
+    let diagnostics: Vec<_> = replies
+        .iter()
+        .filter(|r| r["params"]["uri"] == b)
+        .map(|r| &r["params"]["diagnostics"])
+        .collect();
+    assert_eq!(diagnostics[0], &json!([]));
+    let result = |id: i32| &replies.iter().find(|r| r["id"] == id).unwrap()["result"];
+    assert_eq!(result(1)["range"]["start"]["character"], 5);
+    assert_eq!(result(2).as_array().unwrap().len(), 2);
+    assert_eq!(result(3)["contents"]["value"], "x: bool");
+    let change = &result(4)["documentChanges"][0];
+    assert_eq!(change["textDocument"]["version"], 3);
+    assert_eq!(change["edits"].as_array().unwrap().len(), 2);
+    assert!(diagnostics[1][0]["message"].is_string());
+    assert!(result(5).is_null());
+    assert_eq!(diagnostics[2], &json!([]));
+    assert_eq!(result(7)["contents"]["value"], "fn f(flag:bool)->bool");
+    assert_eq!(result(8), result(4));
+    assert_eq!(diagnostics[3], &json!([]));
+    assert_eq!(result(6)["start"]["character"], 21);
+}
+
 fn transactional_client() -> serde_json::Value {
     json!({"method":"initialize","id":0,"params":{"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true,"failureHandling":"textOnlyTransactional"}}}}})
 }

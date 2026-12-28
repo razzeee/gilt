@@ -1,4 +1,4 @@
-use super::imports::file_path;
+use super::documents::{Documents, Open, Project, by_path, file_path, project};
 use crate::manifest::Manifest;
 use serde_json::Value;
 use std::sync::{
@@ -72,22 +72,17 @@ impl Snapshot {
             .is_some_and(|(file, root)| file.starts_with(root))
     }
 
-    fn dependency(&mut self, path: PathBuf, open: &BTreeMap<PathBuf, &String>) -> Result<String> {
-        if let Some(text) = open.get(&path) {
+    fn dependency(&mut self, path: PathBuf, open: &Open) -> Result<String> {
+        if let Some(file) = open.get(&path) {
             self.open_dependencies.insert(path);
-            return Ok((*text).clone());
+            return Ok(file.document.text.clone());
         }
         let text = read(&path)?;
         self.inputs.insert(path, Some(text.clone()));
         Ok(text)
     }
 
-    fn modules(
-        &mut self,
-        file: &Path,
-        root: &Path,
-        open: &BTreeMap<PathBuf, &String>,
-    ) -> Result<()> {
+    fn modules(&mut self, file: &Path, root: &Path, open: &Open) -> Result<()> {
         let manifest = self.dependency(root.join("modules.json"), open)?;
         let modules = crate::workspace_manifest::parse(manifest.as_bytes())?;
         let mut paths = BTreeSet::new();
@@ -109,27 +104,25 @@ impl Snapshot {
         Ok(())
     }
 
-    pub fn capture(uri: &str, documents: &BTreeMap<String, (i64, String)>) -> Result<Self> {
+    pub fn capture(uri: &str, documents: &Documents) -> Result<Self> {
         let Some(file) = file_path(uri) else {
             return Ok(Self::default());
         };
         let mut snapshot = Self::default();
-        let open: BTreeMap<_, _> = documents
-            .iter()
-            .filter_map(|(uri, (_, text))| Some((file_path(uri)?, text)))
-            .collect();
+        let open = by_path(documents).ok_or("duplicate document paths")?;
         let trusted = |path: &Path, snapshot: &mut Self| -> Result<String> {
             let text = read(path)?;
-            if open.get(path).is_some_and(|s| **s != text) {
+            if open.get(path).is_some_and(|s| s.document.text != text) {
                 return Err(format!("unsaved project input: {}", path.display()).into());
             }
             snapshot.inputs.insert(path.into(), Some(text.clone()));
             Ok(text)
         };
-        let mut workspace = None;
-        for root in file.ancestors().skip(1) {
-            let manifest = root.join("gilt.json");
-            if manifest.try_exists()? || open.contains_key(&manifest) {
+        match project(&file, &open, |path| {
+            snapshot.inputs.insert(path, None);
+        })? {
+            Project::Independent(root) => {
+                let manifest = root.join("gilt.json");
                 let m = Manifest::parse(&trusted(&manifest, &mut snapshot)?)?;
                 let name = file.strip_prefix(root)?;
                 if !relative(name)
@@ -158,23 +151,9 @@ impl Snapshot {
                     )?;
                 }
                 snapshot.baseline = Some(baseline);
-                return Ok(snapshot);
             }
-            snapshot.inputs.insert(manifest, None);
-            if workspace.is_none() {
-                let modules = root.join("modules.json");
-                if modules.try_exists()? || open.contains_key(&modules) {
-                    workspace = Some(root);
-                } else {
-                    snapshot.inputs.insert(modules, None);
-                }
-            }
-            if root.join(".git").exists() {
-                break;
-            }
-        }
-        if let Some(root) = workspace {
-            snapshot.modules(&file, root, &open)?;
+            Project::Modules(root) => snapshot.modules(&file, root, &open)?,
+            Project::Standalone => {}
         }
         Ok(snapshot)
     }

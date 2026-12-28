@@ -6,6 +6,12 @@ pub fn check_module<'a>(
     imports: impl Iterator<Item = &'a str>,
 ) -> Result<(syntax::Program, String), String> {
     let mut program = syntax::parse(source).map_err(|d| d.message)?;
+    let public = signatures(&program);
+    validate(&mut program, imports).map_err(|d| d.message)?;
+    Ok((program, public))
+}
+
+pub(crate) fn signatures(program: &syntax::Program) -> String {
     let mut public = String::new();
     for f in &program.functions {
         let args = f
@@ -27,14 +33,21 @@ pub fn check_module<'a>(
             f.name, f.returns
         ));
     }
+    public
+}
+
+pub(crate) fn validate<'a>(
+    program: &mut syntax::Program,
+    imports: impl Iterator<Item = &'a str>,
+) -> Result<(), crate::Diagnostic> {
     let local = program.functions.len();
     for header in imports {
-        let p = syntax::parse(header).map_err(|d| d.message)?;
+        let p = syntax::parse(header)?;
         program.functions.extend(p.functions);
     }
-    crate::engine::validate(&mut program).map_err(|d| d.message)?;
+    let result = crate::engine::validate(program);
     program.functions.truncate(local);
-    Ok((program, public))
+    result
 }
 
 #[derive(Deserialize)]
