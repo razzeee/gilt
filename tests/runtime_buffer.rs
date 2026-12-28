@@ -44,6 +44,101 @@ fn bounded_buffer_checks_length_even_with_spare_capacity() {
 }
 
 #[test]
+fn move_transfers_storage_and_requires_a_live_source_on_every_path() {
+    let dir = build(
+        r#"budget(2); buffer a[1,2] {
+            a[0] = 17;
+            if arg(1) { let b = move(a); print(b[0]); return; }
+            let b = move(a);
+            b[0] = 42;
+            a = move(b);
+            print(a[0]);
+        } else { print("failed"); }"#,
+    );
+    for (arg, expected) in [("0", "42\n"), ("1", "17\n")] {
+        let run = Command::new(dir.path().join("out/program"))
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, expected.as_bytes());
+    }
+    for body in [
+        "let b = move(a); print(a[0]);",
+        "let b = move(a); a[0] = 1;",
+        "let b = move(a); let c = move(a);",
+        "let b = move(a); buffer c = copy(a) {} else {}",
+        "let b = move(a); slice h = a[0,1] {}",
+        "if arg(1) { let b = move(a); } print(a[0]);",
+        "buffer b = copy(a) { let c = move(a); } else {} print(a[0]);",
+        "while arg(1) { let b = move(a); }",
+    ] {
+        let error = gilt::runtime::emit(&format!(
+            "program {{ budget(1); buffer a[1,1] {{ {body} }} else {{}} }}"
+        ))
+        .unwrap_err();
+        assert!(error.message.contains("`a` moved at byte"), "{error:?}");
+    }
+}
+
+#[test]
+fn conditional_move_can_be_reinitialized_after_the_join() {
+    let dir = build(
+        r#"budget(2); buffer a[1,1] {
+            buffer b[1,1] {
+                b[0] = 8;
+                if arg(1) { let old = move(a); }
+                a = move(b);
+                buffer spare[1,1] { print(a[0]); } else { print("lost"); }
+            } else { return; }
+        } else { return; }"#,
+    );
+    for arg in ["0", "1"] {
+        let run = Command::new(dir.path().join("out/program"))
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"8\n");
+    }
+}
+
+#[test]
+fn move_waits_for_the_last_borrow_and_slices_check_length() {
+    let dir = build(
+        r#"budget(2); buffer a[1,2] {
+            slice header = a[0,arg(1)] {
+                header[0] = 9;
+                let b = move(a);
+                print(b[0]);
+            }
+        } else { return; }"#,
+    );
+    for (count, status, stdout) in [("1", 0, "9\n"), ("2", 2, "")] {
+        let run = Command::new(dir.path().join("out/program"))
+            .arg(count)
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(status), "{run:?}");
+        assert_eq!(run.stdout, stdout.as_bytes());
+    }
+    for kind in ["", "shared"] {
+        let source = format!(
+            "program {{ budget(1); buffer a[1,1] {{ slice {kind} h = a[0,1] {{
+                slice shared s = h[0,1] {{ let b = move(a); print(s[0]); }}
+            }} }} else {{}} }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert!(error.message.contains("cannot move `a`"), "{error:?}");
+        assert!(error.message.contains("`h` borrowed at byte"));
+        assert!(error.message.contains(&format!(
+            "used again at byte {}",
+            source.find("s[0]").unwrap()
+        )));
+    }
+}
+
+#[test]
 fn bounded_buffer_requires_a_budget_and_a_scoped_owner() {
     for body in [
         "buffer a[0,0] {} else {}",
@@ -51,6 +146,11 @@ fn bounded_buffer_requires_a_budget_and_a_scoped_owner() {
         "if 1 { budget(1); }",
         "budget(1); buffer a[1,1] {}",
         "budget(1); buffer a[1,1] { let b = a; } else {}",
+        "budget(1); buffer a[1,1] { a = move(a); } else {}",
+        "budget(1); buffer a[1,1] { files(1,2) { let b = move(a); } } else {}",
+        "budget(2); buffer a[1,1] { buffer b = copy(a) {
+            slice shared h = a[0,1] { a = move(b); print(h[0]); }
+        } else {} } else {}",
         "budget(1); buffer a[1,1] {} else { print(a[0]); }",
         "budget(1); buffer a[1,1] {} else {} print(a[0]);",
         "budget(1); files(1,2) { buffer a[1,1] {} else {} }",
@@ -93,6 +193,35 @@ fn bounded_buffer_rejects_unsupported_builds_before_publication() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn copy_owns_independent_bytes_and_moves_release_once() {
+    let dir = build(
+        r#"budget(4);
+        buffer a[1,2] {
+            a[0] = 42;
+            buffer b = copy(a) {
+                b[0] = 7;
+                print(a[0]);
+                let c = move(b);
+                print(c[0]);
+                if arg(1) { return; }
+                a = move(c);
+            } else { print("refused"); }
+            print(a[0]);
+        } else { return; }
+        buffer retry[4,4] { print("released"); } else { print("lost"); }"#,
+    );
+    count_releases(
+        &dir,
+        &[
+            ("0", "0", "42\n7\n7\nreleased\n", "3 3 3\n"),
+            ("1", "0", "42\n7\n", "2 2 2\n"),
+            ("0", "2", "refused\n42\nreleased\n", "3 2 2\n"),
+        ],
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn bounded_buffer_releases_each_allocation_on_return_and_refusal() {
     let dir = build(
         r#"budget(5);
@@ -105,6 +234,20 @@ fn bounded_buffer_releases_each_allocation_on_return_and_refusal() {
         } else { print("failed"); return; }
         buffer retry[5,5] { print(retry[4]); } else { print("lost budget"); }"#,
     );
+    count_releases(
+        &dir,
+        &[
+            ("0", "0", "full\n0\n", "3 3 3\n"),
+            ("1", "0", "full\n", "2 2 2\n"),
+            ("0", "1", "failed\n", "1 0 0\n"),
+            ("0", "2", "42\n", "2 1 1\n"),
+            ("0", "3", "full\nlost budget\n", "3 2 2\n"),
+        ],
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn count_releases(dir: &tempfile::TempDir, cases: &[(&str, &str, &str, &str)]) {
     fs::write(
         dir.path().join("counts.c"),
         r#"#include <stdio.h>
@@ -140,13 +283,7 @@ __attribute__((destructor)) static void report(void) {
         .output()
         .unwrap();
     assert!(link.status.success(), "{link:?}");
-    for (early, refuse, stdout, counts) in [
-        ("0", "0", "full\n0\n", "3 3 3\n"),
-        ("1", "0", "full\n", "2 2 2\n"),
-        ("0", "1", "failed\n", "1 0 0\n"),
-        ("0", "2", "42\n", "2 1 1\n"),
-        ("0", "3", "full\nlost budget\n", "3 2 2\n"),
-    ] {
+    for &(early, refuse, stdout, counts) in cases {
         let run = Command::new(dir.path().join("counted"))
             .arg(early)
             .env("REFUSE", refuse)
