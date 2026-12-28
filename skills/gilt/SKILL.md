@@ -238,6 +238,9 @@ In `gilt samples`, declare `record Entry<T> { value: T }`, `enum Lookup<T>
 Supply explicit arguments as in `lookup<u8>(Entry<u8> { value: 0 })`.
 Do not assume `T` has fields or supports arithmetic. Keep generic functions
 out of proofs, exports and standalone builds.
+Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
+pass. The compiler reports the chain that crosses the limit. Both passes
+together can create at most 256 instances.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.

@@ -1,6 +1,65 @@
 const LOOKUP: &str = include_str!("../examples/inventory-lookup.gilt");
 
 #[test]
+fn repeated_calls_share_each_concrete_specialization() {
+    let program = gilt::syntax::parse(LOOKUP).unwrap();
+    assert_eq!(program.functions.len(), 2);
+    assert_eq!(program.type_arguments.len(), 6);
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .env("GILT_PROFILE", dir.path())
+        .env("GILT_SPECIALIZATION_LIMIT", "6")
+        .args(["samples", "examples/inventory-lookup.gilt"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let file = std::fs::read_dir(dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let profile: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    assert_eq!(
+        profile["measurements"]["counters"]["parse.specializations"],
+        6
+    );
+}
+
+#[test]
+fn recursive_specialization_reports_its_path_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "record Box<T> { value: T }
+fn grow<T>(x: T) -> u8 { grow<Box<T>>(Box<T> { value: x }) }
+fn start() -> u8 { grow<u8>(0) }";
+    std::fs::write(dir.path().join("grow.gilt"), source).unwrap();
+    for (limit, expected) in [
+        ("3", "grow<u8> -> grow<Box<u8>> -> Box<Box<u8>>"),
+        ("0", "GILT_SPECIALIZATION_LIMIT"),
+        ("257", "GILT_SPECIALIZATION_LIMIT"),
+        ("bad", "GILT_SPECIALIZATION_LIMIT"),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .env("GILT_SPECIALIZATION_LIMIT", limit)
+            .args([
+                "runtime",
+                "grow.gilt",
+                "--emit",
+                "sharedlib",
+                "--out",
+                "lib",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.contains(expected), "{message}");
+        assert!(!dir.path().join("lib").exists());
+    }
+}
+
+#[test]
 fn lookup_preserves_the_item_type_and_absence() {
     let report = gilt::examples(LOOKUP);
     assert_eq!(report.tests_passed, 4, "{:?}", report.diagnostics);

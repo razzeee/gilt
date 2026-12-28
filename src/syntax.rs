@@ -716,6 +716,7 @@ impl<'a> Parser<'a> {
                 program.functions.truncate(counts.2);
             }
         }
+        crate::profile::count("parse.specializations", program.type_arguments.len());
         Ok(program)
     }
     fn test(&mut self) -> Result<Test, Diagnostic> {
