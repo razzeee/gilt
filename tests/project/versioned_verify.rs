@@ -85,6 +85,49 @@ fn independent_examples_construct_records_and_locate_callee_errors() {
 }
 
 #[test]
+fn unsupported_build_options_fail_before_protected_checks() {
+    let d = project();
+    let dir = d.path();
+    commit_review(dir);
+    fs::write(dir.join("src/main.gilt"), "fn broken() -> bool { 7 }").unwrap();
+    assert!(run(dir, VERIFY, 1).contains("failed  types"));
+    for (flags, reason) in [
+        (
+            "--target web --require-translation-validation",
+            "unsupported executable validation",
+        ),
+        (
+            "--target web --backend direct --require-replay proof",
+            "unsupported target",
+        ),
+        (
+            "--target wasm --emit exe --require-replay proof",
+            "unsupported target",
+        ),
+        (
+            "--target web --require-replay proof --translation-timeout-ms 2",
+            "requires --require-translation-validation",
+        ),
+        (
+            "--target web --require-replay proof --replay-timeout-ms invalid",
+            "expected --replay-timeout-ms",
+        ),
+    ] {
+        let args = format!("{VERIFY} --out app {flags}");
+        let report = json(dir, &args, 2);
+        assert_stream(dir, &args, 2, &report);
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{report}");
+        assert_eq!(rows[0]["phase"], "command");
+        let human = run(dir, &args, 2);
+        assert!(human.contains(reason), "{human}");
+        assert!(human.contains(rows[0]["detail"].as_str().unwrap()));
+        assert!(!human.contains("trusted-tree"));
+        assert!(!dir.join("app").exists());
+    }
+}
+
+#[test]
 fn protected_build_requires_the_reviewed_certificate() {
     let d = reviewed_program(
         "fn flag(x:bool)->bool ensures result == x; {x} test yes {flag(true)}",

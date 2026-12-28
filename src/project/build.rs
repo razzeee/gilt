@@ -44,8 +44,32 @@ fn proof(name: &str, source: &str, report: &ProofReport, out: &mut Output) {
     }
 }
 
+pub(super) fn plan(o: &Options) -> Result<crate::build::Plan<'_>> {
+    let target = o.get("--target").unwrap_or("native");
+    if !matches!(o.get("--emit"), None | Some("exe" | "module")) {
+        return Err("unsupported build output: expected --emit exe or module".into());
+    }
+    if o.has("--require-translation-validation")
+        && (target != "native" || !matches!(o.get("--backend"), Some("direct" | "llvm")))
+    {
+        return Err("unsupported executable validation: select --target native with --backend direct or llvm".into());
+    }
+    Ok(crate::build::plan(
+        crate::build::current_host(),
+        vec![target],
+        o.get("--backend"),
+        o.get("--emit"),
+        (
+            o.has("--require-translation-validation"),
+            o.get("--translation-timeout-ms"),
+        ),
+        (o.get("--require-replay"), o.get("--replay-timeout-ms")),
+    )?)
+}
+
 pub(super) fn run(
     o: &Options,
+    plan: crate::build::Plan,
     selection: &Selection,
     project: Option<&BTreeMap<String, Value>>,
     review: Option<(&str, &BTreeMap<PathBuf, String>)>,
@@ -58,17 +82,6 @@ pub(super) fn run(
     }
     let target = o.get("--target").unwrap_or("native");
     out.status("target", target, "selected");
-    if files.len() > 1 && o.has("--require-replay") {
-        return Err("one replay certificate requires a single source".into());
-    }
-    if !matches!(o.get("--emit"), None | Some("exe" | "module")) {
-        return Err("unsupported build output: expected --emit exe or module".into());
-    }
-    if o.has("--require-translation-validation")
-        && (target != "native" || !matches!(o.get("--backend"), Some("direct" | "llvm")))
-    {
-        return Err("unsupported executable validation: select --target native with --backend direct or llvm".into());
-    }
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -127,34 +140,15 @@ pub(super) fn run(
                 dest.to_owned(),
             )
         };
-        let mut args = vec![
-            "build".to_owned(),
-            file.to_str().ok_or("expected UTF-8 path")?.to_owned(),
-            "--baseline".into(),
-            trusted.into(),
-            "--out".into(),
-            product.to_str().ok_or("expected UTF-8 path")?.into(),
-        ];
-        for (flag, value) in &o.flags {
-            if matches!(
-                flag.as_str(),
-                "--trusted-ref"
-                    | "--baseline"
-                    | "--out"
-                    | "--json"
-                    | "--jsonl"
-                    | "--edition"
-                    | "--cli-version"
-            ) {
-                continue;
-            }
-            args.push(flag.clone());
-            if !value.is_empty() {
-                args.push(value.clone());
-            }
-        }
+        let build = crate::build::Build {
+            file: file.to_str().ok_or("expected UTF-8 path")?,
+            trusted,
+            out: &product,
+            view: None,
+            plan: plan.clone(),
+        };
         let (passed, report) =
-            crate::build::execute(&args, true, |source, r| proof(name, source, r, out))?;
+            crate::build::execute(build, true, |source, r| proof(name, source, r, out))?;
         if let Some((_, hashes)) = review
             && report["source_sha256"] != hashes[file]
         {

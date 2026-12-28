@@ -190,20 +190,29 @@ const PLATFORMS: [&str; 5] = [
     "windows-arm64",
 ];
 
-struct Build<'a> {
-    file: &'a str,
-    trusted: &'a str,
+pub(crate) struct Build<'a> {
+    pub file: &'a str,
+    pub trusted: &'a str,
+    pub out: &'a Path,
+    pub view: Option<&'a str>,
+    pub plan: Plan<'a>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Plan<'a> {
     targets: Vec<&'static str>,
     backend: &'a str,
     library: Option<&'a str>,
     validation: Option<Duration>,
     replay: Option<replay::Policy<'a>>,
-    out: &'a Path,
-    view: Option<&'a str>,
+}
+
+pub(crate) fn current_host() -> &'static str {
+    host(std::env::consts::OS, std::env::consts::ARCH)
 }
 
 fn parse(args: &[String]) -> Result<Build<'_>, String> {
-    parse_host(args, host(std::env::consts::OS, std::env::consts::ARCH))
+    parse_host(args, current_host())
 }
 
 fn host(os: &str, arch: &str) -> &'static str {
@@ -270,6 +279,31 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
             return Err(format!("invalid or repeated {flag}"));
         }
     }
+    let plan = plan(
+        host,
+        requested,
+        backend,
+        emit,
+        (require_validation, timeout),
+        (replay, replay_timeout),
+    )?;
+    Ok(Build {
+        file,
+        trusted: trusted.ok_or("expected --baseline FILE")?,
+        plan,
+        out: Path::new(output.ok_or("expected --out DIRECTORY")?),
+        view,
+    })
+}
+
+pub(crate) fn plan<'a>(
+    host: &str,
+    mut requested: Vec<&str>,
+    backend: Option<&'a str>,
+    emit: Option<&'a str>,
+    (require_validation, timeout): (bool, Option<&str>),
+    (replay, replay_timeout): (Option<&'a str>, Option<&str>),
+) -> Result<Plan<'a>, String> {
     let validation = match (require_validation, timeout) {
         (false, None) => None,
         (false, Some(_)) => {
@@ -361,9 +395,7 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
         let target = targets.join(",");
         return Err(format!("unsupported target {target} with --backend {name}"));
     }
-    Ok(Build {
-        file,
-        trusted: trusted.ok_or("expected --baseline FILE")?,
+    Ok(Plan {
         targets,
         backend: backend.unwrap_or(if llvm_library {
             "llvm"
@@ -375,8 +407,6 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
         library,
         validation,
         replay: replay::Policy::parse(replay, replay_timeout)?,
-        out: Path::new(output.ok_or("expected --out DIRECTORY")?),
-        view,
     })
 }
 
@@ -394,7 +424,7 @@ fn host_aliases_select_a_single_backend() {
                 .map(|s| s.to_string())
                 .collect::<Vec<_>>();
             let build = parse_host(&args, host(os, arch)).unwrap();
-            (build.targets, build.backend.to_owned())
+            (build.plan.targets, build.plan.backend.to_owned())
         };
         assert_eq!(
             parse(&["--target", target, "--target", "native"]),
@@ -432,7 +462,12 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         list_targets();
         return Ok(true);
     }
-    let (passed, report) = execute(args, false, |_, _| {})?;
+    let build = parse(args).inspect_err(|error| {
+        if args.iter().any(|arg| arg == "--require-replay") {
+            replay::preflight_error(error);
+        }
+    })?;
+    let (passed, report) = execute(build, false, |_, _| {})?;
     if report["source_proof"]["status"] != "passed" && report.get("certificate_replay").is_none() {
         println!("{}", serde_json::to_string_pretty(&report["source_proof"])?);
     } else {
@@ -442,25 +477,24 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
 }
 
 pub(crate) fn execute(
-    args: &[String],
+    build: Build<'_>,
     versioned: bool,
     proof_result: impl FnOnce(&str, &symbolic::ProofReport),
 ) -> Result<(bool, serde_json::Value), Box<dyn std::error::Error>> {
     let Build {
         file,
         trusted,
-        targets,
-        backend,
-        library,
-        validation,
-        replay,
+        plan:
+            Plan {
+                targets,
+                backend,
+                library,
+                validation,
+                replay,
+            },
         out,
         view,
-    } = parse(args).inspect_err(|error| {
-        if !versioned && args.iter().any(|arg| arg == "--require-replay") {
-            replay::preflight_error(error);
-        }
-    })?;
+    } = build;
     let selection = targets.join(",");
     if !versioned {
         eprintln!("targets: {selection}");

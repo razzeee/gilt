@@ -478,6 +478,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let verify = cmd == "verify";
     let protected = verify && o.has("--cli-version");
     let test = cmd == "test" && o.has("--cli-version");
+    let protected_build = (protected && o.has("--out"))
+        .then(|| build::plan(o))
+        .transpose()?;
     let explicit = path.map(Path::canonicalize).transpose()?;
     let directory = explicit.as_deref().filter(|p| p.is_dir());
     let root = if let Some(dir) = directory.filter(|d| d.join("gilt.json").is_file()) {
@@ -570,6 +573,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     }
     let full =
         path.is_none() || directory == Some(root.as_path()) || (verify && o.has("--changed-since"));
+    if files.len() > 1 && o.has("--require-replay") {
+        return Err("one replay certificate requires a single source".into());
+    }
     let selection = Selection {
         root: &root,
         files: &files,
@@ -615,7 +621,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     }
     if cmd == "build" {
         let project = (directory.is_some() || path.is_none()).then_some(&contracts);
-        return build::run(o, &selection, project, None, out);
+        return build::run(o, build::plan(o)?, &selection, project, None, out);
     }
     if verify {
         if !protected {
@@ -900,10 +906,11 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     if protected {
         source_examples.report("source", out);
         independent.report("independent", out);
-        if o.has("--out") {
+        if let Some(plan) = protected_build {
             if out.exit == 0 {
                 return build::run(
                     o,
+                    plan,
                     &selection,
                     Some(&contracts),
                     Some((tree.unwrap(), &reviewed)),
