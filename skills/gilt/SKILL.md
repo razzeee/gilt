@@ -327,6 +327,8 @@ For a web-only build, put these declarations in `bindings.gilt`:
 ```gilt
 string join = concat;
 string same = equal;
+string count = length;
+string part = slice;
 ```
 
 ```sh
@@ -336,12 +338,35 @@ node --input-type=module -e 'import {join,same} from "./app/program.mjs";
   console.log(same(join("e", "\u0301\0🦊"), "e\u0301\0🦊"))'
 ```
 
-This prints `true`. Each export takes exactly two JavaScript strings and
-throws `TypeError` for other values or unpaired surrogates. `concat` preserves
+This prints `true`. `join` and `same` take two JavaScript strings. All four
+exports throw `TypeError` for wrong argument types, wrong argument counts or
+unpaired surrogates. `concat` preserves
 empty strings and embedded zeroes. `equal` compares Unicode scalar sequences
 without normalization, so `"é"` and `"e\u0301"` differ. The manifest lists
 these exports under `runtime_only_strings`. The proof covers the scalar
 policy alone.
+
+`count(text)` returns a `bigint` in Unicode scalars. `part(text, start, end)`
+uses zero-based `bigint` scalar indices and excludes `end`. It throws
+`RangeError` unless `0 <= start <= end <= count(text)`. A combining mark
+counts separately, and a UTF-16 surrogate pair counts once.
+
+To prove a two-scalar limit, save this policy as `policy.gilt`:
+
+```gilt
+fn fits(n: u64) -> bool ensures result == (n <= 2); { n < 3 }
+```
+
+```sh
+gilt baseline policy.gilt --out base
+gilt build policy.gilt --baseline base --target web --view bindings.gilt --out limit
+node --input-type=module -e 'import {count,part,fits} from "./limit/program.mjs";
+  const text = "🦊e\u0301";
+  console.log(fits(count(text)), part(text, 0n, 1n))'
+```
+
+This prints `false 🦊`. The solver checks `fits` for every `u64`. Call the
+string exports in JavaScript. They are unavailable in gilt contracts.
 
 ## Incremental type checks
 
