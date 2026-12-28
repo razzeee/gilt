@@ -19,6 +19,12 @@ scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 """.split()
 PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
+ABSOLUTE_PATH = re.compile(rb"(?<![\w./-])/[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-]")
+PACKAGE_PATHS = (
+    b"/gilt/", b"/cargo/", b"/build/", b"/rustc/",
+    b"/bin/sh", b"/dev/", b"/proc/", b"/sys/", b"/lib64/ld-linux-", b"/usr/lib",
+    b"/nodefaultlib/machine:", b"/checkout/src/llvm-project/llvm ",
+)
 
 
 def output(*args):
@@ -82,7 +88,8 @@ def inventory(root, writing):
     for key in ("CARGO_HOME", "RUSTUP_HOME", "TMPDIR"):
         if os.environ.get(key):
             directories.append(Path(os.environ[key]).resolve())
-    prefixes.update(os.fsencode(path) + b"/" for path in directories if path != Path("/"))
+    roots = [os.fsencode(path) for path in directories if path != Path("/")]
+    configured_path = re.compile(rb"(?:" + b"|".join(map(re.escape, roots)) + rb")(?![\w.+~-])")
     entries = {}
     for path in sorted(root.rglob("*")):
         name = path.relative_to(root).as_posix()
@@ -94,7 +101,14 @@ def inventory(root, writing):
             entry.update(type="directory", size=0)
         elif name in PACKAGE_FILES and stat.S_ISREG(mode):
             data = path.read_bytes()
-            if any(prefix in data for prefix in prefixes):
+            if (
+                any(prefix in data for prefix in prefixes)
+                or (roots and configured_path.search(data))
+                or any(
+                    not data.startswith(PACKAGE_PATHS, match.start())
+                    for match in ABSOLUTE_PATH.finditer(data)
+                )
+            ):
                 raise SystemExit(f"{name}: machine path in package")
             entry.update(type="file", size=len(data), sha256=hashlib.sha256(data).hexdigest())
         else:

@@ -73,10 +73,20 @@ reject_write "bootstrap/private-trial.json: unexpected"
 rm "$root/bootstrap/private-trial.json"
 reject_write "bootstrap/private-trial.json: unexpected"
 cp "$root/gilt" "$work/"
-printf '\0/home/builder/private checkout/src/main.rs\0' >> "$root/gilt"
-(cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
-reject_write "gilt: machine path"
-reject "gilt: machine path"
+reject_compiler_path() {
+    cp "$work/gilt" "$root/"
+    printf '\0%s\0' "$1" >> "$root/gilt"
+    (cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+    reject_write "gilt: machine path"
+    reject "gilt: machine path"
+}
+reject_compiler_path "/home/builder/private checkout/src/main.rs"
+reject_compiler_path "/srv/ci/runner42/gilt/src/main.rs"
+reject_compiler_path "/opt/buildbot/gilt/src/main.rs"
+reject_compiler_path "/custom volume/runner/artifacts/output"
+CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache"
+CARGO_HOME=/srv/ci/runner42/cargo reject_compiler_path "/srv/ci/runner42/cargo"
+CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache/registry"
 mv "$work/gilt" "$root/"
 cp "$root/unions.gilt" "$work/"
 printf X | dd of="$root/unions.gilt" conv=notrunc status=none
