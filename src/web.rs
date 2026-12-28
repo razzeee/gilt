@@ -389,6 +389,7 @@ pub fn view_module<'a>(
     let mut output = String::new();
     let mut string_exports = Vec::new();
     let mut json_exports = Vec::new();
+    let mut has_form = false;
     while it.peek() != Some(&"") {
         let start = tokens[tokens.len() - it.len()].start;
         let declaration = it.next();
@@ -482,6 +483,52 @@ pub fn view_module<'a>(
 }}
 export {{ string_{name} as {name} }};
 "#
+            ));
+            continue;
+        }
+        if it.next_if_eq(&"{").is_some() {
+            if !web_only {
+                return Err(format!("form views require web only at byte {start}"));
+            }
+            let mut fields = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
+            loop {
+                let offset = tokens[tokens.len() - it.len()].start;
+                let field = it.next().unwrap();
+                if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    || !seen.insert(field)
+                    || it.next() != Some(":")
+                {
+                    return Err(format!(
+                        "expected unique view field and `:` at byte {offset}"
+                    ));
+                }
+                let Some(property @ ("value" | "disabled" | "text" | "status")) = it.next() else {
+                    return Err(format!(
+                        "invalid view property for `{field}` at byte {offset}"
+                    ));
+                };
+                fields.push((field, property));
+                match it.next() {
+                    Some(",") => continue,
+                    Some("}") => break,
+                    _ => {
+                        return Err(format!(
+                            "expected `,` or `}}` after `{field}` at byte {offset}"
+                        ));
+                    }
+                }
+            }
+            if it.next() != Some(";") {
+                return Err(format!("expected `;` after form view at byte {start}"));
+            }
+            if !has_form {
+                output.push_str(include_str!("web/form.js"));
+                has_form = true;
+            }
+            let schema = serde_json::to_string(&fields).unwrap();
+            output.push_str(&format!(
+                "const render_{name} = formView({schema});\nexport {{ render_{name} as {name} }};\n"
             ));
             continue;
         }
