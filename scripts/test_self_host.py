@@ -2072,7 +2072,24 @@ process.on('beforeExit', () => {
                     (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
                     (b"fn f(x:)->u8{x}", "expected `u8`, `u16`, `u64`, or `bool`",
                      "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
+                    (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
+                    (b"fn f()->;", "expected `u8`, `u16`, `u64`, or `bool`",
+                     "1:9\n1 | fn f()->;\n  |         ^"),
                     (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
+                    (b"fn f()->u8{if true {1}}", "expected `else`",
+                     "1:23\n1 | fn f()->u8{if true {1}}\n  |                       ^"),
+                    (b"fn f()->u8{if true {1}", "expected `else`",
+                     "1:23\n1 | fn f()->u8{if true {1}\n  |                       ^"),
+                    (b"fn f()->u8{if true {1} else if", "expected `{`",
+                     "1:29\n1 | fn f()->u8{if true {1} else if\n  |                             ^^"),
+                    (b"test t {f(1 2)}", "expected `)`", "1:13\n1 | test t {f(1 2)}\n  |             ^"),
+                    (b"test t {!(1+}", "expected expression", "1:13\n1 | test t {!(1+}\n  |             ^"),
+                    (b"fn f()->u8 ensures true {}", "expected `;`",
+                     "1:25\n1 | fn f()->u8 ensures true {}\n  |                         ^"),
+                    (b"test t {match x {None 1}}", "expected `=>`",
+                     "1:23\n1 | test t {match x {None 1}}\n  |                       ^"),
+                    (b"test t {f(if true {1},2)}", "expected `else`",
+                     "1:22\n1 | test t {f(if true {1},2)}\n  |                      ^"),
                     (b"fn f()->u8{0}\n}", "expected `fn`", "2:1\n2 | }\n  | ^"),
                     (b"oops", "expected `fn`", "1:1\n1 | oops\n  | ^^^^"),
                 ):
@@ -2084,6 +2101,10 @@ process.on('beforeExit', () => {
                                              (1, f"error[syntax]: {message}\n --> {source}:{location}\n"
                                               "failed; 0 tests passed\n", ""))
                             self.assertEqual(source.read_bytes(), invalid)
+                source.write_bytes(b"fn f()->u8{if true {1} else {2}}")
+                run(*command, check=True, **context)
+                self.assertEqual(source.read_bytes(), b"fn f() -> u8\n{\n    if true { 1 } else { 2 }\n}\n")
+                run(*command, "--check", check=True, **context)
                 source.write_bytes(original)
                 if os.geteuid() != 0:
                     source.chmod(0o440)

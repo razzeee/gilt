@@ -4,7 +4,7 @@ program {
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
     let native = 0;
-    let expected = 0;
+    let emit_expected = 0;
     let locations = 0;
     let locate = arg_is(3,"locate");
     let baseline = arg_is(3,"baseline");
@@ -42,6 +42,8 @@ program {
     let last[];
     let prec[];
     let close[];
+    let expected[];
+    let identifier[];
     let opening = 0;
     let tokens = 0;
     let field = 0;
@@ -176,6 +178,7 @@ program {
                 j = start;
                 while j < end && j - start < 8 { w = w * 256 + byte(j); j = j + 1; }
                 if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+                    if syntax { identifier[tokens] = 1; }
                     if j == end { spelling[tokens] = w; }
                     decreases[tokens] = w == 7234297719418876773 && end-start == 9 && byte(end-1) == 115;
                     if j < end || (w != fn_kw && w != test_kw && w != if_kw && w != else_kw && w != requires_kw && w != ensures_kw && w != result_kw && w != true_kw && w != false_kw && w != boolean && w != small && w != wide) {
@@ -194,18 +197,13 @@ program {
             }
             if w == 40 || w == 123 { close[tokens] = opening; opening = tokens+1; }
             if w == 41 || w == 125 {
-                if syntax && (opening == 0 || (w == 41 && word[opening-1] != 40) || (w == 125 && word[opening-1] != 123)) {
-                    write("!"); write(first[tokens]); write(" "); write(last[tokens]);
-                    if opening == 0 { print(" expected `fn`"); } else {
-                        if word[opening-1] == 40 { print(" expected `)`"); }
-                        else { print(" expected `}`"); }
-                    }
+                let paired = opening && ((w == 41 && word[opening-1] == 40) || (w == 125 && word[opening-1] == 123));
+                assert(syntax || paired);
+                if paired {
+                    let open = opening-1;
+                    opening = close[open];
+                    close[open] = tokens;
                 }
-                assert(opening > 0);
-                let open = opening-1;
-                assert((w == 41 && word[open] == 40) || (w == 125 && word[open] == 123));
-                opening = close[open];
-                close[open] = tokens;
             }
             if w == 31868 { prec[tokens] = 1; }
             if w == 9766 { prec[tokens] = 2; }
@@ -216,7 +214,6 @@ program {
             word[tokens] = w;
             tokens = tokens + 1;
         }
-        let innermost = opening;
         while syntax && opening {
             let open = opening-1;
             opening = close[open];
@@ -229,6 +226,179 @@ program {
         sizes[1] = 1; sizes[2] = 8; sizes[3] = 64;
         scalar[1] = boolean; scalar[2] = small; scalar[3] = wide;
         bound[1] = 1; bound[2] = 255; bound[3] = maximum;
+        if syntax {
+            let p = 0;
+            while p < tokens {
+                let expr = 1;
+                let binary = 2;
+                let arguments = 3;
+                let arms = 4;
+                let comma = 5;
+                let binding = 6;
+                let name_token = 7;
+                let clauses = 8;
+                let parameters = 9;
+                let type_token = 10;
+                expected[0] = 125;
+                expected[1] = expr;
+                expected[2] = 123;
+                let depth = 5;
+                if word[p] == test_kw {
+                    expected[3] = name_token;
+                    expected[4] = test_kw;
+                } else {
+                    expected[3] = clauses;
+                    expected[4] = type_token;
+                    expected[5] = 11582;
+                    expected[6] = 41;
+                    expected[7] = parameters;
+                    expected[8] = 40;
+                    expected[9] = name_token;
+                    expected[10] = fn_kw;
+                    depth = 11;
+                }
+                while depth {
+                    depth = depth-1;
+                    let need = expected[depth];
+                    let w = word[p];
+                    let take = 0;
+                    let missing = 0;
+                    if need == parameters && w != 41 {
+                        expected[depth+1] = comma;
+                        expected[depth+2] = type_token;
+                        expected[depth+3] = 58;
+                        expected[depth+4] = name_token;
+                        depth = depth+5;
+                    }
+                    if need == type_token {
+                        take = 1;
+                        let label = spelling[p];
+                        if label == option_kw || label == result_type_kw {
+                            expected[depth] = 62;
+                            depth = depth+1;
+                            if label == result_type_kw {
+                                expected[depth] = type_token;
+                                expected[depth+1] = 44;
+                                depth = depth+2;
+                            }
+                            expected[depth] = type_token;
+                            expected[depth+1] = 60;
+                            depth = depth+2;
+                        } else {
+                            missing = w != small && w != wide && w != boolean && label != 7680310 &&
+                                label != byte_alias && label != uint8_alias && label != uint64_alias && label != 129095685124406;
+                        }
+                    }
+                    if need == clauses {
+                        if w == requires_kw || w == ensures_kw {
+                            expected[depth+1] = 59;
+                            expected[depth+2] = expr;
+                            depth = depth+3;
+                            take = 1;
+                        }
+                        if decreases[p] {
+                            expected[depth] = 59;
+                            expected[depth+1] = name_token;
+                            depth = depth+2;
+                            take = 1;
+                        }
+                    }
+                    if need == expr {
+                        take = 1;
+                        expected[depth] = binary;
+                        depth = depth+1;
+                        let match_start = spelling[p] == match_kw && identifier[p+1];
+                        if spelling[p] == match_kw && word[p+1] == 40 {
+                            let brace = close[p+1]+1;
+                            match_start = word[brace] == 123 && (word[brace+2] == 15678 ||
+                                (word[brace+2] == 40 && word[brace+4] == 41 && word[brace+5] == 15678));
+                        }
+                        if w == if_kw {
+                            expected[depth] = 125;
+                            expected[depth+1] = expr;
+                            expected[depth+2] = 123;
+                            expected[depth+3] = else_kw;
+                            expected[depth+4] = 125;
+                            expected[depth+5] = expr;
+                            expected[depth+6] = 123;
+                            expected[depth+7] = expr;
+                            depth = depth+8;
+                        }
+                        if match_start {
+                            expected[depth] = 125;
+                            expected[depth+1] = arms;
+                            expected[depth+2] = 123;
+                            expected[depth+3] = expr;
+                            depth = depth+4;
+                        }
+                        if w == 40 {
+                            expected[depth] = 41;
+                            expected[depth+1] = expr;
+                            depth = depth+2;
+                        }
+                        if w == 33 { expected[depth-1] = expr; }
+                        if identifier[p] && w != if_kw && w != true_kw && w != false_kw && match_start == 0 && word[p+1] == 40 {
+                            expected[depth] = 41;
+                            expected[depth+1] = arguments;
+                            depth = depth+2;
+                            take = 2;
+                        }
+                        missing = identifier[p] == 0 && w != number && w != 33 && w != 40;
+                    }
+                    if need == binary && prec[p] {
+                        expected[depth] = expr;
+                        depth = depth+1;
+                        take = 1;
+                    }
+                    if (need == arguments && w != 41) || (need == arms && w != 125) {
+                        expected[depth+1] = comma;
+                        expected[depth+2] = expr;
+                        depth = depth+3;
+                        if need == arms {
+                            expected[depth] = 15678;
+                            expected[depth+1] = binding;
+                            expected[depth+2] = name_token;
+                            depth = depth+3;
+                        }
+                    }
+                    if need == comma {
+                        if w == 44 { take = 1; } else { depth = depth-1; }
+                    }
+                    if need == binding && w == 40 {
+                        expected[depth] = 41;
+                        expected[depth+1] = name_token;
+                        depth = depth+2;
+                        take = 1;
+                    }
+                    if need == name_token {
+                        missing = w < names || w >= names+tokens;
+                        take = 1;
+                    }
+                    if need > type_token { missing = w != need; take = 1; }
+                    if missing {
+                        write("!"); write(first[p]); write(" "); write(last[p]);
+                        if need == expr { print(" expected expression"); }
+                        if need == name_token { print(" expected a non-reserved identifier"); }
+                        if need == type_token { print(" expected `u8`, `u16`, `u64`, or `bool`"); }
+                        if need == fn_kw { print(" expected `fn`"); }
+                        if need == 40 { print(" expected `(`"); }
+                        if need == 41 { print(" expected `)`"); }
+                        if need == 44 { print(" expected `,`"); }
+                        if need == 58 { print(" expected `:`"); }
+                        if need == 59 { print(" expected `;`"); }
+                        if need == 60 { print(" expected `<`"); }
+                        if need == 62 { print(" expected `>`"); }
+                        if need == 11582 { print(" expected `->`"); }
+                        if need == 123 { print(" expected `{`"); }
+                        if need == 125 { print(" expected `}`"); }
+                        if need == 15678 { print(" expected `=>`"); }
+                        if need == else_kw { print(" expected `else`"); }
+                        assert(0);
+                    }
+                    p = p+take;
+                }
+            }
+        }
         let scan = 0;
         while scan < tokens {
             width[scan] = 1;
@@ -280,15 +450,9 @@ program {
             if diagnose { write(first[pos]); write(" "); write(last[pos]); print(" invalid declaration"); }
             header_at[seq] = pos;
             let test = word[pos] == test_kw;
-            if syntax && test == 0 && word[pos] != fn_kw {
-                write("!"); write(first[pos]); write(" "); write(last[pos]); print(" expected `fn`");
-            }
             assert(test || word[pos] == fn_kw);
             let label = pos + 1;
             if diagnose && label < tokens { write(first[label]); write(" "); write(last[label]); print(" invalid or duplicate name"); }
-            if syntax && (word[label] < names || word[label] >= names+tokens) {
-                write("!"); write(first[label]); write(" "); write(last[label]); print(" expected a non-reserved identifier");
-            }
             assert(word[label] >= names && word[label] < names + tokens);
             let name = word[label] - names;
             pos = pos + 2;
@@ -302,9 +466,6 @@ program {
                 tests[name] = 1;
                 is_test[id] = 1;
             } else {
-                if syntax && word[pos] != 40 {
-                    write("!"); write(first[pos]); write(" "); write(last[pos]); print(" expected `(`");
-                }
                 assert(functions[name] == 0 && word[pos] == 40);
                 functions[name] = id+1;
                 entry[total] = id;
@@ -314,22 +475,12 @@ program {
                 while word[pos] != 41 {
                     if diagnose { write(first[pos]); write(" "); write(last[pos]); print(" invalid or duplicate parameter"); }
                     let p = word[pos];
-                    if syntax && (p < names || p >= names+tokens || word[pos+1] != 58) {
-                        if p < names || p >= names+tokens {
-                            write("!"); write(first[pos]); write(" "); write(last[pos]); print(" expected a non-reserved identifier");
-                        } else {
-                            write("!"); write(first[pos+1]); write(" "); write(last[pos+1]); print(" expected `:`");
-                        }
-                    }
                     assert(p >= names && p < names + tokens && word[pos+1] == 58);
                     j = 0;
                     while j < param_count - begin { assert(param_name[begin+j] != p); j = j + 1; }
                     param_name[param_count] = p;
                     let t = declared[pos+2];
                     if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
-                    if syntax && (word[pos+2] == 41 || word[pos+2] == 44 || pos+2 == tokens) {
-                        write("!"); write(first[pos+2]); write(" "); write(last[pos+2]); print(" expected `u8`, `u16`, `u64`, or `bool`");
-                    }
                     assert(t == boolean || t == small || t == wide || (t > 0 && t < 16));
                     params[param_count] = t;
                     limits[param_count] = maximum;
@@ -341,22 +492,11 @@ program {
                     }
                     param_count = param_count + 1;
                     pos = pos + 2 + width[pos+2];
-                    if word[pos] != 41 {
-                        if syntax && word[pos] != 44 {
-                            write("!"); write(first[pos]); write(" "); write(last[pos]); print(" expected `)`");
-                        }
-                        assert(word[pos] == 44); pos = pos + 1;
-                    }
-                }
-                if syntax && word[pos+1] != 11582 {
-                    write("!"); write(first[pos+1]); write(" "); write(last[pos+1]); print(" expected `->`");
+                    if word[pos] != 41 { assert(word[pos] == 44); pos = pos + 1; }
                 }
                 assert(word[pos+1] == 11582);
                 result_type = declared[pos+2];
                 if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid return type"); }
-                if syntax && (word[pos+2] == 123 || pos+2 == tokens) {
-                    write("!"); write(first[pos+2]); write(" "); write(last[pos+2]); print(" expected `u8`, `u16`, `u64`, or `bool`");
-                }
                 assert(result_type == boolean || result_type == small || result_type == wide || (result_type > 0 && result_type < 16));
                 pos = pos + 2 + width[pos+2];
             }
@@ -397,19 +537,7 @@ program {
                 assert(measure < count && params[begin+measure] != boolean);
                 pos = pos+3;
             }
-            if syntax && word[pos] != 123 {
-                write("!"); write(first[pos]); write(" "); write(last[pos]); print(" expected `{`");
-            }
             assert(word[pos] == 123);
-            if syntax && close[pos] == tokens {
-                if pos+1 == tokens || prec[tokens-1] || word[tokens-1] == 40 || word[tokens-1] == 123 {
-                    print("!0 0 expected expression");
-                } else {
-                    if word[innermost-1] == 40 { print("!0 0 expected `)`"); }
-                    else { print("!0 0 expected `}`"); }
-                }
-                assert(0);
-            }
             body_at[id] = pos;
             pre_at[id] = pre;
             post_at[id] = post;
@@ -524,7 +652,7 @@ program {
                 }
                 print("");
             }
-            if expected {
+            if emit_expected {
                 if test == 0 { print("sat"); }
                 print("unsat");
             }
@@ -765,16 +893,10 @@ program {
                     let a = left[n];
                     let b = right[n];
                     if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" invalid expression"); }
-                    if syntax && a >= b {
-                        write("!"); write(first[a]); write(" "); write(last[a]); print(" expected expression");
-                    }
                     assert(a < b);
                     while word[a] == 40 && close[a] == b - 1 {
                         a = a + 1;
                         b = b - 1;
-                        if syntax && a >= b {
-                            write("!"); write(first[a]); write(" "); write(last[a]); print(" expected expression");
-                        }
                         assert(a < b);
                     }
                     let i = a;
@@ -904,9 +1026,6 @@ program {
                             nodes = nodes+1;
                         }
                         if b > a+1 && atom != if_kw && atom != 33 {
-                            if syntax && body && n == 0 && word[a+1] != 40 {
-                                write("!"); write(first[a+1]); write(" "); write(last[a+1]); print(" expected `}`");
-                            }
                             assert(atom >= names && atom < names+tokens && word[a+1] == 40 && close[a+1] == b-1);
                             if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unknown function"); }
                             assert(functions[atom-names] > 0);
@@ -952,10 +1071,6 @@ program {
                             ty[n] = result_type;
                         }
                         if b == a+1 && atom != number && ty[n] == 0 {
-                            if syntax && (atom == 59 || atom == 44) {
-                                write("!"); write(first[a]); write(" "); write(last[a]); print(" expected expression");
-                                assert(0);
-                            }
                             let slot = enclosing[a];
                             while slot > 0 && arm_name[slot] != atom {
                                 slot = enclosing[left[arm_owner[slot]]];
@@ -1662,7 +1777,7 @@ program {
                 if ordered {
                     next = 0;
                     smt = proof || arg_is(3,"smt");
-                    expected = arg_is(3,"expected");
+                    emit_expected = arg_is(3,"expected");
                     locations = arg_is(3,"locations");
                     native = arg_is(3,"c") || wasm;
                 }
