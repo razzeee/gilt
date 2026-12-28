@@ -23,6 +23,10 @@ impl Policy {
 
 pub(super) fn policy(cmd: &str, opts: &Options) -> Option<Policy> {
     match cmd {
+        "verify" if opts.has("--cli-version") => Some(Policy {
+            name: "protected",
+            skipped: &["exhaustive", "bounded", "certificate", "executable"],
+        }),
         "prove" if opts.has("--cli-version") => Some(Policy {
             name: "symbolic",
             skipped: &[
@@ -92,6 +96,7 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
         }
         options.remove(index);
         let allowed = match cmd {
+            "verify" => "--cli-version --trusted-ref",
             "test" => "--cli-version --filter --exact --examples",
             "build" => {
                 "--cli-version --baseline --target --out --backend --emit --require-translation-validation --translation-timeout-ms --require-replay --replay-timeout-ms"
@@ -101,6 +106,9 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
         let opts = Options::parse(&options, allowed)?;
         if opts.get("--cli-version") != Some("2") {
             return Err("expected --cli-version 2".into());
+        }
+        if cmd == "verify" && !opts.has("--trusted-ref") {
+            return Err("protected verification requires --trusted-ref REF".into());
         }
         if policy(cmd, &opts).is_none() {
             return Err(format!("unsupported command for --cli-version 2: {cmd}").into());

@@ -113,6 +113,11 @@ Use `gilt workspace` for modules with imports.
   `gilt explain missing-postcondition` for an example. Set
   `lint.denyImplementationComments` or `lint.denyComments` in the manifest
   to enforce a project policy.
+- `gilt --cli-version 2 verify --trusted-ref REF [path]` requires a
+  reviewed Git revision at either scope. Each selected project source
+  needs a contract snapshot, a source test and independent tests in
+  `verify.examples`. Check `scope`, `source` and skipped rows before
+  reporting coverage. Keep the revision fixed while testing a patch.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
   object keyed by project-relative source paths. Each value is an

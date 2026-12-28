@@ -5,6 +5,8 @@ use std::{fs, path::Path, process::Command};
 mod prove;
 #[path = "project/versioned_examples.rs"]
 mod versioned_examples;
+#[path = "project/versioned_verify.rs"]
+mod versioned_verify;
 
 fn run(dir: &Path, args: &str, code: i32) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
@@ -374,14 +376,7 @@ fn independent_examples_reject_a_consistent_but_wrong_specification() {
     }
 }
 
-#[test]
-fn documentation_requires_review_for_its_declaration() {
-    let d = project();
-    let dir = d.path();
-    let file = dir.join("src/main.gilt");
-    let original = fs::read_to_string(&file).unwrap();
-    let approved = format!("/// Matches the byte seven.\n{original}");
-    fs::write(&file, &approved).unwrap();
+fn commit_review(dir: &Path) {
     for args in [
         vec!["init", "-q"],
         vec!["add", "."],
@@ -406,6 +401,17 @@ fn documentation_requires_review_for_its_declaration() {
                 .success()
         );
     }
+}
+
+#[test]
+fn documentation_requires_review_for_its_declaration() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    let original = fs::read_to_string(&file).unwrap();
+    let approved = format!("/// Matches the byte seven.\n{original}");
+    fs::write(&file, &approved).unwrap();
+    commit_review(dir);
     json(dir, "verify --reviewed-comments HEAD", 0);
     json(dir, "verify --trusted-ref HEAD", 0);
     for path in ["expected.gilt", "gilt.json", "contracts.json"] {

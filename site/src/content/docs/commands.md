@@ -62,6 +62,33 @@ The limit is 65,536 possible inputs per function before preconditions
 filter them. A larger domain leaves the check incomplete with exit 3.
 The original file command keeps its JSON v1 report and exit codes.
 
+## Verify against a reviewed revision
+
+Start in an empty directory with Git configured. Review the generated
+contract and independent examples before committing them.
+
+```sh
+git init
+gilt init
+touch tests/.gitkeep
+git add gilt.json contracts.json expected.gilt src/main.gilt tests/.gitkeep
+git commit -m "Require matches_byte to accept only seven"
+base=$(git rev-parse HEAD)
+gilt --cli-version 2 verify --trusted-ref "$base" src/main.gilt
+gilt --cli-version 2 verify --trusted-ref "$base" --jsonl
+```
+
+Keep `base` outside the candidate's control. The first review covers one
+file. The second covers the project. Both should pass with one source
+example and three independent examples. Each selected file needs both kinds.
+The `protected` policy checks formatting, types, configured lint rules,
+examples, exact contract agreement and symbolic proofs. The manifest,
+contract snapshots and selected independent examples must match the Git tree.
+
+Read `scope` and `source` before relying on a passing result. The skipped
+rows list exhaustive enumeration, bounded exploration, certificate replay
+and executable validation. A passing source proof still relies on Z3.
+
 ## Prove contracts without running examples
 
 ```sh
