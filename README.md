@@ -168,9 +168,30 @@ Check the archive and extract it from the checkout root:
 ```
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
-builds on the same runner. Leave `review` blank to run the checks without
-uploading files. The `.tar.gz.json` manifest records the compiler host, Rust and
-Cargo versions, Git revision, `Cargo.lock` digest, runtime libraries and
+builds on one runner. A different user builds a third archive on a fresh
+runner. Leave `review` blank to run both builds on the first runner and
+the independent build without transferring files or comparing across hosts.
+With a review, each runner checks its archive against the reviewed digest
+and notices before upload. The comparison job checks the first archive
+again before uploading `gilt-linux`.
+
+Only a successful comparison qualifies the `gilt-linux` workflow
+artifact for that revision, toolchain and archive digest. The intermediate
+build artifacts alone establish no agreement. To compare two downloaded
+builds with their adjacent `.tar.gz.json` manifests, run:
+
+```sh
+python3 scripts/compare_linux.py first/*.tar.gz rebuilt/*.tar.gz
+```
+
+The command requires identical unsigned archives and manifests. It reports
+the first differing tar entry or a difference in the archive encoding.
+Append `--attestations first.statement rebuilt.statement` to report external
+statement differences separately. This byte comparison does not authenticate
+the publisher.
+
+The manifest records the compiler host, Rust and Cargo versions,
+Git revision, `Cargo.lock` digest, runtime libraries and
 the minimum glibc version required by the binary's symbols. Install Z3
 separately for `gilt prove`.
 

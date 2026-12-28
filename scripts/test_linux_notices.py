@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -10,6 +11,29 @@ import unittest
 
 
 SCRIPT = Path(__file__).with_name("linux_notices.py").resolve()
+
+
+class PackageWorkflow(unittest.TestCase):
+    def test_no_artifact_transfer_without_review(self):
+        workflow = (SCRIPT.parents[1] / ".github/workflows/package.yml").read_text()
+        jobs = dict(re.findall(r"^  (\w+):\n(.*?)(?=^  \w+:|\Z)",
+                               workflow.split("\njobs:\n")[1], re.M | re.S))
+        guard = "if: inputs.review != ''"
+        self.assertIn("    " + guard, jobs["compare"].split("    steps:")[0].splitlines())
+        self.assertIn("    needs: [package, rebuild]", jobs["compare"].splitlines())
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 3)
+        for job, directory in [("package", "first"), ("rebuild", "rebuilt"), ("compare", "first")]:
+            with self.subTest(job=job):
+                steps = jobs[job].split("\n      - ")
+                upload, = [i for i, step in enumerate(steps) if "actions/upload-artifact@" in step]
+                check = steps[upload - 1]
+                if job != "compare":
+                    self.assertIn("        " + guard, steps[upload].splitlines())
+                    self.assertEqual(check.splitlines()[0], guard)
+                self.assertIn("REVIEW: ${{ inputs.review }}", check)
+                self.assertIn(f'run: python3 scripts/linux_notices.py check {directory}/*.tar.gz '
+                              '/dev/stdin <<< "$REVIEW"', check)
+                self.assertNotIn("continue-on-error", jobs[job])
 
 
 class LinuxNotices(unittest.TestCase):

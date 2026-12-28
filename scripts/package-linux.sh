@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=0
+umask 022
 
 output=$(realpath -m "${1:?pass a new output directory}")
 cd "$(dirname "$0")/.."

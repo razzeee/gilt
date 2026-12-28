@@ -14,18 +14,25 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: first checkout
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: first checkout
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - run: python -m pip install -r tools/requirements.txt
+      - run: python -m unittest scripts.test_compare_linux scripts.test_linux_notices
       - run: bash scripts/package-linux.sh first
       - run: bash scripts/package-linux.sh second
       - run: |
-          cmp first/*.tar.gz second/*.tar.gz
-          cmp first/*.tar.gz.json second/*.tar.gz.json
+          python scripts/compare_linux.py first/*.tar.gz second/*.tar.gz
           (cd first && sha256sum -c *.sha256)
           bash scripts/test-linux-manifest.sh first/*.tar.gz
           bash scripts/check-linux-archive.sh first/*.tar.gz
@@ -37,5 +44,64 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.review != ''
         with:
+          name: first-build
+          path: first checkout/first/*.tar.gz*
+          if-no-files-found: error
+
+  rebuild:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
+      - run: |
+          sudo useradd --create-home builder
+          work=$(mktemp -d)
+          git clone --local --no-hardlinks . "$work/independent checkout"
+          cp -a "$(rustc --print sysroot)" "$work/rust"
+          chmod 755 "$work"
+          sudo chown -R builder:builder "$work"
+          cd "$work/independent checkout"
+          sudo -Hu builder env PATH="$work/rust/bin:/usr/bin:/bin" \
+            bash scripts/package-linux.sh dist
+          cp -r dist "$GITHUB_WORKSPACE/rebuilt"
+      - if: inputs.review != ''
+        env:
+          REVIEW: ${{ inputs.review }}
+        run: python3 scripts/linux_notices.py check rebuilt/*.tar.gz /dev/stdin <<< "$REVIEW"
+      - uses: actions/upload-artifact@v4
+        if: inputs.review != ''
+        with:
+          name: independent-build
+          path: rebuilt/*.tar.gz*
+          if-no-files-found: error
+
+  compare:
+    needs: [package, rebuild]
+    if: inputs.review != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
+      - uses: actions/download-artifact@v4
+        with:
+          name: first-build
+          path: first
+      - uses: actions/download-artifact@v4
+        with:
+          name: independent-build
+          path: rebuilt
+      - run: python3 scripts/compare_linux.py first/*.tar.gz rebuilt/*.tar.gz
+      - env:
+          REVIEW: ${{ inputs.review }}
+        run: python3 scripts/linux_notices.py check first/*.tar.gz /dev/stdin <<< "$REVIEW"
+      - uses: actions/upload-artifact@v4
+        with:
           name: gilt-linux
           path: first/*.tar.gz*
+          if-no-files-found: error
