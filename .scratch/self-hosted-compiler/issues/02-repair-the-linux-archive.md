@@ -6,8 +6,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Reproduce the missing response and report sources, then include all bootstrap inputs in the archive.
-- [ ] Bootstrap outside the checkout with only documented tools available and prove the bundled union example.
-- [ ] Remove a required source and confirm bootstrap fails without borrowing a system installation.
+- [x] Reproduce the missing response and report sources, then include all bootstrap inputs in the archive.
+- [x] Bootstrap outside the checkout with only documented tools available and prove the bundled union example.
+- [x] Remove a required source and confirm bootstrap fails without borrowing a system installation.
