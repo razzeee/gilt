@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -20,6 +21,43 @@ static int copy(int input, int output) {
         if (write(output, buffer, n) != n) return -1;
     }
     return n;
+}
+
+static int compare(int a, int b) {
+    char left[16384], right[16384];
+    for (off_t pos = 0;;) {
+        ssize_t n = pread(a, left, sizeof left, pos);
+        ssize_t m = pread(b, right, sizeof right, pos);
+        if (n < 0 || m < 0) return 2;
+        if (n != m || memcmp(left, right, n)) return 1;
+        if (!n) return 0;
+        pos += n;
+    }
+}
+
+static int replace(const char *source, int original, int formatted) {
+    char path[PATH_MAX];
+    const char *slash = strrchr(source, '/');
+    int prefix = slash ? slash + 1 - source : 0;
+    if (snprintf(path, sizeof path, "%.*s.gilt.XXXXXX", prefix, source) >= (int)sizeof path)
+        return 2;
+    int out = mkstemp(path);
+    if (out < 0) return 2;
+    int failed = lseek(formatted, 0, SEEK_SET) < 0 || copy(formatted, out);
+    struct stat st;
+    int current = open(source, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
+    failed = failed || current < 0 || fstat(current, &st) || !S_ISREG(st.st_mode) ||
+             fchmod(out, st.st_mode & 0777) || fsync(out);
+    if (close(out)) failed = 1;
+    struct stat target;
+    int changed = !failed && (compare(original, current) || lstat(source, &target) ||
+                              st.st_dev != target.st_dev || st.st_ino != target.st_ino);
+    if (current >= 0) close(current);
+    if (failed || changed || rename(path, source)) {
+        unlink(path);
+        return changed ? 1 : 2;
+    }
+    return 0;
 }
 
 static int run(const char *root, char **args, int output, unsigned seconds) {
@@ -72,7 +110,7 @@ int main(int argc, char **argv) {
     char count[16], status[16] = "0", state[32] = "start";
     snprintf(count, sizeof count, "%d", argc);
     char *driver[] = {"driver", state, status, count, argc > 1 ? argv[1] : "",
-                      paths[5], paths[0], paths[4], NULL};
+                      paths[5], paths[0], paths[4], argc > 3 ? argv[3] : "", paths[1], NULL};
     int request = memfd_create("request", MFD_CLOEXEC);
     if (request < 0) fail("cannot allocate request");
     for (;;) {
@@ -86,14 +124,22 @@ int main(int argc, char **argv) {
         } while (line[n++] != '\n');
         line[n-1] = 0;
         int code;
-        if (sscanf(line, "exit %d", &code) == 1) {
-            if (copy(request, code ? STDERR_FILENO : STDOUT_FILENO)) fail("write failed");
+        int report = sscanf(line, "report %d", &code) == 1;
+        if (report || sscanf(line, "exit %d", &code) == 1) {
+            if (copy(request, code && !report ? STDERR_FILENO : STDOUT_FILENO)) fail("write failed");
             return code;
         }
-        if (sscanf(line, "copy %31s", state) == 1) {
-            int fd = open(source, O_RDONLY);
-            code = fd < 0 || copy(fd, files[0]) ? 2 : 0;
+        int regular = sscanf(line, "regular %31s", state) == 1;
+        if (regular || sscanf(line, "copy %31s", state) == 1) {
+            int fd = open(source, O_RDONLY | (regular ? O_NOFOLLOW | O_NONBLOCK : 0));
+            struct stat st;
+            code = fd < 0 || (regular && (fstat(fd, &st) || !S_ISREG(st.st_mode))) ||
+                   copy(fd, files[0]) ? 2 : 0;
             if (fd >= 0) close(fd);
+        } else if (sscanf(line, "compare %31s", state) == 1) {
+            code = compare(files[0], files[3]);
+        } else if (sscanf(line, "replace %31s", state) == 1) {
+            code = replace(source, files[0], files[3]);
         } else {
             int slot, offset;
             unsigned seconds;
