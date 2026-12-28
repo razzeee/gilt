@@ -8,7 +8,7 @@
 
 **External blocker:** data-types-collections 09: Exchange nested values on the web (resolved in 1531fd3)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare both compilers where supported with independent ordinary, rejected and full-width outcomes. Identify the module, entry point and tested domain.
-- [ ] Detect exchanged fields with unequal balances and an incorrect acceptance flag. Reject unsupported layouts explicitly. Keep sampled results separate from proof.
+- [x] Compare both compilers where supported with independent ordinary, rejected and full-width outcomes. Identify the module, entry point and tested domain.
+- [x] Detect exchanged fields with unequal balances and an incorrect acceptance flag. Reject unsupported layouts explicitly. Keep sampled results separate from proof.
