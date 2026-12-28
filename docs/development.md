@@ -55,6 +55,45 @@ Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
 The comparison tests use the debug compiler in the Cargo target directory.
 Set `GILT_REFERENCE` to test a specific production binary.
 
+### Develop the standalone compiler without Rust
+
+On GNU/Linux x86-64, start at the checkout root. Check the current seed
+and scanner tables before editing:
+
+```sh
+python3 bootstrap/generate.py --from-c-seed --check
+```
+
+This needs Python 3, GCC, binutils and libc development headers. GCC
+builds the checked-in C seed. The seed compiles `bootstrap/compiler.gilt`
+and the next generation compiles it again. The generator compares their C
+output and checks scanner rules and sample programs before writing files.
+`--check` reports stale files without changing them.
+
+Edit `bootstrap/compiler.gilt` or the scanner sources in `bootstrap/`.
+For example, change `n > 0` to `n >= 1` in the array size check.
+Regenerate the seed and scanner tables, review the changed `.in` files,
+then rebuild and test:
+
+```sh
+python3 bootstrap/generate.py --from-c-seed
+sh scripts/check-bootstrap.sh
+```
+
+The acceptance tests also need a POSIX shell, GNU coreutils, diffutils,
+sed and Z3 for the installed C and direct stages. JavaScript and Wasm
+execution need Node.js. Wasm compilation needs Clang with wasm32 and
+multivalue support and `wasm-ld`. The tests use temporary directories.
+They check a stale byte table, reject a compiler that accepts 65,537
+array elements and repeat the checks after restoring the original files.
+To keep a build, run `bootstrap/gilt bootstrap ./stage` with a new output
+directory.
+
+CI runs this cycle in the `bootstrap` job without Cargo, Rust or a system
+copy of gilt. The separate `check` job builds the Rust reference, runs the
+comparison tests and checks generation with `python3 bootstrap/generate.py
+target/debug/gilt --check`. Both jobs must pass.
+
 ### Compare compiler generations
 
 On GNU/Linux x86-64, use a Linux archive built from the current commit.
