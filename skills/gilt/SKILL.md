@@ -472,6 +472,11 @@ Runtime checks remain.
   existence and uniqueness on a nonempty domain. Check the policy against
   independent examples and prove the body separately. Treat `incomplete`
   as unresolved.
+  `result_domain: unrestricted` means every typed result is legal for
+  every admitted input. `influence` distinguishes absent parameters
+  from those proved irrelevant to admission and permitted results.
+  Add `--strict` to fail on multiple results or absent or irrelevant
+  parameters. Otherwise these findings are advisory.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
