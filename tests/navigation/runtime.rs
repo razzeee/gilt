@@ -73,6 +73,19 @@ fn rename_only_changes_the_selected_borrow_in_nested_blocks() {
 }
 
 #[test]
+fn runtime_rename_preserves_helper_calls() {
+    let source = "program { fn a() { assert(1); } fn b() { assert(0); } let a = 1; a(); }";
+    let local = source.find("a =").unwrap();
+    let call = source.rfind("a()").unwrap();
+    let results = rename(source, 0, local, "b");
+    assert_eq!(
+        results[2]["documentChanges"][0]["edits"],
+        json!([{"range":location(0, local, 1)["range"],"newText":"b"}])
+    );
+    assert!(rename(source, 0, call, "b")[1].is_null());
+}
+
+#[test]
 fn runtime_rename_rejects_capture_and_invalid_names() {
     let source = "program {
   bytes data[8];
