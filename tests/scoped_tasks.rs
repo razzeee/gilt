@@ -98,11 +98,23 @@ fn task_scopes_require_runtime_checks_and_limit_admission() {
 }
 
 #[test]
-fn failure_drains_remaining_children_once_and_preserves_the_first_error() {
-    for (exit, expected) in [
-        ("assert(0);", "assertion failed"),
-        ("let n = join(bad);", "division by zero"),
-        ("", "division by zero"),
+fn failure_cancels_pending_children_and_preserves_the_first_error() {
+    for (exit, expected, output, first, second) in [
+        (
+            "assert(0);",
+            "assertion failed",
+            "",
+            "cancelled",
+            "cancelled",
+        ),
+        (
+            "let n = join(other);",
+            "underflow",
+            "2",
+            "cancelled",
+            "failed",
+        ),
+        ("", "division by zero", "1", "failed", "cancelled"),
     ] {
         let result = run(&format!(
             "scope {{
@@ -114,9 +126,78 @@ fn failure_drains_remaining_children_once_and_preserves_the_first_error() {
              print(4);"
         ));
         assert_eq!(result.status.code(), Some(2));
-        assert_eq!(result.stdout, b"123");
-        assert_eq!(result.stderr, format!("gilt: {expected}\n").as_bytes());
+        assert_eq!(result.stdout, output.as_bytes());
+        assert_eq!(
+            result.stderr,
+            format!("gilt: {expected}\ntask 0: {first}\ntask 1: {second}\ntask 2: cancelled\n")
+                .as_bytes()
+        );
     }
+}
+
+#[test]
+fn failure_at_yield_keeps_completed_results_and_stops_suspended_siblings() {
+    let result = run("scope {
+        spawn waiting(x = 1) { write(x); yield; write(9); return x; }
+        spawn bad(x = 0) { write(2); return 1 / x; }
+        spawn done(x = 3) { write(x); return x; }
+        spawn pending(x = 4) { write(x); return x; }
+        let value = join(done);
+        let next = join(waiting);
+    }");
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, b"312");
+    assert_eq!(result.stderr, b"gilt: division by zero\ntask 0: cancelled\ntask 1: failed\ntask 2: succeeded\ntask 3: cancelled\n");
+}
+
+#[test]
+fn cancellation_wins_before_start_but_cannot_replace_a_completed_result() {
+    let result = run("scope {
+        spawn waiting(x = 1) { write(x); yield; write(3); return x; }
+        spawn bad(x = 0) { write(9); return 1 / x; }
+        spawn done(x = 2) { write(x); return x + 2; }
+        cancel(bad);
+        cancel(bad);
+        let first = join(waiting);
+        cancel(done);
+        let value = join(done);
+        write(value);
+        let missing = join(bad);
+    }");
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, b"1234");
+    assert_eq!(
+        result.stderr,
+        b"gilt: task cancelled\ntask 0: succeeded\ntask 1: cancelled\ntask 2: succeeded\n"
+    );
+}
+
+#[test]
+fn resumed_child_can_fail_after_its_sibling_succeeds() {
+    let result = run("scope {
+        spawn bad(x = 0) { yield; assert(x); return x; }
+        spawn done(x = 2) { write(x); return x; }
+        spawn skipped(x = 3) { write(x); return x; }
+        cancel(skipped);
+    }");
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, b"2");
+    assert_eq!(
+        result.stderr,
+        b"gilt: assertion failed\ntask 0: failed\ntask 1: succeeded\ntask 2: cancelled\n"
+    );
+}
+
+#[test]
+fn cleanup_skips_cancelled_children_and_resets_the_scope() {
+    let result = run("scope {
+        spawn skipped(x = 0) { assert(x); return x; }
+        cancel(skipped);
+    }
+    scope { spawn next(x = 2) { write(x); yield; return x; } }");
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"2");
+    assert!(result.stderr.is_empty());
 }
 
 #[test]
@@ -126,6 +207,8 @@ fn handles_cannot_escape_or_be_consumed_twice() {
         ("let n = join(h); let m = join(h); }", "already joined"),
         ("} let n = join(h);", "handle's task scope"),
         ("if 1 { let n = join(h); } }", "handle's task scope"),
+        ("let n = join(h); cancel(h); }", "already joined"),
+        ("} cancel(h);", "handle's task scope"),
     ] {
         let source =
             format!("program {{ let saved = 0; scope {{ spawn h(x = 1) {{ return x; }} {tail} }}");
