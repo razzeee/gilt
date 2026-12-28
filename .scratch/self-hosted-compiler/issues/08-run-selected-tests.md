@@ -6,8 +6,8 @@
 
 **Blocked by:** 07: Check a new project
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Exercise listing, exact names and filters with passing and failing examples.
-- [ ] Give a trusted test and candidate test the same name. Confirm filters cannot suppress trusted cases and retry selects the right failures.
-- [ ] Compare summaries and status before and after repair, including an interrupted test run.
+- [x] Exercise listing, exact names and filters with passing and failing examples.
+- [x] Give a trusted test and candidate test the same name. Confirm filters cannot suppress trusted cases and retry selects the right failures.
+- [x] Compare summaries and status before and after repair, including an interrupted test run.
