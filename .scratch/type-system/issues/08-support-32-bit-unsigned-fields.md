@@ -6,7 +6,7 @@
 
 **Blocked by:** 07: Prove unsigned arithmetic
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The maximum u32 survives a call and a branch under both spellings. Reject 4294967296 in executable context.
-- [ ] A symbolic proof covers the declared range. An exhaustive request fails as incomplete without sampling.
+- [x] The maximum u32 survives a call and a branch under both spellings. Reject 4294967296 in executable context.
+- [x] A symbolic proof covers the declared range. An exhaustive request fails as incomplete without sampling.
