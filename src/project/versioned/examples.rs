@@ -1,8 +1,8 @@
-use super::super::{Options, Output, Result, checked_program, example_result};
+use super::super::{Options, Output, Result, Selection, checked_program, example_result};
 use gilt::{Diagnostic, engine, syntax};
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -101,27 +101,18 @@ impl Counts {
 }
 
 pub(in crate::project) fn run(
-    root: &Path,
-    files: &BTreeSet<PathBuf>,
+    selection: &Selection,
     examples: Option<&BTreeMap<String, PathBuf>>,
-    full: bool,
     opts: &Options,
     out: &mut Output,
 ) -> Result<()> {
     let mut source = Counts::default();
     let mut independent = Counts::default();
-    if full && let Some(paths) = examples {
-        for name in paths.keys() {
-            if !files.contains(&root.join(name)) {
-                out.status("missing-source", name, "failed");
-            }
-        }
+    if let Some(paths) = examples {
+        selection.require_sources(paths.keys(), out);
     }
-    for file in files {
-        let name = file
-            .strip_prefix(root)?
-            .to_str()
-            .ok_or("expected UTF-8 path")?;
+    for file in selection.files {
+        let name = selection.name(file)?;
         let text = fs::read_to_string(file)?;
         let p = match checked_program(&text, "test") {
             Ok(p) => p,
@@ -135,19 +126,7 @@ pub(in crate::project) fn run(
         out.status("types", name, "passed");
         source.evaluate(&p, (name, &text), None, opts, out);
         if let Some(path) = examples.and_then(|m| m.get(name)) {
-            let explicit = opts.has("--examples");
-            let input = if explicit {
-                path.clone()
-            } else {
-                root.join(path)
-            };
-            if !input.is_file()
-                || input.is_symlink()
-                || (!explicit && (path.is_absolute() || !input.canonicalize()?.starts_with(root)))
-                || input.canonicalize()? == *file
-            {
-                return Err(format!("expected a separate example file for {name}").into());
-            }
+            let input = selection.example(file, path, opts.has("--examples"))?;
             let examples = fs::read_to_string(input)?;
             independent.evaluate_file(path, &examples, &p, (name, &text), opts, out)?;
         }

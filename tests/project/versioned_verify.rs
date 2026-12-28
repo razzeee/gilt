@@ -582,20 +582,7 @@ fn protected_review_requires_an_independent_revision() {
 fn review(dir: &Path, args: &str, exit: i32) -> String {
     let report = json(dir, args, exit);
     let human = run(dir, args, exit);
-    let stream = run(dir, &format!("{args} --jsonl"), exit);
-    let mut events: Vec<Value> = stream
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(events.pop().unwrap()["exit"], exit);
-    assert_eq!(
-        events.iter().map(|e| &e["result"]).collect::<Vec<_>>(),
-        report["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .collect::<Vec<_>>()
-    );
+    assert_stream(dir, args, exit, &report);
     for row in report["results"].as_array().unwrap() {
         if row["phase"] != "diagnostic" {
             let line = ["status", "phase", "id"]

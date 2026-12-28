@@ -31,6 +31,26 @@ fn json(dir: &Path, args: &str, code: i32) -> Value {
     v
 }
 
+fn assert_stream(dir: &Path, args: &str, exit: i32, report: &Value) {
+    let stream = run(dir, &format!("{args} --jsonl"), exit);
+    let mut events: Vec<Value> = stream
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let summary = events.pop().unwrap();
+    assert_eq!(summary["event"], "summary");
+    assert_eq!(summary["exit"], exit);
+    assert_eq!(summary["status"], report["status"]);
+    assert_eq!(
+        events.iter().map(|e| &e["result"]).collect::<Vec<_>>(),
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>()
+    );
+}
+
 fn project() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     json(d.path(), "init", 0);
@@ -70,19 +90,7 @@ fn versioned_build_identifies_the_exact_module_and_skipped_checks() {
         assert!(human.contains(text), "{human}");
     }
     fs::remove_dir_all(dir.join("app")).unwrap();
-    let stream = run(dir, &format!("{args} --jsonl"), 0);
-    let events: Vec<Value> = stream
-        .lines()
-        .map(|s| serde_json::from_str(s).unwrap())
-        .collect();
-    assert_eq!(events.last().unwrap()["exit"], 0);
-    assert_eq!(
-        events
-            .iter()
-            .filter_map(|e| e.get("result"))
-            .collect::<Vec<_>>(),
-        rows.iter().collect::<Vec<_>>()
-    );
+    assert_stream(dir, args, 0, &report);
 }
 
 #[test]
@@ -235,19 +243,7 @@ fn versioned_check_reports_the_same_type_error_at_both_scopes() {
         let report = json(dir, args, 1);
         let rows = report["results"].as_array().unwrap();
         let human = run(dir, args, 1);
-        let stream = run(dir, &format!("{args} --jsonl"), 1);
-        let events: Vec<Value> = stream
-            .lines()
-            .map(|s| serde_json::from_str(s).unwrap())
-            .collect();
-        assert_eq!(events.last().unwrap()["exit"], 1);
-        assert_eq!(
-            events
-                .iter()
-                .filter_map(|e| e.get("result"))
-                .collect::<Vec<_>>(),
-            rows.iter().collect::<Vec<_>>()
-        );
+        assert_stream(dir, args, 1, &report);
         for (phase, id) in [
             ("scope", scope),
             ("policy", "types"),

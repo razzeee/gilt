@@ -3,36 +3,46 @@ use gilt::{Report, engine, syntax};
 use serde_json::json;
 use std::process::ExitCode;
 
-pub(super) mod compatibility;
+mod compatibility;
 pub(super) mod examples;
 mod prove;
+pub(super) mod review;
 pub(super) use prove::prove;
 
+const BUILD_FLAGS: &str = "--target --out --backend --emit --require-translation-validation --translation-timeout-ms --require-replay --replay-timeout-ms";
+
 pub(super) struct Policy {
+    flags: &'static str,
+    build: bool,
     name: &'static str,
     skipped: &'static [&'static str],
 }
 
 impl Policy {
-    pub(super) fn describe(&self, out: &mut Output) {
+    pub(super) fn describe(&self, opts: &Options, out: &mut Output) {
         out.status("policy", self.name, "selected");
+        if self.build && !opts.has("--out") {
+            for stage in ["certificate", "executable"] {
+                out.status(stage, self.name, "skipped");
+            }
+        }
         for stage in self.skipped {
             out.status(stage, self.name, "skipped");
         }
     }
 }
 
-pub(super) fn policy(cmd: &str, opts: &Options) -> Option<Policy> {
+pub(super) fn policy(cmd: &str) -> Option<Policy> {
     match cmd {
-        "verify" if opts.has("--cli-version") => Some(Policy {
+        "verify" => Some(Policy {
             name: "protected",
-            skipped: if opts.has("--out") {
-                &["exhaustive", "bounded"]
-            } else {
-                &["exhaustive", "bounded", "certificate", "executable"]
-            },
+            flags: "--trusted-ref --allow-compatible",
+            build: true,
+            skipped: &["exhaustive", "bounded"],
         }),
-        "prove" if opts.has("--cli-version") => Some(Policy {
+        "prove" => Some(Policy {
+            flags: "",
+            build: false,
             name: "symbolic",
             skipped: &[
                 "examples",
@@ -42,19 +52,27 @@ pub(super) fn policy(cmd: &str, opts: &Options) -> Option<Policy> {
                 "executable",
             ],
         }),
-        "test" if opts.has("--cli-version") => Some(Policy {
+        "test" => Some(Policy {
+            flags: "--filter --exact --examples",
+            build: false,
             name: "examples",
             skipped: &["exhaustive", "proof", "baseline"],
         }),
-        "build" if opts.has("--cli-version") => Some(Policy {
+        "build" => Some(Policy {
+            flags: "--baseline",
+            build: true,
             name: "build",
             skipped: &["exhaustive", "bounded-exploration", "trusted-examples"],
         }),
-        "check" if opts.has("--cli-version") => Some(Policy {
+        "check" => Some(Policy {
+            flags: "",
+            build: false,
             name: "types",
             skipped: &["examples", "exhaustive", "proof", "baseline"],
         }),
         "exhaustive" => Some(Policy {
+            flags: "",
+            build: false,
             name: "exhaustive",
             skipped: &["examples", "proof", "baseline"],
         }),
@@ -100,13 +118,10 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
             return Err("expected --cli-version 2 and a command".into());
         }
         options.remove(index);
-        let build = "--target --out --backend --emit --require-translation-validation --translation-timeout-ms --require-replay --replay-timeout-ms";
-        let allowed = match cmd {
-            "verify" => format!("--cli-version --trusted-ref --allow-compatible {build}"),
-            "test" => "--cli-version --filter --exact --examples".into(),
-            "build" => format!("--cli-version --baseline {build}"),
-            _ => "--cli-version".into(),
-        };
+        let policy =
+            policy(cmd).ok_or_else(|| format!("unsupported command for --cli-version 2: {cmd}"))?;
+        let build = if policy.build { BUILD_FLAGS } else { "" };
+        let allowed = format!("--cli-version {} {build}", policy.flags);
         let opts = Options::parse(&options, &allowed)?;
         if cmd == "verify" && build.split_whitespace().any(|flag| opts.has(flag)) {
             if !opts.has("--out")
@@ -123,9 +138,6 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
         }
         if cmd == "verify" && !opts.has("--trusted-ref") {
             return Err("protected verification requires --trusted-ref REF".into());
-        }
-        if policy(cmd, &opts).is_none() {
-            return Err(format!("unsupported command for --cli-version 2: {cmd}").into());
         }
         run(cmd, &opts, out)
     })

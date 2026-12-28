@@ -338,6 +338,48 @@ fn protected_text(root: &Path, path: &Path, tree: Option<&str>) -> Result<String
     Ok(fs::read_to_string(file)?)
 }
 
+struct Selection<'a> {
+    root: &'a Path,
+    files: &'a BTreeSet<PathBuf>,
+    full: bool,
+}
+
+impl Selection<'_> {
+    fn name<'a>(&self, file: &'a Path) -> Result<&'a str> {
+        file.strip_prefix(self.root)?
+            .to_str()
+            .ok_or_else(|| "expected UTF-8 path".into())
+    }
+
+    fn require_sources<'a>(&self, names: impl Iterator<Item = &'a String>, out: &mut Output) {
+        if self.full {
+            for name in names {
+                if !self.files.contains(&self.root.join(name)) {
+                    out.status("missing-source", name, "failed");
+                }
+            }
+        }
+    }
+
+    fn example(&self, file: &Path, path: &Path, explicit: bool) -> Result<PathBuf> {
+        let input = if explicit {
+            path.to_owned()
+        } else {
+            self.root.join(path)
+        };
+        if !input.is_file()
+            || input.is_symlink()
+            || (!explicit && (path.is_absolute() || !input.canonicalize()?.starts_with(self.root)))
+            || input.canonicalize()? == file
+        {
+            return Err(
+                format!("expected a separate example file for {}", self.name(file)?).into(),
+            );
+        }
+        Ok(input)
+    }
+}
+
 fn trusted_examples(
     root: &Path,
     path: &Path,
@@ -527,15 +569,17 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     }
     let full =
         path.is_none() || directory == Some(root.as_path()) || (verify && o.has("--changed-since"));
+    let selection = Selection {
+        root: &root,
+        files: &files,
+        full,
+    };
     if test && let Some(input) = o.get("--examples") {
         let file = explicit
             .as_deref()
             .filter(|p| p.is_file())
             .ok_or("--examples requires a single source file")?;
-        let name = file
-            .strip_prefix(&root)?
-            .to_str()
-            .ok_or("expected UTF-8 path")?;
+        let name = selection.name(file)?;
         let input = Path::new(input);
         if input.is_symlink() || input.canonicalize()? == file {
             return Err("expected a separate example file".into());
@@ -545,7 +589,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             return Err("source already has configured examples".into());
         }
     }
-    if let Some(policy) = versioned::policy(cmd, o) {
+    if (o.has("--cli-version") || cmd == "exhaustive")
+        && let Some(policy) = versioned::policy(cmd)
+    {
         let scope = if full {
             "project"
         } else if directory.is_some() {
@@ -554,24 +600,21 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             "file"
         };
         out.status("scope", scope, "selected");
-        policy.describe(out);
+        policy.describe(o, out);
         if o.has("--allow-compatible") {
             out.status("contract-policy", "compatible", "selected");
         }
         for file in &files {
-            let name = file
-                .strip_prefix(&root)?
-                .to_str()
-                .ok_or("expected UTF-8 path")?;
+            let name = selection.name(file)?;
             out.status("source", name, "selected");
         }
     }
     if test {
-        return versioned::examples::run(&root, &files, examples.as_ref(), full, o, out);
+        return versioned::examples::run(&selection, examples.as_ref(), o, out);
     }
     if cmd == "build" {
         let project = (directory.is_some() || path.is_none()).then_some(&contracts);
-        return build::run(o, &root, &files, project, full, None, out);
+        return build::run(o, &selection, project, None, out);
     }
     if verify {
         if !protected {
@@ -581,16 +624,12 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 "selected",
             );
         }
-        if full {
-            for name in contracts
+        selection.require_sources(
+            contracts
                 .keys()
-                .chain(examples.iter().flat_map(|m| m.keys()))
-            {
-                if !files.contains(&root.join(name)) {
-                    out.status("missing-source", name, "failed")
-                }
-            }
-        }
+                .chain(examples.iter().flat_map(|m| m.keys())),
+            out,
+        );
     }
     let all = lint.deny_comments || o.has("--deny-comments");
     let policy = all
@@ -629,10 +668,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let mut independent = versioned::examples::Counts::default();
     let mut reviewed = BTreeMap::new();
     for file in &files {
-        let name = file
-            .strip_prefix(&root)?
-            .to_str()
-            .ok_or("expected UTF-8 path")?;
+        let name = selection.name(file)?;
         let source = fs::read_to_string(file)?;
         if protected && o.has("--out") {
             let digest = baseline::hash(&source);
@@ -757,17 +793,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 run_examples(&p, name, &source, out);
             }
             if let Some(path) = examples.as_ref().and_then(|paths| paths.get(name)) {
-                let trusted = root.join(path);
-                if path.is_absolute()
-                    || !trusted.is_file()
-                    || trusted.is_symlink()
-                    || !trusted.canonicalize()?.starts_with(&root)
-                    || trusted.canonicalize()? == *file
-                {
-                    return Err(
-                        format!("expected a separate trusted example file for {name}").into(),
-                    );
-                }
+                selection.example(file, path, false)?;
                 if protected {
                     let text = protected_text(&root, path, tree)?;
                     independent.evaluate_file(path, &text, &p, (name, &source), o, out)?;
@@ -783,31 +809,15 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             };
             if protected {
-                let tree = tree.ok_or("verification requires a trusted tree")?;
-                let old = git_text(&root, &["cat-file", "blob", &format!("{tree}:./{name}")])?;
-                let check = versioned::compatibility::check(
-                    name,
-                    (tree, &old),
-                    o.has("--allow-compatible"),
-                    &source,
+                versioned::review::check(
+                    (&root, tree.ok_or("verification requires a trusted tree")?),
+                    (name, &source),
                     &p,
-                    &snapshot.to_string(),
+                    snapshot,
+                    o,
+                    &mut verifier,
                     out,
-                );
-                if let Err(d) = check {
-                    out.diagnostic(name, &source, &d, false);
-                    out.status("baseline", name, "failed");
-                    out.status("symbolic-induction", name, "blocked");
-                    out.status("proof", name, "blocked");
-                } else {
-                    out.status("baseline", name, "passed");
-                    versioned::prove(name, &source, &p, &mut verifier, out);
-                    if p.functions.iter().any(|f| f.name == "invariant") {
-                        induction::check(name, &source, out);
-                    } else {
-                        out.status("symbolic-induction", name, "skipped");
-                    }
-                }
+                )?;
                 continue;
             }
             let proof = verifier
@@ -893,10 +903,8 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             if out.exit == 0 {
                 return build::run(
                     o,
-                    &root,
-                    &files,
+                    &selection,
                     Some(&contracts),
-                    full,
                     Some((tree.unwrap(), &reviewed)),
                     out,
                 );

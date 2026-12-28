@@ -124,16 +124,7 @@ fn withdrawal_proof_excludes_examples_and_replays_violations() {
             let report = json(dir, args, exit);
             let rows = report["results"].as_array().unwrap();
             let human = run(dir, args, exit);
-            let stream = run(dir, &format!("{args} --jsonl"), exit);
-            let mut events: Vec<Value> = stream
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            assert_eq!(events.pop().unwrap()["exit"], exit);
-            assert_eq!(
-                events.iter().map(|e| &e["result"]).collect::<Vec<_>>(),
-                rows.iter().collect::<Vec<_>>()
-            );
+            assert_stream(dir, args, exit, &report);
             assert!(human.contains(&format!("scope  {scope}")));
             assert_eq!(human.contains("src/main.gilt"), scope == "project");
             assert!(human.contains("skipped  examples"));

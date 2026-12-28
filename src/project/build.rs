@@ -1,4 +1,4 @@
-use super::{BTreeMap, BTreeSet, Options, Output, Path, PathBuf, Result, Value, fs, json};
+use super::{BTreeMap, Options, Output, Path, PathBuf, Result, Selection, Value, fs, json};
 use gilt::{baseline, symbolic::ProofReport, syntax};
 
 fn proof(name: &str, source: &str, report: &ProofReport, out: &mut Output) {
@@ -46,13 +46,12 @@ fn proof(name: &str, source: &str, report: &ProofReport, out: &mut Output) {
 
 pub(super) fn run(
     o: &Options,
-    root: &Path,
-    files: &BTreeSet<PathBuf>,
+    selection: &Selection,
     project: Option<&BTreeMap<String, Value>>,
-    full: bool,
     review: Option<(&str, &BTreeMap<PathBuf, String>)>,
     out: &mut Output,
 ) -> Result<()> {
+    let files = selection.files;
     let dest = Path::new(o.get("--out").ok_or("expected --out DIRECTORY")?);
     if dest.is_symlink() || dest.try_exists()? {
         return Err("build output must be a new directory".into());
@@ -84,18 +83,9 @@ pub(super) fn run(
                     .into(),
             );
         }
-        if full {
-            for name in contracts.keys() {
-                if !files.contains(&root.join(name)) {
-                    out.status("missing-source", name, "failed");
-                }
-            }
-        }
+        selection.require_sources(contracts.keys(), out);
         for file in files {
-            let name = file
-                .strip_prefix(root)?
-                .to_str()
-                .ok_or("expected UTF-8 path")?;
+            let name = selection.name(file)?;
             if !contracts.contains_key(name) {
                 out.status("missing-baseline", name, "failed");
             }
@@ -108,13 +98,7 @@ pub(super) fn run(
         if let Some((_, hashes)) = review {
             for (path, digest) in hashes {
                 if baseline::hash(fs::read(path)?) != *digest {
-                    out.status(
-                        "source-changed",
-                        path.strip_prefix(root)?
-                            .to_str()
-                            .ok_or("expected UTF-8 path")?,
-                        "failed",
-                    );
+                    out.status("source-changed", selection.name(path)?, "failed");
                     return Ok(false);
                 }
             }
@@ -126,10 +110,7 @@ pub(super) fn run(
     }
     let mut artifacts = Vec::new();
     for file in files {
-        let name = file
-            .strip_prefix(root)?
-            .to_str()
-            .ok_or("expected UTF-8 path")?;
+        let name = selection.name(file)?;
         let (trusted, product, published) = if let Some(contracts) = project {
             fs::write(&baseline, serde_json::to_vec(&contracts[name])?)?;
             let product = products.join(name);

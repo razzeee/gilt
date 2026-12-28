@@ -1,4 +1,4 @@
-use super::{Value, fs, json, project, run};
+use super::{assert_stream, fs, json, project, run};
 
 #[test]
 fn standalone_examples_keep_legacy_enumeration_opt_in_for_v2() {
@@ -70,19 +70,7 @@ fn examples_report_both_failures_and_counts_at_either_scope() {
         let report = json(dir, args, 1);
         let rows = report["results"].as_array().unwrap();
         let human = run(dir, args, 1);
-        let stream = run(dir, &format!("{args} --jsonl"), 1);
-        let events: Vec<Value> = stream
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(events.last().unwrap()["exit"], 1);
-        assert_eq!(
-            events
-                .iter()
-                .filter_map(|e| e.get("result"))
-                .collect::<Vec<_>>(),
-            rows.iter().collect::<Vec<_>>()
-        );
+        assert_stream(dir, args, 1, &report);
         assert!(human.contains(&format!("scope  {scope}")));
         assert!(human.contains("policy  examples"));
         assert_eq!(human.contains("src/other.proof"), scope == "project");
