@@ -153,6 +153,23 @@ checks the contract for every `u32` value. `uint32` names the same type.
 `gilt check field.gilt` reports the exhaustive check as inconclusive
 because even one `u32` input exceeds the limit.
 
+Save this signed temperature adjustment as `adjust.gilt` and run
+`gilt exhaustive adjust.gilt` with the production compiler:
+
+```gilt
+fn adjust(reading: i8, delta: i8) -> i8
+    requires reading + delta >= -128 && reading + delta <= 127;
+    ensures result == reading + delta;
+{
+    reading + delta
+}
+```
+
+The check considers all 65,536 pairs and verifies the 49,152 whose sum
+fits `i8`. Remove the lower bound and the first failure is -128 plus -128.
+`int8` names the same type as `i8`. Symbolic proofs and compiled targets
+reject signed bytes and unary minus.
+
 ## Verify against a reviewed revision
 
 Start in an empty directory with Git configured. Review the generated

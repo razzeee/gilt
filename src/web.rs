@@ -147,6 +147,7 @@ fn expression(e: &Expr, checked: bool) -> String {
             )
         }
         Kind::Not(a) => format!("(!{})", js(a)),
+        Kind::Neg(_) => unreachable!("signed expressions cannot be exported"),
         Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
             format!(
                 "({}equal({}, {}))",

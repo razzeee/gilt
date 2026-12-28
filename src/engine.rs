@@ -31,6 +31,7 @@ impl Serialize for Value {
             }
             Self::Number(n) => match n.to_u64() {
                 Some(n) => serializer.serialize_u64(n),
+                None if let Some(n) = n.to_i64() => serializer.serialize_i64(n),
                 None => serializer.serialize_str(&n.to_string()),
             },
         }
@@ -54,9 +55,9 @@ fn error(expr: &Expr, code: &str, message: impl Into<String>) -> Diagnostic {
 fn merge(a: Type, b: Type) -> Option<Type> {
     if a == b {
         Some(a)
-    } else if a == Type::Int && b.is_unsigned() {
+    } else if a == Type::Int && b.is_integer() {
         Some(b)
-    } else if b == Type::Int && a.is_unsigned() {
+    } else if b == Type::Int && a.is_integer() {
         Some(a)
     } else {
         None
@@ -104,13 +105,14 @@ fn infer(
         )
     };
     let width_error = |expected: Type, actual: Type, value: &Expr| {
-        (expected != actual && expected.is_unsigned() && actual.is_unsigned()).then(|| {
+        (expected != actual && expected.is_integer() && actual.is_integer()).then(|| {
+            let min = expected.minimum();
             let max = expected.maximum().unwrap();
             error(
                 value,
                 "type",
                 format!(
-                    "expected `{expected}`, found `{actual}`; use `{expected}` values in 0..={max} (no implicit integer-width conversions)"
+                    "expected `{expected}`, found `{actual}`; use `{expected}` values in {min}..={max} (no implicit integer-width conversions)"
                 ),
             )
         })
@@ -146,7 +148,7 @@ fn infer(
                 return Err(error(input, "type", "field selection requires a record"));
             };
             let ty = records::field_type(&program.records[id], field)?;
-            if spec && ty.is_unsigned() {
+            if spec && ty.is_integer() {
                 Type::Int
             } else {
                 ty
@@ -195,12 +197,19 @@ fn infer(
             result.ok_or_else(mismatch)?
         }
         Kind::Number(_) => Type::Int,
+        Kind::Neg(inner) => {
+            let ty = infer(inner, env, program, spec, None)?;
+            if !matches!(ty, Type::I8 | Type::Int) {
+                return Err(error(expr, "type", "unary minus requires a signed integer"));
+            }
+            ty
+        }
         Kind::Bool(_) => Type::Bool,
         Kind::Name(name) => {
             let ty = env.get(name).copied().ok_or_else(|| {
                 Diagnostic::new("name", format!("unknown variable `{name}`"), start, end)
             })?;
-            if spec && ty.is_unsigned() {
+            if spec && ty.is_integer() {
                 Type::Int
             } else {
                 ty
@@ -269,7 +278,7 @@ fn infer(
                     return Err(mismatch());
                 }
             }
-            if spec && function.returns.is_unsigned() {
+            if spec && function.returns.is_integer() {
                 Type::Int
             } else {
                 function.returns
@@ -316,23 +325,36 @@ fn resolve(
         inferred
     };
     expr.ty = Some(ty);
+    if !spec
+        && ty != Type::I8
+        && (matches!(expr.kind, Kind::Neg(_))
+            || matches!(&expr.kind, Kind::Number(n) if n < &BigInt::ZERO))
+    {
+        return Err(error(
+            expr,
+            "type",
+            "unary minus requires a signed integer context such as `i8`",
+        ));
+    }
     match &mut expr.kind {
         Kind::Field(input, _) => resolve(input, input.ty.unwrap(), program, spec)?,
         Kind::Record(_) => (),
         Kind::Number(n) => {
             if !spec
                 && let Some(max) = ty.maximum()
-                && *n > max
+                && (*n < ty.minimum() || *n > max)
             {
+                let min = ty.minimum();
                 return Err(Diagnostic::new(
                     "type",
-                    format!("integer literal does not fit {ty}: {n} is outside 0..={max}"),
+                    format!("integer literal does not fit {ty}: {n} is outside {min}..={max}"),
                     expr.start,
                     expr.end,
                 ));
             }
         }
         Kind::Not(inner) => resolve(inner, Type::Bool, program, spec)?,
+        Kind::Neg(inner) => resolve(inner, ty, program, spec)?,
         Kind::Construct(case, Some(value)) => {
             resolve(value, case.payload(ty).unwrap(), program, spec)?
         }
@@ -423,7 +445,7 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
             visit_expr(a, visit);
             visit_expr(b, visit);
         }
-        Kind::Not(e) | Kind::Construct(_, Some(e)) => visit_expr(e, visit),
+        Kind::Not(e) | Kind::Neg(e) | Kind::Construct(_, Some(e)) => visit_expr(e, visit),
         Kind::Match(input, arms) => {
             visit_expr(input, visit);
             for arm in arms.iter() {
@@ -663,6 +685,24 @@ pub(crate) fn typecheck_with_parameters(
     acyclic(program, &signatures)
 }
 
+fn checked_number(expr: &Expr, value: BigInt, spec: bool) -> Result<Value, Diagnostic> {
+    if !spec
+        && let Some(ty) = expr.ty
+        && let Some(max) = ty.maximum()
+        && (value < ty.minimum() || value > max)
+    {
+        let min = ty.minimum();
+        return Err(error(
+            expr,
+            "arithmetic",
+            format!(
+                "this expression evaluates to {value}, but `{ty}` can only hold values from {min} to {max}"
+            ),
+        ));
+    }
+    Ok(Value::Number(value))
+}
+
 pub fn eval(expr: &Expr, env: &Env, program: &Program, spec: bool) -> Result<Value, Diagnostic> {
     Budget::new().eval(expr, env, program, spec)
 }
@@ -739,13 +779,19 @@ impl Budget {
                     .ok_or_else(|| field.error("unknown field"))
             }
             Kind::Number(n) => Ok(Value::Number(n.clone())),
+            Kind::Neg(inner) => {
+                let Value::Number(n) = self.eval(inner, env, program, spec)? else {
+                    return Err(error(inner, "type", "expected a signed integer"));
+                };
+                checked_number(expr, -n, spec)
+            }
             Kind::Bool(b) => Ok(Value::Bool(*b)),
             Kind::Construct(case, payload) => {
                 let value = if let Some(inner) = payload {
                     let v = self.eval(inner, env, program, spec)?;
                     let ty = case.payload(expr.ty.unwrap()).unwrap();
                     if let Value::Number(n) = &v
-                        && (n < &BigInt::zero() || n > &ty.maximum().unwrap())
+                        && (n < &ty.minimum() || n > &ty.maximum().unwrap())
                     {
                         return Err(error(
                             inner,
@@ -835,20 +881,7 @@ impl Budget {
                             }
                             _ => return Err(error(expr, "type", "invalid numeric operator")),
                         };
-                        if !spec
-                            && let Some(ty) = expr.ty
-                            && let Some(max) = ty.maximum()
-                            && (value < BigInt::zero() || value > max)
-                        {
-                            return Err(error(
-                                expr,
-                                "arithmetic",
-                                format!(
-                                    "this expression evaluates to {value}, but `{ty}` can only hold values from 0 to {max}"
-                                ),
-                            ));
-                        }
-                        Ok(Value::Number(value))
+                        checked_number(expr, value, spec)
                     }
                     _ => Err(error(expr, "type", "invalid operand types")),
                 }
@@ -861,7 +894,7 @@ impl Budget {
                     if let Value::Number(n) = &value
                         && ty
                             .maximum()
-                            .is_some_and(|max| *n < BigInt::zero() || *n > max)
+                            .is_some_and(|max| *n < ty.minimum() || *n > max)
                     {
                         return Err(error(
                             expr,
