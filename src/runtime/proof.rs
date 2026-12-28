@@ -472,6 +472,12 @@ impl Proof {
                         "task scopes are outside the verified numeric subset",
                     ));
                 }
+                Step::Clock => {
+                    return Err(diagnostic(
+                        *at,
+                        "clock readings are outside the verified numeric subset",
+                    ));
+                }
                 Step::File | Step::Lines(..) => {
                     return Err(diagnostic(
                         *at,
