@@ -208,13 +208,22 @@ scope, counters, and measured results.
 and runs its tests, then writes a canonical snapshot. Existing files are never
 overwritten. The snapshot includes the semantics version, every function's name,
 ordered parameter names/types, result type, and ordered pre/postconditions.
-Implementation bodies, comments, whitespace, and test bodies are excluded.
+By default, the snapshot excludes implementation bodies, comments, whitespace
+and test bodies.
 
 `gilt prove source.gilt --baseline trusted.json` compares the snapshot before
 invoking the solver. Added/removed functions, renamed parameters, changed types,
 and any canonical contract change fail. The comparison is intentionally syntactic:
 even a logically equivalent contract rewrite needs an explicit baseline update.
-Implementation refactors do not.
+Implementation refactors do not require review under the default policy.
+
+With the Rust compiler, `gilt baseline source.gilt --pin-dependencies --out
+reviewed.json` writes a version 2 snapshot. It also records the canonical
+bodies of functions called by `requires` or `ensures`, including every
+helper they call. Names resolve in the reviewed file. The snapshot pins
+parameter names and types, return types and contracts as in version 1.
+These dependencies must be acyclic, even for calls with `decreases`.
+`prove --baseline` applies the policy in the snapshot.
 
 **Trust the baseline's origin, not its filename.** A real CI gate must obtain the
 baseline and gate implementation from protected storage or a trusted base revision.

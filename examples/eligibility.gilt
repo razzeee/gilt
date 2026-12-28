@@ -1,0 +1,36 @@
+fn positive(amount: u64) -> bool
+{
+    (amount > 0)
+}
+
+fn funded(sender: u64, amount: u64) -> bool
+{
+    (positive(amount) && (amount <= sender))
+}
+
+fn eligible(sender: u64, recipient: u64, amount: u64, authorized: bool) -> bool
+{
+    ((authorized && funded(sender, amount)) && (amount <= (18446744073709551615 - recipient)))
+}
+
+fn debit(sender: u64, recipient: u64, amount: u64, authorized: bool) -> u64
+    ensures (result == if eligible(sender, recipient, amount, authorized) { (sender - amount) } else { sender });
+    ensures (authorized || (result == sender));
+{
+    if eligible(sender, recipient, amount, authorized) { (sender - amount) } else { sender }
+}
+
+fn credit(sender: u64, recipient: u64, amount: u64, authorized: bool) -> u64
+    ensures (result == if eligible(sender, recipient, amount, authorized) { (recipient + amount) } else { recipient });
+    ensures (authorized || (result == recipient));
+{
+    if eligible(sender, recipient, amount, authorized) { (recipient + amount) } else { recipient }
+}
+
+test unauthorized {
+    ((debit(100, 20, 30, false) == 100) && (credit(100, 20, 30, false) == 20))
+}
+
+test conserved {
+    ((100 - debit(100, 20, 30, true)) == (credit(100, 20, 30, true) - 20))
+}

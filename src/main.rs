@@ -23,6 +23,7 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let mut evidence = None;
     let mut json = false;
     let mut modular = false;
+    let mut pin_dependencies = false;
     let mut index = 2;
     while index < args.len() {
         let option = args[index].as_str();
@@ -30,6 +31,8 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             json = true;
         } else if option == "--modular" && !modular {
             modular = true;
+        } else if option == "--pin-dependencies" && args[0] == "baseline" && !pin_dependencies {
+            pin_dependencies = true;
         } else {
             let slot = match option {
                 "--baseline" if args[0] == "prove" => &mut baseline_file,
@@ -55,7 +58,7 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     } else {
         symbolic::Verifier::new(&symbolic::solver_path())
     };
-    let run = verifier.prove(&source, protected.as_deref());
+    let mut run = verifier.prove(&source, protected.as_deref());
     if let Some(directory) = evidence {
         run.save(Path::new(directory), &source, protected.as_deref())?;
     }
@@ -63,12 +66,25 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         && let Some(path) = output
     {
         let program = syntax::parse(&source).unwrap();
-        let content = serde_json::to_string_pretty(&baseline::snapshot(&program))?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        writeln!(file, "{content}")?;
+        let snapshot = if pin_dependencies {
+            baseline::pinned_snapshot(&program)
+        } else {
+            Ok(baseline::snapshot(&program))
+        };
+        match snapshot {
+            Ok(snapshot) => {
+                let content = serde_json::to_string_pretty(&snapshot)?;
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)?;
+                writeln!(file, "{content}")?;
+            }
+            Err(error) => {
+                run.report.status = "failed";
+                run.report.diagnostics.push(error);
+            }
+        }
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&run.report)?);
@@ -358,7 +374,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "Project commands: init, check, test, bench, fmt, lint, verify, doc.\nUse `gilt help COMMAND`, `gilt help --json` or `gilt explain CODE`.\nRun `gilt --version` for the installed version.\nExplicit files use legacy checks unless you select --edition 1 or a new option."
         );
         println!(
-            "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
+            "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--pin-dependencies] [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
         );
         println!(
             "\n  gilt --cli-version 2 check [path]  Check types only\n  gilt exhaustive [path]  Enumerate inputs without running examples"
