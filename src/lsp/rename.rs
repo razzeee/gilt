@@ -1,13 +1,41 @@
 use crate::manifest::Manifest;
 use std::{collections::BTreeMap, fs};
 
+pub(super) fn replace(source: &str, sites: &[usize], name: &str, new: &str) -> Option<String> {
+    if new.is_empty()
+        || !new.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || crate::syntax::Case::named(new).is_some()
+        || new == "match"
+    {
+        return None;
+    }
+    let size = (source.len() - sites.len() * name.len())
+        .checked_add(sites.len().checked_mul(new.len())?)?;
+    if size > super::DOCUMENT_LIMIT {
+        return None;
+    }
+    let mut candidate = String::with_capacity(size);
+    let mut cursor = 0;
+    for &start in sites {
+        candidate.push_str(&source[cursor..start]);
+        candidate.push_str(new);
+        cursor = start + name.len();
+    }
+    candidate.push_str(&source[cursor..]);
+    Some(candidate)
+}
+
 pub(super) fn editable(uri: &str) -> Option<()> {
     let path = super::imports::file_path(uri)?;
     let parent = path.parent()?;
     let file = match fs::canonicalize(&path) {
         Ok(file) => {
+            let metadata = file.metadata().ok()?;
+            if !metadata.is_file() || metadata.permissions().readonly() {
+                return None;
+            }
             #[cfg(unix)]
-            if std::os::unix::fs::MetadataExt::nlink(&file.metadata().ok()?) > 1 {
+            if std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
                 return None;
             }
             file

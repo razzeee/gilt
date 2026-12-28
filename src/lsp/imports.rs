@@ -38,7 +38,7 @@ fn file_uri(path: &Path) -> Option<String> {
     Some(uri)
 }
 
-type Open<'a> = BTreeMap<PathBuf, (&'a str, &'a str)>;
+type Open<'a> = BTreeMap<PathBuf, (&'a str, &'a str, i64)>;
 
 fn workspace_root<'a>(path: &'a Path, open: &Open) -> Option<&'a Path> {
     path.parent()?.ancestors().find(|dir| {
@@ -51,7 +51,7 @@ fn workspace_root<'a>(path: &'a Path, open: &Open) -> Option<&'a Path> {
 }
 
 fn read(path: &Path, open: &Open) -> Option<String> {
-    if let Some((_, text)) = open.get(path) {
+    if let Some((_, text, _)) = open.get(path) {
         return Some(text.to_string());
     }
     let meta = path.metadata().ok()?;
@@ -93,7 +93,39 @@ impl Source {
     }
 }
 
-impl Workspace<'_> {
+impl<'a> Workspace<'a> {
+    fn new(
+        root: &'a Path,
+        open: Open<'a>,
+        #[cfg(feature = "editor")] recovery: &'a super::recovery::Index,
+    ) -> Option<Self> {
+        let manifest = read(&root.join("modules.json"), &open)?;
+        let modules = workspace_manifest::parse(manifest.as_bytes()).ok()?;
+        let mut paths = Vec::new();
+        let mut unique = BTreeSet::new();
+        for module in &modules {
+            let file = root.join(&module.file);
+            if !file.starts_with(root)
+                || file
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+                || !unique.insert(file.clone())
+            {
+                return None;
+            }
+            paths.push(file);
+        }
+        Some(Self {
+            root,
+            sources: (0..modules.len()).map(|_| OnceCell::new()).collect(),
+            modules,
+            paths,
+            open,
+            #[cfg(feature = "editor")]
+            recovery,
+        })
+    }
+
     fn source(&self, index: usize) -> Option<&Source> {
         self.sources[index]
             .get_or_init(|| self.load(index))
@@ -111,7 +143,7 @@ impl Workspace<'_> {
             return None;
         }
         let uri = match self.open.get(path) {
-            Some((uri, _)) => uri.to_string(),
+            Some((uri, ..)) => uri.to_string(),
             None => file_uri(path)?,
         };
         let text = read(path, &self.open)?;
@@ -162,6 +194,91 @@ impl Workspace<'_> {
         program.functions.truncate(local);
         calls(&program, &tokens, name)
     }
+
+    fn preview(
+        &self,
+        provider: usize,
+        name: &str,
+        new: Option<&str>,
+        encoding: Encoding,
+    ) -> Option<Value> {
+        let mut required = BTreeSet::from([provider]);
+        for (id, module) in self.modules.iter().enumerate().rev() {
+            if required.contains(&id) || module.imports.contains(&provider) {
+                required.insert(id);
+                required.extend(&module.imports);
+            }
+        }
+        let mut original = vec![String::new(); self.modules.len()];
+        let mut renamed = String::new();
+        let mut changes = Vec::new();
+        for id in required {
+            let module = &self.modules[id];
+            let source = self.source(id)?;
+            let (program, header) = workspace_manifest::check_module(
+                &source.text,
+                module.imports.iter().map(|&i| original[i].as_str()),
+            )
+            .ok()?;
+            original[id] = header;
+            if id != provider && !module.imports.contains(&provider) {
+                continue;
+            }
+            let mut sites = calls(&program, &source.tokens()?, name)?;
+            if id == provider {
+                sites.push(
+                    program
+                        .functions
+                        .iter()
+                        .find(|f| f.name == name)?
+                        .name_start,
+                );
+            }
+            let mut candidate = None;
+            if !sites.is_empty() {
+                super::rename::editable(&source.uri)?;
+                let version = self.open.get(&self.paths[id])?.2;
+                for dir in self.paths[id].parent()?.ancestors() {
+                    let manifest = dir.join("gilt.json");
+                    if let Some((_, text, _)) = self.open.get(&manifest)
+                        && super::snapshot::read(&manifest).ok()? != *text
+                    {
+                        return None;
+                    }
+                }
+                if let Some(new) = new {
+                    sites.sort_unstable();
+                    candidate = Some(super::rename::replace(&source.text, &sites, name, new)?);
+                    let mut range = super::ranges(&source.text, encoding, name.len());
+                    let edits = sites
+                        .into_iter()
+                        .map(|start| json!({"range":range(start),"newText":new}))
+                        .collect::<Vec<_>>();
+                    changes.push(
+                        json!({"textDocument":{"uri":source.uri,"version":version},"edits":edits}),
+                    );
+                }
+            }
+            if new.is_none() {
+                continue;
+            }
+            let (_, header) = workspace_manifest::check_module(
+                candidate.as_deref().unwrap_or(&source.text),
+                module.imports.iter().map(|&i| {
+                    if i == provider {
+                        renamed.as_str()
+                    } else {
+                        original[i].as_str()
+                    }
+                }),
+            )
+            .ok()?;
+            if id == provider {
+                renamed = header;
+            }
+        }
+        Some(json!({"documentChanges":changes}))
+    }
 }
 
 pub(super) fn navigate(
@@ -169,54 +286,61 @@ pub(super) fn navigate(
     params: &Value,
     encoding: Encoding,
     documents: &BTreeMap<String, (i64, String)>,
+    transactional: bool,
     #[cfg(feature = "editor")] recovery: &super::recovery::Index,
 ) -> Option<Value> {
-    if !matches!(
-        method,
-        "textDocument/definition" | "textDocument/references"
-    ) {
+    let rename = matches!(method, "textDocument/prepareRename" | "textDocument/rename");
+    if !rename
+        && !matches!(
+            method,
+            "textDocument/definition" | "textDocument/references"
+        )
+    {
         return None;
     }
     let path = file_path(params["textDocument"]["uri"].as_str()?)?;
-    let open: Open = documents
-        .iter()
-        .filter_map(|(uri, (_, text))| Some((file_path(uri)?, (uri.as_str(), text.as_str()))))
-        .collect();
-    let root = workspace_root(&path, &open)?;
-    let manifest = read(&root.join("modules.json"), &open)?;
-    let modules = workspace_manifest::parse(manifest.as_bytes()).ok()?;
-    let mut paths = Vec::new();
-    let mut unique = BTreeSet::new();
-    for module in &modules {
-        let file = root.join(&module.file);
-        if !file.starts_with(root)
-            || file
-                .components()
-                .any(|c| c == std::path::Component::ParentDir)
-            || !unique.insert(file.clone())
+    let mut open = Open::new();
+    for (uri, (version, text)) in documents {
+        if let Some(file) = file_path(uri)
+            && open.insert(file, (uri, text, *version)).is_some()
+            && rename
         {
-            return None;
+            return Some(Value::Null);
         }
-        paths.push(file);
     }
-    let index = paths.iter().position(|p| *p == path)?;
-    let workspace = Workspace {
+    let root = workspace_root(&path, &open)?;
+    let manifest_path = root.join("modules.json");
+    if !open.contains_key(&manifest_path) && matches!(manifest_path.try_exists(), Ok(false)) {
+        return None;
+    }
+    let Some(workspace) = Workspace::new(
         root,
-        sources: (0..modules.len()).map(|_| OnceCell::new()).collect(),
-        modules,
-        paths,
         open,
         #[cfg(feature = "editor")]
         recovery,
+    ) else {
+        return rename.then_some(Value::Null);
     };
-    let source = workspace.source(index)?;
+    let index = workspace.paths.iter().position(|p| *p == path)?;
+    let Some(source) = workspace.source(index) else {
+        return rename.then_some(Value::Null);
+    };
     let pos = encoding.offset(&source.text, &params["position"])?;
     let tokens = source.tokens()?;
     let token = tokens
         .iter()
         .find(|t| t.start <= pos && pos < t.start + t.text.len())?;
     let name = token.text;
+    if rename
+        && super::bindings::resolve(&source.program, &tokens, *token)
+            .is_some_and(|b| b.local_type.is_some())
+    {
+        return None;
+    }
     let Some((provider, start)) = workspace.resolve(index, name) else {
+        if rename {
+            return Some(Value::Null);
+        }
         return source
             .program
             .functions
@@ -225,11 +349,28 @@ pub(super) fn navigate(
             .then_some(Value::Null);
     };
     if !(index == provider && start == token.start)
-        && !workspace.sites(index, name)?.contains(&token.start)
+        && !workspace
+            .sites(index, name)
+            .is_some_and(|sites| sites.contains(&token.start))
     {
-        return None;
+        return rename.then_some(Value::Null);
     }
     let declaration = workspace.source(provider)?.location(encoding, start, name);
+    if rename {
+        let new = if method == "textDocument/rename" {
+            Some(params["newName"].as_str()?)
+        } else {
+            None
+        };
+        if !transactional {
+            return Some(Value::Null);
+        }
+        return Some(match workspace.preview(provider, name, new, encoding) {
+            None => Value::Null,
+            Some(preview) if new.is_some() => preview,
+            Some(_) => source.location(encoding, token.start, name)["range"].clone(),
+        });
+    }
     if method == "textDocument/definition" {
         return Some(declaration);
     }
