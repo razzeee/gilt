@@ -35,3 +35,15 @@ test immutable_update {
 test acceptance {
     (transfer(100, 20, 30, true).accepted && !(transfer(70, 50, 30, false).accepted))
 }
+
+test zero_amount {
+    (!(transfer(100, 20, 0, true).accepted) && has_balances(transfer(100, 20, 0, true), 100, 20))
+}
+
+test full_recipient {
+    (!(transfer(10, 18446744073709551615, 1, true).accepted) && has_balances(transfer(10, 18446744073709551615, 1, true), 10, 18446744073709551615))
+}
+
+test combined_balances_above_u64 {
+    (transfer(10, 18446744073709551612, 3, true).accepted && has_balances(transfer(10, 18446744073709551612, 3, true), 7, 18446744073709551615))
+}
