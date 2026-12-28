@@ -1,4 +1,4 @@
-use super::{BTreeMap, DOCUMENT_LIMIT, Encoding, Value, calls, json, syntax};
+use super::{BTreeMap, DOCUMENT_LIMIT, Encoding, Value, bindings::calls, json, syntax};
 use crate::workspace_manifest::{self, Module};
 use std::{
     cell::OnceCell,
