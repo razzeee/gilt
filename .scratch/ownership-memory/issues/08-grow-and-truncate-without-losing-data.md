@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Create and release a bounded buffer
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Append across a capacity boundary, truncate and regrow. Newly visible bytes never expose discarded data.
-- [ ] Force overflow and budget refusal during growth. Check length, capacity, ownership and contents before a smaller successful retry.
+- [x] Append across a capacity boundary, truncate and regrow. Newly visible bytes never expose discarded data.
+- [x] Force overflow and budget refusal during growth. Check length, capacity, ownership and contents before a smaller successful retry.
