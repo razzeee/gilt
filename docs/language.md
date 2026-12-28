@@ -388,7 +388,13 @@ or statistical regression system. These commands remain small-domain tools.
 
 The stdio LSP advertises full-document synchronization and formatting, publishes
 version-tagged exhaustive diagnostics, ignores stale versions, and clears on close.
-Positions are UTF-16. It remains synchronous; `u64` functions currently receive
+The server uses the first UTF-8, UTF-16 or UTF-32 position encoding the client
+offers. It defaults to UTF-16. With `--features editor`, document symbols,
+definitions and references can survive an incomplete declaration. Navigation
+requires the recovered declarations to type check. Rename requires the full
+document to parse and type check.
+
+The server remains synchronous; `u64` functions currently receive
 an exhaustive-limit diagnostic directing the developer to `prove`. Background
-symbolic checking, cancellation, completion, navigation, and rename remain future
+symbolic checking and cancellation remain future
 work. stdout is reserved for protocol messages.

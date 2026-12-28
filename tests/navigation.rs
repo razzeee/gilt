@@ -28,21 +28,7 @@ fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
         json!({"method":"shutdown","id":10}),
         json!({"method":"exit"}),
     ]);
-    let mut input = Vec::new();
-    for message in messages {
-        let body = message.to_string();
-        input.extend(format!("Content-Length: {}\r\n\r\n{body}", body.len()).bytes());
-    }
-    let mut output = Vec::new();
-    gilt::lsp::serve(&input[..], &mut output).unwrap();
-    let output = String::from_utf8(output).unwrap();
-    let results: Vec<_> = output
-        .split("Content-Length: ")
-        .skip(1)
-        .map(|part| serde_json::from_str::<Value>(part.split_once("\r\n\r\n").unwrap().1).unwrap())
-        .filter(|m| m.get("id").is_some())
-        .map(|m| m["result"].clone())
-        .collect();
+    let results = request(messages);
     assert_eq!(results[0]["capabilities"]["renameProvider"], true);
     assert_eq!(
         results[1]["range"]["start"],
@@ -60,4 +46,70 @@ fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
     }
     assert!(results[4..9].iter().all(Value::is_null));
     assert_eq!(results[9][1]["label"], "wrap");
+}
+
+#[test]
+fn formatting_uses_the_first_supported_position_encoding() {
+    let uri = "file:///example.gilt";
+    for (offers, encoding, end) in [
+        (json!(["other", "utf-8", "utf-16"]), "utf-8", 8),
+        (json!(["utf-32"]), "utf-32", 5),
+        (json!(["other"]), "utf-16", 6),
+        (Value::Null, "utf-16", 6),
+    ] {
+        let results = request([
+            json!({"method":"initialize","id":0,"params":{"capabilities":{"general":{"positionEncodings":offers}}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"//! 😀"}}}),
+            json!({"method":"textDocument/formatting","id":1,"params":{"textDocument":{"uri":uri}}}),
+        ]);
+        assert_eq!(results[0]["capabilities"]["positionEncoding"], encoding);
+        assert_eq!(
+            results[1][0]["range"]["end"],
+            json!({"line":0,"character":end})
+        );
+    }
+}
+
+#[cfg(feature = "editor")]
+#[test]
+fn navigation_keeps_original_ranges_after_an_incomplete_declaration() {
+    let uri = "file:///example.proof";
+    let edited = "fn missing()->bool{ }\r\n// fn fake()->bool{true}\n😀 fn f()->bool{true} fn g()->bool{f()}";
+    for (encoding, start, call) in [("utf-16", 6, 35), ("utf-8", 8, 37), ("utf-32", 5, 34)] {
+        let results = request([
+            json!({"method":"initialize","id":0,"params":{"capabilities":{"general":{"positionEncodings":[encoding]}}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn missing()->bool{true}\r\n// old\n😃 fn f()->bool{true} fn g()->bool{f()}"}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]}}),
+            json!({"method":"textDocument/documentSymbol","id":1,"params":{"textDocument":{"uri":uri}}}),
+            json!({"method":"textDocument/definition","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":call}}}),
+            json!({"method":"textDocument/definition","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":3}}}),
+            json!({"method":"textDocument/references","id":4,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":start}}}),
+            json!({"method":"textDocument/rename","id":5,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":start},"newName":"h"}}),
+        ]);
+        let range = |column: i32| json!({"start":{"line":2,"character":column},"end":{"line":2,"character":column+1}});
+        assert_eq!(results[1].as_array().unwrap().len(), 2);
+        assert_eq!(results[1][0]["selectionRange"], range(start));
+        assert_eq!(results[2], json!({"uri":uri,"range":range(start)}));
+        assert!(results[3].is_null());
+        assert_eq!(results[4], json!([{"uri":uri,"range":range(call)}]));
+        assert!(results[5].is_null());
+    }
+}
+
+fn request(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    let mut input = Vec::new();
+    for message in messages {
+        let body = message.to_string();
+        input.extend(format!("Content-Length: {}\r\n\r\n{body}", body.len()).bytes());
+    }
+    let mut output = Vec::new();
+    gilt::lsp::serve(&input[..], &mut output).unwrap();
+    let output = String::from_utf8(output).unwrap();
+    output
+        .split("Content-Length: ")
+        .skip(1)
+        .map(|part| serde_json::from_str::<Value>(part.split_once("\r\n\r\n").unwrap().1).unwrap())
+        .filter(|m| m.get("id").is_some())
+        .map(|m| m["result"].clone())
+        .collect()
 }
