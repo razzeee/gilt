@@ -2,6 +2,8 @@ const INVENTORY: &str = include_str!("../examples/inventory-error.gilt");
 
 #[test]
 fn named_enums_cannot_use_the_two_case_proof_or_native_abi() {
+    let quality = gilt::symbolic::quality::analyze(INVENTORY, "unused");
+    assert!(matches!(quality, Err(d) if d.code == "unsupported"));
     let proof = gilt::symbolic::prove(INVENTORY, None, "unused");
     assert_eq!(proof.report.diagnostics[0].code, "unsupported");
     assert!(

@@ -31,6 +31,112 @@ fn project() -> tempfile::TempDir {
 }
 
 #[test]
+fn versioned_check_reports_the_same_type_error_at_both_scopes() {
+    let d = project();
+    let dir = d.path();
+    fs::write(dir.join("src/bad.proof"), "fn bad()->bool { 7 }").unwrap();
+    let mut diagnostics = Vec::new();
+    for (args, scope) in [
+        ("check src/bad.proof --cli-version 2", "file"),
+        ("--cli-version 2 check", "project"),
+    ] {
+        let report = json(dir, args, 1);
+        let rows = report["results"].as_array().unwrap();
+        let human = run(dir, args, 1);
+        let stream = run(dir, &format!("{args} --jsonl"), 1);
+        let events: Vec<Value> = stream
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(events.last().unwrap()["exit"], 1);
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|e| e.get("result"))
+                .collect::<Vec<_>>(),
+            rows.iter().collect::<Vec<_>>()
+        );
+        for (phase, id) in [
+            ("scope", scope),
+            ("policy", "types"),
+            ("source", "src/bad.proof"),
+        ] {
+            assert!(rows.iter().any(|r| r["phase"] == phase && r["id"] == id));
+            assert!(human.contains(&format!("{phase}  {id}")));
+        }
+        assert_eq!(human.contains("src/main.gilt"), scope == "project");
+        let error = rows.iter().find(|r| r["phase"] == "diagnostic").unwrap();
+        assert!(human.contains(error["diagnostic"]["message"].as_str().unwrap()));
+        diagnostics.push(error.clone());
+    }
+    assert_eq!(diagnostics[0], diagnostics[1]);
+}
+
+#[test]
+fn exhaustive_preserves_legacy_contract_checks_without_running_examples() {
+    let d = project();
+    let dir = d.path();
+    let path = dir.join("src/id.proof");
+    let baseline = fs::read(dir.join("contracts.json")).unwrap();
+    fs::write(
+        &path,
+        "fn id(x:u8)->u8 ensures result == x; { x } test wrong { id(0)==1 }",
+    )
+    .unwrap();
+    let legacy: Value = serde_json::from_str(&run(dir, "check src/id.proof --json", 0)).unwrap();
+    assert_eq!(legacy["schema_version"], 1);
+    assert_eq!(legacy["functions"][0]["total_inputs"], 256);
+    let report = json(dir, "exhaustive src/id.proof --cli-version 2", 0);
+    assert!(
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "exhaustive"
+                && r["id"] == "src/id.proof::id"
+                && r["total_inputs"] == 256
+                && r["limit"] == 65536)
+    );
+    fs::write(&path, "fn id(x:u8)->u8 ensures result == x; { 0 }").unwrap();
+    json(dir, "check src/id.proof --cli-version 2", 0);
+    run(dir, "check src/id.proof", 1);
+    assert!(run(dir, "exhaustive", 1).contains("counterexample: {\"x\":1}"));
+    fs::write(&path, "fn id(x:u64)->u64 ensures result == x; { x }").unwrap();
+    json(dir, "--cli-version 2 check", 0);
+    assert!(run(dir, "exhaustive src/id.proof --jsonl", 3).contains("verification-limit"));
+    assert_eq!(fs::read(dir.join("contracts.json")).unwrap(), baseline);
+}
+
+#[test]
+fn invalid_cli_selections_never_run_a_partial_check() {
+    let d = project();
+    for args in [
+        "--cli-version 3 check",
+        "check src/main.gilt --cli-version 1",
+        "check --cli-version",
+        "check --cli-version 2 --cli-version 2",
+        "check --cli-version 2 --baseline contracts.json",
+        "--cli-version 2 check --jsonl",
+        "exhaustive --cli-version 2 --modular",
+        "--cli-version 2 fmt",
+    ] {
+        let report = json(d.path(), args, 2);
+        assert_eq!(report["results"].as_array().unwrap().len(), 1);
+        assert_eq!(report["results"][0]["phase"], "command");
+    }
+}
+
+#[test]
+fn versioned_check_explains_what_was_skipped() {
+    let d = project();
+    let text = run(d.path(), "--cli-version 2 check src", 0);
+    assert!(text.contains("scope  selection"));
+    for stage in ["examples", "exhaustive", "proof"] {
+        assert!(text.contains(&format!("skipped  {stage}")));
+    }
+}
+
+#[test]
 fn legacy_and_project_modes() {
     let d = project();
     let dir = d.path();

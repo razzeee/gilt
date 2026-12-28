@@ -37,6 +37,31 @@ run the command again. The diagnostic names the missing arm.
 The production interpreter supports named enums with scalar payloads.
 Symbolic proofs, exports and the standalone compiler do not.
 
+## Choose type checking or exhaustive checking
+
+Run these commands in the project created by `gilt init`:
+
+```sh
+gilt --cli-version 2 check src/main.gilt
+gilt --cli-version 2 check --json
+gilt exhaustive src/main.gilt
+gilt exhaustive --jsonl
+```
+
+The first two commands check types in one file and in the whole project.
+Read the `scope`, `policy` and `source` rows to see what gilt selected.
+Passing a source subdirectory restricts the selection to that directory.
+
+To keep the enumeration that `gilt check src/main.gilt` performs by
+default, switch to `gilt exhaustive src/main.gilt`. The last command
+applies that check to each project source. Both operations accept `.proof`
+files. Neither runs examples or compares against a reviewed baseline.
+
+`exhaustive` checks each function under its declared preconditions.
+The limit is 65,536 possible inputs per function before preconditions
+filter them. A larger domain leaves the check incomplete with exit 3.
+The original file command keeps its JSON v1 report and exit codes.
+
 ## Verify an edit in Neovim
 
 Start `gilt lsp` over standard input and output for `.gilt` and legacy
@@ -116,6 +141,64 @@ rename, open every file that needs an edit and use a client that can apply
 versioned edits in one transaction. Preview the changes before applying
 them. If rename is unavailable, inspect references manually. The server
 leaves trusted contracts and examples unchanged. Review those separately.
+
+## Try faulty withdrawals
+
+Use the Rust compiler and Z3 to check which mistakes a withdrawal contract
+and independent examples catch. Save this as `review.gilt`:
+
+```gilt
+fn debit(balance: u64, amount: u64) -> u64
+    ensures result <= balance;
+{
+    if amount <= balance { balance - amount } else { balance }
+}
+```
+
+Save these tests as `cases.gilt`:
+
+```gilt
+test partial { debit(100, 30) == 70 }
+test full { debit(100, 100) == 0 }
+test insufficient { debit(100, 101) == 100 }
+```
+
+```sh
+gilt contract-alternatives review.gilt --examples cases.gilt
+```
+
+The command tries three bodies in memory. All three satisfy the contract.
+The tests reject returning zero and returning the original balance. They
+miss a withdrawal that skips amount 7. Replace the `ensures` clause in a
+copy with `ensures result == (if amount <= balance { balance - amount } else { balance });`
+and run the command on that copy. The contract now rejects all three.
+Other faulty implementations could still pass.
+
+Supply one function with the signature above and no `decreases` clause.
+Only tests in `--examples` count. They run with preconditions enforced and
+postconditions checked separately. Add `--json` for individual results.
+Survivors are advisory. Incomplete checks exit nonzero.
+
+## Replay a stale search response
+
+Run `gilt history examples/search-history.gilt` in the gilt checkout with
+the production compiler. Use `--json` or `--jsonl` for a single summary.
+The interpreter starts idle at epoch zero. A start while idle assigns
+the next ticket. Cancellation leaves its response pending. Each pending
+ticket can respond once, in any order.
+
+The file supplies two functions with parameters `(epoch: u64, active: bool,
+ticket: u64)` and a `bool` result. Only the active request's own response
+should publish results and end that request. Try changing `publish` to
+return `active`, or `keep_active` to return `false`. Each change fails on
+`start 1, cancel 1, start 2, respond 1`. The old response must leave request
+2 active without publishing anything. Restore the original body and rerun
+the command to replay the same events.
+
+A pass covers six histories through four events. Each depth cutoff leaves
+longer histories unchecked. This cannot prove induction over arbitrary
+states. The model has no scheduler or delivery deadline, so it cannot
+establish fairness or eventual completion.
 
 ## Replay a Boolean contract offline
 

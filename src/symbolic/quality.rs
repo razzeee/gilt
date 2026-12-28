@@ -1,0 +1,144 @@
+use super::{Encoder, ProofMode, Solver, and, model, range, solve};
+use crate::{
+    Diagnostic,
+    engine::{self, Env, Value},
+    syntax::{self, Function, Program, Type},
+};
+use serde::Serialize;
+use std::{collections::BTreeMap, fmt::Write};
+
+#[derive(Serialize)]
+pub struct Clause {
+    pub kind: &'static str,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum Outcome {
+    Multiple { inputs: Env, results: [Value; 2] },
+    NoPair,
+    Incomplete { reason: String },
+}
+
+#[derive(Serialize)]
+pub struct Finding {
+    pub name: String,
+    pub clauses: Vec<Clause>,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
+    let mut program = syntax::parse(source)?;
+    engine::validate(&mut program)?;
+    program.require_builtin_types("contract analysis")?;
+    let solver = Solver::new(solver);
+    let mut findings = Vec::new();
+    for function in &program.functions {
+        let clauses = [
+            ("requires", &function.requires),
+            ("ensures", &function.ensures),
+        ]
+        .into_iter()
+        .flat_map(|(kind, expressions)| {
+            expressions.iter().map(move |e| Clause {
+                kind,
+                start: e.start,
+                end: e.end,
+            })
+        })
+        .collect();
+        findings.push(Finding {
+            name: function.name.clone(),
+            clauses,
+            outcome: pair(&program, function, &solver)
+                .unwrap_or_else(|reason| Outcome::Incomplete { reason }),
+        });
+    }
+    Ok(findings)
+}
+
+fn pair(program: &Program, function: &Function, solver: &Solver) -> Result<Outcome, String> {
+    let mut encoder = Encoder {
+        program,
+        induction: None,
+        definitions: Vec::new(),
+        nodes: 0,
+        mode: ProofMode::Inline,
+        assumptions: Vec::new(),
+        callees: Default::default(),
+    };
+    let mut params = function.params.clone();
+    let answers = ["$first", "$second"];
+    params.extend(answers.map(|name| (name.into(), function.returns)));
+    let mut query = String::from("(set-logic ALL)\n(set-option :timeout 5000)\n");
+    let mut env = BTreeMap::new();
+    let mut constraints = Vec::new();
+    for (i, (name, ty)) in params.iter().enumerate() {
+        let symbol = format!("p{i}");
+        let sort = if *ty == Type::Bool { "Bool" } else { "Int" };
+        writeln!(query, "(declare-const {symbol} {sort})").unwrap();
+        constraints.push(range(&symbol, *ty));
+        env.insert(name.clone(), symbol);
+    }
+    let pre = encoder.contracts(&function.requires, &env)?;
+    constraints.extend([pre.safe, pre.value]);
+    constraints.push(format!(
+        "(distinct {} {})",
+        env[answers[0]], env[answers[1]]
+    ));
+    for answer in answers {
+        env.insert("result".into(), env[answer].clone());
+        let post = encoder.contracts(&function.ensures, &env)?;
+        constraints.extend([post.safe, post.value]);
+    }
+    if !encoder.callees.is_empty() {
+        return Err("contracts that call recursive functions are unsupported".into());
+    }
+    writeln!(
+        query,
+        "{}\n(assert {})\n(check-sat)",
+        encoder.definitions.join("\n"),
+        and(constraints)
+    )
+    .unwrap();
+    match solve(solver, &query)?.as_str() {
+        "unsat" => return Ok(Outcome::NoPair),
+        "sat" => (),
+        _ => return Err("solver returned unknown or timed out".into()),
+    }
+    let (mut inputs, _) = model(solver, &query, &params)?;
+    let results = answers.map(|name| inputs.remove(name).unwrap());
+    replay(program, function, &inputs, &results)?;
+    Ok(Outcome::Multiple { inputs, results })
+}
+
+fn replay(
+    program: &Program,
+    function: &Function,
+    inputs: &Env,
+    results: &[Value; 2],
+) -> Result<(), String> {
+    if results[0] == results[1]
+        || !engine::admitted(function, inputs, program).map_err(|e| e.message)?
+    {
+        return Err("model needs distinct results for an admitted input".into());
+    }
+    let mut env = inputs.clone();
+    for result in results {
+        env.insert("result".into(), result.clone());
+        for clause in &function.ensures {
+            if engine::eval(clause, &env, program, true).map_err(|e| e.message)?
+                != Value::Bool(true)
+            {
+                return Err(format!(
+                    "model violates ensures at bytes {}..{}",
+                    clause.start, clause.end
+                ));
+            }
+        }
+    }
+    Ok(())
+}
