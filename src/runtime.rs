@@ -45,6 +45,7 @@ impl Display for Expr {
 }
 
 struct Block {
+    imports: &'static [&'static str],
     code: String,
     steps: Vec<(usize, Step)>,
 }
@@ -127,6 +128,7 @@ impl View {
 }
 
 struct Parser<'a> {
+    imports: &'static [&'static str],
     emitter: bool,
     tokens: Vec<Token<'a>>,
     i: usize,
@@ -152,10 +154,28 @@ pub fn emit(source: &str) -> Parsed<String> {
     Ok(parse(source)?.code)
 }
 
+pub struct Compilation {
+    pub code: String,
+    pub imports: &'static [&'static str],
+    pub proof: Option<serde_json::Value>,
+}
+
+pub fn compile(source: &str, verify: bool, reviewed: Option<&str>) -> Parsed<Compilation> {
+    let (program, proof) = if verify || reviewed.is_some() {
+        let (program, report) = verified(source, reviewed)?;
+        (program, Some(report))
+    } else {
+        (parse(source)?, None)
+    };
+    Ok(Compilation {
+        code: program.code,
+        imports: program.imports,
+        proof,
+    })
+}
+
 pub fn verify(source: &str) -> Parsed<(String, serde_json::Value)> {
-    let program = parse(source)?;
-    let report = proof::verify(&program)?;
-    Ok((program.code, report))
+    verified(source, None).map(|(program, report)| (program.code, report))
 }
 
 fn protected_tokens<'a>(source: &'a str, program: &Block) -> Parsed<Vec<Token<'a>>> {
@@ -196,6 +216,22 @@ fn protected_tokens<'a>(source: &'a str, program: &Block) -> Parsed<Vec<Token<'a
 }
 
 pub fn verify_against(source: &str, reviewed: &str) -> Parsed<(String, serde_json::Value)> {
+    verified(source, Some(reviewed)).map(|(program, report)| (program.code, report))
+}
+
+fn verified(source: &str, reviewed: Option<&str>) -> Parsed<(Block, serde_json::Value)> {
+    let program = match reviewed {
+        Some(reference) => reviewed_program(source, reference)?,
+        None => parse(source)?,
+    };
+    let mut report = proof::verify(&program)?;
+    if let Some(reference) = reviewed {
+        report["baseline_sha256"] = crate::baseline::hash(reference).into();
+    }
+    Ok((program, report))
+}
+
+fn reviewed_program(source: &str, reviewed: &str) -> Parsed<Block> {
     let reference = parse(reviewed).map_err(|d| {
         Diagnostic::new(
             "baseline-invalid",
@@ -220,9 +256,7 @@ pub fn verify_against(source: &str, reviewed: &str) -> Parsed<(String, serde_jso
             ));
         }
     }
-    let mut report = proof::verify(&program)?;
-    report["baseline_sha256"] = crate::baseline::hash(reviewed).into();
-    Ok((program.code, report))
+    Ok(program)
 }
 
 fn parse(source: &str) -> Parsed<Block> {
@@ -231,6 +265,7 @@ fn parse(source: &str) -> Parsed<Block> {
 
 fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
     let mut p = Parser {
+        imports: &[],
         emitter,
         tokens: tokenize(source, false, true)?,
         i: 0,
@@ -364,6 +399,14 @@ impl Parser<'_> {
         self.enter()?;
         let outer_block = std::mem::replace(&mut self.block_start, self.i);
         self.expect("{")?;
+        if self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
+            for token in ["import", "std", ".", "v1", ".", "output", ";"] {
+                if !self.eat(token) {
+                    return Err(self.error("expected `import std.v1.output;`"));
+                }
+            }
+            self.imports = &["std.v1.output"];
+        }
         let outer = self.vars.clone();
         let outer_bytes = self.bytes.clone();
         let mut code = String::from("{\n");
@@ -380,12 +423,24 @@ impl Parser<'_> {
         self.block_start = outer_block;
         self.depth -= 1;
         Ok(Block {
+            imports: self.imports,
             code: code + "}",
             steps,
         })
     }
     fn statement(&mut self) -> Parsed<(String, Step)> {
         let at = self.tokens[self.i].start;
+        if self.peek() == "output" && self.tokens[self.i + 1].text == "." {
+            if !self.imports.contains(&"std.v1.output") {
+                return Err(
+                    self.error("declare `import std.v1.output;` at the start of the program")
+                );
+            }
+            self.i += 2;
+            if !matches!(self.peek(), "print" | "write") {
+                return Err(self.error("expected `output.print` or `output.write`"));
+            }
+        }
         let op = self.peek().to_owned();
         if self.eat("while") || self.eat("if") {
             let cond = self.expr(1)?;
@@ -864,6 +919,9 @@ Walk tree=walk({i}ULL);
         Ok(Expr::Index(name, Box::new(index), len))
     }
     fn atom(&mut self) -> Parsed<Expr> {
+        if self.peek() == "output" && self.tokens[self.i + 1].text == "." {
+            return Err(self.error("output calls are not allowed in a pure expression"));
+        }
         if self.eat("(") {
             let e = self.expr(1)?;
             self.expect(")")?;
