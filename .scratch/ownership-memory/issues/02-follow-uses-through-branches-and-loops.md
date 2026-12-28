@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: End a borrow after its last read
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An early return or branch without a later use permits reuse on that path.
-- [ ] A read through a derived view or on the next loop iteration keeps the borrow live across the conflicting write.
+- [x] An early return or branch without a later use permits reuse on that path.
+- [x] A read through a derived view or on the next loop iteration keeps the borrow live across the conflicting write.
