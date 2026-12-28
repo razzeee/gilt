@@ -11,6 +11,8 @@ typedef uint64_t U;
 static char **args;
 static U nargs;
 #ifdef GILT_TASKS
+#include <signal.h>
+#include <sys/time.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
 typedef struct { U (*run)(U); U input, result; TaskState state; } Task;
 typedef struct TaskScope {
@@ -67,14 +69,31 @@ static void drain_tasks(void) {
     task_count=task_scope->base;
     task_scope=task_scope->parent;
 }
+static void stop_reporting(int signum) {
+    (void)signum;
+    _Exit(2);
+}
+static void bound_failure_output(void) {
+    sigset_t alarms;
+    sigemptyset(&alarms);
+    sigaddset(&alarms,SIGALRM);
+    struct itimerval limit={.it_value={.tv_usec=100000}};
+    if(signal(SIGPIPE,SIG_IGN)==SIG_ERR ||
+       signal(SIGALRM,stop_reporting)==SIG_ERR ||
+       sigprocmask(SIG_UNBLOCK,&alarms,NULL) ||
+       setitimer(ITIMER_REAL,&limit,NULL)) _Exit(2);
+}
 #endif
 static _Noreturn void fail(const char *msg) {
-    fprintf(stderr,"gilt: %s\n",msg);
 #ifdef GILT_TASKS
     if(active_task && active_task->state==RUNNING) active_task->state=FAILED;
+    for(size_t i=0;i<task_count;i++) cancel_task(i);
+    if(task_scope && task_scope->timed) bound_failure_output();
+#endif
+    fprintf(stderr,"gilt: %s\n",msg);
+#ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
         Task *task=&tasks[i];
-        cancel_task(i);
         const char *outcome;
         switch(task->state) {
             case SUCCEEDED: outcome="succeeded"; break;

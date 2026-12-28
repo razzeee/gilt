@@ -1615,9 +1615,11 @@ At or past the deadline it exits with status 2 and reports `deadline expired`.
 Pending and suspended children in the expired scope report `expired`.
 An earlier cancellation or completed result stands. If only the inner
 deadline expires, the error cancels unfinished work in the outer scope.
-These checks are cooperative. They cannot interrupt a blocking write.
 The compiler rejects output in timed scopes, including calls through
-helpers. Output written before the scope remains visible.
+helpers. On failure in a timed scope, the runtime settles all child outcomes
+before reporting them. It allows 100 ms for diagnostics and buffered output
+to finish. If a pipe stays full, the program exits with status 2 and can
+lose diagnostics or output still in its buffer.
 
 ### Run a numeric loop without GCC
 

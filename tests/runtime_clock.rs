@@ -10,6 +10,14 @@ fn scripted(body: &str) -> std::process::Output {
 }
 
 fn run_with_clock(body: &str, unavailable: &str) -> std::process::Output {
+    let dir = compile_with_clock(body);
+    Command::new(dir.path().join("app"))
+        .env("UNAVAILABLE_CLOCK", unavailable)
+        .output()
+        .unwrap()
+}
+
+fn compile_with_clock(body: &str) -> tempfile::TempDir {
     let source = format!("program {{ import std.v1.clock; import std.v1.output; {body} }}");
     let program = gilt::runtime::compile(&source, false, None).unwrap();
     assert_eq!(program.imports, ["std.v1.clock", "std.v1.output"]);
@@ -51,10 +59,84 @@ int scripted_time(clockid_t id, struct timespec *out) {
             .unwrap()
             .success()
     );
-    Command::new(dir.path().join("app"))
-        .env("UNAVAILABLE_CLOCK", unavailable)
-        .output()
+    dir
+}
+
+#[cfg(target_os = "linux")]
+fn fail_with_full_pipe(body: &str, stderr: bool) {
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    use std::{io::Write, process::Stdio, time::Duration};
+    use wait_timeout::ChildExt;
+
+    let dir = compile_with_clock(body);
+    let (_reader, mut writer) = std::io::pipe().unwrap();
+    let flags = fcntl_getfl(&writer).unwrap();
+    fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
+    loop {
+        match writer.write(&[0; 4096]) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    fcntl_setfl(&writer, flags).unwrap();
+    let mut command = Command::new(dir.path().join("app"));
+    command.env("UNAVAILABLE_CLOCK", "ticks");
+    if stderr {
+        command.stderr(writer.try_clone().unwrap());
+    } else {
+        command
+            .stdout(writer.try_clone().unwrap())
+            .stderr(Stdio::piped());
+    }
+    let mut child = command.spawn().unwrap();
+    if child
+        .wait_timeout(Duration::from_secs(3))
         .unwrap()
+        .is_none()
+    {
+        child.kill().unwrap();
+        child.wait().unwrap();
+        panic!("timed scope blocked on a full pipe");
+    }
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(fcntl_getfl(&writer).unwrap(), flags);
+    if !stderr {
+        assert_eq!(
+            result.stderr,
+            b"gilt: deadline expired\ntask 0: cancelled\n"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn timed_child_failure_exits_with_full_stderr() {
+    fail_with_full_pipe(
+        "let end = clock.deadline_ns(100);
+         scope(end) {
+             spawn bad(x = 0) { assert(x); return x; }
+             spawn sibling(x = 1) { return x; }
+         }
+         output.print(1);",
+        true,
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn inner_expiry_exits_with_buffered_output_and_full_stdout() {
+    fail_with_full_pipe(
+        "output.print(1);
+         let end = clock.deadline_ns(100);
+         let short = clock.deadline_ns(1);
+         scope(end) {
+             spawn outer(x = 1) { return x; }
+             scope(short) { spawn inner(x = 1) { return x; } }
+         }",
+        false,
+    );
 }
 
 #[test]

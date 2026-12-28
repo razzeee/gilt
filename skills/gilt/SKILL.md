@@ -606,7 +606,9 @@ then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
 deadline. A nested scope must supply or inherit a deadline. The earliest
 deadline applies. Keep output outside timed scopes, including calls through
 helpers. At a cooperative checkpoint, `deadline expired` stops pending
-and suspended work. Expired children report `expired` on stderr.
+and suspended work. Expired children report `expired` on stderr. On failure
+in a timed scope, diagnostics and buffered output share a 100 ms limit.
+Blocked output can be lost. The program exits with status 2.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
