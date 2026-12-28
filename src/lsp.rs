@@ -364,7 +364,7 @@ fn dispatch<'s>(
             }
             "gilt/verify" => {
                 if let Some(id) = id {
-                    proofs.start(scope, output, id, params, &documents)?;
+                    proofs.start(scope, output, id, params, &documents, encoding)?;
                 }
             }
             "$/cancelRequest" => {
