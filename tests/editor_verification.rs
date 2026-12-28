@@ -71,6 +71,80 @@ fn unsaved_contract_changes_cannot_authorize_a_project_proof() {
 
 #[test]
 #[ignore = "requires Z3"]
+fn project_replay_preserves_the_mode_and_reviewed_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("calls.gilt");
+    let uri = format!("file://{}", file.display());
+    let reviewed =
+        "fn leaf()->u8 ensures result <= 1; {0}\nfn caller()->u8 ensures result == 0; {leaf()}";
+    let contract = gilt::baseline::snapshot(&gilt::syntax::parse(reviewed).unwrap());
+    std::fs::write(
+        dir.path().join("gilt.json"),
+        r#"{"edition":1,"sources":["calls.gilt"],"verify":{"contracts":"reviewed.json","proof":"required"}}"#,
+    ).unwrap();
+    std::fs::write(
+        dir.path().join("reviewed.json"),
+        json!({"calls.gilt":contract}).to_string(),
+    )
+    .unwrap();
+    for (mode, source, failure) in [
+        ("inline", reviewed.to_owned(), None),
+        (
+            "modular",
+            reviewed.to_owned(),
+            Some("contract-insufficient"),
+        ),
+        (
+            "inline",
+            reviewed.replace("<= 1", "== 0"),
+            Some("contract-changed"),
+        ),
+        (
+            "modular",
+            reviewed.replace("<= 1", "== 0"),
+            Some("contract-changed"),
+        ),
+    ] {
+        let source = gilt::syntax::format(&source).unwrap();
+        std::fs::write(&file, &source).unwrap();
+        let mut client = Client::open(Command::new(env!("CARGO_BIN_EXE_gilt")));
+        client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}));
+        assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+        client.send(json!({"method":"gilt/verify","id":1,"params":{"textDocument":{"uri":uri,"version":1},"proofMode":mode}}));
+        let result = &client.receive()["result"];
+        assert_eq!(result["protection"], "project", "{result}");
+        assert_eq!(result["report"]["diagnostics"][0]["code"].as_str(), failure);
+        let args = result["replay"]["argv"].as_array().unwrap();
+        let cli = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .args(args[1..].iter().map(|arg| arg.as_str().unwrap()))
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&cli.stdout).unwrap();
+        assert_eq!(
+            cli.status.code(),
+            Some(i32::from(failure.is_some())),
+            "{report}"
+        );
+        let expected = match mode {
+            "modular" => json!(["gilt", "verify", file, "--json", "--modular"]),
+            _ => json!(["gilt", "verify", file, "--json"]),
+        };
+        assert_eq!(result["replay"]["argv"], expected);
+        if let Some(code) = failure {
+            assert!(
+                report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["diagnostic"]["code"] == code),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
 fn editing_an_import_invalidates_a_document_result() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("client.gilt");

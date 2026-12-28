@@ -246,8 +246,10 @@ contracts. Its `counterexample` keeps integers as decimal strings, including
 `18446744073709551615`. A `contract-insufficient` diagnostic has no concrete
 input to replay. Inspect the linked contracts before changing the caller.
 When `result.replay.saved` is true, run `result.replay.argv` as an argument
-list, for example `gilt prove /work/example.gilt --json --modular`. The CLI
-also runs examples. If the file differs on disk, save and verify again.
+list. Project replay uses `gilt verify src/main.gilt --json` with the
+project's trusted contract. Standalone replay uses `gilt prove example.gilt
+--json`. Both commands add `--modular` for modular proofs. The CLI also
+runs examples. If the file differs on disk, save and verify again.
 
 ## Native programs with runtime checks
 

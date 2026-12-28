@@ -45,7 +45,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "verify",
-        "--changed-since REF --reviewed-comments REF --trusted-ref REF",
+        "--changed-since REF --reviewed-comments REF --trusted-ref REF --modular",
         "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
     ),
     ("doc", "", "Print module and function documentation."),
@@ -514,7 +514,12 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let mut filtered = 0;
     let mut complete = true;
     let mut benchmarks = bench::Suite::new(o, cmd == "bench")?;
-    let mut verifier = symbolic::Verifier::new(&symbolic::solver_path());
+    let solver = symbolic::solver_path();
+    let mut verifier = if o.has("--modular") {
+        symbolic::Verifier::modular(&solver)
+    } else {
+        symbolic::Verifier::new(&solver)
+    };
     for file in files {
         let name = file
             .strip_prefix(&root)?
