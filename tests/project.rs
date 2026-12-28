@@ -616,12 +616,12 @@ fn signed_temperature_rejects_unsupported_proofs_and_targets() {
     let source = "fn read(x: int8) -> i8 { x } test cold { read(-128) == -128 }";
     fs::write(dir.join("read.gilt"), source).unwrap();
     run(dir, "test read.gilt", 0);
-    run(dir, "baseline read.gilt --out reviewed.json", 0);
+    fs::write(dir.join("reviewed.gilt"), "fn read(x: i8) -> i8 { x }").unwrap();
     for args in [
         "prove read.gilt --json",
-        "build read.gilt --baseline reviewed.json --target native --out app",
-        "build read.gilt --baseline reviewed.json --target web --out app",
-        "build read.gilt --baseline reviewed.json --target wasm --out app",
+        "build read.gilt --baseline reviewed.gilt --target native --out app",
+        "build read.gilt --baseline reviewed.gilt --target web --out app",
+        "build read.gilt --baseline reviewed.gilt --target wasm --out app",
     ] {
         let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
         let error = &report["diagnostics"][0];
