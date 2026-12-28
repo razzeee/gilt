@@ -103,6 +103,86 @@ fn browser_json_rejects_malformed_declarations_before_emission() {
 }
 
 #[test]
+#[ignore = "requires Z3"]
+fn browser_review_preserves_response_shapes_and_transition_contracts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let policy = "fn accept(ticket:u8, current:u8)->bool ensures result == (ticket == current); { ticket == current }";
+    let view = "json page = { hits: list(3, { id: u64, title: optional nullable string(8) }) };";
+    fs::write(dir.join("policy.gilt"), policy).unwrap();
+    fs::write(dir.join("view.gilt"), view).unwrap();
+    let review = run(&[
+        "baseline",
+        "policy.gilt",
+        "--view",
+        "view.gilt",
+        "--out",
+        "base",
+    ]);
+    assert!(review.status.success(), "{review:?}");
+    let trusted = fs::read(dir.join("base")).unwrap();
+    let build = |view_args: &[&str]| {
+        let mut args = vec![
+            "build",
+            "policy.gilt",
+            "--baseline",
+            "base",
+            "--target",
+            "web",
+            "--out",
+            "app",
+        ];
+        args.extend_from_slice(view_args);
+        run(&args)
+    };
+    let bindings = ["--view", "view.gilt"];
+    for (before, after) in [
+        ("u64", "u8"),
+        ("id:", "key:"),
+        ("list(3", "list(4"),
+        ("string(8)", "string(9)"),
+        ("optional ", ""),
+        ("nullable ", ""),
+        ("page", "other"),
+    ] {
+        fs::write(dir.join("view.gilt"), view.replace(before, after)).unwrap();
+        let rejected = build(&bindings);
+        assert!(!rejected.status.success(), "{before}");
+        let error = String::from_utf8_lossy(&rejected.stderr);
+        assert!(
+            error.contains("contract-changed") && error.contains("view.gilt"),
+            "{error}"
+        );
+        assert_eq!(fs::read(dir.join("base")).unwrap(), trusted);
+        assert!(!dir.join("app").exists());
+    }
+    assert!(!build(&[]).status.success());
+    fs::write(dir.join("view.gilt"), view).unwrap();
+    fs::write(
+        dir.join("policy.gilt"),
+        policy.replace("result == (ticket == current)", "true"),
+    )
+    .unwrap();
+    let weakened = build(&bindings);
+    assert!(!weakened.status.success());
+    let report: Value = serde_json::from_slice(&weakened.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "contract-changed");
+    assert_eq!(fs::read(dir.join("base")).unwrap(), trusted);
+    assert!(!dir.join("app").exists());
+    fs::write(dir.join("policy.gilt"), policy).unwrap();
+    let accepted = build(&bindings);
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(fs::read(dir.join("base")).unwrap(), trusted);
+}
+
+#[test]
 #[ignore = "requires Z3 and Node"]
 fn browser_json_decodes_exact_immutable_records() {
     let temp = tempfile::tempdir().unwrap();
