@@ -34,8 +34,20 @@ test distinct { code(Underflow(7)) != code(Overflow(7)) }
 Run `gilt samples inventory.gilt` to check that the cases keep their
 identity when their payloads are equal. Add `Locked` to the enum and
 run the command again. The diagnostic names the missing arm.
-The production interpreter supports named enums with scalar payloads.
-Symbolic proofs, exports and the standalone compiler do not.
+
+Remove `Locked`, insert this block before `fn code` and rerun
+`gilt samples inventory.gilt`:
+
+```gilt
+record Item { count: u8 }
+fn reply(x: Result<Item, InventoryError>) -> Option<Result<Item, InventoryError>> {
+    Some(x)
+}
+test preserved { reply(Err(Underflow(7))) == Some(Err(Underflow(7))) }
+```
+
+This checks that the nested result preserves the error case and its value.
+Symbolic proofs, exports and the standalone compiler do not support nested values.
 
 ## Choose type checking or exhaustive checking
 

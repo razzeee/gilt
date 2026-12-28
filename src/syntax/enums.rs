@@ -6,6 +6,8 @@ use std::sync::Arc;
 pub struct EnumDecl {
     pub name: String,
     pub start: usize,
+    pub end: usize,
+    pub builtin: bool,
     pub variants: Vec<Arc<Variant>>,
 }
 
@@ -28,11 +30,12 @@ impl Program {
             ));
         }
         if let Some(decl) = self.enums.first() {
+            let kind = if decl.builtin { "nested type" } else { "enum" };
             return Err(Diagnostic::new(
                 "unsupported",
-                format!("{operation} does not support enum `{}`", decl.name),
+                format!("{operation} does not support {kind} `{}`", decl.name),
                 decl.start,
-                decl.start + decl.name.len(),
+                decl.end,
             ));
         }
         Ok(())
@@ -147,21 +150,91 @@ impl serde::Serialize for Case {
 }
 
 impl Parser<'_> {
+    pub(super) fn declare_types(&mut self) -> Result<(), Diagnostic> {
+        let mut names = BTreeSet::new();
+        while self.at("record") || self.at("enum") {
+            let record = self.take().text == "record";
+            let start = self.token().start;
+            let name = self.name()?;
+            if matches!(name.as_str(), "Result" | "Option") || !names.insert(name.clone()) {
+                return Err(Diagnostic::new(
+                    "name",
+                    format!("duplicate type `{name}`"),
+                    start,
+                    start + name.len(),
+                ));
+            }
+            if record {
+                self.records.push(super::Record {
+                    name,
+                    start,
+                    uses: vec![],
+                    fields: vec![],
+                });
+            } else {
+                self.enums.push(EnumDecl {
+                    end: start + name.len(),
+                    name,
+                    start,
+                    builtin: false,
+                    variants: vec![],
+                });
+            }
+            self.expect("{")?;
+            while !self.at("}") && !self.at("") {
+                self.take();
+            }
+            self.expect("}")?;
+        }
+        self.index = 0;
+        Ok(())
+    }
+
+    pub(super) fn nested_union(&mut self, start: usize, first: Type, second: Option<Type>) -> Type {
+        let display = |ty: Type| match ty {
+            Type::Record(id) => self.records[id].name.clone(),
+            _ => ty.display_name(&self.enums),
+        };
+        let (name, cases) = match second {
+            Some(e) => (
+                format!("Result<{}, {}>", display(first), display(e)),
+                [("Ok", Some(first)), ("Err", Some(e))],
+            ),
+            None => (
+                format!("Option<{}>", display(first)),
+                [("None", None), ("Some", Some(first))],
+            ),
+        };
+        if let Some(id) = self.enums.iter().position(|d| d.name == name) {
+            return Type::Enum(id);
+        }
+        let owner = self.enums.len();
+        let variants = cases
+            .into_iter()
+            .enumerate()
+            .map(|(tag, (name, payload))| {
+                Arc::new(Variant {
+                    owner,
+                    tag,
+                    name: name.into(),
+                    payload,
+                })
+            })
+            .collect();
+        self.enums.push(EnumDecl {
+            name,
+            start,
+            end: self.tokens[self.index - 1].end(),
+            builtin: true,
+            variants,
+        });
+        Type::Enum(owner)
+    }
+
     pub(super) fn enum_decl(&mut self) -> Result<(), Diagnostic> {
         self.expect("enum")?;
-        let start = self.token().start;
         let name = self.name()?;
-        if matches!(name.as_str(), "Result" | "Option")
-            || self.enums.iter().any(|d| d.name == name)
-            || self.record_id(&name).is_some()
-        {
-            return Err(Diagnostic::new(
-                "name",
-                format!("duplicate type `{name}`"),
-                start,
-                start + name.len(),
-            ));
-        }
+        let owner = self.enums.iter().position(|d| d.name == name).unwrap();
         self.expect("{")?;
         let mut variants = Vec::new();
         let mut seen = BTreeSet::new();
@@ -178,14 +251,14 @@ impl Parser<'_> {
             }
             let payload = if self.at("(") {
                 self.take();
-                let ty = self.scalar()?;
+                let ty = self.ty()?;
                 self.expect(")")?;
-                Some(ty.into())
+                Some(ty)
             } else {
                 None
             };
             variants.push(Arc::new(Variant {
-                owner: self.enums.len(),
+                owner,
                 tag: variants.len(),
                 name,
                 payload,
@@ -199,11 +272,7 @@ impl Parser<'_> {
             return Err(self.error(format!("enum `{name}` needs at least one case")));
         }
         self.expect("}")?;
-        self.enums.push(EnumDecl {
-            name,
-            start,
-            variants,
-        });
+        self.enums[owner].variants = variants;
         Ok(())
     }
 }

@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Construct named inventory items; 02: Match a typed inventory error
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Round-trip an item or typed error inside nested values. Equality respects nominal type, field values and case identity.
-- [ ] Reject an unsupported comparison and a cyclic by-value layout. Name the declarations forming the cycle.
+- [x] Round-trip an item or typed error inside nested values. Equality respects nominal type, field values and case identity.
+- [x] Reject an unsupported comparison and a cyclic by-value layout. Name the declarations forming the cycle.

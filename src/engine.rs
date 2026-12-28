@@ -186,23 +186,22 @@ fn infer(
             Type::Bool
         }
         Kind::Binary(op, a, b) => {
-            let ty = merge(
-                infer(a, env, program, spec, None)?,
-                infer(b, env, program, spec, None)?,
-            )
-            .ok_or_else(mismatch)?;
-            if matches!(ty, Type::Record(_)) {
+            let lhs = infer(a, env, program, spec, None)?;
+            let composite = matches!(lhs, Type::Record(_) | Type::Enum(_));
+            let rhs = infer(b, env, program, spec, composite.then_some(lhs))?;
+            let ty = merge(lhs, rhs).ok_or_else(mismatch)?;
+            if composite && !matches!(op.as_str(), "==" | "!=") {
                 return Err(error(
                     expr,
                     "type",
-                    "select a field before comparing or computing with records",
+                    "records and enums support only == and !=",
                 ));
             }
-            if ty.tagged() {
+            if ty.cases().is_some() {
                 return Err(error(
                     expr,
                     "type",
-                    "use match to inspect an enum, Option or Result",
+                    "use match to inspect a scalar Option or Result",
                 ));
             }
             match op.as_str() {
@@ -244,7 +243,9 @@ fn infer(
     };
     if let Some(expected) = expected
         && expected != ty
-        && matches!((expected, ty), (Type::Record(_), _) | (_, Type::Record(_)))
+        && [expected, ty]
+            .iter()
+            .any(|t| matches!(t, Type::Record(_) | Type::Enum(_)))
     {
         let name = |t: Type| match t {
             Type::Record(id) => program.records[id].name.clone(),
