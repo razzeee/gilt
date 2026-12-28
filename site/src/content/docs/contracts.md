@@ -77,5 +77,35 @@ forever when started at zero. Try to name a wrong implementation that
 would still pass your contract. Add a requirement or an independent example
 that rules it out.
 
+Save this withdrawal as `debit.gilt`:
+
+```text
+fn debit(balance: u64, amount: u64) -> u64
+    ensures result <= balance;
+{
+    0
+}
+```
+
+Run `gilt contract-quality debit.gilt` with the Rust compiler and Z3.
+For each function, gilt looks for one admitted input with two different
+results. It checks both against every `ensures` clause. For example, a
+withdrawal of 30 from 100 permits both 0 and 70. Z3 can choose another
+example. Change the body to `balance` and run the command again. The
+contract still permits the same answers.
+
+Replace the `ensures` clause with this rule:
+
+```text
+ensures result == (if amount <= balance { balance - amount } else { balance });
+```
+
+Now the only permitted balance for that withdrawal is 70. Run
+`gilt contract-quality debit.gilt --json` again. `no-pair` rules out
+two distinct results but leaves open whether every input has an answer.
+`multiple` is advisory. A timeout or failed replay reports `incomplete`
+and exits with status 1. Run `gilt prove debit.gilt` to see why the
+unchanged balance fails the new rule.
+
 See the [scalar language reference](https://github.com/razzeee/gilt/blob/main/docs/language.md)
 for arithmetic, evaluation order and type rules.

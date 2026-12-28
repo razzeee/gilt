@@ -278,6 +278,59 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     Ok(report.status == "passed")
 }
 
+fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    use symbolic::quality::{Outcome, analyze};
+    let (file, json) = match args {
+        [file] => (file, false),
+        [file, flag] if flag == "--json" => (file, true),
+        _ => return Err("usage: gilt contract-quality FILE [--json]".into()),
+    };
+    let source = fs::read_to_string(file)?;
+    let (functions, diagnostics) = match analyze(&source, &symbolic::solver_path()) {
+        Ok(findings) => (findings, vec![]),
+        Err(error) => (vec![], vec![error]),
+    };
+    let complete = diagnostics.is_empty()
+        && functions
+            .iter()
+            .all(|f| !matches!(f.outcome, Outcome::Incomplete { .. }));
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "source": file, "status": if complete { "complete" } else { "incomplete" },
+                "functions": functions, "diagnostics": diagnostics
+            })
+        );
+    } else {
+        for diagnostic in diagnostics {
+            show_diagnostic(file, &source, &diagnostic, "error");
+        }
+        for f in functions {
+            print!("{}: ", f.name);
+            match f.outcome {
+                Outcome::Multiple { inputs, results } => println!(
+                    "multiple results {} for inputs {} (both replayed)",
+                    serde_json::to_string(&results)?,
+                    serde_json::to_string(&inputs)?
+                ),
+                Outcome::NoPair => println!("no pair of distinct results; existence unchecked"),
+                Outcome::Incomplete { reason } => println!("incomplete: {reason}"),
+            }
+            for clause in f.clauses {
+                println!(
+                    "  {file}: bytes {}..{}: {} {}",
+                    clause.start,
+                    clause.end,
+                    clause.kind,
+                    &source[clause.start..clause.end]
+                );
+            }
+        }
+    }
+    Ok(complete)
+}
+
 fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args == ["--version"] || args == ["-V"] {
@@ -318,6 +371,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         println!(
+            "  gilt contract-quality <file> [--json]  Seek two legal results for one input with Z3"
+        );
+        println!(
             "\n  gilt obligation <file> --function NAME --baseline <trusted-file> (--out <new-file> | --check <bundle> | --generate <new-certificate> | --replay <certificate>) [--json]"
         );
         println!(
@@ -330,6 +386,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private cache directory. GILT_NATIVE_CACHE_BYTES limits retained entries to 64 MiB by default. Set GILT_PROFILE to an existing directory to record reuse and retained bytes.\nOn Linux and macOS, set GILT_PROOF_CACHE to an absolute, trusted private directory to reuse successful build proofs."
         );
         return Ok(true);
+    }
+    if args[0] == "contract-quality" {
+        return run_quality(&args[1..]);
     }
     if args[0] == "obligation" {
         return symbolic::obligation::run(&args[1..]);

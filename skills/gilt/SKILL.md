@@ -412,6 +412,10 @@ all slice blocks end before writing through the owner.
 `--verify` checks dynamic ranges, overlap, index bounds and byte writes.
 Runtime checks remain.
 
+- With the Rust compiler and Z3, run `gilt contract-quality FILE --json`
+  to look for two legal results for one input. `multiple` shows both
+  results after replay against the contract. `no-pair` leaves existence
+  unchecked. Treat `incomplete` as unresolved. Check the body separately.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
