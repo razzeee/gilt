@@ -326,10 +326,7 @@ impl Parser<'_> {
             if i > 0 {
                 name.push_str(", ");
             }
-            match ty {
-                Type::Record(id) => name.push_str(&self.records[id].name),
-                _ => name.push_str(&ty.display_name(&self.enums)),
-            }
+            name.push_str(&ty.source_name(&self.records, &self.enums));
             if name.len() > 4096 {
                 return Err(Diagnostic::new(
                     "type",

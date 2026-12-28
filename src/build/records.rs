@@ -47,6 +47,7 @@ impl Emitter<'_> {
                 }
                 1
             }
+            Type::U16 => return Err("unsupported native v2 type `u16`".into()),
             Type::Int => return Err("unsupported native v2 specification integer".into()),
             Type::Enum(_) | Type::Option(_) | Type::Result(..) => {
                 let mut size = 1;

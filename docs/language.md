@@ -3,15 +3,20 @@
 Use `.gilt` for new gilt source files. The compiler also reads `.proof`
 files. Both extensions use the same semantics and protected contracts.
 
-In pure type positions, both compilers accept `byte` and `uint8`
-as `u8`, and `uint64` as `u64`. This includes `Option` and `Result` payloads.
-Formatting and contract snapshots use the short names. Changing only the
+In pure type positions, both compilers accept `byte` and `uint8` as `u8`
+and `uint64` as `u64`. The production compiler also accepts `uint16` as
+`u16`. These aliases apply to `Option` and `Result` payloads.
+Formatting and contract snapshots use the short names. If a record or enum
+is named `u16`, the formatter keeps `uint16` for the integer. Changing only the
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
-Pure functions accept and return `u8`, `u64`, `bool`, `Option<T>` and
-`Result<T, E>`. They support executable tests and contracts. A bounded checked-C
-backend now supports exhaustive native validation for finite entry domains; see
+Pure functions accept and return `u8`, `u16`, `u64`, `bool`, `Option<T>` and
+`Result<T, E>`. They support executable tests and contracts. Use `u16` for
+values from 0 through 65535 in interpreted examples and exhaustive checks.
+Symbolic proof and compiled targets do not support `u16` yet.
+A bounded checked-C backend supports exhaustive native validation for
+finite entry domains. See
 `native-validation.md`. Pure functions have no I/O or mutable ownership.
 The [native program dialect](../skills/gilt/SKILL.md#native-programs-with-runtime-checks)
 supports file I/O and scoped byte slices. `buf[start,count]` evaluates both
@@ -98,7 +103,7 @@ specification values.
 Both branches are type checked; only the selected branch executes. `&&` and `||`
 short-circuit. Unsuffixed integer literals acquire their width from an enclosing
 return type, call parameter, or other operand. Numeric expressions with no such
-context default to `u8`. There are no implicit conversions between `u8`, `u64`,
+context default to `u8`. There are no implicit conversions between `u8`, `u16`, `u64`,
 and booleans; arithmetic mixing different concrete widths is rejected.
 
 Calls between functions form an acyclic graph with at most 64 edges on a
@@ -370,8 +375,8 @@ Tests are statically checked even when not executed.
 ### Exhaustive (`check`, `test`)
 
 The enumerator visits the complete Cartesian product of each function's input
-types. `u8` has 256 values and `bool` has two. A union adds the sizes of its
-cases, counting `None` once. Zero-argument functions have one
+types. `u8` has 256 values, `u16` has 65,536 and `bool` has two. A union
+adds the sizes of its cases, counting `None` once. Zero-argument functions have one
 assignment. More than 65,536 combinations, including any `u64` parameter, is
 inconclusive and makes the command fail. The limit applies before filtering by
 preconditions. There is no sampling.
