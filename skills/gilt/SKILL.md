@@ -249,8 +249,10 @@ and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
 accepts `u16` and its alias `uint16`. Run
 `gilt fmt` to restore the short names. It keeps `uint16` when a record or
 enum is named `u16`. `boolean` is an identifier.
-Use `u16` for interpreted examples and exhaustive checks only. One `u16`
-input uses all 65,536 assignments before preconditions apply.
+One `u16` input uses all 65,536 exhaustive assignments before preconditions
+apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
+but guard `length + 1` with `length < 65535` in a `u16` body or when passing
+the sum to a `u16` parameter. Compiled targets do not support `u16`.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -535,7 +537,7 @@ adds a newline. Test actual stdout and error exits independently.
 Use the production compiler with Z3 for `gilt induction FILE --json`.
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions and `step(state, event)` as the next state. Use
-nonrecursive functions and `bool`, `u8` or `u64` states and events. Review the
+nonrecursive functions and `bool`, `u8`, `u16` or `u64` states and events. Review the
 predicates independently. The command trusts the policy in this file.
 
 Require both `initial` and `step` to pass. Check the counterexample before

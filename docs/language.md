@@ -13,8 +13,9 @@ as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `u8`, `u16`, `u64`, `bool`, `Option<T>` and
 `Result<T, E>`. They support executable tests and contracts. Use `u16` for
-values from 0 through 65535 in interpreted examples and exhaustive checks.
-Symbolic proof and compiled targets do not support `u16` yet.
+values from 0 through 65535 in interpreted examples, exhaustive checks and
+symbolic proofs. Contracts can compute larger sums, but a call to a `u16`
+parameter must pass a value in range. Compiled targets do not support `u16`.
 A bounded checked-C backend supports exhaustive native validation for
 finite entry domains. See
 `native-validation.md`. Pure functions have no I/O or mutable ownership.
