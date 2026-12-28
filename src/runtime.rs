@@ -248,6 +248,43 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
     Ok(body)
 }
 
+pub(crate) fn reserved_variable(name: &str) -> bool {
+    matches!(
+        name,
+        "let"
+            | "bytes"
+            | "slice"
+            | "if"
+            | "else"
+            | "while"
+            | "lines"
+            | "matching"
+            | "files"
+            | "document"
+            | "json"
+            | "json_kind"
+            | "json_size"
+            | "json_bits"
+            | "json_hash"
+            | "json_emit"
+            | "hex"
+            | "wrapping_add"
+            | "path"
+            | "matches"
+            | "line_number"
+            | "write"
+            | "print"
+            | "emit"
+            | "assert"
+            | "length"
+            | "arg"
+            | "arg_is"
+            | "byte"
+            | "find"
+            | "program"
+    )
+}
+
 impl Parser<'_> {
     fn error(&self, msg: &str) -> Diagnostic {
         let t = &self.tokens[self.i];
@@ -522,40 +559,7 @@ Walk tree=walk({i}ULL);
             let name = self.peek().to_owned();
             if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 || self.vars.contains_key(&name)
-                || matches!(
-                    name.as_str(),
-                    "let"
-                        | "bytes"
-                        | "slice"
-                        | "if"
-                        | "else"
-                        | "while"
-                        | "lines"
-                        | "matching"
-                        | "files"
-                        | "document"
-                        | "json"
-                        | "json_kind"
-                        | "json_size"
-                        | "json_bits"
-                        | "json_hash"
-                        | "json_emit"
-                        | "hex"
-                        | "wrapping_add"
-                        | "path"
-                        | "matches"
-                        | "line_number"
-                        | "write"
-                        | "print"
-                        | "emit"
-                        | "assert"
-                        | "length"
-                        | "arg"
-                        | "arg_is"
-                        | "byte"
-                        | "find"
-                        | "program"
-                )
+                || reserved_variable(&name)
             {
                 return Err(self.error("expected a fresh variable name"));
             }

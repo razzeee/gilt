@@ -17,6 +17,86 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Verify an edit in Neovim
+
+Start `gilt lsp` over standard input and output for `.gilt` and legacy
+`.proof` files. Opening or editing a file checks syntax and types. Only
+an explicit `gilt/verify` request starts a proof. If your client only
+supports standard LSP requests, save the file and run `gilt verify` in
+the project or `gilt prove FILE` for a standalone source.
+
+With Neovim 0.11, put `gilt` and `z3` on your `PATH`. Save this as
+`repair.lua` beside the directory you will create. It adds `:GiltVerify`
+to the current buffer and shows the first diagnostic for that revision.
+
+```lua
+local buf = vim.api.nvim_get_current_buf()
+local id = vim.lsp.start({
+  name = "gilt",
+  cmd = { "gilt", "lsp" },
+  root_dir = vim.fs.root(buf, "gilt.json"),
+  handlers = {
+    ["gilt/verificationInvalidated"] = function()
+      print("Verification expired. Run :GiltVerify again.")
+    end,
+  },
+})
+
+vim.api.nvim_buf_create_user_command(buf, "GiltVerify", function()
+  local client = vim.lsp.get_client_by_id(id)
+  local doc = vim.lsp.util.make_text_document_params(buf)
+  doc.version = vim.lsp.util.buf_versions[buf]
+  client:request("gilt/verify", { textDocument = doc }, function(err, result)
+    if vim.api.nvim_get_current_buf() ~= buf or
+        vim.lsp.util.buf_versions[buf] ~= doc.version then return end
+    if err then print(err.message); return end
+    local status = result.status
+    local d = result.diagnostics[1]
+    if d and d.code == "solver" then status = "verification unavailable" end
+    local msg = ("%s: %s (%s, %s, v%d)"):format(
+      result.scope, status, result.proofMode, result.protection, doc.version)
+    if d then msg = msg .. "\n" .. d.message end
+    if d and d.counterexample then
+      msg = msg .. "\n" .. vim.json.encode(d.counterexample)
+    end
+    print(msg)
+  end, buf)
+end, {})
+```
+
+```sh
+gilt init repair
+nvim --clean repair/src/main.gilt -c 'luafile repair.lua'
+```
+
+1. Put the cursor on `x` in the body of `matches_byte`. Press `CTRL-]`
+   to jump to the parameter and `K` to see its type, `u8`.
+2. Change only the body to `(x == 8)`. Run `:GiltVerify` without saving.
+   The postcondition fails for `x` equal to `7` or `8`.
+3. Restore `(x == 7)` and run `:GiltVerify` again. `proved` with `inline`
+   and `project` means the document's functions meet the saved project
+   contract. Save and run `gilt verify repair/src/main.gilt` to check
+   formatting, lint and examples too.
+
+Without Z3, the same jump still works. `:GiltVerify` reports verification
+unavailable. Install Z3 and restart the client if its `PATH` changed.
+`checked` means there were no functions to prove. `incomplete` means the
+solver could not decide. Neither result proves the contract.
+
+### Navigation and rename
+
+Use definition, references and hover for functions, parameters and match
+bindings. In a `program`, you can inspect locals, arrays and byte slices.
+Hover distinguishes a buffer owner from a borrow. The editor proof request
+does not support runtime programs or views.
+
+Definition and references follow direct imports in `modules.json`, including
+unsaved provider edits. Edition 1 sources remain independent. For a workspace
+rename, open every file that needs an edit and use a client that can apply
+versioned edits in one transaction. Preview the changes before applying
+them. If rename is unavailable, inspect references manually. The server
+leaves trusted contracts and examples unchanged. Review those separately.
+
 ## Replay a Boolean contract offline
 
 The Rust compiler can check a single call-free Boolean function without
@@ -1310,6 +1390,11 @@ gilt test --exact src/main.gilt::seven
 
 Use `gilt test --failed` to rerun failures from the last completed
 selection. Run `gilt verify` without a path for a full project check.
+
+Run `gilt verify src/main.gilt --modular --json` to check one file against
+its project contract and prove calls using the callees' contracts. Omit
+`--modular` to inline calls. Both modes also check formatting, lint and
+examples.
 
 Passing a file directly to `gilt check` or `gilt test` selects the older
 single-file behavior, which includes exhaustive checks. Use

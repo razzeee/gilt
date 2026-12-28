@@ -219,6 +219,52 @@ signature requires no caller checks. For a single check, run
 `second/gilt workspace modules.json </dev/null`. Require `typechecked: true`
 and exit 0.
 
+## Verify an open document
+
+Start `gilt lsp` over stdio for `.gilt` and `.proof`. Send full documents
+on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
+is UTF-16. Use definition and references for parameters, match bindings,
+runtime locals and direct imports in `modules.json`. Edition 1 sources
+remain independent. Check `prepareRename` before requesting edits and
+reject stale document versions. Workspace rename requires all affected
+files open, `workspace.workspaceEdit.documentChanges` and `failureHandling`
+set to `transactional` or `textOnlyTransactional`. Review contract changes
+separately.
+
+The server publishes syntax and type diagnostics on open and edit. Check
+`capabilities.experimental.giltVerify` before requesting a proof. To prove
+the functions in an unsaved document, send a `gilt/verify` request with
+`{"textDocument":{"uri":"file:///example.gilt","version":2},"proofMode":"inline"}`.
+Use the open document's exact version. The default mode is `inline`.
+Use `modular` to check calls against their contracts.
+
+Only `status: "proved"` establishes a proof. `checked` means there were
+no functions to prove. Read `report.diagnostics` for failures and incomplete
+proofs. In an edition 1 project, `protection: "project"` checks the
+document against its saved contract. `report.baseline_sha256` identifies
+the selected contract. Save the manifest and trusted inputs before you
+verify. Missing or unsaved project inputs block the proof. Other documents
+use `protection: "unprotected"`. A missing Z3 executable returns `blocked`
+with diagnostic code `solver`. Navigation still works. `incomplete` means
+the solver could not decide. Runtime programs and views are `unsupported`
+by this request. The server proves only the document's
+functions. It does not prove imported calls or run examples.
+
+Keep only the latest request's result. Clear it on edit or close and
+when `gilt/verificationInvalidated` names its `textDocument`. Changes to
+imports, configuration or trusted inputs cancel a pending proof with
+error `-32801`.
+
+Use `result.diagnostics` for the expression, source range and related
+contracts. Its `counterexample` keeps integers as decimal strings, including
+`18446744073709551615`. A `contract-insufficient` diagnostic has no concrete
+input to replay. Inspect the linked contracts before changing the caller.
+When `result.replay.saved` is true, run `result.replay.argv` as an argument
+list. Project replay uses `gilt verify src/main.gilt --json` with the
+project's trusted contract. Standalone replay uses `gilt prove example.gilt
+--json`. Both commands add `--modular` for modular proofs. The CLI also
+runs examples. If the file differs on disk, save and verify again.
+
 ## Native programs with runtime checks
 
 `files(1, 8)` requests eight OpenMP workers for independent files.

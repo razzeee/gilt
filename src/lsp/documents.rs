@@ -1,0 +1,83 @@
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub(super) enum Project<'a> {
+    Independent(&'a Path),
+    Modules(&'a Path),
+    Standalone,
+}
+
+pub(super) fn project<'a>(
+    file: &'a Path,
+    open: &Open,
+    mut missing: impl FnMut(PathBuf),
+) -> std::io::Result<Project<'a>> {
+    let mut workspace = None;
+    for root in file.ancestors().skip(1) {
+        let manifest = root.join("gilt.json");
+        if open.contains_key(&manifest) || manifest.try_exists()? {
+            return Ok(Project::Independent(root));
+        }
+        missing(manifest);
+        if workspace.is_none() {
+            let modules = root.join("modules.json");
+            if open.contains_key(&modules) || modules.try_exists()? {
+                workspace = Some(root);
+            } else {
+                missing(modules);
+            }
+        }
+        if root.join(".git").exists() {
+            break;
+        }
+    }
+    Ok(workspace.map_or(Project::Standalone, Project::Modules))
+}
+
+pub(super) struct Document {
+    pub version: i64,
+    pub text: String,
+}
+
+pub(super) type Documents = BTreeMap<String, Document>;
+
+#[derive(Clone, Copy)]
+pub(super) struct OpenFile<'a> {
+    pub uri: &'a str,
+    pub document: &'a Document,
+}
+
+pub(super) type Open<'a> = BTreeMap<PathBuf, OpenFile<'a>>;
+
+pub(super) fn by_path(documents: &Documents) -> Option<Open<'_>> {
+    let mut open = Open::new();
+    for (uri, document) in documents {
+        if let Some(path) = file_path(uri)
+            && open.insert(path, OpenFile { uri, document }).is_some()
+        {
+            return None;
+        }
+    }
+    Some(open)
+}
+
+pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
+    let path = uri.strip_prefix("file://")?;
+    if !path.starts_with('/') || path.contains(['?', '#']) {
+        return None;
+    }
+    let mut bytes = path.bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        decoded.push(if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            byte
+        });
+    }
+    Some(PathBuf::from(String::from_utf8(decoded).ok()?))
+}

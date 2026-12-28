@@ -409,7 +409,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         return Ok(true);
     }
     if args == ["lsp"] {
-        lsp::serve(io::stdin().lock(), io::stdout().lock())?;
+        lsp::serve(io::stdin().lock(), io::stdout())?;
         return Ok(true);
     }
     if args[0] == "native-check" {

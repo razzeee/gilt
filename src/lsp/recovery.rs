@@ -1,4 +1,7 @@
-use super::{BTreeMap, Value, io, json, position};
+#[cfg(test)]
+use super::position;
+use super::{io, syntax};
+use std::collections::BTreeMap;
 use tree_sitter::{InputEdit, Parser, Point, Tree};
 
 unsafe extern "C" {
@@ -70,22 +73,61 @@ impl Index {
         self.trees.remove(uri);
     }
 
-    pub(super) fn symbols(&self, uri: &str, source: &str) -> Option<Vec<Value>> {
+    pub(super) fn recover(&self, uri: &str, source: &str) -> Option<String> {
         let root = self.trees.get(uri)?.root_node();
         let mut cursor = root.walk();
-        Some(root.named_children(&mut cursor).filter_map(|node| {
-            if node.kind() != "function_definition" || node.has_error() {
-                return None;
+        let mut recovered: Vec<_> = source
+            .bytes()
+            .map(|b| if b == b'\n' { b } else { b' ' })
+            .collect();
+        for node in root.named_children(&mut cursor) {
+            let range = node.byte_range();
+            if node.has_error() {
+                recover_declarations(&source[range.clone()], &mut recovered[range]);
+            } else if matches!(node.kind(), "function_definition" | "test_definition") {
+                recovered[range.clone()].copy_from_slice(&source.as_bytes()[range]);
             }
-            let name = node.child_by_field_name("name")?;
-            let body = node.child_by_field_name("body")?;
-            Some(json!({
-                "kind": 12, "name": source[name.byte_range()],
-                "detail": source[name.end_byte()..body.start_byte()].trim_end(),
-                "range": {"start": position(source, node.start_byte()), "end": position(source, node.end_byte())},
-                "selectionRange": {"start": position(source, name.start_byte()), "end": position(source, name.end_byte())}
-            }))
-        }).collect())
+        }
+        String::from_utf8(recovered).ok()
+    }
+
+    #[cfg(test)]
+    fn symbols(&self, uri: &str, source: &str) -> Option<Vec<super::Value>> {
+        let program = syntax::parse(&self.recover(uri, source)?).ok()?;
+        Some(super::navigation::symbols(
+            &program,
+            source,
+            super::Encoding::Utf16,
+        ))
+    }
+}
+
+fn recover_declarations(mut text: &str, mut output: &mut [u8]) {
+    while !text.is_empty() {
+        let (tokens, next) = match syntax::tokenize(text, false, false) {
+            Ok(tokens) => (tokens, text.len()),
+            Err(error) => {
+                let prefix = &text[..error.start];
+                let Ok(tokens) = syntax::tokenize(prefix, false, false) else {
+                    break;
+                };
+                (tokens, text.ceil_char_boundary(error.end))
+            }
+        };
+        let mut start = None;
+        for token in tokens {
+            if matches!(token.text, "fn" | "test" | "") {
+                if let Some(begin) = start {
+                    let range = begin..token.start;
+                    if syntax::parse(&text[range.clone()]).is_ok() {
+                        output[range.clone()].copy_from_slice(&text.as_bytes()[range]);
+                    }
+                }
+                start = Some(token.start);
+            }
+        }
+        text = &text[next..];
+        output = &mut output[next..];
     }
 }
 

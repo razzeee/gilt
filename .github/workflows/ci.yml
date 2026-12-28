@@ -28,6 +28,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked -- --include-ignored
       - run: cargo test --locked --features editor --lib lsp::recovery
+      - run: cargo test --locked --features editor --test navigation
       - run: python scripts/branch_repair.py target/debug/gilt
       - run: python bootstrap/generate.py target/debug/gilt --check
       - run: cargo run --locked -- test examples/counter.proof --json

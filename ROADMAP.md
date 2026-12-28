@@ -8,7 +8,8 @@
 - Native programs support [scoped byte slices](examples/split_buffer.gilt)
   with dynamic bounds. Numeric programs can prove loop invariants and
   termination. File and JSON operations still rely on runtime checks.
-- `gilt lsp` supports function navigation and rename within one document.
+- `gilt lsp` navigates local bindings and direct imports, supports rename
+  and [checks an unsaved repair](site/src/content/docs/commands.md#verify-an-edit-in-neovim) on request.
   `gilt workspace` rechecks modules after explicit change notifications.
 - The [bootstrap compiler](bootstrap/compiler.gilt) rebuilds itself and
   compiles the [pure scanner rules](bootstrap/rules.gilt). A previous
@@ -30,7 +31,6 @@
    Follow the [type spelling experiment](docs/paper-priorities.md#type-names)
    with counterbalanced trials once approved.
 3. Add browser strings, typed JSON decoding and more DOM operations.
-   Extend editor support to local bindings, imports and proof feedback.
 
 ## Compiler and distribution
 

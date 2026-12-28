@@ -1,5 +1,10 @@
 use serde_json::{Value, json};
 
+#[path = "navigation/imports.rs"]
+mod imports;
+#[path = "navigation/runtime.rs"]
+mod runtime;
+
 #[test]
 fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
     let source = "// 🦀 Some(true)\nfn Some(x:bool)->bool{x}\nfn wrap(Some:bool)->bool ensures Some(result); { ((Some(Some))) }\nfn lift(x:bool)->Option<bool>{Some(x)}\ntest example {Some(true)}";
@@ -28,22 +33,11 @@ fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
         json!({"method":"shutdown","id":10}),
         json!({"method":"exit"}),
     ]);
-    let mut input = Vec::new();
-    for message in messages {
-        let body = message.to_string();
-        input.extend(format!("Content-Length: {}\r\n\r\n{body}", body.len()).bytes());
-    }
-    let mut output = Vec::new();
-    gilt::lsp::serve(&input[..], &mut output).unwrap();
-    let output = String::from_utf8(output).unwrap();
-    let results: Vec<_> = output
-        .split("Content-Length: ")
-        .skip(1)
-        .map(|part| serde_json::from_str::<Value>(part.split_once("\r\n\r\n").unwrap().1).unwrap())
-        .filter(|m| m.get("id").is_some())
-        .map(|m| m["result"].clone())
-        .collect();
-    assert_eq!(results[0]["capabilities"]["renameProvider"], true);
+    let results = request(messages);
+    assert_eq!(
+        results[0]["capabilities"]["renameProvider"]["prepareProvider"],
+        true
+    );
     assert_eq!(
         results[1]["range"]["start"],
         json!({"line":1,"character":3})
@@ -58,6 +52,292 @@ fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
         );
         assert_eq!(edit["newText"], "identity");
     }
-    assert!(results[4..9].iter().all(Value::is_null));
+    assert!(results[4..8].iter().all(Value::is_null));
+    assert_eq!(
+        results[8]["range"]["start"],
+        json!({"line":2,"character":8})
+    );
     assert_eq!(results[9][1]["label"], "wrap");
+}
+
+#[test]
+fn parameter_references_stay_in_the_declaring_function() {
+    let source = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\nfn g(x:u8)->u8{x}";
+    for uri in ["file:///example.gilt", "file:///example.proof"] {
+        let results = request([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"textDocument/references","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28},"context":{"includeDeclaration":true}}}),
+            json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":15}}}),
+        ]);
+        let locations = [5,28,49,56].map(|column| json!({"uri":uri,"range":{"start":{"line":0,"character":column},"end":{"line":0,"character":column+1}}}));
+        assert_eq!(results[1], json!(locations));
+        assert_eq!(results[2]["contents"]["value"], "x: u8");
+    }
+}
+
+#[test]
+fn match_payloads_with_the_same_name_belong_to_separate_arms() {
+    let source = "fn f(r:Result<u8,bool>)->bool{match r {\nErr(x) => x,\nOk(x) => ((x) == x)\n}}";
+    for uri in ["file:///example.gilt", "file:///example.proof"] {
+        let mut messages = vec![
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        ];
+        for (i, (method, line, column)) in [
+            ("references", 1, 4),
+            ("references", 2, 11),
+            ("definition", 2, 17),
+            ("hover", 1, 10),
+            ("hover", 2, 3),
+            ("rename", 2, 3),
+            ("prepareRename", 2, 11),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            messages.push(json!({"method":format!("textDocument/{method}"),"id":i+1,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":column},"newName":"other","context":{"includeDeclaration":false}}}));
+        }
+        let results = request(messages);
+        let location = |line: i32, column: i32| json!({"uri":uri,"range":{"start":{"line":line,"character":column},"end":{"line":line,"character":column+1}}});
+        assert_eq!(results[1], json!([location(1, 10)]));
+        assert_eq!(results[2], json!([location(2, 11), location(2, 17)]));
+        assert_eq!(results[3], location(2, 3));
+        assert_eq!(results[4]["contents"]["value"], "x: bool");
+        assert_eq!(results[5]["contents"]["value"], "x: u8");
+        let edits = [3, 11, 17]
+            .map(|column| json!({"range":location(2,column)["range"],"newText":"other"}));
+        assert_eq!(
+            results[6],
+            json!({"documentChanges":[{"textDocument":{"uri":uri,"version":1},"edits":edits}]})
+        );
+        assert_eq!(results[7], location(2, 11)["range"]);
+    }
+}
+
+#[test]
+fn local_rename_rejects_capture_and_reserved_names() {
+    let uri = "file:///example.gilt";
+    let source = "fn f(x:bool,r:Option<bool>)->bool{match r {\nSome(y) => x == y, None => x }}";
+    for (line, character, new) in [
+        (0, 5, "y"),
+        (0, 5, "r"),
+        (1, 5, "x"),
+        (1, 5, "result"),
+        (0, 5, "match"),
+        (0, 5, "Ok"),
+        (0, 5, "if"),
+        (0, 5, "1x"),
+        (0, 5, "x-y"),
+        (0, 5, ""),
+        (0, 5, "decreases"),
+        (0, 5, "_"),
+    ] {
+        let results = request([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"textDocument/prepareRename","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}}),
+            json!({"method":"textDocument/rename","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character},"newName":new}}),
+        ]);
+        assert!(results[1].is_object());
+        assert!(results[2].is_null(), "{new}");
+    }
+}
+
+#[test]
+fn rename_protects_both_saved_and_unsaved_trusted_examples() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = |examples| {
+        json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":examples}}}).to_string()
+    };
+    std::fs::write(root.join("gilt.json"), manifest("saved.gilt")).unwrap();
+    for (text, character) in [
+        ("fn f(x:bool)->bool{x}", 5),
+        ("program { bytes data[8]; }", 16),
+    ] {
+        for file in [
+            "new.gilt",
+            "saved.gilt",
+            "ordinary.gilt",
+            "ordinary.gilt?x",
+            "ordinary.gilt#x",
+        ] {
+            let uri = format!("file://{}/{file}", root.display());
+            let results = request([
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":format!("file://{}/gilt.json",root.display()),"version":1,"text":manifest("new.gilt")}}}),
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}}),
+                json!({"method":"textDocument/prepareRename","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":character}}}),
+                json!({"method":"textDocument/rename","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":character},"newName":"other"}}),
+            ]);
+            for result in results {
+                assert_eq!(
+                    result.is_object(),
+                    file == "ordinary.gilt",
+                    "{text}: {file}: {result}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parameter_rename_only_edits_the_current_source_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
+    let expected = "fn f(flag:bool)->bool requires flag; ensures result == flag; { ((flag)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
+    let manifest = json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":"review cases.proof"}}});
+    std::fs::write(root.join("gilt.json"), manifest.to_string()).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/f.gilt");
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(root.join("review.json"), "{}").unwrap();
+    std::fs::write(root.join("review cases.proof"), source).unwrap();
+    let rename = |uri: &str| {
+        request([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":""}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":7},"contentChanges":[{"text":source}]}}),
+            json!({"method":"textDocument/prepareRename","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28}}}),
+            json!({"method":"textDocument/rename","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28},"newName":"flag"}}),
+        ])
+    };
+    let uri = format!("file://{}", path.display());
+    let results = rename(&uri);
+    let change = &results[2]["documentChanges"][0];
+    assert_eq!(change["textDocument"], json!({"uri":uri,"version":7}));
+    let mut edited = source.to_owned();
+    for edit in change["edits"].as_array().unwrap().iter().rev() {
+        let column = |end: &str| edit["range"][end]["character"].as_u64().unwrap() as usize;
+        edited.replace_range(
+            column("start")..column("end"),
+            edit["newText"].as_str().unwrap(),
+        );
+    }
+    assert_eq!(edited, expected);
+    std::fs::write(&path, edited).unwrap();
+    assert!(
+        std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .arg("check")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    for file in ["review%20cases.proof", "review.json"] {
+        let results = rename(&format!("file://{}/{file}", root.display()));
+        assert!(
+            results[1..].iter().all(Value::is_null),
+            "{file}: {results:?}"
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(root.join("review cases.proof"), root.join("alias.gilt")).unwrap();
+        let results = rename(&format!("file://{}/alias.gilt", root.display()));
+        assert!(results[1..].iter().all(Value::is_null));
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("review.json")).unwrap(),
+        "{}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("review cases.proof")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn formatting_uses_the_first_supported_position_encoding() {
+    let uri = "file:///example.gilt";
+    for (offers, encoding, end) in [
+        (json!(["other", "utf-8", "utf-16"]), "utf-8", 8),
+        (json!(["utf-32"]), "utf-32", 5),
+        (json!(["other"]), "utf-16", 6),
+        (Value::Null, "utf-16", 6),
+    ] {
+        let results = request([
+            json!({"method":"initialize","id":0,"params":{"capabilities":{"general":{"positionEncodings":offers}}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"//! 😀"}}}),
+            json!({"method":"textDocument/formatting","id":1,"params":{"textDocument":{"uri":uri}}}),
+        ]);
+        assert_eq!(results[0]["capabilities"]["positionEncoding"], encoding);
+        assert_eq!(
+            results[1][0]["range"]["end"],
+            json!({"line":0,"character":end})
+        );
+    }
+}
+
+#[cfg(feature = "editor")]
+#[test]
+fn recovered_hover_distinguishes_a_function_and_its_parameter() {
+    let uri = "file:///example.proof";
+    let source = "fn bad(f:u8)->u8{}\r\n😀 fn f(f:bool)->bool{f}\ntest check { f(true) }";
+    let results = request([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        json!({"method":"textDocument/hover","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":13}}}),
+        json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":8}}}),
+        json!({"method":"textDocument/definition","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":22}}}),
+        json!({"method":"textDocument/hover","id":4,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":7}}}),
+    ]);
+    assert_eq!(results[1]["contents"]["value"], "fn f(f:bool)->bool");
+    assert_eq!(results[2]["contents"]["value"], "f: bool");
+    assert_eq!(
+        results[3]["range"]["start"],
+        json!({"line":1,"character":8})
+    );
+    assert!(results[4].is_null());
+}
+
+#[cfg(feature = "editor")]
+#[test]
+fn navigation_keeps_original_ranges_after_an_incomplete_declaration() {
+    let uri = "file:///example.proof";
+    let edited = "fn missing()->bool{ }\r\n// fn fake()->bool{true}\n😀 fn f()->bool{true} fn g()->bool{f()}";
+    for (encoding, start, call) in [("utf-16", 6, 35), ("utf-8", 8, 37), ("utf-32", 5, 34)] {
+        let results = request([
+            json!({"method":"initialize","id":0,"params":{"capabilities":{"general":{"positionEncodings":[encoding]}}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn missing()->bool{true}\r\n// old\n😃 fn f()->bool{true} fn g()->bool{f()}"}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]}}),
+            json!({"method":"textDocument/documentSymbol","id":1,"params":{"textDocument":{"uri":uri}}}),
+            json!({"method":"textDocument/definition","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":call}}}),
+            json!({"method":"textDocument/definition","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":3}}}),
+            json!({"method":"textDocument/references","id":4,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":start}}}),
+            json!({"method":"textDocument/rename","id":5,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":start},"newName":"h"}}),
+        ]);
+        let range = |column: i32| json!({"start":{"line":2,"character":column},"end":{"line":2,"character":column+1}});
+        assert_eq!(results[1].as_array().unwrap().len(), 2);
+        assert_eq!(results[1][0]["selectionRange"], range(start));
+        assert_eq!(results[2], json!({"uri":uri,"range":range(start)}));
+        assert!(results[3].is_null());
+        assert_eq!(results[4], json!([{"uri":uri,"range":range(call)}]));
+        assert!(results[5].is_null());
+    }
+}
+
+fn request(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    responses(messages)
+        .into_iter()
+        .filter(|m| m.get("id").is_some())
+        .map(|m| m["result"].clone())
+        .collect()
+}
+
+fn responses(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    let mut input = Vec::new();
+    for message in messages {
+        let body = message.to_string();
+        input.extend(format!("Content-Length: {}\r\n\r\n{body}", body.len()).bytes());
+    }
+    let mut output = Vec::new();
+    gilt::lsp::serve(&input[..], &mut output).unwrap();
+    let output = String::from_utf8(output).unwrap();
+    output
+        .split("Content-Length: ")
+        .skip(1)
+        .map(|part| serde_json::from_str::<Value>(part.split_once("\r\n\r\n").unwrap().1).unwrap())
+        .collect()
 }

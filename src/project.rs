@@ -1,5 +1,5 @@
+use gilt::manifest::{Lint, Manifest};
 use gilt::{Diagnostic, baseline, comments, engine, symbolic, syntax};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -45,39 +45,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "verify",
-        "--changed-since REF --reviewed-comments REF --trusted-ref REF",
+        "--changed-since REF --reviewed-comments REF --trusted-ref REF --modular",
         "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
     ),
     ("doc", "", "Print module and function documentation."),
 ];
-
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-struct Lint {
-    deny_comments: bool,
-    deny_implementation_comments: bool,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Verify {
-    contracts: PathBuf,
-    proof: String,
-    #[serde(default)]
-    deny_warnings: bool,
-    #[serde(default)]
-    examples: Option<BTreeMap<String, PathBuf>>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    edition: u8,
-    sources: Vec<PathBuf>,
-    #[serde(default)]
-    benchmarks: Vec<PathBuf>,
-    #[serde(default)]
-    lint: Lint,
-    verify: Verify,
-}
 
 fn discover(start: &Path) -> Result<PathBuf> {
     for dir in start.ancestors() {
@@ -441,11 +413,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         .transpose()?;
     let tree = tree.as_deref().map(str::trim);
     if manifest.is_file() {
-        let m: Manifest =
-            serde_json::from_str(&protected_text(&root, Path::new("gilt.json"), tree)?)?;
-        if m.edition != 1 || m.verify.proof != "required" || m.sources.is_empty() {
-            return Err("expected edition 1, nonempty sources and required proof".into());
-        }
+        let m = Manifest::parse(&protected_text(&root, Path::new("gilt.json"), tree)?)?;
         lint = m.lint;
         if verify {
             examples = m.verify.examples;
@@ -546,7 +514,12 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let mut filtered = 0;
     let mut complete = true;
     let mut benchmarks = bench::Suite::new(o, cmd == "bench")?;
-    let mut verifier = symbolic::Verifier::new(&symbolic::solver_path());
+    let solver = symbolic::solver_path();
+    let mut verifier = if o.has("--modular") {
+        symbolic::Verifier::modular(&solver)
+    } else {
+        symbolic::Verifier::new(&solver)
+    };
     for file in files {
         let name = file
             .strip_prefix(&root)?

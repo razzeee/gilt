@@ -7,6 +7,7 @@ pub mod engine;
 pub mod ir;
 pub mod llvm;
 pub mod lsp;
+pub mod manifest;
 pub mod native;
 pub mod preview;
 pub mod profile;
@@ -17,6 +18,7 @@ pub mod syntax;
 pub mod web;
 mod web_records;
 pub mod workflow;
+pub mod workspace_manifest;
 
 use serde::Serialize;
 use std::collections::BTreeMap;
