@@ -296,6 +296,61 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     Ok(report.status == "passed")
 }
 
+fn run_compare(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    use symbolic::quality::comparison::{Comparison, compare};
+    let usage = "usage: gilt contract-compare OLD NEW --function NAME [--json]";
+    let [old, new, flag, name, flags @ ..] = args else {
+        return Err(usage.into());
+    };
+    if flag != "--function" || !(flags.is_empty() || flags == ["--json"]) {
+        return Err(usage.into());
+    }
+    let outcome = compare(
+        &fs::read_to_string(old)?,
+        &fs::read_to_string(new)?,
+        name,
+        &symbolic::solver_path(),
+    );
+    if !flags.is_empty() {
+        let mut report = serde_json::to_value(&outcome)?;
+        report["old"] = old.as_str().into();
+        report["new"] = new.as_str().into();
+        report["function"] = name.as_str().into();
+        println!("{report}");
+    } else {
+        print!("{name} ({old} to {new}): ");
+        match &outcome {
+            Comparison::Compatible => println!("compatible"),
+            Comparison::Equivalent => println!("equivalent"),
+            Comparison::InvalidContract {
+                revision,
+                reason,
+                inputs,
+                result,
+            } => {
+                print!("invalid {revision} contract: {reason}");
+                if let Some(inputs) = inputs {
+                    print!(" for inputs {}", serde_json::to_string(inputs)?);
+                }
+                if let Some(result) = result {
+                    print!(" with result {}", serde_json::to_string(result)?);
+                }
+                println!();
+            }
+            Comparison::NewResult { inputs, result } => println!(
+                "newly permitted result {} for inputs {}",
+                serde_json::to_string(result)?,
+                serde_json::to_string(inputs)?
+            ),
+            Comparison::LostInput { inputs } => {
+                println!("lost input {}", serde_json::to_string(inputs)?)
+            }
+            Comparison::Incomplete { reason } => println!("incomplete: {reason}"),
+        }
+    }
+    Ok(outcome.preserves())
+}
+
 fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     use symbolic::quality::{Outcome, analyze};
     let usage = "usage: gilt contract-quality FILE [--strict] [--json]";
@@ -416,6 +471,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\n  gilt workspace MANIFEST.json  Type-check modules and read changed indices from stdin\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
         );
         println!("  gilt contract-alternatives FILE --examples FILE [--json]");
+        println!("  gilt contract-compare OLD NEW --function NAME [--json]");
         println!(
             "\nVerified changes:\n  gilt chunk <base> <candidate> --baseline <trusted-file> --out <new-chunk.json> [--json] [--modular]\n  gilt merge <base> <chunk.json>... --baseline <trusted-file> --out <new-source> [--json] [--modular]\n  gilt bench-workflow <manifest.json> --out <new-report.json> [--rounds 3] [--json]\n\nAdd --modular to prove, baseline, chunk or merge to verify calls through independently checked contracts."
         );
@@ -442,6 +498,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nFor direct scalar calls, set GILT_NATIVE_CACHE to a trusted private cache directory. GILT_NATIVE_CACHE_BYTES limits retained entries to 64 MiB by default. Set GILT_PROFILE to an existing directory to record reuse and retained bytes.\nOn Linux and macOS, set GILT_PROOF_CACHE to an absolute, trusted private directory to reuse successful build proofs."
         );
         return Ok(true);
+    }
+    if args[0] == "contract-compare" {
+        return run_compare(&args[1..]);
     }
     if args[0] == "contract-quality" {
         return run_quality(&args[1..]);

@@ -7,6 +7,7 @@ use crate::{
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write};
 
+pub mod comparison;
 mod influence;
 
 #[derive(Serialize)]
@@ -84,8 +85,8 @@ pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
     Ok(findings)
 }
 
-fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<Outcome, String> {
-    let mut encoder = Encoder {
+fn encoder(program: &Program) -> Encoder<'_> {
+    Encoder {
         program,
         induction: None,
         definitions: Vec::new(),
@@ -94,10 +95,10 @@ fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<O
         mode: ProofMode::Inline,
         assumptions: Vec::new(),
         callees: Default::default(),
-    };
-    let mut params = function.params.clone();
-    let answers = ["$first", "$second"];
-    params.extend(answers.map(|name| (name.into(), function.returns)));
+    }
+}
+
+fn domain(function: &Function) -> (String, BTreeMap<String, String>, &'static str) {
     let mut query = String::from("(set-logic ALL)\n(set-option :timeout 5000)\n");
     let mut env = BTreeMap::new();
     let mut constraints = Vec::new();
@@ -108,13 +109,22 @@ fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<O
         constraints.push(range(&symbol, *ty));
         env.insert(name.clone(), symbol);
     }
-    let pre = encoder.contracts(&function.requires, &env)?;
-    constraints.extend([pre.safe, pre.value]);
+    writeln!(query, "(assert {})", and(constraints)).unwrap();
     let sort = if function.returns == Type::Bool {
         "Bool"
     } else {
         "Int"
     };
+    (query, env, sort)
+}
+
+fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<Outcome, String> {
+    let mut encoder = encoder(program);
+    let mut params = function.params.clone();
+    let answers = ["$first", "$second"];
+    params.extend(answers.map(|name| (name.into(), function.returns)));
+    let (mut query, mut env, sort) = domain(function);
+    let pre = encoder.contracts(&function.requires, &env)?;
     encoder.result_sort = Some(sort);
     env.insert("result".into(), "r".into());
     let post = encoder.contracts(&function.ensures, &env)?;
@@ -126,7 +136,7 @@ fn classify(program: &Program, function: &Function, solver: &Solver) -> Result<O
         query,
         "{}\n(assert {})\n(define-fun legal ((r {sort})) Bool {legal})",
         encoder.definitions.join("\n"),
-        and(constraints)
+        and([pre.safe, pre.value])
     )
     .unwrap();
     let first = function.params.len();

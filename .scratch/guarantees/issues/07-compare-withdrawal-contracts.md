@@ -6,8 +6,8 @@
 
 **Blocked by:** 02: Check for exactly one answer
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare both directions of the zero withdrawal change. Show zero as the lost input in one direction and accept the extension in the other.
-- [ ] Show an old input and newly permitted wrong balance for a weaker guarantee. Accept a stronger partial guarantee without requiring a unique answer.
-- [ ] Check safety and satisfiability in each revision. Claim equivalence only after both implications pass. Document an inconclusive comparison.
+- [x] Compare both directions of the zero withdrawal change. Show zero as the lost input in one direction and accept the extension in the other.
+- [x] Show an old input and newly permitted wrong balance for a weaker guarantee. Accept a stronger partial guarantee without requiring a unique answer.
+- [x] Check safety and satisfiability in each revision. Claim equivalence only after both implications pass. Document an inconclusive comparison.

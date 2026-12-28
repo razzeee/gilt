@@ -134,5 +134,33 @@ shows an admitted input for which no result of the declared type satisfies
 all the postconditions safely. These findings are advisory. A timeout or
 failed replay reports `incomplete` and exits with status 1.
 
+## Compare two withdrawal contracts
+
+Save the exact withdrawal rule above in `old.gilt`. Copy it to `new.gilt`
+and add `requires amount > 0;` before `ensures`. With the Rust compiler
+and Z3, run:
+
+```sh
+gilt contract-compare old.gilt new.gilt --function debit --json
+gilt contract-compare new.gilt old.gilt --function debit
+```
+
+The first command reports `lost-input` with `amount` equal to zero and
+exits with status 1. The reverse change is `compatible`: every previously
+admitted input still qualifies, and every new answer on those inputs
+satisfies the old rule. A stronger rule can still allow several answers.
+If the change permits a wrong balance, `new-result` shows the input and
+balance. Only a proof in both directions gives `equivalent`.
+
+Each revision uses its own helpers. Both contracts must admit inputs,
+evaluate safely and allow at least one result per admitted input. Otherwise
+gilt reports `invalid-contract`. A timeout, an unknown solver answer or an
+unsupported comparison such as a changed signature gives `incomplete`.
+Both outcomes require review and exit with status 1.
+
+The command compares one function. It leaves exact baseline checks unchanged.
+Review changes to protected helpers and prove the implementation and its
+callers separately.
+
 See the [scalar language reference](https://github.com/razzeee/gilt/blob/main/docs/language.md)
 for arithmetic, evaluation order and type rules.
