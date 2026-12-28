@@ -152,12 +152,11 @@ impl serde::Serialize for Case {
 
 impl Parser<'_> {
     pub(super) fn declare_types(&mut self) -> Result<(), Diagnostic> {
-        let mut names = BTreeSet::new();
         while self.at("record") || self.at("enum") {
             let record = self.take().text == "record";
             let start = self.token().start;
             let name = self.name()?;
-            if matches!(name.as_str(), "Result" | "Option") || !names.insert(name.clone()) {
+            if matches!(name.as_str(), "Result" | "Option") || !self.declared.insert(name.clone()) {
                 return Err(Diagnostic::new(
                     "name",
                     format!("duplicate type `{name}`"),
@@ -199,7 +198,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn nested_union(&mut self, start: usize, first: Type, second: Option<Type>) -> Type {
-        let display = |ty: Type| ty.source_name(&self.records, &self.enums);
+        let display = |ty: Type| self.source_name(ty);
         let (name, cases) = match second {
             Some(e) => (
                 format!("Result<{}, {}>", display(first), display(e)),
