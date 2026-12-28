@@ -9,7 +9,7 @@ The nearest `gilt.json` up to the Git root defines the project.
 | Command | What it does |
 | --- | --- |
 | `gilt check` | Checks types without proving contracts. |
-| `gilt test` | Runs tests in project sources. Only `verify` adds the independent examples in `verify.examples`. |
+| `gilt test` | Runs tests in project sources. Use `gilt --cli-version 2 test` to include `verify.examples`. |
 | `gilt fmt --diff` | Previews formatting changes. Use `gilt fmt` to write them. |
 | `gilt lint --deny-warnings` | Fails on contract warnings. |
 | `gilt verify` | Checks formatting, types, lint, examples and proofs. |
@@ -41,6 +41,34 @@ files. Neither runs examples or compares against a reviewed baseline.
 The limit is 65,536 possible inputs per function before preconditions
 filter them. A larger domain leaves the check incomplete with exit 3.
 The original file command keeps its JSON v1 report and exit codes.
+
+## Run examples without enumeration
+
+In the project created by `gilt init`, try:
+
+```sh
+gilt --cli-version 2 test src/main.gilt
+gilt --cli-version 2 test --json
+gilt --cli-version 2 test --exact expected.gilt::exact --jsonl
+```
+
+The first command runs `seven` and the three independent examples mapped
+to `src/main.gilt` in `verify.examples`. The second selects the whole
+project. The third runs one independent example. Use `--filter TEXT` to
+match part of a test ID. Each run reports the IDs and separate counts of
+selected, failed and filtered examples for each group. A passing run
+establishes only that the selected examples passed.
+
+For a single file without a mapping, supply `--examples FILE` to run a
+separate file of named tests. Version 2 reads working files and skips
+baseline checks. Use `verify` for a protected review.
+
+Keep `gilt test src/main.gilt` to enumerate inputs and run source tests
+with the legacy file command. To enumerate before running both groups:
+
+```sh
+gilt exhaustive src/main.gilt && gilt --cli-version 2 test src/main.gilt
+```
 
 ## Verify an edit in Neovim
 

@@ -92,6 +92,11 @@ Use `gilt workspace` for modules with imports.
   `gilt exhaustive src/main.gilt`. Omit the path to enumerate project
   sources. A domain above 65,536 inputs per function leaves the check
   incomplete with exit 3. Neither command runs examples or checks a baseline.
+- `gilt --cli-version 2 test [path]` reports separate counts and failures
+  for source tests and independent tests mapped by `verify.examples`.
+  Select with `--exact expected.gilt::exact` or `--filter TEXT`. For a
+  single file without a mapping, add `--examples FILE`. Keep `gilt test
+  src/main.gilt` for legacy enumeration plus source tests.
 - `gilt test --list` lists IDs such as `src/main.gilt::seven`. Select
   with `--exact ID`, `--filter TEXT` or `--failed`. The last option reads
   `.gilt/failed.json` from the last completed selection. `--show-output`
