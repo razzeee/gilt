@@ -64,7 +64,7 @@ pub fn audit(source: &str) -> Audit {
         }
         let mut single = syntax::Program {
             functions: vec![f.clone()],
-            tests: vec![],
+            ..Default::default()
         };
         let mut original = Report::default();
         engine::verify(&single, &mut original);
