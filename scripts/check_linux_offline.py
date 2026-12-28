@@ -26,8 +26,15 @@ SOURCE = """fn identity(x: u8) -> u8
 """
 TOOLS = ("z3", "gcc", "as", "ld", "clang", "node")
 BUILDS = {
-    "c": ("native", {"gcc": "missing gcc", "as": "as", "ld": "ld"}),
-    "llvm": ("native", {"clang": "missing clang", "ld": "linker"}),
+    "c": ("native", {
+        "gcc": ("missing gcc",),
+        "as": ("cannot execute 'as'", "No such file or directory"),
+        "ld": ("cannot find 'ld'",),
+    }),
+    "llvm": ("native", {
+        "clang": ("missing clang",),
+        "ld": ("unable to execute command", "No such file or directory", "linker command failed"),
+    }),
     "direct": ("linux-x86_64", {}),
     "javascript": ("web", {}),
     "wasm": ("wasm", {}),
@@ -95,9 +102,9 @@ def check(root, work, missing):
             if backend in ("c", "llvm", "direct"):
                 args.extend(["--backend", backend])
             if missing == "z3" or missing in failures:
-                reason = "verification missing z3" if missing == "z3" else failures[missing]
+                reasons = ("verification missing z3",) if missing == "z3" else failures[missing]
                 operation = "native" if target == "linux-x86_64" else target
-                error = run(*args, status=2, contains=(operation, reason))
+                error = run(*args, status=2, contains=(operation, *reasons))
                 if error:
                     raise SystemExit(f"{case}: unexpected build output: {error}")
                 if os.path.lexists(work / out):
