@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Separate local checks from published receipts, retain qualifications and identify the next action for each gap.
-- [ ] Reconcile all catalog keys with the pinned revision and verify that an unchecked receipt never counts as local parity.
+- [x] Separate local checks from published receipts, retain qualifications and identify the next action for each gap.
+- [x] Reconcile all catalog keys with the pinned revision and verify that an unchecked receipt never counts as local parity.
