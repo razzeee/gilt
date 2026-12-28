@@ -369,6 +369,16 @@ after the final iteration too. Keep assertions independent of the body.
 Never weaken an assertion to make a proof pass. An inconclusive solver
 response blocks the verified build.
 
+## Try faulty withdrawals
+
+Run `gilt contract-alternatives review.gilt --examples cases.gilt --json`
+with one reviewed `(balance: u64, amount: u64) -> u64` function and a
+separate file of `test` declarations. The command replaces the body in
+memory with zero, the unchanged balance and a withdrawal that skips amount
+7. Check `contract` and `rejected_by` separately. A survivor passes both
+checks. An incomplete attempt exits nonzero. Rejecting three bodies leaves
+other implementations untested.
+
 ## Preview a body change
 
 Use `.gilt` for new scalar programs. Existing `.proof` files use the same

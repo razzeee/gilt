@@ -97,6 +97,43 @@ versioned edits in one transaction. Preview the changes before applying
 them. If rename is unavailable, inspect references manually. The server
 leaves trusted contracts and examples unchanged. Review those separately.
 
+## Try faulty withdrawals
+
+Use the Rust compiler and Z3 to check which mistakes a withdrawal contract
+and independent examples catch. Save this as `review.gilt`:
+
+```gilt
+fn debit(balance: u64, amount: u64) -> u64
+    ensures result <= balance;
+{
+    if amount <= balance { balance - amount } else { balance }
+}
+```
+
+Save these tests as `cases.gilt`:
+
+```gilt
+test partial { debit(100, 30) == 70 }
+test full { debit(100, 100) == 0 }
+test insufficient { debit(100, 101) == 100 }
+```
+
+```sh
+gilt contract-alternatives review.gilt --examples cases.gilt
+```
+
+The command tries three bodies in memory. All three satisfy the contract.
+The tests reject returning zero and returning the original balance. They
+miss a withdrawal that skips amount 7. Replace the `ensures` clause in a
+copy with `ensures result == (if amount <= balance { balance - amount } else { balance });`
+and run the command on that copy. The contract now rejects all three.
+Other faulty implementations could still pass.
+
+Supply one function with the signature above and no `decreases` clause.
+Only tests in `--examples` count. They run with preconditions enforced and
+postconditions checked separately. Add `--json` for individual results.
+Survivors are advisory. Incomplete checks exit nonzero.
+
 ## Replay a Boolean contract offline
 
 The Rust compiler can check a single call-free Boolean function without

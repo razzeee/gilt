@@ -2,6 +2,7 @@ use gilt::preview;
 use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workflow};
 mod build;
 mod comment_lint;
+mod contract_alternatives;
 mod project;
 mod translation;
 mod wasm;
@@ -308,6 +309,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         println!(
             "\n  gilt workspace MANIFEST.json  Type-check modules and read changed indices from stdin\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
         );
+        println!("  gilt contract-alternatives FILE --examples FILE [--json]");
         println!(
             "\nVerified changes:\n  gilt chunk <base> <candidate> --baseline <trusted-file> --out <new-chunk.json> [--json] [--modular]\n  gilt merge <base> <chunk.json>... --baseline <trusted-file> --out <new-source> [--json] [--modular]\n  gilt bench-workflow <manifest.json> --out <new-report.json> [--rounds 3] [--json]\n\nAdd --modular to prove, baseline, chunk or merge to verify calls through independently checked contracts."
         );
@@ -339,6 +341,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     }
     if args[0] == "preview" {
         return preview::run(&args);
+    }
+    if args[0] == "contract-alternatives" {
+        return contract_alternatives::run(&args[1..]);
     }
     if args[0] == "audit" && args.len() == 2 {
         let report = gilt::audit::audit(&fs::read_to_string(&args[1])?);
