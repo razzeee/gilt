@@ -49,6 +49,10 @@ fn unsaved_contract_changes_cannot_authorize_a_project_proof() {
     let result = &client.receive()["result"];
     assert_eq!(result["status"], "proved", "{result}");
     assert_eq!(result["protection"], "project");
+    assert_eq!(
+        result["replay"]["argv"],
+        json!(["gilt", "verify", dir.path().join("src/main.gilt"), "--json"])
+    );
     assert!(result["report"]["baseline_sha256"].is_string());
     std::fs::write(dir.path().join("contracts.json"), "{}").unwrap();
     let update = client.receive();
@@ -175,6 +179,81 @@ impl Client {
         assert_eq!(publication["params"]["version"], version);
         publication
     }
+}
+
+fn replay(source: &str, mode: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved example.gilt");
+    std::fs::write(&path, source).unwrap();
+    let uri = format!("file://{}", path.display()).replace(' ', "%20");
+    let mut client = Client::open(Command::new(env!("CARGO_BIN_EXE_gilt")));
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}));
+    assert_eq!(client.receive()["params"]["diagnostics"], json!([]));
+    client.send(json!({"method":"gilt/verify","id":1,"params":{"textDocument":{"uri":uri,"version":1},"proofMode":mode}}));
+    let result = client.receive()["result"].take();
+    assert_eq!(result["replay"]["saved"], true, "{result}");
+    let args = result["replay"]["argv"].as_array().unwrap();
+    assert_eq!(args[0], "gilt");
+    assert_eq!(args[1], "prove");
+    assert_eq!(args[2], path.to_str().unwrap());
+    let cli = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .args(args[1..].iter().map(|arg| arg.as_str().unwrap()))
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(report["proof_mode"], mode);
+    assert_eq!(report["diagnostics"], result["report"]["diagnostics"]);
+    assert_eq!(result["diagnostics"][0]["uri"], uri);
+    std::fs::write(&path, " ".repeat(source.len())).unwrap();
+    client.send(json!({"method":"gilt/verify","id":2,"params":{"textDocument":{"uri":uri,"version":1},"proofMode":mode}}));
+    let unsaved = client.receive();
+    let replay = &unsaved["result"]["replay"];
+    assert_eq!(replay["saved"], false);
+    assert!(replay.get("argv").is_none());
+    assert!(replay["message"].as_str().unwrap().contains("file on disk"));
+    result
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn replays_maximum_input_without_rounding_in_editor_clients() {
+    let result = replay("fn next(x:u64)->u64 ensures result > x; {x + 1}", "inline");
+    let failure = &result["diagnostics"][0];
+    assert_eq!(failure["expression"], "x + 1");
+    assert_eq!(failure["code"], "arithmetic");
+    assert_eq!(failure["function"], "next");
+    assert_eq!(failure["counterexample"]["x"], "18446744073709551615");
+    assert_eq!(
+        result["report"]["diagnostics"][0]["counterexample"]["x"],
+        u64::MAX
+    );
+    assert_eq!(
+        failure["relatedInformation"][0]["message"],
+        "fn next(x:u64)->u64 ensures result > x;"
+    );
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn insufficient_contract_links_the_callee_without_inventing_inputs() {
+    let result = replay(
+        "fn leaf()->u8 ensures result <= 1; {0}\nfn caller()->u8 ensures result == 0; {leaf()}",
+        "modular",
+    );
+    let failure = &result["diagnostics"][0];
+    assert_eq!(failure["code"], "contract-insufficient");
+    assert_eq!(failure["expression"], "leaf()");
+    assert!(failure.get("counterexample").is_none());
+    assert_eq!(
+        failure["relatedInformation"][0]["message"],
+        "fn leaf()->u8 ensures result <= 1;"
+    );
+    assert_eq!(
+        failure["relatedInformation"][0]["location"]["range"]["start"]["line"],
+        0
+    );
+    assert_eq!(failure["range"]["start"]["line"], 1);
 }
 
 #[test]

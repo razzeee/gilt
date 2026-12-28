@@ -1,3 +1,4 @@
+mod feedback;
 use super::{send, snapshot::Snapshot};
 use crate::symbolic::{self, ProofReport, Verifier};
 use serde_json::{Value, json};
@@ -175,6 +176,7 @@ impl<'s> Proofs<'s> {
         id: &Value,
         params: &Value,
         documents: &BTreeMap<String, (i64, String)>,
+        encoding: super::Encoding,
     ) -> io::Result<()> {
         let doc = &params["textDocument"];
         let (Some(uri), Some(version)) = (doc["uri"].as_str(), doc["version"].as_i64()) else {
@@ -197,34 +199,54 @@ impl<'s> Proofs<'s> {
         let snapshot = match Snapshot::capture(uri, documents) {
             Ok(snapshot) => Arc::new(snapshot),
             Err(e) => {
+                let diagnostics = json!([{"code":"project-input","message":e.to_string()}]);
                 return send(
                     output,
-                    json!({"jsonrpc":"2.0","id":id,"result":{"textDocument":doc,"scope":"document","target":"functions","status":"blocked","protection":"project","report":{"diagnostics":[{"code":"project-input","message":e.to_string()}]}}}),
+                    json!({"jsonrpc":"2.0","id":id,"result":{
+                        "textDocument":doc,"scope":"document","target":"functions",
+                        "status":"blocked","protection":"project",
+                        "proofMode":params["proofMode"].as_str().unwrap_or("inline"),
+                        "diagnostics":diagnostics,"report":{"diagnostics":diagnostics}
+                    }}),
                 );
             }
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel = cancelled.clone();
         let source = source.clone();
-        let document = json!({"uri":uri,"version":version});
+        let document_uri = uri.to_owned();
         let request = id.clone();
         let inputs = snapshot.clone();
         let worker = scope.spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);
-            let (report,stale) = inputs.monitor(&cancel, || verifier
-                .bounded(cancel.clone(), deadline)
-                .prove_functions(&source, inputs.baseline.as_deref())
-                .report);
+            let (run, stale) = inputs.monitor(&cancel, || {
+                verifier
+                    .bounded(cancel.clone(), deadline)
+                    .prove_functions(&source, inputs.baseline.as_deref())
+            });
+            if stale {
+                error(output, &request, -32801, "verification inputs changed")?;
+                return Ok(Outcome::Invalidated);
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(Outcome::Cancelled);
+            }
+            let uri = document_uri.as_str();
+            let document = json!({"uri":uri,"version":version});
+            let diagnostics = feedback::diagnostics(uri, &source, encoding, &run);
+            let report = run.report;
+            let replay = feedback::replay(uri, &source, report.proof_mode, inputs.baseline.is_some());
             let reply = json!({
                 "jsonrpc":"2.0","id":request,
                 "result":{
                     "textDocument":document,"scope":"document","target":"functions",
                     "protection":if inputs.baseline.is_some() {"project"} else {"unprotected"},"proofMode":report.proof_mode,
+                    "diagnostics":diagnostics,"replay":replay,
                     "status":status(&report,&source),"report":report
                 }
             });
-            if stale || inputs.changed() {
-                error(output,&request,-32801,"verification inputs changed")?;
+            if inputs.changed() {
+                error(output, &request, -32801, "verification inputs changed")?;
                 return Ok(Outcome::Invalidated);
             }
             if cancel.load(Ordering::Relaxed) {
@@ -234,7 +256,7 @@ impl<'s> Proofs<'s> {
             while !cancel.load(Ordering::Relaxed) {
                 std::thread::park_timeout(Duration::from_millis(250));
                 if inputs.changed() {
-                    clear(output,&document)?;
+                    clear(output, &document)?;
                     return Ok(Outcome::Invalidated);
                 }
             }

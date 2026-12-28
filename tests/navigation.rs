@@ -1,5 +1,10 @@
 use serde_json::{Value, json};
 
+#[path = "navigation/imports.rs"]
+mod imports;
+#[path = "navigation/runtime.rs"]
+mod runtime;
+
 #[test]
 fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
     let source = "// 🦀 Some(true)\nfn Some(x:bool)->bool{x}\nfn wrap(Some:bool)->bool ensures Some(result); { ((Some(Some))) }\nfn lift(x:bool)->Option<bool>{Some(x)}\ntest example {Some(true)}";
@@ -44,8 +49,60 @@ fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
         );
         assert_eq!(edit["newText"], "identity");
     }
-    assert!(results[4..9].iter().all(Value::is_null));
+    assert!(results[4..8].iter().all(Value::is_null));
+    assert_eq!(
+        results[8]["range"]["start"],
+        json!({"line":2,"character":8})
+    );
     assert_eq!(results[9][1]["label"], "wrap");
+}
+
+#[test]
+fn parameter_references_stay_in_the_declaring_function() {
+    let source = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\nfn g(x:u8)->u8{x}";
+    for uri in ["file:///example.gilt", "file:///example.proof"] {
+        let results = request([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"textDocument/references","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28},"context":{"includeDeclaration":true}}}),
+            json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":15}}}),
+        ]);
+        let locations = [5,28,49,56].map(|column| json!({"uri":uri,"range":{"start":{"line":0,"character":column},"end":{"line":0,"character":column+1}}}));
+        assert_eq!(results[1], json!(locations));
+        assert_eq!(results[2]["contents"]["value"], "x: u8");
+    }
+}
+
+#[test]
+fn match_payloads_with_the_same_name_belong_to_separate_arms() {
+    let source = "fn f(r:Result<u8,bool>)->bool{match r {\nErr(x) => x,\nOk(x) => ((x) == x)\n}}";
+    for uri in ["file:///example.gilt", "file:///example.proof"] {
+        let mut messages = vec![
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        ];
+        for (i, (method, line, column)) in [
+            ("references", 1, 4),
+            ("references", 2, 11),
+            ("definition", 2, 17),
+            ("hover", 1, 10),
+            ("hover", 2, 3),
+            ("rename", 2, 3),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            messages.push(json!({"method":format!("textDocument/{method}"),"id":i+1,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":column},"newName":"other","context":{"includeDeclaration":false}}}));
+        }
+        let results = request(messages);
+        let location = |line: i32, column: i32| json!({"uri":uri,"range":{"start":{"line":line,"character":column},"end":{"line":line,"character":column+1}}});
+        assert_eq!(results[1], json!([location(1, 10)]));
+        assert_eq!(results[2], json!([location(2, 11), location(2, 17)]));
+        assert_eq!(results[3], location(2, 3));
+        assert_eq!(results[4]["contents"]["value"], "x: bool");
+        assert_eq!(results[5]["contents"]["value"], "x: u8");
+        assert!(results[6].is_null());
+    }
 }
 
 #[test]
@@ -68,6 +125,28 @@ fn formatting_uses_the_first_supported_position_encoding() {
             json!({"line":0,"character":end})
         );
     }
+}
+
+#[cfg(feature = "editor")]
+#[test]
+fn recovered_hover_distinguishes_a_function_and_its_parameter() {
+    let uri = "file:///example.proof";
+    let source = "fn bad(f:u8)->u8{}\r\n😀 fn f(f:bool)->bool{f}\ntest check { f(true) }";
+    let results = request([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        json!({"method":"textDocument/hover","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":13}}}),
+        json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":8}}}),
+        json!({"method":"textDocument/definition","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":22}}}),
+        json!({"method":"textDocument/hover","id":4,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":7}}}),
+    ]);
+    assert_eq!(results[1]["contents"]["value"], "fn f(f:bool)->bool");
+    assert_eq!(results[2]["contents"]["value"], "f: bool");
+    assert_eq!(
+        results[3]["range"]["start"],
+        json!({"line":1,"character":8})
+    );
+    assert!(results[4].is_null());
 }
 
 #[cfg(feature = "editor")]
@@ -97,6 +176,14 @@ fn navigation_keeps_original_ranges_after_an_incomplete_declaration() {
 }
 
 fn request(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    responses(messages)
+        .into_iter()
+        .filter(|m| m.get("id").is_some())
+        .map(|m| m["result"].clone())
+        .collect()
+}
+
+fn responses(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
     let mut input = Vec::new();
     for message in messages {
         let body = message.to_string();
@@ -109,7 +196,5 @@ fn request(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
         .split("Content-Length: ")
         .skip(1)
         .map(|part| serde_json::from_str::<Value>(part.split_once("\r\n\r\n").unwrap().1).unwrap())
-        .filter(|m| m.get("id").is_some())
-        .map(|m| m["result"].clone())
         .collect()
 }

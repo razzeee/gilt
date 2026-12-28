@@ -388,9 +388,12 @@ or statistical regression system. These commands remain small-domain tools.
 
 The stdio LSP advertises full-document synchronization and formatting, publishes
 version-tagged exhaustive diagnostics, ignores stale versions, and clears on close.
+In `.gilt` and `.proof` files, definitions, references and hover follow
+functions, parameters and match payloads. Hover shows the function signature
+or the type of the binding. Each match arm has its own payload scope.
 The server uses the first UTF-8, UTF-16 or UTF-32 position encoding the client
 offers. It defaults to UTF-16. With `--features editor`, document symbols,
-definitions and references can survive an incomplete declaration. Navigation
+definitions, references and hover can survive an incomplete declaration. Navigation
 requires the recovered declarations to type check. Rename requires the full
 document to parse and type check.
 

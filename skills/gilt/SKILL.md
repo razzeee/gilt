@@ -241,6 +241,14 @@ when `gilt/verificationInvalidated` names its `textDocument`. Changes to
 imports, configuration or trusted inputs cancel a pending proof with
 error `-32801`.
 
+Use `result.diagnostics` for the expression, source range and related
+contracts. Its `counterexample` keeps integers as decimal strings, including
+`18446744073709551615`. A `contract-insufficient` diagnostic has no concrete
+input to replay. Inspect the linked contracts before changing the caller.
+When `result.replay.saved` is true, run `result.replay.argv` as an argument
+list, for example `gilt prove /work/example.gilt --json --modular`. The CLI
+also runs examples. If the file differs on disk, save and verify again.
+
 ## Native programs with runtime checks
 
 `files(1, 8)` requests eight OpenMP workers for independent files.

@@ -1,3 +1,4 @@
+use super::imports::file_path;
 use crate::manifest::Manifest;
 use serde_json::Value;
 use std::sync::{
@@ -9,24 +10,6 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
-
-fn file_path(uri: &str) -> Option<PathBuf> {
-    let path = uri.strip_prefix("file://")?;
-    if !path.starts_with('/') {
-        return None;
-    }
-    let mut bytes = path.bytes();
-    let mut decoded = Vec::new();
-    while let Some(b) = bytes.next() {
-        decoded.push(if b == b'%' {
-            let pair = [bytes.next()?, bytes.next()?];
-            u8::from_str_radix(std::str::from_utf8(&pair).ok()?, 16).ok()?
-        } else {
-            b
-        });
-    }
-    Some(PathBuf::from(String::from_utf8(decoded).ok()?))
-}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -115,8 +98,12 @@ impl Snapshot {
             }
         }
         if let Some(module) = modules.iter().find(|m| root.join(&m.file) == file) {
+            let mut remaining = 8 * super::DOCUMENT_LIMIT;
             for &index in &module.imports {
-                self.dependency(root.join(&modules[index].file), open)?;
+                let text = self.dependency(root.join(&modules[index].file), open)?;
+                remaining = remaining
+                    .checked_sub(text.len())
+                    .ok_or("module inputs exceed 8 MiB")?;
             }
         }
         Ok(())
