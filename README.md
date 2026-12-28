@@ -168,8 +168,8 @@ Check the archive and extract it from the checkout root:
 ```
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
-builds on the same runner before uploading the archive, checksum and
-`.tar.gz.json` manifest. The manifest records the compiler host, Rust and
+builds on the same runner. Leave `review` blank to run the checks without
+uploading files. The `.tar.gz.json` manifest records the compiler host, Rust and
 Cargo versions, Git revision, `Cargo.lock` digest, runtime libraries and
 the minimum glibc version required by the binary's symbols. Install Z3
 separately for `gilt prove`.
@@ -185,6 +185,31 @@ python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
 The check compares each extracted entry with the manifest and runs
 `gilt --version`. Only use it with trusted builds. The manifest and checksum
 do not authenticate the publisher.
+
+Before distribution, review `licenses.txt` in the archive. This JSON file
+lists the project tools and sources, Cargo dependencies by version and
+license, and their notice texts. `linked` covers normal dependencies for
+the host. `build_only` includes build dependencies and procedural macros.
+Check the Rust runtime terms in `COPYRIGHT-library.html` separately.
+The manifest's system libraries and command prerequisites are external.
+
+Distribution is blocked until the project supplies `LICENSE-MIT` and
+`LICENSE-APACHE` for the declaration in `Cargo.toml`. A human reviewer must
+check that the grants cover the shipped files and resolve all obligations.
+Keep their decision in a separate JSON file with `reviewer`, `decision`,
+`archive_sha256`, `project_license` and an `unresolved` list. Run this in
+the original checkout with the same toolchain:
+
+```sh
+python3 scripts/linux_notices.py check dist/*.tar.gz review.json
+```
+
+The check requires `approved`, the exact archive digest, the declared
+license expression and an empty list of unresolved obligations. It compares
+the archived notices with local sources. It cannot authenticate the reviewer
+or decide whether the grants suffice. Supply the trusted record as the
+workflow's `review` input to upload the matching candidate, checksum and
+manifest. Public release requires separate authorization.
 
 Run the example with the packaged compiler, then bootstrap a compiler
 and use it to prove the example:
