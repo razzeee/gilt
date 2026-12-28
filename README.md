@@ -216,6 +216,10 @@ An existing version directory stops the install. Run the compiler at the
 printed path, such as `"$prefix/gilt-0.1.0-x86_64-unknown-linux-gnu/gilt"`.
 The installer leaves `PATH` and shell configuration unchanged.
 
+For the [offline package check](docs/development.md#check-an-installed-linux-compiler-offline),
+copy `scripts/check_linux_offline.py` to the host before disconnecting.
+The guide lists prerequisites for each operation.
+
 The [manual workflow](.github/workflows/package.yml) compares two clean
 builds on one runner. A different user builds a third archive on a fresh
 runner. Leave `review` blank to run both builds on the first runner and
