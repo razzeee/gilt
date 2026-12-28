@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Leave readings empty without permission. Require authorization for real data.
-- [ ] Check a known wrap against hand-computed joules. Reject ambiguous intervals and missing counters as measurements.
+- [x] Leave readings empty without permission. Require authorization for real data.
+- [x] Check a known wrap against hand-computed joules. Reject ambiguous intervals and missing counters as measurements.

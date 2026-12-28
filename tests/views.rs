@@ -8,10 +8,13 @@ fn form_views_preflight_every_field_before_writing() {
     let bindings = dir.path().join("views.gilt");
     fs::write(
         &bindings,
-        "view search = { query: value, busy: disabled, title: text, notice: status };
+        concat!(
+            include_str!("form-events.gilt"),
+            "view search = { query: value, busy: disabled, title: text, notice: status };
          view progress = { q: value, notice: status };
          view pair = { q: value, late: value };
-         view toggle = { q: value, late: disabled };",
+         view toggle = { q: value, late: disabled };"
+        ),
     )
     .unwrap();
     let output = dir.path().join("app");
@@ -37,8 +40,9 @@ fn form_views_preflight_every_field_before_writing() {
             "--input-type=module",
             "-e",
             r#"
-import {search, progress, pair, toggle} from './program.mjs';
+import {search, progress, pair, toggle, mount} from './program.mjs';
 import assert from 'node:assert/strict';
+assert.throws(() => mount({}, {}), /handler/);
 globalThis.Node = class Node {
   #text = '';
   get textContent() { return this.#text; }
@@ -164,10 +168,18 @@ fn form_views_reject_invalid_declarations() {
         "view search = {query: text,};",
         "view search = {query: status",
         "view search = {query: value}; view search = enabled hidden;",
+        "view mount = {query: input};",
+        "view mount = {search: submit default};",
+        "view mount = {search: submit prevent, query: value};",
+        "view mount = {query: value, stop: cancel allow};",
+        "view mount = {retry: click allow, retry: cancel prevent};",
     ] {
         assert!(web::views(&program, bad).is_err(), "{bad}");
     }
     assert!(web::view_module(&program, "view search = {query: value};", false).is_err());
+    let events = include_str!("form-events.gilt");
+    assert!(web::view_module(&program, events, false).is_err());
+    web::views(&program, events).unwrap();
 }
 
 #[test]
