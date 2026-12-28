@@ -443,7 +443,8 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
 int main(int argc,char **argv) {
 #ifdef GILT_STDOUT
     int flags=fcntl(fileno(stdout),F_GETFL);
-    if(flags<0 || (flags&O_ACCMODE)==O_RDONLY) fail("std.v1.output requires writable stdout");
+    int mode=flags&O_ACCMODE;
+    if(flags<0 || (mode!=O_WRONLY && mode!=O_RDWR)) fail("std.v1.output requires writable stdout");
 #endif
     FILE *sink=stdout;
     args=argv;

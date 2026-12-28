@@ -69,6 +69,23 @@ fn versioned_output_preserves_review_and_legacy_names() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn versioned_output_rejects_linux_access_mode_three() {
+    use rustix::fs::{Mode, OFlags, open};
+    let tmp = compile("import std.v1.output; assert(0); output.print(1);");
+    let fd = open("/dev/null", OFlags::from_bits_retain(3), Mode::empty()).unwrap();
+    let result = Command::new(tmp.path().join("out/program"))
+        .stdout(fd)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(
+        result.stderr,
+        b"gilt: std.v1.output requires writable stdout\n"
+    );
+}
+
+#[test]
 fn versioned_output_checks_reachable_helpers_before_running() {
     let helpers = r#"import std.v1.output;
         fn ready() { output.print("ready"); }
@@ -130,6 +147,44 @@ fn versioned_output_rechecks_interface_and_backend_before_publication() {
     }
     let report: serde_json::Value = serde_json::from_slice(&initial.stdout).unwrap();
     assert_eq!(report["required_services"], serde_json::json!(["stdout"]));
+    let candidate = source.replace(" send();", "");
+    for dir in [&edited, &clean] {
+        let result = build(dir, &candidate, "c", "new");
+        assert!(result.status.success(), "{result:?}");
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["imports"], serde_json::json!(["std.v1.output"]));
+        assert_eq!(report["required_services"], serde_json::json!([]));
+        let run = Command::new(dir.path().join("new/program"))
+            .stdout(fs::File::open(dir.path().join("app.gilt")).unwrap())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn versioned_output_checks_direct_stdout_before_the_first_statement() {
+    use rustix::fs::{Mode, OFlags, open};
+    let tmp = tempfile::tempdir().unwrap();
+    let source =
+        "program { import std.v1.output; if arg(1) { output.print(1); output.write(2); } }";
+    fs::write(tmp.path().join("app.gilt"), source).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(tmp.path())
+        .args(["runtime", "app.gilt", "--backend", "direct", "--out", "out"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let program = tmp.path().join("out/program");
+    let run = Command::new(&program).arg("1").output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"1\n2");
+    for (mode, expected) in [(0, 2), (1, 0), (2, 0), (3, 2)] {
+        let fd = open("/dev/null", OFlags::from_bits_retain(mode), Mode::empty()).unwrap();
+        let run = Command::new(&program).arg("0").stdout(fd).output().unwrap();
+        assert_eq!(run.status.code(), Some(expected), "access mode {mode}");
+    }
 }
 
 #[test]

@@ -199,11 +199,23 @@ impl Block {
     }
     fn check_output_target(&self, target: &str) -> Parsed<()> {
         if let Some(at) = self.output_call {
-            return Err(Diagnostic::new(
-                "runtime-target",
+            let message = if target == "direct" {
+                if !self
+                    .helpers
+                    .iter()
+                    .any(|helper| helper.output_call == Some(at))
+                {
+                    return Ok(());
+                }
+                "`direct` cannot call runtime helpers; use the native C backend".to_owned()
+            } else {
                 format!(
                     "`{target}` cannot check std.v1.output at startup; use the native C backend"
-                ),
+                )
+            };
+            return Err(Diagnostic::new(
+                "runtime-target",
+                message,
                 at,
                 at + "output".len(),
             ));

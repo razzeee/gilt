@@ -468,10 +468,11 @@ Declare up to 64 parameterless helpers after the import and before the
 first statement: `fn ready() { output.print("ready"); } ready();`.
 Helpers can use `if`, `assert`, versioned output and earlier helpers.
 Verification checks each called helper independently for all numeric
-arguments. The native C backend checks for writable stdout before any
+arguments. Both native backends check for writable stdout before any
 statement if any call path uses the service, including conditional paths.
 Unused helpers add no requirement. Check `required_services` in the report.
-The direct backend, modules and shared libraries cannot supply this check.
+Use the C backend for helper calls. Modules and shared libraries reject
+calls that require stdout.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.

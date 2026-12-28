@@ -1339,11 +1339,12 @@ through `output`. With `--verify`, gilt checks each called helper for all
 numeric arguments. A baseline protects helper definitions and calls.
 
 The report lists `stdout` in `required_services` because `report()` uses
-output. The native C executable checks the stdout descriptor for write
+output. Both native backends check the stdout descriptor for write
 access before the first statement. Conditional calls count even when the
 branch does not run. Remove `report();` and rebuild in a new directory to
-see an empty list. The direct backend, modules and shared libraries reject
-calls that need this check.
+see an empty list. The direct backend supports `output.print` and
+`output.write` in the program body. Use the C backend for helper calls.
+Modules and shared libraries reject calls that need this check.
 
 The check does not sandbox the process or prove that a write succeeds. Legacy `print`
 and `write` still work without imports. Use those forms with the standalone
