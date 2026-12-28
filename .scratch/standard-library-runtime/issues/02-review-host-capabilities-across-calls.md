@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Import a versioned output service
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Propagate required services through helper calls and check them at startup. Compare edited library and configuration results with clean runs.
-- [ ] Reject a changed protected effect or unavailable target before publication and identify the affected call.
+- [x] Propagate required services through helper calls and check them at startup. Compare edited library and configuration results with clean runs.
+- [x] Reject a changed protected effect or unavailable target before publication and identify the affected call.
