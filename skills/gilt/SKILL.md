@@ -353,6 +353,33 @@ boolean. Other fields take Unicode scalar strings. `text` and `status` write
 `textContent`. `status` also sets `role="status"`. Give the paragraph this
 role in the initial markup so assistive technology can observe the first update.
 
+Declare event bindings in a separate web view. Each event needs `allow`
+or `prevent` for the browser's default action.
+
+```gilt
+view mount = { query: input allow, search: submit prevent, retry: click allow, stop: cancel prevent };
+```
+
+Pass a text input or textarea, a form and two buttons under those names.
+`submit` handles Enter and the form's submit button. `click` and `cancel`
+handle button clicks. `cancel` calls your cancellation handler. Use
+`type="button"` for retry to avoid submitting the form twice.
+
+```js
+const dispose = mount(nodes, {
+  query: (value, signal) => console.log(value),
+  search: signal => request(nodes.query.value, signal),
+  retry: signal => request(nodes.query.value, signal),
+  stop: signal => cancelRequest()
+});
+```
+
+`input` passes a Unicode scalar string before the mount's `AbortSignal`.
+Call `dispose()` on unmount. Mounting the same view again on any shared
+target also removes the old listeners and aborts their signal. Check
+`signal.aborted` before publishing asynchronous results. A cancel click
+leaves the view mounted so the user can retry.
+
 For a web-only build, put these declarations in `bindings.gilt`:
 
 ```gilt
