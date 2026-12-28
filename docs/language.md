@@ -23,15 +23,19 @@ supports file I/O and scoped byte slices. `buf[start,count]` evaluates both
 expressions once when the slice opens. The count must be positive and the
 entire range must fit. The compiler rejects invalid literal ranges. It checks
 dynamic ranges at runtime and proves them when you use `--verify`.
-Two slices may overlap only if both use `slice shared`.
-A shared slice permits reads through
-the view and prevents writes through the owner. An exclusive slice also
-prevents reads through the owner. In the slice's own block, you can access
-the owner after the last use of the slice. A slice store keeps the borrow
-until the index and value have been evaluated. A loop can read its
-condition again, so an exclusive slice and its owner cannot both appear
-in the condition. Nested blocks still enforce
-the enclosing borrow, and overlap checks apply until the closing brace.
+Two slices of the same parent may overlap only if both use `slice shared`.
+This overlap check applies until the closing brace. A shared slice blocks
+writes through its parent. An exclusive slice also blocks parent reads.
+You can derive a slice from another slice. Its range is relative to the
+parent and must fit inside it. A shared parent permits only shared slices.
+
+You can reuse the owner when no path from that access uses the slice or
+a derived slice again. A store through a slice keeps the borrow through
+evaluation of its index and value. The compiler checks each branch separately
+and includes later loop iterations, starting with the loop condition.
+`return;` ends the program and flushes standard output. A branch that
+returns can reuse the owner even if the other branch reads the slice
+after the `if`. You cannot return from a parallel `files` block.
 
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
@@ -42,10 +46,16 @@ borrow error.
 program {
     bytes b[1];
     b[0] = 65;
-    slice shared header = b[0,1] {
-        emit(header[0]);
-        b[0] = 66;
-        emit(b[0]);
+    slice shared packet = b[0,1] {
+        slice shared header = packet[0,1] {
+            emit(header[0]);
+            if header[0] == 65 {
+                b[0] = 66;
+                emit(b[0]);
+                return;
+            }
+            emit(header[0]);
+        }
     }
 }
 ```
