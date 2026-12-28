@@ -158,6 +158,30 @@ editing or moving any possible owner. A move
 transfers the list and its item limit to a binding of the same record type.
 Leaving the block releases the storage still owned there.
 
+### Maps with integer keys
+
+Run `gilt runtime examples/inventory-map.gilt --backend c --out inventory`
+and `./inventory/program` with the Cargo compiler. Maps have the same
+backend and verification limits as lists.
+
+`map<Item> stock[n] by sku` indexes each record by its `u8` or `u64`
+field `sku`. Keys are unique. `stock[i]` selects the item at position
+`i` in ascending unsigned numeric order. Use `lookup` to read by key.
+Each operation requires a success block and an `else` block.
+
+- `insert(stock, Item { sku: 10, count: 0 })` fails if key 10 exists.
+- `lookup(stock, 10) as item` succeeds even when `item.count` is zero.
+- `replace(stock, Item { sku: 10, count: 4 }) as old` returns the previous
+  record and works at capacity.
+- `remove(stock, 10) as old` returns the removed record and keeps the slot
+  available for reuse.
+
+The last three operations take `else` for a missing key. The success block
+receives a read-only copy that survives further edits to the map. A refused
+operation preserves every entry, length and capacity. The item limit, byte
+budget, growth costs and slice rules match lists. A move transfers the limit
+and requires the same record and key field at the destination.
+
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
 `--out app` to build after verification. Both inputs are runtime sources.
