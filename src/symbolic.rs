@@ -151,6 +151,7 @@ impl Encoder<'_> {
                     safe: e.safe,
                 }
             }
+            Kind::Neg(_) => return Err("unsupported signed negation".into()),
             Kind::If(c, a, b) => {
                 let c = self.term(c, env, spec)?;
                 let a = self.term(a, env, spec)?;
@@ -856,6 +857,7 @@ fn prove_cached(
         }
     };
     if let Err(e) = engine::typecheck(&mut program)
+        .and_then(|_| program.reject_signed("symbolic verification"))
         .and_then(|_| program.require_non_generic_functions("symbolic verification"))
     {
         run.fail(e);

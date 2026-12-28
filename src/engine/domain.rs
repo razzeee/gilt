@@ -21,7 +21,7 @@ pub(crate) fn size(program: &Program, ty: Type) -> Option<BigInt> {
                         },
                     )
                 }),
-            _ => Some(ty.maximum()? + 1),
+            _ => Some(ty.maximum()? - ty.minimum() + 1),
         }
     }
     count(program, ty, &mut 50_000)
@@ -56,6 +56,9 @@ pub(crate) fn value(program: &Program, ty: Type, mut index: BigInt) -> Value {
     if ty == Type::Bool {
         Value::Bool(!index.is_zero())
     } else {
+        if !ty.is_unsigned() {
+            index += ty.minimum();
+        }
         Value::Number(index)
     }
 }

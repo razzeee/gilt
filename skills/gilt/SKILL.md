@@ -266,6 +266,12 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Compiled targets
 reject `u16` and `u32`.
 
+For signed bytes, use `i8` or `int8` with the production interpreter.
+`gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
+Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
+directly. Negating that value in an executable expression overflows.
+Symbolic proofs and compiled targets reject `i8` and unary minus.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.
@@ -779,6 +785,17 @@ Growth charges both allocations during the copy. On refusal, `len(b)`,
 one byte without reducing capacity.
 Use fixed buffers for `--verify` and `--backend direct`.
 
+For an ordered list, run `gilt runtime examples/inventory-list.gilt
+--backend c --out inventory` with the Cargo compiler. Declare a record
+with `u8` or `u64` fields inside `program`. Set `budget(bytes);` before
+`list<Item> stock[item_limit] { ... }`. Count both allocations during
+growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
+`stock[i].sku` with `i < len(stock)`. Use `append(stock, Item { ... })`,
+`replace(stock, i, Item { ... })` and `remove(stock, i)` with success and
+`else` blocks. A refused edit preserves the list. Select or reassign a
+list slice only between lists of the same record type. Finish using the
+slice before editing or moving either list. Lists require an unverified C build.
+
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
 at offset 8. Use the slice for reads and writes while the borrow is active.
@@ -790,6 +807,13 @@ You can open another slice of the same buffer if their ranges are disjoint.
 Slices of the same parent can overlap only if both are shared.
 `slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
 to `header`. A shared parent allows only shared slices.
+
+In ordinary native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
+evaluates only the chosen range. Keep both owners available until the last
+use. Reassign with `s = b[0,1];` inside the block after closing any derived
+slices. The new owner must be in scope when `s` opens. `--verify` rejects
+selection and reassignment.
+
 You can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.
 An exclusive slice also blocks owner reads until its last use. A store

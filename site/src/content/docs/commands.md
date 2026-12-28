@@ -153,6 +153,23 @@ checks the contract for every `u32` value. `uint32` names the same type.
 `gilt check field.gilt` reports the exhaustive check as inconclusive
 because even one `u32` input exceeds the limit.
 
+Save this signed temperature adjustment as `adjust.gilt` and run
+`gilt exhaustive adjust.gilt` with the production compiler:
+
+```gilt
+fn adjust(reading: i8, delta: i8) -> i8
+    requires reading + delta >= -128 && reading + delta <= 127;
+    ensures result == reading + delta;
+{
+    reading + delta
+}
+```
+
+The check considers all 65,536 pairs and verifies the 49,152 whose sum
+fits `i8`. Remove the lower bound and the first failure is -128 plus -128.
+`int8` names the same type as `i8`. Symbolic proofs and compiled targets
+reject signed bytes and unary minus.
+
 ## Verify against a reviewed revision
 
 Start in an empty directory with Git configured. Review the generated
@@ -1517,6 +1534,22 @@ The program prints `2`, `42` and `3`. Reserving two more bytes requires
 six bytes during the copy: two for the old buffer and four for the new one.
 The failed request leaves the length at two. Appending one byte fits the
 five-byte budget. Truncation keeps the new capacity of three.
+
+### Keep inventory items in order
+
+Run the list example from the repository with the Cargo compiler:
+
+```sh
+gilt runtime examples/inventory-list.gilt --backend c --out inventory
+./inventory/program
+```
+
+The program prints `500: 0` and `300: 8` in insertion order. Removing
+the first item puts `300` at index zero. `list<Item> stock[2]` limits
+the list to two items. Each item takes nine bytes. `budget(27)` covers
+the first item and the new two-item allocation during growth. With
+`budget(26)` the second append takes `else` and the program returns
+before printing. Lists require a C build without `--verify`.
 
 ### Join a scoped child
 

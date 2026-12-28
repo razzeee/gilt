@@ -610,6 +610,66 @@ fn protocol_field_rejects_u32_codegen_at_first_use() {
 }
 
 #[test]
+fn signed_temperature_rejects_unsupported_proofs_and_targets() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    let source = "fn read(x: int8) -> i8 { x } test cold { read(-128) == -128 }";
+    fs::write(dir.join("read.gilt"), source).unwrap();
+    run(dir, "test read.gilt", 0);
+    fs::write(dir.join("reviewed.gilt"), "fn read(x: i8) -> i8 { x }").unwrap();
+    for args in [
+        "prove read.gilt --json",
+        "build read.gilt --baseline reviewed.gilt --target native --out app",
+        "build read.gilt --baseline reviewed.gilt --target web --out app",
+        "build read.gilt --baseline reviewed.gilt --target wasm --out app",
+    ] {
+        let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "unsupported", "{report}");
+        assert_eq!(error["start"], source.find("int8").unwrap());
+        assert_eq!(error["end"], source.find("int8").unwrap() + 4);
+        assert!(!dir.join("app").exists());
+    }
+}
+
+#[test]
+fn signed_temperature_exhausts_both_inputs_in_mathematical_order() {
+    let d = project();
+    let dir = d.path();
+    let path = dir.join("src/main.gilt");
+    let source = "fn adjust(reading: i8, delta: int8) -> i8
+        requires reading + delta >= -128 && reading + delta <= 127;
+        ensures result == reading + delta;
+        { reading + delta }";
+    fs::write(&path, source).unwrap();
+    let report = json(dir, "exhaustive", 0);
+    assert_stream(dir, "exhaustive", 0, &report);
+    assert!(
+        report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "exhaustive"
+                && r["total_inputs"] == 65536
+                && r["admitted_inputs"] == 49152),
+        "{report}"
+    );
+    for (guard, reading, delta) in [
+        ("reading + delta >= -128 && ", -128, -128),
+        (" && reading + delta <= 127", 127, 1),
+    ] {
+        let faulty = source.replace(guard, "");
+        fs::write(&path, &faulty).unwrap();
+        let report: Value =
+            serde_json::from_str(&run(dir, "check src/main.gilt --json", 1)).unwrap();
+        let diagnostic = &report["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "arithmetic");
+        assert_eq!(diagnostic["counterexample"]["reading"], reading);
+        assert_eq!(diagnostic["counterexample"]["delta"], delta);
+    }
+}
+
+#[test]
 fn packet_length_exhausts_the_unsigned_16_bit_domain() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
