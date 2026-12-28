@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run a minimal native output program with its declared library version. Retain legacy output and independent edition 1 sources.
-- [ ] Reject an undeclared output call and any attempt to invoke it from pure contracts, proof queries or pure examples.
+- [x] Run a minimal native output program with its declared library version. Retain legacy output and independent edition 1 sources.
+- [x] Reject an undeclared output call and any attempt to invoke it from pure contracts, proof queries or pure examples.
