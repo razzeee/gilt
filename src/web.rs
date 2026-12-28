@@ -393,6 +393,7 @@ pub fn view_module<'a>(
     let mut json_exports = Vec::new();
     let mut json_schemas = std::collections::BTreeMap::new();
     let mut has_form = false;
+    let mut has_events = false;
     while it.peek() != Some(&"") {
         let start = tokens[tokens.len() - it.len()].start;
         let declaration = it.next();
@@ -495,6 +496,7 @@ export {{ string_{name} as {name} }};
                 return Err(format!("form views require web only at byte {start}"));
             }
             let mut fields = Vec::new();
+            let mut events = Vec::new();
             let mut seen = std::collections::BTreeSet::new();
             loop {
                 let offset = tokens[tokens.len() - it.len()].start;
@@ -507,12 +509,28 @@ export {{ string_{name} as {name} }};
                         "expected unique view field and `:` at byte {offset}"
                     ));
                 }
-                let Some(property @ ("value" | "disabled" | "text" | "status")) = it.next() else {
-                    return Err(format!(
-                        "invalid view property for `{field}` at byte {offset}"
-                    ));
-                };
-                fields.push((field, property));
+                match it.next() {
+                    Some(property @ ("value" | "disabled" | "text" | "status"))
+                        if events.is_empty() =>
+                    {
+                        fields.push((field, property));
+                    }
+                    Some(event @ ("input" | "submit" | "click" | "cancel"))
+                        if fields.is_empty() =>
+                    {
+                        let Some(action @ ("allow" | "prevent")) = it.next() else {
+                            return Err(format!(
+                                "expected `allow` or `prevent` for `{field}` at byte {offset}"
+                            ));
+                        };
+                        events.push((field, event, action));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "invalid view property for `{field}` at byte {offset}"
+                        ));
+                    }
+                }
                 match it.next() {
                     Some(",") => continue,
                     Some("}") => break,
@@ -530,9 +548,17 @@ export {{ string_{name} as {name} }};
                 output.push_str(include_str!("web/form.js"));
                 has_form = true;
             }
-            let schema = serde_json::to_string(&fields).unwrap();
+            let (factory, schema) = if events.is_empty() {
+                ("formView", serde_json::to_string(&fields).unwrap())
+            } else {
+                if !has_events {
+                    output.push_str(include_str!("web/events.js"));
+                    has_events = true;
+                }
+                ("formEvents", serde_json::to_string(&events).unwrap())
+            };
             output.push_str(&format!(
-                "const render_{name} = formView({schema});\nexport {{ render_{name} as {name} }};\n"
+                "const render_{name} = {factory}({schema});\nexport {{ render_{name} as {name} }};\n"
             ));
             continue;
         }

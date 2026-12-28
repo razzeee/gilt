@@ -199,6 +199,19 @@ For package energy, follow [Split's measurement instructions](https://github.com
 An administrator must authorize access on hosts with restricted counters.
 Leave energy collection disabled if access is unavailable.
 
+## Browser form events
+
+With `playwright-core` available to Node and its Chromium installed, run:
+
+```sh
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --target web --view tests/form-events.gilt --out app
+node tests/form-events.cjs app/program.mjs
+```
+
+The browser test checks keyboard submission, focus, default actions and
+handler lifetime across failed mounts, remounts and disposal.
+
 ## Local tickets
 
 The project tracker is `.scratch/<feature>/`. Save the specification as

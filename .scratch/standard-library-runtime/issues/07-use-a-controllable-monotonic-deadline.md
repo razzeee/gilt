@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Import a versioned output service
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Use scripted wall and monotonic clocks to check units, resolution, checked duration arithmetic and logical time passed to a pure policy.
-- [ ] A backward wall-clock adjustment never extends a deadline. An overflowing duration is rejected before use.
+- [x] Use scripted wall and monotonic clocks to check units, resolution, checked duration arithmetic and logical time passed to a pure policy.
+- [x] A backward wall-clock adjustment never extends a deadline. An overflowing duration is rejected before use.

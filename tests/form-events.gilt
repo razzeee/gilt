@@ -1,0 +1,1 @@
+view mount = { query: input allow, search: submit prevent, retry: click allow, stop: cancel prevent };

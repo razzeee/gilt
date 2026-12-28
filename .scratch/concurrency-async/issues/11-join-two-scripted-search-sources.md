@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Cancel siblings on failure; 10: Prove two-source publication decisions
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Deliver scripted responses in both orders. Publish one combined result in source order only for a complete current group.
-- [ ] Cancel between replies, fail a child and deliver duplicates after closure. Preserve prior accepted results and observe both terminal outcomes.
+- [x] Deliver scripted responses in both orders. Publish one combined result in source order only for a complete current group.
+- [x] Cancel between replies, fail a child and deliver duplicates after closure. Preserve prior accepted results and observe both terminal outcomes.

@@ -359,6 +359,33 @@ boolean. Other fields take Unicode scalar strings. `text` and `status` write
 `textContent`. `status` also sets `role="status"`. Give the paragraph this
 role in the initial markup so assistive technology can observe the first update.
 
+Declare event bindings in a separate web view. Each event needs `allow`
+or `prevent` for the browser's default action.
+
+```gilt
+view mount = { query: input allow, search: submit prevent, retry: click allow, stop: cancel prevent };
+```
+
+Pass a text input or textarea, a form and two buttons under those names.
+`submit` handles Enter and the form's submit button. `click` and `cancel`
+handle button clicks. `cancel` calls your cancellation handler. Use
+`type="button"` for retry to avoid submitting the form twice.
+
+```js
+const dispose = mount(nodes, {
+  query: (value, signal) => console.log(value),
+  search: signal => request(nodes.query.value, signal),
+  retry: signal => request(nodes.query.value, signal),
+  stop: signal => cancelRequest()
+});
+```
+
+`input` passes a Unicode scalar string before the mount's `AbortSignal`.
+Call `dispose()` on unmount. Mounting the same view again on any shared
+target also removes the old listeners and aborts their signal. Check
+`signal.aborted` before publishing asynchronous results. A cancel click
+leaves the view mounted so the user can retry.
+
 For a web-only build, put these declarations in `bindings.gilt`:
 
 ```gilt
@@ -530,14 +557,27 @@ runs examples. If the file differs on disk, save and verify again.
 
 ## Native programs with runtime checks
 
-With the Cargo compiler, put `import std.v1.output;` first inside `program`
+With the Cargo compiler, put `import std.v1.output;` at the start of `program`
 to declare stdout access. Use `output.write(value);` or `output.print(value);`
 as statements. Both accept unsigned numbers and printable ASCII literals.
 Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
 
-Declare up to 64 parameterless helpers after the import and before the
+For native C programs, declare `import std.v1.clock;` alongside other
+imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
+unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
+origin. Both preserve nanoseconds at the host's resolution. Pass time to
+pure policies as a `u64` input. Clock calls cannot appear in pure expressions,
+helpers or verified programs. Before executing statements, the runtime
+checks each clock the program uses. Deadlines require only the monotonic clock.
+
+Create one deadline per request with `let end = clock.deadline_ns(1000000);`.
+Reuse `let left = clock.remaining_ns(end);` at each stage. The result is
+zero at expiry and thereafter. A clock failure or overflow stops execution
+with status 2.
+
+Declare up to 64 parameterless helpers after the imports and before the
 first statement: `fn ready() { output.print("ready"); } ready();`.
 Helpers can use `if`, `assert`, versioned output and earlier helpers.
 Verification checks each called helper independently for all numeric

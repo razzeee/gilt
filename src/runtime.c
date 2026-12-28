@@ -117,6 +117,27 @@ static U nonzero(U n) { if(!n) fail("division by zero"); return n; }
 static U add(U a,U b) { U r; if(__builtin_add_overflow(a,b,&r)) fail("overflow"); return r; }
 static U sub(U a,U b) { if(a<b) fail("underflow"); return a-b; }
 static U mul(U a,U b) { U r; if(__builtin_mul_overflow(a,b,&r)) fail("overflow"); return r; }
+#if defined(GILT_WALL_CLOCK) || defined(GILT_MONOTONIC_CLOCK)
+#include <time.h>
+static U clock_ns(clockid_t id) {
+    struct timespec t;
+    if(clock_gettime(id,&t)) fail("clock read failed");
+    if(t.tv_sec<0 || t.tv_nsec<0 || t.tv_nsec>=1000000000) fail("invalid clock reading");
+    return add(mul((U)t.tv_sec,1000000000),t.tv_nsec);
+}
+#endif
+#ifdef GILT_MONOTONIC_CLOCK
+static U deadline_ns(U duration) {
+    U end;
+    if(__builtin_add_overflow(clock_ns(CLOCK_MONOTONIC),duration,&end))
+        fail("deadline overflow");
+    return end;
+}
+static U remaining_ns(U end) {
+    U now=clock_ns(CLOCK_MONOTONIC);
+    return now<end ? end-now : 0;
+}
+#endif
 static U arg_is(U i,const char *s) { return !strcmp(args[checked(i,nargs)],s); }
 static U arg(U i) {
     char *s=args[checked(i,nargs)], *end;
@@ -519,6 +540,12 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
 }
 #endif
 int main(int argc,char **argv) {
+#ifdef GILT_WALL_CLOCK
+    clock_ns(CLOCK_REALTIME);
+#endif
+#ifdef GILT_MONOTONIC_CLOCK
+    clock_ns(CLOCK_MONOTONIC);
+#endif
 #ifdef GILT_STDOUT
     int flags=fcntl(fileno(stdout),F_GETFL);
     int mode=flags&O_ACCMODE;
