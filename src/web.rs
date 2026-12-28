@@ -312,6 +312,71 @@ pub struct ViewModule<'a> {
     pub json_exports: Vec<&'a str>,
 }
 
+fn json_fields<'a>(
+    tokens: &[syntax::Token<'a>],
+    it: &mut std::iter::Peekable<impl ExactSizeIterator<Item = &'a str>>,
+    depth: usize,
+) -> Result<serde_json::Value, String> {
+    let start = tokens[tokens.len() - it.len()].start;
+    if depth > 4 {
+        return Err(format!("at most four nested lists at byte {start}"));
+    }
+    if it.next() != Some("{") {
+        return Err(format!("expected json record at byte {start}"));
+    }
+    let mut fields = std::collections::BTreeMap::new();
+    loop {
+        let offset = tokens[tokens.len() - it.len()].start;
+        let field = it.next().unwrap();
+        if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || it.next() != Some(":")
+        {
+            return Err(format!("expected json field and `:` at byte {offset}"));
+        }
+        let optional = it.next_if_eq(&"optional").is_some();
+        let nullable = it.next_if_eq(&"nullable").is_some();
+        let Some(ty @ ("string" | "bool" | "u8" | "u64" | "list")) = it.next() else {
+            return Err(format!(
+                "expected json field type for `{field}` at byte {offset}"
+            ));
+        };
+        let mut schema = serde_json::json!({"type":ty, "optional":optional, "nullable":nullable});
+        if ty == "list" || (ty == "string" && it.peek() == Some(&"(")) {
+            if it.next() != Some("(") {
+                return Err(format!("expected list bound at byte {offset}"));
+            }
+            let limit = it
+                .next()
+                .and_then(|n| n.parse::<u32>().ok())
+                .filter(|n| (1..=1_048_576).contains(n))
+                .ok_or_else(|| format!("expected limit in 1..1048576 at byte {offset}"))?;
+            schema["limit"] = limit.into();
+            if ty == "list" {
+                if it.next() != Some(",") {
+                    return Err(format!("expected `,` before list record at byte {offset}"));
+                }
+                schema["fields"] = json_fields(tokens, it, depth + 1)?;
+            }
+            if it.next() != Some(")") {
+                return Err(format!("expected `)` at byte {offset}"));
+            }
+        }
+        if fields.insert(field, schema).is_some() {
+            return Err(format!("duplicate json field `{field}` at byte {offset}"));
+        }
+        match it.next() {
+            Some(",") => continue,
+            Some("}") => break,
+            _ => {
+                return Err(format!(
+                    "expected `,` or `}}` after `{field}` at byte {offset}"
+                ));
+            }
+        }
+    }
+    Ok(serde_json::json!(fields.into_iter().collect::<Vec<_>>()))
+}
+
 pub fn view_module<'a>(
     program: &Program,
     source: &'a str,
@@ -345,41 +410,14 @@ pub fn view_module<'a>(
             if !web_only {
                 return Err(format!("json bindings require web only at byte {start}"));
             }
-            if it.next() != Some("{") {
-                return Err(format!("expected json record at byte {start}"));
-            }
-            let mut fields = std::collections::BTreeMap::new();
-            loop {
-                let offset = tokens[tokens.len() - it.len()].start;
-                let field = it.next().unwrap();
-                if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                    || it.next() != Some(":")
-                {
-                    return Err(format!("expected json field and `:` at byte {offset}"));
-                }
-                let Some(ty @ ("string" | "bool" | "u8" | "u64")) = it.next() else {
-                    return Err(format!(
-                        "expected string, bool, u8 or u64 for `{field}` at byte {offset}"
-                    ));
-                };
-                if fields.insert(field, ty).is_some() {
-                    return Err(format!("duplicate json field `{field}` at byte {offset}"));
-                }
-                match it.next() {
-                    Some(",") => continue,
-                    Some("}") if it.next() == Some(";") => break,
-                    _ => {
-                        return Err(format!(
-                            "expected `,` or `}};` after `{field}` at byte {offset}"
-                        ));
-                    }
-                }
+            let schema = json_fields(&tokens, &mut it, 0)?;
+            if it.next() != Some(";") {
+                return Err(format!("expected `;` after json record at byte {start}"));
             }
             if json_exports.is_empty() {
                 output.push_str(include_str!("web/json.js"));
             }
             json_exports.push(name);
-            let schema = serde_json::to_string(&fields.into_iter().collect::<Vec<_>>()).unwrap();
             output.push_str(&format!(
                 "const json_{name} = jsonDecoder({schema});\nexport {{ json_{name} as {name} }};\n"
             ));

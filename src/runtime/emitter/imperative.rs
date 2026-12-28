@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 const CONSTANT: u64 = 12;
 const RUNTIME: u64 = 200;
+const RUNTIME_STDOUT: u64 = 221;
 const STORE: u64 = 201;
 const ARG: u64 = 202;
 const WRITE: u64 = 204;
@@ -24,8 +25,16 @@ const ARG_IS: u64 = 218;
 
 pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     let block = parse(source).map_err(|d| d.message)?;
+    block
+        .check_output_target("direct")
+        .map_err(|d| format!("{} at byte {}", d.message, d.start))?;
+    let entry = if block.output_call.is_some() {
+        RUNTIME_STDOUT
+    } else {
+        RUNTIME
+    };
     let mut program = Program {
-        words: vec![RUNTIME, 0, 0],
+        words: vec![entry, 0, 0],
         slots: BTreeMap::new(),
         arrays: BTreeMap::new(),
     };
