@@ -238,6 +238,9 @@ In `gilt samples`, declare `record Entry<T> { value: T }`, `enum Lookup<T>
 Supply explicit arguments as in `lookup<u8>(Entry<u8> { value: 0 })`.
 Do not assume `T` has fields or supports arithmetic. Keep generic functions
 out of proofs, exports and standalone builds.
+Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
+pass. The compiler reports the chain that crosses the limit. Both passes
+together can create at most 256 instances.
 
 Write `u8`, `u64` and `bool` in pure signatures. The production compiler
 also accepts `byte` and `uint8` for `u8`, and `uint64` for `u64`. Run
@@ -318,6 +321,27 @@ empty label. Both index a list of quoted ASCII labels by a `u8` or a bool
 with false first. A missing label throws before the DOM changes. Boolean
 policies also support `hidden` and `aria_pressed` without a list. The source
 proof covers the policy. Check the labels and DOM effects separately.
+
+For a web-only build, put these declarations in `bindings.gilt`:
+
+```gilt
+string join = concat;
+string same = equal;
+```
+
+```sh
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --target web --view bindings.gilt --out app
+node --input-type=module -e 'import {join,same} from "./app/program.mjs";
+  console.log(same(join("e", "\u0301\0🦊"), "e\u0301\0🦊"))'
+```
+
+This prints `true`. Each export takes exactly two JavaScript strings and
+throws `TypeError` for other values or unpaired surrogates. `concat` preserves
+empty strings and embedded zeroes. `equal` compares Unicode scalar sequences
+without normalization, so `"é"` and `"e\u0301"` differ. The manifest lists
+these exports under `runtime_only_strings`. The proof covers the scalar
+policy alone.
 
 ## Incremental type checks
 

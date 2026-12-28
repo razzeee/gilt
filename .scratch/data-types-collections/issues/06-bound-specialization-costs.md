@@ -6,7 +6,7 @@
 
 **Blocked by:** 05: Instantiate a generic result and lookup
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Repeated identical calls reuse one specialization. Record distinct instantiations, build time and artifact size against the concrete control.
-- [ ] A configured expansion limit stops recursive specialization and reports the chain without publishing incomplete output.
+- [x] Repeated identical calls reuse one specialization. Record distinct instantiations, build time and artifact size against the concrete control.
+- [x] A configured expansion limit stops recursive specialization and reports the chain without publishing incomplete output.

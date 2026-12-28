@@ -1,6 +1,8 @@
 use super::{Diagnostic, EnumDecl, Parser, Program, Record, Token, Type};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+const MAX_INSTANCES: usize = 256;
+
 struct Template {
     start: usize,
     body: usize,
@@ -20,6 +22,8 @@ pub(super) struct Generics {
     templates: BTreeMap<String, Template>,
     pub(super) ranges: BTreeMap<usize, usize>,
     seen: BTreeMap<String, Vec<Type>>,
+    parents: BTreeMap<String, Option<String>>,
+    limit: usize,
     pending: VecDeque<Instance>,
     current: Option<String>,
     expected_end: Option<usize>,
@@ -28,6 +32,32 @@ pub(super) struct Generics {
 }
 
 impl Generics {
+    fn check_limit(&self, token: Token<'_>, name: &str) -> Result<(), Diagnostic> {
+        let limit = if self.seen.len() >= MAX_INSTANCES {
+            MAX_INSTANCES
+        } else if self.parents.len() >= self.limit {
+            self.limit
+        } else {
+            return Ok(());
+        };
+        let mut chain = vec![name];
+        let mut parent = self.current.as_deref();
+        while let Some(instance) = parent {
+            chain.push(instance);
+            parent = self.parents[instance].as_deref();
+        }
+        chain.reverse();
+        Err(Diagnostic::new(
+            "type",
+            format!(
+                "generic expansion exceeds {limit} instances: {}",
+                chain.join(" -> ")
+            ),
+            token.start,
+            token.end(),
+        ))
+    }
+
     pub(super) fn hide_instances(&self, program: &Program, hidden: &mut BTreeSet<String>) {
         hidden.extend(
             self.seen
@@ -115,6 +145,18 @@ impl Parser<'_> {
             return Ok(());
         }
         self.index = self.generics.types_end;
+        self.generics.limit = match std::env::var_os("GILT_SPECIALIZATION_LIMIT") {
+            None => MAX_INSTANCES,
+            Some(value) => value
+                .to_str()
+                .and_then(|s| s.parse().ok())
+                .filter(|n| (1..=MAX_INSTANCES).contains(n))
+                .ok_or_else(|| {
+                    self.error(format!(
+                        "GILT_SPECIALIZATION_LIMIT must be 1 to {MAX_INSTANCES}"
+                    ))
+                })?,
+        };
         let mut names = BTreeSet::new();
         while !self.at("") {
             if self.take().text != "fn" {
@@ -150,7 +192,7 @@ impl Parser<'_> {
         {
             return Err(self.error("unexpected tokens after generic declaration"));
         }
-        if self.generics.current.is_none() {
+        if self.generics.expected_end.is_none() {
             while let Some(&end) = self.generics.ranges.get(&self.index) {
                 self.index = end;
             }
@@ -175,6 +217,8 @@ impl Parser<'_> {
     }
 
     pub(super) fn expand_templates(&mut self, program: &mut Program) -> Result<(), Diagnostic> {
+        self.generics.current = None;
+        self.generics.parents.clear();
         let mut opaque = BTreeMap::new();
         for start in self.generics.ranges.keys().copied().collect::<Vec<_>>() {
             let token = self.tokens[start + 1];
@@ -297,15 +341,11 @@ impl Parser<'_> {
         }
         name.push('>');
         if !self.generics.seen.contains_key(&name) {
+            self.generics.check_limit(token, &name)?;
+            self.generics
+                .parents
+                .insert(name.clone(), self.generics.current.clone());
             self.generics.seen.insert(name.clone(), arguments.clone());
-            if self.generics.seen.len() > 256 {
-                return Err(Diagnostic::new(
-                    "type",
-                    "generic expansion exceeds 256 instances",
-                    token.start,
-                    token.end(),
-                ));
-            }
             match self.tokens[template.start].text {
                 "record" => self.records.push(Record {
                     name: name.clone(),
