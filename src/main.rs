@@ -306,6 +306,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "gilt compiler\n\nUsage:\n  gilt prove <file> [--baseline <file>] [--emit <new-directory>] [--json]\n  gilt baseline <file> --out <new-file> [--json]\n  gilt check <file> [--json]\n  gilt test <file> [--json]\n  gilt lint <file> [--json]\n  gilt fmt <file> [--check]\n  gilt bench <file> [--json]\n  gilt lsp\n\nprove: symbolic verification and tests; requires Z3 (GILT_Z3 or PATH).\ncheck/test: exhaustive verification, capped at 65,536 inputs per function."
         );
         println!(
+            "\n  gilt --cli-version 2 check [path]  Check types only\n  gilt exhaustive [path]  Enumerate inputs without running examples"
+        );
+        println!(
             "\n  gilt workspace MANIFEST.json  Type-check modules and read changed indices from stdin\n  gilt preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR [--body EXPR ...] [--prove] [--no-replay] [--json]"
         );
         println!(

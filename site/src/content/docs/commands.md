@@ -17,6 +17,31 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Choose type checking or exhaustive checking
+
+Run these commands in the project created by `gilt init`:
+
+```sh
+gilt --cli-version 2 check src/main.gilt
+gilt --cli-version 2 check --json
+gilt exhaustive src/main.gilt
+gilt exhaustive --jsonl
+```
+
+The first two commands check types in one file and in the whole project.
+Read the `scope`, `policy` and `source` rows to see what gilt selected.
+Passing a source subdirectory restricts the selection to that directory.
+
+To keep the enumeration that `gilt check src/main.gilt` performs by
+default, switch to `gilt exhaustive src/main.gilt`. The last command
+applies that check to each project source. Both operations accept `.proof`
+files. Neither runs examples or compares against a reviewed baseline.
+
+`exhaustive` checks each function under its declared preconditions.
+The limit is 65,536 possible inputs per function before preconditions
+filter them. A larger domain leaves the check incomplete with exit 3.
+The original file command keeps its JSON v1 report and exit codes.
+
 ## Verify an edit in Neovim
 
 Start `gilt lsp` over standard input and output for `.gilt` and legacy

@@ -86,6 +86,12 @@ Use `gilt workspace` for modules with imports.
   contracts. An explicit file keeps the original exhaustive `check` and
   `test` behavior and JSON v1. Use `--edition 1` for project semantics
   on a file. New project options also select edition 1.
+- `gilt --cli-version 2 check [path]` checks types only. Read the scope,
+  policy and selected sources in human, `--json` or `--jsonl` output.
+  To keep the enumeration of `gilt check src/main.gilt`, run
+  `gilt exhaustive src/main.gilt`. Omit the path to enumerate project
+  sources. A domain above 65,536 inputs per function leaves the check
+  incomplete with exit 3. Neither command runs examples or checks a baseline.
 - `gilt test --list` lists IDs such as `src/main.gilt::seven`. Select
   with `--exact ID`, `--filter TEXT` or `--failed`. The last option reads
   `.gilt/failed.json` from the last completed selection. `--show-output`
