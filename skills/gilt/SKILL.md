@@ -208,11 +208,11 @@ before the functions. Use a function argument or return type to select the
 enum. Match each case once, with a fresh binding for each payload.
 Run `gilt test examples/inventory-error.gilt` to check all 513 values.
 Match payloads in `requires` and `ensures` to prove bounds on their fields.
-Named enums are unavailable in ABI v1, workspace imports
+Named enums are unavailable in native ABI v1, workspace imports
 and the standalone compiler.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
-or `Err(error)`. For ABI v1 use `bool`, `u8` or `u64` payloads.
+or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.
 Keep layouts acyclic. Named enums and nested unions compare by case and
 payload with `==` and `!=`. Use `match` for scalar unions. Construct
@@ -244,6 +244,16 @@ JavaScript uses `[tag, payload]` with a numeric tag and a boolean or BigInt
 payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 `u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
+
+Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
+to export `program.mjs` and `program.wasm` together. This mode checks
+inputs and arithmetic at runtime. It rejects contracts and recursion
+and provides no source proof or translation validation.
+Web value ABI v1 uses exact field names in JavaScript and declaration
+order in Wasm. JavaScript pairs carry the selected payload. Wasm named
+enums and nested tagged types reserve slots for all payloads after the
+tag. Zero the inactive slots. Cases start at tag zero in declaration
+order. Read unsigned `i64` results with `BigInt.asUintN(64, value)`.
 
 ## Replay search responses
 

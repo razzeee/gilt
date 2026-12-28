@@ -6,7 +6,7 @@
 
 **Blocked by:** 03: Return a nested inventory result
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Independent JavaScript and Wasm hosts recover nested fields and distinguish equal payloads in different cases.
-- [ ] Reject a malformed case or length before mutation. An unsupported requested export preserves all prior artifacts.
+- [x] Independent JavaScript and Wasm hosts recover nested fields and distinguish equal payloads in different cases.
+- [x] Reject a malformed case or length before mutation. An unsupported requested export preserves all prior artifacts.

@@ -144,7 +144,7 @@ budget. Mutual recursion and other self calls are unsupported.
 ### Tagged unions
 
 `Option<T>` has cases `None` and `Some(value)`. `Result<T, E>` has cases
-`Ok(value)` and `Err(error)`. Symbolic proofs and ABI v1 require scalar
+`Ok(value)` and `Err(error)`. Native ABI v1 requires scalar
 payloads. A function return, argument or record field supplies the constructor's type,
 including inside `if` branches and `match` arms.
 
@@ -172,7 +172,7 @@ Match every case exactly once. Only the selected arm runs. The production
 interpreter supports examples and exhaustive checks. Run
 `gilt test examples/inventory-error.gilt` to check all 513 inputs per
 function and run the two examples. Use `gilt prove` for contracts over
-matched payloads, including nested records. ABI v1,
+matched payloads, including nested records. Native ABI v1,
 workspace imports and the standalone compiler do not support named enums.
 
 ### Nested values
@@ -201,6 +201,17 @@ that wrapping the error preserves its case and the item's count. For named
 enums and nested unions, `==` requires the same type, case and equal payloads.
 The left operand supplies the type for a constructor on the right. Ordering
 and arithmetic require individual numeric fields or payloads.
+
+### Web runtime ABI
+
+Run `gilt runtime reply.gilt --emit module --out modules` with the production
+compiler. The [web value ABI](../site/src/content/docs/commands.md#web-value-abi-v1)
+uses `gilt-js-v1` and `gilt-wasm-v1` in `build.json`. For the example above,
+JavaScript `wrap([1, [1, {count: 4n}]])` returns
+`{outcome: [1, [1, [1, {count: 4n}]]]}`. Wasm `wrap(1, 0, 1, 4)` returns
+`[1, 1, 0, 1, 4]`. The zero fills the unused `Ok` payload. Both modules
+check arguments and arithmetic at runtime. This mode rejects contracts
+and recursion and provides no source proof.
 
 ### Native runtime ABI
 

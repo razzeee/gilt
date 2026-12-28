@@ -485,6 +485,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "  gilt runtime <source> --emit sharedlib --out <new-directory>  Linux x86-64 ABI v2, runtime checks only"
         );
         println!(
+            "  gilt runtime <source> --emit module --out <new-directory>  JavaScript and Wasm, runtime checks only"
+        );
+        println!(
             "  gilt contract-quality <file> [--strict] [--json]  Check result existence, uniqueness and input influence with Z3"
         );
         println!(
@@ -537,7 +540,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     if args[0] == "runtime" {
         let file = args.get(1).ok_or("expected runtime SOURCE")?;
         let mut flags = args[2..].iter();
-        let mut sharedlib = false;
+        let mut emit = None;
         let (mut verify, mut baseline, mut out, mut backend) = (false, None, None, None);
         while let Some(flag) = flags.next() {
             let mut value = || {
@@ -548,7 +551,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             };
             match flag.as_str() {
                 "--verify" if !verify => verify = true,
-                "--emit" if !sharedlib && value()? == "sharedlib" => sharedlib = true,
+                "--emit" if emit.is_none() => {
+                    emit = Some(match value()?.as_str() {
+                        kind @ ("sharedlib" | "module") => kind,
+                        _ => return Err("expected runtime --emit sharedlib|module".into()),
+                    })
+                }
                 "--baseline" if baseline.is_none() => baseline = Some(value()?),
                 "--out" if out.is_none() => out = Some(value()?),
                 "--backend" if backend.is_none() => {
@@ -568,7 +576,10 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             return Err("expected runtime --out DIRECTORY".into());
         }
         let source = fs::read_to_string(file)?;
-        if sharedlib {
+        if let Some(kind) = emit {
+            if kind == "module" && (verify || backend.is_some()) {
+                return Err("runtime --emit module does not support --verify or --backend".into());
+            }
             if verify || backend == Some(true) {
                 return Err(
                     "runtime --emit sharedlib requires the C backend without --verify".into(),
@@ -584,7 +595,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
                     return Ok(false);
                 }
             };
-            build::records::build(&source, &program, Path::new(out.unwrap()))?;
+            let out = Path::new(out.unwrap());
+            if kind == "module" {
+                build::modules::build(&source, &program, out)?;
+            } else {
+                build::records::build(&source, &program, out)?;
+            }
             return Ok(true);
         }
         let result = if let Some(path) = baseline {

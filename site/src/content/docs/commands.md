@@ -47,8 +47,9 @@ test preserved { reply(Err(Underflow(7))) == Some(Err(Underflow(7))) }
 ```
 
 This checks that the nested result preserves the error case and its value.
-The [native runtime library](#return-records-to-c) supports nested values.
-Symbolic proofs and the standalone compiler do not.
+The [native runtime library](#return-records-to-c) and
+[web modules](#web-value-abi-v1) support nested values. The standalone
+compiler does not.
 
 ## Choose type checking or exhaustive checking
 
@@ -672,6 +673,56 @@ lists the selected targets on standard error and builds each one once.
 `--target all --emit module` selects every supported module target.
 Omit `--emit` with `--target all` to include executables too. A missing
 tool or a failed target leaves the output directory unpublished.
+
+### Web value ABI v1
+
+Use the production compiler to export pure functions with named values:
+
+```sh
+gilt runtime examples/transfer_result.gilt --emit module --out modules
+cd modules
+```
+
+This command publishes both modules and `build.json` together. It checks
+arguments and arithmetic at runtime. It rejects contracts and recursion
+and provides no source proof or translation validation.
+
+JavaScript copies records by
+their exact own field names. Use `bigint` for integers and `boolean` for
+flags. Pass a case as `[tag, payload]`. Tags are zero-based numbers in
+declaration order. Use `0n` for an empty case. The module checks nested
+fields, integer ranges, tags and pair lengths before running the function.
+Returned records are frozen copies. The caller retains its inputs.
+
+Wasm passes records by value in declaration order. Each `u64` takes one
+`i64`. Read the result with `BigInt.asUintN(64, value)`. Flags and `u8`
+take one `i32` each. A named enum or nested `Option` or `Result` starts
+with an `i32` tag followed by each case's payload in declaration order.
+Empty cases take no payload slots. Set every inactive slot to zero.
+Scalar `Option` and `Result` keep one shared payload slot, widened to
+`i64` if either case holds a `u64`. Invalid tags, narrow values and
+inactive slots trap. Check arity and integer ranges in the host before
+Wasm argument coercion. No pointers or cleanup are required.
+Wasm rejects empty records, values or parameter lists over 1000 slots,
+and functions with preconditions.
+
+Run this in Node from the output directory:
+
+```sh
+node --input-type=module <<'JS'
+import { transfer } from './program.mjs';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const { instance } = await WebAssembly.instantiate(readFileSync('program.wasm'));
+const max = 18446744073709551615n;
+assert.deepEqual(transfer(max, 0n, max, true),
+  { sender: 0n, recipient: max, accepted: true });
+const [sender, recipient, accepted] = instance.exports.transfer(max, 0n, max, 1);
+assert.deepEqual([sender, BigInt.asUintN(64, recipient), accepted], [0n, max, 1]);
+JS
+```
+
+Both assertions check that the recipient receives the full `u64` amount.
 
 ## Run a Linux ARM64 executable
 

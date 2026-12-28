@@ -9,6 +9,7 @@ mod elf;
 mod evidence;
 mod llvm;
 mod macos;
+pub(crate) mod modules;
 mod object;
 pub(crate) mod records;
 mod replay;

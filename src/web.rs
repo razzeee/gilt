@@ -3,6 +3,7 @@ use crate::{
     Diagnostic, engine,
     syntax::{self, Expr, Kind, Program, Type},
 };
+mod values;
 
 pub struct Compiled {
     pub lowered: String,
@@ -102,9 +103,25 @@ pub fn lower(program: &Program) -> String {
     out
 }
 
-fn js(e: &Expr) -> String {
+fn expression(e: &Expr, checked: bool) -> String {
+    let js = |e: &Expr| expression(e, checked);
     match &e.kind {
-        Kind::Record(_) | Kind::Field(..) => unreachable!("pure records have no JS representation"),
+        Kind::Record(record) => {
+            let fields = record
+                .fields
+                .iter()
+                .map(|f| format!("['{}']: {}", f.name, js(&f.value)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            match &record.base {
+                Some(base) => format!(
+                    "((changes, base) => ({{...base, ...changes}}))({{{fields}}}, {})",
+                    js(base)
+                ),
+                None => format!("({{{fields}}})"),
+            }
+        }
+        Kind::Field(input, field) => format!("({}).{}", js(input), field.name),
         Kind::Number(n) => format!("{n}n"),
         Kind::Bool(b) => b.to_string(),
         Kind::Name(n) => format!("v_{n}"),
@@ -121,14 +138,31 @@ fn js(e: &Expr) -> String {
                     None => body,
                 }
             };
+            let cases = (0..arms.len())
+                .map(|i| format!("case {i}: return {};", arm(i)))
+                .collect::<String>();
             format!(
-                "((pair) => pair[0] === 0 ? {} : {})({})",
-                arm(0),
-                arm(1),
+                "((pair) => {{ switch(pair[0]) {{ {cases} }} }})({})",
                 js(input)
             )
         }
         Kind::Not(a) => format!("(!{})", js(a)),
+        Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
+            format!(
+                "({}equal({}, {}))",
+                if op == "!=" { "!" } else { "" },
+                js(a),
+                js(b)
+            )
+        }
+        Kind::Binary(op, a, b) if checked && matches!(op.as_str(), "+" | "-" | "*") => {
+            format!(
+                "arithmetic({} {op} {}, {}n)",
+                js(a),
+                js(b),
+                e.ty.unwrap().maximum().unwrap()
+            )
+        }
         Kind::Binary(op, a, b) => format!(
             "({} {} {})",
             js(a),
@@ -170,9 +204,22 @@ fn domain(name: &str, ty: Type) -> String {
 
 /// Call only after the full lowered program has passed the protected proof gate.
 pub fn emit(program: &Program) -> String {
+    emit_program(program, false)
+}
+
+pub fn emit_runtime(program: &Program) -> String {
+    emit_program(program, true)
+}
+
+fn emit_program(program: &Program, checked: bool) -> String {
+    let js = |e: &Expr| expression(e, checked);
     let _emit = crate::profile::span("web.emit");
     let mut out =
         String::from("// Experimental gilt-web output. Integer ABI: bigint, never number.\n");
+    values::helpers(program, &mut out);
+    if checked {
+        out.push_str("function arithmetic(x,max) { if (x < 0n || x > max) throw new RangeError('arithmetic overflow'); return x; }\n");
+    }
     for f in &program.functions {
         let params = f
             .params
@@ -182,6 +229,13 @@ pub fn emit(program: &Program) -> String {
             .join(", ");
         out.push_str(&format!("function f_{}({params}) {{\n", f.name));
         for (n, t) in &f.params {
+            if matches!(t, Type::Record(_) | Type::Enum(_)) {
+                out.push_str(&format!(
+                    "  v_{n} = {};\n",
+                    values::copy(&format!("v_{n}"), *t)
+                ));
+                continue;
+            }
             if t.cases().is_some() {
                 out.push_str(&format!("  if (Array.isArray(v_{n}) && v_{n}.length === 2) v_{n} = [v_{n}[0], v_{n}[1]];\n"));
             }
@@ -197,9 +251,11 @@ pub fn emit(program: &Program) -> String {
                 f.name
             ));
         }
+        let composite = matches!(f.returns, Type::Record(_) | Type::Enum(_));
+        let result = if composite { "computed" } else { "v_result" };
         if let Some(t) = engine::tail(f) {
             out.push_str(&format!(
-                "  const v_result = (({params}) => {{\n    while ({}({})) {{\n",
+                "  const {result} = (({params}) => {{\n    while ({}({})) {{\n",
                 if t.when { "" } else { "!" },
                 js(t.guard)
             ));
@@ -218,12 +274,19 @@ pub fn emit(program: &Program) -> String {
                 js(t.base)
             ));
         } else {
-            out.push_str(&format!("  const v_result = {};\n", js(&f.body)));
+            out.push_str(&format!("  const {result} = {};\n", js(&f.body)));
         }
-        out.push_str(&format!(
-            "  if (!({})) throw new RangeError('invalid result');\n",
-            domain("v_result", f.returns)
-        ));
+        if composite {
+            out.push_str(&format!(
+                "  const v_result = {};\n",
+                values::copy("computed", f.returns)
+            ));
+        } else {
+            out.push_str(&format!(
+                "  if (!({})) throw new RangeError('invalid result');\n",
+                domain("v_result", f.returns)
+            ));
+        }
         for e in &f.ensures {
             out.push_str(&format!(
                 "  if (!({})) throw new Error('postcondition: {}');\n",
