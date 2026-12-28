@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Round-trip browser text
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Locate unsupported string proofs in source.
-- [ ] Check a supplementary character counts as one scalar. Reject a slice past the end without a partial result.
+- [x] Locate unsupported string proofs in source.
+- [x] Check a supplementary character counts as one scalar. Reject a slice past the end without a partial result.
