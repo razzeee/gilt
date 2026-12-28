@@ -242,8 +242,9 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Write `u8`, `u16`, `u64` and `bool` in pure signatures. The production compiler
-also accepts `byte` and `uint8` for `u8`, `uint16` for `u16`, and `uint64` for `u64`. Run
+Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
+and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
+accepts `u16` and its alias `uint16`. Run
 `gilt fmt` to restore the short names. It keeps `uint16` when a record or
 enum is named `u16`. `boolean` is an identifier.
 Use `u16` for interpreted examples and exhaustive checks only. One `u16`

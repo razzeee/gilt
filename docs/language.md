@@ -3,9 +3,9 @@
 Use `.gilt` for new gilt source files. The compiler also reads `.proof`
 files. Both extensions use the same semantics and protected contracts.
 
-In pure type positions, the production compiler accepts `byte` and `uint8`
-as `u8`, `uint16` as `u16`, and `uint64` as `u64`. This includes `Option`
-and `Result` payloads.
+In pure type positions, both compilers accept `byte` and `uint8` as `u8`
+and `uint64` as `u64`. The production compiler also accepts `uint16` as
+`u16`. These aliases apply to `Option` and `Result` payloads.
 Formatting and contract snapshots use the short names. If a record or enum
 is named `u16`, the formatter keeps `uint16` for the integer. Changing only the
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such

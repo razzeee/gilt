@@ -75,6 +75,7 @@ Set GILT_ARITHMETIC_WORDS to cap example arithmetic storage.
 Direct builds on Linux x86-64 accept up to 256 functions.
 Helpers may follow callers. Entry indices follow source order, start at zero and skip tests.
 Use bool, u8 or u64, literals, checked arithmetic, comparisons, !, if, && and ||.
+In types, byte and uint8 mean u8. uint64 means u64. The formatter uses short names.
 Option<T> accepts those scalar types. Use match, None (0 0) and Some(x) (1 x).
 Result<T,E> accepts any two scalar types. Encode Ok(x) as 0 x and Err(e) as 1 e.
 The executable checks requires in order using signed mathematical integers.

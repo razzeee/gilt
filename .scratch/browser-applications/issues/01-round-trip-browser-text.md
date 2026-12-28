@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Preserve embedded zeroes and reject invalid surrogates or unsupported targets.
-- [ ] Round-trip combining marks, emoji and embedded zeroes. Reject an unpaired surrogate.
+- [x] Preserve embedded zeroes and reject invalid surrogates or unsupported targets.
+- [x] Round-trip combining marks, emoji and embedded zeroes. Reject an unpaired surrogate.
