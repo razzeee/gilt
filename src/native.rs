@@ -135,7 +135,7 @@ fn limit(t: Option<Type>) -> &'static str {
 pub fn emit(program: &Program) -> Result<String, String> {
     program
         .require_builtin_types("native export")
-        .and_then(|_| program.reject_u16("native export"))
+        .and_then(|_| program.reject_uncompiled_integers("native export"))
         .map_err(|d| d.message)?;
     let _emit = profile::span("native.emit");
     let mut c = String::from(

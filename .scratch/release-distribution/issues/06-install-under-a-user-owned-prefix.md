@@ -6,7 +6,7 @@
 
 **Blocked by:** 05: Verify publisher and release identity
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run a verified installation under a nonprivileged prefix containing spaces and exercise documented manual extraction.
-- [ ] Reject escaping entries, unexpected links, collisions, incompatible hosts and insufficient space before activation. Preserve unrelated files.
+- [x] Run a verified installation under a nonprivileged prefix containing spaces and exercise documented manual extraction.
+- [x] Reject escaping entries, unexpected links, collisions, incompatible hosts and insufficient space before activation. Preserve unrelated files.

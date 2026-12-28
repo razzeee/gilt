@@ -119,7 +119,7 @@ fn packet(length: u16) -> bool
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
-Compiled targets do not support `u16` yet.
+Compiled targets reject `u16` and `u32`.
 
 Replace the function with this one and run `gilt prove packet.gilt`:
 
@@ -135,6 +135,23 @@ fn packet(length: u16) -> u16
 The proof checks every length. The contract can compute 65536, and the
 body skips the increment at 65535. Replace the body with `{ length + 1 }`
 and run the proof again. It reports overflow at `length = 65535`.
+
+For a 32-bit field, save this as `field.gilt`:
+
+```gilt
+fn field(x: uint32) -> u32
+    ensures result == x;
+{
+    if x == 0 { 0 } else { x }
+}
+
+test maximum { field(4294967295) == 4294967295 }
+```
+
+`gilt samples field.gilt` checks the maximum. `gilt prove field.gilt`
+checks the contract for every `u32` value. `uint32` names the same type.
+`gilt check field.gilt` reports the exhaustive check as inconclusive
+because even one `u32` input exceeds the limit.
 
 ## Verify against a reviewed revision
 
@@ -386,7 +403,7 @@ belongs to.
 
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions. `step(state, event)` returns the next state.
-Use `u8`, `u16`, `u64` or `bool` for each input and omit recursion. The command
+Use `u8`, `u16`, `u32`, `u64` or `bool` for each input and omit recursion. The command
 checks that at least one initial state exists and every initial state
 satisfies the invariant. At least one invariant state must admit an event.
 For each admitted pair, `step` must meet its preconditions, execute safely
@@ -417,6 +434,11 @@ protects `eligible`, `funded` and `positive`. Changing `amount > 0` to
 rewrite the debit and credit bodies if they satisfy the reviewed contracts.
 Each contract separately requires an unauthorized transfer to leave the
 balance unchanged.
+
+An older snapshot can label both an integer and a record or enum `u16` or
+`u32`. If gilt reports `review-required` because the type is ambiguous,
+check each use in the original reviewed revision. Approve a new snapshot
+from that revision before checking the edit.
 
 ## Try faulty withdrawals
 
@@ -1380,6 +1402,49 @@ Modules and shared libraries reject calls that need this check.
 The check does not sandbox the process or prove that a write succeeds. Legacy `print`
 and `write` still work without imports. Use those forms with the standalone
 compiler.
+
+### Use one monotonic deadline
+
+Use the Cargo compiler and the native C backend. This program gives two
+stages a shared one-second budget.
+
+```sh
+cat > deadline.gilt <<'EOF'
+program {
+    import std.v1.clock;
+    import std.v1.output;
+    let end = clock.deadline_ns(1000000000);
+    let first = clock.remaining_ns(end);
+    let timestamp = clock.wall_ns();
+    output.print(timestamp);
+    let second = clock.remaining_ns(end);
+    assert(second <= first);
+    output.print(second);
+}
+EOF
+gilt runtime deadline.gilt --backend c --out deadline
+./deadline/program
+```
+
+The first line gives nanoseconds since 1970-01-01 00:00:00 UTC. The second
+gives the remaining nanoseconds, or zero once the deadline expires. The
+assertion checks that the budget did not grow between readings. Each stage
+must check its remaining budget. A deadline alone cannot interrupt work.
+
+`clock.monotonic_ns()` reads the host's monotonic clock. Subtract two
+readings to measure elapsed time. Its origin is host-specific. Adjusting
+wall time cannot extend a deadline. Both clocks preserve nanoseconds, but
+the host's resolution can be coarser. Consecutive readings can match.
+
+Before the first statement, the runtime reads each clock the program uses
+and discards the sample. Deadlines require only the monotonic clock.
+If a required clock is unavailable, the program exits before writing output.
+
+Bind each clock call with `let`. Only `clock.remaining_ns` accepts a
+deadline. A failed clock read, a timestamp before the Unix epoch or
+arithmetic outside `u64` stops the program with status 2. Pass the sampled
+time to a pure policy as a `u64` parameter. Clock calls themselves are
+outside `--verify` and the direct backend.
 
 ### Limit byte buffer storage
 
