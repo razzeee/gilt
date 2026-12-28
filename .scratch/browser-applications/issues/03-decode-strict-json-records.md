@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Round-trip browser text
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Reject duplicate, unknown and missing keys and preserve canonical full-width decimal identifiers.
-- [ ] Test escaped duplicate keys, the maximum u64 and one above it. Failed decoding must leave state unchanged.
+- [x] Reject duplicate, unknown and missing keys and preserve canonical full-width decimal identifiers.
+- [x] Test escaped duplicate keys, the maximum u64 and one above it. Failed decoding must leave state unchanged.
