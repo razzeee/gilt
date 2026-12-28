@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as work:
         return generated.decode()
 
     bits = (out / "actual.txt").read_text().splitlines()
-    punctuation = [1 if b in b"(){}:,;+-*/%<>!" else 2 if b == ord("?") else 4 if b in b"[]=" else 0
+    punctuation = [1 if b in b"(){}:,;+-*/%<>!." else 2 if b == ord("?") else 4 if b in b"[]=" else 0
                    for b in range(256)]
     if bits[197632:] != list(map(str, punctuation)):
         raise SystemExit("punctuation disagrees with grammar")

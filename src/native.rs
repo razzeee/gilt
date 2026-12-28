@@ -44,6 +44,7 @@ fn expression(
     names: &BTreeMap<String, String>,
 ) -> Result<String, String> {
     Ok(match &expr.kind {
+        Kind::Record(_) | Kind::Field(..) => return Err("unsupported native record".into()),
         Kind::Number(n) => format!(
             "UINT64_C({})",
             n.to_u64().ok_or("native literal outside u64")?
@@ -132,6 +133,9 @@ fn limit(t: Option<Type>) -> &'static str {
 }
 
 pub fn emit(program: &Program) -> Result<String, String> {
+    if !program.records.is_empty() {
+        return Err("unsupported native record".into());
+    }
     let _emit = profile::span("native.emit");
     let mut c = String::from(
         "#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic uint64_t arith(unsigned op,uint64_t a,uint64_t b,uint64_t max) {\n __uint128_t v=0; switch(op) { case 0: v=(__uint128_t)a+b; break; case 1: if(a<b) exit(3); v=a-b; break; case 2: v=(__uint128_t)a*b; break; case 3: if(!b) exit(3); v=a/b; break; case 4: if(!b) exit(3); v=a%b; break; default: exit(3); } if(v>max) exit(3); return (uint64_t)v; }\n",
@@ -308,6 +312,7 @@ fn compile_with(
 
 fn wire(value: &Value) -> String {
     match value {
+        Value::Record(..) => unreachable!("records have no native representation"),
         Value::Bool(v) => u8::from(*v).to_string(),
         Value::Number(n) => n.to_string(),
         Value::Tagged(case, payload) => format!(

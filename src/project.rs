@@ -556,7 +556,11 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             }
         }
         let program = syntax::parse(&source).and_then(|mut p| {
-            engine::validate(&mut p)?;
+            if matches!(cmd, "check" | "test" | "lint") {
+                engine::typecheck(&mut p)?;
+            } else {
+                engine::validate(&mut p)?;
+            }
             Ok(p)
         });
         let p = match program {

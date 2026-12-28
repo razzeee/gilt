@@ -292,7 +292,7 @@ fn compare_targets(
         let result = match engine::execute(f, &mut env, p).unwrap() {
             engine::Value::Bool(v) => u8::from(v).to_string(),
             engine::Value::Number(n) => n.to_string(),
-            engine::Value::Tagged(..) => panic!("expected scalar result"),
+            _ => panic!("expected scalar result"),
         };
         expected.push_str(&format!("{result}\n"));
     }

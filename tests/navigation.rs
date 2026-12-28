@@ -6,6 +6,46 @@ mod imports;
 mod runtime;
 
 #[test]
+fn record_navigation_distinguishes_identically_named_fields() {
+    let source = "record Item { count: u8, id: u8 }\nrecord Order { count: u8 }\nfn add(i: Item, o: Order) -> Item { Item { count: i.count + o.count, ..i } }";
+    let uri = "file:///example.gilt";
+    let mut messages = vec![
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+    ];
+    let line = source.lines().last().unwrap();
+    for (id, method, column, new) in [
+        (1, "definition", line.find("i.count").unwrap() + 2, ""),
+        (2, "rename", line.find("count").unwrap(), "quantity"),
+        (3, "rename", line.find("count").unwrap(), "id"),
+        (4, "rename", line.find("Item").unwrap(), "Stock"),
+    ] {
+        messages.push(json!({"method":format!("textDocument/{method}"),"id":id,"params":{"textDocument":{"uri":uri},"position":{"line":2,"character":column},"newName":new}}));
+    }
+    let results = request(messages);
+    assert_eq!(
+        results[1]["range"]["start"],
+        json!({"line":0,"character":14})
+    );
+    let edits = results[2]["documentChanges"][0]["edits"]
+        .as_array()
+        .unwrap();
+    assert_eq!(edits.len(), 3);
+    assert_eq!(
+        edits[2]["range"]["start"]["character"],
+        line.find("i.count").unwrap() + 2
+    );
+    assert!(results[3].is_null());
+    assert_eq!(
+        results[4]["documentChanges"][0]["edits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[test]
 fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
     let source = "// 🦀 Some(true)\nfn Some(x:bool)->bool{x}\nfn wrap(Some:bool)->bool ensures Some(result); { ((Some(Some))) }\nfn lift(x:bool)->Option<bool>{Some(x)}\ntest example {Some(true)}";
     let uri = "file:///example.gilt";

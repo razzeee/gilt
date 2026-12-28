@@ -74,6 +74,9 @@ impl Code<'_> {
     fn emit(&mut self, out: &mut Vec<u8>, e: &Expr) {
         let t = e.ty.unwrap();
         match &e.kind {
+            Kind::Record(_) | Kind::Field(..) => {
+                unreachable!("records have no Wasm representation")
+            }
             Kind::Number(n) => constant(out, e.ty == Some(Type::U64), n.to_u64().unwrap()),
             Kind::Bool(b) => constant(out, false, u64::from(*b)),
             Kind::Name(name) => {

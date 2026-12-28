@@ -101,7 +101,7 @@ fn function_request(
     if method == "textDocument/hover" {
         let value = if let Some(ty) = binding.local_type {
             validation.ok()?;
-            format!("{name}: {ty}")
+            format!("{name}: {}", program.type_name(ty))
         } else {
             let function = program
                 .functions

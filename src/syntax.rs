@@ -1,6 +1,8 @@
 use crate::Diagnostic;
 use num_bigint::BigInt;
 use std::fmt::{self, Display};
+mod records;
+pub use records::{Field, Record, RecordExpr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
@@ -49,6 +51,7 @@ pub enum Type {
     Bool,
     Option(Scalar),
     Result(Scalar, Scalar),
+    Record(usize),
     /// Internal type for specification integers and unresolved numeric literals.
     Int,
 }
@@ -59,6 +62,7 @@ impl Display for Type {
             Self::U8 => "u8",
             Self::U64 => "u64",
             Self::Bool => "bool",
+            Self::Record(id) => return write!(f, "record #{id}"),
             Self::Option(t) => return write!(f, "Option<{}>", Type::from(*t)),
             Self::Result(t, e) => {
                 return write!(f, "Result<{}, {}>", Type::from(*t), Type::from(*e));
@@ -105,6 +109,8 @@ pub enum Kind {
     Call(String, Vec<Expr>),
     Construct(Case, Option<Box<Expr>>),
     Match(Box<Expr>, Box<[Arm; 2]>),
+    Record(RecordExpr),
+    Field(Box<Expr>, Field<()>),
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +143,7 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    pub records: Vec<Record>,
     pub functions: Vec<Function>,
     pub tests: Vec<Test>,
 }
@@ -220,11 +227,13 @@ fn bootstrap_scanner_matches_source_spans() {
     for source in [
         "",
         &boundary,
+        "a.b",
         include_str!("../examples/broken.proof"),
         include_str!("../examples/counter.proof"),
         include_str!("../examples/recovery.proof"),
         include_str!("../examples/transfer.proof"),
         include_str!("../examples/unions.gilt"),
+        include_str!("../examples/inventory_item.gilt"),
         include_str!("../tests/fixtures/tagged.gilt"),
         include_str!("../bootstrap/identifier.proof"),
         include_str!("../bootstrap/operator.gilt"),
@@ -258,7 +267,7 @@ fn bootstrap_scanner_matches_source_spans() {
     for bad in [
         "=",
         "x & y",
-        "a.b",
+        "a@b",
         "x\x0b",
         "é",
         "// λ\n\0",
@@ -291,6 +300,7 @@ pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.
 fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
     let _parse = crate::profile::span("parse");
     Parser {
+        records: Vec::new(),
         tokens: tokenize(source, web, false)?,
         index: 0,
         depth: 0,
@@ -450,6 +460,7 @@ fn reference_scan(
 }
 
 struct Parser<'a> {
+    records: Vec<Record>,
     tokens: Vec<Token<'a>>,
     index: usize,
     depth: usize,
@@ -495,6 +506,11 @@ impl<'a> Parser<'a> {
         Ok(self.take().text.into())
     }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
+        if let Some(id) = self.record_id(self.token().text) {
+            let start = self.take().start;
+            self.records[id].uses.push(start);
+            return Ok(Type::Record(id));
+        }
         if !self.web && (self.at("Option") || self.at("Result")) {
             let option = self.take().text == "Option";
             self.expect("<")?;
@@ -592,6 +608,10 @@ impl<'a> Parser<'a> {
     fn program(mut self) -> Result<Program, Diagnostic> {
         let mut program = Program::default();
         while !self.at("") {
+            if !self.web && self.at("record") {
+                self.record_declaration()?;
+                continue;
+            }
             if !self.web && self.at("test") {
                 self.take();
                 let name = self.name()?;
@@ -675,6 +695,7 @@ impl<'a> Parser<'a> {
                 body,
             });
         }
+        program.records = self.records;
         Ok(program)
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
@@ -730,7 +751,17 @@ impl<'a> Parser<'a> {
                 .next()
                 .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') =>
             {
-                if self.at("(") {
+                if self.at("{")
+                    && let Some(id) = self.record_id(text)
+                    && (matches!(self.tokens[self.index + 1].text, "}" | ".")
+                        || self
+                            .tokens
+                            .get(self.index + 2)
+                            .is_some_and(|t| t.text == ":"))
+                {
+                    self.records[id].uses.push(token.start);
+                    Kind::Record(self.record_expr(id)?)
+                } else if self.at("(") {
                     self.take();
                     let mut args = Vec::new();
                     while !self.at(")") {
@@ -762,6 +793,20 @@ impl<'a> Parser<'a> {
             ty: None,
         };
         let mut chain = 0;
+        while !self.web && self.at(".") {
+            chain += 1;
+            if chain > 128 {
+                return Err(self.error("expression chain exceeds 128"));
+            }
+            self.take();
+            let field = self.field_name()?;
+            lhs = Expr {
+                start: lhs.start,
+                end: field.start + field.name.len(),
+                kind: Kind::Field(Box::new(lhs), field),
+                ty: None,
+            };
+        }
         loop {
             let precedence = PRECEDENCE(match self.token().text {
                 "==" | "!=" if self.web => break,
@@ -809,6 +854,14 @@ impl<'a> Parser<'a> {
 impl Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
+            Kind::Record(record) => record.fmt(f),
+            Kind::Field(value, field) => {
+                if matches!(value.kind, Kind::If(..) | Kind::Not(_)) {
+                    write!(f, "({value}).{}", field.name)
+                } else {
+                    write!(f, "{value}.{}", field.name)
+                }
+            }
             Kind::Number(n) => write!(f, "{n}"),
             Kind::Bool(b) => write!(f, "{b}"),
             Kind::Name(n) => f.write_str(n),
@@ -868,7 +921,14 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         output.push_str(&comments.module.join("\n"));
         output.push_str("\n\n");
     }
-    for function in program.functions {
+    for record in &program.records {
+        output.push_str(&format!("record {} {{\n", record.name));
+        for field in &record.fields {
+            output.push_str(&format!("    {}: {},\n", field.name, field.value));
+        }
+        output.push_str("}\n\n");
+    }
+    for function in &program.functions {
         if let Some(lines) = comments.declarations.get(&function.span.start) {
             output.push_str(&lines.join("\n"));
             output.push('\n');
@@ -876,20 +936,21 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         let params = function
             .params
             .iter()
-            .map(|(n, t)| format!("{n}: {t}"))
+            .map(|(n, t)| format!("{n}: {}", program.type_name(*t)))
             .collect::<Vec<_>>()
             .join(", ");
         output.push_str(&format!(
             "fn {}({params}) -> {}\n",
-            function.name, function.returns
+            function.name,
+            program.type_name(function.returns)
         ));
-        for expr in function.requires {
+        for expr in &function.requires {
             output.push_str(&format!("    requires {expr};\n"));
         }
-        for expr in function.ensures {
+        for expr in &function.ensures {
             output.push_str(&format!("    ensures {expr};\n"));
         }
-        if let Some(name) = function.decreases {
+        if let Some(name) = &function.decreases {
             output.push_str(&format!("    decreases {name};\n"));
         }
         output.push_str(&format!("{{\n    {}\n}}\n\n", function.body));

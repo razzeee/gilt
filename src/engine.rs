@@ -6,6 +6,7 @@ use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
+mod records;
 
 pub const MAX_CASES: usize = 65_536;
 
@@ -14,12 +15,16 @@ pub enum Value {
     Number(BigInt),
     Bool(bool),
     Tagged(Case, Option<Box<Value>>),
+    Record(String, Env),
 }
 
 impl Serialize for Value {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Bool(b) => serializer.serialize_bool(*b),
+            Self::Record(name, fields) => {
+                serde_json::json!({"record":name,"fields":fields}).serialize(serializer)
+            }
             Self::Tagged(case, payload) => {
                 serde_json::json!({"case":case,"payload":payload}).serialize(serializer)
             }
@@ -63,7 +68,10 @@ struct Signature {
     returns: Type,
 }
 
-type Signatures = BTreeMap<String, Signature>;
+struct Signatures<'a> {
+    functions: BTreeMap<String, Signature>,
+    records: &'a [crate::syntax::Record],
+}
 
 fn infer(
     expr: &mut Expr,
@@ -99,6 +107,18 @@ fn infer(
         }
     }
     let ty = match &mut expr.kind {
+        Kind::Record(record) => records::infer_record(record, env, program, spec, start, end)?,
+        Kind::Field(input, field) => {
+            let Type::Record(id) = infer(input, env, program, spec, None)? else {
+                return Err(error(input, "type", "field selection requires a record"));
+            };
+            let ty = records::field_type(&program.records[id], field)?;
+            if spec && matches!(ty, Type::U8 | Type::U64) {
+                Type::Int
+            } else {
+                ty
+            }
+        }
         Kind::Construct(case, payload) => {
             let ty = expected.ok_or_else(mismatch)?;
             let (variant, t) = ty.cases().ok_or_else(mismatch)?[case.tag()];
@@ -167,6 +187,13 @@ fn infer(
                 infer(b, env, program, spec, None)?,
             )
             .ok_or_else(mismatch)?;
+            if matches!(ty, Type::Record(_)) {
+                return Err(error(
+                    expr,
+                    "type",
+                    "select a field before comparing or computing with records",
+                ));
+            }
             if ty.cases().is_some() {
                 return Err(error(
                     expr,
@@ -193,7 +220,7 @@ fn infer(
             .ok_or_else(mismatch)?
         }
         Kind::Call(name, args) => {
-            let function = program.get(name).ok_or_else(|| {
+            let function = program.functions.get(name).ok_or_else(|| {
                 Diagnostic::new("name", format!("unknown function `{name}`"), start, end)
             })?;
             if args.len() != function.params.len() {
@@ -211,6 +238,20 @@ fn infer(
             }
         }
     };
+    if let Some(expected) = expected
+        && expected != ty
+        && matches!((expected, ty), (Type::Record(_), _) | (_, Type::Record(_)))
+    {
+        let name = |t: Type| match t {
+            Type::Record(id) => program.records[id].name.clone(),
+            _ => t.to_string(),
+        };
+        return Err(error(
+            expr,
+            "type",
+            format!("expected `{}`, found `{}`", name(expected), name(ty)),
+        ));
+    }
     expr.ty = Some(ty);
     Ok(ty)
 }
@@ -233,6 +274,8 @@ fn resolve(
     };
     expr.ty = Some(ty);
     match &mut expr.kind {
+        Kind::Field(input, _) => resolve(input, input.ty.unwrap(), program, spec)?,
+        Kind::Record(_) => (),
         Kind::Number(n) => {
             if !spec && ty.maximum().is_some_and(|max| *n > max) {
                 return Err(error(
@@ -270,7 +313,7 @@ fn resolve(
             resolve(b, ty, program, spec)?;
         }
         Kind::Call(name, args) => {
-            for (arg, expected) in args.iter_mut().zip(&program[name].params) {
+            for (arg, expected) in args.iter_mut().zip(&program.functions[name].params) {
                 resolve(arg, *expected, program, spec)?;
             }
         }
@@ -298,6 +341,15 @@ fn typed(
 
 fn calls(expr: &Expr, result: &mut BTreeSet<String>) {
     match &expr.kind {
+        Kind::Record(record) => {
+            for field in &record.fields {
+                calls(&field.value, result);
+            }
+            if let Some(base) = &record.base {
+                calls(base, result);
+            }
+        }
+        Kind::Field(input, _) => calls(input, result),
         Kind::Call(name, args) => {
             result.insert(name.clone());
             for arg in args {
@@ -429,7 +481,7 @@ fn acyclic(program: &Program, signatures: &Signatures) -> Result<(), Diagnostic>
         }
         states[index] = 1;
         for name in dependencies(function) {
-            let next = signatures[&name].index;
+            let next = signatures.functions[&name].index;
             heights[index] = heights[index]
                 .max(1 + visit(next, program, signatures, states, heights, depth + 1)?);
         }
@@ -452,8 +504,24 @@ fn acyclic(program: &Program, signatures: &Signatures) -> Result<(), Diagnostic>
 }
 
 pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
+    typecheck(program)?;
+    if let Some(record) = program.records.first() {
+        return Err(Diagnostic::new(
+            "unsupported",
+            "pure records support type checks and examples only; run `gilt samples`",
+            record.start,
+            record.start + record.name.len(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn typecheck(program: &mut Program) -> Result<(), Diagnostic> {
     let _validate = crate::profile::span("typecheck");
-    let mut signatures = Signatures::new();
+    let mut signatures = Signatures {
+        functions: BTreeMap::new(),
+        records: &program.records,
+    };
     for (index, function) in program.functions.iter().enumerate() {
         let signature = Signature {
             index,
@@ -461,6 +529,7 @@ pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
             returns: function.returns,
         };
         if signatures
+            .functions
             .insert(function.name.clone(), signature)
             .is_some()
         {
@@ -557,6 +626,15 @@ impl Budget {
         }
         self.0 -= 1;
         match &expr.kind {
+            Kind::Record(record) => self.eval_record(record, env, program, spec),
+            Kind::Field(input, field) => {
+                let Value::Record(_, mut fields) = self.eval(input, env, program, spec)? else {
+                    return Err(error(input, "type", "expected a record"));
+                };
+                fields
+                    .remove(&field.name)
+                    .ok_or_else(|| field.error("unknown field"))
+            }
             Kind::Number(n) => Ok(Value::Number(n.clone())),
             Kind::Bool(b) => Ok(Value::Bool(*b)),
             Kind::Construct(case, payload) => {

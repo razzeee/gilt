@@ -154,6 +154,16 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Run a named record example
+
+With the production compiler, run `gilt samples examples/inventory_item.gilt`.
+Declare `record Item { sku: u64, count: u8 }` before use. Construct
+`Item { count: 5, sku: 300 }`, read `item.count` and return a copy with
+`Item { count: 6, ..item }`. Supply each field once or copy the remaining
+fields from the same record type. Fields accept `u8`, `u64` and `bool`.
+Project `check` checks the types and project `test` runs the examples.
+Pure records do not yet support proofs, exports or the standalone compiler.
+
 ## Handle missing values and errors
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`

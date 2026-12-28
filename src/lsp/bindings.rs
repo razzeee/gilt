@@ -9,6 +9,7 @@ struct Lookup<'a> {
     name: &'a str,
     tokens: &'a [Token<'a>],
     function: Option<usize>,
+    fields: std::collections::BTreeMap<usize, usize>,
     bindings: Vec<Binding>,
 }
 
@@ -44,6 +45,7 @@ fn lookup(
         tokens,
         bindings: Vec::new(),
         function: None,
+        fields: Default::default(),
     };
     if let Some(sites) = function {
         lookup.bindings.push(Binding {
@@ -51,6 +53,16 @@ fn lookup(
             local_type: None,
         });
         lookup.function = Some(0);
+    }
+    for (id, record) in program.records.iter().enumerate() {
+        if record.name == name {
+            let index = lookup.declare(record.start, Some(Type::Record(id)));
+            lookup.bindings[index].sites.extend(&record.uses);
+        }
+        if let Some(field) = record.fields.iter().find(|f| f.name == name) {
+            let index = lookup.declare(field.start, Some(field.value));
+            lookup.fields.insert(id, index);
+        }
     }
     for f in &program.functions {
         let mut parameter = None;
@@ -90,6 +102,15 @@ impl Lookup<'_> {
         self.bindings.len() - 1
     }
 
+    fn field(&mut self, ty: Option<Type>, name: &str, start: usize) {
+        if name == self.name
+            && let Some(Type::Record(id)) = ty
+            && let Some(&index) = self.fields.get(&id)
+        {
+            self.bindings[index].sites.push(start);
+        }
+    }
+
     fn visit(&mut self, expr: &Expr, local: Option<usize>) {
         let target = match &expr.kind {
             Kind::Name(name) if name == self.name => local,
@@ -103,6 +124,19 @@ impl Lookup<'_> {
             }
         }
         match &expr.kind {
+            Kind::Field(input, field) => {
+                self.field(input.ty, &field.name, field.start);
+                self.visit(input, local);
+            }
+            Kind::Record(record) => {
+                for field in &record.fields {
+                    self.field(expr.ty, &field.name, field.start);
+                    self.visit(&field.value, local);
+                }
+                if let Some(base) = &record.base {
+                    self.visit(base, local);
+                }
+            }
             Kind::Call(_, args) => {
                 for arg in args {
                     self.visit(arg, local);

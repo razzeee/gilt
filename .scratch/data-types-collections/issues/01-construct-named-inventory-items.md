@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Construct fields in different orders, update one field and verify the original value and legacy browser result remain intact.
-- [ ] Reject duplicate, missing, unknown or mistyped fields and structurally similar records with different names at the offending use.
+- [x] Construct fields in different orders, update one field and verify the original value and legacy browser result remain intact.
+- [x] Reject duplicate, missing, unknown or mistyped fields and structurally similar records with different names at the offending use.

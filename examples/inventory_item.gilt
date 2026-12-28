@@ -1,0 +1,18 @@
+record Item {
+    sku: u64,
+    count: u8,
+}
+
+fn restock(item: Item) -> Item
+{
+    Item { count: (item.count + 1), ..item }
+}
+
+fn preserves_original(item: Item) -> bool
+{
+    (((restock(item).count == 6) && (restock(item).sku == 300)) && (item.count == 5))
+}
+
+test inventory {
+    (preserves_original(Item { count: 5, sku: 300 }) && preserves_original(Item { sku: 300, count: 5 }))
+}
