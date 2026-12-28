@@ -122,7 +122,10 @@ impl Program {
 
 impl Parser<'_> {
     pub(super) fn record_id(&self, name: &str) -> Option<usize> {
-        self.records.iter().position(|r| r.name == name)
+        self.records
+            .iter()
+            .position(|r| r.name == name)
+            .filter(|id| !self.generics.opaque.contains(id))
     }
 
     pub(super) fn field_name(&mut self) -> Result<Field<()>, Diagnostic> {
@@ -135,7 +138,7 @@ impl Parser<'_> {
 
     pub(super) fn record_declaration(&mut self) -> Result<(), Diagnostic> {
         self.expect("record")?;
-        let name = self.name()?;
+        let name = self.declaration_name()?;
         let id = self.record_id(&name).unwrap();
         self.expect("{")?;
         let mut fields = Vec::new();

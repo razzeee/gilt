@@ -21,6 +21,7 @@ pub struct Variant {
 
 impl Program {
     pub fn require_builtin_types(&self, operation: &str) -> Result<(), Diagnostic> {
+        self.require_non_generic_functions(operation)?;
         if let Some(decl) = self.records.first() {
             return Err(Diagnostic::new(
                 "unsupported",
@@ -164,7 +165,10 @@ impl Parser<'_> {
                     start + name.len(),
                 ));
             }
-            if record {
+            let generic = self.at("<");
+            if generic {
+                self.declare_template(name)?;
+            } else if record {
                 self.records.push(super::Record {
                     name,
                     start,
@@ -185,7 +189,11 @@ impl Parser<'_> {
                 self.take();
             }
             self.expect("}")?;
+            if generic {
+                self.finish_template();
+            }
         }
+        self.generics.types_end = self.index;
         self.index = 0;
         Ok(())
     }
@@ -233,7 +241,7 @@ impl Parser<'_> {
 
     pub(super) fn enum_decl(&mut self) -> Result<(), Diagnostic> {
         self.expect("enum")?;
-        let name = self.name()?;
+        let name = self.declaration_name()?;
         let owner = self.enums.iter().position(|d| d.name == name).unwrap();
         self.expect("{")?;
         let mut variants = Vec::new();

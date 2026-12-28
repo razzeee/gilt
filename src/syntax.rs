@@ -1,6 +1,8 @@
 use crate::Diagnostic;
 use num_bigint::BigInt;
+use std::collections::BTreeSet;
 use std::fmt::{self, Display};
+mod generics;
 mod records;
 pub use records::{Field, Record, RecordExpr};
 
@@ -163,6 +165,8 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    pub generic_functions: Vec<std::ops::Range<usize>>,
+    pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
     pub records: Vec<Record>,
     pub enums: Vec<EnumDecl>,
     pub functions: Vec<Function>,
@@ -182,7 +186,7 @@ impl Token<'_> {
 }
 
 pub fn parse(source: &str) -> Result<Program, Diagnostic> {
-    parse_mode(source, false)
+    parse_mode(source, false, None)
 }
 
 #[test]
@@ -313,14 +317,19 @@ fn bootstrap_scanner_matches_source_spans() {
 
 /// Small TypeScript-shaped dialect, not a parser for arbitrary TypeScript.
 pub fn parse_web(source: &str) -> Result<Program, Diagnostic> {
-    parse_mode(source, true)
+    parse_mode(source, true, None)
 }
 
 pub(crate) const PRECEDENCE: fn(&str) -> u8 = include!("../bootstrap/precedence.in");
 
-fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
+fn parse_mode(
+    source: &str,
+    web: bool,
+    hidden: Option<&mut BTreeSet<String>>,
+) -> Result<Program, Diagnostic> {
     let _parse = crate::profile::span("parse");
     Parser {
+        generics: Default::default(),
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
         index: 0,
@@ -328,7 +337,7 @@ fn parse_mode(source: &str, web: bool) -> Result<Program, Diagnostic> {
         enums: Vec::new(),
         web,
     }
-    .program()
+    .program(hidden)
 }
 
 pub(crate) fn tokenize(
@@ -482,6 +491,7 @@ fn reference_scan(
 }
 
 struct Parser<'a> {
+    generics: generics::Generics,
     records: Vec<Record>,
     enums: Vec<EnumDecl>,
     tokens: Vec<Token<'a>>,
@@ -529,6 +539,21 @@ impl<'a> Parser<'a> {
         Ok(self.take().text.into())
     }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
+        if let Some(&ty) = self.generics.bindings.get(self.token().text) {
+            self.take();
+            return Ok(ty);
+        }
+        if self.generic_type() {
+            let token = self.take();
+            let name = self.specialize(token)?;
+            if let Some(id) = self.record_id(&name) {
+                self.records[id].uses.push(token.start);
+                return Ok(Type::Record(id));
+            }
+            return Ok(Type::Enum(
+                self.enums.iter().position(|d| d.name == name).unwrap(),
+            ));
+        }
         if let Some(id) = self.record_id(self.token().text) {
             let start = self.take().start;
             self.records[id].uses.push(start);
@@ -640,19 +665,50 @@ impl<'a> Parser<'a> {
         self.expect("}")?;
         Ok(Kind::Match(Box::new(input), arms.into_boxed_slice()))
     }
-    fn program(mut self) -> Result<Program, Diagnostic> {
+    fn program(mut self, hidden: Option<&mut BTreeSet<String>>) -> Result<Program, Diagnostic> {
         let mut program = Program::default();
         if !self.web {
             self.declare_types()?;
+            self.declare_generic_functions()?;
         }
-        while !self.web && (self.at("enum") || self.at("record")) {
-            if self.at("record") {
-                self.record_declaration()?;
+        self.declarations(&mut program)?;
+        let counts = (
+            self.records.len(),
+            self.enums.len(),
+            program.functions.len(),
+        );
+        if !self.generics.ranges.is_empty() {
+            self.collect_instantiations(&mut program);
+            self.expand_templates(&mut program)?;
+        }
+        program.records = self.records;
+        program.enums = self.enums;
+        program.check_layouts()?;
+        if !self.generics.ranges.is_empty() {
+            if let Some(hidden) = hidden {
+                self.generics.hide_instances(&program, hidden);
             } else {
-                self.enum_decl()?;
+                crate::engine::typecheck_with_parameters(
+                    &mut program.clone(),
+                    &self.generics.opaque,
+                )?;
+                program.records.truncate(counts.0);
+                program.enums.truncate(counts.1);
+                program.functions.truncate(counts.2);
             }
         }
-        while !self.at("") {
+        Ok(program)
+    }
+    fn declarations(&mut self, program: &mut Program) -> Result<(), Diagnostic> {
+        while self.next_declaration()? {
+            if self.index < self.generics.types_end && self.at("record") {
+                self.record_declaration()?;
+                continue;
+            }
+            if self.index < self.generics.types_end && self.at("enum") {
+                self.enum_decl()?;
+                continue;
+            }
             if !self.web && self.at("test") {
                 self.take();
                 let name = self.name()?;
@@ -670,7 +726,7 @@ impl<'a> Parser<'a> {
                 self.expect("fn")?;
             }
             let name_start = self.token().start;
-            let name = self.name()?;
+            let name = self.declaration_name()?;
             self.expect("(")?;
             let mut params = Vec::new();
             while !self.at(")") {
@@ -736,10 +792,7 @@ impl<'a> Parser<'a> {
                 body,
             });
         }
-        program.records = self.records;
-        program.enums = self.enums;
-        program.check_layouts()?;
-        Ok(program)
+        Ok(())
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         self.depth += 1;
@@ -794,8 +847,13 @@ impl<'a> Parser<'a> {
                 .next()
                 .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') =>
             {
+                let name = if self.generic_expression(token) {
+                    self.specialize(token)?
+                } else {
+                    text.into()
+                };
                 if self.at("{")
-                    && let Some(id) = self.record_id(text)
+                    && let Some(id) = self.record_id(&name)
                     && (matches!(self.tokens[self.index + 1].text, "}" | ".")
                         || self
                             .tokens
@@ -815,9 +873,9 @@ impl<'a> Parser<'a> {
                         self.take();
                     }
                     self.expect(")")?;
-                    Kind::Call(text.into(), args)
+                    Kind::Call(name, args)
                 } else {
-                    Kind::Name(text.into())
+                    Kind::Name(name)
                 }
             }
             _ => {
@@ -958,13 +1016,17 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
             note.end,
         ));
     }
-    let program = parse(source)?;
+    let mut hidden = BTreeSet::new();
+    let program = parse_mode(source, false, Some(&mut hidden))?;
     let mut output = String::new();
     if !comments.module.is_empty() {
         output.push_str(&comments.module.join("\n"));
         output.push_str("\n\n");
     }
     for record in &program.records {
+        if hidden.contains(&record.name) {
+            continue;
+        }
         output.push_str(&format!("record {} {{\n", record.name));
         for field in &record.fields {
             output.push_str(&format!(
@@ -975,7 +1037,11 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         }
         output.push_str("}\n\n");
     }
-    for decl in program.enums.iter().filter(|d| !d.builtin) {
+    for decl in program
+        .enums
+        .iter()
+        .filter(|d| !d.builtin && !hidden.contains(&d.name))
+    {
         let variants = decl
             .variants
             .iter()
@@ -988,6 +1054,9 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         output.push_str(&format!("enum {} {{ {variants} }}\n\n", decl.name));
     }
     for function in &program.functions {
+        if function.name.contains('<') && hidden.contains(&function.name) {
+            continue;
+        }
         if let Some(lines) = comments.declarations.get(&function.span.start) {
             output.push_str(&lines.join("\n"));
             output.push('\n');
