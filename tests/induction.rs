@@ -36,6 +36,22 @@ fn induction_checks_u16_states_events_and_helpers() {
 }
 
 #[test]
+fn induction_checks_u32_state_overflow() {
+    let source = "fn initial(s: u32) -> bool { s == 0 }
+        fn invariant(s: u32) -> bool { s <= 4294967295 }
+        fn admitted(s: u32, e: uint32) -> bool { e == 1 && s < 4294967295 }
+        fn step(s: u32, e: u32) -> u32 { s + e }";
+    let output = run(source, &["--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report = failure(&source.replace(" && s < 4294967295", ""));
+    assert_eq!(report["diagnostic"]["code"], "arithmetic");
+    assert_eq!(
+        report["diagnostic"]["counterexample"]["state"],
+        "4294967295"
+    );
+}
+
+#[test]
 fn induction_requires_scalar_states_and_events() {
     for source in [
         format!(

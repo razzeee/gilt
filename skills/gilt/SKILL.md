@@ -136,7 +136,10 @@ Use `gilt workspace` for modules with imports.
   and definitions used by contracts must stay fixed. Both policies report
   public layout changes and name direct callers in the candidate.
   Both resolve calls and local types against the reviewed source, even
-  for old snapshots. A function named `invariant` requires induction.
+  for old snapshots. If `review-required` reports an ambiguous `u16` or
+  `u32` layout, check the original reviewed source. Never generate a
+  replacement baseline from the candidate.
+  A function named `invariant` requires induction.
   Keep `initial`, `invariant`, `admitted` and their helpers fixed.
   For exact review, add `--out DIR` with `--require-replay FILE` or
   `--backend direct --require-translation-validation` to require build
@@ -248,13 +251,16 @@ together can create at most 256 instances.
 
 Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
 and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
-accepts `u16` and its alias `uint16`. Run
-`gilt fmt` to restore the short names. It keeps `uint16` when a record or
-enum is named `u16`. `boolean` is an identifier.
+accepts `u16` and `u32` with aliases `uint16` and `uint32`. Run
+`gilt fmt` to restore the short names. It keeps the alias when a record or
+enum has the short name. Contract snapshots keep the alias when a layout
+in the same review would otherwise have the same name. `boolean` is an identifier.
 One `u16` input uses all 65,536 exhaustive assignments before preconditions
 apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
-the sum to a `u16` parameter. Compiled targets do not support `u16`.
+the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
+`gilt prove` for the full range of 0 through 4294967295. Compiled targets
+reject `u16` and `u32`.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -605,7 +611,7 @@ adds a newline. Test actual stdout and error exits independently.
 Use the production compiler with Z3 for `gilt induction FILE --json`.
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions and `step(state, event)` as the next state. Use
-nonrecursive functions and `bool`, `u8`, `u16` or `u64` states and events. Review the
+nonrecursive functions and `bool`, `u8`, `u16`, `u32` or `u64` states and events. Review the
 predicates independently. The command trusts the policy in this file.
 
 Require both `initial` and `step` to pass. Check the counterexample before

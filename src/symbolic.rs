@@ -862,7 +862,7 @@ fn prove_cached(
         return run;
     }
     if build.is_some()
-        && let Err(e) = program.reject_u16("code generation")
+        && let Err(e) = program.reject_uncompiled_integers("code generation")
     {
         run.fail(e);
         return run;

@@ -28,7 +28,7 @@ pub(super) struct Generics {
     current: Option<String>,
     expected_end: Option<usize>,
     pub(super) opaque: BTreeSet<usize>,
-    originals: BTreeSet<String>,
+    pub(super) originals: BTreeMap<String, Vec<String>>,
 }
 
 impl Generics {
@@ -62,7 +62,7 @@ impl Generics {
         hidden.extend(
             self.seen
                 .keys()
-                .filter(|name| !self.originals.contains(*name))
+                .filter(|name| !self.originals.contains_key(*name))
                 .cloned(),
         );
         hidden.extend(
@@ -249,7 +249,9 @@ impl Parser<'_> {
                 args.push(*ty);
             }
             let name = self.instantiate(token, args)?;
-            self.generics.originals.insert(name);
+            self.generics
+                .originals
+                .insert(name, self.generics.templates[token.text].params.clone());
         }
         self.declarations(program)
     }
@@ -326,7 +328,7 @@ impl Parser<'_> {
             if i > 0 {
                 name.push_str(", ");
             }
-            name.push_str(&ty.source_name(&self.records, &self.enums));
+            name.push_str(&self.source_name(ty));
             if name.len() > 4096 {
                 return Err(Diagnostic::new(
                     "type",
