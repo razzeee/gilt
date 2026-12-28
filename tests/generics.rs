@@ -53,7 +53,7 @@ fn start() -> u8 { grow<u8>(0) }";
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let message = String::from_utf8(output.stderr).unwrap();
+        let message = String::from_utf8(output.stdout).unwrap();
         assert!(message.contains(expected), "{message}");
         assert!(!dir.path().join("lib").exists());
     }
