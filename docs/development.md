@@ -55,6 +55,25 @@ Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
 The comparison tests use the debug compiler in the Cargo target directory.
 Set `GILT_REFERENCE` to test a specific production binary.
 
+### Compare compiler generations
+
+On GNU/Linux x86-64, use a Linux archive built from the current commit.
+The check needs Bash, Git, GNU tar and coreutils, diffutils, sed, GCC,
+binutils and Z3 on `PATH`.
+
+```sh
+bash scripts/check-linux-archive.sh first/*.tar.gz
+```
+
+The script builds separately from the unpacked archive and a clean copy
+of the bootstrap inputs at `HEAD`. It excludes Rust, Cargo and system
+copies of gilt from the build path. Direct rebuilds also exclude GCC and
+binutils. For each backend it compares file contents and permissions
+across generations and between the two builds. This includes the generated
+C seed and scanner tables. After removing the source copies and earlier
+stages, it runs each relocated compiler against the reviewed transfer
+contracts. Identical stages can still share a compiler bug.
+
 ### Compare an installed stage
 
 Use the GNU/Linux x86-64 production compiler built at

@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Accept integer aliases
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Hover on uint8 shows u8 and its range of 0 through 255.
-- [ ] After a longer alias shifts positions, navigation and diagnostics still select the correct identifier.
+- [x] Hover on uint8 shows u8 and its range of 0 through 255.
+- [x] After a longer alias shifts positions, navigation and diagnostics still select the correct identifier.
