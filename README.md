@@ -182,9 +182,18 @@ including the `first` directory that the bootstrap command creates.
 python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
 ```
 
-The check compares each extracted entry with the manifest and runs
+Both manifest creation and verification reject files outside the package
+inventory and scan file contents for build paths, including the checkout,
+home and temporary directories. The check compares the archive and each
+extracted entry with the manifest and runs
 `gilt --version`. Only use it with trusted builds. The manifest and checksum
 do not authenticate the publisher.
+
+Run `python3 scripts/audit_evidence.py` separately in the checkout to list
+missing `evidence/` references in Markdown by file and line. Private trials
+may be absent. These reports do not block packaging. The audit compares
+SHA-256 digests of the evidence files before and after the scan and fails
+if any file changed, appeared or disappeared.
 
 Run the example with the packaged compiler, then bootstrap a compiler
 and use it to prove the example:
