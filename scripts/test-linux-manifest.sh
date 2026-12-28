@@ -31,6 +31,9 @@ assert (2, 0) <= minimum <= tuple(map(int, platform.libc_ver()[1].split(".")))
 assert "z3" in manifest["prerequisites"]["prove"]
 with tarfile.open(archive) as tar:
     files = manifest["entries"].copy()
+    for driver in ("bootstrap/driver.c", "bootstrap/driver.gilt"):
+        member = f"{archive.name.removesuffix('.tar.gz')}/{driver}"
+        assert tar.extractfile(member).read() == pathlib.Path(driver).read_bytes(), driver
     for member in tar:
         entry = files.pop(member.name.split("/", 1)[1])
         assert entry["type"] == ("directory" if member.isdir() else "file"), member.name
@@ -54,6 +57,11 @@ chmod 644 "$root/bootstrap/report.gilt"
 mv "$root/bootstrap/response.gilt" "$work/"
 reject "bootstrap/response.gilt: missing"
 mv "$work/response.gilt" "$root/bootstrap/"
+for driver in driver.c driver.gilt; do
+    mv "$root/bootstrap/$driver" "$work/"
+    reject "bootstrap/$driver: missing"
+    mv "$work/$driver" "$root/bootstrap/"
+done
 touch "$root/unexpected"
 reject "unexpected: unexpected"
 rm "$root/unexpected"
@@ -76,6 +84,14 @@ reject "bootstrap/private-trial.json: unexpected"
 reject_write "bootstrap/private-trial.json: unexpected"
 rm "$root/bootstrap/private-trial.json"
 reject_write "bootstrap/private-trial.json: unexpected"
+for driver in driver.c driver.gilt; do
+    cp "$root/bootstrap/$driver" "$work/"
+    printf '\n"/proc/self/fd/runner42/gilt"\n' >> "$root/bootstrap/$driver"
+    (cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+    reject_write "bootstrap/$driver: machine path"
+    reject "bootstrap/$driver: machine path"
+    mv "$work/$driver" "$root/bootstrap/"
+done
 cp "$root/gilt" "$work/"
 reject_compiler_path() {
     cp "$work/gilt" "$root/"

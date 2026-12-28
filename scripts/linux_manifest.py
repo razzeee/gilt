@@ -15,7 +15,7 @@ gilt compiler.gilt scan.gilt rules.gilt tables.gilt pure.gilt project.gilt
 operator.gilt precedence.gilt punctuation.gilt lexer.proof identifier.proof
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
-scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
+driver.c driver.gilt scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 """.split()
 PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
@@ -119,6 +119,8 @@ def inventory(root, writing):
                 or any(
                     not RUST_SOURCE.match(data, match.start())
                     and not RUNTIME_PATH.match(data, match.start())
+                    and not (name == "bootstrap/driver.c"
+                             and data.startswith(b'"/proc/self/fd/%d"', match.start() - 1))
                     for match in ABSOLUTE_PATH.finditer(data)
                 )
             ):
