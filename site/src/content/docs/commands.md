@@ -75,6 +75,12 @@ Run `gilt samples lookup.gilt`. The tests distinguish a stored zero from
 a missing key. Remove `<u8>` from a call to see where gilt requires an
 explicit type argument.
 
+Run `GILT_SPECIALIZATION_LIMIT=3 gilt samples lookup.gilt`. Both calls
+share `lookup<u8>`, `Entry<u8>` and `Lookup<u8>`. Lower the limit to `2`
+to see which expansion requests the third instance. The limit applies
+separately to concrete uses and generic declaration checks. The compiler
+allows up to 256 instances in total.
+
 ## Choose type checking or exhaustive checking
 
 Run these commands in the project created by `gilt init`:
@@ -317,7 +323,12 @@ solver could not decide. Neither result proves the contract.
 ### Navigation and rename
 
 Use definition, references and hover for functions, parameters and match
-bindings. In a `program`, you can inspect locals, arrays and byte slices.
+bindings. In `fn size(byte: uint8) -> u8 { byte }`, hover over `uint8` to
+see `u8` and its range of 0 through 255. Go to definition on the final
+`byte` to find the parameter. Editors with semantic highlighting can
+distinguish scalar types from identifiers with the same spelling.
+
+In a `program`, you can inspect locals, arrays and byte slices.
 Hover distinguishes a buffer owner from a borrow. The editor proof request
 does not support runtime programs or views.
 
