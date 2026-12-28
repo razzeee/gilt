@@ -78,23 +78,80 @@ fn unauthorized_transfer_fails_even_when_both_bodies_follow_the_faulty_rule() {
     assert!(error.counterexample.is_some());
 }
 
-#[test]
-#[ignore = "requires Z3"]
-fn reviewed_contracts_pin_the_shared_predicate_and_its_helpers() {
+fn pin(source: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("review.gilt");
+    fs::write(&input, source).unwrap();
     let path = dir.path().join("review.json");
     let run = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args([
-            "baseline",
-            "examples/eligibility.gilt",
-            "--pin-dependencies",
-            "--out",
-        ])
+        .arg("baseline")
+        .arg(input)
+        .args(["--pin-dependencies", "--out"])
         .arg(&path)
         .output()
         .unwrap();
     assert!(run.status.success(), "{run:?}");
-    let trusted = fs::read_to_string(path).unwrap();
+    fs::read_to_string(path).unwrap()
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn warm_proofs_recheck_the_selected_review_before_reuse() {
+    let trusted = pin(SOURCE);
+    let stricter = pin(&SOURCE.replace("amount > 0", "amount > 10"));
+    let changed = SOURCE.replace("amount > 0", "amount > 10");
+    let edited = SOURCE.replacen("\n    if eligible", "\n    if authorized && eligible", 1);
+    let solver = solver_path();
+    let mut verifier = Verifier::new(&solver);
+    let mut check = |source: &str, review: &str, status: &str| {
+        let report = verifier.prove(source, Some(review)).report;
+        let clean = Verifier::new(&solver).prove(source, Some(review)).report;
+        let evidence = |r: &gilt::symbolic::ProofReport| {
+            let mut value = serde_json::to_value(r).unwrap();
+            for key in ["cache_hits", "solver_queries", "elapsed_ms"] {
+                value.as_object_mut().unwrap().remove(key);
+            }
+            value
+        };
+        assert_eq!(evidence(&report), evidence(&clean));
+        assert_eq!(report.status, status);
+        assert_eq!(report.baseline_sha256, Some(baseline::hash(review)));
+        if status == "failed" {
+            let error = &report.diagnostics[0];
+            assert_eq!(error.code, "dependency-changed");
+            assert_eq!(&source[error.start..error.end], "positive(amount)");
+            assert_eq!((report.cache_hits, report.solver_queries), (0, 0));
+        } else {
+            assert_eq!(report.tests_passed, 2);
+        }
+        report
+    };
+    let cold = check(SOURCE, &trusted, "passed");
+    assert!(cold.solver_queries > 0);
+    assert_eq!(check(SOURCE, &trusted, "passed").solver_queries, 0);
+    check(&changed, &trusted, "failed");
+    check(SOURCE, &stricter, "failed");
+    let revised = check(&changed, &stricter, "passed");
+    assert_eq!(revised.solver_queries, 5);
+    for name in ["positive", "funded", "eligible", "debit", "credit"] {
+        let query = format!("{name}.violation.smt2");
+        assert_ne!(cold.query_sha256[&query], revised.query_sha256[&query]);
+    }
+    check(&changed, &trusted, "failed");
+    assert_eq!(check(SOURCE, &trusted, "passed").solver_queries, 0);
+    let unrelated = check(&edited, &trusted, "passed");
+    assert_eq!(unrelated.solver_queries, 1);
+    assert_eq!(unrelated.cache_hits, 9);
+    assert_ne!(
+        cold.query_sha256["debit.violation.smt2"],
+        unrelated.query_sha256["debit.violation.smt2"]
+    );
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn reviewed_contracts_pin_the_shared_predicate_and_its_helpers() {
+    let trusted = pin(SOURCE);
     let mut verifier = Verifier::new(&solver_path());
     for (before, after, call) in [
         ("amount > 0", "amount >= 0", "positive(amount)"),
