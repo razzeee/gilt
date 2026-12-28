@@ -75,6 +75,74 @@ fn host_executable_is_the_default() {
 }
 
 #[test]
+#[ignore = "requires Z3 and Node"]
+fn browser_strings_preserve_scalar_sequences() {
+    let temp = tempfile::tempdir().unwrap();
+    let view = temp.path().join("bindings.gilt");
+    fs::write(&view, "string join = concat;\nstring same = equal;").unwrap();
+    let out = temp.path().join("app");
+    let build = |targets: &[&str], output: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .args([
+                "build",
+                "examples/transfer.proof",
+                "--baseline",
+                "examples/transfer.contracts.json",
+                "--target",
+                "web",
+            ])
+            .args(targets)
+            .arg("--view")
+            .arg(&view)
+            .arg("--out")
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    let mixed = temp.path().join("mixed");
+    let rejected = build(&["--target", "wasm"], &mixed);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("string bindings require web only"));
+    assert!(!mixed.exists());
+    let build = build(&[], &out);
+    assert!(build.status.success(), "{build:?}");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(out.join("build.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["runtime_only_strings"],
+        serde_json::json!(["join", "same"])
+    );
+    let result = Command::new("node")
+        .current_dir(out)
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import assert from 'node:assert/strict';
+            import {join, same} from './program.mjs';
+            const text = 'e\u0301\0🦊東京<b>';
+            assert.equal(join('e', '\u0301\0🦊東京<b>'), text);
+            assert.equal(join('', text), text);
+            assert.equal(same(text, 'e\u0301\0\ud83e\udd8a東京<b>'), true);
+            assert.equal(same('é', 'e\u0301'), false);
+            assert.equal(same('a\0b', 'a\0c'), false);
+            assert.equal(same('', ''), true);
+            for (const op of [join, same]) {
+                for (const bad of ['\ud800', 'a\udfff', '\ud800b', null, 1, new String('x')]) {
+                    assert.throws(() => op(bad, ''), TypeError);
+                    assert.throws(() => op('x', bad), TypeError);
+                }
+                assert.throws(() => op('\ud800', '\udc00'), TypeError);
+                assert.throws(() => op('x', 'y', 'z'), TypeError);
+            }
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 #[ignore = "requires Z3, GCC and Node"]
 fn repeated_targets_publish_one_artifact_each_with_web_views() {
     let temp = tempfile::tempdir().unwrap();

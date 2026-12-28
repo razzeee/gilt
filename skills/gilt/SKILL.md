@@ -325,6 +325,27 @@ with false first. A missing label throws before the DOM changes. Boolean
 policies also support `hidden` and `aria_pressed` without a list. The source
 proof covers the policy. Check the labels and DOM effects separately.
 
+For a web-only build, put these declarations in `bindings.gilt`:
+
+```gilt
+string join = concat;
+string same = equal;
+```
+
+```sh
+gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  --target web --view bindings.gilt --out app
+node --input-type=module -e 'import {join,same} from "./app/program.mjs";
+  console.log(same(join("e", "\u0301\0🦊"), "e\u0301\0🦊"))'
+```
+
+This prints `true`. Each export takes exactly two JavaScript strings and
+throws `TypeError` for other values or unpaired surrogates. `concat` preserves
+empty strings and embedded zeroes. `equal` compares Unicode scalar sequences
+without normalization, so `"é"` and `"e\u0301"` differ. The manifest lists
+these exports under `runtime_only_strings`. The proof covers the scalar
+policy alone.
+
 ## Incremental type checks
 
 Run `gilt workspace modules.json` with a manifest such as

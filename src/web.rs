@@ -303,14 +303,30 @@ fn emit_program(program: &Program, checked: bool) -> String {
 }
 
 pub fn views(program: &Program, source: &str) -> Result<String, String> {
+    Ok(view_module(program, source, true)?.javascript)
+}
+
+pub struct ViewModule<'a> {
+    pub javascript: String,
+    pub string_exports: Vec<&'a str>,
+}
+
+pub fn view_module<'a>(
+    program: &Program,
+    source: &'a str,
+    web_only: bool,
+) -> Result<ViewModule<'a>, String> {
     let tokens = syntax::tokenize(source, false, true).map_err(|d| d.message)?;
     let mut it = tokens.iter().map(|t| t.text).peekable();
     let mut names: std::collections::BTreeSet<_> =
         program.functions.iter().map(|f| f.name.as_str()).collect();
     let mut output = String::new();
+    let mut string_exports = Vec::new();
     while it.peek() != Some(&"") {
-        if it.next() != Some("view") {
-            return Err("expected view declaration".into());
+        let start = tokens[tokens.len() - it.len()].start;
+        let declaration = it.next();
+        if !matches!(declaration, Some("view" | "string")) {
+            return Err("expected view or string declaration".into());
         }
         let name = it.next().ok_or("missing view name")?;
         if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -318,6 +334,41 @@ pub fn views(program: &Program, source: &str) -> Result<String, String> {
             || it.next() != Some("=")
         {
             return Err("expected a unique view name and `=`".into());
+        }
+        if declaration == Some("string") {
+            if !web_only {
+                return Err(format!("string bindings require web only at byte {start}"));
+            }
+            string_exports.push(name);
+            let offset = tokens[tokens.len() - it.len()].start;
+            let operation = it.next().ok_or("expected string operation")?;
+            let expression = match operation {
+                "concat" => "left + right",
+                "equal" => "left === right",
+                _ => {
+                    return Err(format!(
+                        "unknown string operation `{operation}` at byte {offset}"
+                    ));
+                }
+            };
+            if it.next() != Some(";") {
+                return Err(format!(
+                    "expected `;` after string declaration at byte {start}"
+                ));
+            }
+            output.push_str(&format!(
+                r#"function string_{name}(left, right) {{
+  if (arguments.length !== 2) throw new TypeError('expected two strings');
+  for (const value of [left, right]) {{
+    if (typeof value !== 'string' || /[\uD800-\uDFFF]/u.test(value))
+      throw new TypeError('expected Unicode scalar string');
+  }}
+  return {expression};
+}}
+export {{ string_{name} as {name} }};
+"#
+            ));
+            continue;
         }
         let policy = it.next().ok_or("expected policy")?;
         let f = program
@@ -384,5 +435,8 @@ pub fn views(program: &Program, source: &str) -> Result<String, String> {
     if output.is_empty() {
         return Err("expected at least one view".into());
     }
-    Ok(output)
+    Ok(ViewModule {
+        javascript: output,
+        string_exports,
+    })
 }
