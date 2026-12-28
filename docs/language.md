@@ -41,6 +41,15 @@ and includes later loop iterations, starting with the loop condition.
 returns can reuse the owner even if the other branch reads the slice
 after the `if`. You cannot return from a parallel `files` block.
 
+Use `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
+to select a range. The native C runtime evaluates `flag` once and evaluates
+only the selected start and count, once each. Both owners stay protected
+until the last use. Inside the block, `s = b[0,1];` replaces the borrow.
+After a branch, the compiler checks every range that can reach the next
+use. A replacement owner must already be in scope when `s` opens. Close
+any slices derived from `s` before reassigning it. Selection and
+reassignment are outside the `--verify` subset.
+
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
 It prints `AB`. Moving the write of `66` before the header read causes a
@@ -112,6 +121,39 @@ same owner with its original bytes, length and capacity.
 `buffer other = copy(b) { ... } else { ... }` requests independent storage
 with the same length and capacity. Both capacities count against the budget.
 If the request fails, the `else` block can still use `b`.
+
+### Bounded lists of records
+
+Run `gilt runtime examples/inventory-list.gilt --backend c --out inventory`
+and `./inventory/program` with the Cargo compiler. The program prints
+`500: 0` and `300: 8` in insertion order, then `300` after removing the
+first item. Lists require the ordinary C runtime. The installed imperative
+compiler, direct backend and `--verify` do not support them.
+
+Inside `program`, declare a record such as `record Item { sku: u64, count: u8 }`.
+Runtime list records accept only `u64` and `u8` fields. `list<Item> stock[n]`
+owns an initially empty list in its block. It evaluates the item limit `n`
+once. `len(stock)` and `capacity(stock)` count items. The shared `budget`
+counts bytes, including both allocations during growth. An `Item` takes
+nine bytes, so growing from one to two items needs 27 bytes.
+
+Each edit takes a success block and a required `else` block:
+
+- `append(stock, Item { sku: 300, count: 0 })` adds an item at the end.
+  Growth requests exactly one more slot when full.
+- `replace(stock, i, Item { sku: 300, count: 1 })` replaces one whole item.
+  Supply each named field exactly once, in any order.
+- `remove(stock, i)` shifts later items left and retains capacity.
+
+An invalid edit index, an out-of-range field, a full list or refused
+allocation takes `else` with all items, length and capacity unchanged.
+Read `stock[i].sku` only when `i < len(stock)`. An invalid read traps,
+including any read of an empty list. Slice offsets and lengths count
+items. A conditional or reassigned list slice requires the same named
+record type for every possible owner. Finish using the slice before
+editing or moving any possible owner. A move
+transfers the list and its item limit to a binding of the same record type.
+Leaving the block releases the storage still owned there.
 
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append

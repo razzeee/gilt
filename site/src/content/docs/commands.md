@@ -1518,6 +1518,22 @@ six bytes during the copy: two for the old buffer and four for the new one.
 The failed request leaves the length at two. Appending one byte fits the
 five-byte budget. Truncation keeps the new capacity of three.
 
+### Keep inventory items in order
+
+Run the list example from the repository with the Cargo compiler:
+
+```sh
+gilt runtime examples/inventory-list.gilt --backend c --out inventory
+./inventory/program
+```
+
+The program prints `500: 0` and `300: 8` in insertion order. Removing
+the first item puts `300` at index zero. `list<Item> stock[2]` limits
+the list to two items. Each item takes nine bytes. `budget(27)` covers
+the first item and the new two-item allocation during growth. With
+`budget(26)` the second append takes `else` and the program returns
+before printing. Lists require a C build without `--verify`.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:
