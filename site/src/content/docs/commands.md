@@ -323,7 +323,12 @@ solver could not decide. Neither result proves the contract.
 ### Navigation and rename
 
 Use definition, references and hover for functions, parameters and match
-bindings. In a `program`, you can inspect locals, arrays and byte slices.
+bindings. In `fn size(byte: uint8) -> u8 { byte }`, hover over `uint8` to
+see `u8` and its range of 0 through 255. Go to definition on the final
+`byte` to find the parameter. Editors with semantic highlighting can
+distinguish scalar types from identifiers with the same spelling.
+
+In a `program`, you can inspect locals, arrays and byte slices.
 Hover distinguishes a buffer owner from a borrow. The editor proof request
 does not support runtime programs or views.
 

@@ -6,6 +6,61 @@ mod imports;
 mod runtime;
 
 #[test]
+fn integer_alias_hover_distinguishes_types_from_bindings() {
+    let uri = "file:///length.gilt";
+    let source = "fn size(x: uint8, byte: uint64) -> Result<byte, uint64> { Ok(x) }";
+    let mut messages = vec![
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+    ];
+    for (id, name) in ["uint8", "byte:", "byte,", "uint64>"].iter().enumerate() {
+        messages.push(json!({"method":"textDocument/hover","id":id+1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":source.find(name).unwrap()+1}}}));
+    }
+    let results = request(messages);
+    assert_eq!(results[1]["contents"]["value"], "uint8: u8 (0 through 255)");
+    assert_eq!(results[2]["contents"]["value"], "byte: u64");
+    assert_eq!(results[3]["contents"]["value"], "byte: u8 (0 through 255)");
+    assert_eq!(
+        results[4]["contents"]["value"],
+        "uint64: u64 (0 through 18446744073709551615)"
+    );
+}
+
+#[test]
+fn integer_alias_edits_shift_navigation_highlights_and_diagnostics() {
+    let uri = "file:///length.proof";
+    let source = "fn size(x: u8, byte: u8) -> u8 { byte }";
+    let edited = "fn size(x: uint8, byte: byte) -> u8 { byte }";
+    let broken = edited.replace("{ byte }", "{ bytes }");
+    let messages = responses([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]}}),
+        json!({"method":"textDocument/definition","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":39}}}),
+        json!({"method":"textDocument/semanticTokens/full","id":2,"params":{"textDocument":{"uri":uri}}}),
+        json!({"method":"textDocument/formatting","id":3,"params":{"textDocument":{"uri":uri}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":broken}]}}),
+    ]);
+    let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    let range = |start: usize, end: usize| json!({"start":{"line":0,"character":start},"end":{"line":0,"character":end}});
+    assert_eq!(result(1)["range"], range(18, 22));
+    assert_eq!(
+        result(3)[0]["newText"],
+        gilt::syntax::format(source).unwrap()
+    );
+    let diagnostics = &messages.last().unwrap()["params"]["diagnostics"];
+    assert_eq!(diagnostics[0]["range"], range(38, 43));
+    assert_eq!(
+        result(0)["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"],
+        json!(["type"])
+    );
+    assert_eq!(
+        result(2)["data"],
+        json!([0, 11, 5, 0, 0, 0, 13, 4, 0, 0, 0, 9, 2, 0, 0])
+    );
+}
+
+#[test]
 fn record_navigation_distinguishes_identically_named_fields() {
     let source = "record Item { count: u8, id: u8 }\nrecord Order { count: u8 }\nfn add(i: Item, o: Order) -> Item { Item { count: i.count + o.count, ..i } }";
     let uri = "file:///example.gilt";
@@ -390,6 +445,25 @@ fn formatting_uses_the_first_supported_position_encoding() {
             json!({"line":0,"character":end})
         );
     }
+}
+
+#[cfg(feature = "editor")]
+#[test]
+fn integer_alias_hover_survives_a_formatting_error_in_another_declaration() {
+    let uri = "file:///example.gilt";
+    let source = "fn bad(x: byte) -> byte {}\nfn byte(x: uint8) -> byte { x }";
+    let messages = responses([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        json!({"method":"textDocument/formatting","id":1,"params":{"textDocument":{"uri":uri}}}),
+        json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":12}}}),
+    ]);
+    let response = |id: i32| messages.iter().find(|m| m["id"] == id).unwrap();
+    assert_eq!(response(1)["error"]["code"], -32603);
+    assert_eq!(
+        response(2)["result"]["contents"]["value"],
+        "uint8: u8 (0 through 255)"
+    );
 }
 
 #[cfg(feature = "editor")]
