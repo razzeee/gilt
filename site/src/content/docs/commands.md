@@ -1156,7 +1156,19 @@ Set the flag to `0` to deny the transfer and keep both balances unchanged.
 To run just the seven named examples without a shell or Z3, use
 `second/gilt-driver samples examples/transfer.proof`. Expect
 `examples passed: 7`. A failed example exits with status 1 and reports
-the test name and byte range. Use `second/gilt` for all other commands.
+the test name and byte range.
+
+To format a single `.gilt` or `.proof` file without a shell, run:
+
+```sh
+second/gilt-driver fmt examples/transfer.proof
+second/gilt-driver fmt examples/transfer.proof --check
+```
+
+The second command leaves the file untouched. It exits silently with status
+0 if the file matches the standalone formatter and reports status 1 if it
+needs formatting. The standalone formatter rejects comments and symbolic
+links. Use `second/gilt` for other commands.
 
 `prove` checks signatures and contracts against the JSON snapshot and asks
 Z3 to prove the source. `build` repeats that check. The four replies check
