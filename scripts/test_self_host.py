@@ -447,7 +447,7 @@ test exhausted { remaining(5,6)==0 }
         levels = [b"||", b"&&", b"== !=", b"< <= > >=", b"+ -", b"* / %"]
         precedence = {op.ljust(2, b"\0"): n for n, group in enumerate(levels, 1) for op in group.split()}
         expected.extend(precedence.get(x + y, 0) for y in values for x in values)
-        expected.extend(1 if x in b"(){}:,;+-*/%<>!" else 2 if x == b"?" else 4 if x in b"[]=" else 0
+        expected.extend(1 if x in b"(){}:,;+-*/%<>!." else 2 if x == b"?" else 4 if x in b"[]=" else 0
                         for x in values)
         self.assertEqual(len(expected), 197888)
         self.assertEqual(list(map(int, result.stdout.splitlines())), expected)
