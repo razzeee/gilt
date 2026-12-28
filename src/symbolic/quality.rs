@@ -106,6 +106,7 @@ fn contract_program(source: &Program, target: &Function) -> Result<Program, Diag
 pub fn analyze(source: &str, solver: &str) -> Result<Vec<Finding>, Diagnostic> {
     let source = syntax::parse(source)?;
     source.require_builtin_types("contract analysis")?;
+    source.reject_u16("contract analysis")?;
     let mut names = std::collections::BTreeSet::new();
     let solver = Solver::new(solver);
     let mut findings = Vec::new();

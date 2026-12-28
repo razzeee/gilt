@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] One u16 parameter yields 65,536 assignments. A second Boolean exceeds the limit even with a restrictive precondition.
-- [ ] Accept 65535 and reject 65536 in u16 executable context, including unreachable branches. Unconstrained existing literals still default to u8.
+- [x] One u16 parameter yields 65,536 assignments. A second Boolean exceeds the limit even with a restrictive precondition.
+- [x] Accept 65535 and reject 65536 in u16 executable context, including unreachable branches. Unconstrained existing literals still default to u8.

@@ -149,6 +149,7 @@ pub fn prove(source: &str) -> Report {
     let result = (|| {
         let mut program = syntax::parse(source)?;
         engine::validate(&mut program)?;
+        program.reject_u16("symbolic induction")?;
         let [base, step] = obligations(&program)?;
         report.state_type = Some(step.params[0].1.to_string());
         report.event_type = Some(step.params[1].1.to_string());

@@ -20,6 +20,19 @@ fn run(source: &str, flags: &[&str]) -> Output {
 }
 
 #[test]
+fn induction_rejects_u16_in_a_helper() {
+    let source = format!(
+        "fn valid(x: uint16) -> bool {{ x <= 65535 }}\n{}",
+        SEARCH.replace("state <= 2", "valid(65535)")
+    );
+    let report = failure(&source);
+    let error = &report["diagnostic"];
+    assert_eq!(error["code"], "unsupported", "{report}");
+    assert_eq!(error["start"], 12);
+    assert_eq!(error["end"], 18);
+}
+
+#[test]
 fn induction_requires_scalar_states_and_events() {
     for source in [
         format!(

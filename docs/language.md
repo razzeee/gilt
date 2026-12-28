@@ -3,30 +3,39 @@
 Use `.gilt` for new gilt source files. The compiler also reads `.proof`
 files. Both extensions use the same semantics and protected contracts.
 
-In pure type positions, both compilers accept `byte` and `uint8`
-as `u8`, and `uint64` as `u64`. This includes `Option` and `Result` payloads.
-Formatting and contract snapshots use the short names. Changing only the
+In pure type positions, both compilers accept `byte` and `uint8` as `u8`
+and `uint64` as `u64`. The production compiler also accepts `uint16` as
+`u16`. These aliases apply to `Option` and `Result` payloads.
+Formatting and contract snapshots use the short names. If a record or enum
+is named `u16`, the formatter keeps `uint16` for the integer. Changing only the
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
-Pure functions accept and return `u8`, `u64`, `bool`, `Option<T>` and
-`Result<T, E>`. They support executable tests and contracts. A bounded checked-C
-backend now supports exhaustive native validation for finite entry domains; see
+Pure functions accept and return `u8`, `u16`, `u64`, `bool`, `Option<T>` and
+`Result<T, E>`. They support executable tests and contracts. Use `u16` for
+values from 0 through 65535 in interpreted examples and exhaustive checks.
+Symbolic proof and compiled targets do not support `u16` yet.
+A bounded checked-C backend supports exhaustive native validation for
+finite entry domains. See
 `native-validation.md`. Pure functions have no I/O or mutable ownership.
 The [native program dialect](../skills/gilt/SKILL.md#native-programs-with-runtime-checks)
 supports file I/O and scoped byte slices. `buf[start,count]` evaluates both
 expressions once when the slice opens. The count must be positive and the
 entire range must fit. The compiler rejects invalid literal ranges. It checks
 dynamic ranges at runtime and proves them when you use `--verify`.
-Two slices may overlap only if both use `slice shared`.
-A shared slice permits reads through
-the view and prevents writes through the owner. An exclusive slice also
-prevents reads through the owner. In the slice's own block, you can access
-the owner after the last use of the slice. A slice store keeps the borrow
-until the index and value have been evaluated. A loop can read its
-condition again, so an exclusive slice and its owner cannot both appear
-in the condition. Nested blocks still enforce
-the enclosing borrow, and overlap checks apply until the closing brace.
+Two slices of the same parent may overlap only if both use `slice shared`.
+This overlap check applies until the closing brace. A shared slice blocks
+writes through its parent. An exclusive slice also blocks parent reads.
+You can derive a slice from another slice. Its range is relative to the
+parent and must fit inside it. A shared parent permits only shared slices.
+
+You can reuse the owner when no path from that access uses the slice or
+a derived slice again. A store through a slice keeps the borrow through
+evaluation of its index and value. The compiler checks each branch separately
+and includes later loop iterations, starting with the loop condition.
+`return;` ends the program and flushes standard output. A branch that
+returns can reuse the owner even if the other branch reads the slice
+after the `if`. You cannot return from a parallel `files` block.
 
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
@@ -37,10 +46,16 @@ borrow error.
 program {
     bytes b[1];
     b[0] = 65;
-    slice shared header = b[0,1] {
-        emit(header[0]);
-        b[0] = 66;
-        emit(b[0]);
+    slice shared packet = b[0,1] {
+        slice shared header = packet[0,1] {
+            emit(header[0]);
+            if header[0] == 65 {
+                b[0] = 66;
+                emit(b[0]);
+                return;
+            }
+            emit(header[0]);
+        }
     }
 }
 ```
@@ -98,7 +113,7 @@ specification values.
 Both branches are type checked; only the selected branch executes. `&&` and `||`
 short-circuit. Unsuffixed integer literals acquire their width from an enclosing
 return type, call parameter, or other operand. Numeric expressions with no such
-context default to `u8`. There are no implicit conversions between `u8`, `u64`,
+context default to `u8`. There are no implicit conversions between `u8`, `u16`, `u64`,
 and booleans; arithmetic mixing different concrete widths is rejected.
 
 Calls between functions form an acyclic graph with at most 64 edges on a
@@ -370,8 +385,8 @@ Tests are statically checked even when not executed.
 ### Exhaustive (`check`, `test`)
 
 The enumerator visits the complete Cartesian product of each function's input
-types. `u8` has 256 values and `bool` has two. A union adds the sizes of its
-cases, counting `None` once. Zero-argument functions have one
+types. `u8` has 256 values, `u16` has 65,536 and `bool` has two. A union
+adds the sizes of its cases, counting `None` once. Zero-argument functions have one
 assignment. More than 65,536 combinations, including any `u64` parameter, is
 inconclusive and makes the command fail. The limit applies before filtering by
 preconditions. There is no sampling.
