@@ -1,0 +1,104 @@
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+import check_support
+
+
+class Support(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
+    def test_wasm_rejection_discards_staged_web_module(self):
+        tool = Path(os.environ["GILT_SUPPORT_BUILDS"]).resolve()
+        row = check_support.rejected("production", tool, "--target web --target wasm",
+                                     "wasm requires total functions", guarded=True)
+        self.assertTrue(row["matches"], row)
+        self.assertIn("targets: web,wasm", row["stderr"])
+        self.assertTrue(row["unchanged"])
+
+    def test_direct_translation_requires_all_byte_inputs(self):
+        artifact = {"target": "native", "backend": "direct", "abi": "x86_64-linux",
+                    "path": "program", "execution": "not-run", "certificate_replay": "not-run",
+                    "translation_validation": "passed", "inputs_checked": 255}
+        report = {"source_proof": {"status": "passed"}, "executables_validated": True,
+                  "certificate_replay": "not-run", "artifacts": [artifact]}
+        with self.assertRaisesRegex(ValueError, "inputs_checked"):
+            check_support.evidence("production", "native exe direct", report)
+        artifact["inputs_checked"] = 256
+        row = check_support.evidence("production", "native exe direct", report)
+        self.assertEqual(row["translation_validation"], "passed")
+        self.assertEqual(row["execution"], "not-run")
+
+    def test_build_matrix_exercises_every_listed_target_and_alias(self):
+        routes = set(check_support.TARGETS)
+        for route in routes:
+            if route.startswith("all"):
+                continue
+            flags, resolved = check_support.build_flags(route)
+            self.assertIn("--target " + route.split()[0], flags)
+            self.assertIn(resolved, check_support.ABI.keys() | {"native exe c", "native exe llvm"})
+        self.assertEqual(check_support.build_flags("wasm module c")[0],
+                         "--target wasm --emit module")
+        self.assertEqual(check_support.build_flags("linux-x86_64 alias native")[1], "native exe c")
+
+    def test_failed_mixed_build_must_leave_the_release_tree_intact(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            old = root / "release"
+            old.mkdir()
+            module = old / "program.mjs"
+            module.write_bytes(b"old")
+            before = check_support.snapshot(root)
+            module.write_bytes(b"new")
+            self.assertNotEqual(before, check_support.snapshot(root))
+            module.write_bytes(b"old")
+            (root / ".staged").mkdir()
+            self.assertNotEqual(before, check_support.snapshot(root))
+
+    @unittest.skipUnless(os.getenv("GILT_PRODUCTION"), "requires a production compiler")
+    def test_source_matrix_checks_boundaries_and_original_type_spans(self):
+        tool = Path(os.environ["GILT_PRODUCTION"]).resolve()
+        rows = list(check_support.source_cases("production", tool))
+        self.assertTrue(all(row["matches"] for row in rows), rows)
+        self.assertIn(("u16", "passed"), {(r["type"], r["source_proof"]) for r in rows})
+        replay = {r["type"]: r["certificate_replay"] for r in rows if "--replay" in r["command"]}
+        self.assertEqual(replay, {"bool": "passed", "u16": "failed"})
+        self.assertTrue({"string", "f32", "f64"} <= {
+            r["type"] for r in rows if r["expected"] == "unsupported"})
+
+    def test_source_proof_does_not_establish_artifact_evidence(self):
+        artifact = {"target": "web", "backend": "javascript", "abi": "es-module",
+                    "path": "program.mjs", "execution": "not-run",
+                    "translation_validation": "not-run", "certificate_replay": "not-run"}
+        report = {"source_proof": {"status": "passed"}, "executables_validated": False,
+                  "certificate_replay": "not-run", "artifacts": [artifact]}
+        row = check_support.evidence("production", "web module javascript", report)
+        self.assertEqual(row["source_proof"], "passed")
+        for field in ("execution", "translation_validation", "certificate_replay"):
+            self.assertEqual(row[field], "not-run")
+            with self.assertRaisesRegex(ValueError, field):
+                check_support.evidence("production", "web module javascript",
+                                       dict(report, artifacts=[dict(artifact, **{field: "passed"})]))
+        with self.assertRaisesRegex(ValueError, "abi"):
+            check_support.evidence("production", "web module javascript",
+                                   dict(report, artifacts=[dict(artifact, abi="gilt-js-v1")]))
+
+    def test_installed_listing_requires_review_of_new_and_missing_routes(self):
+        listing = """verification available z3
+translation validation unsupported
+JSON baseline available
+native exe c available gcc
+native exe direct available x86_64-linux
+native module unsupported
+web module javascript available node
+web exe unsupported
+wasm module c available clang, missing wasm-ld
+wasm exe unsupported
+"""
+        routes = check_support.advertised("installed", listing)
+        self.assertEqual(routes["wasm module c"], "missing")
+        self.assertEqual(routes["web exe"], "unsupported")
+        with self.assertRaisesRegex(ValueError, "native exe llvm"):
+            check_support.advertised("installed", listing + "native exe llvm available clang\n")
+        with self.assertRaisesRegex(ValueError, "web exe"):
+            check_support.advertised("installed", listing.replace("web exe unsupported", ""))

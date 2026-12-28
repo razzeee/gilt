@@ -146,6 +146,45 @@ installed `gilt --help`. Review changes to the pinned revision and expected
 results independently. Any failing or untested production requirement
 blocks a default switch.
 
+### Check scalar support before publication
+
+On Linux x86-64, run the current production compiler and a relocated stage
+against the same fixtures. Keep the pinned comparison above for release
+parity. Use a new report path.
+
+```sh
+scripts/dev python3 scripts/check_support.py "$GILT" "$STAGE/gilt" --out support.json
+```
+
+The JSON report records each command, compiler, dialect, type, target and ABI.
+Exit 1 blocks publication. Check rows with `matches: false` for missing tools,
+unexpected diagnostics, changed target listings or failed artifact checks.
+Add a public invocation and its expected result for each new route. Update
+the ABI check and the rejection cases before advertising support.
+
+| Compiler | Dialect and command | Target and ABI | Checked behavior |
+| --- | --- | --- | --- |
+| Both | Pure `check --edition 1` | Source | A faulty byte identity type-checks. |
+| Production | Pure `check` | Source | Exhaustive checking finds the failure at 255. The installed stage rejects this command. |
+| Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`. Both reject `u32`, signed integers, `f32`, `f64` and `string` at the parameter type. |
+| Production | Pure `obligation` | Boolean split certificate | Replay succeeds for `bool` and rejects `u16`. |
+| Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
+| Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. |
+| Both | Pure `build` | Web `es-module`, Wasm `wasm` or installed `wasm32` | Call the exports with BigInt or Wasm `i32` arguments. |
+| Production | Pure `build` | Linux x86-64 and arm64 libraries and objects, Windows x86-64 and macOS arm64 shared libraries | Check the published file and declared gilt v1 ABI. |
+| Production | Pure `build` | Linux arm64, macOS and Windows arm64 and x86-64 executables | Check the file and platform ABI without running foreign binaries. |
+
+The check requests translation validation for the production direct byte
+executable across all 256 inputs. It records source proof, execution,
+certificate replay and translation validation separately. A startup check
+alone leaves execution at `not-run`.
+
+Each listed unsupported target and output pair must fail. Production also
+rejects `u16` exports and a joint web and Wasm build where only Wasm forbids
+the precondition. Both compilers must refuse an occupied destination.
+The check compares file contents, modes and directory entries after each
+rejection, including the previous release and any staging files.
+
 ## Optional profiling
 
 Use [compiler profiles](profiling.md#profile-a-command) for stage timings.
