@@ -450,6 +450,11 @@ Runtime checks remain.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
+- To protect helpers called by contracts, run `gilt baseline FILE
+  --pin-dependencies --out TRUSTED.json` with the Rust compiler on the
+  reviewed revision. Keep the snapshot outside the candidate's control.
+  `prove --baseline` checks the resolved definitions transitively. Changes
+  to those bodies need review, even if the contract text stays the same.
 - With the Rust compiler, use `gilt obligation FILE --function NAME
   --baseline TRUSTED.json --out bundle.json` for a call-free function with
   only Boolean types and expressions. Replace `--out` with `--check` to
