@@ -1,5 +1,6 @@
 //! Minimal LSP transport. All diagnostics use the same checker as the CLI.
 use crate::{check, syntax};
+mod bindings;
 #[cfg(feature = "editor")]
 mod recovery;
 use serde_json::{Value, json};
@@ -122,59 +123,18 @@ impl Encoding {
     }
 }
 
-fn hover(source: &str, at: &Value, encoding: Encoding) -> Option<Value> {
-    let pos = encoding.offset(source, at)?;
-    let program = syntax::parse(source).ok()?;
-    let tokens = syntax::tokenize(source, false, false).ok()?;
-    let token = tokens
-        .iter()
-        .find(|t| t.start <= pos && pos < t.start + t.text.len())?;
-    let function = program.functions.iter().find(|f| {
-        f.name == token.text
-            && (token.start == f.name_start
-                || source[token.start + token.text.len()..]
-                    .trim_start()
-                    .starts_with('('))
-    })?;
-    let docs = crate::comments::collect(source).ok()?;
-    let lines = docs.declarations.get(&function.span.start)?;
-    let value = lines
-        .iter()
-        .map(|line| line[3..].trim_start())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some(json!({"contents":{"kind":"plaintext","value":value}}))
-}
-
-fn call_sites(expr: &syntax::Expr, name: &str, sites: &mut Vec<usize>) {
-    use syntax::Kind;
-    match &expr.kind {
-        Kind::Call(callee, args) => {
-            if callee == name {
-                sites.push(expr.start);
-            }
-            for arg in args {
-                call_sites(arg, name, sites);
-            }
+fn function_hover(source: &str, function: &syntax::Function) -> String {
+    let mut value = source[function.span.start..function.header_end].to_owned();
+    if let Ok(docs) = crate::comments::collect(source)
+        && let Some(lines) = docs.declarations.get(&function.span.start)
+    {
+        value.push('\n');
+        for line in lines {
+            value.push('\n');
+            value.push_str(line[3..].trim_start());
         }
-        Kind::Binary(_, a, b) => {
-            call_sites(a, name, sites);
-            call_sites(b, name, sites);
-        }
-        Kind::If(cond, yes, no) => {
-            for child in [cond, yes, no] {
-                call_sites(child, name, sites);
-            }
-        }
-        Kind::Match(input, arms) => {
-            call_sites(input, name, sites);
-            for arm in arms.iter() {
-                call_sites(&arm.body, name, sites);
-            }
-        }
-        Kind::Not(child) | Kind::Construct(_, Some(child)) => call_sites(child, name, sites),
-        Kind::Name(_) | Kind::Bool(_) | Kind::Number(_) | Kind::Construct(_, None) => {}
     }
+    value
 }
 
 fn symbols(program: &syntax::Program, source: &str, encoding: Encoding) -> Vec<Value> {
@@ -207,6 +167,7 @@ fn function_request(
             if matches!(
                 method,
                 "textDocument/definition"
+                    | "textDocument/hover"
                     | "textDocument/references"
                     | "textDocument/documentSymbol"
             ) =>
@@ -224,34 +185,35 @@ fn function_request(
             json!({"label":f.name,"kind":3,"detail":&source[f.span.start..f.header_end]})
         ).collect()));
     }
-    crate::engine::validate(&mut program).ok()?;
+    let validation = crate::engine::validate(&mut program);
+    if method != "textDocument/hover" {
+        validation.as_ref().ok()?;
+    }
     let pos = encoding.offset(source, &params["position"])?;
     let tokens = syntax::tokenize(input, false, false).ok()?;
     let token = tokens
         .iter()
         .find(|t| t.start <= pos && pos < t.start + t.text.len())?;
     let name = token.text;
-    let declaration = program
-        .functions
-        .iter()
-        .find(|f| f.name == name)?
-        .name_start;
-    let mut sites = vec![declaration];
-    for f in &program.functions {
-        for expr in f.requires.iter().chain(&f.ensures).chain([&f.body]) {
-            call_sites(expr, name, &mut sites);
-        }
+    let binding = bindings::resolve(&program, &tokens, *token)?;
+    if method == "textDocument/hover" {
+        let value = if let Some(ty) = binding.local_type {
+            validation.ok()?;
+            format!("{name}: {ty}")
+        } else {
+            let function = program
+                .functions
+                .iter()
+                .find(|f| f.name_start == binding.sites[0])?;
+            function_hover(source, function)
+        };
+        return Some(json!({"contents":{"kind":"plaintext","value":value}}));
     }
-    for test in &program.tests {
-        call_sites(&test.body, name, &mut sites);
-    }
-    for start in &mut sites[1..] {
-        let index = tokens.partition_point(|t| t.start < *start);
-        *start = tokens[index..].iter().find(|t| t.text != "(")?.start;
-    }
-    if !sites.contains(&token.start) {
+    if method == "textDocument/rename" && binding.local_type.is_some() {
         return None;
     }
+    let mut sites = binding.sites;
+    let declaration = sites[0];
     if method == "textDocument/definition" {
         return Some(
             json!({"uri":uri,"range":{"start":encoding.position(source,declaration),"end":encoding.position(source,declaration+name.len())}}),
@@ -436,9 +398,6 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
                         .and_then(|uri| documents.get(uri))
                         .map(|(_, s)| s);
                     let result = match source {
-                        Some(source) if method == "textDocument/hover" => {
-                            json!({"jsonrpc":"2.0","id":id,"result":hover(source,&params["position"],encoding)})
-                        }
                         Some(source) if method != "textDocument/formatting" => {
                             let result = function_request(
                                 method,
