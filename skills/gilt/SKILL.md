@@ -492,6 +492,12 @@ Runtime checks remain.
   from those proved irrelevant to admission and permitted results.
   Add `--strict` to fail on multiple results or absent or irrelevant
   parameters. Otherwise these findings are advisory.
+- With the Rust compiler and Z3, run `gilt contract-compare OLD NEW
+  --function NAME --json` on two source files. `compatible` preserves all
+  old inputs and permits only old results on those inputs. `equivalent`
+  also proves the reverse. Review any other outcome. Check protected
+  dependencies, the implementation and callers separately. This command
+  leaves exact baseline checks unchanged.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
