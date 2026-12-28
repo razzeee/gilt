@@ -162,6 +162,13 @@ Use a reviewed base commit. Never change it to approve your own additions.
 
 ## Handle missing values and errors
 
+For interpreter checks, declare `enum InventoryError { Missing, Underflow(u8), Overflow(u8) }`
+before the functions. Use a function argument or return type to select the
+enum. Match each case once, with a fresh binding for each scalar payload.
+Run `gilt test examples/inventory-error.gilt` to check all 513 values.
+Named enums are unavailable in symbolic proofs, exports, workspace imports
+and the standalone compiler.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. Each payload type must be `bool`, `u8` or `u64`. Construct
 values where a function return or argument supplies the union type. Inspect

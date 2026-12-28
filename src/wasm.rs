@@ -204,6 +204,8 @@ fn check(out: &mut Vec<u8>, index: usize, wide: bool, t: Option<Type>) {
 }
 
 pub fn emit(p: &Program) -> Result<Vec<u8>, String> {
+    p.require_builtin_types("Wasm export")
+        .map_err(|d| d.message)?;
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     let mut sections: [Vec<u8>; 4] = Default::default();
     let [types, functions, exports, code] = &mut sections;
