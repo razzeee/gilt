@@ -523,7 +523,9 @@ Runtime checks remain.
   to `gilt build`. The Rust compiler still requires Z3 and reruns the
   checker on proof cache hits. `--replay-timeout-ms` accepts 0 through
   60000 and defaults to 10000. Check `source_proof.status` and
-  `certificate_replay` separately. Replay does not check the executable.
+  `certificate_replay` separately. Without `--require-replay`, the build
+  and each artifact report `certificate_replay: "not-run"`. Replay does
+  not check the executable.
   An invalid replay budget or missing solver exits with status 2. Read
   `error` and the `not-run` verdicts from stdout before looking for artifacts.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.

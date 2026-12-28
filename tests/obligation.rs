@@ -122,8 +122,22 @@ fn build_requires_fresh_boolean_replay() {
         generated["certificate_sha256"]
     );
     assert_eq!(report["replay"]["checker"], "boolean-split-v1");
+    for component in [
+        "inline SMT translation",
+        "source admission interpreter",
+        "Boolean split checker",
+    ] {
+        assert!(
+            report["replay"]["trust"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(component))
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains(component));
+    }
     assert_eq!(report["artifacts"].as_array().unwrap().len(), 3);
     for artifact in report["artifacts"].as_array().unwrap() {
+        assert_eq!(artifact["certificate_replay"], "passed");
         let bytes = fs::read(dir.join("app").join(artifact["path"].as_str().unwrap())).unwrap();
         assert_eq!(artifact["sha256"], format!("{:x}", Sha256::digest(bytes)));
         assert_eq!(artifact["execution"], "not-run");
@@ -180,6 +194,10 @@ fn build_requires_fresh_boolean_replay() {
     fs::write(dir.join("flag.gilt"), format!("{source}\n")).unwrap();
     reject(&mut build("new"), "source_sha256");
     fs::write(dir.join("flag.gilt"), source).unwrap();
+    let other = inputs();
+    run(other.path(), "--generate", "other.cert", true);
+    fs::copy(other.path().join("other.cert"), dir.join("proof")).unwrap();
+    reject(&mut build("new"), "baseline_sha256");
     fs::write(dir.join("proof"), b"{").unwrap();
     reject(&mut build("new"), "EOF");
     let fresh = build("new")
@@ -221,6 +239,53 @@ fn build_requires_fresh_boolean_replay() {
         assert_eq!(snapshot(), prior);
         assert!(!dir.join("new").exists());
     }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn transfer_build_distinguishes_omitted_and_unsupported_replay() {
+    let temp = inputs();
+    let dir = temp.path();
+    run(dir, "--generate", "proof", true);
+    let transfer = include_str!("../examples/transfer.proof")
+        .split_once("\n\n")
+        .unwrap()
+        .0;
+    fs::write(dir.join("transfer.gilt"), transfer).unwrap();
+    let command = |args: &str| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(args.split_whitespace())
+            .output()
+            .unwrap()
+    };
+    let mut baseline: Value =
+        serde_json::from_str(include_str!("../examples/transfer.contracts.json")).unwrap();
+    baseline["functions"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| name == "can_transfer");
+    fs::write(dir.join("transfer.json"), baseline.to_string()).unwrap();
+    let build = "build transfer.gilt --baseline transfer.json --target web --out";
+    let ordinary = command(&format!("{build} app"));
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    let report: Value = serde_json::from_slice(&ordinary.stdout).unwrap();
+    assert_eq!(report["source_proof"]["status"], "passed");
+    assert_eq!(report["certificate_replay"], "not-run");
+    assert_eq!(report["artifacts"][0]["certificate_replay"], "not-run");
+    let required = command(&format!("{build} release --require-replay proof"));
+    assert_eq!(required.status.code(), Some(1), "{required:?}");
+    assert!(!dir.join("release").exists());
+    let report: Value = serde_json::from_slice(&required.stdout).unwrap();
+    assert_eq!(report["source_proof"]["status"], "passed");
+    assert_eq!(report["certificate_replay"], "failed");
+    assert_eq!(report["replay"]["function"], "can_transfer");
+    assert!(
+        report["replay"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("unsupported")
+    );
 }
 
 #[test]

@@ -396,6 +396,11 @@ Check `source_proof.status` and
 obligation. Read each artifact's `execution` and `translation_validation`
 separately. A failed check leaves the output unpublished.
 
+Without `--require-replay`, the build and each artifact report
+`certificate_replay: "not-run"`. A transfer policy with `u64` balances
+falls outside the Boolean fragment. Requiring replay blocks publication
+even when Z3 proves the transfer contract.
+
 ## Build a standalone compiler
 
 In the gilt repository on GNU/Linux, install GCC and Z3. Choose two new
