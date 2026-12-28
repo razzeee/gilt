@@ -29,7 +29,10 @@ fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
         json!({"method":"exit"}),
     ]);
     let results = request(messages);
-    assert_eq!(results[0]["capabilities"]["renameProvider"], true);
+    assert_eq!(
+        results[0]["capabilities"]["renameProvider"]["prepareProvider"],
+        true
+    );
     assert_eq!(
         results[1]["range"]["start"],
         json!({"line":1,"character":3})
@@ -83,6 +86,7 @@ fn match_payloads_with_the_same_name_belong_to_separate_arms() {
             ("hover", 1, 10),
             ("hover", 2, 3),
             ("rename", 2, 3),
+            ("prepareRename", 2, 11),
         ]
         .into_iter()
         .enumerate()
@@ -96,8 +100,104 @@ fn match_payloads_with_the_same_name_belong_to_separate_arms() {
         assert_eq!(results[3], location(2, 3));
         assert_eq!(results[4]["contents"]["value"], "x: bool");
         assert_eq!(results[5]["contents"]["value"], "x: u8");
-        assert!(results[6].is_null());
+        let edits = [3, 11, 17]
+            .map(|column| json!({"range":location(2,column)["range"],"newText":"other"}));
+        assert_eq!(
+            results[6],
+            json!({"documentChanges":[{"textDocument":{"uri":uri,"version":1},"edits":edits}]})
+        );
+        assert_eq!(results[7], location(2, 11)["range"]);
     }
+}
+
+#[test]
+fn local_rename_rejects_capture_and_reserved_names() {
+    let uri = "file:///example.gilt";
+    let source = "fn f(x:bool,r:Option<bool>)->bool{match r {\nSome(y) => x == y, None => x }}";
+    for (line, character, new) in [
+        (0, 5, "y"),
+        (0, 5, "r"),
+        (1, 5, "x"),
+        (1, 5, "result"),
+        (0, 5, "match"),
+        (0, 5, "Ok"),
+        (0, 5, "if"),
+        (0, 5, "1x"),
+        (0, 5, "x-y"),
+        (0, 5, ""),
+        (0, 5, "decreases"),
+        (0, 5, "_"),
+    ] {
+        let results = request([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"textDocument/prepareRename","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}}),
+            json!({"method":"textDocument/rename","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character},"newName":new}}),
+        ]);
+        assert!(results[1].is_object());
+        assert!(results[2].is_null(), "{new}");
+    }
+}
+
+#[test]
+fn parameter_rename_only_edits_the_current_source_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
+    let expected = "fn f(flag:bool)->bool requires flag; ensures result == flag; { ((flag)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
+    let manifest = json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":"review cases.proof"}}});
+    std::fs::write(root.join("gilt.json"), manifest.to_string()).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/f.gilt");
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(root.join("review.json"), "{}").unwrap();
+    std::fs::write(root.join("review cases.proof"), source).unwrap();
+    let rename = |uri: &str| {
+        request([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":""}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":7},"contentChanges":[{"text":source}]}}),
+            json!({"method":"textDocument/prepareRename","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28}}}),
+            json!({"method":"textDocument/rename","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28},"newName":"flag"}}),
+        ])
+    };
+    let uri = format!("file://{}", path.display());
+    let results = rename(&uri);
+    let change = &results[2]["documentChanges"][0];
+    assert_eq!(change["textDocument"], json!({"uri":uri,"version":7}));
+    let mut edited = source.to_owned();
+    for edit in change["edits"].as_array().unwrap().iter().rev() {
+        let column = |end: &str| edit["range"][end]["character"].as_u64().unwrap() as usize;
+        edited.replace_range(
+            column("start")..column("end"),
+            edit["newText"].as_str().unwrap(),
+        );
+    }
+    assert_eq!(edited, expected);
+    std::fs::write(&path, edited).unwrap();
+    assert!(
+        std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .arg("check")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    for file in ["review%20cases.proof", "review.json"] {
+        let results = rename(&format!("file://{}/{file}", root.display()));
+        assert!(
+            results[1..].iter().all(Value::is_null),
+            "{file}: {results:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("review.json")).unwrap(),
+        "{}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("review cases.proof")).unwrap(),
+        source
+    );
 }
 
 #[test]
