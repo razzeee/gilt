@@ -530,7 +530,8 @@ imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
 unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
 origin. Both preserve nanoseconds at the host's resolution. Pass time to
 pure policies as a `u64` input. Clock calls cannot appear in pure expressions,
-helpers or verified programs.
+helpers or verified programs. Before executing statements, the runtime
+checks each clock the program uses. Deadlines require only the monotonic clock.
 
 Create one deadline per request with `let end = clock.deadline_ns(1000000);`.
 Reuse `let left = clock.remaining_ns(end);` at each stage. The result is

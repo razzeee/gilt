@@ -179,6 +179,8 @@ struct Parser<'a> {
     in_helper: bool,
     output_call: Option<usize>,
     clock_call: Option<usize>,
+    wall_clock: bool,
+    monotonic_clock: bool,
     emitter: bool,
     tokens: Vec<Token<'a>>,
     i: usize,
@@ -380,6 +382,8 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         in_helper: false,
         output_call: None,
         clock_call: None,
+        wall_clock: false,
+        monotonic_clock: false,
         emitter,
         tokens: tokenize(source, false, true)?,
         i: 0,
@@ -422,8 +426,11 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         runtime = runtime.replace("int main(", &format!("{definitions}\nint main("));
     }
     body.helpers = p.helpers;
-    if body.clock_call.is_some() {
-        runtime.insert_str(0, "#define GILT_CLOCK\n");
+    if p.wall_clock {
+        runtime.insert_str(0, "#define GILT_WALL_CLOCK\n");
+    }
+    if p.monotonic_clock {
+        runtime.insert_str(0, "#define GILT_MONOTONIC_CLOCK\n");
     }
     if body.output_call.is_some() {
         runtime.insert_str(0, "#define GILT_STDOUT\n");
@@ -1434,6 +1441,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 self.error("expected `wall_ns`, `monotonic_ns`, `deadline_ns` or `remaining_ns`")
             );
         }
+        self.wall_clock |= op == "wall_ns";
+        self.monotonic_clock |= op != "wall_ns";
         self.i += 1;
         self.expect("(")?;
         let call = match op.as_str() {

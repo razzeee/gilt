@@ -1414,6 +1414,10 @@ readings to measure elapsed time. Its origin is host-specific. Adjusting
 wall time cannot extend a deadline. Both clocks preserve nanoseconds, but
 the host's resolution can be coarser. Consecutive readings can match.
 
+Before the first statement, the runtime reads each clock the program uses
+and discards the sample. Deadlines require only the monotonic clock.
+If a required clock is unavailable, the program exits before writing output.
+
 Bind each clock call with `let`. Only `clock.remaining_ns` accepts a
 deadline. A failed clock read, a timestamp before the Unix epoch or
 arithmetic outside `u64` stops the program with status 2. Pass the sampled
