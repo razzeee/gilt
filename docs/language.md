@@ -237,6 +237,35 @@ Each value must occupy 1 to 1024 words. This mode rejects recursion and
 functions with `requires` or `ensures`. It checks calls at runtime. It
 does not run examples, prove contracts or validate the translation.
 
+## Explicit type arguments
+
+Declare type parameters after the name of a record, enum or function.
+Supply every argument in order at each type use, record construction and
+function call. The expected enum type still determines the case.
+
+```gilt
+record Item { count: u8 }
+record Entry<T> { key: u8, value: T }
+enum Lookup<T> { Found(T), Missing }
+fn lookup<T>(entry: Entry<T>, key: u8) -> Lookup<T> {
+    if entry.key == key { Found(entry.value) } else { Missing }
+}
+test zero {
+    lookup<Item>(Entry<Item> { key: 1, value: Item { count: 0 } }, 1) == Found(Item { count: 0 })
+}
+```
+
+Run `gilt samples examples/inventory-lookup.gilt` to check hits and misses
+for two item types. `Entry<Item>` and `Entry<Part>` are distinct even when
+the records have identical fields. A generic body can pass `entry.value`
+to `Found`. It cannot read `entry.value.count` because `T` promises no
+fields. Comparing two `T` values directly also fails because a caller could
+pass `Option<u8>`, which requires `match`. The compiler checks the declaration
+even if no caller uses it.
+
+Use generics in `gilt samples`. Symbolic proofs, exports and the standalone
+compiler do not support generic functions.
+
 ## Execution and specification arithmetic
 
 Executable integers use checked unsigned arithmetic at **every intermediate

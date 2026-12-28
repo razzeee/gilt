@@ -855,7 +855,9 @@ fn prove_cached(
             return run;
         }
     };
-    if let Err(e) = engine::typecheck(&mut program) {
+    if let Err(e) = engine::typecheck(&mut program)
+        .and_then(|_| program.require_non_generic_functions("symbolic verification"))
+    {
         run.fail(e);
         return run;
     }

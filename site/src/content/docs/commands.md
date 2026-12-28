@@ -50,6 +50,22 @@ This checks that the nested result preserves the error case and its value.
 The [native runtime library](#return-records-to-c) supports nested values.
 Symbolic proofs and the standalone compiler do not.
 
+To try a generic lookup, save this as `lookup.gilt`:
+
+```gilt
+record Entry<T> { key: u8, value: T }
+enum Lookup<T> { Found(T), Missing }
+fn lookup<T>(entry: Entry<T>, key: u8) -> Lookup<T> {
+    if entry.key == key { Found(entry.value) } else { Missing }
+}
+test zero { lookup<u8>(Entry<u8> { key: 1, value: 0 }, 1) == Found(0) }
+test absent { lookup<u8>(Entry<u8> { key: 1, value: 0 }, 2) == Missing }
+```
+
+Run `gilt samples lookup.gilt`. The tests distinguish a stored zero from
+a missing key. Remove `<u8>` from a call to see where gilt requires an
+explicit type argument.
+
 ## Choose type checking or exhaustive checking
 
 Run these commands in the project created by `gilt init`:

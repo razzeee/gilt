@@ -73,6 +73,17 @@ struct Signatures<'a> {
     functions: BTreeMap<String, Signature>,
     records: &'a [crate::syntax::Record],
     enums: &'a [crate::syntax::EnumDecl],
+    parameters: &'a BTreeSet<usize>,
+}
+
+impl Signatures<'_> {
+    fn may_be_scalar_union(&self, ty: Type) -> bool {
+        let parameter = |t| matches!(t, Type::Record(id) if self.parameters.contains(&id));
+        parameter(ty)
+            || matches!(ty, Type::Enum(id) if self.enums[id].builtin
+            && self.enums[id].variants.iter().filter_map(|v| v.payload)
+                .all(|t| parameter(t) || matches!(t, Type::Bool | Type::U8 | Type::U64)))
+    }
 }
 
 fn infer(
@@ -191,6 +202,16 @@ fn infer(
             let composite = matches!(lhs, Type::Record(_) | Type::Enum(_));
             let rhs = infer(b, env, program, spec, composite.then_some(lhs))?;
             let ty = merge(lhs, rhs).ok_or_else(mismatch)?;
+            if !program.parameters.is_empty() && program.may_be_scalar_union(ty) {
+                return Err(Diagnostic::new(
+                    "type",
+                    format!(
+                        "`{op}` requires operands that cannot be scalar Option or Result values"
+                    ),
+                    start,
+                    end,
+                ));
+            }
             if composite && !matches!(op.as_str(), "==" | "!=") {
                 return Err(error(
                     expr,
@@ -534,6 +555,7 @@ fn acyclic(program: &Program, signatures: &Signatures) -> Result<(), Diagnostic>
 
 pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
     typecheck(program)?;
+    program.require_non_generic_functions("this operation")?;
     if let Some(record) = program.records.first() {
         return Err(Diagnostic::new(
             "unsupported",
@@ -546,11 +568,19 @@ pub fn validate(program: &mut Program) -> Result<(), Diagnostic> {
 }
 
 pub fn typecheck(program: &mut Program) -> Result<(), Diagnostic> {
+    typecheck_with_parameters(program, &BTreeSet::new())
+}
+
+pub(crate) fn typecheck_with_parameters(
+    program: &mut Program,
+    parameters: &BTreeSet<usize>,
+) -> Result<(), Diagnostic> {
     let _validate = crate::profile::span("typecheck");
     let mut signatures = Signatures {
         functions: BTreeMap::new(),
         records: &program.records,
         enums: &program.enums,
+        parameters,
     };
     for (index, function) in program.functions.iter().enumerate() {
         let signature = Signature {
@@ -947,6 +977,10 @@ pub(crate) fn enumerate(program: &Program, ty: Type, index: usize) -> Value {
 
 pub fn verify(program: &Program, report: &mut Report) {
     let _verify = crate::profile::span("exhaustive.verify");
+    if let Err(d) = program.require_non_generic_functions("exhaustive verification") {
+        report.fail(d);
+        return;
+    }
     for function in &program.functions {
         let total = function
             .params

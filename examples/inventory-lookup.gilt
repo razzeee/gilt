@@ -1,0 +1,24 @@
+record Item { count: u8 }
+record Part { code: u64 }
+record Entry<T> { key: u8, value: T }
+enum Lookup<T> { Found(T), Missing }
+
+fn lookup<T>(entry: Entry<T>, key: u8) -> Lookup<T> {
+    if entry.key == key { Found(entry.value) } else { Missing }
+}
+
+test item {
+    lookup<Item>(Entry<Item> { key: 1, value: Item { count: 0 } }, 1) == Found(Item { count: 0 })
+}
+
+test part {
+    lookup<Part>(Entry<Part> { key: 2, value: Part { code: 300 } }, 2) == Found(Part { code: 300 })
+}
+
+test absent_item {
+    lookup<Item>(Entry<Item> { key: 1, value: Item { count: 0 } }, 2) == Missing
+}
+
+test absent_part {
+    lookup<Part>(Entry<Part> { key: 2, value: Part { code: 300 } }, 1) == Missing
+}
