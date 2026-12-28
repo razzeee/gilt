@@ -2,33 +2,45 @@ import argparse
 from pathlib import Path
 import subprocess
 import tempfile
-from stages import bootstrap, check
+from stages import RUNTIME, bootstrap, check
 
 
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
-parser.add_argument("proof", type=Path)
+seed = parser.add_mutually_exclusive_group(required=True)
+seed.add_argument("proof", type=Path, nargs="?")
+seed.add_argument("--from-c-seed", action="store_true")
 parser.add_argument("--check", action="store_true")
 args = parser.parse_args()
 with tempfile.TemporaryDirectory() as work:
     out = Path(work) / "native"
     stages = Path(work) / "stages"
-    compilers, _ = bootstrap(args.proof.resolve(), stages)
+    if args.from_c_seed:
+        compiler = Path(work) / "compiler"
+        subprocess.run(["gcc", "-std=c11", "-O2", "-s", "-DGILT_FILES", "-include",
+                        RUNTIME, "-x", "c", root / "compiler.in", "-o", compiler], check=True)
+        compilers, _ = bootstrap(compiler, stages, from_stage=True)
+    else:
+        compilers, _ = bootstrap(args.proof.resolve(), stages)
     check(compilers, stages)
-    subprocess.run([args.proof.resolve(), "native-check", stages / "rules.gilt", "--out", out],
-                   check=True, stdout=subprocess.DEVNULL)
-    if (stages / "actual.txt").read_bytes() != (out / "actual.txt").read_bytes():
-        raise SystemExit("self-hosted scanner rules differ from stage zero")
+    answers = stages / "actual.txt"
     reference = Path(work) / "reference"
-    subprocess.run([args.proof.resolve(), "runtime", root / "tables.gilt", "--out", reference],
-                   check=True, stdout=subprocess.DEVNULL)
+    if args.proof:
+        subprocess.run([args.proof.resolve(), "native-check", stages / "rules.gilt", "--out", out],
+                       check=True, stdout=subprocess.DEVNULL)
+        if answers.read_bytes() != (out / "actual.txt").read_bytes():
+            raise SystemExit("self-hosted scanner rules differ from stage zero")
+        subprocess.run([args.proof.resolve(), "runtime", root / "tables.gilt", "--out", reference],
+                       check=True, stdout=subprocess.DEVNULL)
+
     def generate(mode, name):
         generated = (stages / f"{name}.in").read_bytes()
-        if generated != subprocess.check_output([reference / "program", out / "actual.txt", mode], timeout=10):
+        if args.proof and generated != subprocess.check_output(
+                [reference / "program", out / "actual.txt", mode], timeout=10):
             raise SystemExit(f"self-hosted {mode} differs from stage zero")
         return generated.decode()
 
-    bits = (out / "actual.txt").read_text().splitlines()
+    bits = answers.read_text().splitlines()
     punctuation = [1 if b in b"(){}:,;+-*/%<>!." else 2 if b == ord("?") else 4 if b in b"[]=" else 0
                    for b in range(256)]
     if bits[197632:] != list(map(str, punctuation)):
