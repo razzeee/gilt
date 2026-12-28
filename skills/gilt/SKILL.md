@@ -332,6 +332,21 @@ with false first. A missing label throws before the DOM changes. Boolean
 policies also support `hidden` and `aria_pressed` without a list. The source
 proof covers the policy. Check the labels and DOM effects separately.
 
+In a web-only build, group form fields in one view:
+
+```gilt
+view search = { query: value, busy: disabled, title: text, notice: status };
+```
+
+Pass a record of DOM elements to `search(nodes)` to read the four fields.
+Use a text input or textarea for `query`, a button for `busy` and separate
+paragraphs for `title` and `notice`. To update them together, call
+`search(nodes, {query: "東京", busy: true, title: "Results", notice: "Loading"})`.
+The view checks every target and value before writing. `disabled` takes a
+boolean. Other fields take Unicode scalar strings. `text` and `status` write
+`textContent`. `status` also sets `role="status"`. Give the paragraph this
+role in the initial markup so assistive technology can observe the first update.
+
 For a web-only build, put these declarations in `bindings.gilt`:
 
 ```gilt
@@ -537,9 +552,15 @@ With the Cargo compiler and the default `gilt runtime` backend, use
 inside `program`. It prints `42`. Spawn copies one `u64` into a child.
 The child can print, write or assert before returning one `u64`. Use
 `spawn` and `let name = join(handle);` directly in the scope. A handle
-cannot leave the scope or be joined twice. The single worker runs each
-child at join or drains it in creation order on fallthrough, `return;`
-or a runtime error. A scope accepts up to 64 children. Keep scopes and
+cannot leave the scope or be joined twice. The single worker runs a
+child at join. Inside a child, `yield;` runs the oldest pending sibling.
+Use `cancel(h);` directly in the scope before join to stop a pending
+child. Completed results survive cancellation. Joining a cancelled
+child raises `task cancelled`.
+Fallthrough and `return;` drain pending children in creation order.
+The first runtime error cancels pending and suspended children. The
+program reports the error and each outcome in spawn order on stderr,
+then exits with status 2. A scope accepts up to 64 children. Keep scopes and
 input readers separate. Nested scopes and `--verify` are unsupported.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
