@@ -641,6 +641,10 @@ precedence. Edition 1 sources remain independent.
 In `.gilt` and `.proof` files, definitions, references and hover follow
 functions, parameters and match payloads. Hover shows the function signature
 or the type of the binding. Each match arm has its own payload scope.
+Hover over an integer type to see its source spelling, canonical name and
+range. For example, `uint8` shows `uint8: u8 (0 through 255)`.
+`textDocument/semanticTokens/full` marks scalar types in pure declarations.
+An identifier such as a parameter named `byte` keeps its own binding.
 The server uses the first UTF-8, UTF-16 or UTF-32 position encoding the client
 offers. It defaults to UTF-16. With `--features editor`, document symbols,
 definitions, references and hover can survive an incomplete declaration. Navigation
