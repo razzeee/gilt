@@ -6,8 +6,8 @@
 
 **Blocked by:** 05: Run samples from gilt
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check and format equivalent .gilt and .proof inputs. Match production output and status on the second check.
-- [ ] Verify precise diagnostics on invalid input and preserve the original bytes after a write failure.
-- [ ] Exercise long input and a path containing spaces on both bootstrap routes.
+- [x] Check and format equivalent .gilt and .proof inputs. Match production output and status on the second check.
+- [x] Verify precise diagnostics on invalid input and preserve the original bytes after a write failure.
+- [x] Exercise long input and a path containing spaces on both bootstrap routes.
