@@ -671,11 +671,26 @@ fn boolean(value: Value, expr: &Expr) -> Result<bool, Diagnostic> {
     }
 }
 
-struct Budget(usize);
+pub fn eval_example(
+    expr: &Expr,
+    program: &Program,
+) -> (Result<Value, Diagnostic>, Option<std::ops::Range<usize>>) {
+    let mut budget = Budget::new();
+    let result = budget.eval(expr, &Env::new(), program, false);
+    (result, budget.failed_call)
+}
+
+struct Budget {
+    remaining: usize,
+    failed_call: Option<std::ops::Range<usize>>,
+}
 
 impl Budget {
     fn new() -> Self {
-        Self(100_000)
+        Self {
+            remaining: 100_000,
+            failed_call: None,
+        }
     }
 
     fn eval(
@@ -685,14 +700,14 @@ impl Budget {
         program: &Program,
         spec: bool,
     ) -> Result<Value, Diagnostic> {
-        if self.0 == 0 {
+        if self.remaining == 0 {
             return Err(error(
                 expr,
                 "execution-limit",
                 "interpreter exceeded 100000 expression evaluations",
             ));
         }
-        self.0 -= 1;
+        self.remaining -= 1;
         match &expr.kind {
             Kind::Record(record) => self.eval_record(record, env, program, spec),
             Kind::Field(input, field) => {
@@ -836,7 +851,10 @@ impl Budget {
                     }
                     arguments.insert(name.clone(), value);
                 }
-                if !self.admitted(function, &arguments, program)? {
+                if !self
+                    .admitted(function, &arguments, program)
+                    .inspect_err(|_| self.failed_call = Some(expr.start..expr.end))?
+                {
                     return Err(error(
                         expr,
                         "precondition",
@@ -844,6 +862,7 @@ impl Budget {
                     ));
                 }
                 self.execute(function, &mut arguments, program)
+                    .inspect_err(|_| self.failed_call = Some(expr.start..expr.end))
             }
         }
     }

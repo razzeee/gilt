@@ -27,6 +27,64 @@ fn reviewed_program(source: &str, examples: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn independent_examples_construct_records_and_locate_callee_errors() {
+    let source = "record Item { count:u8 }
+        fn more(n:u8)->Item {Item {count:n+1}}
+        test zero {more(0).count == 1}";
+    for (examples, exit) in [
+        ("test expected {more(0) == Item {count:1}}", 0),
+        (
+            "test boundary {more(0).count == 1 && more(255).count == 0}",
+            1,
+        ),
+        ("test broken {more(0) == Item {count:}}", 1),
+        ("record Item {count:u8} test replace {true}", 1),
+    ] {
+        let safe = source.replace("n+1", "if n == 255 {0} else {n+1}");
+        let d = reviewed_program(
+            if examples.contains("boundary") {
+                source
+            } else {
+                &safe
+            },
+            examples,
+        );
+        for args in ["--cli-version 2 test", VERIFY] {
+            let text = review(d.path(), args, exit);
+            if examples.contains("boundary") {
+                for detail in [
+                    "expected.gilt::boundary",
+                    "more(255)",
+                    "src/main.gilt:",
+                    "n + 1",
+                ] {
+                    assert!(text.contains(detail), "{text}");
+                }
+                let report = json(d.path(), args, exit);
+                let diag = |file: &str| {
+                    report["results"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|r| {
+                            r["phase"] == "diagnostic" && r["id"] == file && r["status"] == "error"
+                        })
+                        .unwrap()["diagnostic"]
+                        .clone()
+                };
+                assert_eq!(
+                    diag("expected.gilt")["start"],
+                    examples.find("more(255)").unwrap()
+                );
+                assert_eq!(diag("src/main.gilt")["code"], "arithmetic");
+            } else if exit == 1 {
+                assert!(text.contains("expected.gilt:1:"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
 fn protected_build_requires_the_reviewed_certificate() {
     let d = reviewed_program(
         "fn flag(x:bool)->bool ensures result == x; {x} test yes {flag(true)}",

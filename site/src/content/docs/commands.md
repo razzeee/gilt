@@ -193,6 +193,19 @@ match part of a test ID. Each run reports the IDs and separate counts of
 selected, failed and filtered examples for each group. A passing run
 establishes only that the selected examples passed.
 
+Independent files accept only named tests. They can construct records
+declared by the selected source. For example, save this as `expected.gilt`
+outside the project and run `gilt --cli-version 2 test examples/transfer_result.gilt --examples expected.gilt`:
+
+```gilt
+test expected {
+    transfer(100, 20, 30, true) == TransferResult { sender: 70, recipient: 50, accepted: true }
+}
+```
+
+If a call fails inside a function, inspect both the failing expression
+in the source and the `example-call` location in the test.
+
 For a single file without a mapping, supply `--examples FILE` to run a
 separate file of named tests. Version 2 reads working files and skips
 baseline checks. Use `verify` for a protected review.

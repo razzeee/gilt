@@ -347,20 +347,22 @@ fn trusted_examples(
     out: &mut Output,
 ) -> Result<()> {
     let text = protected_text(root, path, tree)?;
-    let mut cases = parse_examples(path, &text)?;
-    cases.functions.clone_from(&p.functions);
-    cases.enums.clone_from(&p.enums);
-    cases.records.clone_from(&p.records);
-    if let Err(d) = engine::typecheck(&mut cases) {
-        out.diagnostic(
-            path.to_str().ok_or("expected UTF-8 path")?,
-            &text,
-            &d,
-            false,
-        );
-        out.status("trusted-examples", file, "failed");
-        return Ok(());
-    }
+    let cases = match syntax::parse_examples(&text, p) {
+        Ok(cases) => cases,
+        Err(d) => {
+            out.diagnostic(
+                path.to_str().ok_or("expected UTF-8 path")?,
+                &text,
+                &d,
+                false,
+            );
+            if d.code == "syntax" {
+                return Err(format!("invalid trusted examples: {}", path.display()).into());
+            }
+            out.status("trusted-examples", file, "failed");
+            return Ok(());
+        }
+    };
     for t in &cases.tests {
         let id = format!("{file}::{}", t.name);
         let result = engine::eval(&t.body, &engine::Env::new(), &cases, false);
@@ -376,22 +378,6 @@ fn trusted_examples(
         out.event(json!({"phase":"trusted-example","id":id,"status":"failed","detail":message,"start":t.body.start,"end":t.body.end,"file":path}));
     }
     Ok(())
-}
-
-fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
-    let cases = syntax::parse(text).map_err(|d| format!("{}: {}", path.display(), d.message))?;
-    if !cases.functions.is_empty()
-        || !cases.enums.is_empty()
-        || !cases.records.is_empty()
-        || cases.tests.is_empty()
-    {
-        return Err(format!(
-            "{} must contain only named tests and at least one test",
-            path.display()
-        )
-        .into());
-    }
-    Ok(cases)
 }
 
 fn checked_program(source: &str, cmd: &str) -> std::result::Result<syntax::Program, Diagnostic> {
@@ -766,7 +752,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 if p.tests.is_empty() {
                     out.status("missing-source-examples", name, "failed");
                 }
-                source_examples.evaluate(&p, name, &source, "source", o, out);
+                source_examples.evaluate(&p, (name, &source), None, o, out);
             } else {
                 run_examples(&p, name, &source, out);
             }
@@ -784,7 +770,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 }
                 if protected {
                     let text = protected_text(&root, path, tree)?;
-                    independent.evaluate_file(path, &text, &p, name, o, out)?;
+                    independent.evaluate_file(path, &text, &p, (name, &source), o, out)?;
                 } else {
                     trusted_examples(&root, path, tree, name, &p, out)?;
                 }
@@ -946,7 +932,13 @@ fn example(
 }
 
 fn example_error(p: &syntax::Program, t: &syntax::Test) -> Option<Diagnostic> {
-    Some(match engine::eval(&t.body, &engine::Env::new(), p, false) {
+    example_result(t, engine::eval(&t.body, &engine::Env::new(), p, false))
+}
+fn example_result(
+    t: &syntax::Test,
+    result: std::result::Result<engine::Value, Diagnostic>,
+) -> Option<Diagnostic> {
+    Some(match result {
         Ok(engine::Value::Bool(true)) => return None,
         Ok(_) => Diagnostic::new(
             "test-failed",

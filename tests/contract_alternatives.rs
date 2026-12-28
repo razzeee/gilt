@@ -4,6 +4,25 @@ use std::{fs, process::Command};
 const EXACT: &str = "result == (if amount <= balance { balance - amount } else { balance })";
 
 #[test]
+fn alternatives_locate_the_original_clause_and_invalid_examples() {
+    let (dir, mut cmd) = review(EXACT);
+    let source = format!("\n\nfn debit(balance:u64,amount:u64)->u64\n ensures {EXACT}; {{0}}");
+    fs::write(dir.path().join("review.gilt"), &source).unwrap();
+    let text = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+    assert!(text.contains("review.gilt:4:"), "{text}");
+    for input in [
+        "\ntest invalid {debit(true,0) == 1}",
+        "\nrecord Bad {x:u8} test invalid {true}",
+    ] {
+        fs::write(dir.path().join("examples.gilt"), input).unwrap();
+        let output = cmd.output().unwrap();
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("examples.gilt:2:"), "{text}");
+    }
+}
+
+#[test]
 fn partial_contract_and_examples_allow_the_exception() {
     let (_dir, mut command) = review("result <= balance");
     let output = command.output().unwrap();

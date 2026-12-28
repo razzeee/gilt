@@ -1,5 +1,5 @@
-use super::super::{Options, Output, Result, checked_program, example_error, parse_examples};
-use gilt::{engine, syntax};
+use super::super::{Options, Output, Result, checked_program, example_result};
+use gilt::{Diagnostic, engine, syntax};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,12 +18,16 @@ impl Counts {
     pub(in crate::project) fn evaluate(
         &mut self,
         p: &syntax::Program,
-        name: &str,
-        text: &str,
-        kind: &str,
+        (name, text): (&str, &str),
+        candidate: Option<(&str, &str)>,
         opts: &Options,
         out: &mut Output,
     ) {
+        let kind = if candidate.is_some() {
+            "independent"
+        } else {
+            "source"
+        };
         for t in &p.tests {
             let id = format!("{name}::{}", t.name);
             if opts.get("--filter").is_some_and(|s| !id.contains(s))
@@ -33,12 +37,24 @@ impl Counts {
                 continue;
             }
             self.selected += 1;
-            let status = if let Some(mut d) = example_error(p, t) {
-                if kind == "independent" {
-                    d.start = t.body.start;
-                    d.end = t.body.end;
+            let (result, call) = engine::eval_example(&t.body, p);
+            let status = if let Some(d) = example_result(t, result) {
+                if let (Some((file, source)), Some(site)) = (candidate, call) {
+                    out.diagnostic(file, source, &d, false);
+                    out.diagnostic(
+                        name,
+                        text,
+                        &Diagnostic::new(
+                            "example-call",
+                            format!("call in `{id}` failed"),
+                            site.start,
+                            site.end,
+                        ),
+                        false,
+                    );
+                } else {
+                    out.diagnostic(name, text, &d, false);
                 }
-                out.diagnostic(name, text, &d, false);
                 self.failed += 1;
                 "failed"
             } else {
@@ -53,22 +69,19 @@ impl Counts {
         path: &Path,
         text: &str,
         p: &syntax::Program,
-        name: &str,
+        (name, source): (&str, &str),
         opts: &Options,
         out: &mut Output,
     ) -> Result<()> {
         let id = path.to_str().ok_or("expected UTF-8 path")?;
         out.event(json!({"phase":"independent", "id":id, "status":"selected",
             "source":name, "detail":format!("Examples for {name}")}));
-        let mut cases = parse_examples(path, text)?;
-        cases.functions.clone_from(&p.functions);
-        cases.enums.clone_from(&p.enums);
-        cases.records.clone_from(&p.records);
-        if let Err(d) = engine::typecheck(&mut cases) {
-            out.diagnostic(id, text, &d, false);
-            out.status("test", id, "blocked");
-        } else {
-            self.evaluate(&cases, id, text, "independent", opts, out);
+        match syntax::parse_examples(text, p) {
+            Ok(cases) => self.evaluate(&cases, (id, text), Some((name, source)), opts, out),
+            Err(d) => {
+                out.diagnostic(id, text, &d, false);
+                out.status("test", id, "blocked");
+            }
         }
         Ok(())
     }
@@ -120,7 +133,7 @@ pub(in crate::project) fn run(
             }
         };
         out.status("types", name, "passed");
-        source.evaluate(&p, name, &text, "source", opts, out);
+        source.evaluate(&p, (name, &text), None, opts, out);
         if let Some(path) = examples.and_then(|m| m.get(name)) {
             let explicit = opts.has("--examples");
             let input = if explicit {
@@ -135,8 +148,8 @@ pub(in crate::project) fn run(
             {
                 return Err(format!("expected a separate example file for {name}").into());
             }
-            let text = fs::read_to_string(input)?;
-            independent.evaluate_file(path, &text, &p, name, opts, out)?;
+            let examples = fs::read_to_string(input)?;
+            independent.evaluate_file(path, &examples, &p, (name, &text), opts, out)?;
         }
     }
     if source.selected + independent.selected == 0 && (opts.has("--filter") || opts.has("--exact"))

@@ -328,7 +328,11 @@ fn parse_mode(
     hidden: Option<&mut BTreeSet<String>>,
 ) -> Result<Program, Diagnostic> {
     let _parse = crate::profile::span("parse");
-    Parser {
+    parser(source, web)?.program(hidden)
+}
+
+fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
+    Ok(Parser {
         generics: Default::default(),
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
@@ -336,8 +340,23 @@ fn parse_mode(
         depth: 0,
         enums: Vec::new(),
         web,
+    })
+}
+
+pub fn parse_examples(source: &str, program: &Program) -> Result<Program, Diagnostic> {
+    let mut parser = parser(source, false)?;
+    parser.records.clone_from(&program.records);
+    parser.enums.clone_from(&program.enums);
+    let mut cases = program.clone();
+    cases.tests.clear();
+    while parser.at("test") {
+        cases.tests.push(parser.test()?);
     }
-    .program(hidden)
+    if cases.tests.is_empty() || !parser.at("") {
+        return Err(parser.error("expected one or more named tests and no other declarations"));
+    }
+    crate::engine::typecheck(&mut cases)?;
+    Ok(cases)
 }
 
 pub(crate) fn tokenize(
@@ -699,6 +718,14 @@ impl<'a> Parser<'a> {
         }
         Ok(program)
     }
+    fn test(&mut self) -> Result<Test, Diagnostic> {
+        self.expect("test")?;
+        let name = self.name()?;
+        self.expect("{")?;
+        let body = self.expr(0)?;
+        self.expect("}")?;
+        Ok(Test { name, body })
+    }
     fn declarations(&mut self, program: &mut Program) -> Result<(), Diagnostic> {
         while self.next_declaration()? {
             if self.index < self.generics.types_end && self.at("record") {
@@ -710,12 +737,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if !self.web && self.at("test") {
-                self.take();
-                let name = self.name()?;
-                self.expect("{")?;
-                let body = self.expr(0)?;
-                self.expect("}")?;
-                program.tests.push(Test { name, body });
+                program.tests.push(self.test()?);
                 continue;
             }
             let start = self.token().start;
