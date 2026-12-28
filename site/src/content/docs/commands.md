@@ -97,6 +97,34 @@ versioned edits in one transaction. Preview the changes before applying
 them. If rename is unavailable, inspect references manually. The server
 leaves trusted contracts and examples unchanged. Review those separately.
 
+## Prove a search invariant
+
+Run the production compiler with Z3 in the checkout:
+
+```sh
+gilt induction examples/search-induction.gilt
+gilt induction examples/search-induction.gilt --jsonl
+```
+
+In this example, state `0` is idle, `1` is pending and `2` is terminal.
+Event `0` starts a request, `1` cancels it and larger values deliver a
+response. The proof covers all `u64` events. It checks that the state
+stays within these three values. It cannot tell which request a response
+belongs to.
+
+Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
+as Boolean functions. `step(state, event)` returns the next state.
+Use `u8`, `u64` or `bool` for each input and omit recursion. The command
+checks that at least one initial state exists and every initial state
+satisfies the invariant. At least one invariant state must admit an event.
+For each admitted pair, `step` must meet its preconditions, execute safely
+and return an invariant state.
+
+With `--json`, read `initial` and `step` in the `symbolic-induction` result.
+With `--jsonl`, require a final summary with exit `0`. A failed check exits
+`1`. A solver timeout, unknown answer or tool failure leaves the proof
+incomplete and exits `3`.
+
 ## Replay a Boolean contract offline
 
 The Rust compiler can check a single call-free Boolean function without

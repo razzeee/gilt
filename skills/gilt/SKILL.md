@@ -331,6 +331,19 @@ requires a value from 0 through 255. `write(value);` and `print(value);`
 accept numbers or printable ASCII literals without escapes. Only `print`
 adds a newline. Test actual stdout and error exits independently.
 
+## Prove a state invariant
+
+Use the production compiler with Z3 for `gilt induction FILE --json`.
+Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
+as Boolean functions and `step(state, event)` as the next state. Use
+nonrecursive functions and scalar state and event types. Review the
+predicates independently. The command trusts the policy in this file.
+
+Require both `initial` and `step` to pass. Check the counterexample before
+changing the invariant. A step can start in any invariant state, even one
+no history reaches. Induction checks safety and preservation. It skips
+examples and makes no fairness or eventual completion claim.
+
 ## Prove numeric loops
 
 Run `gilt runtime main.gilt --verify` with Z3. Append `--out NEW_DIRECTORY`

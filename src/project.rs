@@ -49,6 +49,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Check format, types, lint, examples and trusted contracts. Use the full project when dependencies are uncertain.",
     ),
     ("doc", "", "Print module and function documentation."),
+    (
+        "induction",
+        "",
+        "Prove initial and step invariants in one scalar policy file with Z3.",
+    ),
 ];
 
 fn discover(start: &Path) -> Result<PathBuf> {
@@ -351,6 +356,30 @@ fn trusted_examples(
 
 fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let path = o.path.as_deref();
+    if cmd == "induction" {
+        let file = path
+            .filter(|p| !p.is_dir())
+            .and_then(Path::to_str)
+            .ok_or("expected one policy file")?;
+        let source = fs::read_to_string(file)?;
+        let proof = symbolic::induction::prove(&source);
+        let detail = format!(
+            "initial: {}; step: {}. Z3 checks every initial state and every admitted event in each invariant state (state: {}, event: {}). Skips histories, examples, fairness and completion.",
+            proof.initial,
+            proof.step,
+            proof.state_type.as_deref().unwrap_or("unknown"),
+            proof.event_type.as_deref().unwrap_or("unknown")
+        );
+        out.event(json!({
+            "phase":"symbolic-induction", "id":file, "scope":"file", "status":proof.status,
+            "state_type":proof.state_type, "event_type":proof.event_type,
+            "initial":proof.initial, "step":proof.step, "detail":detail
+        }));
+        if let Some(d) = proof.diagnostic {
+            out.diagnostic(file, &source, &d, false);
+        }
+        return Ok(());
+    }
     if cmd == "init" {
         init(path.unwrap_or(Path::new(".")))?;
         out.status(cmd, "gilt.json", "passed");
@@ -795,7 +824,7 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
         .get(1)
         .is_some_and(|a| !a.starts_with('-') && !Path::new(a).is_dir());
     if legacy
-        && !matches!(first, "init" | "verify" | "doc" | "explain")
+        && !matches!(first, "init" | "verify" | "doc" | "explain" | "induction")
         && args[2..]
             .iter()
             .all(|s| matches!(s.as_str(), "--json" | "--check"))
