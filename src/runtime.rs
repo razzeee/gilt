@@ -149,18 +149,25 @@ impl View {
         self.origins.iter().flat_map(|o| &o.roots)
     }
 
-    fn join(&mut self, other: &Self) {
+    fn join(&mut self, other: &Self) -> bool {
+        let mut changed = self.capacity < other.capacity;
         self.capacity = self.capacity.max(other.capacity);
         self.last_use = self.last_use.max(other.last_use);
         for origin in &other.origins {
             if let Some(existing) = self.origins.iter_mut().find(|o| {
                 o.borrow == origin.borrow && o.owner == origin.owner && o.bounds == origin.bounds
             }) {
+                changed |= existing.owner_access.is_none() && origin.owner_access.is_some();
                 existing.owner_access = existing.owner_access.or(origin.owner_access);
+                let count = existing.roots.len();
+                existing.roots.extend(origin.roots.iter().cloned());
+                changed |= existing.roots.len() != count;
             } else {
                 self.origins.push(origin.clone());
+                changed = true;
             }
         }
+        changed
     }
 
     fn check_use(&self, name: &str, repeated: bool, branch: Option<usize>) -> Parsed<()> {
@@ -220,6 +227,7 @@ struct Parser<'a> {
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
     loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
+    recheck: bool,
     reachable: bool,
     branch: Option<usize>,
     lines: bool,
@@ -395,23 +403,31 @@ fn parse(source: &str) -> Parsed<Block> {
 }
 
 fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
-    parse_with_origins(source, emitter, BTreeMap::new())
+    let mut tokens = tokenize(source, false, true)?;
+    let mut loop_origins = BTreeMap::new();
+    loop {
+        let mut p = parser(tokens, emitter);
+        p.loop_origins = loop_origins;
+        p.expect("program")?;
+        let body = p.block()?;
+        p.expect("")?;
+        if !p.recheck {
+            return Ok(emit_program(p, body));
+        }
+        tokens = p.tokens;
+        loop_origins = p.loop_origins;
+    }
 }
 
-fn parse_with_origins(
-    source: &str,
-    emitter: bool,
-    loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
-) -> Parsed<Block> {
-    let first_pass = loop_origins.is_empty();
-    let mut p = Parser {
+fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
+    Parser {
         imports: &[],
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
         in_helper: false,
         output_call: None,
         emitter,
-        tokens: tokenize(source, false, true)?,
+        tokens,
         i: 0,
         vars: BTreeMap::new(),
         bytes: BTreeSet::new(),
@@ -419,7 +435,8 @@ fn parse_with_origins(
         buffers: Vec::new(),
         moved: BTreeMap::new(),
         views: BTreeMap::new(),
-        loop_origins,
+        loop_origins: BTreeMap::new(),
+        recheck: false,
         reachable: true,
         branch: None,
         lines: false,
@@ -433,13 +450,10 @@ fn parse_with_origins(
         uses_json: false,
         depth: 0,
         tasks: tasks::Tasks::default(),
-    };
-    p.expect("program")?;
-    let mut body = p.block()?;
-    p.expect("")?;
-    if first_pass && !p.loop_origins.is_empty() {
-        return parse_with_origins(source, emitter, p.loop_origins);
     }
+}
+
+fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
     if p.uses_json || !p.helpers.is_empty() || p.tasks.used {
@@ -478,7 +492,7 @@ fn parse_with_origins(
         runtime,
         body.code
     );
-    Ok(body)
+    body
 }
 
 pub(crate) fn reserved_variable(name: &str) -> bool {
@@ -626,9 +640,9 @@ impl Parser<'_> {
         })
     }
     fn enter_loop(&mut self, at: usize) {
-        if let Some(back_edge) = self.loop_origins.remove(&at) {
+        if let Some(back_edge) = self.loop_origins.get(&at) {
             for (name, view) in back_edge {
-                self.views.get_mut(&name).unwrap().join(&view);
+                self.views.get_mut(name).unwrap().join(view);
             }
         }
     }
@@ -657,10 +671,13 @@ impl Parser<'_> {
                 continue;
             }
             if view.origins.iter().any(|o| o.borrow >= at) {
-                self.loop_origins
-                    .entry(at)
-                    .or_default()
-                    .insert(name.clone(), view.clone());
+                let back_edge = self.loop_origins.entry(at).or_default();
+                if let Some(previous) = back_edge.get_mut(name) {
+                    self.recheck |= previous.join(view);
+                } else {
+                    back_edge.insert(name.clone(), view.clone());
+                    self.recheck = true;
+                }
             } else if view.last_use >= at {
                 view.check_use(name, true, self.branch)?;
             }

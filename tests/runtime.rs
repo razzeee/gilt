@@ -723,6 +723,12 @@ fn reassigned_slice_protects_the_next_iteration_and_the_zero_iteration_path() {
         .replace("i=i-1; }", "i=i-1; } a[0]=1; emit(s[0]);");
     let error = gilt::runtime::emit(&after).unwrap_err();
     assert!(error.message.contains("write to `a`"), "{error:?}");
+    let third = source.replace(
+        "b[0]=1; emit(s[0]); s=b[0,1];",
+        "if i==3 { s=b[0,1]; } else { emit(s[0]); b[0]=1; }",
+    );
+    let error = gilt::runtime::emit(&third).unwrap_err();
+    assert!(error.message.contains("write to `b`"), "{error:?}");
 }
 
 #[test]
