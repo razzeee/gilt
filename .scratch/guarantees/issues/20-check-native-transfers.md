@@ -8,7 +8,7 @@
 
 **External blocker:** data-types-collections 08: Return a nested value to native callers
 
-**Status:** blocked
+**Status:** ready-for-agent
 
 - [ ] Check acceptance and both balances for ordinary, rejected and full-width boundary cases. Identify the target, final artifact, entry point and any unsupported compiler combination.
 - [ ] Detect a faulty native result under unchanged expectations. Document the failing input and separate sampled execution from any independent translation proof.
