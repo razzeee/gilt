@@ -13,8 +13,9 @@ as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `u8`, `u16`, `u64`, `bool`, `Option<T>` and
 `Result<T, E>`. They support executable tests and contracts. Use `u16` for
-values from 0 through 65535 in interpreted examples and exhaustive checks.
-Symbolic proof and compiled targets do not support `u16` yet.
+values from 0 through 65535 in interpreted examples, exhaustive checks and
+symbolic proofs. Contracts can compute larger sums, but a call to a `u16`
+parameter must pass a value in range. Compiled targets do not support `u16`.
 A bounded checked-C backend supports exhaustive native validation for
 finite entry domains. See
 `native-validation.md`. Pure functions have no I/O or mutable ownership.
@@ -69,6 +70,18 @@ Run `gilt runtime examples/split_buffer.gilt --verify --out split` and
 `./split/program 3`. The [example](../examples/split_buffer.gilt) prints `23`.
 The proof checks that the two writes reach adjacent bytes for every split
 that passes the guard. Other inputs skip both borrows.
+
+In the Cargo compiler's ordinary C runtime, `budget(limit);` sets one
+program-wide byte limit for dynamic buffers. Declare it at program scope
+before the first allocation. `buffer b[length,capacity] { ... } else { ... }`
+evaluates each size once. The success block owns `b` and can read and write
+zero-initialized bytes at indices below `length`. Zero capacity needs no
+allocation. Creation takes the `else` branch if length exceeds capacity,
+capacity exceeds the remaining budget or the allocator refuses the request.
+The owner cannot escape or be copied. Block exit and `return;` release the
+allocation and end its charge against the budget. A terminating trap exits
+the process without unwinding blocks. Dynamic buffers cannot be sliced,
+created in parallel file loops or used with `--verify` or `--backend direct`.
 
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append

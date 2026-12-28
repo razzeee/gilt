@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare every decoded field and rejection case before timing matching parsers on quoted and multiline data.
-- [ ] Drop one quoted field while preserving row count. The comparison must fail before timing.
+- [x] Compare every decoded field and rejection case before timing matching parsers on quoted and multiline data.
+- [x] Drop one quoted field while preserving row count. The comparison must fail before timing.

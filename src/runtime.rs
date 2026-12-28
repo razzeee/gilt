@@ -14,6 +14,7 @@ enum Expr {
     Number(u64),
     Var(String),
     Index(String, Box<Expr>, usize),
+    BufferIndex(String, Box<Expr>),
     Offset(Box<Expr>, String),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
@@ -27,6 +28,7 @@ impl Display for Expr {
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, len) => write!(f, "v_{n}[checked({i},{len})]"),
+            Self::BufferIndex(n, i) => write!(f, "v_{n}[checked({i},len_{n})]"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
             Self::Call(op, a, None) => write!(f, "{op}({a})"),
             Self::Call(op, a, Some(text)) => write!(f, "{op}({a},{})", c_string(text)),
@@ -60,6 +62,7 @@ enum Step {
     Return,
     Init(String, Expr),
     Array(String, usize, bool),
+    Buffer,
     Assign(Expr, Expr, bool),
     Slice(Box<Slice>, Block),
     Assert(Expr),
@@ -154,6 +157,8 @@ struct Parser<'a> {
     i: usize,
     vars: BTreeMap<String, usize>,
     bytes: BTreeSet<String>,
+    budget: bool,
+    buffers: Vec<String>,
     views: BTreeMap<String, View>,
     reachable: bool,
     branch: Option<usize>,
@@ -292,6 +297,8 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         i: 0,
         vars: BTreeMap::new(),
         bytes: BTreeSet::new(),
+        budget: false,
+        buffers: Vec::new(),
         views: BTreeMap::new(),
         reachable: true,
         branch: None,
@@ -461,6 +468,35 @@ impl Parser<'_> {
         self.reachable = reachable;
         Ok(body)
     }
+    fn branches(&mut self, at: usize, buffer: Option<&str>) -> Parsed<(Block, Option<Block>)> {
+        let entry = self.views.clone();
+        let outer_branch = self.branch.replace(at);
+        let reachable = self.reachable;
+        if let Some(name) = buffer {
+            self.vars.insert(name.into(), 0);
+            self.buffers.push(name.into());
+        }
+        let yes = self.block()?;
+        if let Some(name) = buffer {
+            self.buffers.pop();
+            self.vars.remove(name);
+        }
+        let then_reachable = std::mem::replace(&mut self.reachable, reachable);
+        let then_views = std::mem::replace(&mut self.views, entry);
+        let no = if self.eat("else") {
+            Some(self.block()?)
+        } else {
+            None
+        };
+        self.reachable |= then_reachable;
+        self.branch = outer_branch;
+        for (name, view) in &mut self.views {
+            let other = &then_views[name];
+            view.last_use = view.last_use.max(other.last_use);
+            view.owner_access = other.owner_access.or(view.owner_access);
+        }
+        Ok((yes, no))
+    }
     fn statement(&mut self) -> Parsed<(String, Step)> {
         let at = self.tokens[self.i].start;
         if self.peek() == "output" && self.tokens[self.i + 1].text == "." {
@@ -475,6 +511,17 @@ impl Parser<'_> {
             }
         }
         let op = self.peek().to_owned();
+        if op == "budget" && self.tokens[self.i + 1].text == "(" {
+            if self.depth != 1 || self.budget {
+                return Err(self.error("declare one buffer budget at program scope"));
+            }
+            self.i += 2;
+            let limit = self.expr(1)?;
+            self.expect(")")?;
+            self.expect(";")?;
+            self.budget = true;
+            return Ok((format!("U remaining={limit};"), Step::Buffer));
+        }
         if op == "return" && self.tokens[self.i + 1].text == ";" {
             if self.captured.is_some() {
                 return Err(self.error("cannot return from parallel files"));
@@ -484,7 +531,12 @@ impl Parser<'_> {
             for view in self.views.values_mut() {
                 view.owner_access = None;
             }
-            return Ok(("return fflush(stdout)!=0;".into(), Step::Return));
+            let mut code = String::new();
+            for name in self.buffers.iter().rev() {
+                code += &format!("free(v_{name});");
+            }
+            code += "return fflush(stdout)!=0;";
+            return Ok((code, Step::Return));
         }
         if self.eat("while") || self.eat("if") {
             let cond = self.expr(1)?;
@@ -536,26 +588,10 @@ impl Parser<'_> {
                     Step::Loop(cond, invariants, decreases, body),
                 ));
             }
-            let entry = self.views.clone();
-            let outer_branch = self.branch.replace(at);
-            let reachable = self.reachable;
-            let yes = self.block()?;
-            let then_reachable = std::mem::replace(&mut self.reachable, reachable);
-            let then_views = std::mem::replace(&mut self.views, entry);
+            let (yes, no) = self.branches(at, None)?;
             let mut s = format!("if ({cond}) {}", yes.code);
-            let no = if self.eat("else") {
-                let no = self.block()?;
+            if let Some(no) = &no {
                 s += &format!(" else {}", no.code);
-                Some(no)
-            } else {
-                None
-            };
-            self.reachable |= then_reachable;
-            self.branch = outer_branch;
-            for (name, view) in &mut self.views {
-                let other = &then_views[name];
-                view.last_use = view.last_use.max(other.last_use);
-                view.owner_access = other.owner_access.or(view.owner_access);
             }
             return Ok((s, Step::If(cond, yes, no)));
         }
@@ -694,7 +730,11 @@ Walk tree=walk({i}ULL);
                 },
             ));
         }
-        let code = if self.eat("let") || self.eat("bytes") || self.eat("slice") {
+        let code = if self.eat("let")
+            || self.eat("bytes")
+            || self.eat("slice")
+            || (op == "buffer" && !self.vars.contains_key(&op) && self.eat("buffer"))
+        {
             let shared =
                 op == "slice" && self.peek() == "shared" && self.tokens[self.i + 1].text != "=";
             if shared {
@@ -708,6 +748,33 @@ Walk tree=walk({i}ULL);
                 return Err(self.error("expected a fresh variable name"));
             }
             self.i += 1;
+            if op == "buffer" {
+                if !self.budget || self.captured.is_some() {
+                    return Err(self
+                        .error("buffer creation requires a program budget and serial execution"));
+                }
+                self.expect("[")?;
+                let len = self.expr(1)?;
+                self.expect(",")?;
+                let cap = self.expr(1)?;
+                self.expect("]")?;
+                let (yes, no) = self.branches(at, Some(&name))?;
+                let no =
+                    no.ok_or_else(|| self.error("expected `else` for buffer creation failure"))?;
+                let code = format!(
+                    "{{U len_{name}={len}; U cap_{name}={cap};
+uint8_t *v_{name}=NULL;
+if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
+   (!cap_{name} || (v_{name}=calloc(cap_{name},1)))) {{
+    remaining-=cap_{name};
+    {}
+    free(v_{name});
+    remaining+=cap_{name};
+}} else {} }}",
+                    yes.code, no.code
+                );
+                return Ok((code, Step::Buffer));
+            }
             if op == "slice" {
                 self.expect("=")?;
                 let owner = self.peek().to_owned();
@@ -924,14 +991,15 @@ Walk tree=walk({i}ULL);
                 return Err(self.error("cannot write through a shared slice"));
             }
             let dst = self.variable()?;
-            if matches!(&dst,Expr::Var(n)|Expr::Index(n,..) if self.captured.as_ref().is_some_and(|vars| vars.contains(n)))
+            if matches!(&dst,Expr::Var(n)|Expr::Index(n,..)|Expr::BufferIndex(n,_) if self.captured.as_ref().is_some_and(|vars| vars.contains(n)))
             {
                 return Err(self.error("parallel files cannot write outer variables"));
             }
             self.expect("=")?;
             let e = self.expr(1)?;
             self.access(&op, at, true)?;
-            let byte = matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
+            let byte = matches!(&dst, Expr::BufferIndex(..))
+                || matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
             let code = if byte {
                 format!("{dst}=checked({e},256);")
             } else {
@@ -977,12 +1045,16 @@ Walk tree=walk({i}ULL);
             .get(&name)
             .ok_or_else(|| self.error("expected a declared variable"))?;
         self.i += 1;
-        if len == 0 {
+        let buffer = self.buffers.contains(&name);
+        if len == 0 && !buffer {
             return Ok(Expr::Var(name));
         }
         self.expect("[")?;
         let index = self.expr(1)?;
         self.expect("]")?;
+        if buffer {
+            return Ok(Expr::BufferIndex(name, Box::new(index)));
+        }
         if let Some(view) = self.views.get(&name) {
             return Ok(Expr::Index(
                 view.root.clone(),
