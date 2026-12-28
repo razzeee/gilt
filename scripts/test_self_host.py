@@ -2040,6 +2040,89 @@ process.on('beforeExit', () => {
             self.assertEqual(failed.returncode, 2)
             self.assertEqual(failed.stderr, f"gilt: {source}: example execution failed or timed out\n")
 
+    def test_gilt_fmt_driver(self):
+        original = b" " * 65537 + b"fn f(x:u8)->u8{x}"
+        formatted = b"fn f(x: u8) -> u8\n{\n    x\n}\n"
+        for backend in ("c", "direct"):
+            stage = self.work / backend
+            run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+            stage = stage.rename(self.work / f"moved {backend}")
+            (stage / "gilt").unlink()
+            for suffix in ("gilt", "proof"):
+                source = self.work / f"long input.{suffix}"
+                source.write_bytes(original)
+                source.chmod(0o640)
+                command = (stage / "gilt-driver", "fmt", source)
+                context = {"cwd": self.work, "env": {"PATH": ""}}
+                check = run(*command, "--check", **context)
+                self.assertEqual((check.returncode, check.stdout, check.stderr),
+                                 (1, "", f"{source} needs formatting\n"))
+                self.assertEqual(source.read_bytes(), original)
+                for args in ((), ("--check",)):
+                    result = run(*command, *args, **context)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+                    self.assertEqual(source.read_bytes(), formatted)
+                    self.assertEqual(source.stat().st_mode & 0o777, 0o640)
+                for invalid, message, location in (
+                    (b"fn f(x:u8)->u8{\n  @\n}", "unexpected character", "2:3\n2 |   @\n  |   ^"),
+                    (b"fn f(x:u8)->u8{\n x\n", "expected `}`", "3:1\n3 | \n  | ^"),
+                    (b"fn f(x:u8)->u8\n{", "expected expression", "2:2\n2 | {\n  |  ^"),
+                    (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
+                    (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
+                    (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
+                    (b"fn f(x:)->u8{x}", "expected `u8`, `u16`, `u64`, or `bool`",
+                     "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
+                    (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
+                    (b"fn f()->;", "expected `u8`, `u16`, `u64`, or `bool`",
+                     "1:9\n1 | fn f()->;\n  |         ^"),
+                    (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
+                    (b"fn f()->u8{if true {1}}", "expected `else`",
+                     "1:23\n1 | fn f()->u8{if true {1}}\n  |                       ^"),
+                    (b"fn f()->u8{if true {1}", "expected `else`",
+                     "1:23\n1 | fn f()->u8{if true {1}\n  |                       ^"),
+                    (b"fn f()->u8{if true {1} else if", "expected `{`",
+                     "1:29\n1 | fn f()->u8{if true {1} else if\n  |                             ^^"),
+                    (b"test t {f(1 2)}", "expected `)`", "1:13\n1 | test t {f(1 2)}\n  |             ^"),
+                    (b"test t {!(1+}", "expected expression", "1:13\n1 | test t {!(1+}\n  |             ^"),
+                    (b"fn f()->u8 ensures true {}", "expected `;`",
+                     "1:25\n1 | fn f()->u8 ensures true {}\n  |                         ^"),
+                    (b"test t {match x {None 1}}", "expected `=>`",
+                     "1:23\n1 | test t {match x {None 1}}\n  |                       ^"),
+                    (b"test t {f(if true {1},2)}", "expected `else`",
+                     "1:22\n1 | test t {f(if true {1},2)}\n  |                      ^"),
+                    (b"fn f()->u8{0}\n}", "expected `fn`", "2:1\n2 | }\n  | ^"),
+                    (b"oops", "expected `fn`", "1:1\n1 | oops\n  | ^^^^"),
+                ):
+                    source.write_bytes(invalid)
+                    for args in ((), ("--check",)):
+                        with self.subTest(backend=backend, source=source, invalid=invalid, args=args):
+                            result = run(*command, *args, **context)
+                            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                             (1, f"error[syntax]: {message}\n --> {source}:{location}\n"
+                                              "failed; 0 tests passed\n", ""))
+                            self.assertEqual(source.read_bytes(), invalid)
+                source.write_bytes(b"fn f()->u8{if true {1} else {2}}")
+                run(*command, check=True, **context)
+                self.assertEqual(source.read_bytes(), b"fn f() -> u8\n{\n    if true { 1 } else { 2 }\n}\n")
+                run(*command, "--check", check=True, **context)
+                source.write_bytes(original)
+                if os.geteuid() != 0:
+                    source.chmod(0o440)
+                    failed = run(*command, **context)
+                    self.assertEqual(failed.returncode, 2)
+                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                    self.assertEqual(source.read_bytes(), original)
+                    source.chmod(0o640)
+                    self.work.chmod(0o500)
+                    try:
+                        failed = run(*command, **context)
+                    finally:
+                        self.work.chmod(0o700)
+                    self.assertEqual(failed.returncode, 2)
+                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                    self.assertEqual(source.read_bytes(), original)
+                self.assertFalse(list(self.work.glob(".gilt.*")))
+
     def test_examples_are_not_proofs(self):
         source = "fn f(x:u8)->u8 ensures result==x; {0} test zero { f(0)==0 }"
         self.source.write_text(source)

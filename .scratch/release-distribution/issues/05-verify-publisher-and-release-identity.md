@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Inspect a GNU/Linux release candidate
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Verify the exact test archive offline against an independently configured test identity and revision.
-- [ ] Reject a wrong publisher, target or revision and a modified archive with a refreshed adjacent checksum.
+- [x] Verify the exact test archive offline against an independently configured test identity and revision.
+- [x] Reject a wrong publisher, target or revision and a modified archive with a refreshed adjacent checksum.
