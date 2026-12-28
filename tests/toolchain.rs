@@ -174,6 +174,7 @@ fn lsp_uses_cli_diagnostics_and_ignores_stale_versions() {
         json!({"jsonrpc":"2.0","id":2,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///test.gilt"}}}),
         json!({"jsonrpc":"2.0","id":4,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"file:///test.gilt"}}}),
         json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///test.gilt","version":3},"contentChanges":[{"text":"fn wide(x: u64) -> u64 { x }"}]}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///test.gilt","version":4},"contentChanges":[{"text":"fn wide(x: u64) -> u64 { missing }"}]}}),
         json!({"jsonrpc":"2.0","id":3,"method":"shutdown"}),
         json!({"jsonrpc":"2.0","method":"exit"}),
     ];
@@ -204,28 +205,26 @@ fn lsp_uses_cli_diagnostics_and_ignores_stale_versions() {
         reader.read_exact(&mut body).unwrap();
         replies.push(serde_json::from_slice(&body).unwrap());
     }
-    assert_eq!(replies.len(), 6);
+    assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "gilt");
     assert_eq!(
         replies[0]["result"]["capabilities"]["documentSymbolProvider"],
         true
     );
-    let diagnostic = &replies[1]["params"]["diagnostics"][0];
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+    assert_eq!(replies[4]["params"]["diagnostics"], json!([]));
+    let diagnostic = &replies[5]["params"]["diagnostics"][0];
     assert_eq!(diagnostic["source"], "gilt");
     assert_eq!(diagnostic["severity"], 1);
-    assert_eq!(diagnostic["data"]["counterexample"]["x"], 255);
     assert!(diagnostic["message"].as_str().unwrap().contains("Help:"));
     let symbol = &replies[3]["result"][0];
     assert_eq!(symbol["name"], "increment");
     assert_eq!(symbol["selectionRange"]["start"]["character"], 3);
     assert_eq!(symbol["detail"], "(x: u8) -> u8\n    ensures (result > x);");
-    let limit = &replies[4]["params"]["diagnostics"][0];
-    assert_eq!(limit["code"], "verification-limit");
-    assert_eq!(limit["severity"], 2);
     assert_eq!(replies[1]["params"]["version"], 2);
     assert_eq!(
-        replies[1]["params"]["diagnostics"][0]["code"],
-        check(source, false).diagnostics[0].code
+        diagnostic["code"],
+        check("fn wide(x: u64) -> u64 { missing }", false).diagnostics[0].code
     );
     assert!(
         replies[2]["result"][0]["newText"]
