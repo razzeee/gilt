@@ -232,12 +232,13 @@ fn decimal_witness(value: &mut Value) {
     }
 }
 
+fn solver_incomplete(d: &Diagnostic) -> bool {
+    matches!(d.code.as_str(), "proof-inconclusive" | "solver")
+}
+
 fn incomplete(report: &symbolic::ProofReport) -> bool {
     report.functions.iter().any(|f| f.status == "inconclusive")
-        || report
-            .diagnostics
-            .iter()
-            .any(|d| matches!(d.code.as_str(), "proof-inconclusive" | "solver"))
+        || report.diagnostics.iter().any(solver_incomplete)
 }
 
 #[derive(Default)]
@@ -284,7 +285,7 @@ impl Output {
         if !warning {
             self.exit = self.exit.max(1)
         }
-        if matches!(d.code.as_str(), "proof-inconclusive" | "solver") {
+        if solver_incomplete(d) {
             self.exit = 3
         }
         if self.human {
@@ -823,7 +824,7 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             let proof = verifier
                 .prove_functions(&source, Some(&snapshot.to_string()))
                 .report;
-            let incomplete = incomplete(&proof);
+            let incomplete = proof.diagnostics.iter().any(solver_incomplete);
             for f in proof.functions {
                 out.status("function", &format!("{name}::{}", f.name), f.status)
             }
