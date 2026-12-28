@@ -196,11 +196,12 @@ bootstrap_c() {
     compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
-    for tool in project scan rules tables pure elf lower baseline samples response report; do
+    "${CC:-gcc}" -std=c11 -O2 -s "$dir/driver.c" -o "$dir/gilt-driver"
+    for tool in project scan rules tables pure elf lower baseline samples response report driver; do
         code=$dir/$tool.gilt
         tables=
         case "$tool" in
-            pure|lower|samples|project|elf|response|report)
+            pure|lower|samples|project|elf|response|report|driver)
                 sed -E 's/^([[:space:]]*let [a-z_]+)\[\];/\1[65535];/' "$code" > "$tmp/sized"
                 code=$tmp/sized
                 tables=tables ;;
@@ -225,10 +226,12 @@ bootstrap() {
     cp "$root/gilt" "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
-       "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$runtime" "$io" "$dir/"
+       "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
+       "$root/driver.gilt" "$runtime" "$io" "$dir/"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
-        for tool in compiler scan rules tables pure elf lower baseline samples project response report; do
+        cp "$root/gilt-driver" "$dir/"
+        for tool in compiler scan rules tables pure elf lower baseline samples project response report driver; do
             code=$dir/$tool.gilt
             compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
