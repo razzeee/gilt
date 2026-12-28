@@ -1403,6 +1403,49 @@ The check does not sandbox the process or prove that a write succeeds. Legacy `p
 and `write` still work without imports. Use those forms with the standalone
 compiler.
 
+### Use one monotonic deadline
+
+Use the Cargo compiler and the native C backend. This program gives two
+stages a shared one-second budget.
+
+```sh
+cat > deadline.gilt <<'EOF'
+program {
+    import std.v1.clock;
+    import std.v1.output;
+    let end = clock.deadline_ns(1000000000);
+    let first = clock.remaining_ns(end);
+    let timestamp = clock.wall_ns();
+    output.print(timestamp);
+    let second = clock.remaining_ns(end);
+    assert(second <= first);
+    output.print(second);
+}
+EOF
+gilt runtime deadline.gilt --backend c --out deadline
+./deadline/program
+```
+
+The first line gives nanoseconds since 1970-01-01 00:00:00 UTC. The second
+gives the remaining nanoseconds, or zero once the deadline expires. The
+assertion checks that the budget did not grow between readings. Each stage
+must check its remaining budget. A deadline alone cannot interrupt work.
+
+`clock.monotonic_ns()` reads the host's monotonic clock. Subtract two
+readings to measure elapsed time. Its origin is host-specific. Adjusting
+wall time cannot extend a deadline. Both clocks preserve nanoseconds, but
+the host's resolution can be coarser. Consecutive readings can match.
+
+Before the first statement, the runtime reads each clock the program uses
+and discards the sample. Deadlines require only the monotonic clock.
+If a required clock is unavailable, the program exits before writing output.
+
+Bind each clock call with `let`. Only `clock.remaining_ns` accepts a
+deadline. A failed clock read, a timestamp before the Unix epoch or
+arithmetic outside `u64` stops the program with status 2. Pass the sampled
+time to a pure policy as a `u64` parameter. Clock calls themselves are
+outside `--verify` and the direct backend.
+
 ### Limit byte buffer storage
 
 Use the Cargo compiler with the C backend for a buffer whose length comes
