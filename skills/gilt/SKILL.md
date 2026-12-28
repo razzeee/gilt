@@ -249,8 +249,10 @@ and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
 accepts `u16` and its alias `uint16`. Run
 `gilt fmt` to restore the short names. It keeps `uint16` when a record or
 enum is named `u16`. `boolean` is an identifier.
-Use `u16` for interpreted examples and exhaustive checks only. One `u16`
-input uses all 65,536 assignments before preconditions apply.
+One `u16` input uses all 65,536 exhaustive assignments before preconditions
+apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
+but guard `length + 1` with `length < 65535` in a `u16` body or when passing
+the sum to a `u16` parameter. Compiled targets do not support `u16`.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -535,7 +537,7 @@ adds a newline. Test actual stdout and error exits independently.
 Use the production compiler with Z3 for `gilt induction FILE --json`.
 Define `initial(state)`, `invariant(state)` and `admitted(state, event)`
 as Boolean functions and `step(state, event)` as the next state. Use
-nonrecursive functions and `bool`, `u8` or `u64` states and events. Review the
+nonrecursive functions and `bool`, `u8`, `u16` or `u64` states and events. Review the
 predicates independently. The command trusts the policy in this file.
 
 Require both `initial` and `step` to pass. Check the counterexample before
@@ -619,6 +621,13 @@ full proof against the baseline and passing tests can verify a candidate.
 Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 ## Choose the check
+
+For dynamic storage in the Cargo compiler's ordinary C runtime, declare
+`budget(8);` once at program scope. Use `buffer b[2,8] { print(b[1]); }
+else { print("refused"); }` for two zeroed bytes with capacity eight.
+The budget covers all live buffer capacities. Index by length. The owner
+exists only in the success block. Leaving it releases the storage.
+Use fixed buffers for slices, `--verify` and `--backend direct`.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively

@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Reject partial fixes and altered trusted inputs using deterministic patches only.
-- [ ] Run a public-only fix and a baseline rewrite. Both must fail scoring without any model calls.
+- [x] Reject partial fixes and altered trusted inputs using deterministic patches only.
+- [x] Run a public-only fix and a baseline rewrite. Both must fail scoring without any model calls.
