@@ -38,6 +38,15 @@ fn preview(source: &str, options: &[&str], stale: bool, missing: bool) -> Value 
 }
 
 #[test]
+fn record_body_preview_reports_affected_callers() {
+    let source = "record Item { n: u8 } fn le(x: Item) -> bool { false }
+        fn caller(i: Item) -> bool { le(i) }";
+    let report = preview(source, &["--body", "x.n <= 7"], false, true);
+    assert_eq!(report["attempts"][0]["status"], "proof-pending", "{report}");
+    assert_eq!(report["affected"], json!(["caller", "le"]));
+}
+
+#[test]
 fn static_preview_guards_scope_and_reports_candidate_offsets() {
     let source = format!(
         "{SOURCE} fn caller() -> bool ensures le(0,0); {{ true }} test example {{ caller() }}"

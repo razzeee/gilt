@@ -24,7 +24,7 @@ fn candidate(
             end,
         ));
     }
-    engine::validate(&mut program)?;
+    engine::typecheck(&mut program)?;
     baseline::compare(&program, protected)?;
     Ok(program)
 }

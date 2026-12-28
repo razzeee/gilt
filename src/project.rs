@@ -336,7 +336,8 @@ fn trusted_examples(
     let mut cases = parse_examples(path, &text)?;
     cases.functions.clone_from(&p.functions);
     cases.enums.clone_from(&p.enums);
-    if let Err(d) = engine::validate(&mut cases) {
+    cases.records.clone_from(&p.records);
+    if let Err(d) = engine::typecheck(&mut cases) {
         out.diagnostic(
             path.to_str().ok_or("expected UTF-8 path")?,
             &text,
@@ -381,7 +382,10 @@ fn parse_examples(path: &Path, text: &str) -> Result<syntax::Program> {
 
 fn checked_program(source: &str, cmd: &str) -> std::result::Result<syntax::Program, Diagnostic> {
     let mut p = syntax::parse(source)?;
-    if matches!(cmd, "check" | "test" | "lint" | "exhaustive" | "prove") {
+    if cmd == "verify" {
+        engine::typecheck(&mut p)?;
+        p.require_non_generic_functions("project verification")?;
+    } else if matches!(cmd, "check" | "test" | "lint" | "exhaustive" | "prove") {
         engine::typecheck(&mut p)?;
     } else {
         engine::validate(&mut p)?;

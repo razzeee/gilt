@@ -395,6 +395,20 @@ ordered parameter names/types, result type, and ordered pre/postconditions.
 By default, the snapshot excludes implementation bodies, comments, whitespace
 and test bodies.
 
+The Rust compiler follows named types in each signature through nested
+fields, case payloads and concrete type arguments. It records field order
+and assigns each case its declaration index as a tag. For example:
+
+```sh
+gilt baseline examples/transfer_result.gilt --out transfer-review.json
+gilt prove examples/transfer_result.gilt --baseline transfer-review.json
+```
+
+Swapping the `sender` and `recipient` declarations in `TransferResult`
+fails this review even when the named constructors still set both balances
+correctly. Project `verify --allow-compatible` also requires the same
+layouts. Generic functions remain outside symbolic verification.
+
 `gilt prove source.gilt --baseline trusted.json` compares the snapshot before
 invoking the solver. Added/removed functions, renamed parameters, changed types,
 and any canonical contract change fail. The comparison is intentionally syntactic:

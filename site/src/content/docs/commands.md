@@ -126,7 +126,10 @@ gilt checks the source at `base` against its snapshot and resolves each
 revision separately. A changed promise must still admit every old input
 and allow only previously permitted results on those inputs. Look for
 `equivalent` or `compatible` in the comparison rows. Changes to signatures
-or definitions used by contracts require review. Missing definitions and
+or definitions used by contracts require review. A signature includes
+the field order, case tags and concrete type arguments of nested types.
+For example, swapping two `u64` balance fields in `TransferResult` requires
+review even if every caller reads the fields by name. Missing definitions and
 inconclusive comparisons block approval. gilt still proves the candidate
 and its callers and leaves the snapshot unchanged.
 

@@ -31,6 +31,41 @@ fn record_navigation_distinguishes_identically_named_fields() {
         .as_array()
         .unwrap();
     assert_eq!(edits.len(), 3);
+    let changes = results[2]["documentChanges"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["textDocument"]["uri"], uri);
+    let mut renamed = source.to_owned();
+    for edit in edits.iter().rev() {
+        let offset = |end: &str| {
+            let pos = &edit["range"][end];
+            source
+                .split_inclusive('\n')
+                .take(pos["line"].as_u64().unwrap() as usize)
+                .map(str::len)
+                .sum::<usize>()
+                + pos["character"].as_u64().unwrap() as usize
+        };
+        renamed.replace_range(
+            offset("start")..offset("end"),
+            edit["newText"].as_str().unwrap(),
+        );
+    }
+    assert_eq!(
+        renamed,
+        "record Item { quantity: u8, id: u8 }\nrecord Order { count: u8 }\nfn add(i: Item, o: Order) -> Item { Item { quantity: i.quantity + o.count, ..i } }"
+    );
+    let formatted = gilt::syntax::format(&renamed).unwrap();
+    assert_eq!(gilt::syntax::format(&formatted).unwrap(), formatted);
+    let original = gilt::syntax::parse(source).unwrap();
+    let review = serde_json::to_string(&gilt::baseline::snapshot(&original)).unwrap();
+    let mut candidate = gilt::syntax::parse(&formatted).unwrap();
+    gilt::engine::typecheck(&mut candidate).unwrap();
+    assert_eq!(
+        gilt::baseline::compare(&candidate, &review)
+            .unwrap_err()
+            .code,
+        "contract-changed"
+    );
     assert_eq!(
         edits[2]["range"]["start"]["character"],
         line.find("i.count").unwrap() + 2
@@ -43,6 +78,30 @@ fn record_navigation_distinguishes_identically_named_fields() {
             .len(),
         4
     );
+}
+
+#[test]
+fn edited_specialized_callers_report_the_same_field_error_as_a_fresh_open() {
+    let uri = "file:///stock.gilt";
+    let source = "record Item { count: u8 }\nrecord Entry<T> { value: T }\nfn count(e: Entry<Item>) -> u8 { e.value.count }";
+    let changed = source.replacen("count:", "quantity:", 1);
+    let open = |text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}});
+    let diagnostics = |messages: Vec<Value>| {
+        responses(messages)
+            .into_iter()
+            .filter(|m| m["method"] == "textDocument/publishDiagnostics")
+            .map(|m| m["params"]["diagnostics"].clone())
+            .collect::<Vec<_>>()
+    };
+    let clean = diagnostics(vec![open(&changed)]);
+    let edited = diagnostics(vec![
+        open(source),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":changed}]}}),
+    ]);
+    assert_eq!(edited[0], json!([]));
+    assert_eq!(edited[1], clean[0]);
+    assert_eq!(clean[0][0]["range"]["start"]["line"], 2);
+    assert!(clean[0][0]["message"].as_str().unwrap().contains("count"));
 }
 
 #[test]

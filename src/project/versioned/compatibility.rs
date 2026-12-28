@@ -41,6 +41,10 @@ pub(in crate::project) fn check(
         if revised == contract {
             continue;
         }
+        if let Some(mut error) = contract.layout_change(revised, program, function) {
+            error.code = "review-required".into();
+            return Err(error);
+        }
         if revised.parameters != contract.parameters
             || revised.returns != contract.returns
             || revised.decreases != contract.decreases
