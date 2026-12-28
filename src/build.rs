@@ -613,6 +613,9 @@ pub(crate) fn execute(
             if !bindings.string_exports.is_empty() {
                 report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);
             }
+            if !bindings.json_exports.is_empty() {
+                report["runtime_only_json"] = serde_json::json!(bindings.json_exports);
+            }
             js.push_str(&bindings.javascript);
         }
         profile::count("web.javascript_bytes", js.len());
