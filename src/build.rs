@@ -547,6 +547,7 @@ pub(crate) fn execute(
     }
     let mut program = syntax::parse(lowered).map_err(|e| e.message)?;
     engine::validate(&mut program).map_err(|e| e.message)?;
+    report["certificate_replay"] = "not-run".into();
     if let Some(policy) = replay
         && !policy.require(file, trusted, &program, &mut report)
     {
@@ -653,18 +654,15 @@ pub(crate) fn execute(
         report["view_sha256"] = serde_json::json!(baseline::hash(view));
     }
     let mut passed = true;
-    if let Some(timeout) = validation {
-        for artifact in &mut artifacts {
+    for artifact in &mut artifacts {
+        artifact["certificate_replay"] = report["certificate_replay"].clone();
+        if let Some(timeout) = validation {
             artifact["source_proof"] = "passed".into();
-            artifact["certificate_replay"] = if replay.is_some() {
-                "passed"
-            } else {
-                "not-run"
-            }
-            .into();
             let bytes = fs::read(dir.join(artifact["path"].as_str().unwrap()))?;
             passed &= crate::translation::validate(&program, &bytes, artifact, timeout);
         }
+    }
+    if validation.is_some() {
         report["executables_validated"] = passed.into();
     }
     if replay.is_some() {

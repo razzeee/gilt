@@ -69,10 +69,11 @@ impl<'a> Policy<'a> {
         };
         report["certificate_replay"] = status.into();
         eprintln!(
-            "source proof: passed; certificate replay: {status} ({}; fragment: {}; limits: {})",
+            "source proof: passed; certificate replay: {status} ({}; fragment: {}; limits: {})\nTrusted: {}",
             report["replay"]["checker"].as_str().unwrap(),
             report["replay"]["fragment"].as_str().unwrap(),
-            report["replay"]["limits"]
+            report["replay"]["limits"],
+            report["replay"]["trust"]
         );
         status == "passed"
     }

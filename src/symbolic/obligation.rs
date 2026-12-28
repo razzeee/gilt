@@ -78,6 +78,7 @@ fn reconstruct(
         .position(|f| f.name == name)
         .ok_or_else(|| format!("unknown function `{name}`"))?;
     let function = &program.functions[index];
+    report["function"] = json!(function.name);
     if function.returns != Type::Bool
         || function.params.iter().any(|(_, ty)| *ty != Type::Bool)
         || !function
@@ -142,7 +143,6 @@ fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
         function.ok_or("expected --function NAME")?,
         report,
     )?;
-    report["function"] = json!(bundle.function);
     report["source_sha256"] = json!(bundle.source_sha256);
     report["baseline_sha256"] = json!(bundle.baseline_sha256);
     report["compiler_sha256"] = json!(bundle.producer_sha256);
