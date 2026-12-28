@@ -29,7 +29,13 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r tools/requirements.txt
       - run: python -m unittest scripts.test_compare_linux scripts.test_linux_notices
-      - run: bash scripts/package-linux.sh first
+      - run: |
+          umask 077
+          TMPDIR=$(mktemp -d)
+          export TMPDIR
+          trap 'rm -rf "$TMPDIR"' EXIT
+          chmod g+s "$TMPDIR"
+          bash scripts/package-linux.sh first
       - run: bash scripts/package-linux.sh second
       - run: |
           python scripts/compare_linux.py first/*.tar.gz second/*.tar.gz

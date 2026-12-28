@@ -227,12 +227,14 @@ impl Proof {
                 }
                 Ok(format!("arg{i}"))
             }
-            Expr::BufferIndex(..) | Expr::Call(..) | Expr::Length | Expr::Json(..) => {
-                Err(diagnostic(
-                    self.at,
-                    "only numeric arguments are supported in verified programs",
-                ))
-            }
+            Expr::BufferIndex(..)
+            | Expr::BufferSize(..)
+            | Expr::Call(..)
+            | Expr::Length
+            | Expr::Json(..) => Err(diagnostic(
+                self.at,
+                "only numeric arguments are supported in verified programs",
+            )),
             Expr::Binary(op, l, r) => {
                 let a = self.eval(s, l)?;
                 if op == "wrapping_add" {

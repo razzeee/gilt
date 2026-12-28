@@ -89,7 +89,7 @@ allocation. Creation takes the `else` branch if length exceeds capacity,
 capacity exceeds the remaining budget or the allocator refuses the request.
 Block exit and `return;` release the current owner's allocation and restore
 its budget. A terminating trap exits the process without unwinding blocks.
-Parallel file loops cannot create or move buffers. Dynamic buffers require
+Parallel file loops cannot create, move or resize buffers. Dynamic buffers require
 an ordinary C build without `--verify` or `--backend direct`.
 
 `let next = move(b);` transfers the allocation to a new owner without
@@ -98,6 +98,22 @@ owner releases any storage it still owns. A moved binding needs a new value
 on every path that reaches a use. A loop must restore any buffer it owned
 on entry before the next iteration. Slices use the initialized length as
 their bound. Finish using all slices before moving or replacing their owner.
+
+`len(b)` counts initialized bytes and `capacity(b)` counts allocated bytes.
+Finish using slices before any of these operations, even when capacity suffices:
+
+- `reserve(b,n) { ... } else { ... }` makes room for `n` additional bytes
+  without changing the length.
+- `append(b,value) { ... } else { ... }` adds one byte. As with indexed
+  writes, a value above 255 traps.
+- `truncate(b,n);` keeps the first `n` bytes and retains capacity. A larger
+  `n` has no effect. Each later append writes its byte before the program
+  can read it.
+
+Growth allocates exactly the required capacity. The budget must cover both
+the old and new allocations during the copy. If the required length overflows,
+the budget is too small or allocation fails, the `else` block receives the
+same owner with its original bytes, length and capacity.
 
 `buffer other = copy(b) { ... } else { ... }` requests independent storage
 with the same length and capacity. Both capacities count against the budget.
