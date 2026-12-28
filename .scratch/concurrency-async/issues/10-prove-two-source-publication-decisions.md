@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove admission and publication only for the current group after distinct source completions in either order.
-- [ ] Reject duplicate, cancelled, stale and overflowing identities. A faulty acceptance rule yields a replayable counterexample.
+- [x] Prove admission and publication only for the current group after distinct source completions in either order.
+- [x] Reject duplicate, cancelled, stale and overflowing identities. A faulty acceptance rule yields a replayable counterexample.
