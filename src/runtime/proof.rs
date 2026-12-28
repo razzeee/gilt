@@ -228,6 +228,7 @@ impl Proof {
                 Ok(format!("arg{i}"))
             }
             Expr::BufferIndex(..)
+            | Expr::ListField(..)
             | Expr::BufferSize(..)
             | Expr::Call(..)
             | Expr::Length

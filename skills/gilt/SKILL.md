@@ -720,6 +720,16 @@ Growth charges both allocations during the copy. On refusal, `len(b)`,
 one byte without reducing capacity.
 Use fixed buffers for `--verify` and `--backend direct`.
 
+For an ordered list, run `gilt runtime examples/inventory-list.gilt
+--backend c --out inventory` with the Cargo compiler. Declare a record
+with `u8` or `u64` fields inside `program`. Set `budget(bytes);` before
+`list<Item> stock[item_limit] { ... }`. Count both allocations during
+growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
+`stock[i].sku` with `i < len(stock)`. Use `append(stock, Item { ... })`,
+`replace(stock, i, Item { ... })` and `remove(stock, i)` with success and
+`else` blocks. A refused edit preserves the list. Finish using slices
+before editing or moving the list. Lists require an unverified C build.
+
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
 at offset 8. Use the slice for reads and writes while the borrow is active.

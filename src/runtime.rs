@@ -7,6 +7,7 @@ use std::fmt::{self, Display};
 
 pub mod bounded;
 mod emitter;
+mod lists;
 mod proof;
 mod tasks;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
@@ -16,6 +17,7 @@ enum Expr {
     Var(String),
     Index(String, Box<Expr>, usize),
     BufferIndex(String, Box<Expr>),
+    ListField(String, Box<Expr>, usize, usize, usize),
     BufferSize(String, &'static str),
     Offset(Box<Expr>, String),
     Call(String, Box<Expr>, Option<String>),
@@ -31,6 +33,10 @@ impl Display for Expr {
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, len) => write!(f, "v_{n}[checked({i},{len})]"),
             Self::BufferIndex(n, i) => write!(f, "v_{n}[checked({i},len_{n})]"),
+            Self::ListField(n, i, stride, offset, width) => write!(
+                f,
+                "list_field(v_{n},checked({i},len_{n})*{stride}+{offset},{width})"
+            ),
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
             Self::Call(op, a, None) => write!(f, "{op}({a})"),
@@ -183,6 +189,8 @@ struct Parser<'a> {
     bytes: BTreeSet<String>,
     budget: bool,
     buffers: Vec<String>,
+    records: BTreeMap<String, lists::Record>,
+    lists: BTreeMap<String, String>,
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
     reachable: bool,
@@ -373,6 +381,8 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         bytes: BTreeSet::new(),
         budget: false,
         buffers: Vec::new(),
+        records: BTreeMap::new(),
+        lists: BTreeMap::new(),
         moved: BTreeMap::new(),
         views: BTreeMap::new(),
         reachable: true,
@@ -563,6 +573,7 @@ impl Parser<'_> {
         }
         self.finish_scope(&mut code);
         for name in self.buffers.drain(outer_buffers..).rev() {
+            self.lists.remove(&name);
             self.moved.remove(&name);
             code += &format!("free(v_{name}); remaining+=cap_{name};\n");
         }
@@ -664,6 +675,10 @@ impl Parser<'_> {
         let source = self.peek().to_owned();
         let site = self.tokens[self.i].start;
         self.check_buffer(&source)?;
+        let element = self.lists.get(&source).cloned();
+        if !fresh && self.lists.get(&name) != element.as_ref() {
+            return Err(self.error("move requires the same buffer or list type"));
+        }
         if source == name {
             return Err(self.error("cannot move a buffer into itself"));
         }
@@ -681,6 +696,13 @@ impl Parser<'_> {
             format!("free(v_{name}); remaining+=cap_{name};")
         };
         self.moved.insert(source.clone(), site);
+        if let Some(element) = element {
+            self.lists.insert(name.clone(), element);
+            if fresh {
+                code += "U ";
+            }
+            code += &format!("limit_{name}=limit_{source};");
+        }
         code += &format!(
             "v_{name}=v_{source}; len_{name}=len_{source}; cap_{name}=cap_{source};
 v_{source}=NULL; len_{source}=cap_{source}=0;"
@@ -698,6 +720,12 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         self.check_buffer(&name)?;
         self.i += 1;
         self.expect(",")?;
+        if self.lists.contains_key(&name) {
+            return self.edit_list(op, at, name, site);
+        }
+        if matches!(op, "replace" | "remove") {
+            return Err(self.error("expected a typed list"));
+        }
         let value = self.expr(1)?;
         self.expect(")")?;
         self.access(&name, site, Access::Resize)?;
@@ -756,6 +784,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             return Err(self.error("expected output, assertion, if or a call to an earlier helper"));
         }
         let op = self.peek().to_owned();
+        if op == "record" && !self.vars.contains_key(&op) {
+            return self.record();
+        }
         if op == "scope" && self.tokens[self.i + 1].text == "{" {
             return self.task_scope();
         }
@@ -768,8 +799,10 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "cancel" && self.tokens[self.i + 1].text == "(" {
             return self.cancel_task();
         }
-        if matches!(op.as_str(), "append" | "reserve" | "truncate")
-            && self.tokens[self.i + 1].text == "("
+        if matches!(
+            op.as_str(),
+            "append" | "reserve" | "truncate" | "replace" | "remove"
+        ) && self.tokens[self.i + 1].text == "("
         {
             return self.resize_buffer(&op, at);
         }
@@ -1002,6 +1035,7 @@ Walk tree=walk({i}ULL);
         let code = if self.eat("let")
             || self.eat("bytes")
             || self.eat("slice")
+            || (op == "list" && self.tokens[self.i + 1].text == "<" && self.eat("list"))
             || (op == "buffer" && !self.vars.contains_key(&op) && self.eat("buffer"))
         {
             let shared =
@@ -1009,6 +1043,18 @@ Walk tree=walk({i}ULL);
             if shared {
                 self.i += 1;
             }
+            let element = if op == "list" {
+                self.expect("<")?;
+                let element = self.peek().to_owned();
+                if !self.records.contains_key(&element) {
+                    return Err(self.error("expected a declared list record"));
+                }
+                self.i += 1;
+                self.expect(">")?;
+                Some(element)
+            } else {
+                None
+            };
             let name = self.peek().to_owned();
             if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 || self.vars.contains_key(&name)
@@ -1018,6 +1064,9 @@ Walk tree=walk({i}ULL);
                 return Err(self.error("expected a fresh variable name"));
             }
             self.i += 1;
+            if let Some(element) = element {
+                return self.list(name, element);
+            }
             if op == "let"
                 && self.peek() == "="
                 && self.tokens[self.i + 1].text == "move"
@@ -1035,6 +1084,9 @@ Walk tree=walk({i}ULL);
                     self.expect("(")?;
                     let source = self.peek().to_owned();
                     self.check_buffer(&source)?;
+                    if self.lists.contains_key(&source) {
+                        return Err(self.error("cannot copy a typed list into a byte buffer"));
+                    }
                     self.access(&source, self.tokens[self.i].start, Access::Read)?;
                     self.i += 1;
                     self.expect(")")?;
@@ -1299,6 +1351,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 return Err(self.error("cannot write through a shared slice"));
             }
             let dst = self.variable()?;
+            if matches!(dst, Expr::ListField(..)) {
+                return Err(self.error("use replace to update a list item"));
+            }
             if matches!(&dst,Expr::Var(n)|Expr::Index(n,..)|Expr::BufferIndex(n,_) if self.captured.as_ref().is_some_and(|vars| vars.contains(n)))
             {
                 return Err(self.error("parallel files cannot write outer variables"));
@@ -1366,6 +1421,30 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.expect("[")?;
         let index = self.expr(1)?;
         self.expect("]")?;
+        let root = self.views.get(&name).map_or(&name, |v| &v.root);
+        if let Some(element) = self.lists.get(root) {
+            let root = root.clone();
+            let element = element.clone();
+            self.expect(".")?;
+            let record = &self.records[&element];
+            let &(offset, width) = record
+                .fields
+                .get(self.peek())
+                .ok_or_else(|| self.error(&format!("unknown field of `{element}`")))?;
+            self.i += 1;
+            let index = if buffer {
+                index
+            } else {
+                Expr::Offset(Box::new(index), name)
+            };
+            return Ok(Expr::ListField(
+                root,
+                Box::new(index),
+                record.size,
+                offset,
+                width,
+            ));
+        }
         if buffer {
             return Ok(Expr::BufferIndex(name, Box::new(index)));
         }
@@ -1402,6 +1481,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.access(&name, self.tokens[self.i].start, Access::Read)?;
             self.i += 1;
             self.expect(")")?;
+            if op == "capacity"
+                && let Some(element) = self.lists.get(&name)
+            {
+                return Ok(Expr::Binary(
+                    "/".into(),
+                    Box::new(Expr::BufferSize(name, "cap")),
+                    Box::new(Expr::Number(self.records[element].size as u64)),
+                ));
+            }
             return Ok(Expr::BufferSize(
                 name,
                 if op == "len" { "len" } else { "cap" },
