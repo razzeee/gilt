@@ -5,7 +5,10 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
+import shlex
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -23,6 +26,96 @@ def rename_new(root, destination):
         raise OSError(error, os.strerror(error), destination)
 
 
+def check_version(compiler, version, **options):
+    result = subprocess.run([compiler, "--version"], capture_output=True, text=True, **options)
+    if result.returncode or result.stdout.strip() != f"gilt {version}":
+        raise ValueError(f"gilt --version failed: {result.stderr or result.stdout}")
+
+
+def launcher(destination, digest):
+    return f"""#!/bin/sh
+set -e
+cache() {{
+    if [ -d "$1" ]; then
+        dir="$1/gilt-{digest}"
+        [ ! -L "$dir" ] || exit 1
+        /bin/mkdir -p -m 700 -- "$dir"
+        printf '%s' "$dir"
+    fi
+}}
+GILT_NATIVE_CACHE=$(cache "${{GILT_NATIVE_CACHE:-}}")
+GILT_PROOF_CACHE=$(cache "${{GILT_PROOF_CACHE:-}}")
+exec {shlex.quote(str(destination.absolute() / "gilt"))} "$@"
+""".encode()
+
+
+def check_installed(destination, entries, runner, script):
+    from linux_manifest import digest
+
+    if destination.is_symlink() or not destination.is_dir():
+        raise ValueError(f"{destination}: expected installed directory")
+    for name, entry in sorted(entries.items()):
+        path = destination / name
+        mode = path.lstat().st_mode
+        kind = stat.S_ISDIR if name == "bootstrap" else stat.S_ISREG
+        if (not kind(mode) or stat.S_IMODE(mode) != entry["mode"]
+                or (name != "bootstrap" and digest(path) != entry["sha256"])):
+            raise ValueError(f"{path}: installed entry changed")
+    for directory in (destination, destination / "bootstrap"):
+        for path in directory.iterdir():
+            if path == runner and path.lstat().st_mode == (stat.S_IFREG | 0o700):
+                if path.read_bytes() == script:
+                    continue
+            if path.relative_to(destination).as_posix() not in entries:
+                raise ValueError(f"{path}: unexpected installed entry")
+
+
+def manage(args, manifest, destination):
+    import fcntl
+
+    active = args.prefix / "gilt"
+    runner = destination / ".gilt-run"
+    target = runner.relative_to(args.prefix)
+    script = launcher(destination, manifest["archive_sha256"])
+    fd = os.open(args.prefix, os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        switching = os.path.lexists(active)
+        if switching:
+            if not active.is_symlink() or not re.fullmatch(
+                r"gilt-[\w.+-]+-x86_64-unknown-linux-gnu/\.gilt-run", os.readlink(active)
+            ):
+                raise ValueError(f"{active}: unrelated entry")
+            if args.remove and active.readlink() == target:
+                raise ValueError(f"{destination}: cannot remove active version")
+        check_installed(destination, manifest["entries"], runner, script)
+        with tempfile.TemporaryDirectory(dir=args.prefix) as work:
+            if args.remove:
+                destination.rename(Path(work) / destination.name)
+                return
+            staged = Path(work).resolve() / runner.name
+            staged.write_bytes(script)
+            staged.chmod(0o700)
+            shutil.copyfile(destination / "unions.gilt", staged.parent / "unions.gilt")
+            env = {"HOME": staged.parent, "TMPDIR": staged.parent, "PATH": os.defpath, "LC_ALL": "C"}
+            check_version(staged, manifest["version"], cwd=work, env=env)
+            result = subprocess.run([staged, "samples", "unions.gilt"], cwd=work, env=env,
+                                    capture_output=True, text=True)
+            if result.returncode or not re.search(r"\b1 tests passed\b", result.stdout):
+                raise ValueError(f"gilt samples failed: {result.stderr or result.stdout}")
+            if not os.path.lexists(runner):
+                rename_new(staged, runner)
+            link = Path(work) / "gilt"
+            link.symlink_to(target)
+            if switching:
+                link.replace(active)
+            else:
+                rename_new(link, active)
+            print(active)
+    finally:
+        os.close(fd)
+
+
 def install(args, manifest):
     from linux_manifest import PACKAGE_FILES, check_archive, digest
 
@@ -34,6 +127,8 @@ def install(args, manifest):
     if libc != "glibc" or tuple(map(int, version.split("."))) < tuple(map(int, minimum.split("."))):
         raise ValueError(f"requires glibc {minimum} or newer, found {libc} {version}")
     name = f"gilt-{manifest['version']}-{args.host}"
+    if not re.fullmatch(r"[\w.+-]+", manifest["version"]):
+        raise ValueError("invalid version")
     if args.archive.name != name + ".tar.gz":
         raise ValueError(f"expected archive {name}.tar.gz")
     destination = args.prefix / name
@@ -41,7 +136,7 @@ def install(args, manifest):
     if (args.prefix.absolute() != args.prefix.resolve() or not args.prefix.is_dir()
             or info.st_uid != os.geteuid() or info.st_mode & 0o022):
         raise ValueError(f"{args.prefix}: expected a user-owned, unshared prefix without links")
-    if os.path.lexists(destination):
+    if not (args.activate or args.remove) and os.path.lexists(destination):
         raise ValueError(f"{destination}: already exists")
     entries = manifest["entries"]
     expected = PACKAGE_FILES | {"bootstrap"}
@@ -56,6 +151,8 @@ def install(args, manifest):
         if entry["type"] != kind or entry["mode"] != mode or entry["size"] < 0:
             raise ValueError(f"{path}: invalid type, permissions or size")
         required += entry["size"]
+    if args.activate or args.remove:
+        return manage(args, manifest, destination)
     if shutil.disk_usage(args.prefix).free < required:
         raise ValueError(f"{args.prefix}: insufficient space, need at least {required} bytes")
     with tempfile.TemporaryDirectory(dir=args.prefix) as work:
@@ -76,9 +173,7 @@ def install(args, manifest):
                 with package.extractfile(member) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output)
                 target.chmod(entries[path]["mode"])
-        result = subprocess.run([root / "gilt", "--version"], capture_output=True, text=True)
-        if result.returncode or result.stdout.strip() != f"gilt {manifest['version']}":
-            raise ValueError(f"gilt --version failed: {result.stderr or result.stdout}")
+        check_version(root / "gilt", manifest["version"])
         rename_new(root, destination)
     print(destination / "gilt")
 
@@ -90,7 +185,12 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--host", required=True)
     parser.add_argument("--prefix", type=Path, help="install under this existing user-owned directory")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--activate", action="store_true", help="select an installed version")
+    actions.add_argument("--remove", action="store_true", help="remove an inactive version")
     args = parser.parse_args()
+    if (args.activate or args.remove) and args.prefix is None:
+        parser.error("--activate and --remove require --prefix")
     path = Path(f"{args.archive}.json")
     data = path.read_bytes()
     result = subprocess.run(

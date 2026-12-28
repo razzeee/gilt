@@ -5,7 +5,7 @@ source_archive=$(realpath "${1:?pass the Linux archive}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME="$work"
-unset SSH_AUTH_SOCK
+unset SSH_AUTH_SOCK GILT_NATIVE_CACHE GILT_PROOF_CACHE
 archive="$work/$(basename "$source_archive")"
 cp "$source_archive" "$archive"
 cp "$source_archive.json" "$archive.json"
@@ -33,6 +33,8 @@ name=$(basename "$archive" .tar.gz)
 diff -r "$manual/$name" "$prefix/$name"
 "$prefix/$name/gilt" --version
 "$manual/$name/gilt" --version
+verify --prefix "$prefix" --activate
+"$prefix/gilt" --version
 
 reject() {
     if verify "${@:2}" >"$work/error" 2>&1; then
