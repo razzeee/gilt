@@ -244,7 +244,8 @@ together can create at most 256 instances.
 
 Write `u8`, `u16`, `u64` and `bool` in pure signatures. The production compiler
 also accepts `byte` and `uint8` for `u8`, `uint16` for `u16`, and `uint64` for `u64`. Run
-`gilt fmt` to restore the short names. `boolean` is an identifier.
+`gilt fmt` to restore the short names. It keeps `uint16` when a record or
+enum is named `u16`. `boolean` is an identifier.
 Use `u16` for interpreted examples and exhaustive checks only. One `u16`
 input uses all 65,536 assignments before preconditions apply.
 

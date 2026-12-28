@@ -199,10 +199,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn nested_union(&mut self, start: usize, first: Type, second: Option<Type>) -> Type {
-        let display = |ty: Type| match ty {
-            Type::Record(id) => self.records[id].name.clone(),
-            _ => ty.display_name(&self.enums),
-        };
+        let display = |ty: Type| ty.source_name(&self.records, &self.enums);
         let (name, cases) = match second {
             Some(e) => (
                 format!("Result<{}, {}>", display(first), display(e)),

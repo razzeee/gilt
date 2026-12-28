@@ -87,7 +87,22 @@ impl Display for Type {
     }
 }
 
+fn u16_shadowed(records: &[Record], enums: &[EnumDecl]) -> bool {
+    records.iter().any(|r| r.name == "u16") || enums.iter().any(|e| e.name == "u16")
+}
+
 impl Type {
+    fn source_name(self, records: &[Record], enums: &[EnumDecl]) -> String {
+        let name = |t: Scalar| Self::from(t).source_name(records, enums);
+        match self {
+            Self::Record(id) => records[id].name.clone(),
+            Self::U16 if u16_shadowed(records, enums) => "uint16".into(),
+            Self::Option(t) => format!("Option<{}>", name(t)),
+            Self::Result(t, e) => format!("Result<{}, {}>", name(t), name(e)),
+            _ => self.display_name(enums),
+        }
+    }
+
     fn scalar(self) -> Option<Scalar> {
         match self {
             Self::U8 => Some(Scalar::U8),
@@ -653,7 +668,9 @@ impl<'a> Parser<'a> {
             "boolean" if self.web => Scalar::Bool,
             "byte" | "uint8" | "uint16" | "uint64" if !self.web => {
                 let token = *self.token();
-                self.alias.get_or_insert(token.start..token.end());
+                if token.text != "uint16" || !u16_shadowed(&self.records, &self.enums) {
+                    self.alias.get_or_insert(token.start..token.end());
+                }
                 match token.text {
                     "uint16" => Scalar::U16,
                     "uint64" => Scalar::U64,
@@ -1102,6 +1119,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let mut info = FormatInfo::default();
     let program = parse_mode(source, false, Some(&mut info))?;
     let hidden = info.hidden;
+    let type_name = |ty: Type| ty.source_name(&program.records, &program.enums);
     let mut output = String::new();
     if !comments.module.is_empty() {
         output.push_str(&comments.module.join("\n"));
@@ -1116,7 +1134,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
             output.push_str(&format!(
                 "    {}: {},\n",
                 field.name,
-                program.type_name(field.value)
+                type_name(field.value)
             ));
         }
         output.push_str("}\n\n");
@@ -1130,7 +1148,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
             .variants
             .iter()
             .map(|v| match v.payload {
-                Some(t) => format!("{}({})", v.name, program.type_name(t)),
+                Some(t) => format!("{}({})", v.name, type_name(t)),
                 None => v.name.clone(),
             })
             .collect::<Vec<_>>()
@@ -1148,13 +1166,13 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
         let params = function
             .params
             .iter()
-            .map(|(n, t)| format!("{n}: {}", program.type_name(*t)))
+            .map(|(n, t)| format!("{n}: {}", type_name(*t)))
             .collect::<Vec<_>>()
             .join(", ");
         output.push_str(&format!(
             "fn {}({params}) -> {}\n",
             function.name,
-            program.type_name(function.returns)
+            type_name(function.returns)
         ));
         for expr in &function.requires {
             output.push_str(&format!("    requires {expr};\n"));

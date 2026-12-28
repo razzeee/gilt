@@ -6,7 +6,8 @@ files. Both extensions use the same semantics and protected contracts.
 In pure type positions, the production compiler accepts `byte` and `uint8`
 as `u8`, `uint16` as `u16`, and `uint64` as `u64`. This includes `Option`
 and `Result` payloads.
-Formatting and contract snapshots use the short names. Changing only the
+Formatting and contract snapshots use the short names. If a record or enum
+is named `u16`, the formatter keeps `uint16` for the integer. Changing only the
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 

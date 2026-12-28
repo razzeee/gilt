@@ -103,6 +103,22 @@ fn infer(
             end,
         )
     };
+    let width_error = |expected: Type, actual: Type, value: &Expr| {
+        let integer = |ty| matches!(ty, Type::U8 | Type::U16 | Type::U64);
+        (expected != actual && integer(expected) && integer(actual)).then(|| {
+            let max = expected.maximum().unwrap();
+            error(
+                value,
+                "type",
+                format!(
+                    "expected `{expected}`, found `{actual}`; use `{expected}` values in 0..={max} (no implicit integer-width conversions)"
+                ),
+            )
+        })
+    };
+    let combine = |lhs, rhs, value: &Expr| {
+        merge(lhs, rhs).ok_or_else(|| width_error(lhs, rhs, value).unwrap_or_else(mismatch))
+    };
     if let Some(ty) = expected.filter(|t| t.tagged()) {
         match &mut expr.kind {
             Kind::Name(n)
@@ -173,7 +189,7 @@ fn infer(
                 }
                 let body = infer(&mut arm.body, &local, program, spec, expected)?;
                 result = Some(match result {
-                    Some(previous) => merge(previous, body).ok_or_else(mismatch)?,
+                    Some(previous) => combine(previous, body, &arm.body)?,
                     None => body,
                 });
             }
@@ -201,7 +217,7 @@ fn infer(
             let lhs = infer(a, env, program, spec, None)?;
             let composite = matches!(lhs, Type::Record(_) | Type::Enum(_));
             let rhs = infer(b, env, program, spec, composite.then_some(lhs))?;
-            let ty = merge(lhs, rhs).ok_or_else(mismatch)?;
+            let ty = combine(lhs, rhs, b)?;
             if !program.parameters.is_empty() && program.may_be_scalar_union(ty) {
                 return Err(Diagnostic::new(
                     "type",
@@ -238,11 +254,9 @@ fn infer(
             if infer(c, env, program, spec, None)? != Type::Bool {
                 return Err(mismatch());
             }
-            merge(
-                infer(a, env, program, spec, expected)?,
-                infer(b, env, program, spec, expected)?,
-            )
-            .ok_or_else(mismatch)?
+            let then_ty = infer(a, env, program, spec, expected)?;
+            let else_ty = infer(b, env, program, spec, expected)?;
+            combine(then_ty, else_ty, b)?
         }
         Kind::Call(name, args) => {
             let function = program.functions.get(name).ok_or_else(|| {
@@ -263,6 +277,9 @@ fn infer(
             }
         }
     };
+    if let Some(d) = expected.and_then(|t| width_error(t, ty, expr)) {
+        return Err(d);
+    }
     if let Some(expected) = expected
         && expected != ty
         && [expected, ty]

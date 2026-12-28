@@ -572,6 +572,51 @@ fn packet_length_proof_is_unsupported_at_the_type() {
 }
 
 #[test]
+fn packet_length_formatting_preserves_shadowed_type_names() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("size.gilt");
+    for declaration in ["record u16 { v: bool }", "enum u16 { Small, Large }"] {
+        let source = format!(
+            "{declaration}\nfn f() -> uint16 {{ 65535 }}
+            fn wrap(x: uint16) -> Option<uint16> {{ Some(x) }}
+            fn nested() -> Result<Option<uint16>, u16> {{ Ok(Some(65535)) }}
+            fn keep(x: u16) -> u16 {{ x }}"
+        );
+        fs::write(&file, source).unwrap();
+        run(d.path(), "check size.gilt", 0);
+        run(d.path(), "fmt size.gilt", 0);
+        run(d.path(), "check size.gilt", 0);
+        run(d.path(), "fmt size.gilt --check", 0);
+        let formatted = fs::read_to_string(&file).unwrap();
+        assert!(formatted.contains("fn keep(x: u16) -> u16"), "{formatted}");
+    }
+}
+
+#[test]
+fn packet_length_mismatches_identify_both_widths() {
+    let d = tempfile::tempdir().unwrap();
+    for source in [
+        "fn f(x: u16, y: u8) -> u16 { x + y }",
+        "fn f(x: u16, y: u8) -> bool { x < y }",
+        "fn f(y: u8) -> uint16 { y }",
+        "fn size(x: u16) -> u16 { x } fn f(y: u8) -> u16 { size(y) }",
+        "fn f(x: u16, y: u8) -> bool { (if true { x } else { y }) == 0 }",
+    ] {
+        fs::write(d.path().join("size.gilt"), source).unwrap();
+        let report: Value =
+            serde_json::from_str(&run(d.path(), "check size.gilt --json", 1)).unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "type", "{report}");
+        let start = source.rfind('y').unwrap();
+        assert_eq!(error["start"], start, "{error}");
+        assert_eq!(error["end"], start + 1, "{error}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("expected `u16`, found `u8`"), "{error}");
+        assert!(message.contains("0..=65535"), "{error}");
+    }
+}
+
+#[test]
 fn packet_length_literals_obey_their_executable_context() {
     let d = tempfile::tempdir().unwrap();
     for (source, literal, ty, max) in [

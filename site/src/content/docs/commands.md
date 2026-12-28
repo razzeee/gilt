@@ -118,7 +118,8 @@ fn packet(length: u16) -> bool
 
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
-`uint16` and formats it as `u16`. Use interpreted tests and exhaustive checks
+`uint16` and formats it as `u16` unless a record or enum has that name.
+Use interpreted tests and exhaustive checks
 for this type. Symbolic proof and compiled targets do not support it yet.
 
 ## Verify against a reviewed revision
