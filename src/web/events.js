@@ -1,0 +1,50 @@
+function formEvents(fields) {
+  const mounted = new WeakMap();
+  const read = formView([['input', 'value']]);
+  return function (nodes, handlers) {
+    if (arguments.length !== 2 || !handlers || typeof handlers !== 'object' ||
+        Object.keys(handlers).length !== fields.length)
+      throw new TypeError('expected one handler per event');
+    const targets = new Set();
+    const bindings = fields.map(([field, kind, action]) => {
+      const handler = handlers[field];
+      if (!Object.hasOwn(handlers, field) || typeof handler !== 'function')
+        throw new TypeError(`invalid handler for ${field}`);
+      const node = nodes?.[field];
+      try {
+        let type = kind === 'submit' ? HTMLFormElement : HTMLButtonElement;
+        if (kind === 'input') {
+          read({input: node});
+          type = node.localName === 'textarea' ? HTMLTextAreaElement : HTMLInputElement;
+        }
+        Object.getOwnPropertyDescriptor(type.prototype, 'name').get.call(node);
+      } catch {
+        throw new TypeError(`invalid ${kind} target for ${field}`);
+      }
+      if (targets.has(node)) throw new TypeError(`duplicate event target for ${field}`);
+      targets.add(node);
+      return {node, handler, kind, action};
+    });
+    const controller = new AbortController();
+    const {signal} = controller;
+    const previous = new Set();
+    for (const {node, handler, kind, action} of bindings) {
+      if (mounted.has(node)) previous.add(mounted.get(node));
+      mounted.set(node, dispose);
+      const event = kind === 'cancel' ? 'click' : kind;
+      EventTarget.prototype.addEventListener.call(node, event, e => {
+        if (action === 'prevent') e.preventDefault();
+        if (kind === 'input') handler(read({input: node}).input, signal);
+        else handler(signal);
+      }, {signal});
+    }
+    for (const remove of previous) remove();
+    function dispose() {
+      for (const node of targets) {
+        if (mounted.get(node) === dispose) mounted.delete(node);
+      }
+      controller.abort();
+    }
+    return dispose;
+  };
+}
