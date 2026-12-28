@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare all 65,536 signed byte pairs with independent sums, including positive and negative overflow.
-- [ ] Accept the literal -128, reject -129 and trap on evaluated negation of the minimum. Skip the same trap in an unselected branch.
+- [x] Compare all 65,536 signed byte pairs with independent sums, including positive and negative overflow.
+- [x] Accept the literal -128, reject -129 and trap on evaluated negation of the minimum. Skip the same trap in an unselected branch.
