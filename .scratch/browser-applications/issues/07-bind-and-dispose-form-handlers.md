@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Update a form safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check focus and remove listeners on disposal.
-- [ ] Mount twice, submit by keyboard and dispose. Check request counts before and after disposal.
+- [x] Check focus and remove listeners on disposal.
+- [x] Mount twice, submit by keyboard and dispose. Check request counts before and after disposal.
