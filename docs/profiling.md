@@ -283,7 +283,9 @@ second/gilt samples examples/transfer.proof
 second/gilt-driver samples examples/transfer.proof
 ```
 
-On GNU/Linux x86-64, `gilt-driver` runs `samples` without the shell driver.
+On GNU/Linux x86-64, `gilt-driver` runs `samples` and `fmt` without the shell
+driver. `second/gilt-driver fmt examples/transfer.proof --check` exits with
+status 1 if the file needs formatting. Omit `--check` to rewrite it.
 Use `gilt` for other commands. Both rebuild routes compile
 [driver.gilt](../bootstrap/driver.gilt) with the existing compiler operations.
 The C bootstrap builds a [launcher](../bootstrap/driver.c) for process and
