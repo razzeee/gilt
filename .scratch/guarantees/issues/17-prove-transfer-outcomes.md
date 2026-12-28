@@ -8,7 +8,7 @@
 
 **External blocker:** data-types-collections 04: Prove a relation between item fields
 
-**Status:** blocked
+**Status:** ready-for-agent
 
 - [ ] Require authorization, positive amount, sufficient funds and recipient capacity. Require success whenever all four hold. Otherwise return false and preserve both balances.
 - [ ] Check conservation by exact differences independently of eligibility. Cover zero, a full recipient and a valid transfer with combined balances above the largest unsigned 64-bit value.
