@@ -357,6 +357,27 @@ boolean. Other fields take Unicode scalar strings. `text` and `status` write
 `textContent`. `status` also sets `role="status"`. Give the paragraph this
 role in the initial markup so assistive technology can observe the first update.
 
+To display a decoded list, declare its decoder before the view. Use the
+same field name in both declarations and select a required, non-null string.
+
+```gilt
+json page = { results: list(20, { title: string, id: u8 }) };
+view show = { results: list(page, title), notice: status };
+```
+
+```js
+import {page, show} from "./app/program.mjs";
+const nodes = {results: document.createElement("ul"), notice: document.createElement("p")};
+const {results} = page('{"results":[{"title":"<img src=x>","id":1}]}');
+show(nodes, {results, notice: "Found one result"});
+console.log(nodes.results.firstChild.textContent);
+```
+
+This prints `<img src=x>`. Each `li` contains a text node. A view with
+`list` only supports writes. Pass the original decoded array and a `ul` or
+`ol`. An empty array from the decoder clears the list. An invalid target
+or value leaves the previous list in place.
+
 Declare event bindings in a separate web view. Each event needs `allow`
 or `prevent` for the browser's default action.
 
