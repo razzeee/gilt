@@ -96,12 +96,41 @@ struct View {
     owner: String,
     bounds: Option<(u64, u64)>,
     shared: bool,
+    borrow: usize,
+    last_use: usize,
+    block: usize,
+    owner_access: Option<(usize, bool)>,
+}
+
+impl View {
+    fn check_use(&self, name: &str, repeated: bool) -> Parsed<()> {
+        let Some((at, write)) = self.owner_access else {
+            return Ok(());
+        };
+        let kind = if self.shared { "shared" } else { "exclusive" };
+        let action = if write { "write to" } else { "read from" };
+        let context = if repeated {
+            " on the next loop iteration"
+        } else {
+            ""
+        };
+        Err(Diagnostic::new(
+            "runtime",
+            format!(
+                "cannot {action} `{}`: {kind} slice `{name}` borrowed at byte {} is used again at byte {}{context}",
+                self.owner, self.borrow, self.last_use
+            ),
+            at,
+            at + self.owner.len(),
+        ))
+    }
 }
 
 struct Parser<'a> {
     emitter: bool,
     tokens: Vec<Token<'a>>,
     i: usize,
+    block_start: usize,
     vars: BTreeMap<String, usize>,
     bytes: BTreeSet<String>,
     views: BTreeMap<String, View>,
@@ -205,6 +234,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         emitter,
         tokens: tokenize(source, false, true)?,
         i: 0,
+        block_start: 0,
         vars: BTreeMap::new(),
         bytes: BTreeSet::new(),
         views: BTreeMap::new(),
@@ -332,6 +362,7 @@ impl Parser<'_> {
     }
     fn block(&mut self) -> Parsed<Block> {
         self.enter()?;
+        let outer_block = std::mem::replace(&mut self.block_start, self.i);
         self.expect("{")?;
         let outer = self.vars.clone();
         let outer_bytes = self.bytes.clone();
@@ -346,6 +377,7 @@ impl Parser<'_> {
         }
         self.vars = outer;
         self.bytes = outer_bytes;
+        self.block_start = outer_block;
         self.depth -= 1;
         Ok(Block {
             code: code + "}",
@@ -353,6 +385,7 @@ impl Parser<'_> {
         })
     }
     fn statement(&mut self) -> Parsed<(String, Step)> {
+        let at = self.tokens[self.i].start;
         let op = self.peek().to_owned();
         if self.eat("while") || self.eat("if") {
             let cond = self.expr(1)?;
@@ -398,6 +431,11 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                for (name, view) in &self.views {
+                    if view.last_use >= at {
+                        view.check_use(name, true)?;
+                    }
+                }
                 let body = self.block()?;
                 return Ok((
                     format!("while ({cond}) {}", body.code),
@@ -617,6 +655,10 @@ Walk tree=walk({i}ULL);
                         owner,
                         bounds,
                         shared,
+                        borrow: at,
+                        last_use: at,
+                        block: self.i,
+                        owner_access: None,
                     },
                 );
                 let mut body = self.block()?;
@@ -757,19 +799,13 @@ Walk tree=walk({i}ULL);
             if self.views.get(&op).is_some_and(|view| view.shared) {
                 return Err(self.error("cannot write through a shared slice"));
             }
-            if self
-                .views
-                .values()
-                .any(|view| view.owner == op && view.shared)
-            {
-                return Err(self.error("cannot write to a buffer while a shared slice is active"));
-            }
             let dst = self.variable()?;
             if matches!(&dst,Expr::Var(n)|Expr::Index(n,..) if self.captured.contains(n)) {
                 return Err(self.error("parallel files cannot write outer variables"));
             }
             self.expect("=")?;
             let e = self.expr(1)?;
+            self.access(&op, at, true)?;
             let byte = matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
             let code = if byte {
                 format!("{dst}=checked({e},256);")
@@ -781,17 +817,32 @@ Walk tree=walk({i}ULL);
         self.expect(";")?;
         Ok(code)
     }
+    fn access(&mut self, name: &str, at: usize, write: bool) -> Parsed<()> {
+        if let Some(view) = self.views.get_mut(name) {
+            view.last_use = at;
+            view.check_use(name, false)?;
+        }
+        for (slice, view) in &mut self.views {
+            if view.owner != name || (!write && view.shared) {
+                continue;
+            }
+            if view.block != self.block_start {
+                let kind = if view.shared { "shared" } else { "exclusive" };
+                return Err(Diagnostic::new(
+                    "runtime",
+                    format!(
+                        "cannot access `{name}` in a nested block while {kind} slice `{slice}` is active"
+                    ),
+                    at,
+                    at + name.len(),
+                ));
+            }
+            view.owner_access.get_or_insert((at, write));
+        }
+        Ok(())
+    }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
-        if self
-            .views
-            .values()
-            .any(|view| view.owner == name && !view.shared)
-        {
-            return Err(
-                self.error("buffer is exclusively borrowed; use the slice until its block ends")
-            );
-        }
         let len = *self
             .vars
             .get(&name)
@@ -876,7 +927,10 @@ Walk tree=walk({i}ULL);
             self.expect(")")?;
             return Ok(Expr::Call(op, Box::new(a), extra));
         }
-        self.variable()
+        let at = self.tokens[self.i].start;
+        let value = self.variable()?;
+        self.access(&op, at, false)?;
+        Ok(value)
     }
     fn expr(&mut self, min: u8) -> Parsed<Expr> {
         self.enter()?;

@@ -1,0 +1,22 @@
+type PairState = { epoch: u64; active: boolean; first: u64; };
+type PairDecision = { epoch: u64; active: boolean; first: u64; accepted: boolean; publish: boolean; };
+
+export function finishSource(state: PairState, ticket: u64, source: u64, success: boolean): PairDecision {
+    ensures(result.epoch === state.epoch);
+    ensures(result.accepted === (state.active && ticket === state.epoch &&
+        ((source === 1n && (state.first === 0n || state.first === 2n)) ||
+         (source === 2n && (state.first === 0n || state.first === 1n)))));
+    ensures(result.publish === (result.accepted && success && state.first !== 0n));
+    ensures(result.active === (result.accepted ? success && !result.publish : state.active));
+    ensures(result.first === (result.accepted && success && state.first === 0n ? source : state.first));
+    const current = state.active && state.epoch === ticket;
+    const accepted = current && source >= 1n && source <= 2n && state.first <= 2n && state.first !== source;
+    const pending = success && state.first === 0n;
+    return {
+        epoch: state.epoch,
+        accepted,
+        publish: accepted && success && state.first !== 0n,
+        active: accepted ? pending : state.active,
+        first: accepted && pending ? source : state.first
+    };
+}

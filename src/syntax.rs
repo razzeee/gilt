@@ -1,6 +1,6 @@
 use crate::Diagnostic;
 use num_bigint::BigInt;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 mod generics;
 mod records;
@@ -189,6 +189,15 @@ pub fn parse(source: &str) -> Result<Program, Diagnostic> {
     parse_mode(source, false, None)
 }
 
+pub(crate) type ScalarSites = BTreeMap<usize, (Scalar, usize)>;
+
+pub(crate) fn parse_with_scalars(source: &str) -> Result<(Program, ScalarSites), Diagnostic> {
+    let mut scalars = ScalarSites::new();
+    let mut parser = parser(source, false)?;
+    parser.scalars = Some(&mut scalars);
+    Ok((parser.program(None)?, scalars))
+}
+
 #[test]
 fn generated_scanner_matches_tokens_comments_and_diagnostics() {
     let compare = |source: &str| {
@@ -341,6 +350,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
     Ok(Parser {
         generics: Default::default(),
         alias: None,
+        scalars: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
         index: 0,
@@ -518,6 +528,7 @@ fn reference_scan(
 
 struct Parser<'a> {
     alias: Option<std::ops::Range<usize>>,
+    scalars: Option<&'a mut ScalarSites>,
     generics: generics::Generics,
     records: Vec<Record>,
     enums: Vec<EnumDecl>,
@@ -631,7 +642,10 @@ impl<'a> Parser<'a> {
             "bool" if !self.web => Scalar::Bool,
             _ => return Err(self.error("expected `u8`, `u64`, or `bool`")),
         };
-        self.take();
+        let token = self.take();
+        if let Some(scalars) = &mut self.scalars {
+            scalars.insert(token.start, (ty, token.text.len()));
+        }
         Ok(ty)
     }
     fn starts_match(&self) -> bool {
@@ -729,6 +743,7 @@ impl<'a> Parser<'a> {
             program.enums.truncate(counts.1);
             program.functions.truncate(counts.2);
         }
+        crate::profile::count("parse.specializations", program.type_arguments.len());
         Ok(program)
     }
     fn test(&mut self) -> Result<Test, Diagnostic> {

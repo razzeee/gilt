@@ -21,7 +21,29 @@ dynamic ranges at runtime and proves them when you use `--verify`.
 Two slices may overlap only if both use `slice shared`.
 A shared slice permits reads through
 the view and prevents writes through the owner. An exclusive slice also
-prevents reads through the owner. Each borrow ends at its closing brace.
+prevents reads through the owner. In the slice's own block, you can access
+the owner after the last use of the slice. A slice store keeps the borrow
+until the index and value have been evaluated. A loop can read its
+condition again, so an exclusive slice and its owner cannot both appear
+in the condition. Nested blocks still enforce
+the enclosing borrow, and overlap checks apply until the closing brace.
+
+Save this program as `reuse.gilt` and run
+`gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
+It prints `AB`. Moving the write of `66` before the header read causes a
+borrow error.
+
+```gilt
+program {
+    bytes b[1];
+    b[0] = 65;
+    slice shared header = b[0,1] {
+        emit(header[0]);
+        b[0] = 66;
+        emit(b[0]);
+    }
+}
+```
 
 `emit(65);` writes a single byte, `A`, without a newline. Values above 255
 fail the runtime range check. `--verify` requires the value to fit for every
@@ -301,6 +323,14 @@ to `Found`. It cannot read `entry.value.count` because `T` promises no
 fields. Comparing two `T` values directly also fails because a caller could
 pass `Option<u8>`, which requires `match`. The compiler checks the declaration
 even if no caller uses it.
+
+Repeated uses of the same declaration with the same type arguments share
+one specialization per parse. `GILT_SPECIALIZATION_LIMIT` accepts 1 through
+256. It limits concrete instances and declaration checks separately. The
+combined limit remains 256. When a new instance would exceed either limit,
+the diagnostic shows the expansion chain at the use that requested it.
+`GILT_PROFILE` reports `parse.specializations` for concrete records, enums
+and functions, summed across parses.
 
 Use generics in `gilt samples`. Symbolic proofs, exports and the standalone
 compiler do not support generic functions.
@@ -607,6 +637,10 @@ precedence. Edition 1 sources remain independent.
 In `.gilt` and `.proof` files, definitions, references and hover follow
 functions, parameters and match payloads. Hover shows the function signature
 or the type of the binding. Each match arm has its own payload scope.
+Hover over an integer type to see its source spelling, canonical name and
+range. For example, `uint8` shows `uint8: u8 (0 through 255)`.
+`textDocument/semanticTokens/full` marks scalar types in pure declarations.
+An identifier such as a parameter named `byte` keeps its own binding.
 The server uses the first UTF-8, UTF-16 or UTF-32 position encoding the client
 offers. It defaults to UTF-16. With `--features editor`, document symbols,
 definitions, references and hover can survive an incomplete declaration. Navigation
