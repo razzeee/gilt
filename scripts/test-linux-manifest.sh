@@ -57,17 +57,43 @@ mv "$work/response.gilt" "$root/bootstrap/"
 touch "$root/unexpected"
 reject "unexpected: unexpected"
 rm "$root/unexpected"
+
+candidate="$work/$(basename "$archive")"
+reject_write() {
+    if python3 scripts/linux_manifest.py write "$candidate" "$root" 2>"$work/error"; then
+        echo "Approved $1" >&2
+        exit 1
+    fi
+    grep -F "$1" "$work/error"
+}
+touch "$root/bootstrap/private-trial.json"
+(cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+reject "bootstrap/private-trial.json: unexpected"
+reject_write "bootstrap/private-trial.json: unexpected"
+rm "$root/bootstrap/private-trial.json"
+reject_write "bootstrap/private-trial.json: unexpected"
+cp "$root/gilt" "$work/"
+reject_compiler_path() {
+    cp "$work/gilt" "$root/"
+    printf '\0%s\0' "$1" >> "$root/gilt"
+    (cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
+    reject_write "gilt: machine path"
+    reject "gilt: machine path"
+}
+reject_compiler_path "/home/builder/private checkout/src/main.rs"
+reject_compiler_path "/srv/ci/runner42/gilt/src/main.rs"
+reject_compiler_path "/opt/buildbot/gilt/src/main.rs"
+reject_compiler_path "/custom volume/runner/artifacts/output"
+CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache"
+CARGO_HOME=/srv/ci/runner42/cargo reject_compiler_path "/srv/ci/runner42/cargo"
+CARGO_HOME=/builder-cache reject_compiler_path "/builder-cache/registry"
+mv "$work/gilt" "$root/"
 cp "$root/unions.gilt" "$work/"
 printf X | dd of="$root/unions.gilt" conv=notrunc status=none
 reject "unions.gilt: sha256"
 mv "$work/unions.gilt" "$root/"
 printf '#!/bin/sh\necho "gilt 999.0.0"\n' > "$root/gilt"
 reject "gilt: sha256"
-candidate="$work/$(basename "$archive")"
 cp "$archive" "$candidate"
-if python3 scripts/linux_manifest.py write "$candidate" "$root" 2>"$work/error"; then
-    echo "Accepted a compiler with the wrong version" >&2
-    exit 1
-fi
-grep -qF "gilt --version: expected gilt " "$work/error"
+reject_write "gilt --version: expected gilt "
 grep -F "got gilt 999.0.0" "$work/error"
