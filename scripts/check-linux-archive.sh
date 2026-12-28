@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{bin,cc,checkout,archive}
 tar -xzf "${1:?pass the Linux archive}" -C "$work/archive"
 cd "$(dirname "$0")/.."
+python3 scripts/check_linux_offline.py "$work"/archive/gilt-*/
 git archive HEAD bootstrap src/runtime.c src/native_io.c examples/transfer.{proof,contracts.json} |
     tar -xf - -C "$work/checkout"
 mv "$work/checkout/examples/"transfer.* "$work/"

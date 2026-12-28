@@ -29,6 +29,13 @@ assert "libc.so.6" in manifest["runtime"]["libraries"]
 minimum = tuple(map(int, manifest["runtime"]["glibc_min"].split(".")))
 assert (2, 0) <= minimum <= tuple(map(int, platform.libc_ver()[1].split(".")))
 assert "z3" in manifest["prerequisites"]["prove"]
+prerequisites = manifest["prerequisites"]
+assert prerequisites["help_skills_samples"] == []
+assert prerequisites["native"] == ["z3", "gcc", "as", "ld", "libc development files"]
+assert prerequisites["native_llvm"] == ["z3", "clang", "ld", "libc development files"]
+for target in ("linux_x86_64_direct", "web", "wasm"):
+    assert prerequisites[target] == ["z3"], target
+assert prerequisites["run_web_and_wasm_examples"] == ["node"]
 with tarfile.open(archive) as tar:
     files = manifest["entries"].copy()
     for driver in ("bootstrap/driver.c", "bootstrap/driver.gilt"):
