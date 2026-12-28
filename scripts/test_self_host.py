@@ -2500,8 +2500,11 @@ process.on('beforeExit', () => {
         expected = "".join(f"{answer}\n" for _, answers in cases for answer in answers)
         for name, tool in [("standalone", self.tool), ("production", reference)]:
             out = self.work / name
-            run(tool, "build", scalar, "--baseline", baseline, "--out", out, check=True)
-            self.assertEqual(run(out / "program", input=inputs, check=True).stdout, expected)
+            targets = NATIVE_WEB if tool == self.tool and MISSING else (*NATIVE_WEB, "--target", "wasm")
+            run(tool, "build", scalar, "--baseline", baseline, *targets, "--out", out, check=True)
+            if "wasm" in targets:
+                self.assertTrue((out / "program.wasm").is_file())
+            self.check_transfer_exports(out, inputs, expected, [None, None, "eligible", "debit", "credit"])
 
     def test_modular_contracts(self):
         weak = ("fn left() -> u8 ensures result <= 1; { 0 } "
@@ -3007,13 +3010,16 @@ process.on('beforeExit', () => {
 
     def check_transfer(self, out):
         inputs, answers = self.transfer_cases()
+        self.check_transfer_exports(out, inputs, answers, ["can_transfer", "debit", "credit", "transfer_laws"])
+
+    def check_transfer_exports(self, out, inputs, answers, names):
         self.assertEqual(run(out / "program", input=inputs, check=True).stdout, answers)
         js = """
         import {readFileSync,existsSync} from 'node:fs';
         import * as app from './program.mjs';
         const wasm = existsSync('program.wasm') &&
           (await WebAssembly.instantiate(readFileSync('program.wasm'))).instance.exports;
-        const names = ['can_transfer','debit','credit','transfer_laws'];
+        const names = JSON.parse(process.argv[1]);
         for(const row of readFileSync(0,'utf8').trim().split('\\n')){
           const [i,x,y,n,auth] = row.split(' ').map(BigInt);
           const name = names[i];
@@ -3023,7 +3029,8 @@ process.on('beforeExit', () => {
           console.log(String(value));
         }
         """
-        output = run("node", "--input-type=module", "-e", js, cwd=out, input=inputs, check=True)
+        output = run("node", "--input-type=module", "-e", js, json.dumps(names),
+                     cwd=out, input=inputs, check=True)
         self.assertEqual(output.stdout, answers)
 
     def test_tail_induction_and_simultaneous_updates(self):

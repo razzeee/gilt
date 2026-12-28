@@ -85,7 +85,11 @@ def main():
                     report["counterexample"] = {**case, "field": field}
                     raise ValueError(f"Unexpected transfer.{field}")
             report["cases_checked"] += 1
-        report["execution"] = "passed"
+        if args.compiler == "standalone":
+            report["execution"] = "unsupported"
+            report["error"] = "The standalone compiler cannot export TransferResult. Check the module's origin."
+        else:
+            report["execution"] = "passed"
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         report["error"] = str(error)
     print(json.dumps(report))

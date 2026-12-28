@@ -43,7 +43,8 @@ fn javascript_transfer_evidence_matches_the_runtime_module() {
     assert_eq!(evidence["cases_checked"], 8);
     assert_eq!(evidence["compiler"], "production");
     assert_eq!(evidence["standalone"]["status"], "not-run");
-    let labeled = check(&module, &["--compiler", "standalone"], true);
+    let labeled = check(&module, &["--compiler", "standalone"], false);
+    assert_eq!(labeled["execution"], "unsupported");
     assert_eq!(labeled["artifact_sha256"], evidence["artifact_sha256"]);
     assert_eq!(labeled["cases_checked"], 8);
 

@@ -87,7 +87,9 @@ cargo build --locked --bin gilt
 python3 -m unittest scripts.test_self_host.SelfHost.test_transfer_policy_on_both_compilers
 ```
 
-The artifact checkers run the supplied bytes. They report the standalone
+The test calls native, JavaScript and Wasm exports. Install Clang and
+`wasm-ld` to include standalone Wasm. The artifact checkers run the
+supplied bytes. They report the standalone
 compiler as `not-run` because they do not compile the source.
 
 Run this example in a trusted checkout on Linux x86-64 with Python 3, GCC,
