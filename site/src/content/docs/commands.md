@@ -166,9 +166,12 @@ fn adjust(reading: i8, delta: i8) -> i8
 ```
 
 The check considers all 65,536 pairs and verifies the 49,152 whose sum
-fits `i8`. Remove the lower bound and the first failure is -128 plus -128.
-`int8` names the same type as `i8`. Symbolic proofs and compiled targets
-reject signed bytes and unary minus.
+fits `i8`. Run `gilt prove adjust.gilt` to prove that the guard admits
+inputs and that every admitted sum fits `i8`. Remove the lower bound and
+run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
+-128. The contract can compute -256, but the body overflows on that pair.
+`int8` names the same type
+as `i8`. Compiled targets reject signed bytes and unary minus.
 
 ## Verify against a reviewed revision
 
