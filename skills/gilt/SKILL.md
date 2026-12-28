@@ -25,7 +25,9 @@ directories. Run `second/gilt prove examples/transfer.proof --baseline
 examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
-named examples without Node, Z3 or external compilers. It checks only
+named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
+`second/gilt-driver samples examples/transfer.proof` also runs without a
+shell. Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. Use the production compiler for exhaustive
 single-file checks. The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
@@ -333,6 +335,8 @@ For a web-only build, put these declarations in `bindings.gilt`:
 ```gilt
 string join = concat;
 string same = equal;
+string count = length;
+string part = slice;
 ```
 
 ```sh
@@ -342,12 +346,57 @@ node --input-type=module -e 'import {join,same} from "./app/program.mjs";
   console.log(same(join("e", "\u0301\0🦊"), "e\u0301\0🦊"))'
 ```
 
-This prints `true`. Each export takes exactly two JavaScript strings and
-throws `TypeError` for other values or unpaired surrogates. `concat` preserves
+This prints `true`. `join` and `same` take two JavaScript strings. All four
+exports throw `TypeError` for wrong argument types, wrong argument counts or
+unpaired surrogates. `concat` preserves
 empty strings and embedded zeroes. `equal` compares Unicode scalar sequences
 without normalization, so `"é"` and `"e\u0301"` differ. The manifest lists
 these exports under `runtime_only_strings`. The proof covers the scalar
 policy alone.
+
+`count(text)` returns a `bigint` in Unicode scalars. `part(text, start, end)`
+uses zero-based `bigint` scalar indices and excludes `end`. It throws
+`RangeError` unless `0 <= start <= end <= count(text)`. A combining mark
+counts separately, and a UTF-16 surrogate pair counts once.
+
+To prove a two-scalar limit, save this policy as `policy.gilt`:
+
+```gilt
+fn fits(n: u64) -> bool ensures result == (n <= 2); { n < 3 }
+```
+
+```sh
+gilt baseline policy.gilt --out base
+gilt build policy.gilt --baseline base --target web --view bindings.gilt --out limit
+node --input-type=module -e 'import {count,part,fits} from "./limit/program.mjs";
+  const text = "🦊e\u0301";
+  console.log(fits(count(text)), part(text, 0n, 1n))'
+```
+
+This prints `false 🦊`. The solver checks `fits` for every `u64`. Call the
+string exports in JavaScript. They are unavailable in gilt contracts.
+
+To decode a flat JSON object, add this declaration to the same web-only
+bindings file before building:
+
+```gilt
+json decodeHit = { title: string, active: bool, rank: u8, id: u64 };
+```
+
+```js
+import {decodeHit} from "./app/program.mjs";
+const hit = decodeHit('{"title":"東京","active":true,"rank":2,"id":"18446744073709551615"}');
+console.log(hit.id === 18446744073709551615n);
+```
+
+Pass the original JSON text so the decoder can detect duplicate keys.
+Every field is required. Unknown keys, invalid JSON, unpaired surrogates
+and type mismatches throw `TypeError` before the decoder returns a record.
+Use a JSON integer literal from `0` through `255` for `u8`. Encode `u64`
+as a decimal string from `"0"` through `"18446744073709551615"` with ASCII
+digits, no sign and no leading zeroes. Both integer types become `bigint`.
+The example prints `true`. The returned record is frozen. The manifest lists
+these decoders under `runtime_only_json`. The solver does not verify decoding.
 
 ## Incremental type checks
 

@@ -75,6 +75,96 @@ fn host_executable_is_the_default() {
 }
 
 #[test]
+fn browser_json_rejects_malformed_declarations_before_emission() {
+    let program = syntax::parse("fn keep(x: u8) -> u8 { x }").unwrap();
+    for bad in [
+        "json keep = { id: u64 };",
+        "json decode = { id: u64, id: string };",
+        "json decode = { id: number };",
+        "json decode = { };",
+        "json decode = { id: u64,",
+    ] {
+        let error = web::views(&program, bad).unwrap_err();
+        assert!(error.contains("at byte"), "{bad}: {error}");
+    }
+    assert!(web::view_module(&program, "json decode = { id: u64 };", false).is_err());
+}
+
+#[test]
+#[ignore = "requires Z3 and Node"]
+fn browser_json_decodes_exact_immutable_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let view = temp.path().join("bindings.gilt");
+    fs::write(
+        &view,
+        "json decodeHit = { title: string, active: bool, rank: u8, id: u64 };",
+    )
+    .unwrap();
+    let out = temp.path().join("app");
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .args([
+            "build",
+            "examples/transfer.proof",
+            "--baseline",
+            "examples/transfer.contracts.json",
+            "--target",
+            "web",
+        ])
+        .arg("--view")
+        .arg(view)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(out.join("build.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["runtime_only_json"],
+        serde_json::json!(["decodeHit"])
+    );
+    let result = Command::new("node")
+        .current_dir(out)
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import assert from 'node:assert/strict';
+            import {decodeHit} from './program.mjs';
+            const text = String.raw` { "id":"18446744073709551615","rank":255,
+              "active":true,"title":"東京\ud83e\udd8a\u0000\""} `;
+            const hit = decodeHit(text);
+            assert.deepEqual(hit, {title:'東京🦊\0"', active:true, rank:255n, id:18446744073709551615n});
+            assert(Object.isFrozen(hit));
+            assert.deepEqual(decodeHit('{"title":"","active":false,"id":"0","rank":0}'),
+              {title:'', active:false, rank:0n, id:0n});
+            let state = hit;
+            const reject = input => {
+              assert.throws(() => { state = decodeHit(input); }, TypeError);
+              assert.equal(state, hit);
+            };
+            const prefix = '{"title":"new","rank":1,"active":false,';
+            for (const id of ['"18446744073709551616"', '"01"', '"-1"', '"+1"', '"1.0"',
+                              '"1e2"', '" 1"', '1', '9007199254740993', 'null'])
+              reject(prefix + '"id":' + id + '}');
+            for (const extra of ['"id":"3",', '"\\u0069d":"3",', '"unknown":1,',
+                                 '"__proto__":{},', '"constructor":true,'])
+              reject(prefix + extra + '"id":"2"}');
+            for (const rank of ['256', '-1', '01', '"1"', '1e0', '1.00000000000000001'])
+              reject(text.replace('255', rank));
+            for (const bad of [null, {}, '[]', '{}', text + 'null', text.trim() + '\u00a0',
+                               text.replace('"active":true,', ''), text.replace('true', '"true"'),
+                               text.replace('東京', '\\ud800'), text.replace('東京', '\udfff'),
+                               text.replace('東京', '\\x41'), text.replace('}', ',}')])
+              reject(bad);
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 #[ignore = "requires Z3 and Node"]
 fn browser_strings_preserve_scalar_sequences() {
     let temp = tempfile::tempdir().unwrap();
@@ -135,6 +225,95 @@ fn browser_strings_preserve_scalar_sequences() {
                 assert.throws(() => op('\ud800', '\udc00'), TypeError);
                 assert.throws(() => op('x', 'y', 'z'), TypeError);
             }
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+#[ignore = "requires Z3 and Node"]
+fn browser_string_length_drives_a_proved_policy() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(temp.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let policy = "fn fits(n:u64)->bool ensures result == (n <= 2); { n < 3 }";
+    let file = temp.path().join("policy.gilt");
+    fs::write(&file, policy).unwrap();
+    assert!(
+        run(&["baseline", "policy.gilt", "--out", "base"])
+            .status
+            .success()
+    );
+    fs::write(
+        temp.path().join("bindings.gilt"),
+        "string count = length;\nstring part = slice;",
+    )
+    .unwrap();
+    let build = || {
+        run(&[
+            "build",
+            "policy.gilt",
+            "--baseline",
+            "base",
+            "--target",
+            "web",
+            "--view",
+            "bindings.gilt",
+            "--out",
+            "app",
+        ])
+    };
+    let unsupported = policy.replace("(n <= 2)", "part(n, 0, 1)");
+    fs::write(&file, &unsupported).unwrap();
+    let invalid = build();
+    assert!(!invalid.status.success());
+    let report: Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    let diagnostic = &report["diagnostics"][0];
+    let start = diagnostic["start"].as_u64().unwrap() as usize;
+    let end = diagnostic["end"].as_u64().unwrap() as usize;
+    assert_eq!(&unsupported[start..end], "part(n, 0, 1)");
+    fs::write(&file, policy.replace("n < 3", "n < 4")).unwrap();
+    let rejected = build();
+    assert!(!rejected.status.success());
+    let report: Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["counterexample"]["n"], 3);
+    assert!(!temp.path().join("app").exists());
+    fs::write(&file, policy).unwrap();
+    let built = build();
+    assert!(built.status.success(), "{built:?}");
+    let result = Command::new("node")
+        .current_dir(temp.path())
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import assert from 'node:assert/strict';
+            import {count, fits, part} from './app/program.mjs';
+            assert.equal(count(''), 0n);
+            assert.equal(count('🦊'), 1n);
+            assert.equal(count('e\u0301\0🦊'), 4n);
+            assert.equal(fits(count('🦊東')), true);
+            assert.equal(fits(count('🦊e\u0301')), false);
+            assert.throws(() => count('\ud800'), TypeError);
+            assert.throws(() => count('a', 'b'), TypeError);
+            const text = 'e\u0301\0🦊東京';
+            assert.equal(part(text, 1n, 4n), '\u0301\0🦊');
+            assert.equal(part(text, 4n, 6n), '東京');
+            assert.equal(part(text, 6n, 6n), '');
+            assert.equal(part('', 0n, 0n), '');
+            for (const [start, end] of [[-1n, 1n], [2n, 1n], [3n, 7n], [7n, 7n], [0n, 2n**64n]]) {
+                assert.throws(() => part(text, start, end), RangeError);
+            }
+            assert.throws(() => part('a\ud800', 0n, 1n), TypeError);
+            assert.throws(() => part(text, 0, 1), TypeError);
+            assert.throws(() => part(text, 0n), TypeError);
         "#,
         ])
         .output()
