@@ -118,11 +118,11 @@ static int ancestors(const char *path, const char *manifest, const char *boundar
     for (;;) {
         if (snprintf(entry, sizeof entry, "%s/%s", dir, manifest) >= (int)sizeof entry) return 3;
         if (!stat(entry, &st)) {
-            if (S_ISREG(st.st_mode) && dprintf(output, "M%s\n", dir) < 0) return 3;
+            if (S_ISREG(st.st_mode)) return dprintf(output, "M%s\n", dir) < 0 ? 3 : 0;
         } else if (errno != ENOENT) return 3;
         if (snprintf(entry, sizeof entry, "%s/%s", dir, boundary) >= (int)sizeof entry) return 3;
         if (!stat(entry, &st)) {
-            if (dprintf(output, "G%s\n", dir) < 0) return 3;
+            return dprintf(output, "G%s\n", dir) < 0 ? 3 : 0;
         } else if (errno != ENOENT) return 3;
         if (!strcmp(dir, "/")) return 0;
         char *slash = strrchr(dir, '/');

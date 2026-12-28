@@ -2040,6 +2040,46 @@ process.on('beforeExit', () => {
             self.assertEqual(failed.returncode, 2)
             self.assertEqual(failed.stderr, f"gilt: {source}: example execution failed or timed out\n")
 
+    def test_project_discovery_stops_at_first_marker(self):
+        driver = self.tool.with_name("gilt-driver")
+        root = self.work / "project"
+        env = {"PATH": ""}
+        run(driver, "init", root, env=env, check=True)
+        (self.work / "gilt.json").symlink_to("gilt.json")
+        (root / ".git").symlink_to(".git")
+        result = run(driver, "check", cwd=root / "src", env=env)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, "passed  types  src/main.gilt\ncheck: passed\n", ""))
+        (root / ".git").unlink()
+        (root / ".git").mkdir()
+        (root / "gilt.json").unlink()
+        blocked = run(driver, "check", "--json", cwd=root / "src", env=env)
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("no gilt.json found", json.loads(blocked.stdout)["results"][0]["detail"])
+
+    def test_project_check_json_before_file_selects_types(self):
+        driver = self.tool.with_name("gilt-driver")
+        env = {"PATH": ""}
+        run(driver, "init", cwd=self.work, env=env, check=True)
+        (self.work / "tests/broken.proof").write_text("fn f(x:u8)->bool { x }\n")
+        result = run(driver, "check", "--json", "src/main.gilt", cwd=self.work, env=env)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout)["results"], [
+            {"phase": "types", "id": "src/main.gilt", "status": "passed"}])
+        legacy = run(driver, "check", "src/main.gilt", "--json", cwd=self.work, env=env)
+        self.assertEqual(legacy.returncode, 2)
+        self.assertIn("exhaustive check unavailable", json.loads(legacy.stdout)["results"][0]["detail"])
+
+    def test_project_init_requires_immediate_edition_value(self):
+        driver = self.tool.with_name("gilt-driver")
+        result = run(driver, "init", "--edition", "--json", "1", "demo",
+                     cwd=self.work, env={"PATH": ""})
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.assertEqual((result.returncode, result.stderr), (2, ""))
+        self.assertEqual(json.loads(result.stdout)["results"], [
+            {"phase": "command", "id": "init", "status": "error",
+             "detail": "--edition requires a value"}])
+
     def test_gilt_project_driver(self):
         for backend in ("c", "direct"):
             stage = self.work / backend
@@ -2121,18 +2161,21 @@ process.on('beforeExit', () => {
         driver = self.tool.with_name("gilt-driver")
         expected = self.work / "reference"
         root = self.work / "standalone"
-        for tool, directory in ((reference, expected), (driver, root)):
+        fixtures = ((reference, expected), (driver, root))
+        for tool, directory in fixtures:
             directory.mkdir()
             run(tool, "init", cwd=directory, env={"PATH": ""}, check=True)
         for path in expected.rglob("*"):
             if path.is_file():
                 self.assertEqual((root / path.relative_to(expected)).read_bytes(), path.read_bytes())
         for body in ("x == 7", "x", "x == 7"):
-            (root / "tests/legacy.proof").write_text(f"fn f(x:u8)->bool {{\n    {body}\n}}\n")
-            for args in ((), ("--json",), ("--jsonl",), ("../tests/legacy.proof", "--jsonl")):
+            for _, directory in fixtures:
+                (directory / "tests/legacy.proof").write_text(f"fn f(x:u8)->bool {{\n    {body}\n}}\n")
+            for args in ((), ("--json",), ("--jsonl",), ("../tests/legacy.proof", "--jsonl"),
+                         ("--json", "main.gilt")):
                 results = []
-                for tool in (reference, driver):
-                    result = run(tool, "check", *args, cwd=root / "src", env={"PATH": ""})
+                for tool, directory in fixtures:
+                    result = run(tool, "check", *args, cwd=directory / "src", env={"PATH": ""})
                     output = result.stdout
                     if args:
                         output = [json.loads(row) for row in output.splitlines()]
