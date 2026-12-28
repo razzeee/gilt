@@ -97,6 +97,27 @@ versioned edits in one transaction. Preview the changes before applying
 them. If rename is unavailable, inspect references manually. The server
 leaves trusted contracts and examples unchanged. Review those separately.
 
+## Replay a stale search response
+
+Run `gilt history examples/search-history.gilt` in the gilt checkout with
+the production compiler. Use `--json` or `--jsonl` for a single summary.
+The interpreter starts idle at epoch zero. A start while idle assigns
+the next ticket. Cancellation leaves its response pending. Each pending
+ticket can respond once, in any order.
+
+The file supplies two functions with parameters `(epoch: u64, active: bool,
+ticket: u64)` and a `bool` result. Only the active request's own response
+should publish results and end that request. Try changing `publish` to
+return `active`, or `keep_active` to return `false`. Each change fails on
+`start 1, cancel 1, start 2, respond 1`. The old response must leave request
+2 active without publishing anything. Restore the original body and rerun
+the command to replay the same events.
+
+A pass covers six histories through four events. Each depth cutoff leaves
+longer histories unchecked. This cannot prove induction over arbitrary
+states. The model has no scheduler or delivery deadline, so it cannot
+establish fairness or eventual completion.
+
 ## Replay a Boolean contract offline
 
 The Rust compiler can check a single call-free Boolean function without
