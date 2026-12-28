@@ -1654,6 +1654,28 @@ before reporting them. It allows 100 ms for diagnostics and buffered output
 to finish. If a pipe stays full, the program exits with status 2 and can
 lose diagnostics or output still in its buffer.
 
+### Replay a cooperative task schedule
+
+Build a separate test executable from the C file in the `timed` example:
+
+```sh
+gcc -DGILT_TASK_TRACE=256 timed/program.c -o timed-trace
+GILT_TASK_RECORD=run.trace ./timed-trace
+GILT_TASK_REPLAY=run.trace ./timed-trace
+```
+
+Recording requires a new file. The trace stores clock readings and errors,
+effective deadlines, task creation and execution order, yields, wakeups and
+terminal outcomes. Task IDs start at zero and follow spawn order across
+scopes. Task arguments and results stay out of the file.
+
+Replay runs the program again with the recorded clock. Supply the same
+inputs and use isolated test data because output and other effects can
+happen again. Replay checks each scheduling decision and reports the first
+mismatch by event number, starting at one. Trace errors exit with status 3.
+Reaching the 256-event limit marks this trace incomplete. Replay rejects
+incomplete files, including files missing the final `complete` line.
+
 ### Run a numeric loop without GCC
 
 On Linux x86-64, the Cargo compiler can build a numeric `program` directly.
