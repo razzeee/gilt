@@ -2,7 +2,11 @@ use std::{fs, process::Command};
 
 fn run(body: &str) -> std::process::Output {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tasks.gilt"), format!("program {{ {body} }}")).unwrap();
+    fs::write(
+        dir.path().join("tasks.gilt"),
+        format!("program {{ {body} }}"),
+    )
+    .unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir.path())
         .args(["runtime", "tasks.gilt", "--out", "out"])
@@ -18,37 +22,46 @@ fn run(body: &str) -> std::process::Output {
 
 #[test]
 fn join_runs_the_child_once_with_its_original_input() {
-    let result = run(
-        "let n = 40;
+    let result = run("let n = 40;
          scope {
              spawn answer(x = n) { write(x); return x + 2; }
              n = 1;
              write(n);
              let value = join(answer);
              print(value);
-         }",
-    );
+         }");
     assert!(result.status.success(), "{result:?}");
     assert_eq!(result.stdout, b"14042\n");
 }
 
 #[test]
 fn cleanup_drains_unjoined_children_in_creation_order_before_parent_continues() {
-    let result = run(
-        "let i = 0;
+    let result = run("let i = 0;
          while i < 2 {
              scope {
                  spawn z(x = i) { write(x); return x; }
                  spawn a(y = i + 2) { write(y); return y; }
                  i = i + 1;
-                 if i == 1 { leave; }
+                 if i == 2 { return; }
                  write(9);
              }
              print(i);
-         }",
-    );
+         }");
     assert!(result.status.success(), "{result:?}");
-    assert_eq!(result.stdout, b"021\n9132\n");
+    assert_eq!(result.stdout, b"9021\n13");
+}
+
+#[test]
+fn task_scopes_require_runtime_checks_and_limit_admission() {
+    let child = "spawn h(x = 1) { return x; }";
+    let source = format!("program {{ scope {{ {child} }} }}");
+    let error = gilt::runtime::verify(&source).unwrap_err();
+    assert!(error.message.contains("task scopes"), "{error:?}");
+    let children = (0..65)
+        .map(|i| format!("spawn h{i}(x = {i}) {{ return x; }}"))
+        .collect::<String>();
+    let error = gilt::runtime::emit(&format!("program {{ scope {{ {children} }} }}")).unwrap_err();
+    assert!(error.message.contains("64 children"), "{error:?}");
 }
 
 #[test]
@@ -81,9 +94,8 @@ fn handles_cannot_escape_or_be_consumed_twice() {
         ("} let n = join(h);", "handle's task scope"),
         ("if 1 { let n = join(h); } }", "handle's task scope"),
     ] {
-        let source = format!(
-            "program {{ let saved = 0; scope {{ spawn h(x = 1) {{ return x; }} {tail} }}"
-        );
+        let source =
+            format!("program {{ let saved = 0; scope {{ spawn h(x = 1) {{ return x; }} {tail} }}");
         let error = gilt::runtime::emit(&source).unwrap_err();
         assert!(error.message.contains(expected), "{error:?}");
         assert_eq!(&source[error.start..error.end], "h");

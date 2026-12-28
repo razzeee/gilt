@@ -326,24 +326,26 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         } else {
             ""
         },
-        if p.tasks.used() { "#define GILT_TASKS\n" } else { "" },
-        if p.uses_json {
+        if p.tasks.used {
+            "#define GILT_TASKS\n"
+        } else {
+            ""
+        },
+        if p.uses_json || p.tasks.used {
+            let json = if p.uses_json {
+                include_str!("json.c")
+            } else {
+                ""
+            };
             include_str!("runtime.c").replace(
                 "int main(",
-                &format!("{}\nint main(", include_str!("json.c")),
+                &format!("{json}\n{}int main(", p.tasks.functions),
             )
         } else {
             include_str!("runtime.c").into()
         },
         body.code
     );
-    if p.tasks.used() {
-        body.code = body.code.replacen(
-            "int main(",
-            &format!("{}\nint main(", p.tasks.functions),
-            1,
-        );
-    }
     Ok(body)
 }
 
@@ -479,9 +481,6 @@ impl Parser<'_> {
         if self.peek() == "scope" && self.tokens[self.i + 1].text == "{" {
             return self.task_scope();
         }
-        if self.peek() == "leave" && self.tokens[self.i + 1].text == ";" {
-            return self.leave_scope();
-        }
         if self.in_scope() && matches!(self.peek(), "files" | "document" | "lines" | "matching") {
             return Err(self.error("input readers cannot run inside a task scope"));
         }
@@ -509,7 +508,12 @@ impl Parser<'_> {
             for view in self.views.values_mut() {
                 view.owner_access = None;
             }
-            return Ok(("return fflush(stdout)!=0;".into(), Step::Return));
+            let cleanup = if self.in_scope() {
+                "drain_tasks();"
+            } else {
+                ""
+            };
+            return Ok((format!("{cleanup}return fflush(stdout)!=0;"), Step::Return));
         }
         if self.eat("while") || self.eat("if") {
             let cond = self.expr(1)?;

@@ -5,13 +5,7 @@ pub(super) struct Tasks {
     pub(super) functions: String,
     pub(super) handles: BTreeMap<String, (usize, bool)>,
     depth: Option<usize>,
-    label: usize,
-}
-
-impl Tasks {
-    pub(super) fn used(&self) -> bool {
-        self.label != 0
-    }
+    pub(super) used: bool,
 }
 
 impl Parser<'_> {
@@ -20,7 +14,7 @@ impl Parser<'_> {
             return Err(self.error("task scopes cannot nest or run inside input readers"));
         }
         self.i += 1;
-        self.tasks.label = self.i;
+        self.tasks.used = true;
         self.tasks.depth = Some(self.depth + 1);
         let body = self.block()?;
         self.tasks.depth = None;
@@ -30,16 +24,8 @@ impl Parser<'_> {
 
     pub(super) fn finish_scope(&self, code: &mut String) {
         if self.tasks.depth == Some(self.depth) {
-            code.push_str(&format!("drain_{}: drain_tasks();\n", self.tasks.label));
+            code.push_str("drain_tasks();\n");
         }
-    }
-
-    pub(super) fn leave_scope(&mut self) -> Parsed<(String, Step)> {
-        if self.tasks.depth.is_none() {
-            return Err(self.error("leave requires a task scope"));
-        }
-        self.i += 2;
-        Ok((format!("goto drain_{};", self.tasks.label), Step::Task))
     }
 
     pub(super) fn in_scope(&self) -> bool {
