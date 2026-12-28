@@ -154,8 +154,9 @@ build for projects, editor support and verified imperative programs.
 
 ### Package the Linux compiler
 
-On GNU/Linux, run `bash scripts/package-linux.sh dist` with Rust, Python 3,
-GNU tar and gzip installed. Use a new directory for each build. The archive
+On GNU/Linux, run `bash scripts/package-linux.sh dist` in a clean Git
+checkout with Rust, Python 3.11 or later, binutils, GNU tar and gzip
+installed. Use a new directory for each build. The archive
 contains the compiler, the standalone bootstrap sources, dependency
 licenses and a union example. To bootstrap offline, install a POSIX shell,
 GCC with binutils and libc development files, GNU coreutils, sed, cmp and
@@ -174,8 +175,22 @@ first/gilt prove unions.gilt
 ```
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
-builds on the same runner before uploading the archive and its checksum.
-The binary uses the host's glibc. Install Z3 separately for `gilt prove`.
+builds on the same runner before uploading the archive, checksum and
+`.tar.gz.json` manifest. The manifest records the compiler host, Rust and
+Cargo versions, Git revision, `Cargo.lock` digest, runtime libraries and
+the minimum glibc version required by the binary's symbols. Install Z3
+separately for `gilt prove`.
+
+To check your own build after extraction, run this in the original checkout
+with the same toolchain:
+
+```sh
+python3 scripts/linux_manifest.py check dist/*.tar.gz dist/gilt-*/
+```
+
+The check compares each extracted entry with the manifest and runs
+`gilt --version`. Only use it with trusted builds. The manifest and checksum
+do not authenticate the publisher.
 
 ### Editor and contributor tools
 

@@ -3,6 +3,9 @@ set -euo pipefail
 
 output=$(realpath -m "${1:?pass a new output directory}")
 cd "$(dirname "$0")/.."
+git diff --quiet HEAD -- || { echo "Package a clean revision" >&2; exit 1; }
+revision=$(git rev-parse HEAD)
+source_dir=$PWD
 host=$(rustc -vV | awk '/^host:/ {print $2}')
 case "$host" in
     *-linux-gnu) ;;
@@ -55,5 +58,11 @@ tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
     -cf - "$name/gilt" "$name/unions.gilt" "$name/bootstrap" "$name/licenses.txt" \
     "$name/COPYRIGHT-library.html" | gzip -n > "$name.tar.gz"
 sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+cd "$source_dir"
+git diff --quiet HEAD -- && [[ $(git rev-parse HEAD) == "$revision" ]] || {
+    echo "Source changed during packaging" >&2
+    exit 1
+}
+python3 scripts/linux_manifest.py write "$work/$name.tar.gz" "$work/$name"
 mkdir "$output"
-mv "$name.tar.gz" "$name.tar.gz.sha256" "$output/"
+mv "$work/$name.tar.gz" "$work/$name.tar.gz.sha256" "$work/$name.tar.gz.json" "$output/"
