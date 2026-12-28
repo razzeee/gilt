@@ -453,6 +453,11 @@ Runtime checks remain.
   to look for two legal results for one input. `multiple` shows both
   results after replay against the contract. `no-pair` leaves existence
   unchecked. Treat `incomplete` as unresolved. Check the body separately.
+  `result_domain: unrestricted` means every typed result is legal for
+  every admitted input. `influence` distinguishes absent parameters
+  from those proved irrelevant to admission and permitted results.
+  Add `--strict` to fail on multiple results or absent or irrelevant
+  parameters. Otherwise these findings are advisory.
 - For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
