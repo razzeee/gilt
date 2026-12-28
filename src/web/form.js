@@ -1,4 +1,5 @@
 function formView(fields) {
+  const htmlNamespace = 'http://www.w3.org/1999/xhtml';
   const controls = {
     input: 'HTMLInputElement',
     textarea: 'HTMLTextAreaElement',
@@ -22,7 +23,7 @@ function formView(fields) {
 
   function isHtml(node) {
     return Object.getOwnPropertyDescriptor(Element.prototype, 'namespaceURI').get.call(node)
-      === 'http://www.w3.org/1999/xhtml';
+      === htmlNamespace;
   }
 
   return function (nodes, values) {
@@ -72,7 +73,7 @@ function formView(fields) {
           throw new TypeError(`expected decoded ${decoder}.${field} list`);
         const value = doc.createDocumentFragment();
         for (const item of items) {
-          const li = doc.createElement('li');
+          const li = doc.createElementNS(htmlNamespace, 'li');
           li.append(doc.createTextNode(item[label]));
           value.append(li);
         }

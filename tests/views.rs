@@ -61,7 +61,7 @@ globalThis.Element = class Element extends Node {
     Object.assign(this, properties);
   }
   get localName() { return this.#tag; }
-  get namespaceURI() { return this.ns ?? 'http://www.w3.org/1999/xhtml'; }
+  get namespaceURI() { return 'ns' in this ? this.ns : 'http://www.w3.org/1999/xhtml'; }
   replaceChildren(fragment) { this.children = fragment.children; }
   setAttribute(k,v) {
     if (!(#tag in this)) throw new TypeError('Illegal invocation');
@@ -158,10 +158,13 @@ assert.equal(nodes.title.textContent, '<img src=x>');
 assert.equal(nodes.notice.role, 'status');
 const ownerDocument = {
   createDocumentFragment: () => ({children: [], append(item) { this.children.push(item); }}),
-  createElement: tag => new Element(tag, {append(text) {
-    this.childNodes = [text];
-    this.textContent = text.data;
-  }}),
+  createElement(tag) { return this.createElementNS('http://www.w3.org/1999/xhtml', tag); },
+  createElementNS(ns, tag) {
+    return new Element(tag, {ns, ownerDocument:this, append(text) {
+      this.childNodes = [text];
+      this.textContent = text.data;
+    }});
+  },
   createTextNode: data => ({nodeType: 3, data})
 };
 const results = new Element('ul', {ownerDocument});
@@ -175,6 +178,10 @@ assert.deepEqual(results.children.map(item => [item.localName, item.childNodes])
 const previous = results.children;
 const snapshot = show(targets);
 assert.deepEqual(snapshot, {results:['<img src=x>', '東京'], notice:'Found'});
+const xml = {...ownerDocument, createElement(tag) { return this.createElementNS(null, tag); }};
+const xmlTargets = {...targets, results:xml.createElementNS('http://www.w3.org/1999/xhtml', 'ol')};
+show(xmlTargets, {...data, notice:'Found'});
+assert.deepEqual(show(xmlTargets), snapshot);
 assert.throws(() => show(targets, snapshot), /results/);
 const ordered = new Element('ol', {
   ownerDocument, children:[new Element('li', {textContent:'😀'.repeat(12)})]
