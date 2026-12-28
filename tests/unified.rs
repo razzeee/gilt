@@ -75,6 +75,96 @@ fn host_executable_is_the_default() {
 }
 
 #[test]
+fn browser_json_rejects_malformed_declarations_before_emission() {
+    let program = syntax::parse("fn keep(x: u8) -> u8 { x }").unwrap();
+    for bad in [
+        "json keep = { id: u64 };",
+        "json decode = { id: u64, id: string };",
+        "json decode = { id: number };",
+        "json decode = { };",
+        "json decode = { id: u64,",
+    ] {
+        let error = web::views(&program, bad).unwrap_err();
+        assert!(error.contains("at byte"), "{bad}: {error}");
+    }
+    assert!(web::view_module(&program, "json decode = { id: u64 };", false).is_err());
+}
+
+#[test]
+#[ignore = "requires Z3 and Node"]
+fn browser_json_decodes_exact_immutable_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let view = temp.path().join("bindings.gilt");
+    fs::write(
+        &view,
+        "json decodeHit = { title: string, active: bool, rank: u8, id: u64 };",
+    )
+    .unwrap();
+    let out = temp.path().join("app");
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .args([
+            "build",
+            "examples/transfer.proof",
+            "--baseline",
+            "examples/transfer.contracts.json",
+            "--target",
+            "web",
+        ])
+        .arg("--view")
+        .arg(view)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(out.join("build.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["runtime_only_json"],
+        serde_json::json!(["decodeHit"])
+    );
+    let result = Command::new("node")
+        .current_dir(out)
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import assert from 'node:assert/strict';
+            import {decodeHit} from './program.mjs';
+            const text = String.raw` { "id":"18446744073709551615","rank":255,
+              "active":true,"title":"東京\ud83e\udd8a\u0000\""} `;
+            const hit = decodeHit(text);
+            assert.deepEqual(hit, {title:'東京🦊\0"', active:true, rank:255n, id:18446744073709551615n});
+            assert(Object.isFrozen(hit));
+            assert.deepEqual(decodeHit('{"title":"","active":false,"id":"0","rank":0}'),
+              {title:'', active:false, rank:0n, id:0n});
+            let state = hit;
+            const reject = input => {
+              assert.throws(() => { state = decodeHit(input); }, TypeError);
+              assert.equal(state, hit);
+            };
+            const prefix = '{"title":"new","rank":1,"active":false,';
+            for (const id of ['"18446744073709551616"', '"01"', '"-1"', '"+1"', '"1.0"',
+                              '"1e2"', '" 1"', '1', '9007199254740993', 'null'])
+              reject(prefix + '"id":' + id + '}');
+            for (const extra of ['"id":"3",', '"\\u0069d":"3",', '"unknown":1,',
+                                 '"__proto__":{},', '"constructor":true,'])
+              reject(prefix + extra + '"id":"2"}');
+            for (const rank of ['256', '-1', '01', '"1"', '1e0', '1.00000000000000001'])
+              reject(text.replace('255', rank));
+            for (const bad of [null, {}, '[]', '{}', text + 'null', text.trim() + '\u00a0',
+                               text.replace('"active":true,', ''), text.replace('true', '"true"'),
+                               text.replace('東京', '\\ud800'), text.replace('東京', '\udfff'),
+                               text.replace('東京', '\\x41'), text.replace('}', ',}')])
+              reject(bad);
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 #[ignore = "requires Z3 and Node"]
 fn browser_strings_preserve_scalar_sequences() {
     let temp = tempfile::tempdir().unwrap();
