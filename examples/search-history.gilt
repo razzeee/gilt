@@ -1,0 +1,9 @@
+fn publish(epoch: u64, active: bool, ticket: u64) -> bool
+{
+    (active && (ticket == epoch))
+}
+
+fn keep_active(epoch: u64, active: bool, ticket: u64) -> bool
+{
+    (active && (ticket != epoch))
+}

@@ -193,6 +193,14 @@ payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 `u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
 
+## Replay search responses
+
+Run `gilt history examples/search-history.gilt --json` with the production
+compiler. It checks `publish` and `keep_active` on responses reachable
+within four events. Read `history` in order and inspect `diagnostic` for
+the failing inputs. A pass covers only the reported event domains and
+depth. It cannot establish induction, fairness or eventual completion.
+
 ## Browser views
 
 Append `--view views.gilt` to `gilt build` for a scalar source when the
