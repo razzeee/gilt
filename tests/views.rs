@@ -8,7 +8,8 @@ fn form_views_preflight_every_field_before_writing() {
     let bindings = dir.path().join("views.gilt");
     fs::write(
         &bindings,
-        "view search = { query: value, busy: disabled, title: text, notice: status };",
+        "view search = { query: value, busy: disabled, title: text, notice: status };
+         view progress = { q: value, notice: status };",
     )
     .unwrap();
     let output = dir.path().join("app");
@@ -34,29 +35,74 @@ fn form_views_preflight_every_field_before_writing() {
             "--input-type=module",
             "-e",
             r#"
-import {search} from './program.mjs';
+import {search, progress} from './program.mjs';
 import assert from 'node:assert/strict';
+globalThis.Node = class Node {
+  #text = '';
+  get textContent() { return this.#text; }
+  set textContent(value) { this.#text = value; }
+};
+globalThis.Element = class Element extends Node {
+  #tag;
+  #value;
+  #disabled;
+  constructor(tag, properties) {
+    super();
+    this.#tag = tag;
+    Object.assign(this, properties);
+  }
+  get localName() { return this.#tag; }
+  get value() { return this.#value; }
+  set value(value) { this.#value = value; }
+  get disabled() { return this.#disabled; }
+  set disabled(value) { this.#disabled = value; }
+  setAttribute(k,v) {
+    if (!(#tag in this)) throw new TypeError('Illegal invocation');
+    this[k] = v;
+  }
+};
+class HTMLTextAreaElement extends Element {
+  #value;
+  set value(value) { this.#value = value; }
+}
+const q = new Element('input', {type:'text', value:'old'});
+for (const notice of [
+  {localName: 'p', textContent: '', setAttribute: Element.prototype.setAttribute},
+  new Element('p')
+]) {
+  if (notice instanceof Element) {
+    Object.defineProperty(notice, 'textContent', {
+      get() { return 'old'; },
+      set: Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    });
+  }
+  assert.throws(() => progress({q, notice}, {q:'changed', notice:'Loading'}), /notice/);
+  assert.equal(q.value, 'old');
+  assert.equal(notice.role, undefined);
+}
 const nodes = {
-  query: {localName: 'input', type: 'search', value: 'old'},
-  busy: {localName: 'button', disabled: false},
-  title: {localName: 'span', textContent: 'Previous'},
-  notice: {localName: 'p', textContent: 'Ready', setAttribute(k,v) { this[k] = v; }}
+  query: new Element('input', {type: 'search', value: 'old'}),
+  busy: new Element('button', {disabled: false}),
+  title: new Element('span', {textContent: 'Previous'}),
+  notice: new Element('p', {textContent: 'Ready'})
 };
 const before = {query: 'old', busy: false, title: 'Previous', notice: 'Ready'};
 const next = {query: '東京😀', busy: true, title: '<img src=x>', notice: 'Loading'};
 assert.deepEqual(search(nodes), before);
-for (const notice of [null, {}, {localName:'p', textContent:''},
-                      Object.freeze({...nodes.notice}), {...nodes.notice, textContent: 0},
-                      {...nodes.notice, localName:'input'},
-                      {...nodes.notice, localName:'script'}]) {
+for (const notice of [new Element('p', {textContent:'', setAttribute: Set.prototype.add}),
+                      null, {}, {localName:'p', textContent:''},
+                      Object.defineProperty(new Element('p'), 'textContent', {value:''}),
+                      new Element('p', {textContent: 0}),
+                      new Element('input', {textContent:''}),
+                      new Element('script', {textContent:''})]) {
   assert.throws(() => search({...nodes, notice}, next), /notice/);
   assert.deepEqual(search(nodes), before);
 }
-assert.throws(() => search({...nodes, query: {...nodes.query, type: 'file'}}, next), /query/);
-assert.throws(() => search({...nodes, query: {...nodes.query, value: '\uDFFF'}}), /query/);
+assert.throws(() => search({...nodes, query: new Element('input', {type: 'file', value:''})}, next), /query/);
+assert.throws(() => search({...nodes, query: new Element('input', {type: 'text', value: '\uDFFF'})}), /query/);
 assert.throws(() => search(nodes, {...next, extra: true}), TypeError);
 assert.throws(() => search({...nodes, title: nodes.notice}, next), /overlap/);
-const container = {...nodes.title, contains: child => child === nodes.query};
+const container = new Element('span', {textContent:'', contains: child => child === nodes.query});
 assert.throws(() => search({...nodes, title: container}, next), /overlap/);
 assert.deepEqual(search(nodes), before);
 for (const invalid of [{busy: 1}, {notice: '\uD800'}, {title: null}]) {

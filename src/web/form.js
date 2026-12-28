@@ -2,8 +2,10 @@ function formView(fields) {
   function writable(node, key) {
     for (let owner = node; owner; owner = Object.getPrototypeOf(owner)) {
       const descriptor = Object.getOwnPropertyDescriptor(owner, key);
-      if (descriptor) return descriptor.set !== undefined ||
-        (descriptor.writable && (owner === node || Object.isExtensible(node)));
+      if (!descriptor) continue;
+      if (owner === node || !descriptor.set) return false;
+      const realm = node.ownerDocument?.defaultView ?? globalThis;
+      return key !== 'textContent' || owner === realm.Node.prototype;
     }
     return false;
   }
@@ -16,7 +18,12 @@ function formView(fields) {
       throw new TypeError('expected one value per form field');
     const operations = fields.map(([field, kind]) => {
       const node = nodes?.[field];
-      const tag = node?.localName;
+      let tag;
+      try {
+        tag = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get.call(node);
+      } catch {
+        throw new TypeError(`invalid ${kind} target for ${field}`);
+      }
       const key = kind === 'text' || kind === 'status' ? 'textContent' : kind;
       const valid = kind === 'value'
         ? tag === 'textarea' || (tag === 'input' && ['text', 'search', 'tel', 'url', 'email', 'password'].includes(node.type))
@@ -26,7 +33,8 @@ function formView(fields) {
       const current = node?.[key];
       const type = kind === 'disabled' ? 'boolean' : 'string';
       if (!valid || typeof current !== type ||
-          (kind === 'status' && typeof node.setAttribute !== 'function') ||
+          (kind === 'status' && node.setAttribute !==
+            (node.ownerDocument?.defaultView?.Element ?? Element).prototype.setAttribute) ||
           (write && !writable(node, key)))
         throw new TypeError(`invalid ${kind} target for ${field}`);
       const value = write ? values[field] : current;
