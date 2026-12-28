@@ -420,6 +420,9 @@ lists. The decoder accepts at most 1048576 UTF-8 bytes, including whitespace.
 On failure, inspect the `TypeError` fields `path`, `expected` and `reason`.
 For example, a second result with a three-scalar title fails at
 `$.results[1].title` with `string` and `scalar limit exceeded`.
+For an unknown key longer than 64 UTF-16 code units, the path gives the
+key's position in the input. For example, `$.results[0][@27:94]` identifies
+the quoted key at `input.slice(27, 94)`.
 
 ## Incremental type checks
 

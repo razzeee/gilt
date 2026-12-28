@@ -161,9 +161,18 @@ fn browser_json_decodes_exact_immutable_records() {
               assert.equal(current, page);
             }
             invalid('{"results":[{},{"title":"secret"}]}', '$.results[1].title', 'string', 'scalar limit exceeded');
+            const escaped = String.raw`\ud83e\udd8a\"`;
+            assert.equal(decodePage(`{"results":[{"title":"${escaped}"}]}`).results[0].title, '🦊"');
+            invalid(`{"results":[{},{"title":"${escaped}\\u0041${'x'.repeat(1000000)}\\q"}]}`,
+              '$.results[1].title', 'string', 'scalar limit exceeded');
             invalid('{"results":[{},{},{},{}]}', '$.results[3]', 'record', 'item limit exceeded');
             invalid('{"results":[{"title":{}}]}', '$.results[0].title', 'string', 'expected JSON string');
             invalid('{"results":[{"title":null,"title":""}]}', '$.results[0].title', 'string', 'duplicate field');
+            const prefix64 = 'a'.repeat(64);
+            invalid(`{"results":[{"title":"🦊", "${prefix64}x":"secret"}]}`,
+              '$.results[0][@27:94]', 'declared field', 'unknown field');
+            invalid(`{"results":[{"title":"🦊",  "${prefix64}y":"secret"}]}`,
+              '$.results[0][@28:95]', 'declared field', 'unknown field');
             invalid('{"results":null}', '$.results', 'list', 'expected list');
             invalid('{"results":[{"rank":null}]}', '$.results[0].rank', 'u8', 'invalid value');
             invalid('{"results":[],"next":[{}]}', '$.next[0].id', 'u64', 'missing field');

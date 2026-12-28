@@ -13,8 +13,15 @@ function jsonDecoder(fields) {
   return function decode(text) {
     if (arguments.length !== 1 || typeof text !== 'string')
       fail('$', 'record', 'expected JSON text');
-    if (text.length > 1048576 || new TextEncoder().encode(text).length > 1048576)
-      fail('$', 'record', 'input byte limit exceeded');
+    let bytes = text.length;
+    if (bytes > 1048576) fail('$', 'record', 'input byte limit exceeded');
+    if (bytes * 3 > 1048576) {
+      for (const scalar of text) {
+        const code = scalar.codePointAt(0);
+        bytes += code < 128 ? 0 : code < 2048 ? 1 : 2;
+        if (bytes > 1048576) fail('$', 'record', 'input byte limit exceeded');
+      }
+    }
     let at = 0;
     function space() {
       while (/[ \t\r\n]/.test(text[at])) at++;
@@ -25,16 +32,30 @@ function jsonDecoder(fields) {
       at += token.length;
       return true;
     }
-    function string(path, expected) {
-      space();
-      const token = /"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"/y;
-      token.lastIndex = at;
-      const match = token.exec(text);
-      if (!match) fail(path, expected, 'expected JSON string');
-      at = token.lastIndex;
-      const value = JSON.parse(match[0]);
-      if (/[\uD800-\uDFFF]/u.test(value)) fail(path, expected, 'invalid Unicode scalar');
-      return value;
+    function string(path, expected, limit = Infinity) {
+      if (!take('"')) fail(path, expected, 'expected JSON string');
+      const start = at - 1;
+      const escape = /["\\/bfnrt]|u([\da-fA-F]{4})/y;
+      let count = 0;
+      let high = false;
+      while (at < text.length && text[at] !== '"') {
+        let unit = text.charCodeAt(at++);
+        if (unit < 32) fail(path, expected, 'expected JSON string');
+        if (unit === 92) {
+          escape.lastIndex = at;
+          const match = escape.exec(text);
+          if (!match) fail(path, expected, 'expected JSON string');
+          at = escape.lastIndex;
+          if (match[1]) unit = parseInt(match[1], 16);
+        }
+        const low = unit >= 0xdc00 && unit <= 0xdfff;
+        if (high !== low) fail(path, expected, 'invalid Unicode scalar');
+        high = unit >= 0xd800 && unit <= 0xdbff;
+        if (!high && ++count > limit) fail(path, expected, 'scalar limit exceeded');
+      }
+      if (high) fail(path, expected, 'invalid Unicode scalar');
+      if (at === text.length) fail(path, expected, 'expected JSON string');
+      return JSON.parse(text.slice(start, ++at));
     }
     function value({type, nullable, fields, limit}, path) {
       if (nullable && take('null')) return null;
@@ -51,15 +72,7 @@ function jsonDecoder(fields) {
         }
         return Object.freeze(items);
       }
-      if (type === 'string') {
-        const result = string(path, type);
-        if (limit !== undefined) {
-          let count = 0;
-          for (const scalar of result)
-            if (++count > limit) fail(path, type, 'scalar limit exceeded');
-        }
-        return result;
-      }
+      if (type === 'string') return string(path, type, limit);
       if (type === 'bool') {
         if (take('true')) return true;
         if (take('false')) return false;
@@ -86,9 +99,14 @@ function jsonDecoder(fields) {
       if (!take('{')) fail(path, 'record', 'expected JSON object');
       if (!take('}')) {
         do {
+          space();
+          const start = at;
           const key = string(path, 'field name');
           const field = schema.get(key);
-          if (!field) fail(`${path}[${JSON.stringify(key.slice(0, 64))}]`, 'declared field', 'unknown field');
+          if (!field) {
+            const location = key.length > 64 ? `@${start}:${at}` : JSON.stringify(key);
+            fail(`${path}[${location}]`, 'declared field', 'unknown field');
+          }
           const child = `${path}.${key}`;
           if (entries.has(key)) fail(child, field.type, 'duplicate field');
           if (!take(':')) fail(child, field.type, 'expected colon');
