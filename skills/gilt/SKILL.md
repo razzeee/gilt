@@ -392,13 +392,39 @@ console.log(hit.id === 18446744073709551615n);
 ```
 
 Pass the original JSON text so the decoder can detect duplicate keys.
-Every field is required. Unknown keys, invalid JSON, unpaired surrogates
+Fields are required by default. Unknown keys, invalid JSON, unpaired surrogates
 and type mismatches throw `TypeError` before the decoder returns a record.
 Use a JSON integer literal from `0` through `255` for `u8`. Encode `u64`
 as a decimal string from `"0"` through `"18446744073709551615"` with ASCII
 digits, no sign and no leading zeroes. Both integer types become `bigint`.
 The example prints `true`. The returned record is frozen. The manifest lists
 these decoders under `runtime_only_json`. The solver does not verify decoding.
+
+Use `list` to bound the number of records and `string` with a limit to
+bound Unicode scalars. For example, add this declaration before building:
+
+```gilt
+json decodePage = { results: list(3, { title: optional nullable string(2) }) };
+```
+
+```js
+import {decodePage} from "./app/program.mjs";
+const {results} = decodePage('{"results":[{},{"title":null},{"title":""}]}');
+console.log(Object.hasOwn(results[0], "title"), results[1].title, results[2].title.length);
+```
+
+This prints `false null 0`. `optional` allows an absent field. `nullable`
+allows an explicit `null`. Use both in that order to allow either. An empty
+string or list stays empty. The decoder freezes each list and record.
+
+Limits range from 1 through 1048576. A declaration can nest up to four
+lists. The decoder accepts at most 1048576 UTF-8 bytes, including whitespace.
+On failure, inspect the `TypeError` fields `path`, `expected` and `reason`.
+For example, a second result with a three-scalar title fails at
+`$.results[1].title` with `string` and `scalar limit exceeded`.
+For an unknown key longer than 64 UTF-16 code units, the path gives the
+key's position in the input. For example, `$.results[0][@27:94]` identifies
+the quoted key at `input.slice(27, 94)`.
 
 ## Incremental type checks
 
@@ -469,6 +495,16 @@ as statements. Both accept unsigned numbers and printable ASCII literals.
 Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
+
+Declare up to 64 parameterless helpers after the import and before the
+first statement: `fn ready() { output.print("ready"); } ready();`.
+Helpers can use `if`, `assert`, versioned output and earlier helpers.
+Verification checks each called helper independently for all numeric
+arguments. Both native backends check for writable stdout before any
+statement if any call path uses the service, including conditional paths.
+Unused helpers add no requirement. Check `required_services` in the report.
+Use the C backend for helper calls. Modules and shared libraries reject
+calls that require stdout.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.

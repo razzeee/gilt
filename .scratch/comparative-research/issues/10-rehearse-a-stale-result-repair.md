@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Preserve historical study protocols and keep new trials disabled.
-- [ ] Deliver an older completion after a new success. A partial fix that passes ordinary ordering must fail the hidden case.
+- [x] Preserve historical study protocols and keep new trials disabled.
+- [x] Deliver an older completion after a new success. A partial fix that passes ordinary ordering must fail the hidden case.

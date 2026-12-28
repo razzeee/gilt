@@ -599,6 +599,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             return Err("expected runtime --out DIRECTORY".into());
         }
         let source = fs::read_to_string(file)?;
+        if let Some(target) = emit.or((backend == Some(true)).then_some("direct"))
+            && let Some(d) = gilt::runtime::unsupported_output(&source, target)
+        {
+            show_diagnostic(file, &source, &d, "error");
+            return Ok(false);
+        }
         if let Some(kind) = emit {
             if kind == "module" && (verify || backend.is_some()) {
                 return Err("runtime --emit module does not support --verify or --backend".into());

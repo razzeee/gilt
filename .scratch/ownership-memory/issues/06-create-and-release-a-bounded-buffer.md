@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check empty and exact-budget creation, initialized bytes and rejection of reads beyond the length.
-- [ ] Force creation failure and early returns. Independent counts show each successful allocation released once and no lost storage.
+- [x] Check empty and exact-budget creation, initialized bytes and rejection of reads beyond the length.
+- [x] Force creation failure and early returns. Independent counts show each successful allocation released once and no lost storage.

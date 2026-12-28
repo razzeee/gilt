@@ -77,6 +77,7 @@ pub fn runtime(
     });
     if !program.imports.is_empty() {
         report["imports"] = program.imports.into();
+        report["required_services"] = program.required_services.into();
     }
     evidence::write(&dir, &mut report, vec![artifact])?;
     fs::rename(dir, out)?;
