@@ -54,8 +54,16 @@ static _Noreturn void fail(const char *msg) {
     for(size_t i=0;i<task_count;i++) {
         Task *task=&tasks[i];
         cancel_task(i);
-        fprintf(stderr,"task %zu: %s\n",i,task->state==SUCCEEDED ? "succeeded" :
-                task->state==FAILED ? "failed" : "cancelled");
+        const char *outcome;
+        switch(task->state) {
+            case SUCCEEDED: outcome="succeeded"; break;
+            case FAILED: outcome="failed"; break;
+            case CANCELLED: outcome="cancelled"; break;
+            default:
+                fprintf(stderr,"gilt: task %zu has no terminal outcome\n",i);
+                exit(2);
+        }
+        fprintf(stderr,"task %zu: %s\n",i,outcome);
     }
 #endif
     exit(2);

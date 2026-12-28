@@ -189,6 +189,20 @@ fn resumed_child_can_fail_after_its_sibling_succeeds() {
 }
 
 #[test]
+fn cancel_helper_and_task_cancellation_can_share_a_scope() {
+    let result = run("import std.v1.output;
+        fn cancel() { output.write(1); }
+        scope {
+            spawn pending(x = 0) { assert(x); return x; }
+            cancel();
+            cancel(pending);
+        }");
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"1");
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
 fn cleanup_skips_cancelled_children_and_resets_the_scope() {
     let result = run("scope {
         spawn skipped(x = 0) { assert(x); return x; }
