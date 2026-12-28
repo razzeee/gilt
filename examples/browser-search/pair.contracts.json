@@ -1,0 +1,319 @@
+{
+  "lowered": {
+    "functions": {
+      "g_finishSource__accepted": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "state__first",
+            "u64"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "source",
+            "u64"
+          ],
+          [
+            "success",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSource__active": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "state__first",
+            "u64"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "source",
+            "u64"
+          ],
+          [
+            "success",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSource__epoch": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "state__first",
+            "u64"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "source",
+            "u64"
+          ],
+          [
+            "success",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "u64"
+      },
+      "g_finishSource__first": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "state__first",
+            "u64"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "source",
+            "u64"
+          ],
+          [
+            "success",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "u64"
+      },
+      "g_finishSource__post": {
+        "ensures": [
+          "(result == (((((result__epoch == state__epoch) && (result__accepted == ((state__active && (ticket == state__epoch)) && (((source == 1) && ((state__first == 0) || (state__first == 2))) || ((source == 2) && ((state__first == 0) || (state__first == 1))))))) && (result__publish == ((result__accepted && success) && (state__first != 0)))) && (result__active == if result__accepted { (success && !(result__publish)) } else { state__active })) && (result__first == if ((result__accepted && success) && (state__first == 0)) { source } else { state__first })))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "state__first",
+            "u64"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "source",
+            "u64"
+          ],
+          [
+            "success",
+            "bool"
+          ],
+          [
+            "result__epoch",
+            "u64"
+          ],
+          [
+            "result__active",
+            "bool"
+          ],
+          [
+            "result__first",
+            "u64"
+          ],
+          [
+            "result__accepted",
+            "bool"
+          ],
+          [
+            "result__publish",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSource__publish": {
+        "ensures": [],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "state__first",
+            "u64"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "source",
+            "u64"
+          ],
+          [
+            "success",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      },
+      "g_finishSource__witness": {
+        "ensures": [
+          "g_finishSource__post(state__epoch, state__active, state__first, ticket, source, success, g_finishSource__epoch(state__epoch, state__active, state__first, ticket, source, success), g_finishSource__active(state__epoch, state__active, state__first, ticket, source, success), g_finishSource__first(state__epoch, state__active, state__first, ticket, source, success), g_finishSource__accepted(state__epoch, state__active, state__first, ticket, source, success), g_finishSource__publish(state__epoch, state__active, state__first, ticket, source, success))"
+        ],
+        "parameters": [
+          [
+            "state__epoch",
+            "u64"
+          ],
+          [
+            "state__active",
+            "bool"
+          ],
+          [
+            "state__first",
+            "u64"
+          ],
+          [
+            "ticket",
+            "u64"
+          ],
+          [
+            "source",
+            "u64"
+          ],
+          [
+            "success",
+            "bool"
+          ]
+        ],
+        "requires": [],
+        "returns": "bool"
+      }
+    },
+    "schema_version": 1,
+    "semantics": "proof-pure-unsigned-v2"
+  },
+  "records": {
+    "PairDecision": {
+      "fields": [
+        [
+          "epoch",
+          "u64"
+        ],
+        [
+          "active",
+          "boolean"
+        ],
+        [
+          "first",
+          "u64"
+        ],
+        [
+          "accepted",
+          "boolean"
+        ],
+        [
+          "publish",
+          "boolean"
+        ]
+      ],
+      "name": "PairDecision"
+    },
+    "PairState": {
+      "fields": [
+        [
+          "epoch",
+          "u64"
+        ],
+        [
+          "active",
+          "boolean"
+        ],
+        [
+          "first",
+          "u64"
+        ]
+      ],
+      "name": "PairState"
+    }
+  },
+  "schema_version": 1,
+  "semantics": "proof-web-record-v1",
+  "signatures": [
+    {
+      "name": "finishSource",
+      "params": [
+        [
+          "state",
+          "PairState"
+        ],
+        [
+          "ticket",
+          "u64"
+        ],
+        [
+          "source",
+          "u64"
+        ],
+        [
+          "success",
+          "boolean"
+        ]
+      ],
+      "returns": "PairDecision"
+    }
+  ]
+}
