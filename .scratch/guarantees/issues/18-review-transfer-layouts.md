@@ -8,7 +8,7 @@
 
 **External blocker:** data-types-collections 07: Review and edit public types (resolved in ca8acd7)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Require review for renamed or retyped fields, a changed public layout or a different nominal result type. Show the affected field and caller.
-- [ ] Accept an implementation edit that preserves the interface and passes all checks. Keep the saved requirement intact in both cases.
+- [x] Require review for renamed or retyped fields, a changed public layout or a different nominal result type. Show the affected field and caller.
+- [x] Accept an implementation edit that preserves the interface and passes all checks. Keep the saved requirement intact in both cases.

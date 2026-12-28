@@ -33,8 +33,103 @@ fn protected_review_checks_layouts_even_when_callers_still_pass() {
         fs::write(&file, gilt::syntax::format(&swapped).unwrap()).unwrap();
         let text = review(dir, mode, 1);
         assert!(text.contains("Item") && text.contains("id: u8"), "{text}");
+        assert!(text.contains("caller: `matches_byte`"), "{text}");
         assert!(text.contains("blocked  proof"));
         assert_eq!(fs::read_to_string(&contracts).unwrap(), saved);
+    }
+}
+
+#[test]
+fn transfer_review_identifies_the_result_and_its_caller() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    let contracts = dir.join("contracts.json");
+    let examples = dir.join("expected.gilt");
+    let expected = "test debit { balance_after(100) == 70 }
+        test rejected { balance_after(29) == 29 }";
+    fs::write(&examples, expected).unwrap();
+    let original = "record TransferResult { sender: u64, recipient: u64, accepted: bool }
+        fn transfer(sender: u64, recipient: u64, amount: u64, authorized: bool) -> TransferResult
+        ensures if authorized && amount > 0 && sender >= amount && recipient <= 18446744073709551615 - amount {
+            result.sender == sender - amount && result.recipient == recipient + amount
+        } else { result.sender == sender && result.recipient == recipient };
+        {
+            if authorized && amount != 0 && amount <= sender && amount <= 18446744073709551615 - recipient {
+                TransferResult { sender: sender - amount, recipient: recipient + amount, accepted: true }
+            } else { TransferResult { sender: sender, recipient: recipient, accepted: false } }
+        }
+        fn debit(t: TransferResult) -> u64 ensures result == t.sender; { t.sender }
+        fn balance_after(sender: u64) -> u64
+        ensures result == if sender >= 30 { sender - 30 } else { sender };
+        { debit(transfer(sender, 20, 30, true)) }
+        test exact { balance_after(30) == 0 }";
+    let write = |source: &str| fs::write(&file, gilt::syntax::format(source).unwrap()).unwrap();
+    write(original);
+    let program = gilt::syntax::parse(original).unwrap();
+    let snapshot = gilt::baseline::pinned_snapshot(&program).unwrap();
+    let saved = serde_json::json!({"src/main.gilt":snapshot}).to_string();
+    fs::write(&contracts, &saved).unwrap();
+    commit_review(dir);
+    for mode in [VERIFY, COMPATIBLE] {
+        write(&original.replace("sender: sender - amount", "sender: sender - (amount + 0)"));
+        assert!(review(dir, mode, 0).contains("passed  proof"));
+        assert_eq!(fs::read_to_string(&contracts).unwrap(), saved);
+        assert_eq!(fs::read_to_string(&examples).unwrap(), expected);
+        write(&original.replace("sender: sender - amount", "sender: sender"));
+        let faulty = review(dir, mode, 1);
+        assert!(faulty.contains("passed  baseline"), "{faulty}");
+        assert!(faulty.contains("failed  proof"), "{faulty}");
+        assert_eq!(fs::read_to_string(&contracts).unwrap(), saved);
+        for (candidate, before, after) in [
+            (
+                original
+                    .replacen("sender: u64", "remaining: u64", 1)
+                    .replace("sender: sender", "remaining: sender")
+                    .replace(".sender", ".remaining"),
+                "sender: u64",
+                "remaining: u64",
+            ),
+            (
+                original
+                    .replace("accepted: bool", "accepted: u8")
+                    .replace("accepted: true", "accepted: 1")
+                    .replace("accepted: false", "accepted: 0"),
+                "accepted: bool",
+                "accepted: u8",
+            ),
+            (
+                original.replacen(
+                    "sender: u64, recipient: u64",
+                    "recipient: u64, sender: u64",
+                    1,
+                ),
+                "sender: u64",
+                "recipient: u64",
+            ),
+            (
+                original.replace("TransferResult", "Receipt"),
+                "TransferResult",
+                "Receipt",
+            ),
+        ] {
+            write(&candidate);
+            let text = review(dir, mode, 1);
+            for detail in [
+                before,
+                after,
+                "`transfer`",
+                "caller: `balance_after`",
+                "passed  test  expected.gilt::debit",
+                "passed  test  expected.gilt::rejected",
+                "failed  baseline",
+                "blocked  proof",
+            ] {
+                assert!(text.contains(detail), "{text}");
+            }
+            assert_eq!(fs::read_to_string(&contracts).unwrap(), saved);
+            assert_eq!(fs::read_to_string(&examples).unwrap(), expected);
+        }
     }
 }
 

@@ -77,6 +77,20 @@ fn layouts(program: &Program, types: impl Iterator<Item = Type>) -> BTreeMap<Str
     result
 }
 
+fn callers(program: &Program, function: &str) -> String {
+    let mut detail = String::new();
+    for f in &program.functions {
+        let mut calls = false;
+        for expr in f.requires.iter().chain(&f.ensures).chain([&f.body]) {
+            engine::visit_calls(expr, &mut |name, _| calls |= name == function);
+        }
+        if calls {
+            detail.push_str(&format!("; caller: `{}`", f.name));
+        }
+    }
+    detail
+}
+
 impl Contract {
     pub fn layout_change(
         &self,
@@ -120,7 +134,8 @@ impl Contract {
             return Some(Diagnostic::new(
                 "contract-changed",
                 format!(
-                    "layout of `{name}` in `{function}` changed at {position}: expected `{expected}`, found `{found}`"
+                    "layout of `{name}` in `{function}` changed at {position}: expected `{expected}`, found `{found}`{}",
+                    callers(program, function)
                 ),
                 start,
                 end,
@@ -144,7 +159,10 @@ impl Contract {
         };
         Some(Diagnostic::new(
             "contract-changed",
-            format!("signature of `{function}`: {detail}"),
+            format!(
+                "signature of `{function}`: {detail}{}",
+                callers(program, function)
+            ),
             declaration.name_start,
             declaration.header_end,
         ))
@@ -159,6 +177,23 @@ pub struct Baseline {
     pub functions: BTreeMap<String, Contract>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definitions: Option<BTreeMap<String, String>>,
+}
+
+impl Baseline {
+    pub fn layout_change(&self, candidate: &Self, program: &Program) -> Option<Diagnostic> {
+        let (name, before, after) = self
+            .functions
+            .iter()
+            .filter_map(|(name, before)| {
+                let after = candidate.functions.get(name)?;
+                (before.layouts != after.layouts).then_some((name, before, after))
+            })
+            .min_by_key(|(_, before, after)| {
+                before.returns == after.returns
+                    && before.layouts.get(&before.returns) == after.layouts.get(&after.returns)
+            })?;
+        before.layout_change(after, program, name)
+    }
 }
 
 pub fn snapshot(program: &Program) -> Baseline {
@@ -284,12 +319,10 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
         .as_ref()
         .map(|expected| definitions(program, Some(expected)))
         .transpose()?;
+    if let Some(error) = baseline.layout_change(&current, program) {
+        return Err(error);
+    }
     for (name, contract) in &baseline.functions {
-        if let Some(candidate) = current.functions.get(name)
-            && let Some(error) = contract.layout_change(candidate, program, name)
-        {
-            return Err(error);
-        }
         if current.functions.get(name) != Some(contract) {
             let span = program
                 .functions

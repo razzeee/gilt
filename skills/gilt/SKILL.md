@@ -120,8 +120,9 @@ Use `gilt workspace` for modules with imports.
   reporting coverage. Keep the revision fixed while testing a patch.
   Exact contract matching is the default. Add `--allow-compatible` to
   compare changed promises against the source in that revision. Signatures
-  and definitions used by contracts must stay fixed. A successful comparison
-  still requires proofs of the candidate and its callers.
+  and definitions used by contracts must stay fixed. Both policies report
+  public layout changes and name direct callers in the candidate.
+  A successful comparison still requires proofs of the candidate and its callers.
 - `gilt verify` checks formatting, types, lint, examples and Z3 proofs.
   `verify.proof` must be `required`. `verify.contracts` names a JSON
   object keyed by project-relative source paths. Each value is an

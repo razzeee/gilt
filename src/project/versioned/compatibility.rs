@@ -25,6 +25,10 @@ pub(in crate::project) fn check(
     if !trusted.functions.keys().eq(candidate.functions.keys()) {
         return Err(review("protected function set changed".into()));
     }
+    if let Some(mut error) = trusted.layout_change(&candidate, program) {
+        error.code = "review-required".into();
+        return Err(error);
+    }
     let before = trusted.definitions.as_ref().unwrap();
     let after = candidate.definitions.as_ref().unwrap();
     for dependency in before.keys().chain(after.keys()) {
@@ -40,10 +44,6 @@ pub(in crate::project) fn check(
         let revised = &candidate.functions[function];
         if revised == contract {
             continue;
-        }
-        if let Some(mut error) = contract.layout_change(revised, program, function) {
-            error.code = "review-required".into();
-            return Err(error);
         }
         if revised.parameters != contract.parameters
             || revised.returns != contract.returns
