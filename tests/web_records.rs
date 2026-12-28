@@ -2,6 +2,7 @@ use gilt::{symbolic, web};
 use std::{fs, process::Command};
 
 const SOURCE: &str = include_str!("../examples/browser-search/transitions.vts");
+const PAIR: &str = include_str!("../examples/browser-search/pair.vts");
 
 #[test]
 fn record_parser_rejects_ambiguous_layouts_and_unsupported_effects() {
@@ -141,9 +142,49 @@ fn record_transitions_prove_reject_mutants_and_drive_the_actual_adapter() {
 }
 
 #[test]
+#[ignore = "requires Z3 and Node; run with --include-ignored"]
+fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
+    let dir = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new("examples/browser-search");
+    let build = |source: &std::path::Path, policy: &str, output: &str| {
+        Command::new(env!("CARGO_BIN_EXE_gilt-web"))
+            .arg("build")
+            .arg(source)
+            .arg(example.join(format!("{policy}.contracts.json")))
+            .arg(dir.path().join(output))
+            .output()
+            .unwrap()
+    };
+    let bad = dir.path().join("duplicate.vts");
+    fs::write(&bad, PAIR.replace(" && state.first !== source;", ";")).unwrap();
+    let rejected = build(&bad, "pair", "pair.mjs");
+    assert!(!rejected.status.success());
+    assert!(!dir.path().join("pair.mjs").exists());
+    let report: serde_json::Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert!(report["functions"].as_array().unwrap().iter().any(|f| {
+        f["name"] == "g_finishSource__witness" && f["counterexample_replayed"] == true
+    }));
+    let input = &report["diagnostics"][0]["counterexample"];
+    assert_eq!(input["state__active"], true);
+    assert_eq!(input["ticket"], input["state__epoch"]);
+    assert_eq!(input["source"], input["state__first"]);
+    assert!(matches!(input["source"].as_u64(), Some(1 | 2)));
+
+    for (policy, output) in [("transitions", "policy.mjs"), ("pair", "pair.mjs")] {
+        let run = build(&example.join(format!("{policy}.vts")), policy, output);
+        assert!(run.status.success(), "{run:?}");
+    }
+    let check = dir.path().join("check-pair.mjs");
+    fs::copy(example.join("check-pair.mjs"), &check).unwrap();
+    let node = Command::new("node").arg(check).output().unwrap();
+    assert!(node.status.success(), "{node:?}");
+}
+
+#[test]
 #[ignore = "requires Z3; run with --include-ignored"]
 fn composed_transition_properties_are_proved_over_full_width_inputs() {
     let c = web::compile(SOURCE).unwrap();
+    let pair = web::compile(PAIR).unwrap();
     let properties = r#"
 fn stale_after_start(epoch: u64, active: bool, ticket: u64) -> bool
  requires epoch < 18446744073709551615;
@@ -160,8 +201,27 @@ fn fresh_after_start(epoch: u64, active: bool) -> bool
  requires epoch < 18446744073709551615;
  ensures result;
  { g_finishSearch__accepted(g_startSearch__epoch(epoch, active), g_startSearch__active(epoch, active), g_startSearch__epoch(epoch, active)) }
+fn pair_admission(epoch: u64, active: bool, first: u64, ticket: u64, source: u64, success: bool) -> bool
+ ensures result == (g_finishSearch__accepted(epoch, active, ticket) && first <= 2 && (source == 1 || source == 2) && source != first);
+ { g_finishSource__accepted(epoch, active, first, ticket, source, success) }
+fn second_completion(epoch: u64, first: u64, ticket: u64, source: u64, success: bool) -> bool
+ requires first == 1 || first == 2;
+ ensures result == (ticket == epoch && success && ((first == 1 && source == 2) || (first == 2 && source == 1)));
+ { g_finishSource__publish(
+     g_finishSource__epoch(epoch, true, 0, epoch, first, true),
+     g_finishSource__active(epoch, true, 0, epoch, first, true),
+     g_finishSource__first(epoch, true, 0, epoch, first, true),
+     ticket, source, success) }
+fn closed_after_pair(epoch: u64, first: u64, second: u64, ticket: u64, source: u64, success: bool) -> bool
+ requires (first == 1 && second == 2) || (first == 2 && second == 1);
+ ensures result == false;
+ { g_finishSource__accepted(epoch, g_finishSource__active(epoch, true, first, epoch, second, true), first, ticket, source, success) }
 "#;
-    let run = symbolic::prove(&(c.lowered + properties), None, &symbolic::solver_path());
+    let run = symbolic::prove(
+        &(c.lowered + &pair.lowered + properties),
+        None,
+        &symbolic::solver_path(),
+    );
     assert_eq!(
         run.report.status,
         "passed",
