@@ -6,7 +6,7 @@
 
 **Blocked by:** 10: Use a bounded list of items
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare insert, replace, lookup, removal and ordered traversal with an independent numeric model, including zero and missing keys.
-- [ ] A failed insertion at capacity leaves all entries unchanged. Replacement returns the previous value.
+- [x] Compare insert, replace, lookup, removal and ordered traversal with an independent numeric model, including zero and missing keys.
+- [x] A failed insertion at capacity leaves all entries unchanged. Replacement returns the previous value.
