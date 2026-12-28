@@ -542,7 +542,14 @@ export {{ string_{name} as {name} }};
                         {
                             return Err(invalid());
                         }
-                        fields.push(serde_json::json!([field, "list", decoder, label]));
+                        fields.push(serde_json::json!([
+                            field,
+                            "list",
+                            decoder,
+                            label,
+                            list["limit"],
+                            text["limit"]
+                        ]));
                     }
                     Some(event @ ("input" | "submit" | "click" | "cancel"))
                         if fields.is_empty() =>

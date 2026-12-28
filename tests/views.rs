@@ -14,8 +14,10 @@ fn form_views_preflight_every_field_before_writing() {
          view progress = { q: value, notice: status };
          view pair = { q: value, late: value };
          view toggle = { q: value, late: disabled };
-         json page = { results: list(2, { title: string, id: u8 }) };
+         json page = { results: list(2, { title: string(12), id: u8 }) };
          json other = { results: list(3, { title: string }) };
+         json sidebar = { links: list(2, { title: string }) };
+         view lists = { results: list(page, title), links: list(sidebar, title) };
          view show = { results: list(page, title), notice: status };"
         ),
     )
@@ -43,7 +45,7 @@ fn form_views_preflight_every_field_before_writing() {
             "--input-type=module",
             "-e",
             r#"
-import {search, progress, pair, toggle, mount, page, other, show} from './program.mjs';
+import {search, progress, pair, toggle, mount, page, other, show, sidebar, lists} from './program.mjs';
 import assert from 'node:assert/strict';
 assert.throws(() => mount({}, {}), /handler/);
 globalThis.Node = class Node {
@@ -59,6 +61,7 @@ globalThis.Element = class Element extends Node {
     Object.assign(this, properties);
   }
   get localName() { return this.#tag; }
+  get namespaceURI() { return this.ns ?? 'http://www.w3.org/1999/xhtml'; }
   replaceChildren(fragment) { this.children = fragment.children; }
   setAttribute(k,v) {
     if (!(#tag in this)) throw new TypeError('Illegal invocation');
@@ -155,7 +158,10 @@ assert.equal(nodes.title.textContent, '<img src=x>');
 assert.equal(nodes.notice.role, 'status');
 const ownerDocument = {
   createDocumentFragment: () => ({children: [], append(item) { this.children.push(item); }}),
-  createElement: tag => new Element(tag, {append(text) { this.childNodes = [text]; }}),
+  createElement: tag => new Element(tag, {append(text) {
+    this.childNodes = [text];
+    this.textContent = text.data;
+  }}),
   createTextNode: data => ({nodeType: 3, data})
 };
 const results = new Element('ul', {ownerDocument});
@@ -167,7 +173,33 @@ assert.deepEqual(results.children.map(item => [item.localName, item.childNodes])
   ['li', [{nodeType:3, data:'東京'}]]
 ]);
 const previous = results.children;
+const snapshot = show(targets);
+assert.deepEqual(snapshot, {results:['<img src=x>', '東京'], notice:'Found'});
+assert.throws(() => show(targets, snapshot), /results/);
+const ordered = new Element('ol', {
+  ownerDocument, children:[new Element('li', {textContent:'😀'.repeat(12)})]
+});
+assert.deepEqual(show({...targets, results:ordered}).results, ['😀'.repeat(12)]);
+ordered.children[0].textContent = '';
+assert.deepEqual(show({...targets, results:ordered}).results, ['']);
+for (const children of [
+  [new Element('span')],
+  [new Element('li', {ns:'http://www.w3.org/2000/svg'})],
+  [new Element('li', {textContent:'\uD800'})],
+  [new Element('li', {textContent:'x'.repeat(13)})],
+  [new Element('li'), new Element('li'), new Element('li')]
+]) {
+  ordered.children = children;
+  assert.throws(() => show({...targets, results:ordered}), /results/);
+}
 const empty = {...page('{"results":[]}'), notice:'Empty'};
+for (const tag of ['ul', 'ol']) {
+  const links = new Element(tag, {ownerDocument, ns:'http://www.w3.org/2000/svg'});
+  const values = {results:empty.results, ...sidebar('{"links":[]}')};
+  assert.throws(() => lists({results, links}, values), /links/);
+  assert.throws(() => lists({results, links}), /links/);
+  assert.equal(results.children, previous);
+}
 assert.throws(() => show({...targets, notice:null}, empty), /notice/);
 assert.throws(() => show(targets, {...empty, notice:1}), /notice/);
 assert.throws(() => show(targets, {...empty, results:[{title:'fake'}]}), /results/);
@@ -183,6 +215,7 @@ assert.equal(results.children, previous);
 assert.equal(nodes.notice.textContent, 'Found');
 show(targets, empty);
 assert.deepEqual(results.children, []);
+assert.deepEqual(show(targets), {results:[], notice:'Empty'});
 search(nodes, before);
 assert.deepEqual(search(nodes), before);
 "#,
