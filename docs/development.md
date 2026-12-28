@@ -94,11 +94,44 @@ copy of gilt. The separate `check` job builds the Rust reference, runs the
 comparison tests and checks generation with `python3 bootstrap/generate.py
 target/debug/gilt --check`. Both jobs must pass.
 
+### Check an installed Linux compiler offline
+
+Use the production GNU/Linux x86-64 package. Check `runtime` in its manifest
+for the required libraries and minimum glibc version. The following tools
+apply to the single-file examples in this check.
+
+| Operation | Additional prerequisites |
+| --- | --- |
+| `--version`, `--help`, `skills`, `samples`, run the native example | None |
+| `prove`, verified `build` for `web`, `wasm` or `linux-x86_64 --backend direct` | Z3 |
+| Verified native `build --backend c` | Z3, GCC, binutils `as` and `ld`, libc development files |
+| Verified native `build --backend llvm` | Z3, Clang, `ld`, libc development files |
+| Run the JavaScript and Wasm examples | Node.js |
+| Build the standalone C seed and check installed stages | POSIX shell, GCC, binutils, libc development files, GNU coreutils, sed, cmp and Z3 |
+
+Copy `scripts/check_linux_offline.py` to a clean host with Python 3.11 or
+later and the production tools above on `PATH`. Disconnect the network.
+Pass the version directory from a verified installation or extraction:
+
+```sh
+python3 check_linux_offline.py "$HOME/gilt versions/gilt-0.1.0-x86_64-unknown-linux-gnu"
+```
+
+The script uses temporary homes and tool directories. It runs the packaged
+union sample with both extensions and checks an identity function against
+a fixed contract. A broken implementation must fail at 255. It checks the
+requested backends and executable results, then repeats without each of
+`z3`, `gcc`, `as`, `ld`, `clang` and `node` on the private path. Missing
+Node prevents execution of the modules but leaves both builds available.
+The script checks for partial builds and compares earlier output bytes.
+It does not disable networking or hide system libraries. A run on a build
+machine cannot qualify a clean host.
+
 ### Compare compiler generations
 
 On GNU/Linux x86-64, use a Linux archive built from the current commit.
-The check needs Bash, Git, GNU tar and coreutils, diffutils, sed, GCC,
-binutils and Z3 on `PATH`.
+The check runs the offline package check first. It also needs Bash, Git,
+GNU tar and coreutils, diffutils and sed on `PATH`.
 
 ```sh
 bash scripts/check-linux-archive.sh first/*.tar.gz
