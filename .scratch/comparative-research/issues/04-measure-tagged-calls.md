@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Separate escaping results, immediate matches and allocation profiles.
-- [ ] Compare full-width outputs before timing and mark missing allocation counters unavailable.
+- [x] Separate escaping results, immediate matches and allocation profiles.
+- [x] Compare full-width outputs before timing and mark missing allocation counters unavailable.
