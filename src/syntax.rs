@@ -1126,7 +1126,8 @@ impl Display for Expr {
             Kind::If(c, a, b) => write!(f, "if {c} {{ {a} }} else {{ {b} }}"),
             Kind::Call(n, args) => write!(
                 f,
-                "{n}({})",
+                "{}({})",
+                generics::source_identifier(n),
                 args.iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
@@ -1159,13 +1160,14 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let program = parse_mode(source, false, Some(&mut info))?;
     let hidden = info.hidden;
     let type_name = |declaration: &str, ty: Type| {
-        ty.name_with(&program.records, &program.enums, |name| {
+        let name = ty.name_with(&program.records, &program.enums, |name| {
             info.declared.contains(name)
                 || info
                     .parameters
                     .get(declaration)
                     .is_some_and(|params| params.iter().any(|p| p == name))
-        })
+        });
+        generics::source_identifier(&name).into_owned()
     };
     let mut output = String::new();
     if !comments.module.is_empty() {
@@ -1176,7 +1178,10 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
         if hidden.contains(&record.name) {
             continue;
         }
-        output.push_str(&format!("record {} {{\n", record.name));
+        output.push_str(&format!(
+            "record {} {{\n",
+            generics::source_identifier(&record.name)
+        ));
         for field in &record.fields {
             output.push_str(&format!(
                 "    {}: {},\n",
@@ -1200,7 +1205,10 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
             })
             .collect::<Vec<_>>()
             .join(", ");
-        output.push_str(&format!("enum {} {{ {variants} }}\n\n", decl.name));
+        output.push_str(&format!(
+            "enum {} {{ {variants} }}\n\n",
+            generics::source_identifier(&decl.name)
+        ));
     }
     for function in &program.functions {
         if function.name.contains('<') && hidden.contains(&function.name) {
@@ -1218,7 +1226,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
             .join(", ");
         output.push_str(&format!(
             "fn {}({params}) -> {}\n",
-            function.name,
+            generics::source_identifier(&function.name),
             type_name(&function.name, function.returns)
         ));
         for expr in &function.requires {

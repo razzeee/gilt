@@ -3,6 +3,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_INSTANCES: usize = 256;
 
+pub(super) fn source_identifier(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains('$') {
+        name.replace('$', "").into()
+    } else {
+        name.into()
+    }
+}
+
 struct Template {
     start: usize,
     body: usize,
@@ -239,7 +247,10 @@ impl Parser<'_> {
                     let id = self.records.len();
                     self.generics.opaque.insert(id);
                     self.records.push(Record {
-                        name: param.clone(),
+                        name: match param.as_str() {
+                            "u16" | "uint16" | "u32" | "uint32" => format!("${param}"),
+                            _ => param.clone(),
+                        },
                         start: token.start,
                         uses: vec![],
                         fields: vec![],

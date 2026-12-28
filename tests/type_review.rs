@@ -63,6 +63,62 @@ fn type_parameters_only_shadow_in_their_own_declaration() {
 }
 
 #[test]
+fn formatting_preserves_type_parameters_when_specialized_with_the_same_spelling() {
+    for width in [16, 32] {
+        for (declaration, usage, expected) in [
+            (
+                "record Box<uN> { value: uN }",
+                "fn f(x: Box<uN>) -> uN { x.value }",
+                "value: uN,",
+            ),
+            (
+                "enum Box<uN> { Value(uN) }",
+                "fn f(x: Box<uN>) -> uN { match x { Value(v) => v } }",
+                "Value(uN)",
+            ),
+            (
+                "fn id<uN>(x: uN) -> uN { x }",
+                "fn f(x: uN) -> uN { id<uN>(x) }",
+                "fn id<uN>(x: uN) -> uN",
+            ),
+            (
+                "record Box<T> { value: T }
+                 fn id<T>(x: T) -> T { x }
+                 fn wrap<uN>(x: uN) -> Box<uN> { Box<uN> { value: id<uN>(x) } }",
+                "fn f(x: uN) -> uN { wrap<uN>(x).value }",
+                "Box<uN> { value: id<uN>(x) }",
+            ),
+        ] {
+            let source = format!("record uintN {{ v: bool }} {declaration} {usage}")
+                .replace('N', &width.to_string());
+            let original = syntax::parse(&source).unwrap();
+            let formatted = syntax::format(&source).unwrap();
+            assert!(
+                formatted.contains(&expected.replace('N', &width.to_string())),
+                "{formatted}"
+            );
+            let reparsed = syntax::parse(&formatted).unwrap();
+            assert_eq!(baseline::snapshot(&reparsed), baseline::snapshot(&original));
+            assert_eq!(syntax::format(&formatted).unwrap(), formatted);
+            let other = usage.replace("uN", "bool").replace("fn f", "fn other");
+            syntax::parse(&format!("{formatted}{other}")).unwrap();
+        }
+        let invalid = "fn bad<uN>(x: uN) -> uN { 0 } fn f(x: uN) -> uN { bad<uN>(x) }"
+            .replace('N', &width.to_string());
+        assert!(syntax::parse(&invalid).is_err());
+        let reversed = "record uN { v: bool } record Box<uintN> { value: uintN }
+                        fn f(x: Box<uintN>) -> uintN { x.value }"
+            .replace('N', &width.to_string());
+        let formatted = syntax::format(&reversed).unwrap();
+        assert_eq!(syntax::format(&formatted).unwrap(), formatted);
+        syntax::parse(&format!(
+            "{formatted}fn other(x: Box<bool>) -> bool {{ x.value }}"
+        ))
+        .unwrap();
+    }
+}
+
+#[test]
 fn generic_type_names_do_not_capture_formatted_scalars() {
     for width in [16, 32] {
         for declaration in [
