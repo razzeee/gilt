@@ -627,6 +627,9 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 if cmd == "exhaustive" {
                     out.status(cmd, name, "blocked");
                 }
+                if cmd == "prove" {
+                    out.status("proof", name, "blocked");
+                }
                 if verify {
                     for phase in ["lint", "test", "proof"] {
                         out.status(phase, name, "blocked")
@@ -635,8 +638,12 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
                 continue;
             }
         };
-        if verify || matches!(cmd, "check" | "exhaustive") {
+        if verify || matches!(cmd, "check" | "exhaustive" | "prove") {
             out.status("types", name, "passed")
+        }
+        if cmd == "prove" {
+            versioned::prove(name, &source, &p, &mut verifier, out);
+            continue;
         }
         if cmd == "exhaustive" {
             versioned::exhaustive(name, &source, &p, out);

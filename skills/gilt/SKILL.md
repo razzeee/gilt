@@ -92,6 +92,10 @@ Use `gilt workspace` for modules with imports.
   `gilt exhaustive src/main.gilt`. Omit the path to enumerate project
   sources. A domain above 65,536 inputs per function leaves the check
   incomplete with exit 3. Neither command runs examples or checks a baseline.
+- `gilt --cli-version 2 prove [path]` checks each function symbolically
+  without running examples or comparing a baseline. Inspect the contract,
+  admission query and violation query for each function. Exit 3 means the
+  proof is incomplete. Omit the path to check all project sources.
 - `gilt test --list` lists IDs such as `src/main.gilt::seven`. Select
   with `--exact ID`, `--filter TEXT` or `--failed`. The last option reads
   `.gilt/failed.json` from the last completed selection. `--show-output`
