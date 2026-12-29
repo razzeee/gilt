@@ -246,6 +246,22 @@ fn flip(x: int64) -> i64
 negates every other input safely. Replace the body with `{ -x }` and run
 the proof again to see the overflow at -9223372036854775808.
 
+## Convert a reading
+
+Save this as `convert.gilt` and run `gilt samples convert.gilt`:
+
+```gilt
+fn whole(x: f64) -> i8 { convert<i8>(x) }
+fn narrow(x: f64) -> f32 { convert<f32>(x) }
+test limits { whole(-128.75) == -128 && narrow(16777217.0) == 16777216.0 }
+```
+
+The first call truncates toward zero before checking the `i8` range.
+The second rounds a halfway value to the even neighbor. Try `-129.0` or
+`1e100` in the respective calls to see `conversion-range`. These examples
+check only the given inputs. `gilt prove` and exports do not support
+floating-point conversions.
+
 ## Check double-precision rounding
 
 Save this as `double.gilt` and run `gilt samples double.gilt`:
@@ -259,7 +275,22 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 Binary64 represents the first sum exactly. The second sum lies halfway
 between two representable values and rounds down to the even neighbor.
 `gilt fmt` shortens `float64` to `f64`. Mixing `f32` and `f64` in a sum
-is a type error. `gilt prove` does not support `f64`.
+is a type error.
+
+Save this as `threshold64.gilt` and run `gilt prove threshold64.gilt --json`:
+
+```gilt
+fn crosses(x: f64) -> bool
+    ensures result == (x.is_finite && x > 9007199254740992.0);
+{
+    x.is_finite && x + 1.0 > 9007199254740992.0
+}
+```
+
+The proof checks that adding one leaves the decision unchanged for every
+binary64 input. Change `1.0` to `2.0` and run the proof again. The input
+`{"type":"f64","bits":"0x4340000000000000"}` is exactly the threshold.
+Adding two takes it above the threshold.
 
 ## Check single-precision rounding
 
@@ -1662,6 +1693,21 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 `program`, `program.c` and `build.json` in a new directory after proof and
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
+
+To publish the native executable and JavaScript module together, put `node`
+on `PATH` and repeat `--target`:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target native --target web --out release --json
+```
+
+The driver checks both outputs before it creates `release`. If either check
+fails, it leaves any existing directory untouched. `release/build.json`
+records each artifact's hash, backend, startup, replay, execution and
+translation validation results. Use `--target all` to include Wasm or
+`--target all --emit module` for just the two modules. Omit `--backend`
+for groups. Required translation validation rejects the whole group because
+the checker accepts only a native direct executable.
 
 To publish a JavaScript module with the installed driver, put `node` on
 `PATH` and choose a new output directory:

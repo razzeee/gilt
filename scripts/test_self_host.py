@@ -3295,6 +3295,105 @@ test one {previous(1)==0}
             self.assertEqual(report["startup"], "not-run")
             self.assertFalse(self.out.exists())
 
+    def test_driver_group_artifacts(self):
+        source = "fn previous(x:u8)->u8 ensures result<=x; {if x==0 {0} else {x-1}}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        result = run(self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                     self.trusted, "--target", "web", *TARGETS, "--out", self.out,
+                     "--json", cwd=self.work, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        expected = [("native", "program", "c", "passed"),
+                    ("web", "program.mjs", "javascript", "passed")]
+        if not MISSING:
+            expected.append(("wasm", "program.wasm", "c", "not-run"))
+        for artifact, row in zip(report["artifacts"], expected, strict=True):
+            self.assertEqual(tuple(artifact[k] for k in ("target", "path", "backend", "startup")), row)
+            data = (self.out / row[1]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+            for key in ("certificate_replay", "execution", "translation_validation"):
+                self.assertEqual(artifact[key], "not-run")
+        native = run(self.out / "program", input="0 0\n0 255\n", check=True)
+        self.assertEqual(native.stdout, "0\n254\n")
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {previous} from './program.mjs';
+            assert.deepEqual([previous(0), previous(255)], [0, 254]);
+        """, cwd=self.out, check=True)
+        if not MISSING:
+            run("node", "--input-type=module", "-e", """
+                import assert from 'node:assert/strict';
+                import {readFileSync} from 'node:fs';
+                const {instance} = await WebAssembly.instantiate(readFileSync('program.wasm'));
+                const {previous} = instance.exports;
+                assert.deepEqual([previous(0), previous(255)], [0, 254]);
+            """, cwd=self.out, check=True)
+
+    def test_driver_group_failure_preserves_outputs(self):
+        source = "fn identity(x:u8)->u8 ensures result==x; {x}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        previous = self.work / "previous"
+        previous.mkdir()
+        (previous / "program").write_bytes(b"previous executable")
+        (previous / "build.json").write_bytes(b"previous report")
+        before = {p.name: p.read_bytes() for p in previous.iterdir()}
+        node = self.work / "node"
+        node.symlink_to(shutil.which("false"))
+        env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}",
+                   GILT_TRANSLATION_CHECKER=str(self.work / "missing"))
+        for out in (self.out, previous):
+            args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                    self.trusted, "--target", "all", "--out", out, "--json")
+            failed = run(*args, cwd=self.work, env=env)
+            self.assertEqual(failed.returncode, 2, failed)
+            report = json.loads(failed.stdout)
+            self.assertEqual(report["source_proof"]["status"], "passed")
+            self.assertEqual(report["error"], "web startup failed")
+            self.assertEqual(report["startup"], "failed")
+            self.assertNotIn("artifacts", report)
+            blocked = run(*args, "--require-translation-validation", cwd=self.work, env=env)
+            self.assertEqual(blocked.returncode, 2, blocked)
+            self.assertIn("requires one native direct executable", blocked.stdout)
+            self.assertFalse(self.out.exists())
+            self.assertEqual({p.name: p.read_bytes() for p in previous.iterdir()}, before)
+            self.assertFalse(list(self.work.glob(".gilt.*")))
+        refused = run(self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                      self.trusted, *NATIVE_WEB, "--out", previous, cwd=self.work)
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertIn("cannot publish", refused.stderr)
+        self.assertEqual({p.name: p.read_bytes() for p in previous.iterdir()}, before)
+        self.assertFalse(list(self.work.glob(".gilt.*")))
+
+    def test_driver_project_modules_require_both_targets(self):
+        driver = self.tool.with_name("gilt-driver")
+        entry, _ = self.init_answer_project(driver)
+        args = (driver, "build", "--source", "src/answer.proof", "--target", "all",
+                "--emit", "module", "--out", self.out)
+        node = self.work / "node"
+        node.write_text('#!/bin/sh\n"$REAL_NODE" "$@" && touch "$LOADED"\n')
+        node.chmod(0o700)
+        loaded = self.work / "loaded"
+        (self.work / "clang").symlink_to(shutil.which("false"))
+        env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}",
+                   REAL_NODE=shutil.which("node"), LOADED=str(loaded), CC="missing-cc")
+        failed = run(*args, cwd=entry.parent, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("clang failed", failed.stderr)
+        self.assertTrue(loaded.exists())
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.work.glob(".gilt.*")))
+        if not MISSING:
+            built = run(*args, cwd=entry.parent, env=dict(os.environ, CC="missing-cc"), check=True)
+            self.assertIn("target: web; backend: javascript; startup: passed", built.stdout)
+            self.assertIn("target: wasm; backend: c; startup: not-run", built.stdout)
+            report = json.loads((self.out / "build.json").read_bytes())
+            self.assertEqual(report["verification"]["exit"], 0)
+            self.assertEqual([a["target"] for a in report["artifacts"]], ["web", "wasm"])
+            self.assertFalse((self.out / "program").exists())
+
     def test_driver_web_module(self):
         reviewed = ("fn previous(x:u8)->u8 requires x>0; ensures result==x-1; {x-1}\n"
                     "fn choose(x:Result<bool,u64>)->Result<bool,u64> {x}\n"
