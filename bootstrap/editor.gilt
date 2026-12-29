@@ -1,0 +1,361 @@
+program {
+    if arg_is(1,"start") {
+        print("store ready 12");
+        print("id");
+        print("method");
+        print("initialize");
+        print("shutdown");
+        print("exit");
+        print("params");
+        print("textDocument");
+        print("contentChanges");
+        print("uri");
+        print("version");
+        print("text");
+        print("range");
+        print("textDocument/didOpen");
+        print("textDocument/didChange");
+        print("textDocument/didClose");
+        print("capabilities");
+        print("general");
+        print("positionEncodings");
+        print("utf-8");
+        print("utf-16");
+        print("utf-32");
+    }
+    if arg_is(1,"ready") { print("receive message 10"); }
+    if arg_is(1,"closing") { print("receive stopped 10"); }
+    let stopped = arg_is(1,"stopped");
+    let updated = arg_is(1,"updated");
+    let publish = arg_is(1,"publish");
+    if arg_is(1,"source") { print("run scanned 1 0 scan $0 0 0"); }
+    if arg_is(1,"scanned") {
+        assert(arg_is(2,"0"));
+        print("run tokens 2 0 project tokens $0 $1");
+    }
+    if arg_is(1,"tokens") {
+        assert(arg_is(2,"0"));
+        write("run publish 4 0 pure $2 $1 diagnose-file "); write(arg(10)); print(" 0");
+    }
+    let negotiated = arg_is(1,"negotiated");
+    if arg_is(1,"message") || stopped || updated || publish || negotiated {
+        if arg_is(2,"1") && publish == 0 { print("exit 0"); } else {
+            let words[];
+            let ends[];
+            let entries = 0;
+            lines(18) {
+                let i = 0;
+                while i < length { words[ends[entries]+i] = byte(i); i = i+1; }
+                ends[entries+1] = ends[entries]+length;
+                entries = entries+1;
+            }
+            let json[];
+            let size = 0;
+            lines(16) {
+                let i = 0;
+                while i < length { json[size] = byte(i); size = size+1; i = i+1; }
+                json[size] = 10; size = size+1;
+            }
+            let id = 0;
+            let limit = 0;
+            let method = 0;
+            let encoding = arg(14);
+            let uri = 0;
+            let uri_end = 0;
+            let uri_finish = 0;
+            let decoded[];
+            let version = 0;
+            let version_start = 0;
+            let version_end = 0;
+            let opened = 0;
+            let changed = 0;
+            let ranged = 0;
+            let opened_end = 0;
+            let changed_end = 0;
+            let parent[];
+            let depth = 0;
+            let key = 0;
+            let p = 0;
+            while p < size {
+                let start = p;
+                let c = json[p];
+                p = p+1;
+                if c == 123 || c == 91 {
+                    depth = depth+1; parent[depth] = key; key = 0;
+                    if depth == 4 && parent[3] == 8 { changed = 0; ranged = 0; }
+                    if depth == 5 && parent[3] == 8 && parent[5] == 12 { ranged = 1; }
+                }
+                if c == 125 || c == 93 { depth = depth-1; key = 0; }
+                if c > 32 && c != 44 && c != 58 && c != 123 && c != 125 && c != 91 && c != 93 {
+                    let word = 0;
+                    let bytes = start+1;
+                    if c == 34 {
+                        let high = 0;
+                        while p < size && json[p] != 34 {
+                            let b = json[p]; p = p+1;
+                            if b == 92 && p < size {
+                                b = json[p]; p = p+1;
+                                if b == 110 { b = 10; }
+                                if b == 114 { b = 13; }
+                                if b == 116 { b = 9; }
+                                if b == 98 { b = 8; }
+                                if b == 102 { b = 12; }
+                                if b == 117 && p+4 <= size {
+                                    let stop = p+4;
+                                    b = 0;
+                                    while p < stop {
+                                        let digit = json[p]-48;
+                                        if digit >= 49 { digit = digit-39; } else { if digit >= 17 { digit = digit-7; } }
+                                        b = b*16+digit; p = p+1;
+                                    }
+                                    if high { b = 65536+(high-55296)*1024+b-56320; high = 0; }
+                                    if b >= 55296 && b < 56320 { high = b; } else {
+                                        if b >= 65536 {
+                                            decoded[bytes] = 240+b/262144; bytes = bytes+1;
+                                            decoded[bytes] = 128+b/4096%64; bytes = bytes+1;
+                                        } else { if b >= 2048 { decoded[bytes] = 224+b/4096; bytes = bytes+1; } }
+                                        if b >= 2048 { decoded[bytes] = 128+b/64%64; bytes = bytes+1; }
+                                        else { if b >= 128 { decoded[bytes] = 192+b/64; bytes = bytes+1; } }
+                                        if b >= 128 { b = 128+b%64; }
+                                    }
+                                }
+                            }
+                            if high == 0 { decoded[bytes] = b; bytes = bytes+1; }
+                        }
+                        let k = 1;
+                        while k <= entries && word == 0 {
+                            if ends[k]-ends[k-1] == bytes-start-1 {
+                                let i = start+1;
+                                while i < bytes && decoded[i] == words[ends[k-1]+i-start-1] { i = i+1; }
+                                if i == bytes { word = k; }
+                            }
+                            k = k+1;
+                        }
+                        p = p+1;
+                    } else {
+                        while p < size && json[p] > 32 && json[p] != 44 && json[p] != 125 && json[p] != 93 { p = p+1; }
+                    }
+                    let end = p;
+                    while p < size && json[p] <= 32 { p = p+1; }
+                    if p < size && json[p] == 58 { key = word; } else {
+                        if depth == 1 && key == 1 { id = start; limit = end; }
+                        if depth == 1 && key == 2 { method = word; }
+                        if depth == 3 && parent[2] == 6 && parent[3] == 7 {
+                            if key == 9 && c == 34 { uri = start; uri_end = end; uri_finish = bytes; }
+                            if key == 10 && (c == 45 || (c >= 48 && c <= 57)) {
+                                let negative = c == 45;
+                                let i = start+negative;
+                                let magnitude = 0;
+                                while i < end && json[i] >= 48 && json[i] <= 57 && magnitude <= 2147483648 {
+                                    magnitude = magnitude*10+json[i]-48; i = i+1;
+                                }
+                                if i == end && end > start+negative && magnitude < 2147483648+negative {
+                                    version_start = start; version_end = end;
+                                    if negative { version = 2147483648-magnitude; }
+                                    else { version = 2147483648+magnitude; }
+                                }
+                            }
+                            if key == 11 && c == 34 { opened = start; opened_end = bytes; }
+                        }
+                        if depth == 4 && parent[2] == 6 && parent[3] == 8 {
+                            if key == 11 && c == 34 { changed = start; changed_end = bytes; }
+                            if key == 12 { ranged = 1; }
+                        }
+                        if depth == 5 && parent[2] == 6 && parent[3] == 16 && parent[4] == 17 && parent[5] == 18 && encoding == 0 {
+                            if word == 19 { encoding = 8; }
+                            if word == 20 { encoding = 16; }
+                            if word == 21 { encoding = 32; }
+                        }
+                        key = 0;
+                    }
+                }
+            }
+            let close = method == 15;
+            let text = 0;
+            let finish = 0;
+            if method == 13 { text = opened; finish = opened_end; }
+            if method == 14 && ranged == 0 { text = changed; finish = changed_end; }
+            if encoding == 0 { encoding = 16; }
+            if uri && (close || (version_start && text)) && stopped == 0 {
+                if publish || (updated && close) {
+                    print("send ready");
+                    write("{"); emit(34); write("jsonrpc"); emit(34); write(":"); emit(34); write("2.0"); emit(34);
+                    write(","); emit(34); write("method"); emit(34); write(":"); emit(34);
+                    write("textDocument/publishDiagnostics"); emit(34);
+                    write(","); emit(34); write("params"); emit(34); write(":{"); emit(34); write("uri"); emit(34); write(":");
+                    while uri < uri_end { emit(json[uri]); uri = uri+1; }
+                    if close == 0 {
+                        write(","); emit(34); write("version"); emit(34); write(":");
+                        while version_start < version_end { emit(json[version_start]); version_start = version_start+1; }
+                    }
+                    write(","); emit(34); write("diagnostics"); emit(34); write(":[");
+                    if publish && arg_is(2,"0") == 0 {
+                        let error[];
+                        let count = 0;
+                        lines(7) {
+                            count = 0;
+                            while count < length { error[count] = byte(count); count = count+1; }
+                        }
+                        let syntax = count && error[0] == 33;
+                        let detail = syntax;
+                        let offset[2];
+                        let part = 0;
+                        while part < 2 {
+                            while detail < count && error[detail] != 32 {
+                                offset[part] = offset[part]*10+error[detail]-48; detail = detail+1;
+                            }
+                            detail = detail+1; part = part+1;
+                        }
+                        let reason = 0;
+                        let cursor = detail;
+                        while cursor < count && cursor < detail+8 && error[cursor] != 32 {
+                            reason = reason*256+error[cursor]; cursor = cursor+1;
+                        }
+                        let unexpected = reason == 1935892846;
+                        let unknown = reason == 33053979968501614;
+                        let name[];
+                        let letters = 0;
+                        let rows[2];
+                        let columns[2];
+                        part = 0;
+                        let row = 0;
+                        let base = 0;
+                        lines(6) {
+                            if unknown && base <= offset[0] && offset[0] < base+length {
+                                let i = offset[0]-base;
+                                while i < length && base+i < offset[1] && byte(i) > 32 && byte(i) != 40 {
+                                    name[letters] = byte(i); letters = letters+1; i = i+1;
+                                }
+                            }
+                            while part < 2 && offset[part] <= base+length {
+                                let column = 0;
+                                let i = 0;
+                                while base+i < offset[part] {
+                                    if encoding == 8 || byte(i) < 128 || byte(i) >= 192 { column = column+1; }
+                                    if encoding == 16 && byte(i) >= 240 { column = column+1; }
+                                    i = i+1;
+                                }
+                                rows[part] = row; columns[part] = column;
+                                part = part+1;
+                            }
+                            row = row+1; base = base+length+1;
+                        }
+                        while part < 2 { rows[part] = row; part = part+1; }
+                        write("{"); emit(34); write("range"); emit(34); write(":{");
+                        part = 0;
+                        while part < 2 {
+                            if part { write(","); }
+                            emit(34); if part { write("end"); } else { write("start"); } emit(34);
+                            write(":{"); emit(34); write("line"); emit(34); write(":"); write(rows[part]);
+                            write(","); emit(34); write("character"); emit(34); write(":"); write(columns[part]); write("}");
+                            part = part+1;
+                        }
+                        write("},"); emit(34); write("severity"); emit(34); write(":1,");
+                        emit(34); write("source"); emit(34); write(":"); emit(34); write("gilt"); emit(34);
+                        let data = 0;
+                        while data < 2 {
+                            if data {
+                                write(","); emit(34); write("data"); emit(34); write(":{");
+                                emit(34); write("start"); emit(34); write(":"); write(offset[0]);
+                                write(","); emit(34); write("end"); emit(34); write(":"); write(offset[1]);
+                            }
+                            write(","); emit(34); write("code"); emit(34); write(":"); emit(34);
+                            if syntax || unexpected { write("syntax"); } else {
+                                if unknown { write("name"); } else { write("type"); }
+                            }
+                            emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34);
+                            if unknown {
+                                if error[detail+8] == 110 { write("unknown variable `"); } else { write("unknown function `"); }
+                                let i = 0;
+                                while i < letters { emit(name[i]); i = i+1; }
+                                emit(96);
+                                if data == 0 {
+                                    emit(92); write("nHelp: Check the spelling against the parameters and function declarations in this file.");
+                                }
+                            }
+                            if unexpected { write("unexpected character"); }
+                            if unexpected == 0 && unknown == 0 {
+                                if detail >= count { write("document check failed"); }
+                                let i = detail;
+                                while i < count { emit(error[i]); i = i+1; }
+                            }
+                            emit(34);
+                            data = data+1;
+                        }
+                        write("}}");
+                    }
+                    write("]}}");
+                } else {
+                    if updated {
+                        print("store source 0");
+                        let i = text+1;
+                        while i < finish { emit(decoded[i]); i = i+1; }
+                    } else {
+                        let stale = 0;
+                        let index = uri+1;
+                        while index < uri_finish {
+                            if decoded[index] < 32 { stale = 1; }
+                            index = index+1;
+                        }
+                        let kept[];
+                        let n = 0;
+                        lines(17) {
+                            let i = 0;
+                            while i < length && uri+1+i < uri_finish && byte(i) == decoded[uri+1+i] { i = i+1; }
+                            if uri+1+i == uri_finish && i < length && byte(i) == 9 {
+                                let old = 0; i = i+1;
+                                while i < length { old = old*10+byte(i)-48; i = i+1; }
+                                if version <= old && close == 0 { stale = 1; }
+                            } else {
+                                i = 0;
+                                while i < length { kept[n] = byte(i); i = i+1; n = n+1; }
+                                kept[n] = 10; n = n+1;
+                            }
+                        }
+                        if stale { print("receive message 10"); } else {
+                            print("store updated 11");
+                            let i = 0;
+                            while i < n { emit(kept[i]); i = i+1; }
+                            if close == 0 {
+                                i = uri+1;
+                                while i < uri_finish { emit(decoded[i]); i = i+1; }
+                                emit(9); print(version);
+                            }
+                        }
+                    }
+                }
+            } else { if method == 3 && id && stopped == 0 && negotiated == 0 {
+                write("phase negotiated "); print(encoding);
+            } else { if method == 5 {
+                if stopped { print("exit 0"); } else { print("exit 1"); }
+            } else {
+                if id {
+                    if stopped || method == 4 { print("send closing"); } else { print("send ready"); }
+                    write("{"); emit(34); write("jsonrpc"); emit(34); write(":"); emit(34); write("2.0"); emit(34);
+                    write(","); emit(34); write("id"); emit(34); write(":");
+                    while id < limit { emit(json[id]); id = id+1; }
+                    write(","); emit(34);
+                    if stopped || (method != 3 && method != 4) {
+                        write("error"); emit(34); write(":{"); emit(34); write("code"); emit(34);
+                        if stopped { write(":-32600,"); } else { write(":-32601,"); }
+                        emit(34); write("message"); emit(34); write(":"); emit(34);
+                        if stopped { write("server has shut down"); } else { write("method not found"); }
+                        emit(34); write("}}");
+                    } else {
+                        write("result"); emit(34); write(":");
+                        if method == 4 { write("null}"); } else {
+                            write("{"); emit(34); write("capabilities"); emit(34); write(":{");
+                            emit(34); write("positionEncoding"); emit(34); write(":"); emit(34); write("utf-"); write(encoding); emit(34);
+                            write(","); emit(34); write("textDocumentSync"); emit(34); write(":{");
+                            emit(34); write("openClose"); emit(34); write(":true,"); emit(34); write("change"); emit(34);
+                            write(":1}},"); emit(34); write("serverInfo"); emit(34); write(":{");
+                            emit(34); write("name"); emit(34); write(":"); emit(34); write("gilt"); emit(34); write("}}}");
+                        }
+                    }
+                } else {
+                    if stopped { print("receive stopped 10"); } else { print("receive message 10"); }
+                }
+            } } }
+        }
+    }
+}

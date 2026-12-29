@@ -445,6 +445,36 @@ static int run(const char *root, char **args, int output, unsigned seconds, long
     return WEXITSTATUS(status);
 }
 
+static int receive_frame(int output) {
+    char header[8193];
+    size_t used = 0;
+    long length = -1;
+    for (;;) {
+        if (!fgets(header, sizeof header, stdin)) {
+            if (!used && feof(stdin)) return 1;
+            fail("incomplete frame header");
+        }
+        used += strlen(header);
+        if (used > 8192 || !strchr(header, '\n')) fail("invalid frame header");
+        if (!strcmp(header, "\r\n") || !strcmp(header, "\n")) break;
+        if (strncasecmp(header, "Content-Length:", 15)) continue;
+        if (length >= 0) fail("duplicate Content-Length");
+        char *end;
+        length = strtol(header + 15, &end, 10);
+        if (end == header + 15 || end[strspn(end, " \t\r\n")] || length < 0 || length > 1048576)
+            fail("invalid Content-Length");
+    }
+    if (length < 0) fail("missing Content-Length");
+    if (ftruncate(output, 0) || lseek(output, 0, SEEK_SET) < 0) fail("cannot reset frame");
+    while (length) {
+        size_t count = length < (long)sizeof header ? (size_t)length : sizeof header;
+        if (fread(header, 1, count, stdin) != count) fail("incomplete frame body");
+        if (write(output, header, count) != (ssize_t)count) fail("cannot store frame");
+        length -= count;
+    }
+    return 0;
+}
+
 static int source_size(int fd, char *bytes, size_t capacity) {
     struct stat st;
     if (fstat(fd, &st)) return 2;
@@ -533,6 +563,15 @@ int main(int argc, char **argv) {
         char name[64];
         int fields = sscanf(line, "phase %31s %15s %u", state, phase, &timeout);
         if (sscanf(line, "dispatch %31s %31s", program, state) == 2) {
+            code = 0;
+        } else if (sscanf(line, "receive %31s %d", state, &index) == 2) {
+            if (index < 0 || index >= buffers) fail("invalid frame buffer");
+            code = receive_frame(files[index]);
+        } else if (sscanf(line, "send %31s", state) == 1) {
+            struct stat st;
+            if (fstat(request, &st) || dprintf(STDOUT_FILENO, "Content-Length: %lld\r\n\r\n",
+                    (long long)st.st_size - (long long)n) < 0 || copy(request, STDOUT_FILENO))
+                fail("cannot send frame");
             code = 0;
         } else if (sscanf(line, "resolve %31s %d %d", state, &index, &other) == 3 ||
                    sscanf(line, "loadPath %31s %d %d", state, &index, &other) == 3) {
@@ -770,7 +809,7 @@ int main(int argc, char **argv) {
             if (index < 0 || index >= buffers || ftruncate(files[index], 0) ||
                 lseek(files[index], 0, SEEK_SET) < 0 || copy(request, files[index]))
                 fail("cannot store data");
-            code = 0;
+            code = index == 0 ? source_size(files[index], bytes, sizeof bytes) : 0;
         } else if (sscanf(line, "assign %31s %d %d", state, &index, &other) == 3 ||
                    sscanf(line, "extend %31s %d %d", state, &index, &other) == 3) {
             if (index < 0 || index >= buffers || other < 0 || other >= buffers || index == other ||

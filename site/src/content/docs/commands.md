@@ -912,6 +912,13 @@ The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+Set your editor's language server command to `second/gilt lsp` with
+an absolute path to the executable. Open a buffer with
+`fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server
+reports the missing expression and clears the diagnostic on the next
+full-document update. It checks syntax and types for single-file pure
+functions. Use the Cargo compiler for `gilt/verify`.
+
 On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
 lengths above 255. The guard keeps the conversion within the byte range.
 

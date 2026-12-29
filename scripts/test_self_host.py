@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import platform
+import select
 from pathlib import Path
 import shutil
 import signal
@@ -207,7 +208,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1299,6 +1300,177 @@ process.on('beforeExit', () => {
         self.source = self.work / "input.gilt"
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
+
+    def test_installed_editor(self):
+        uri = self.work.as_uri() + "/café📦.gilt"
+        incomplete = '// café 📦 "text"\nfn answer() -> u8 {'
+        repaired = incomplete + " 42 }"
+
+        def session(broken, encoding=None):
+            wire_uri = json.dumps(uri, ensure_ascii=encoding is not None)
+            alternate_uri = json.dumps(uri, ensure_ascii=encoding is None).replace("/", r"\/")
+            with subprocess.Popen([self.tool, "lsp"], cwd=self.work, env={"PATH": ""},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0) as server:
+                def send(method, params=None, request=None, *, escape_uri=False):
+                    message = dict(jsonrpc="2.0", method=method, params=params)
+                    if request is not None:
+                        message["id"] = request
+                    body = json.dumps(message, ensure_ascii=encoding is not None)
+                    if broken:
+                        if '"range"' in body:
+                            body = body.replace('"range"', r'"r\u0061nge"')
+                        else:
+                            body = body.replace('"method"', r'"meth\u006Fd"')
+                            body = body.replace('"textDocument/', r'"textDocument\/')
+                            body = body.replace('"version"', r'"v\u0065rsion"')
+                            body = body.replace('"utf-16"', r'"utf-\u00316"')
+                    if escape_uri:
+                        body = body.replace(wire_uri, alternate_uri)
+                    body = body.encode()
+                    header = f"Content-Length: {len(body)}\r\n\r\n".encode()
+                    for part in (header[:4], header[4:-1], header[-1:], body[:7], body[7:]):
+                        server.stdin.write(part)
+
+                def receive(*, escaped_uri=False):
+                    def read(n):
+                        data = bytearray()
+                        while len(data) < n:
+                            self.assertTrue(select.select([server.stdout], [], [], 5)[0],
+                                            "language server did not reply")
+                            chunk = server.stdout.read(n - len(data))
+                            self.assertTrue(chunk, "language server closed stdout")
+                            data.extend(chunk)
+                        return data
+
+                    header = bytearray()
+                    while not header.endswith(b"\r\n\r\n"):
+                        header.extend(read(1))
+                    self.assertTrue(header.startswith(b"Content-Length: "))
+                    body = read(int(header.split(b":")[1]))
+                    if escaped_uri:
+                        self.assertIn(alternate_uri.encode(), body)
+                    reply = json.loads(body)
+                    self.assertEqual(reply["jsonrpc"], "2.0")
+                    return reply
+
+                try:
+                    capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
+                    if encoding == "utf-16":
+                        capabilities["general"]["positionEncodings"].append("utf-8")
+                    send("initialize", {"capabilities": capabilities}, "one")
+                    reply = receive()
+                    self.assertEqual(reply["id"], "one")
+                    self.assertEqual(reply["result"]["serverInfo"]["name"], "gilt")
+                    caps = reply["result"]["capabilities"]
+                    self.assertEqual(caps["positionEncoding"], encoding or "utf-16")
+                    self.assertEqual(caps["textDocumentSync"], {"openClose": True, "change": 1})
+                    send("initialized", {})
+                    document = dict(uri=uri, version=-2147483648 if broken else 2, languageId="gilt",
+                                    text=incomplete if broken else repaired)
+                    send("textDocument/didOpen", {"textDocument": document})
+                    if broken:
+                        failure = receive()
+                        self.assertEqual(failure["method"], "textDocument/publishDiagnostics")
+                        params = failure["params"]
+                        self.assertEqual((params["uri"], params["version"]), (uri, -2147483648))
+                        error, = params["diagnostics"]
+                        self.assertEqual(error["code"], "syntax")
+                        point = {"line": 1, "character": 19}
+                        self.assertEqual(error["range"], {"start": point, "end": point})
+                        self.assertEqual(error["message"], "expected expression")
+                        end = len(incomplete.encode())
+                        self.assertEqual(error["data"], dict(start=end, end=end, code="syntax",
+                                                             message="expected expression"))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -1},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                        self.assertEqual(receive()["params"], dict(uri=uri, version=-1, diagnostics=[]))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -2},
+                            "contentChanges": [{"text": incomplete}],
+                        })
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": 2},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                    clean = receive()
+                    self.assertEqual(clean["method"], "textDocument/publishDiagnostics")
+                    self.assertEqual(clean["params"], dict(uri=uri, version=2, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": incomplete}],
+                    }, escape_uri=True)
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}}, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"], dict(uri=uri, diagnostics=[]))
+                    document.update(version=1, text="fn wide(x: u64) -> u64 { missing }")
+                    send("textDocument/didOpen", {"textDocument": document})
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["code"], "name")
+                    self.assertEqual(error["data"]["message"], "unknown variable `missing`")
+                    self.assertIn("Help:", error["message"])
+                    prefix = '"café📦" '
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": prefix + "@"}],
+                    })
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["message"], "unexpected character")
+                    column = {"utf-16": len(prefix) + 1, "utf-8": len(prefix.encode()),
+                              "utf-32": len(prefix)}[encoding or "utf-16"]
+                    self.assertEqual(error["range"], {
+                        "start": {"line": 0, "character": column},
+                        "end": {"line": 0, "character": column + 1},
+                    })
+                    point = {"line": 0, "character": 0}
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 4},
+                        "contentChanges": [{"range": {"start": point, "end": point}, "text": repaired}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 3},
+                        "contentChanges": [{"text": "fn answer() -> u8 { true }"}],
+                    })
+                    params = receive()["params"]
+                    self.assertEqual(params["version"], 3)
+                    error, = params["diagnostics"]
+                    self.assertEqual(error["code"], "type")
+                    self.assertEqual(error["message"], "expression does not match its required type")
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483647},
+                        "contentChanges": [{"text": repaired}],
+                    }, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"],
+                                     dict(uri=uri, version=2147483647, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483646},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("shutdown", request=0)
+                    self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}})
+                    send("initialize", {}, "late")
+                    rejected = receive()
+                    self.assertEqual(rejected["id"], "late")
+                    self.assertEqual(rejected["error"]["code"], -32600)
+                    send("exit")
+                    self.assertEqual(server.wait(timeout=5), 0)
+                    self.assertTrue(select.select([server.stdout], [], [], 2)[0])
+                    self.assertEqual(server.stdout.read(1), b"")
+                    return clean
+                finally:
+                    if server.poll() is None:
+                        server.kill()
+
+        self.assertEqual(session(True), session(False))
+        self.assertEqual(session(True, "utf-8"), session(False, "utf-8"))
+        self.assertEqual(session(True, "utf-16"), session(False, "utf-16"))
+        self.assertEqual(session(True, "utf-32"), session(False, "utf-32"))
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
