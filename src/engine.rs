@@ -112,7 +112,7 @@ fn infer(
                 value,
                 "type",
                 format!(
-                    "expected `{expected}`, found `{actual}`; use `{expected}` values in {min}..={max} (no implicit integer-width conversions)"
+                    "expected `{expected}`, found `{actual}`; use `convert<{expected}>(value)` for values in {min}..={max}"
                 ),
             )
         })
@@ -200,10 +200,16 @@ fn infer(
         Kind::Convert(destination, _, inner) => {
             let source = infer(inner, env, program, spec, None)?;
             if !destination.is_integer() || !(source.is_integer() || source == Type::Int) {
-                return Err(error(
-                    expr,
+                let name = |ty: Type| ty.name_with(program.records, program.enums, |_| false);
+                return Err(Diagnostic::new(
                     "type",
-                    "conversion requires an integer operand and destination",
+                    format!(
+                        "cannot convert `{}` to `{}`: both types must be integers",
+                        name(source),
+                        name(*destination)
+                    ),
+                    start,
+                    end,
                 ));
             }
             if spec { Type::Int } else { *destination }
@@ -814,7 +820,9 @@ impl Budget {
                     return Err(error(
                         expr,
                         "conversion-range",
-                        format!("cannot convert {n} to `{destination}`: expected {min}..={max}"),
+                        format!(
+                            "cannot convert {n} to `{destination}`: expected {min}..={max}; check the range before converting"
+                        ),
                     ));
                 }
                 Ok(Value::Number(n))
