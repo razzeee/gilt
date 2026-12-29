@@ -56,12 +56,14 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     super::emit(program.words, None)
 }
 
+type Inputs = BTreeMap<String, Result<BTreeSet<u64>, String>>;
+
 struct Program<'a> {
     source: &'a str,
     words: Vec<u64>,
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
-    inputs: BTreeMap<String, Result<BTreeSet<u64>, String>>,
+    inputs: Inputs,
     views: BTreeMap<String, BTreeSet<u64>>,
     recording: Option<String>,
     track_inputs: bool,
@@ -93,12 +95,29 @@ impl Program<'_> {
         }
     }
 
+    fn loop_body(&mut self, body: &Block) -> Result<(), String> {
+        let before = self.inputs.clone();
+        self.block(body)?;
+        self.inputs = before;
+        Ok(())
+    }
+
+    fn alternative(&mut self, before: Inputs, no: Option<&Block>) -> Result<(), String> {
+        let yes = std::mem::replace(&mut self.inputs, before);
+        if let Some(no) = no {
+            self.block(no)?;
+        }
+        self.inputs.extend(yes);
+        Ok(())
+    }
+
     fn block(&mut self, block: &Block) -> Result<(), String> {
         let outer = self.owners.len();
         for (at, step) in &block.steps {
             match step {
                 Step::Storage(operation) => self.storage(operation, *at)?,
                 Step::Return => {
+                    self.inputs.clear();
                     for name in self.owners.clone().iter().rev() {
                         self.release(name);
                     }
@@ -110,7 +129,7 @@ impl Program<'_> {
                     let start = self.words.len() as u64;
                     let end = start + 1;
                     self.words.extend([LABEL, start, NEXT, end]);
-                    self.block(body)?;
+                    self.loop_body(body)?;
                     self.words.extend([JUMP, start, LABEL, end, CLOSE, 0]);
                 }
                 Step::Array(name, len, byte) => {
@@ -141,7 +160,7 @@ impl Program<'_> {
                             self.recording = Some(name.clone());
                         }
                         self.inputs.insert(name.clone(), args);
-                    } else if let Some(Ok(args)) = self.inputs.get(name).cloned() {
+                    } else if let Some(Ok(args)) = self.inputs.remove(name) {
                         self.reset_inputs(name, &args);
                     }
                     self.expr(value, *at)?;
@@ -177,7 +196,7 @@ impl Program<'_> {
                     self.words.extend([LABEL, start]);
                     self.expr(cond, *at)?;
                     self.words.extend([IF_FALSE, end]);
-                    self.block(body)?;
+                    self.loop_body(body)?;
                     self.words.extend([JUMP, start, LABEL, end]);
                 }
                 Step::If(cond, yes, no) => {
@@ -185,11 +204,10 @@ impl Program<'_> {
                     let otherwise = self.words.len() as u64;
                     let end = otherwise + 1;
                     self.words.extend([IF_FALSE, otherwise]);
+                    let before = self.inputs.clone();
                     self.block(yes)?;
                     self.words.extend([JUMP, end, LABEL, otherwise]);
-                    if let Some(no) = no {
-                        self.block(no)?;
-                    }
+                    self.alternative(before, no.as_ref())?;
                     self.words.extend([LABEL, end]);
                 }
                 _ => return Err(self.unsupported("runtime statement", *at)),

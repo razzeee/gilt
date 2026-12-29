@@ -338,12 +338,13 @@ impl Program<'_> {
                 self.words.extend([IF_FALSE, refused, LABEL, empty]);
                 self.charge(name);
                 self.owners.push(name.clone());
+                let before = self.inputs.clone();
                 self.block(yes)?;
                 self.owners.pop();
                 self.release(name);
                 let end = self.branch(JUMP);
                 self.words.extend([LABEL, refused]);
-                self.block(no)?;
+                self.alternative(before, Some(no))?;
                 self.words.extend([LABEL, end]);
             }
             Storage::Move(name, source, fresh) => {
@@ -408,10 +409,11 @@ impl Program<'_> {
                     self.load(name, "need");
                     self.store(name, "len");
                 }
+                let before = self.inputs.clone();
                 self.block(yes)?;
                 let end = self.branch(JUMP);
                 self.words.extend([LABEL, refused]);
-                self.block(no)?;
+                self.alternative(before, Some(no))?;
                 self.words.extend([LABEL, end]);
             }
         }

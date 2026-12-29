@@ -741,6 +741,39 @@ fn direct_rejects_the_nested_owner_in_a_selected_slice() {
 }
 
 #[test]
+fn direct_rejects_a_slice_derived_from_a_shared_parent() {
+    let source = "program { bytes a[2];
+        slice shared parent=a[0,2] {
+            slice shared child=parent[1,1] { emit(child[0]); }
+        }
+    }";
+    gilt::runtime::emit(source).unwrap();
+    let at = source.find("parent[").unwrap();
+    assert_eq!(
+        gilt::runtime::direct_runtime(source).unwrap_err(),
+        format!(
+            "direct: unsupported nested slice at bytes {at}..{}: parent",
+            at + 6
+        )
+    );
+}
+
+#[test]
+fn direct_accepts_overwritten_computed_slice_inputs() {
+    for update in [
+        "n=1;",
+        "if arg(2) { n=1; } else { n=2; }",
+        "if arg(2) { return; } else { n=1; }",
+    ] {
+        let source = format!(
+            "program {{ bytes a[2]; let i=arg(1); let n=arg(i); {update}
+                slice s=a[0,n] {{ emit(s[0]); }} }}"
+        );
+        gilt::runtime::direct_runtime(&source).unwrap();
+    }
+}
+
+#[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn direct_rejects_computed_slice_inputs_before_publication() {
     let tmp = tempfile::tempdir().unwrap();
@@ -761,6 +794,11 @@ fn direct_rejects_computed_slice_inputs_before_publication() {
     for body in [
         "slice s=a[0,arg(i)] { emit(s[0]); }",
         "let n=arg(i); let count=n; slice s=a[0,count] { emit(s[0]); }",
+        "let n=arg(i); if arg(2) { n=1; } slice s=a[0,n] { emit(s[0]); }",
+        "let n=arg(i); if arg(2) { n=1; } else { slice s=a[0,n] { emit(s[0]); } }",
+        "let n=arg(i); while i { n=1; i=i-1; } slice s=a[0,n] { emit(s[0]); }",
+        "let n=arg(i); budget(1); buffer b[1,1] { n=1; } else {} slice s=a[0,n] { emit(s[0]); }",
+        "let n=arg(i); let count=n; n=1; slice s=a[0,count] { emit(s[0]); }",
         "slice s=if arg(i) { a[0,1] } else { a[1,1] } { emit(s[0]); }",
     ] {
         let source = format!("program {{ bytes a[2]; let i=arg(1); // café 📦\n {body} }}");
