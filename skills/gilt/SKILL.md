@@ -615,6 +615,22 @@ Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
 
+For bounded byte transfers on native C, declare `import std.v1.stream;`.
+With `bytes data[64];`, bind `let r = stream.read(data,0,64);` for stdin.
+Use `stream.write(data,0,r.count)` for stdout or `stream.write_error` for
+stderr. Bind `stream.flush()` or `stream.flush_error()` to check a flush.
+Check `.ok` and `.count` on each result. A short transfer continues until
+completion, `.eof`, `.interrupted`, `.zero_progress`, `.permission_denied`,
+`.timeout` or `.host_error`. An invalid range returns `.size_limit`.
+`.offset` is the start plus `.count`, including partial progress.
+Check `.stdin`, `.stdout` or `.stderr` and `.read`, `.write`, `.flush`
+or `.close` to locate a failure. Writes flush earlier buffered output first.
+`stream.close_input()`, `stream.close()` and `stream.close_error()` consume
+the service's stdin, stdout and stderr handles respectively, even on failure.
+Later calls return `.closed`. Legacy output stays open. Stream calls require a `let`
+outside helpers, input readers and task scopes. Verification and task
+tracing reject stream effects.
+
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
 unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
@@ -669,8 +685,9 @@ For cooperative task tests, compile the generated C with
 `GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
-Replay checks runtime failure reasons. Recording and replay reject file
-and document input, `read_lists` and `write_lists` before execution.
+Replay checks runtime failure reasons. Recording and replay reject file and
+document input, `std.v1.stream` operations, `read_lists` and `write_lists`
+before opening the trace or running the program.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 
