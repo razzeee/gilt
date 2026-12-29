@@ -72,7 +72,6 @@ program {
             }
             print("wasm exe unsupported");
         }
-        invalid = 1;
     }
     if invalid == 0 && help {
         print("exit 0");
@@ -99,12 +98,12 @@ program {
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
-        invalid = 1;
     }
+    let dispatch = invalid == 0 && help == 0 && listing == 0;
     let exhaustive = project && arg_is(1,"start") == 0;
     let mode = 0;
     let problem = 0;
-    if project && invalid == 0 {
+    if project && dispatch {
         if exhaustive {
             mode = arg(14);
             if arg_is(1,"cleared") { print("copy copied"); }
@@ -126,7 +125,7 @@ program {
     let validate = 0;
     let validation_ms = 10000;
     let proof_report = 0;
-    if prove && invalid == 0 {
+    if prove && dispatch {
         let positional = size && path[0] != 45;
         let reviewed = 0;
         let modular = 0;
@@ -789,7 +788,7 @@ program {
         }
         if proof_report && build { print("}"); }
     }
-    if build && invalid == 0 && arg(14) == 1 && problem == 0 {
+    if build && dispatch && arg(14) == 1 && problem == 0 {
         if ok == 0 { problem = 1; }
         if object && ok {
             if arg_is(1,"native") { write("run interface 3 0 pure $2 $1 object 0 "); print(budgets[0]); }
@@ -1308,7 +1307,7 @@ program {
     }
     let fresh = build && arg(14) == 2;
     let obligation = arg_is(4,"obligation") || fresh;
-    if obligation && invalid == 0 {
+    if obligation && dispatch {
         let index = 2;
         let pending = 0;
         let baseline = 0;
@@ -1781,13 +1780,13 @@ program {
         }
     }
     let imperative = arg_is(4,"runtime");
-    if imperative && invalid == 0 {
+    if imperative && dispatch {
         if arg_is(1,"launch") { print("dispatch imperative start"); }
         else { print("store launch 10"); print(budgets[0]); }
     }
     let editor = arg_is(4,"lsp") && arg(3) == 2;
-    if invalid == 0 && arg_is(1,"start") && editor { print("dispatch editor start"); }
-    if invalid == 0 && arg_is(1,"start") && project == 0 && obligation == 0 && prove == 0 && imperative == 0 && editor == 0 {
+    if dispatch && arg_is(1,"start") && editor { print("dispatch editor start"); }
+    if dispatch && arg_is(1,"start") && project == 0 && obligation == 0 && prove == 0 && imperative == 0 && editor == 0 {
         if arg_is(4,"rebuild") || arg_is(4,"bootstrap") { print("dispatch rebuild start"); }
         else { if arg_is(4,"preview") || arg_is(4,"workspace") {
             print("dispatch preview start");
