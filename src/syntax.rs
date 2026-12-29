@@ -287,6 +287,15 @@ impl Program {
         conversions: bool,
     ) -> Result<(), Diagnostic> {
         self.reject_strings(operation)?;
+        self.check_integer_sites(operation, supported, conversions)
+    }
+
+    pub(crate) fn check_integer_sites(
+        &self,
+        operation: &str,
+        supported: &[Type],
+        conversions: bool,
+    ) -> Result<(), Diagnostic> {
         if let Some((ty, span)) = self
             .integer_sites
             .iter()
