@@ -1143,6 +1143,21 @@ process.on('beforeExit', () => {
             self.assertTrue((self.out / "program.wasm").is_file())
         return result
 
+    def test_installed_collection_examples_are_rejected_before_publication(self):
+        backends = ["c"]
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            backends.append("direct")
+        for backend in backends:
+            for name in ("inventory-list", "inventory-lists", "inventory-map", "inventory"):
+                with self.subTest(backend=backend, name=name):
+                    source = ROOT / "examples" / f"{name}.gilt"
+                    result = run(self.tool, "runtime", source, "--backend", backend,
+                                 "--out", self.out)
+                    self.assertEqual(result.returncode, 2, result)
+                    if backend == "direct":
+                        self.assertRegex(result.stderr, "unsupported token|invalid or unsupported runtime program")
+                    self.assertFalse(self.out.exists())
+
     def test_fixed_point_and_runtime(self):
         def contents(path):
             return {f.name: f.read_bytes() for f in path.iterdir()}

@@ -1,5 +1,74 @@
 use super::{Access, BTreeMap, Binding, Parsed, Parser, Step};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Operation {
+    Append,
+    Reserve,
+    Truncate,
+    Replace,
+    Remove,
+    Insert,
+    Lookup,
+}
+
+impl Operation {
+    pub(super) fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "append" => Self::Append,
+            "reserve" => Self::Reserve,
+            "truncate" => Self::Truncate,
+            "replace" => Self::Replace,
+            "remove" => Self::Remove,
+            "insert" => Self::Insert,
+            "lookup" => Self::Lookup,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn check_owner(self, owner: Option<&Collection>) -> Result<(), &'static str> {
+        use Operation::*;
+        match (owner.map(|c| c.key.is_some()), self) {
+            (None, Append | Reserve | Truncate)
+            | (Some(false), Append | Replace | Remove)
+            | (Some(true), Insert | Lookup | Replace | Remove) => Ok(()),
+            (None, _) => Err("expected a typed list or map"),
+            (Some(false), _) => Err("expected append, replace or remove for a typed list"),
+            (Some(true), _) => Err("expected insert, lookup, replace or remove for a map"),
+        }
+    }
+
+    fn access(self) -> Access {
+        match self {
+            Self::Lookup => Access::Read,
+            Self::Replace => Access::Write,
+            Self::Append | Self::Reserve | Self::Truncate | Self::Remove | Self::Insert => {
+                Access::Resize
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Item {
+    prepare: String,
+    validate: String,
+    store: String,
+}
+
+fn grow(name: &str, size: usize) -> String {
+    format!(
+        "len_{name}<limit_{name} && reserve_bytes(&v_{name},len_{name}*{size},&cap_{name},{size},&remaining)"
+    )
+}
+
+fn replace(name: &str, size: usize, store: &str) -> String {
+    format!("uint8_t *dest=v_{name}+index*{size}; {store}")
+}
+
+fn remove(name: &str, size: usize) -> String {
+    format!("remove_item(v_{name},index,--len_{name},{size});")
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Collection {
     pub element: String,
@@ -53,20 +122,19 @@ impl Parser<'_> {
         }
         let read = op == "read_lists";
         self.i += 2;
-        let mut rows = super::BTreeSet::new();
-        let mut owners = Vec::new();
-        let mut element = String::new();
+        let mut seen_owners = super::BTreeSet::new();
+        let mut row_initializers = Vec::new();
+        let mut element = None;
         loop {
             let name = self.peek().to_owned();
             self.check_buffer(&name)?;
             let Some(list) = self.lists.get(&name).filter(|list| list.key.is_none()) else {
                 return Err(self.error("expected a typed list owner"));
             };
-            if !element.is_empty() && element != list.element {
+            if element.get_or_insert_with(|| list.element.clone()) != &list.element {
                 return Err(self.error("nested lists require the same record type"));
             }
-            element.clone_from(&list.element);
-            if !rows.insert(name.clone()) {
+            if !seen_owners.insert(name.clone()) {
                 return Err(self.error("expected distinct list owners"));
             }
             self.access(
@@ -74,7 +142,7 @@ impl Parser<'_> {
                 self.tokens[self.i].start,
                 if read { Access::Resize } else { Access::Read },
             )?;
-            owners.push(format!(
+            row_initializers.push(format!(
                 "{{&v_{name},&len_{name},&cap_{name},limit_{name}}}"
             ));
             self.i += 1;
@@ -83,6 +151,7 @@ impl Parser<'_> {
             }
         }
         self.expect(")")?;
+        let element = element.unwrap();
         let record = &self.records[&element];
         let mut fields: Vec<_> = record.fields.iter().collect();
         fields.sort_by_key(|(_, (offset, _))| *offset);
@@ -100,8 +169,8 @@ impl Parser<'_> {
         let args = format!(
             "{header},(const uint8_t[]){{{widths}}},{},(ListRow[]){{{}}},{}",
             record.size,
-            owners.join(","),
-            owners.len()
+            row_initializers.join(","),
+            row_initializers.len()
         );
         if read {
             let (yes, no) = self.branches(at, None)?;
@@ -177,12 +246,10 @@ impl Parser<'_> {
     pub(super) fn list(
         &mut self,
         name: String,
-        element: String,
+        token: super::Token<'_>,
         map: bool,
     ) -> Parsed<(String, Step)> {
-        if !self.budget || self.captured.is_some() {
-            return Err(self.error("list creation requires a program budget and serial execution"));
-        }
+        let element = token.text.to_owned();
         self.expect("[")?;
         let limit = self.expr(1)?;
         self.expect("]")?;
@@ -199,7 +266,13 @@ impl Parser<'_> {
         };
         for (field, &(offset, kind)) in &self.records[&element].fields {
             if kind == Field::String && key != Some((offset, kind)) {
-                return Err(self.error(&format!("string field `{field}` must be the map key")));
+                let at = if map { self.tokens[self.i] } else { token };
+                return Err(super::Diagnostic::new(
+                    "runtime",
+                    format!("string field `{field}` must be the map key"),
+                    at.start,
+                    at.start + at.text.len(),
+                ));
             }
         }
         if map {
@@ -227,7 +300,7 @@ free(v_{name}); remaining+=cap_{name};}}",
 
     pub(super) fn edit_list(
         &mut self,
-        op: &str,
+        op: Operation,
         at: usize,
         name: String,
         site: usize,
@@ -238,47 +311,44 @@ free(v_{name}); remaining+=cap_{name};}}",
             return self.map_operation(op, at, &name, site, &element, key);
         }
         let (prepare, condition, edit) = match op {
-            "append" => {
-                let (prepare, validate, store) = self.item(&element)?;
+            Operation::Append => {
+                let Item {
+                    prepare,
+                    validate,
+                    store,
+                } = self.item(&element)?;
                 (
                     prepare,
-                    format!(
-                        "{validate}len_{name}<limit_{name} &&
-                    reserve_bytes(&v_{name},len_{name}*{size},&cap_{name},{size},&remaining)"
-                    ),
+                    format!("{validate}{}", grow(&name, size)),
                     format!("uint8_t *dest=v_{name}+len_{name}*{size}; {store} len_{name}++;"),
                 )
             }
-            "replace" => {
+            Operation::Replace => {
                 let index = self.expr(1)?;
                 self.expect(",")?;
-                let (prepare, validate, store) = self.item(&element)?;
+                let Item {
+                    prepare,
+                    validate,
+                    store,
+                } = self.item(&element)?;
                 (
                     format!("U index={index}; {prepare}"),
                     format!("{validate}index<len_{name}"),
-                    format!("uint8_t *dest=v_{name}+index*{size}; {store}"),
+                    replace(&name, size, &store),
                 )
             }
-            "remove" => {
+            Operation::Remove => {
                 let index = self.expr(1)?;
                 (
                     format!("U index={index};"),
                     format!("index<len_{name}"),
-                    format!("remove_item(v_{name},index,--len_{name},{size});"),
+                    remove(&name, size),
                 )
             }
-            _ => return Err(self.error("expected append, replace or remove for a typed list")),
+            _ => unreachable!(),
         };
         self.expect(")")?;
-        self.access(
-            &name,
-            site,
-            if op == "replace" {
-                Access::Write
-            } else {
-                Access::Resize
-            },
-        )?;
+        self.access(&name, site, op.access())?;
         let (yes, no) = self.branches(at, None)?;
         let no = no.ok_or_else(|| self.error("expected `else` for list edit failure"))?;
         Ok((
@@ -292,7 +362,7 @@ free(v_{name}); remaining+=cap_{name};}}",
 
     fn map_operation(
         &mut self,
-        op: &str,
+        op: Operation,
         at: usize,
         name: &str,
         site: usize,
@@ -301,28 +371,23 @@ free(v_{name}); remaining+=cap_{name};}}",
     ) -> Parsed<(String, Step)> {
         let width = kind.width();
         let size = self.records[element].size;
-        let (prepare, validate, store) = match op {
-            "insert" | "replace" => self.item(element)?,
-            "lookup" | "remove" => (
-                format!("U field_{offset}={};", self.field_value(kind)?),
-                String::new(),
-                String::new(),
-            ),
-            _ => return Err(self.error("expected insert, lookup, replace or remove for a map")),
+        let Item {
+            prepare,
+            validate,
+            store,
+        } = match op {
+            Operation::Insert | Operation::Replace => self.item(element)?,
+            Operation::Lookup | Operation::Remove => Item {
+                prepare: format!("U field_{offset}={};", self.field_value(kind)?),
+                ..Item::default()
+            },
+            _ => unreachable!(),
         };
         self.expect(")")?;
-        let action = match op {
-            "lookup" => Access::Read,
-            "replace" => Access::Write,
-            _ => Access::Resize,
-        };
-        self.access(name, site, action)?;
-        let (condition, edit, previous) = if op == "insert" {
+        self.access(name, site, op.access())?;
+        let (condition, edit, previous) = if op == Operation::Insert {
             (
-                format!(
-                    "!found && len_{name}<limit_{name} &&
-                    reserve_bytes(&v_{name},len_{name}*{size},&cap_{name},{size},&remaining)"
-                ),
+                format!("!found && {}", grow(name, size)),
                 format!(
                     "uint8_t *dest=v_{name}+index*{size};
                     memmove(dest+{size},dest,(len_{name}-index)*{size});
@@ -337,10 +402,10 @@ free(v_{name}); remaining+=cap_{name};}}",
                 "uint8_t v_{old}[{size}]; U len_{old}=1;
                 memcpy(v_{old},v_{name}+index*{size},{size});"
             );
-            if op == "replace" {
-                edit += &format!("uint8_t *dest=v_{name}+index*{size}; {store}");
-            } else if op == "remove" {
-                edit += &format!("remove_item(v_{name},index,--len_{name},{size});");
+            if op == Operation::Replace {
+                edit += &replace(name, size, &store);
+            } else if op == Operation::Remove {
+                edit += &remove(name, size);
             }
             ("found".to_owned(), edit, Some(old))
         };
@@ -385,7 +450,7 @@ free(v_{name}); remaining+=cap_{name};}}",
         Ok(value.to_string())
     }
 
-    fn item(&mut self, element: &str) -> Parsed<(String, String, String)> {
+    fn item(&mut self, element: &str) -> Parsed<Item> {
         let mut fields = self.records[element].fields.clone();
         self.expect(element)?;
         self.expect("{")?;
@@ -414,6 +479,10 @@ free(v_{name}); remaining+=cap_{name};}}",
             return Err(self.error(&format!("missing field `{field}` of `{element}`")));
         }
         self.expect("}")?;
-        Ok((prepare, validate, store))
+        Ok(Item {
+            prepare,
+            validate,
+            store,
+        })
     }
 }
