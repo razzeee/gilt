@@ -334,11 +334,20 @@ Division by zero can produce infinity or NaN. Guard comparisons with
 Use `gilt prove` for the full input domain. It checks binary32 rounding in
 bodies and contracts. Read the `type` and `bits` fields of a counterexample
 to distinguish the two signs of zero. Compare NaNs by classification.
-The native C runner accepts `{"type":"f32","bits":"0x80000000"}` for
-negative zero. Use compact JSON with eight lowercase hex digits for `f32`
+Full-domain enumeration does not support `f32`.
+
+The production compiler's native C runner accepts `{"type":"f32","bits":"0x80000000"}`
+for negative zero. Use compact JSON with eight lowercase hex digits for `f32`
 and sixteen for `f64`, including infinities and NaNs. The C shared library
 uses `float` for `f32`.
-Full-domain enumeration and the standalone compiler do not support `f32`.
+
+The installed stage can prove and build `tests/fixtures/threshold.gilt`.
+Use an `f32` parameter, a Boolean result, `is_finite`, `+` and `>`.
+Use whole decimal literals such as `1.0` up to `16777216.0`. Build with
+`--target native --backend c`. Pass each reading as its unsigned decimal
+bit pattern. The record `0 1266679808` calls function zero at the threshold
+and returns `0`. For tail recursion, use an unsigned integer parameter
+in `decreases`. An `f32` reading cannot be the measure.
 
 For `gilt build --target web`, pass exact binary32 numbers. Round external
 readings with `Math.fround` first. The module checks host rounding on import
