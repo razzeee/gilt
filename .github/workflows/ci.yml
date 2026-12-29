@@ -19,7 +19,34 @@ jobs:
             if command -v "$tool"; then exit 1; fi
           done
           z3 -version
-          sh scripts/check-bootstrap.sh
+      - run: scripts/dev smoke
+      - run: sh scripts/check-bootstrap.sh
+        if: ${{ !cancelled() }}
+
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tools/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang lld libpcre2-dev libcurl4-openssl-dev
+      - run: mkdir -p /tmp/opencode
+      - run: python3 scripts/check_reference_version.py
+      - run: cargo test --locked --test proofs proves_transfer_policy_over_full_width_inputs -- --include-ignored --exact
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked --test native packet_length_native_validation_matches_every_length -- --include-ignored --exact
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked --test project -- --include-ignored
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked --test navigation -- --include-ignored
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked --features editor --test navigation -- --include-ignored
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked --test runtime owner_writes_after_the_last_slice_read_produce_the_new_bytes -- --include-ignored --exact
+        if: ${{ !cancelled() }}
 
   check:
     runs-on: ubuntu-latest
@@ -44,6 +71,8 @@ jobs:
         env:
           GILT_REQUIRE_WASM: '1'
           GILT_REFERENCE: ${{ github.workspace }}/target/debug/gilt
+          GILT_PRODUCTION: ${{ github.workspace }}/target/debug/gilt
+          GILT_SUPPORT_BUILDS: ${{ github.workspace }}/target/debug/gilt
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked -- --include-ignored
@@ -64,16 +93,3 @@ jobs:
       - run: python scripts/modular_benchmark.py --out target/modular-benchmark --rounds 3
       - run: cargo run --locked --release -- native-check examples/native.gilt --out target/native-validation
       - run: python scripts/storage_demo.py --out target/storage-demo
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: transfer-proof-evidence
-          path: |
-            target/transfer-demo
-            target/chunk-demo
-            target/recovery-proof
-            target/workflow-benchmark.json
-            target/modular-transfer
-            target/modular-benchmark
-            target/native-validation
-            target/storage-demo
