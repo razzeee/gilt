@@ -17,7 +17,8 @@ gilt prove examples/transfer.gilt --baseline examples/transfer.contracts.json --
 
 The first command checks types. The second runs the named examples. The
 third uses Z3 to prove the source against reviewed contracts. Put `z3` on
-`PATH` or set `GILT_Z3`. The JSON proof report also needs `sha256sum`.
+`PATH` or set `GILT_Z3`. Inline JSON reports and witness hashes need
+`sha256sum`. A successful modular JSON proof does not need it.
 Without `--edition 1`, the first command attempts exhaustive verification.
 The transfer functions take `u64` inputs, so that check stays inconclusive.
 
@@ -25,9 +26,13 @@ Use `--json` for a single document and `--jsonl` for project events.
 Require a final summary with exit 0 and check the reported scope. A schema
 version in a report does not imply support for `--cli-version 2`.
 
-An unsupported request normally exits 2. Unsupported replay functions
-exit 1. A human diagnostic includes the code in
-brackets. For JSON, read `diagnostics[].code` or the project result's
+An unsupported request normally reports `invalid` and exits 2. Unsupported
+replay functions exit 1. An exhaustive check exits 1 with status `failed`
+if a function exceeds the input limit or has an unsupported input type.
+The function's status is `inconclusive` in both cases.
+
+A human diagnostic includes the code in brackets. For JSON, read
+`diagnostics[].code` or the project result's
 `code` next to `detail`. A file proof that times out or gets `unknown`
 also exits 2, with status `incomplete` instead of `invalid`. Missing Z3
 leaves verification incomplete. Never treat missing output as proof.
@@ -64,7 +69,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `samples SOURCE` | human | none | examples only | Check contracts only on calls the examples make. |
 | `fmt SOURCE` | human | none | none | Refuse comments. Use --check to avoid rewriting the file. |
 | `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Review independently before use. |
-| `prove SOURCE` | human, json | Z3, sha256sum for JSON and witness hashes | inline or --modular against callee contracts | Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. --recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in preconditions. Use string lengths or bounds. Only examples can compare content. |
+| `prove SOURCE` | human, json | Z3, sha256sum for inline JSON and witness hashes | inline or --modular against callee contracts | Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. --recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in preconditions. Use string lengths or bounds. Only examples can compare content. |
 | `obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json` | human, json | sha256sum on PATH, GILT_REPLAY_PRODUCER_SHA256 | certificate replay only | Replay boolean-split-v1 for call-free Boolean expressions. At most 12 parameters, 4194304 certificate bytes and 8388608 violation bytes times cases. No generation or executable check. |
 | `preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR` | json | sha256sum | static checks only | Use a JSON baseline. Repeat --body for more attempts. Add --workspace MODULES.json for imports. --no-replay is optional. No --prove. |
 | `workspace MODULES.json` | jsonl | none | incremental type checks | One response per notification. No project summary. |
@@ -112,23 +117,26 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
 | `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c` |
 | `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `staticlib`, `runtime module` |
-| `unsupported-proof` | `preview --prove`, `verify --modular`, `prove --emit`, `baseline --modular`, `build --modular`, `translation outside native exe direct`, `replay outside the Boolean fragment`, `string content reasoning` |
+| `unsupported-proof` | `preview --prove`, `verify --modular`, `prove --emit`, `baseline --modular`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `arithmetic budget exhausted` |
 
-| Request or result | Status | Exit | Code |
-| --- | --- | --- | --- |
-| unsupported request by default | invalid | 2 | see above |
-| prove inline timeout or unknown | incomplete | 2 | proof-inconclusive |
-| prove modular timeout or unknown | incomplete | 2 | incomplete |
-| prove missing Z3 | incomplete | 2 | missing-dependency |
-| verify missing Z3 | incomplete | 3 | missing-dependency |
-| build missing C compiler or Node.js | incomplete | 2 | missing-dependency |
-| check arithmetic budget exhausted | incomplete | 2 | unsupported-limit |
-| unsupported translation route | invalid | 2 | unsupported-proof |
-| string content reasoning | invalid | 2 | unsupported-proof |
-| unsupported replay function | invalid | 1 | unsupported-proof |
-| replay timeout | incomplete | 1 | proof-incomplete |
-| translation timeout | incomplete | 2 | proof-incomplete |
+| Request or result | Status | Function status | Exit | Code |
+| --- | --- | --- | --- | --- |
+| unsupported request by default | invalid |  | 2 | see above |
+| exhaustive domain above 65536 | failed | inconclusive | 1 | verification-limit |
+| unsupported exhaustive domain | failed | inconclusive | 1 | unsupported-domain |
+| prove inline timeout or unknown | incomplete |  | 2 | proof-inconclusive |
+| prove modular timeout or unknown | incomplete |  | 2 | incomplete |
+| prove missing Z3 | incomplete |  | 2 | missing-dependency |
+| verify missing Z3 | incomplete |  | 3 | missing-dependency |
+| build missing C compiler or Node.js | incomplete |  | 2 | missing-dependency |
+| check arithmetic budget exhausted | incomplete |  | 2 | unsupported-limit |
+| unsupported translation route | invalid |  | 2 | unsupported-proof |
+| Boolean translation input | invalid |  | 2 | unsupported-proof |
+| string content reasoning | invalid |  | 2 | unsupported-proof |
+| unsupported replay function | invalid |  | 1 | unsupported-proof |
+| replay timeout | incomplete |  | 1 | proof-incomplete |
+| translation timeout | incomplete |  | 2 | proof-incomplete |
 
 - `missing-dependency`: Install the required tool or configure its path before retrying.
 - `proof-incomplete`: Replay or translation validation ran out of time.

@@ -17,6 +17,8 @@
   "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},
   "outcomes": {
     "unsupported request by default": {"status": "invalid", "exit": 2},
+    "exhaustive domain above 65536": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "verification-limit"},
+    "unsupported exhaustive domain": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"},
     "prove inline timeout or unknown": {"status": "incomplete", "exit": 2, "code": "proof-inconclusive"},
     "prove modular timeout or unknown": {"status": "incomplete", "exit": 2, "code": "incomplete"},
     "prove missing Z3": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
@@ -24,6 +26,7 @@
     "build missing C compiler or Node.js": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
     "check arithmetic budget exhausted": {"status": "incomplete", "exit": 2, "code": "unsupported-limit"},
     "unsupported translation route": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
+    "Boolean translation input": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "string content reasoning": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "unsupported replay function": {"status": "invalid", "exit": 1, "code": "unsupported-proof"},
     "replay timeout": {"status": "incomplete", "exit": 1, "code": "proof-incomplete"},
@@ -92,7 +95,7 @@
     },
     "prove SOURCE": {
       "formats": ["human", "json"],
-      "requires": ["Z3", "sha256sum for JSON and witness hashes"],
+      "requires": ["Z3", "sha256sum for inline JSON and witness hashes"],
       "proof": "inline or --modular against callee contracts",
       "limits": "Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. --recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in preconditions. Use string lengths or bounds. Only examples can compare content."
     },
@@ -211,7 +214,7 @@
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
     "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c"],
     "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "staticlib", "runtime module"],
-    "unsupported-proof": ["preview --prove", "verify --modular", "prove --emit", "baseline --modular", "build --modular", "translation outside native exe direct", "replay outside the Boolean fragment", "string content reasoning"],
+    "unsupported-proof": ["preview --prove", "verify --modular", "prove --emit", "baseline --modular", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
     "unsupported-limit": ["arithmetic budget exhausted"]
   },
   "diagnostics": {

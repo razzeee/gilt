@@ -12,6 +12,21 @@ class TrialCapabilities(unittest.TestCase):
         trial.check(self.inventory)
         trial.check_guide(self.inventory, trial.GUIDE.read_text())
 
+    def test_regenerated_guide_cannot_strengthen_existing_scopes(self):
+        for section, request, claim in (
+            ("operations", "verify [PATH]", "modular proof"),
+            ("operations", "preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR",
+             "symbolic proof"),
+            ("build_checks", "--require-replay FILE", "executable verification"),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][request]["proof"] = claim
+                intro = trial.GUIDE.read_text().partition(trial.HEADING)[0]
+                trial.check_guide(data, intro + "\n".join(trial.tables(data)) + "\n")
+                with self.assertRaisesRegex(ValueError, "scope"):
+                    trial.check(data)
+
     def test_project_verification_cannot_substitute_for_file_coverage(self):
         del self.inventory["operations"]["check FILE"]
         with self.assertRaisesRegex(ValueError, "check FILE"):
@@ -43,10 +58,54 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "replay timeout"):
             trial.check(self.inventory)
 
+    def test_outcomes_distinguish_refusal_from_incomplete_and_failed_checks(self):
+        for request, field, wrong in (
+            ("exhaustive domain above 65536", "status", "invalid"),
+            ("unsupported exhaustive domain", "function_status", "failed"),
+            ("unsupported exhaustive domain", "exit", 2),
+            ("Boolean translation input", "exit", 1),
+            ("string content reasoning", "status", "incomplete"),
+            ("prove modular timeout or unknown", "code", "proof-inconclusive"),
+            ("prove missing Z3", "status", "invalid"),
+        ):
+            with self.subTest(request=request, field=field):
+                data = json.loads(trial.INVENTORY.read_text())
+                data["outcomes"][request][field] = wrong
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
+    def test_refusals_cannot_change_diagnostic_categories(self):
+        for code, request in (
+            ("unsupported-proof", "verify --modular"),
+            ("unsupported-proof", "Boolean translation input"),
+            ("unsupported-backend", "native object c"),
+            ("unsupported-target", "both"),
+            ("unsupported-emit", "runtime module"),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data["unsupported"][code].remove(request)
+                data["unsupported"]["unsupported-option"].append(request)
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
     def test_project_build_cannot_drop_the_solver(self):
         self.inventory["operations"]["build --source FILE --out DIR"]["requires"].remove("Z3")
         with self.assertRaisesRegex(ValueError, "Z3"):
             trial.check(self.inventory)
+
+    def test_prerequisites_depend_on_the_request(self):
+        for section, request, requires in (
+            ("operations", "verify [PATH]", ["Z3"]),
+            ("operations", "prove SOURCE", ["Z3", "sha256sum for JSON and witness hashes"]),
+            ("routes", "wasm module c", ["Clang with Wasm multivalue", "Node.js"]),
+            ("build_checks", "--require-replay FILE", ["sha256sum"]),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][request]["requires"] = requires
+                with self.assertRaisesRegex(ValueError, "requires"):
+                    trial.check(data)
 
     def test_guide_cannot_change_types_example_to_exhaustive(self):
         stale = trial.GUIDE.read_text().replace("--edition 1 --json", "--json", 1)
