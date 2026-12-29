@@ -995,6 +995,23 @@ line. A changed or unavailable signature triggers a check of direct
 callers. Each reply includes all current errors. Restart the command if
 you change the manifest.
 
+To preview a body edit with the installed compiler, keep a reviewed
+baseline for the edited file. For the `id` example above, save its original
+contract before trying a different body:
+
+```sh
+second/gilt baseline demo/id.gilt --out demo/id.json
+sha=$(sha256sum demo/id.gilt | cut -d' ' -f1)
+second/gilt-driver preview demo/id.gilt --function id --baseline demo/id.json \
+  --expect "$sha" --workspace demo/modules.json --body 'x + 1' --json
+```
+
+`affected_modules` lists `id.gilt` and its importer `main.gilt`. Each
+`--body` replaces the original expression in memory. The `workspace` result
+covers all modules, including unrelated ones. `proof-pending` means the
+candidate passed static checks. It says nothing about overflow at `x = 255`.
+The installed preview does not accept `--prove`.
+
 Run named tests without Node or Z3:
 
 ```sh

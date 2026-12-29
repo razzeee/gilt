@@ -207,7 +207,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1616,13 +1616,94 @@ process.on('beforeExit', () => {
         self.source.write_text("invalid")
         return nested
 
+    def test_workspace_preview(self):
+        manifest = self.work / "modules.json"
+        manifest.write_text(json.dumps([
+            {"file": "dep.proof"}, {"file": "input.gilt", "imports": [0]},
+            {"file": "caller.gilt", "imports": [1]}, {"file": "other.gilt"}]))
+        dep = self.work / "dep.proof"
+        dep.write_text("fn step(x:u8)->u8 { x }")
+        original = "fn value(x:u8)->u8 { x }\n"
+        self.source.write_text(original)
+        (self.work / "caller.gilt").write_text("fn caller()->u8 { value(1) }")
+        (self.work / "other.gilt").write_text("fn other()->bool { true }")
+        baseline = self.work / "trusted.json"
+        baseline.write_text(json.dumps({
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {"value": {"parameters": [["x", "u8"]], "returns": "u8",
+                                    "requires": [], "ensures": []}}}))
+        driver = self.tool.with_name("gilt-driver")
+        args = (driver, "preview", self.source, "--function", "value", "--baseline",
+                baseline, "--expect", hashlib.sha256(original.encode()).hexdigest(),
+                "--workspace", manifest, "--json")
+        for bodies, failures in [
+                (["step(x)"], [False]), (["missing(x)", "step(x)"], [True, False]),
+                (["step(x)"], [True])]:
+            if failures == [True]:
+                dep.write_text("fn step(x:u8)->bool { true }")
+            before = {p: p.read_bytes() for p in self.work.iterdir()}
+            result = run(*args, *itertools.chain.from_iterable(("--body", b) for b in bodies))
+            self.assertEqual((result.returncode, result.stderr), (int(any(failures)), ""), result)
+            self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
+            report = json.loads(result.stdout)
+            self.assertEqual(report["affected_modules"], ["input.gilt", "caller.gilt"])
+            self.assertEqual(report["affected"], ["value"])
+            self.assertEqual(report["proof_attempts"], 0)
+            for attempt, body, failed in zip(report["attempts"], bodies, failures, strict=True):
+                with tempfile.TemporaryDirectory() as tmp:
+                    clean = shutil.copytree(self.work, Path(tmp) / "clean")
+                    text = original.replace("{ x }", "{ " + body + " }")
+                    (clean / self.source.name).write_text(text)
+                    for tool in (self.reference(), driver):
+                        checked = run(tool, "workspace", clean / manifest.name, input="")
+                        self.assertEqual(checked.returncode, int(failed), checked)
+                        self.assertEqual(attempt["workspace"], json.loads(checked.stdout))
+                    self.assertEqual(attempt["candidate_sha256"], hashlib.sha256(text.encode()).hexdigest())
+                    self.assertEqual(attempt["status"], "invalid" if failed else "proof-pending")
+                    if failed:
+                        self.assertEqual(attempt["diagnostics"][0]["code"],
+                                         "name" if body == "missing(x)" else "type")
+                        self.assertEqual(attempt["diagnostics"][0]["start"], text.index(body))
+                        self.assertEqual(attempt["diagnostics"][0]["message"], attempt["workspace"]["errors"]["1"])
+        baseline.write_text(baseline.read_text().replace('"returns": "u8"', '"returns": "bool"'))
+        changed = run(*args, "--body", "x")
+        self.assertEqual(changed.returncode, 1, changed)
+        self.assertEqual(json.loads(changed.stdout)["diagnostics"][0]["code"], "contract-changed")
+
+    def test_static_preview_scope(self):
+        source = self.source.with_suffix(".proof")
+        original = "fn value(x:u8)->u8 { x } fn caller(x:u8)->u8 { value(x) }"
+        source.write_text(original)
+        trusted = self.work / "trusted.json"
+        trusted.write_text(json.dumps({
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {name: {"parameters": [["x", "u8"]], "returns": "u8",
+                                 "requires": [], "ensures": []} for name in ("value", "caller")}}))
+        args = ("preview", source, "--function", "value", "--baseline", trusted, "--expect",
+                hashlib.sha256(original.encode()).hexdigest())
+        reports = []
+        for tool in (self.reference(), self.tool.with_name("gilt-driver")):
+            result = run(tool, *args, "--body", "x } test extra { true", "--body", "x + 1",
+                         "--body", "x +", "--body", "missing", "--json")
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["affected"], ["caller", "value"])
+            self.assertEqual(report["attempts"][0]["diagnostics"][0]["code"], "preview-scope")
+            self.assertEqual(report["attempts"][1]["status"], "proof-pending")
+            stale = run(tool, *args[:-1], "stale", "--body", "x")
+            self.assertEqual(stale.returncode, 1, stale)
+            self.assertEqual(json.loads(stale.stdout)["diagnostics"][0]["code"], "stale-source")
+            self.assertEqual(source.read_text(), original)
+            reports.append((report, json.loads(stale.stdout)))
+        self.assertEqual(*reports)
+
     def test_workspace_direct_imports(self):
         nested = self.project_fixture()
         manifest = self.work / "modules.json"
         modules = [{"file": "src/helper.proof"}, {"file": "bridge", "imports": [0]},
                    {"file": "src/sub/main.gilt", "imports": [1]}]
         (self.work / "bridge").write_text("fn via(x:u8)->u8 { missing(x) }")
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             for imports, errors in [([1], {"2": "unknown function `missing`"}), ([0, 1], {})]:
                 modules[2]["imports"] = imports
                 manifest.write_text(json.dumps(modules))
@@ -1646,7 +1727,7 @@ process.on('beforeExit', () => {
         d.write_text("fn independent()->bool { true }")
         blocked = {"2": "dependency failed"}
         missing = {"1": "unknown function `f`", **blocked}
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             (self.work / "initial").write_text(original)
             a.unlink(missing_ok=True)
             a.symlink_to("initial")
@@ -1702,7 +1783,7 @@ process.on('beforeExit', () => {
         manifest = self.work / "modules.json"
         manifest.write_text('[{"file":"a"}]')
         (self.work / "a").write_text("fn f()->bool { absent() }")
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             for change in ["[1]", "[-1]", "[01]", '["0"]', "0", "[0,]", "", "[0.0]"]:
                 result = run(tool, "workspace", manifest, input=change + "\n")
                 self.assertEqual(result.returncode, 2, change)
@@ -1730,7 +1811,7 @@ process.on('beforeExit', () => {
             fn wrap(x:Option<u8>)->Option<u8> { maybe(x) }
             test local { flag(0) }
         """)
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             manifest.write_text(json.dumps(modules))
             result = run(tool, "workspace", manifest, input="")
             self.assertEqual(result.returncode, 1, result.stderr)
