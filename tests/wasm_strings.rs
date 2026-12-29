@@ -1,4 +1,6 @@
 use std::{fs, process::Command};
+#[path = "review/build.rs"]
+mod publication;
 
 #[test]
 fn wasm_host_owns_utf8_results_until_release() {
@@ -8,17 +10,17 @@ fn wasm_host_owns_utf8_results_until_release() {
         include_str!("fixtures/wasm_strings.gilt"),
     )
     .unwrap();
-    for args in [
-        "baseline labels.gilt --out reviewed.json",
-        "build labels.gilt --baseline reviewed.json --target wasm --out out",
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir.path())
-            .args(args.split_whitespace())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{args}: {output:?}");
-    }
+    publication::build(
+        dir.path(),
+        r#"
+        fn label(s:string)->string { "" }
+        fn scalars(s:string)->u64 { 0 }
+        fn size(s:string)->u64 { 0 }
+        fn last(s:string)->string { "" }
+        fn terminal(s:string)->string { "" }
+        fn greeting()->string { "" }"#,
+        "labels.gilt --target wasm --out out",
+    );
     assert!(
         Command::new("node")
             .current_dir(dir.path())

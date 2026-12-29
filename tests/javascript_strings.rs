@@ -1,4 +1,6 @@
 use gilt::{engine, syntax, web};
+#[path = "review/build.rs"]
+mod publication;
 use std::{fs, path::Path, process::Command};
 
 fn node(dir: &Path, script: &str) {
@@ -27,17 +29,12 @@ fn verified_label_and_browser_binding_share_scalar_boundaries() {
         "string part = slice;\nstring join = concat;",
     )
     .unwrap();
-    for args in [
-        "baseline label.gilt --out reviewed.json",
-        "build label.gilt --baseline reviewed.json --target web --view bindings.gilt --out app",
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir.path())
-            .args(args.split_whitespace())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    }
+    publication::build(
+        dir.path(),
+        "fn clip(s:string, start:u64, n:u64)->string
+        requires start + n <= s.scalar_count; ensures result.scalar_count == n; { s }",
+        "label.gilt --target web --view bindings.gilt --out app",
+    );
     node(
         dir.path(),
         r#"

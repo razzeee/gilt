@@ -1,4 +1,5 @@
 use gilt::{engine, native, syntax};
+mod review;
 use serde_json::{Value, json};
 use std::{fs, process::Command};
 
@@ -123,16 +124,21 @@ fn reviewed_thresholds_round_before_comparing() {
     ] {
         let file = format!("tests/fixtures/{fixture}.gilt");
         let out = temp.path().join(ty);
-        let review = out.with_extension("json");
-        let baseline = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .args(["baseline", &file, "--out"])
-            .arg(&review)
-            .output()
-            .unwrap();
-        assert!(baseline.status.success(), "{baseline:?}");
+        let bound = if ty == "f32" {
+            "16777216.0"
+        } else {
+            "9007199254740992.0"
+        };
+        review::write(
+            temp.path(),
+            &format!(
+                "fn crosses(x:{ty})->bool
+            ensures result == (x.is_finite && x > {bound}); {{ false }}"
+            ),
+        );
         let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .args(["build", &file, "--baseline"])
-            .arg(&review)
+            .arg(temp.path().join("reviewed.json"))
             .args(["--backend", "c", "--out"])
             .arg(&out)
             .output()

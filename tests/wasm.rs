@@ -1,4 +1,6 @@
 use std::{fs, process::Command};
+#[path = "review/build.rs"]
+mod publication;
 
 #[test]
 fn runtime_modules_check_signed_division_and_remainder() {
@@ -48,20 +50,21 @@ fn wasm_integer_carriers_preserve_declared_ranges() {
     let d = tempfile::tempdir().unwrap();
     let source = include_str!("fixtures/wasm_integers.gilt");
     fs::write(d.path().join("input.gilt"), source).unwrap();
-    let reviewed = gilt::syntax::parse(source).unwrap();
-    fs::write(
-        d.path().join("reviewed.json"),
-        serde_json::to_vec(&gilt::baseline::snapshot(&reviewed)).unwrap(),
-    )
-    .unwrap();
-    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .current_dir(d.path())
-        .args(
-            "build input.gilt --baseline reviewed.json --target wasm --out out".split_whitespace(),
-        )
-        .output()
-        .unwrap();
-    assert!(build.status.success(), "{build:?}");
+    publication::build(
+        d.path(),
+        "
+        fn widen(x:u32)->u64 { 0 }
+        fn high(x:u32)->bool { false }
+        fn maximum()->u32 { 0 }
+        fn signed(x:i32)->i64 { 0 }
+        fn byte(x:i8)->i8 { 0 }
+        fn word(x:i16)->i16 { 0 }
+        fn narrow(x:u16)->i8 { 0 }
+        fn reflect(x:i64)->i64 { 0 }
+        fn unsigned(x:u64)->u64 { 0 }
+        fn mixed(x:Result<i8,u64>)->Result<i8,u64> { x }",
+        "input.gilt --target wasm --out out",
+    );
     assert!(
         Command::new("node")
             .current_dir(d.path())
