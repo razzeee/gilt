@@ -20,7 +20,7 @@ typedef uint64_t U;
 typedef struct {
     U t_count,t_offset;
     U t_open,t_missing,t_read,t_write,t_flush,t_close,t_closed,t_stdin,t_stdout,t_stderr;
-    U t_commit,t_exists,t_uncertain;
+    U t_commit,t_exists,t_uncertain,t_published;
     U t_ok,t_eof,t_interrupted,t_permission_denied,t_timeout,t_host_error,t_size_limit,t_zero_progress;
 } Transfer;
 static Transfer stream_failure(Transfer result) {
@@ -122,14 +122,17 @@ static Transfer publish_file(const char *path,char *stage,int dir,uint8_t *data,
     }
     Transfer commit={.t_commit=1,.t_count=size,.t_offset=size};
     if(replace?rename(stage,path):link(stage,path)) {
+        commit.t_uncertain=replace && errno==EIO;
         result=file_failure(commit);
         unlink(stage);
         return result;
     }
+    commit.t_published=1;
     if((!replace && unlink(stage)) || fsync(dir)) {
         commit.t_uncertain=1;
         return stream_failure(commit);
     }
+    result.t_published=1;
     return result;
 }
 static Transfer file_output(U index,uint8_t *data,U capacity,U size,int replace) {
@@ -148,7 +151,7 @@ static Transfer file_output(U index,uint8_t *data,U capacity,U size,int replace)
         strcpy(stage+prefix,path[prefix]=='.'?"gilt-XXXXXX":".gilt-XXXXXX");
         result=publish_file(path,stage,dir,data,size,replace);
         if(close(dir) && result.t_ok)
-            result=stream_failure((Transfer){.t_close=1,.t_uncertain=1,.t_count=size,.t_offset=size});
+            result=stream_failure((Transfer){.t_close=1,.t_uncertain=1,.t_published=1,.t_count=size,.t_offset=size});
     }
     free(stage);
     return result;

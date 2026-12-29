@@ -660,8 +660,10 @@ After validation, bind `let r = file.replace(1,data,n);` to publish the
 first `n` bytes or use `file.create(1,data,n)` to reject an existing name
 with `.exists`. Use a trusted local directory with atomic rename, hard
 links and directory sync. Both calls stage, sync and close before
-publication. Check `.ok` first. If `.uncertain` holds, the report became
-visible but crash durability is uncertain. Inspect it before retrying.
+publication. Check `.ok` first. If `.uncertain` holds, inspect the file
+before retrying. With `.published`, the new bytes became visible but
+crash durability is uncertain. Without it, `rename` reported `EIO` and
+the replacement may already have taken effect.
 Other failures preserve the old report. `.count` measures staged bytes.
 Check `.open`, `.write`, `.flush`, `.close` or `.commit` for the failure.
 File operations exclude task recording and replay.

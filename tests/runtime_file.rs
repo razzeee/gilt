@@ -51,19 +51,24 @@ fn create_never_overwrites_and_replace_publishes_only_the_requested_bytes() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn replacement_distinguishes_failed_staging_from_uncertain_durability() {
-    let c = gilt::runtime::emit(
-        "program {
+fn file_output_distinguishes_failed_staging_unknown_publication_and_uncertain_durability() {
+    for mode in ["create", "replace"] {
+        check_file_output(mode);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn check_file_output(mode: &str) {
+    let source = "program {
             import std.v1.file;
             bytes b[4]; b[0]=65; b[1]=0; b[2]=66; b[3]=255;
-            let r=file.replace(1,b,4);
+            let r=file.MODE(1,b,4);
             assert(r.count==r.offset);
-            emit(r.count); emit(r.ok); emit(r.uncertain);
+            emit(r.count); emit(r.ok); emit(r.uncertain); emit(r.published);
             emit(r.write); emit(r.flush); emit(r.close); emit(r.commit);
             emit(r.zero_progress); emit(r.interrupted); emit(r.host_error);
-        }",
-    )
-    .unwrap();
+        }";
+    let c = gilt::runtime::emit(&source.replace("MODE", mode)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let reports = dir.path().join("reports");
     fs::create_dir(&reports).unwrap();
@@ -124,17 +129,32 @@ int __real_close(int);
 int __wrap_close(int fd) {
     int dir=directory(fd);
     int code=__real_close(fd);
+    if(dir && fault("directory_close")) return fail();
     if(!dir) {
         if(fault("close")) return fail();
         closed=1;
     }
     return code;
 }
+int __real_link(const char *, const char *);
+int __wrap_link(const char *src, const char *dst) {
+    if(!flushed || !closed || strncmp(src,"reports/",8)) _exit(15);
+    if(fault("link")) return fail();
+    return __real_link(src,dst);
+}
+int __real_unlink(const char *);
+int __wrap_unlink(const char *path) {
+    if(fault("unlink")) return fail();
+    return __real_unlink(path);
+}
 int __real_rename(const char *, const char *);
 int __wrap_rename(const char *src, const char *dst) {
     if(!flushed || !closed || strncmp(src,"reports/",8)) _exit(15);
-    if(fault("rename")) return fail();
-    return __real_rename(src,dst);
+    if(fault("rename")) { errno=ENOSPC; return -1; }
+    if(fault("before_rename")) return fail();
+    int code=__real_rename(src,dst);
+    if(!code && fault("after_rename")) return fail();
+    return code;
 }
 "#,
     )
@@ -147,6 +167,7 @@ int __wrap_rename(const char *src, const char *dst) {
                 "app.c",
                 "host.c",
                 "-Wl,--wrap=main,--wrap=write,--wrap=fsync,--wrap=close,--wrap=rename",
+                "-Wl,--wrap=link,--wrap=unlink",
             ])
             .status()
             .unwrap()
@@ -154,11 +175,12 @@ int __wrap_rename(const char *src, const char *dst) {
     );
     let mut command = Command::new(dir.path().join("a.out"));
     command.current_dir(dir.path()).arg("reports/latest");
-    let old = b"previous".as_slice();
-    let new = b"A\0B\xff".as_slice();
+    let old = (mode == "replace").then_some(b"previous".as_slice());
+    let new = Some(b"A\0B\xff".as_slice());
     let fields = [
         "ok",
         "uncertain",
+        "published",
         "write",
         "flush",
         "close",
@@ -167,16 +189,36 @@ int __wrap_rename(const char *src, const char *dst) {
         "interrupted",
         "host_error",
     ];
-    for (fault, count, expected, bytes) in [
+    let mut cases = vec![
         ("stall", 2, "write zero_progress", old),
         ("interrupt", 2, "write interrupted", old),
         ("flush", 4, "flush host_error", old),
         ("close", 4, "close host_error", old),
-        ("rename", 4, "commit host_error", old),
-        ("directory", 4, "uncertain commit host_error", new),
-        ("none", 4, "ok write", new),
-    ] {
-        fs::write(&path, old).unwrap();
+        ("directory", 4, "uncertain published commit host_error", new),
+        (
+            "directory_close",
+            4,
+            "uncertain published close host_error",
+            new,
+        ),
+        ("none", 4, "ok published write", new),
+    ];
+    if mode == "replace" {
+        cases.extend([
+            ("rename", 4, "commit host_error", old),
+            ("after_rename", 4, "uncertain commit host_error", new),
+            ("before_rename", 4, "uncertain commit host_error", old),
+        ]);
+    } else {
+        cases.extend([
+            ("link", 4, "commit host_error", old),
+            ("unlink", 4, "uncertain published commit host_error", new),
+        ]);
+    }
+    for (fault, count, expected, bytes) in cases {
+        if let Some(previous) = old {
+            fs::write(&path, previous).unwrap();
+        }
         let result = command.env("FAULT", fault).output().unwrap();
         assert!(result.status.success(), "{fault}: {result:?}");
         assert!(result.stderr.is_empty());
@@ -186,12 +228,22 @@ int __wrap_rename(const char *src, const char *dst) {
             assert_eq!(
                 *flag,
                 u8::from(expected.split_whitespace().any(|f| f == field)),
-                "{fault}: {field}"
+                "{mode} {fault}: {field}"
             );
         }
-        assert_eq!(fs::read(&path).unwrap(), bytes, "{fault}");
-        assert_eq!(fs::read_dir(&reports).unwrap().count(), 1);
+        if let Some(bytes) = bytes {
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{mode} {fault}");
+            fs::remove_file(&path).unwrap();
+        }
+        let mut remaining = fs::read_dir(&reports).unwrap();
+        if fault == "unlink" {
+            let stage = remaining.next().unwrap().unwrap().path();
+            assert_eq!(fs::read(&stage).unwrap(), b"A\0B\xff");
+            fs::remove_file(stage).unwrap();
+        }
+        assert!(remaining.next().is_none(), "{mode} {fault}");
     }
+    let Some(old) = old else { return };
     for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
         fs::write(&path, old).unwrap();
         let result = command.env(mode, "events").output().unwrap();

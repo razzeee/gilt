@@ -2017,7 +2017,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 "ok" | "count" | "offset" | "read" | "close" | "permission_denied" | "timeout"
                 | "interrupted" | "host_error" | "size_limit" | "write" | "flush"
                 | "zero_progress" => true,
-                "open" | "missing" | "exists" | "commit" | "uncertain" => module == "file",
+                "open" | "missing" | "exists" | "commit" | "uncertain" | "published" => {
+                    module == "file"
+                }
                 "closed" | "stdin" | "stdout" | "stderr" | "eof" => module == "stream",
                 _ => false,
             };

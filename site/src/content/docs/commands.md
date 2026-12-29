@@ -1663,6 +1663,7 @@ program {
     data[0] = 79; data[1] = 75; data[2] = 10;
     let r = file.replace(1,data,3);
     if r.ok { print(r.count); return; }
+    if r.published { print(12); return; }
     if r.uncertain { print(11); return; }
     print(10);
 }
@@ -1691,11 +1692,19 @@ that case.
 Use a trusted, stable directory on a local POSIX filesystem that supports
 atomic rename for replacement, hard links for creation and directory
 `fsync`. Replacement changes the directory entry, including a final
-symlink, and does not preserve old permissions. The runtime syncs the
-directory after publication. If cleanup, directory sync or directory close
-fails then, `uncertain` means the new bytes became visible but crash
-durability is unconfirmed. The example prints `11`. Inspect the file
-before retrying. A crash or failed cleanup can leave a staging file.
+symlink, and does not preserve old permissions.
+
+Inspect the destination before retrying an `uncertain` result:
+
+- If `rename` reports an I/O error (`EIO`), the runtime cannot tell
+  whether the replacement took effect. `published` is false and the
+  example prints `11`. The destination may already contain the new bytes.
+- If staging file removal after creation, directory sync or directory
+  close fails after publication, `published` is true. The new bytes became
+  visible, but the runtime cannot confirm crash durability. The example
+  prints `12`.
+
+A crash or failed cleanup can leave a staging file.
 Both calls have the same execution and verification restrictions as
 `file.read`.
 
