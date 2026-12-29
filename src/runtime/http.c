@@ -115,9 +115,52 @@ typedef struct HostGet {
     U end;
     atomic_int cancelled,done;
     CURLcode code;
+#ifdef GILT_TASK_TRACE
+    U payload,completion;
+#endif
 } HostGet;
 static HostGet gets_by_slot[64];
 enum { GET_PENDING, GET_OK, GET_READY, GET_CANCELLED, GET_LIMIT, GET_FAILED, GET_TIMEOUT };
+
+static void get_outcome(Task *task) {
+    task->state=task->result==GET_OK?SUCCEEDED:task->result==GET_TIMEOUT?EXPIRED:FAILED;
+    trace_event(task->state==SUCCEEDED?"succeeded":task->state==EXPIRED?"expired":"failed",
+                task_ids[task-tasks]);
+}
+#ifdef GILT_TASK_TRACE
+static void advance_http(void) {
+    char *next;
+    if(*http_script<'0' || *http_script>'9') trace_error("missing HTTP script event");
+    U id=strtoull(http_script,&next,10);
+    size_t i=0;
+    while(i<task_count && task_ids[i]!=id) i++;
+    if(i==task_count || !tasks[i].host) trace_error("unknown HTTP script request");
+    HostGet *get=tasks[i].host;
+    if(get->done) trace_error("duplicate HTTP acknowledgement");
+    if(*next=='a') {
+        trace_event("ack",id);
+        if(!get->completion && !get->cancelled) trace_error("premature HTTP acknowledgement");
+        get->done=1;
+    } else {
+        if(get->completion) trace_error("duplicate HTTP completion");
+        switch(*next) {
+            case 's': trace_event("ready",id); get->completion=GET_OK; break;
+            case 'f': trace_event("transport",id); get->completion=GET_FAILED; break;
+            case 't': trace_event("timeout",id); get->completion=GET_TIMEOUT; break;
+            case 'l': trace_event("limit",id); get->completion=GET_LIMIT; break;
+            default: trace_error("invalid HTTP script event");
+        }
+        if(get->completion==GET_OK) {
+            const char *payload=args[get->payload];
+            size_t length=strlen(payload);
+            if(length>get->request.body) trace_error("HTTP script payload exceeds body limit");
+            memcpy(get->request.data,payload,length);
+            get->request.result.t_count=length;
+        }
+    }
+    http_script=next+1;
+}
+#endif
 
 static int get_progress(void *user,curl_off_t total,curl_off_t now,curl_off_t up,curl_off_t sent) {
     HostGet *get=user;
@@ -194,16 +237,36 @@ static int dispatch_get(HostGet *get) {
     pthread_mutex_unlock(&get_pool.lock);
     return GET_PENDING;
 }
-static void cancel_get(Task *task) {
+static void request_get_stop(Task *task) {
     atomic_store(&task->host->cancelled,1);
     pthread_mutex_lock(&get_pool.lock);
     withdraw_get(task->host,CURLE_ABORTED_BY_CALLBACK);
     pthread_mutex_unlock(&get_pool.lock);
+}
+static void cancel_get(Task *task) {
+    request_get_stop(task);
     task->result=GET_CANCELLED;
-    if(task->state==RUNNING) task->state=CANCELLED;
+    if(task->state==RUNNING) {
+        task->state=CANCELLED;
+        trace_event("cancelled",task_ids[task-tasks]);
+    }
 }
 static void finish_get(Task *task) {
     HostGet *get=task->host;
+#ifdef GILT_TASK_TRACE
+    if(http_script) {
+        while(!get->done) advance_http();
+        release_io(get->cost);
+        task->host=NULL;
+        if(task->state==RUNNING) {
+            check_deadline();
+            task->result=get->completion;
+            if(task->result==GET_OK) task->inputs->len=get->request.result.t_count;
+            get_outcome(task);
+        }
+        return;
+    }
+#endif
     struct timespec end={get->end/1000000000,get->end%1000000000};
     pthread_mutex_lock(&get_pool.lock);
     while(!atomic_load(&get->done) && !atomic_load(&get->cancelled)) {
@@ -239,24 +302,45 @@ static void finish_get(Task *task) {
         task->inputs->len=get->request.result.t_count;
         task->result=GET_OK;
     }
-    task->state=SUCCEEDED;
+    get_outcome(task);
+}
+static int get_ready(Task *task) {
+    if(!task->host) return 1;
+#ifdef GILT_TASK_TRACE
+    if(http_script) return task->host->completion!=0;
+#endif
+    return atomic_load(&task->host->done);
+}
+static void drain_get(Task *task) {
+    if(task->host) finish_get(task);
+    check_deadline();
+    if(task->state==EXPIRED) fail("HTTP request timed out");
+    if(task->state==FAILED)
+        fail(task->result==GET_LIMIT?"HTTP request limit exceeded":"HTTP request failed");
 }
 static U poll_get(size_t slot) {
     check_deadline();
     Task *task=&tasks[slot];
     if(task->result) return task->result;
+#ifdef GILT_TASK_TRACE
+    if(http_script) {
+        if(!task->host->completion) advance_http();
+        return task->host->completion?GET_READY:GET_PENDING;
+    }
+#endif
     if(!remaining_ns(task->host->end)) {
         pthread_mutex_lock(&get_pool.lock);
         withdraw_get(task->host,CURLE_OPERATION_TIMEDOUT);
         pthread_mutex_unlock(&get_pool.lock);
     }
-    return atomic_load(&task->host->done)?GET_READY:GET_PENDING;
+    return get_ready(task)?GET_READY:GET_PENDING;
 }
 static U join_get(size_t slot,uint8_t **data,U *len,U *cap) {
     check_deadline();
     Task *task=&tasks[slot];
     if(task->host) finish_get(task);
     check_deadline();
+    task->unjoined_get=0;
     if(task->result==GET_OK) take_buffer(task,data,len,cap);
     else release_input(task);
     return task->result;
@@ -265,7 +349,7 @@ static void start_get(TaskInput *input,U index,U body,U headers,U connect_ms,U e
     check_deadline();
     if(task_scope->timed && task_scope->deadline<end) end=task_scope->deadline;
     U ms=remaining_ns(end)/1000000;
-    Task candidate={.inputs=input,.count=1,.state=SUCCEEDED,.result=GET_LIMIT};
+    Task candidate={.inputs=input,.count=1,.state=FAILED,.result=GET_LIMIT,.unjoined_get=1};
     const char *error=admission_error(&candidate,0);
     HostGet *get=&gets_by_slot[task_count];
     register_task(candidate);
@@ -274,9 +358,21 @@ static void start_get(TaskInput *input,U index,U body,U headers,U connect_ms,U e
     if(error || body>input->cap || connect_ms>LONG_MAX || ms>LONG_MAX ||
        __builtin_add_overflow(body,headers,&cost.bytes)) goto rejected;
     if(!ms || !connect_ms) {
+        task->state=EXPIRED;
         task->result=GET_TIMEOUT;
         goto rejected;
     }
+#ifdef GILT_TASK_TRACE
+    if(http_script && index<nargs) {
+        if(!reserve_io(cost)) goto rejected;
+        *get=(HostGet){.request={.data=input->data,.body=body},.cost=cost,.end=end,.payload=index};
+        task->host=get;
+        task->result=GET_PENDING;
+        task->state=RUNNING;
+        trace_event("run",task_ids[task_count-1]);
+        return;
+    }
+#endif
     if(index>=nargs || !http_destination_allowed(args[index])) {
         task->result=GET_FAILED;
         goto rejected;
@@ -308,6 +404,7 @@ static void start_get(TaskInput *input,U index,U body,U headers,U connect_ms,U e
 #endif
     release_io(cost);
 rejected:
+    get_outcome(task);
     release_input(task);
 }
 #endif

@@ -449,6 +449,7 @@ struct Parser<'a> {
     list_io: Option<(usize, usize)>,
     wall_clock: bool,
     monotonic_clock: bool,
+    serial_http: bool,
     emitter: bool,
     tokens: Vec<Token<'a>>,
     i: usize,
@@ -736,6 +737,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         list_io: None,
         wall_clock: false,
         monotonic_clock: false,
+        serial_http: false,
         emitter,
         tokens,
         i: 0,
@@ -825,6 +827,9 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     if p.monotonic_clock {
         runtime.insert_str(0, "#define GILT_MONOTONIC_CLOCK\n");
     }
+    if p.serial_http {
+        runtime.insert_str(0, "#define GILT_SERIAL_HTTP\n");
+    }
     if body.output_call.is_some() {
         runtime.insert_str(0, "#define GILT_STDOUT\n");
     }
@@ -901,14 +906,17 @@ impl Parser<'_> {
     fn peek(&self) -> &str {
         self.tokens[self.i].text
     }
+    fn is_fresh_name(&self) -> bool {
+        let name = self.peek();
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && !self.vars.contains_key(name)
+            && !self.tasks.handles.contains_key(name)
+            && !self.tasks.channels.contains_key(name)
+            && !reserved_variable(name)
+    }
     fn fresh_name(&mut self) -> Parsed<String> {
         let name = self.peek().to_owned();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || self.vars.contains_key(&name)
-            || self.tasks.handles.contains_key(&name)
-            || self.tasks.channels.contains_key(&name)
-            || reserved_variable(&name)
-        {
+        if !self.is_fresh_name() {
             return Err(self.error("expected a fresh variable name"));
         }
         self.i += 1;
@@ -2569,6 +2577,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 let args = format!("{index}ULL,v_{data},sizeof v_{data},{first}");
                 match op.as_str() {
                     "get" => {
+                        self.serial_http = true;
                         self.expect(",")?;
                         let headers = self.expr(1)?;
                         self.expect(",")?;

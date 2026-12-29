@@ -463,7 +463,7 @@ fn task_inputs_release_once_on_join_cancel_return_and_failure() {
                     print(x[0]);
                     return len(x);
                 }
-                spawn second(y = move(b)) { assert(arg(1) != 2); return y[0]; }
+                spawn second(y = move(b)) { assert(arg(1) != 3); assert(arg(1) != 2); return y[0]; }
                 if arg(1) == 1 { return; }
                 let result = join(first);
                 assert(result == 1);
@@ -475,7 +475,13 @@ fn task_inputs_release_once_on_join_cancel_return_and_failure() {
         &dir,
         &[("0", "0", "42\n", "3 3 3\n"), ("1", "0", "42\n", "2 2 2\n")],
     );
-    check_failed_transfers(&dir, "2", "assertion failed", "cancelled", "failed");
+    check_failed_transfers(
+        &dir,
+        "2",
+        "assertion failed: assert(arg(1)!=2) arg(1)=2",
+        "cancelled",
+        "failed",
+    );
     let dir = build(
         "budget(1); buffer a[1,1] { scope {
             spawn pending(x = move(a)) { assert(0); return x[0]; }

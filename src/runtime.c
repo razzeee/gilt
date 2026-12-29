@@ -355,14 +355,20 @@ typedef struct Task {
     size_t count;
     U result;
     TaskState state;
+    const char *assertion;
+    struct RangeInputs *arguments;
     Channel *channel;
 #ifdef GILT_STREAM_HTTP
     struct HostGet *host;
+    int unjoined_get;
 #endif
 } Task;
 #ifdef GILT_STREAM_HTTP
 static void cancel_get(Task *task);
+static void request_get_stop(Task *task);
 static void finish_get(Task *task);
+static void drain_get(Task *task);
+static int get_ready(Task *task);
 #endif
 typedef struct TaskScope {
     struct TaskScope *parent;
@@ -390,7 +396,12 @@ static void release_input(Task *task) {
 #ifdef GILT_TASK_TRACE
 static _Noreturn void trace_error(const char *message) {
 #ifdef GILT_TASKS
-    for(size_t i=0;i<task_count;i++) release_input(&tasks[i]);
+    for(size_t i=0;i<task_count;i++) {
+#ifdef GILT_STREAM_HTTP
+        tasks[i].host=NULL;
+#endif
+        release_input(&tasks[i]);
+    }
 #endif
     bound_failure_output(3);
     fprintf(stderr,"gilt: %s\n",message);
@@ -404,6 +415,9 @@ static char events[GILT_TASK_TRACE][64];
 static size_t event_count, cursor;
 static FILE *recording;
 static int replaying;
+#ifdef GILT_STREAM_HTTP
+static const char *http_script;
+#endif
 static U task_ids[64], next_task_id;
 static int event_value(const char *line,const char *kind,U limit,U *result) {
     size_t n=strlen(kind);
@@ -421,7 +435,8 @@ static const char *expected_event(void) {
     if(!strncmp(line,"failure ",8)) return "a recorded failure";
     static const char *const kinds[]={
         "spawn","run","yield","wake","failed","cancelled","expired","succeeded",
-        "deadline","tick","wall","wait","sent","received","close","closed","withdrawn"
+        "deadline","tick","wall","wait","sent","received","close","closed","withdrawn",
+        "ready","timeout","transport","limit","ack"
     };
     static const char *const completions[]={"stdout","number","hex","byte","text","flush"};
     U value;
@@ -440,6 +455,9 @@ static _Noreturn void diverged(const char *actual) {
     trace_error(message);
 }
 static void finish_trace(void) {
+#ifdef GILT_STREAM_HTTP
+    if(http_script && *http_script) trace_error("unused HTTP script events");
+#endif
     if(replaying) {
         if(cursor<event_count) diverged("end");
         return;
@@ -512,6 +530,7 @@ static int record_completion(const char *kind,int failed) {
 #endif
 static void check_deadline(void);
 static _Noreturn void fail(const char *msg);
+static void offer_buffer(Task *task);
 #if (GILT_TASK_WORKERS)>1
 #include <pthread.h>
 #include <setjmp.h>
@@ -519,6 +538,7 @@ typedef struct {
     pthread_mutex_t lock;
     TaskScope *scope, *expired;
     Task *slots;
+    Channel *receiving;
     size_t next, end;
     const char *failure;
 } TaskPool;
@@ -530,6 +550,10 @@ static _Noreturn void stop_worker(const char *message,TaskScope *expired) {
         pool->failure=message;
         pool->expired=expired;
         if(!expired && active_task) active_task->state=FAILED;
+#ifdef GILT_STREAM_HTTP
+        for(size_t i=0;i<pool->end;i++)
+            if(pool->slots[i].host) request_get_stop(&pool->slots[i]);
+#endif
     }
     pthread_mutex_unlock(&pool->lock);
     longjmp(worker_exit,1);
@@ -546,16 +570,22 @@ static int help_pool(void) {
     while(pool->next<pool->end) {
         Task *task=&pool->slots[pool->next++];
         if(task->state!=PENDING) continue;
+        if(pool->receiving && task->channel!=pool->receiving) continue;
         task->state=RUNNING;
         pthread_mutex_unlock(&pool->lock);
         Task *parent=active_task;
         active_task=task;
         check_deadline();
-        U result=task->run(task);
-        check_deadline();
-        lock_worker();
-        task->result=result;
-        task->state=SUCCEEDED;
+        if(task->channel) {
+            lock_worker();
+            offer_buffer(task);
+        } else {
+            U result=task->run(task);
+            check_deadline();
+            lock_worker();
+            task->result=result;
+            task->state=SUCCEEDED;
+        }
         pthread_mutex_unlock(&pool->lock);
         active_task=parent;
         return 1;
@@ -571,16 +601,16 @@ static void *work(void *context) {
     pool=NULL;
     return NULL;
 }
-static void run_pool(void) {
+static void run_pool(Channel *receiving) {
 #ifdef GILT_TASK_TRACE
     if(recording || replaying) return;
 #endif
     size_t pending=0;
     for(size_t i=task_scope->base;i<task_count;i++)
-        if(tasks[i].state==PENDING) pending++;
+        if(tasks[i].state==PENDING && (!receiving || tasks[i].channel==receiving)) pending++;
     if(pending<2) return;
     TaskPool batch={.lock=PTHREAD_MUTEX_INITIALIZER,.scope=task_scope,
-                    .slots=tasks,.next=task_scope->base,.end=task_count};
+                    .slots=tasks,.next=task_scope->base,.end=task_count,.receiving=receiving};
     pthread_t workers[(GILT_TASK_WORKERS)-1];
     size_t started=0;
     pthread_mutex_lock(&batch.lock);
@@ -599,6 +629,7 @@ static void run_pool(void) {
         for(size_t i=batch.expired->base;i<task_count;i++)
             if(tasks[i].state==PENDING || tasks[i].state==RUNNING) tasks[i].state=EXPIRED;
     if(batch.failure) fail(batch.failure);
+    if(receiving) return;
     for(size_t i=task_scope->base;i<task_count;i++)
         if(!tasks[i].channel) release_input(&tasks[i]);
 }
@@ -671,6 +702,21 @@ static void decide_send(Task *task,SendResult result) {
     trace_event(result==SENT?"sent":result==CHANNEL_CLOSED?"closed":"withdrawn",task_ids[task-tasks]);
     trace_event("succeeded",task_ids[task-tasks]);
 }
+static void offer_buffer(Task *task) {
+    Channel *channel=task->channel;
+    if(channel->closed) decide_send(task,CHANNEL_CLOSED);
+    else if(channel->count<channel->capacity) decide_send(task,SENT);
+    else {
+        task->state=RUNNING;
+#if (GILT_TASK_WORKERS)>1
+        if(pool) return;
+#endif
+        trace_event("wait",task_ids[task-tasks]);
+    }
+}
+static int waiting_sender(Task *task) {
+    return task->state==RUNNING || task->state==PENDING;
+}
 static void send_buffer(Channel *channel,TaskInput *input) {
     check_deadline();
     int full=channel->count==channel->capacity;
@@ -681,10 +727,15 @@ static void send_buffer(Channel *channel,TaskInput *input) {
     trace_event("run",task_ids[task_count-1]);
     if(channel->closed) decide_send(task,CHANNEL_CLOSED);
     else if(error) decide_send(task,SEND_FAILED);
-    else if(!full) decide_send(task,SENT);
     else {
-        task->state=RUNNING;
-        trace_event("wait",task_ids[task_count-1]);
+#if (GILT_TASK_WORKERS)>1
+        if(full
+#ifdef GILT_TASK_TRACE
+           && !recording && !replaying
+#endif
+        ) return;
+#endif
+        offer_buffer(task);
     }
 }
 static U poll_send(size_t slot) {
@@ -697,7 +748,7 @@ static void close_channel(Channel *channel) {
     trace_event("close",channel->id);
     channel->closed=1;
     for(size_t i=task_scope->base;i<task_count;i++)
-        if(tasks[i].channel==channel && tasks[i].state==RUNNING)
+        if(tasks[i].channel==channel && waiting_sender(&tasks[i]))
             decide_send(&tasks[i],CHANNEL_CLOSED);
 }
 static void take_buffer(Task *task,uint8_t **data,U *len,U *cap) {
@@ -711,19 +762,23 @@ static void take_buffer(Task *task,uint8_t **data,U *len,U *cap) {
 static U join_send(size_t slot,uint8_t **data,U *len,U *cap) {
     check_deadline();
     Task *task=&tasks[slot];
-    if(task->state==RUNNING) decide_send(task,SEND_FAILED);
+    if(waiting_sender(task)) decide_send(task,SEND_FAILED);
     if(task->result!=SENT) take_buffer(task,data,len,cap);
     return task->result;
 }
 static U receive_buffer(Channel *channel,uint8_t **data,U *len,U *cap) {
     check_deadline();
+#if (GILT_TASK_WORKERS)>1
+    run_pool(channel);
+    check_deadline();
+#endif
     for(size_t i=task_scope->base;i<task_count;i++) {
         Task *task=&tasks[i];
         if(task->channel!=channel || task->result!=SENT || !task->count) continue;
         trace_event("received",task_ids[i]);
         channel->count--;
         for(size_t j=i+1;j<task_count;j++) {
-            if(tasks[j].channel==channel && tasks[j].state==RUNNING) {
+            if(tasks[j].channel==channel && waiting_sender(&tasks[j])) {
                 decide_send(&tasks[j],SENT);
                 break;
             }
@@ -742,7 +797,7 @@ static void cancel_task(size_t slot) {
     }
 #endif
     if(task->channel) {
-        if(task->state==RUNNING) decide_send(task,SEND_CANCELLED);
+        if(waiting_sender(task)) decide_send(task,SEND_CANCELLED);
         return;
     }
     if(task->state==PENDING || task->state==RUNNING) {
@@ -754,10 +809,14 @@ static void cancel_task(size_t slot) {
 static void run_task(size_t slot) {
     Task *task=&tasks[slot];
 #if (GILT_TASK_WORKERS)>1
-    if(task->state==PENDING) run_pool();
+    if(task->state==PENDING) run_pool(NULL);
 #endif
     if(task->state==PENDING) {
         check_deadline();
+        if(task->channel) {
+            offer_buffer(task);
+            return;
+        }
         Task *parent=active_task;
         active_task=task;
         task->state=RUNNING;
@@ -790,16 +849,17 @@ static void yield_task(void) {
     trace_event("wake",task_ids[active_task-tasks]);
 }
 static void drain_tasks(void) {
+#ifdef GILT_STREAM_HTTP
+    for(size_t i=task_scope->base;i<task_count;i++)
+        if(tasks[i].unjoined_get && get_ready(&tasks[i])) drain_get(&tasks[i]);
+#endif
     for(size_t i=task_scope->base;i<task_count;i++) run_task(i);
     check_deadline();
     for(size_t i=task_scope->base;i<task_count;i++) {
         Task *task=&tasks[i];
         if(task->channel && task->state==RUNNING) decide_send(task,CHANNEL_CLOSED);
 #ifdef GILT_STREAM_HTTP
-        if(task->host) {
-            finish_get(task);
-            check_deadline();
-        }
+        if(task->host) drain_get(task);
 #endif
         release_input(task);
     }
@@ -879,6 +939,14 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
     if(first) vfprintf(stderr,format,values);
     else fputs(format,stderr);
     va_end(values);
+#ifdef GILT_TASKS
+    for(size_t i=0;i<task_count;i++) {
+        if(tasks[i].state!=FAILED || !tasks[i].assertion) continue;
+        fprintf(stderr,": %s",tasks[i].assertion);
+        first=tasks[i].arguments;
+        break;
+    }
+#endif
     const RangeInputs *ranges[]={first,second};
     for(U last=0;;) {
         U next=nargs;
@@ -1524,7 +1592,7 @@ int main(int argc,char **argv) {
 #ifdef GILT_TASK_TRACE
     const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
     if(path || script) {
-#if defined(GILT_STREAM_HTTP)
+#if defined(GILT_STREAM_HTTP) && (defined(GILT_SERIAL_HTTP) || !defined(GILT_TASKS))
         trace_error("task tracing does not support std.v1.http");
 #elif defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");
@@ -1535,6 +1603,10 @@ int main(int argc,char **argv) {
 #elif defined(GILT_LIST_IO)
         trace_error("task tracing does not support list exchange");
 #elif defined(GILT_TASKS)
+#ifdef GILT_STREAM_HTTP
+        http_script=getenv("GILT_TASK_HTTP");
+        if(!http_script) trace_error("task tracing does not support std.v1.http");
+#endif
         start_trace(path,script);
 #else
         trace_error("task tracing requires a task scope");
@@ -1547,7 +1619,7 @@ int main(int argc,char **argv) {
     if(setvbuf(stdin,NULL,_IONBF,0)) fail("cannot disable stdin buffering");
 #endif
 #endif
-#ifdef GILT_STREAM_OUTPUT
+#if defined(GILT_STREAM_OUTPUT) || defined(GILT_TASKS)
     if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");
 #endif
 #ifdef GILT_STREAM_STDOUT

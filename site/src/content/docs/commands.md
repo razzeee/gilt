@@ -2277,6 +2277,10 @@ The request owns `data` until cleanup. Only a successful join replaces
 and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
 `4` for a limit, `5` for a failed request and `6` for a request timeout.
 Expiry of the enclosing scope stops the program after cleanup.
+Join handles the request result. At scope exit the runtime checks ready
+GETs and immediate refusals before dispatching pending children. A limit or
+failed request reports `failed` and a request timeout reports `expired`.
+Either cancels unfinished siblings and exits with status 2.
 
 The native C backend requires thread-safe libcurl with asynchronous DNS.
 Scoped GETs use a separate pool of up to `GILT_TASK_WORKERS` host threads.
@@ -2440,7 +2444,7 @@ single scalar `é` has count 4. The map preserves both spellings.
 | --- | --- | --- |
 | Cargo compiler, native C | Spawn, yield, join, cancel, bounded channels and scoped HTTP GET | Runtime checks only. The default worker is cooperative. HTTP uses a separate host pool. |
 | Cargo compiler, direct native | Serial runtime subset | Rejects `scope` as an unsupported statement. |
-| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task programs. C can exit with status 2 without a message. Direct identifies the first unsupported token. |
+| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task scopes with status 2 and identify the unsupported token and its byte range. |
 | Cargo web build and `gilt-web`, browser | Query validation, decoding and pure publication decisions | JavaScript schedules replies and requests abort. Neither browser nor Wasm builds run native task scopes. |
 
 Use the Cargo compiler's `gilt lsp` to check a `program` while editing.
@@ -2724,6 +2728,8 @@ toward the limit. Each worker takes the oldest pending child when it
 finishes or yields. Output from different children can interleave.
 Recording or replaying a trace uses the single-worker schedule.
 
+Workers park sends to a full channel and return to the pool. A receive
+can dispatch queued sends on its channel before taking the oldest item.
 Waiting sends occupy queue slots without tying up workers. Other children
 can run while sends wait. The parent can receive or close a channel even
 when the queue is full. If it joins a pending child first, it must wait
@@ -2798,9 +2804,26 @@ limit or batch size only if it changes a recorded event, such as a send
 decision or a yield.
 
 Tracing requires a task scope. Recording and replay reject programs that
-read files or documents, call `std.v1.stream` operations, or use `read_lists`
+read files or documents, use live `std.v1.http`, call `std.v1.stream`, or use `read_lists`
 or `write_lists`, even outside a task scope. The runtime checks for these
 operations before it opens a trace or runs any statements.
+
+For scoped GETs, supply a script in both modes. With the cancellation
+example above, build and run:
+
+```sh
+gcc -DGILT_TASK_TRACE=256 fetch/program.c -pthread -lcurl -o fetch-trace
+GILT_TASK_HTTP=0a GILT_TASK_RECORD=get.trace ./fetch-trace OK
+GILT_TASK_HTTP=0a GILT_TASK_REPLAY=get.trace ./fetch-trace OK
+```
+
+The argument supplies the response body instead of a URL. No network
+request runs. `0a` acknowledges release after cancellation. A poll can
+advance one event. Join and cleanup advance until acknowledgement.
+Use a task ID followed by `s` for success, `t` for timeout, `f` for
+transport failure or `l` for a limit. For example, `1s0t1a0a` completes
+task 1 first, times out task 0, then acknowledges both. Serial GETs
+remain unsupported. Keep payloads separate from the trace.
 Replay checks each scheduling decision and reports the first
 mismatch by event number, starting at one. Trace errors exit with status 3.
 On a timed failure, the runtime saves the trace before printing diagnostics.
