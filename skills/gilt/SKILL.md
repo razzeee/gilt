@@ -21,7 +21,9 @@ with independent expectations. Standalone Wasm needs Clang and `wasm-ld`.
 
 In the compiler checkout, run `bootstrap/gilt bootstrap first` and
 `first/gilt-driver rebuild second` with GCC and Z3 on GNU/Linux. Use new output
-directories. Run `second/gilt-driver prove examples/transfer.proof --baseline
+directories. The seed script only accepts `bootstrap`. Every stage uses
+`gilt-driver` and contains no `gilt` script. Run
+`second/gilt-driver prove examples/transfer.proof --baseline
 examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt-driver samples examples/transfer.proof` runs the seven

@@ -375,6 +375,9 @@ def main():
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
     if digest != args.sha256:
         parser.error("production SHA-256 mismatch")
+    shell = installed.with_name("gilt")
+    if args.require == "shell_retirement" and os.path.lexists(shell):
+        parser.error(f"unexpected installed shell: {shell}")
     cases = {}
     for command, expected in CHECKS.items():
         reference = observe(production, command, *expected)

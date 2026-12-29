@@ -550,6 +550,31 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
         self.assertNotIn("verify [PATH] --modular --json", shell["production"])
         self.assertNotIn("standalone", promotion)
 
+    def test_retirement_rejects_installed_shell_before_running_commands(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            driver = root / "gilt-driver"
+            driver.write_text('#!/bin/sh\ntouch "${0%/*}/called"\nexit 1\n')
+            driver.chmod(0o700)
+            digest = hashlib.sha256(driver.read_bytes()).hexdigest()
+            shell = root / "gilt"
+            for dangling in (False, True):
+                with self.subTest(dangling=dangling):
+                    if dangling:
+                        shell.symlink_to("missing")
+                    else:
+                        shell.touch()
+                    result = subprocess.run(
+                        [sys.executable, comparison.__file__, driver, driver, "--sha256", digest,
+                         "--require", "shell_retirement", "--out", f"report-{dangling}"],
+                        cwd=root, capture_output=True, text=True,
+                    )
+                    shell.unlink()
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertIn("unexpected installed shell", result.stderr)
+                    self.assertFalse((root / "called").exists())
+                    self.assertFalse((root / f"report-{dangling}").exists())
+
     def test_comparison_exit_covers_only_requested_scope(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

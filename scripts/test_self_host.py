@@ -28,6 +28,11 @@ def run(*args, **kwargs):
     return result
 
 
+def check_stage(stage):
+    if os.path.lexists(stage / "gilt"):
+        raise AssertionError(f"unexpected installed shell: {stage / 'gilt'}")
+
+
 class SelfHost(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -43,8 +48,9 @@ class SelfHost(unittest.TestCase):
             run(ROOT / "bootstrap/gilt", "bootstrap", compiler, first, cwd=cls.root, check=True)
         else:
             run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
-        (first / "gilt").unlink()
+        check_stage(first)
         run(first / "gilt-driver", "rebuild", installed, cwd=cls.root, check=True)
+        check_stage(installed)
         cls.tool = installed.rename(cls.root / "second") / "gilt-driver"
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
@@ -188,6 +194,7 @@ class SelfHost(unittest.TestCase):
         def rebuild(driver, output):
             built = run(driver, "rebuild", output, "--backend", "direct",
                         cwd=self.work, env=env, check=True)
+            check_stage(output)
             self.assertEqual((built.stdout, built.stderr), ("passed: 16 solver checks\n", ""))
 
         rebuild(self.tool, installed)
@@ -322,6 +329,7 @@ class SelfHost(unittest.TestCase):
     def test_installed_direct_transfer(self):
         installed = self.root / "direct"
         run(self.tool, "rebuild", installed, "--backend", "direct", cwd=self.root, check=True)
+        check_stage(installed)
         stage = shutil.copytree(installed, self.work / "moved stage", symlinks=True,
                                 ignore=shutil.ignore_patterns("*.gilt", "*.proof", "*.in"))
         shutil.rmtree(installed)
@@ -442,7 +450,7 @@ test exhausted { remaining(5,6)==0 }
                          "requires Linux x86-64")
     def test_driver_bootstrap(self):
         stage = shutil.copytree(self.tool.parent, self.work / "stage")
-        (stage / "gilt").unlink(missing_ok=True)
+        check_stage(stage)
         (stage / "compiler").unlink()
         driver = stage / "gilt-driver"
         missing = run(driver, "bootstrap", "missing", self.out, cwd=self.work)
@@ -453,7 +461,7 @@ test exhausted { remaining(5,6)==0 }
         self.check_bootstrap_output()
 
     def check_bootstrap_output(self):
-        self.assertFalse((self.out / "gilt").exists())
+        check_stage(self.out)
         self.assertEqual((self.out / "compiler.in").read_bytes(), (ROOT / "bootstrap/compiler.in").read_bytes())
         run(self.out / "gilt-driver", "--help", env={"PATH": ""}, check=True)
 
@@ -462,7 +470,7 @@ test exhausted { remaining(5,6)==0 }
         previous = self.work / "previous compiler"
         shutil.copy(Path(os.environ["GILT_PREVIOUS_COMPILER"]).resolve(strict=True), previous)
         stage = shutil.copytree(self.tool.parent, self.work / "stage")
-        (stage / "gilt").unlink(missing_ok=True)
+        check_stage(stage)
         (stage / "compiler").unlink()
         run(stage / "gilt-driver", "bootstrap", previous.name, self.out, cwd=self.work, check=True)
         self.check_bootstrap_output()
@@ -584,7 +592,7 @@ exec "$REAL_SOLVER" "$@"
                     result = run(stage / "gilt-driver", "rebuild", output, "--backend", backend,
                                  cwd=self.work, env=env, umask=0, check=True)
                     self.assertIn("passed: 16 solver checks", result.stdout)
-                    self.assertFalse((dest / "gilt").exists())
+                    check_stage(dest)
                     self.assertEqual(dest.stat().st_mode, previous.stat().st_mode, dest)
                     self.assertEqual({p.name: p.lstat().st_mode for p in dest.iterdir()}, modes)
                     for artifact in (ROOT / "bootstrap").glob("*.in"):
@@ -2083,8 +2091,6 @@ process.on('beforeExit', () => {
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
 
     def test_installed_unsupported_scalar_ranges(self):
-        stage = shutil.copytree(self.tool.parent, self.work / "comparison")
-        shell = shutil.copy2(ROOT / "bootstrap/gilt", stage)
         for name in ("b", "longer"):
             for ty, flags in (("int16", ("--backend", "direct")),
                               ("uint32", ("--target", "web")),
@@ -2103,16 +2109,14 @@ process.on('beforeExit', () => {
                     self.assertEqual(human.returncode, 2, human)
                     self.assertIn(f"at bytes {start}..{start + len(ty)}", human.stderr)
                     self.assertFalse(self.out.exists())
-                    for tool in (self.tool,) if "object" in flags else (self.tool, shell):
-                        result = run(tool, "build", self.source, "--baseline", self.trusted,
-                                     *flags, "--out", self.out, "--json", cwd=self.work)
-                        self.assertEqual(result.returncode, 2, result)
-                        report = json.loads(result.stdout)
-                        self.assertIn("diagnostics", report, result)
-                        error, = report["diagnostics"]
-                        self.assertEqual((error["start"], error["end"], error["expression"]),
-                                         (start, start + len(ty), ty))
-                        self.assertFalse(self.out.exists())
+                    result = self.build((*flags, "--json"))
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    self.assertIn("diagnostics", report, result)
+                    error, = report["diagnostics"]
+                    self.assertEqual((error["start"], error["end"], error["expression"]),
+                                     (start, start + len(ty), ty))
+                    self.assertFalse(self.out.exists())
 
     def test_installed_slice_signs(self):
         for bounds in ("1, 1", "0 - 1, 1", "1, 0 - 1"):
@@ -4036,6 +4040,7 @@ process.on('beforeExit', () => {
         for backend in ("c", "direct"):
             stage = self.work / backend
             run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+            check_stage(stage)
             stage = stage.rename(self.work / f"moved {backend}")
             driver = stage / "gilt-driver"
             for text, status, message in (
@@ -5026,6 +5031,7 @@ test maximum {echo(65535)==65535}
         env = {"PATH": str(tools), "GILT_REPLAY_PRODUCER_SHA256": producer}
         direct = self.work / "direct"
         run(self.tool, "rebuild", direct, "--backend", "direct", cwd=self.work, check=True)
+        check_stage(direct)
         for stage in (self.tool.parent, direct.rename(self.work / "relocated")):
             args = (stage / "gilt-driver", "obligation", self.source, "--function", "flip",
                     "--baseline", baseline, "--replay", certificate)
@@ -5508,6 +5514,7 @@ test maximum {echo(65535)==65535}
             with self.subTest(backend=backend):
                 stage = self.work / backend
                 run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+                check_stage(stage)
                 stage = stage.rename(self.work / f"moved {backend}")
                 project = self.work / f"project {backend}"
                 project.mkdir()
@@ -5585,6 +5592,7 @@ test maximum {echo(65535)==65535}
         for backend in ("c", "direct"):
             stage = self.work / backend
             run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+            check_stage(stage)
             stage = stage.rename(self.work / f"moved {backend}")
             driver = stage / "gilt-driver"
             root = self.work / f"new project {backend}"
@@ -5695,6 +5703,7 @@ test maximum {echo(65535)==65535}
         for backend in ("c", "direct"):
             stage = self.work / backend
             run(self.tool, "rebuild", stage, "--backend", backend, check=True)
+            check_stage(stage)
             stage = stage.rename(self.work / f"moved {backend}")
             for suffix in ("gilt", "proof"):
                 source = self.work / f"long input.{suffix}"

@@ -698,6 +698,8 @@ def rebuild(tool, step, root, env):
             row["generations"].append(generation)
             if generation["exit"]:
                 return row
+            if os.path.lexists(stage / "gilt"):
+                raise ValueError(f"unexpected installed shell: {stage / 'gilt'}")
             generation["files"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in stage.iterdir()}
             tool = stage / "gilt-driver"
         shutil.rmtree(root / "first")

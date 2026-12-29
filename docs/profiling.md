@@ -238,7 +238,11 @@ diff -qr first second
 second/gilt-driver prove examples/unions.gilt
 ```
 
-GCC compiles the checked-in C seed. Each stage compiles the next one.
+The checkout and Linux archive include `bootstrap/gilt` for
+`bootstrap [STAGE] OUTPUT` only. Without `STAGE`, GCC compiles the
+checked-in C seed. If you supply a previous `compiler` executable and it
+fails, the bootstrap stops. Each stage installs `gilt-driver` and omits
+the shell script, including the first stage.
 The driver compares the generated C and scanner tables before publishing
 the directory. Neither build needs Rust or Python. Equal output shows
 that these stages reproduce themselves. Keep running the independent
@@ -309,7 +313,6 @@ direct/gilt-driver samples examples/transfer.proof
 Both routes check the compiler seed and scanner tables and prove the
 scanner rules with Z3 before publishing a new directory. The default C
 route needs GCC and GNU sed. The direct route reuses the launcher.
-These stages contain `gilt-driver` and omit the `gilt` shell script.
 
 The launcher in `303637f9` predates `rebuild`. To upgrade an installation
 from that revision, use its `compiler` executable to build one intermediate

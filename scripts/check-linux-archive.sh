@@ -11,7 +11,7 @@ else
     origins+=(checkout)
     repo=$(realpath "$(dirname "$0")/..")
 fi
-mkdir "$work"/{bin,cc,archive}
+mkdir "$work"/{bin,seed,cc,archive}
 tar -xzf "${1:?pass the Linux archive}" -C "$work/archive"
 link_tools() {
     local dir=$1 tool path
@@ -24,7 +24,8 @@ link_tools() {
         ln -s "$path" "$work/$dir/$tool"
     done
 }
-link_tools bin cat chmod cmp cp dirname mkdir mktemp mv rm timeout uname wc z3
+link_tools bin z3
+link_tools seed cat cmp cp dirname mkdir mktemp mv rm
 link_tools cc as gcc ld sed
 cd "$work"/archive/gilt-*/
 if [[ -n $repo ]]; then
@@ -43,6 +44,17 @@ standalone() {
 
 with_cc() {
     env -i PATH="$work/bin:$work/cc" TMPDIR="$work" "$@"
+}
+
+bootstrap() {
+    env -i PATH="$work/bin:$work/cc:$work/seed" TMPDIR="$work" "$1/bootstrap/gilt" bootstrap stage1
+}
+
+check_stage() {
+    if [[ -e $1/gilt || -L $1/gilt ]]; then
+        echo "Unexpected installed shell: $1/gilt" >&2
+        exit 1
+    fi
 }
 
 stage_modes() (
@@ -67,7 +79,7 @@ compare() {
 check_missing() {
     local input=$1 expected=$2
     mv "$input" missing
-    if with_cc "$archive/bootstrap/gilt" bootstrap stage1 2>error; then
+    if bootstrap "$archive" 2>error; then
         echo "Bootstrap succeeded without $input" >&2
         exit 1
     fi
@@ -88,17 +100,22 @@ for origin in "${origins[@]}"; do
         mv "$source/examples/"transfer.* "$work/"
     fi
     echo "Comparing C and direct stages from $origin"
-    with_cc "$source/bootstrap/gilt" bootstrap stage1
+    bootstrap "$source"
     rm -rf "$work/$origin"
-    rm stage1/gilt
+    check_stage stage1
     with_cc stage1/gilt-driver rebuild stage2 --backend c
+    check_stage stage2
     compare stage1 stage2
     standalone stage1/gilt-driver rebuild direct1 --backend direct
+    check_stage direct1
     standalone direct1/gilt-driver rebuild direct2 --backend direct
+    check_stage direct2
     compare direct1 direct2
     with_cc stage2/gilt-driver rebuild next-c
+    check_stage next-c
     compare stage1 next-c
     standalone stage2/gilt-driver rebuild next-direct --backend direct
+    check_stage next-direct
     compare direct2 next-direct
     printf '\n' >> direct1/byte_classes.in
     if standalone direct1/gilt-driver rebuild rejected --backend direct 2>error; then

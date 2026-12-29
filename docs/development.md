@@ -253,8 +253,10 @@ provides the parent revision for protected project checks.
 Set `GILT_PREVIOUS_COMPILER` to the previous installation's `compiler`
 executable for `bootstrap STAGE OUTPUT`. Each bootstrap and rebuild
 comparison builds two generations, compares their files and checks a
-byte identity after relocation. Without `--builds`, these comparisons
-and the build matrix stay untested and block shell retirement.
+byte identity after relocation. `--require shell_retirement` rejects
+an installed stage with a `gilt` entry, even a dangling symlink. Pass
+the stage's `gilt-driver`. Without `--builds`, these comparisons and
+the build matrix stay untested and block shell retirement.
 
 To run the workflows for a decision, add `--require shell_retirement`
 or `--require default_promotion` to the comparison command. Exit 1 means

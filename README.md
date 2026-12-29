@@ -149,8 +149,9 @@ first/gilt-driver rebuild second
 second/gilt-driver prove examples/unions.gilt
 ```
 
-Keep each stage directory together. Run `second/gilt-driver --help` for
-the commands available in the standalone compiler.
+`bootstrap/gilt` only builds the first stage. Keep each stage directory
+together and use its `gilt-driver` for all commands. Run
+`second/gilt-driver --help` to list them.
 
 ### Package the Linux compiler
 

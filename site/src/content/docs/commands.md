@@ -983,6 +983,10 @@ first/gilt-driver rebuild second
 second/gilt-driver prove examples/unions.gilt
 ```
 
+The checkout and Linux archive include `bootstrap/gilt` only to build
+the first stage. Every stage uses `gilt-driver` and omits the shell script.
+The archive's top-level `gilt` remains the production compiler.
+
 The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
@@ -1008,8 +1012,8 @@ next/gilt-driver samples examples/transfer.proof
 
 The direct route needs Z3. Omit `--backend direct` to use GCC and GNU sed
 with Z3. Both routes compare the generated compiler and scanner tables
-with the installed copies before publishing `next`. The new stage omits
-the shell script. Expect `examples passed: 7` from `next/gilt-driver`.
+with the installed copies before publishing `next`. Expect
+`examples passed: 7` from `next/gilt-driver`.
 
 On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
 lengths above 255. The guard keeps the conversion within the byte range.

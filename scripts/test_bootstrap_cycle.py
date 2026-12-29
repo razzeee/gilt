@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,6 +11,41 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BootstrapCycle(unittest.TestCase):
+    def test_seed_only_accepts_bootstrap(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            seed = root / "gilt"
+            shutil.copy(ROOT / "bootstrap/gilt", seed)
+            driver = root / "gilt-driver"
+            driver.write_text("#!/bin/sh\ntouch called\nexit 42\n")
+            driver.chmod(0o700)
+            usage = "gilt bootstrap [STAGE] OUTPUT\n"
+            for args in [("-h",), ("--help",), ("lsp",), ("prove", "input"),
+                         ("rebuild", "out"), ("build", "--list-targets"), ()]:
+                with self.subTest(args=args):
+                    result = subprocess.run([seed, *args], cwd=root, capture_output=True, text=True)
+                    expected = (0, usage, "") if args in [("-h",), ("--help",)] else (2, "", usage)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), expected)
+                    self.assertEqual(set(root.iterdir()), {seed, driver})
+
+    def test_seed_does_not_retry_failed_prior_compiler(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            prior = root / "previous compiler"
+            prior.write_text("""#!/bin/sh
+shell=${1%/*}/gilt
+if [ -e "$shell" ] || [ -L "$shell" ]; then exit 1; fi
+echo previous-failed >&2
+exit 42
+""")
+            prior.chmod(0o700)
+            result = subprocess.run(
+                [ROOT / "bootstrap/gilt", "bootstrap", "./previous compiler", "out"],
+                cwd=root, capture_output=True, text=True, env=dict(os.environ, CC="missing-cc"),
+            )
+            self.assertEqual((result.returncode, result.stderr), (42, "previous-failed\n"))
+            self.assertEqual(list(root.iterdir()), [prior])
+
     def test_edit_and_regenerate(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
