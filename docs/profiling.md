@@ -368,7 +368,7 @@ Run `second/gilt-driver prove examples/transfer.proof --baseline examples/transf
 to check the reviewed contracts and prove the file with Z3. Set `GILT_Z3`
 to the solver executable if `z3` is absent from `PATH`. The launcher needs
 glibc 2.36 or later and a kernel that allows `pidfd_open` to enforce
-timeouts for Z3 and `/usr/bin/sha256sum`. Inline JSON proof reports hash the input
+timeouts for Z3 and the system `sha256sum`. Inline JSON proof reports hash the input
 snapshots and the SMT batches sent to Z3.
 For a modular proof, compare two copies against the same reviewed file:
 

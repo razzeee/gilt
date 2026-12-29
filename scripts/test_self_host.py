@@ -1206,15 +1206,19 @@ sys.stdout.buffer.write(image.replace(instruction, bytes.fromhex("b8 d4 00 00 00
                          "requires Linux x86-64")
     def test_direct_byte_executable_without_build_tools(self):
         env = self.direct_env()
+        shadow = self.work / "sha256sum"
+        shadow.unlink()
+        shadow.symlink_to(shutil.which("false"))
         command = [self.tool, "build", self.source, "--baseline", self.trusted,
                    "--backend", "direct", "--out", self.out]
         inputs = "".join(f"0 {x}\n" for x in range(256))
-        for reviewed, candidate, expected in [
-            ("fn echo(x:u8)->u8 ensures result==x; {x}",
+        for path, reviewed, candidate, expected in [
+            (str(self.work), "fn echo(x:u8)->u8 ensures result==x; {x}",
              "fn echo(x:u8)->u8 ensures result==x; {x}", range(256)),
-            ("fn echo(x:u8)->u8 ensures result==213; {213}",
+            ("", "fn echo(x:u8)->u8 ensures result==213; {213}",
              "fn echo(x:u8)->u8 ensures result==213; {213}", [213] * 256),
         ]:
+            env["PATH"] = path
             self.trusted.write_text(reviewed)
             self.source.write_text(candidate)
             built = run(*command, env=env, check=True)

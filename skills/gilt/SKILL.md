@@ -34,7 +34,7 @@ The driver replays each counterexample before reporting it. A failed
 proof exits 1, including solver errors and `unknown` answers. Treat
 `inconclusive` functions as unproved. An `incomplete` result exits 2.
 Z3 and hashing require `pidfd_open` for timeouts.
-JSON reports need `/usr/bin/sha256sum` and include the input
+JSON reports need `sha256sum` on the system search path and include the input
 hashes and per-function results. Add `--modular` to check callers against
 callee contracts.
 For Unicode labels, use `second/gilt-driver prove tests/fixtures/label-slice.gilt`
@@ -154,7 +154,7 @@ installed copies and uses Z3 to prove the scanner rules. C bootstraps
 and C rebuilds use `CC` or GCC, an assembler, a linker and GNU sed.
 To move the stage to another Linux x86-64 host, copy the directory with
 executable permissions intact. Check `second/gilt-driver build --list-targets`
-there. Both `build` and `runtime` use `/usr/bin/sha256sum`. Standalone
+there. Both `build` and `runtime` find `sha256sum` via `_CS_PATH`. Standalone
 `obligation` replay looks up `sha256sum` on `PATH`.
 
 With that stage and Z3, build into a new directory and check a debit:

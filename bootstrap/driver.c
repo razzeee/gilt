@@ -539,6 +539,12 @@ static int stage(const char *root, const char *dest, int request, int detail, co
     return rc;
 }
 
+enum { artifact_fd = 3 };
+
+static void descriptor_path(char path[32], int fd) {
+    snprintf(path, 32, "/proc/self/fd/%d", fd);
+}
+
 static int external(char **args, int input, int output, unsigned timeout_ms, int artifact, int produce) {
     int errors = memfd_create("errors", MFD_CLOEXEC);
     posix_spawn_file_actions_t actions;
@@ -547,8 +553,8 @@ static int external(char **args, int input, int output, unsigned timeout_ms, int
         posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) ||
         posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) ||
         posix_spawn_file_actions_adddup2(&actions, errors, STDERR_FILENO) ||
-        (artifact >= 0 && posix_spawn_file_actions_adddup2(&actions, artifact, 3)) ||
-        posix_spawn_file_actions_addclosefrom_np(&actions, artifact >= 0 ? 4 : 3))
+        (artifact >= 0 && posix_spawn_file_actions_adddup2(&actions, artifact, artifact_fd)) ||
+        posix_spawn_file_actions_addclosefrom_np(&actions, artifact >= 0 ? artifact_fd + 1 : artifact_fd))
         fail("cannot prepare external command");
     pid_t pid;
     int rc = posix_spawnp(&pid, args[0], &actions, NULL, args, environ);
@@ -575,6 +581,26 @@ static long long milliseconds(void) {
     return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
+static int find_tool(const char *tool, const char *path, char candidate[PATH_MAX]) {
+    char standard[PATH_MAX];
+    int system_path = !path;
+    if (system_path) {
+        size_t size = confstr(_CS_PATH, standard, sizeof standard);
+        if (!size || size > sizeof standard) return 0;
+        path = standard;
+    }
+    for (;;) {
+        size_t len = strcspn(path, ":");
+        struct stat st;
+        if ((!system_path || *path == '/') && len < PATH_MAX &&
+            snprintf(candidate, PATH_MAX, "%.*s%s%s", (int)len, path, len ? "/" : "", tool)
+                < PATH_MAX &&
+            !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) return 1;
+        if (!path[len]) return 0;
+        path += len + 1;
+    }
+}
+
 static int run(const char *root, char **args, int output, unsigned seconds, long long deadline) {
     char path[PATH_MAX];
     if (snprintf(path, sizeof path, "%s/%s", root, args[0]) >= (int)sizeof path)
@@ -586,10 +612,12 @@ static int run(const char *root, char **args, int output, unsigned seconds, long
     if (!pid) {
         if (dup2(output, STDOUT_FILENO) < 0) _exit(126);
         alarm(seconds);
-        if (!strcmp(args[0], "/usr/bin/sha256sum")) {
+        if (!strcmp(args[0], "@sha256sum")) {
             if (chdir(root)) _exit(126);
-            execv(args[0], args);
-            perror(args[0]);
+            if (!find_tool("sha256sum", NULL, path)) _exit(127);
+            args[0] = path;
+            execv(path, args);
+            perror(path);
         } else if (!strcmp(args[0], "sha256sum")) {
             execvp(args[0], args);
             perror(args[0]);
@@ -649,19 +677,8 @@ static int source_size(int fd, char *bytes, size_t capacity) {
 }
 
 static int executable(const char *tool) {
-    const char *path = strchr(tool, '/') ? "" : getenv("PATH");
-    if (!path) path = "/bin:/usr/bin";
-    for (;;) {
-        size_t len = strcspn(path, ":");
-        char candidate[PATH_MAX];
-        struct stat st;
-        if (len < sizeof candidate &&
-            snprintf(candidate, sizeof candidate, "%.*s%s%s", (int)len, path, len ? "/" : "", tool)
-                < (int)sizeof candidate &&
-            !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) return 1;
-        if (!path[len]) return 0;
-        path += len + 1;
-    }
+    char candidate[PATH_MAX];
+    return find_tool(tool, strchr(tool, '/') ? "" : getenv("PATH"), candidate);
 }
 
 int main(int argc, char **argv) {
@@ -678,11 +695,13 @@ int main(int argc, char **argv) {
     }
     enum { buffers = 35 };
     int files[buffers];
-    char paths[buffers][32];
+    char paths[buffers][32], input_path[32], artifact_path[32];
+    descriptor_path(input_path, STDIN_FILENO);
+    descriptor_path(artifact_path, artifact_fd);
     for (int i = 0; i < buffers; i++) {
         files[i] = memfd_create("gilt", 0);
         if (files[i] < 0) fail("cannot allocate buffer");
-        snprintf(paths[i], sizeof paths[i], "/proc/self/fd/%d", files[i]);
+        descriptor_path(paths[i], files[i]);
     }
     char *source = argc > 2 ? argv[2] : "";
     const char *limits[] = {"GILT_TOKEN_BYTES", "GILT_ARITHMETIC_WORDS"};
@@ -743,7 +762,7 @@ int main(int argc, char **argv) {
             if (copy(request, code && !report ? STDERR_FILENO : STDOUT_FILENO)) fail("write failed");
             return code;
         }
-        int index, other, offset, artifact = -1;
+        int index, other, offset, artifact = -1, inspection_path = -1;
         size_t limit, end;
         char variable[64];
         int regular = sscanf(line, "regular %31s", state) == 1;
@@ -821,8 +840,8 @@ int main(int argc, char **argv) {
             code = publish(argv[index], inputs, names, n);
         } else if (sscanf(line, "produce %31s %d %d %u %63s %n", state,
                           &index, &other, &timeout, name, &offset) == 5 ||
-                   sscanf(line, "inspect %31s %d %d %u %d %63s %n", state, &index, &other,
-                          &timeout, &artifact, name, &offset) == 6 ||
+                   sscanf(line, "inspect %31s %d %d %u %d %d %63s %n", state, &index, &other,
+                          &timeout, &artifact, &inspection_path, name, &offset) == 7 ||
                    sscanf(line, "external %31s %d %d %u %63s %n", state,
                           &index, &other, &timeout, name, &offset) == 5 ||
                    sscanf(line, "execute %31s %d %d %u %d %63s %n", state, &index, &other,
@@ -835,7 +854,9 @@ int main(int argc, char **argv) {
             int i = 0;
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
                 if (i == 15) fail("too many arguments");
-                if (*s == '$') {
+                if (!strcmp(s, "@input")) s = input_path;
+                else if (!strcmp(s, "@artifact") && artifact >= 0) s = artifact_path;
+                else if (*s == '$') {
                     int slot;
                     if (sscanf(s+1, "%d", &slot) != 1 || slot < 0 || slot >= buffers)
                         fail("invalid argument buffer");
@@ -852,7 +873,12 @@ int main(int argc, char **argv) {
             char *tool = strcmp(name, "-") ? getenv(name) : NULL;
             if (tool && *tool) args[0] = tool;
             if (line[0] == 'i') {
-                if (artifact < 0) fail("missing inspection input");
+                if (artifact < 0 || inspection_path < 0 || inspection_path >= buffers ||
+                    inspection_path == index || inspection_path == other || inspection_path == artifact)
+                    fail("invalid inspection buffers");
+                if (ftruncate(files[inspection_path], 0) || lseek(files[inspection_path], 0, SEEK_SET) < 0 ||
+                    dprintf(files[inspection_path], "%s\n", artifact_path) < 0)
+                    fail("cannot store inspection path");
                 int input = open(paths[index], O_RDONLY | O_CLOEXEC);
                 int executable = open(paths[artifact], O_RDONLY | O_CLOEXEC);
                 if (input < 0 || executable < 0) fail("cannot open inspection inputs");
@@ -869,15 +895,16 @@ int main(int argc, char **argv) {
             if (other < 0 || other >= buffers ||
                 ftruncate(files[other], 0) || lseek(files[other], 0, SEEK_SET) < 0)
                 fail("invalid digest request");
-            char *args[] = {"/usr/bin/sha256sum", "-", NULL};
-            code = 0;
+            char hash[PATH_MAX];
+            char *args[] = {hash, "-", NULL};
+            code = find_tool("sha256sum", NULL, hash) ? 0 : 127;
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
+                if (code) break;
                 if (sscanf(s, "%d", &index) != 1 || index < 0 || index >= buffers || index == other)
                     fail("invalid digest input");
                 long long remaining = deadline ? deadline - milliseconds() : 10000;
                 if (remaining <= 0) break;
                 code = external(args, files[index], files[other], remaining < 10000 ? remaining : 10000, -1, 0);
-                if (code) break;
             }
             struct timespec now;
             if (clock_gettime(CLOCK_MONOTONIC, &now)) fail("cannot read clock");

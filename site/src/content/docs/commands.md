@@ -1788,7 +1788,7 @@ The even count returns `10` and the odd count returns `20` on a 256 KiB stack.
 
 On Linux x86-64, start with the installed stage at `second` and the two
 reviewed files under `examples`. Use a new output directory. This workflow
-needs Z3 and `/usr/bin/sha256sum`.
+needs Z3 and `sha256sum` on the system search path.
 It needs no Rust, Cargo, Python, Node or external native build tools.
 
 ```sh
@@ -1826,7 +1826,7 @@ A malformed reply or failed replay leaves the proof `incomplete` with
 exit status 2. The kernel must allow `pidfd_open` so the driver can
 enforce timeouts for Z3 and hashing.
 
-JSON reports use `/usr/bin/sha256sum` to hash the source, the optional
+JSON reports use the system `sha256sum` to hash the source, the optional
 baseline and each SMT batch sent to Z3. `solver_queries` counts function
 proof queries and model requests. `solver_checks` on success also counts
 named examples. The first command checks four functions and seven examples.
@@ -1905,7 +1905,7 @@ report records `startup`, `execution` and `translation_validation` as
 `not-run`. The host calls leave that report unchanged.
 
 On Linux x86-64, use `--backend direct` to build without a C compiler or
-linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
+linker. The driver still needs Z3 and the system `sha256sum`.
 
 ```sh
 second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --backend direct --out direct-app --json
@@ -2120,7 +2120,8 @@ GCC with `rebuild NEW_DIRECTORY --backend direct`.
 
 To move a stage to another Linux x86-64 host, copy the whole directory
 and preserve executable permissions. Run `second/gilt-driver build --list-targets`
-at the destination. Both `build` and `runtime` use `/usr/bin/sha256sum`.
+at the destination. Both `build` and `runtime` find `sha256sum` on the
+system search path returned by `getconf PATH`, even when `PATH` is empty.
 `obligation` replay looks up `sha256sum` on `PATH`.
 
 Standalone `build` and `runtime` write `build.json` with the source,
@@ -3408,7 +3409,7 @@ annotations at runtime. The installed stage rejects verification of
 unannotated loops, quantified invariants, growing tables, file input
 and string arguments.
 
-The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
+The C backend uses `CC` or `gcc`. Both backends use the system `sha256sum`.
 The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
 `arg_is`, `write`, `print` and `emit(value)`. Both direct runtime builds
 and pure builds accept more than 64 KiB of token text. Reviewed JSON

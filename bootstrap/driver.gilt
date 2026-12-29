@@ -772,7 +772,7 @@ program {
             }
             if problem == 9 {
                 if arg_is(2,"125") { write("pidfd_open unavailable: cannot monitor hashing on this kernel"); }
-                else { write("cannot hash proof inputs with /usr/bin/sha256sum"); }
+                else { write("cannot hash proof inputs with sha256sum"); }
             }
             if proof_report { emit(34); write("}]}"); }
             emit(10);
@@ -819,7 +819,7 @@ program {
             if arg_is(1,"wasmHeader") { write("run wasmSource 4 0 pure $2 $1 wasm 0 "); print(budgets[0]); }
             if arg_is(1,"wasmSource") { print("extend wasmCompile 21 4"); }
             if arg_is(1,"wasmCompile") { print("produce wasmObject 21 9 30 - clang --target=wasm32 -mmultivalue -Xclang -target-abi -Xclang experimental-mv -std=c11 -x c -c - -o -"); }
-            if arg_is(1,"wasmObject") { print("produce wasmLinked 9 20 30 - wasm-ld --no-entry /proc/self/fd/0 -o -"); }
+            if arg_is(1,"wasmObject") { print("produce wasmLinked 9 20 30 - wasm-ld --no-entry @input -o -"); }
             if arg_is(1,"wasmLinked") { print("external wasmValidated 20 9 10 - node -e process.exitCode=Number(!WebAssembly.validate(require('node:fs').readFileSync(0)))"); }
         }
         if arg_is(1,"native") && direct == 0 && native {
@@ -835,15 +835,15 @@ program {
         if arg_is(1,"io") && ok { print("extend runtime 3 4"); }
         if arg_is(1,"runtime") { write("run emitted 4 0 pure $2 $1 c 0 "); print(budgets[0]); }
         if arg_is(1,"emitted") && ok { print("extend compile 3 4"); }
-        if arg_is(1,"compile") { print("execute compiled 3 9 30 18 CC gcc -std=c11 -O2 -x c - -o /proc/self/fd/3"); }
-        if arg_is(1,"compiled") && ok && object == 0 { print("execute startup 6 9 10 18 - /proc/self/fd/3"); }
+        if arg_is(1,"compile") { print("execute compiled 3 9 30 18 CC gcc -std=c11 -O2 -x c - -o @artifact"); }
+        if arg_is(1,"compiled") && ok && object == 0 { print("execute startup 6 9 10 18 - @artifact"); }
         if arg_is(1,"startup") && ok && validate {
             write("inspect inspected 0 9 "); write(validation_ms);
-            print(" 18 GILT_TRANSLATION_CHECKER gilt validate-translation /proc/self/fd/0 /proc/self/fd/3");
+            print(" 18 10 GILT_TRANSLATION_CHECKER gilt validate-translation @input @artifact");
         }
         if ok && ((object && arg_is(1,"compiled")) || (web_done && wasm == 0 && validate == 0) ||
                   arg_is(1,"wasmValidated") || arg_is(1,"inspected")) {
-            print("run components 12 10 /usr/bin/sha256sum gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 baseline native_io.c runtime.c project samples response report projects");
+            print("run components 12 10 @sha256sum gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 baseline native_io.c runtime.c project samples response report projects");
         }
         if ok && arg_is(1,"components") {
             write("digests artifacts 11 0 8");
@@ -869,7 +869,12 @@ program {
             print("store checked 10");
             print("{'arithmetic_traps':0,'certificate_replay':'not-run','execution':'not-run','expression':{'end':#,'start':#},'function':'@',");
             print("+'inputs_checked':256,");
-            print("'path':'/proc/self/fd/3',");
+            write("'path':'");
+            lines(16) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+            }
+            print("',");
             print("+'protocol':'one decimal record per process: 0 <u8> followed by LF and EOF',");
             write("'sha256':'");
             let i = 0;
