@@ -1,0 +1,140 @@
+# Standalone gilt trial
+
+The [capability inventory](../bootstrap/capabilities.json) describes the
+standalone driver. It records supported requests, including ones that need
+extra tools. It makes no claim about a particular installation. Run
+`gilt build --list-targets` to check local tools. Keep the driver and its
+siblings together. See [the standalone workflow](profiling.md#standalone-compiler)
+for build and relocation instructions.
+
+## Choosing a check
+
+```sh
+gilt check examples/transfer.gilt --edition 1 --json
+gilt samples examples/transfer.gilt
+gilt prove examples/transfer.gilt --baseline examples/transfer.contracts.json --json
+```
+
+The first command checks types. The second runs the named examples. The
+third uses Z3 to prove the source against reviewed contracts. Put `z3` on
+`PATH` or set `GILT_Z3`. The JSON proof report also needs `sha256sum`.
+Without `--edition 1`, the first command attempts exhaustive verification.
+The transfer functions take `u64` inputs, so that check stays inconclusive.
+
+Use `--json` for a single document and `--jsonl` for project events.
+Require a final summary with exit 0 and check the reported scope. A schema
+version in a report does not imply support for `--cli-version 2`.
+
+An unsupported request normally exits 2. Unsupported replay functions
+exit 1. A human diagnostic includes the code in
+brackets. For JSON, read `diagnostics[].code` or the project result's
+`code` next to `detail`. A file proof that times out or gets `unknown`
+also exits 2, with status `incomplete` instead of `invalid`. Missing Z3
+leaves verification incomplete. Never treat missing output as proof.
+
+## Building
+
+Repeat `--target` to select several targets. Omit `--backend` for web,
+Wasm and mixed groups. The driver publishes the group only after every
+target passes its checks. Source proof does not verify generated code.
+Request replay or translation validation explicitly and inspect each
+result separately. Each timeout option requires its corresponding check.
+
+Run `python3 scripts/check_trial_capabilities.py` to check this guide.
+Use `--write-guide` to update the tables after reviewing the inventory.
+
+## Operations
+
+GNU/Linux x86-64, glibc 2.36 or later, /proc/self/exe and /proc/self/fd. Solver and hash timeouts need pidfd_open.
+
+Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations per function before preconditions.
+
+- `GILT_TOKEN_BYTES`: Positive byte limit for token text.
+- `GILT_ARITHMETIC_WORDS`: Positive word limit for mathematical integers during example execution.
+
+| Request | Formats | Tools and inputs | Scope | Limits |
+| --- | --- | --- | --- | --- |
+| `--help` | human | none | none | Also -h. Use --help after init, check, test, verify, workspace or build for the same synopsis. |
+| `init [PATH]` | human, json, jsonl | none | none | Create an edition 1 project with sample contracts and trusted examples. |
+| `check FILE` | human, json | none | exhaustive | Put the file first. Skip named examples. |
+| `test FILE` | human, json | none | exhaustive and examples | Put the file first. Passing examples cannot complete an inconclusive check. |
+| `check [PATH]` | human, json, jsonl | none | types only | Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE. |
+| `test [PATH]` | human, json, jsonl | none | examples only | Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. Trusted examples still run for selected files. --list skips execution. --show-output adds details. |
+| `verify [PATH]` | human, json, jsonl | Z3, Git for --trusted-ref REF | format, types, lint, examples and inline proof against the contract map | Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. |
+| `samples SOURCE` | human | none | examples only | Check contracts only on calls the examples make. |
+| `fmt SOURCE` | human | none | none | Refuse comments. Use --check to avoid rewriting the file. |
+| `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Review independently before use. |
+| `prove SOURCE` | human, json | Z3, sha256sum for JSON and witness hashes | inline or --modular against callee contracts | Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. --recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in preconditions. Use string lengths or bounds. Only examples can compare content. |
+| `obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json` | human, json | sha256sum on PATH, GILT_REPLAY_PRODUCER_SHA256 | certificate replay only | Replay boolean-split-v1 for call-free Boolean expressions. At most 12 parameters, 4194304 certificate bytes and 8388608 violation bytes times cases. No generation or executable check. |
+| `preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR` | json | sha256sum | static checks only | Use a JSON baseline. Repeat --body for more attempts. Add --workspace MODULES.json for imports. --no-replay is optional. No --prove. |
+| `workspace MODULES.json` | jsonl | none | incremental type checks | One response per notification. No project summary. |
+| `lsp` | json-rpc | none | editor diagnostics | Open documents only. Run prove separately. |
+| `build --list-targets` | human | none | none | Reports tool availability. Does not build a program. |
+| `build SOURCE --baseline FILE --out DIR` | human, json | Z3, sha256sum, selected build tools | inline against reviewed source or JSON | Use a fresh directory. Source baselines also pin examples. No --trusted-ref. |
+| `build --source FILE --out DIR` | human, json | Z3, sha256sum, selected build tools, Git for --trusted-ref REF | whole project verification before building one source | Run at the project root with an exact project-relative source ID and a fresh directory. The project supplies the baseline. |
+| `runtime SOURCE --out OUTPUT` | human | sha256sum, CC or GCC with assembler and linker for C | runtime checks only | Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output. |
+| `runtime SOURCE --verify` | json | Z3, sha256sum | runtime source obligations | Optional --baseline FILE must be a separate source. Supply at least one obligation. Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. Add --out OUTPUT for a checked runtime build with the usual backend requirements and human output. |
+| `bootstrap [STAGE] OUTPUT` | human | CC or GCC, binutils, libc headers, GNU sed, Z3 | scanner rules | Use a fresh directory and the bundled C seed or a previous compiler executable. |
+| `rebuild OUTPUT` | human | Z3, CC or GCC, binutils, libc headers and GNU sed for C | scanner rules | Use a fresh directory. --backend c compiles the launcher. --backend direct copies the installed launcher. |
+
+## Build routes
+
+- `--target`: native, web, wasm, all
+- `--backend`: c, direct
+- `--emit`: exe, object, module
+
+| Target, output and backend | Extra tools | Limits |
+| --- | --- | --- |
+| `native exe c` | CC or GCC, assembler, linker | Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions. |
+| `native exe direct` | none | Up to 256 functions. Check startup with empty input. Run examples separately. |
+| `native object direct` | none | One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. Only u8 accepts requires x > N with N below 255. No execution. |
+| `web module javascript` | Node.js | Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64. |
+| `wasm module c` | Clang with Wasm multivalue, wasm-ld, Node.js | No preconditions or string signatures. Validate the module without running it. |
+
+- `--target all`: native exe c, web module javascript, wasm module c
+- `--target all --emit exe`: native exe c
+- `--target all --emit module`: web module javascript, wasm module c
+- `--target all --emit object`: native object direct
+
+Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
+
+| Check | Timeout | Requirements | Scope | Limits |
+| --- | --- | --- | --- | --- |
+| `--require-replay FILE` | `--replay-timeout-ms` | GILT_REPLAY_PRODUCER_SHA256, sha256sum | fresh certificate replay after source proof | One source with one call-free Boolean function. Use the obligation replay limits. If set, GILT_REPLAY_CHECKER must be an absolute path to identical driver bytes. |
+| `--require-translation-validation` | `--translation-timeout-ms` | GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker | simulate all 256 inputs of one total u8 function returning u8 or bool | One native direct executable only. This check does not execute the program. |
+
+## Diagnostics
+
+| Code | Unsupported requests |
+| --- | --- |
+| `unsupported-command` | `help`, `--version`, `-V`, `skills`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history` |
+| `unsupported-option` | `--cli-version 2 check`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify`, `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
+| `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
+| `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c` |
+| `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `staticlib`, `runtime module` |
+| `unsupported-proof` | `preview --prove`, `verify --modular`, `prove --emit`, `baseline --modular`, `build --modular`, `translation outside native exe direct`, `replay outside the Boolean fragment`, `string content reasoning` |
+| `unsupported-limit` | `arithmetic budget exhausted` |
+
+| Request or result | Status | Exit | Code |
+| --- | --- | --- | --- |
+| unsupported request by default | invalid | 2 | see above |
+| prove inline timeout or unknown | incomplete | 2 | proof-inconclusive |
+| prove modular timeout or unknown | incomplete | 2 | incomplete |
+| prove missing Z3 | incomplete | 2 | missing-dependency |
+| verify missing Z3 | incomplete | 3 | missing-dependency |
+| build missing C compiler or Node.js | incomplete | 2 | missing-dependency |
+| check arithmetic budget exhausted | incomplete | 2 | unsupported-limit |
+| unsupported translation route | invalid | 2 | unsupported-proof |
+| string content reasoning | invalid | 2 | unsupported-proof |
+| unsupported replay function | invalid | 1 | unsupported-proof |
+| replay timeout | incomplete | 1 | proof-incomplete |
+| translation timeout | incomplete | 2 | proof-incomplete |
+
+- `missing-dependency`: Install the required tool or configure its path before retrying.
+- `proof-incomplete`: Replay or translation validation ran out of time.
+- `proof-inconclusive`: An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.
+- `incomplete`: A modular timeout or unknown answer leaves the proof incomplete.
+- `contract-insufficient`: The caller needs a stronger callee guarantee.
+- `verification-limit`: The input count exceeds the exhaustive limit.
+- `unsupported-domain`: The exhaustive checker cannot enumerate this type.
+- `legacy-source`: Rename the file to use the .gilt extension.
