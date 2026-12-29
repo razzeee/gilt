@@ -4520,6 +4520,45 @@ test uint64 {boolean(byte(2)<3)}"""
             rejected = run(self.out / "program", input=row)
             self.assertEqual((rejected.returncode, rejected.stdout), (4, ""))
 
+    def test_check_preserves_signed_counterexample_after_call(self):
+        self.source.write_text("fn f(x:i8)->i8 {-x}\nfn g()->i8 {f(0)}\n")
+        failed = run(self.tool, "check", self.source, "--json")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": -128})
+
+    def test_check_u32_overflow(self):
+        self.source.write_text("fn f()->u32 {4294967295 + 1}\n")
+        failed = run(self.tool, "check", self.source, "--json")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertIn("4294967296, but `u32` can only hold values from 0 to 4294967295",
+                      error["message"])
+
+    def test_native_signed_traps_outside_preconditions(self):
+        declarations = []
+        endpoints = []
+        for bits in (8, 16, 32, 64):
+            low = -(1 << (bits-1))
+            for name, result, guard, body in (
+                ("neg", "i", f"x != {low}", "-x"),
+                ("div", "i", f"x != {low}", "x / -1"),
+                ("unsigned", "u", "x >= 0", f"convert<u{bits}>(x)"),
+            ):
+                declarations.append(f"fn {name}{bits}(x:i{bits})->{result}{bits} "
+                                    f"requires {guard}; {{ {body} }}")
+                endpoints.append(low)
+        self.trusted.write_text("\n".join(declarations))
+        self.source.write_text(self.trusted.read_text())
+        self.build(("--target", "native"), check=True)
+        program = self.out / "program"
+        for index, low in enumerate(endpoints):
+            with self.subTest(function=declarations[index]):
+                self.assertEqual(run(program, input=f"{index} 0\n", check=True).stdout, "0\n")
+                trapped = run(program, input=f"{index} {low}\n")
+                self.assertIn(trapped.returncode, (-signal.SIGILL, -signal.SIGTRAP))
+                self.assertEqual(trapped.stdout, "")
+
     def test_installed_signed_traps(self):
         for bits in (8, 16, 32, 64):
             low = -(1 << (bits-1))

@@ -311,6 +311,7 @@ program {
     let location[];
     let failed_call[];
     let input[];
+    let input_minus[];
     let guard[];
     let condition[];
     let result[];
@@ -356,8 +357,9 @@ program {
                     input[p] = remaining%radix;
                     remaining = remaining/radix;
                     if signed_param[p] {
-                        arg_minus[p] = input[p] <= bound[p];
-                        if arg_minus[p] { input[p] = bound[p]+1-input[p]; }
+                        input_minus[p] = input[p] <= bound[p];
+                        arg_minus[p] = input_minus[p];
+                        if input_minus[p] { input[p] = bound[p]+1-input[p]; }
                         else { input[p] = input[p]-(bound[p]+1); }
                     }
                     arg_value[p] = input[p];
@@ -1104,9 +1106,10 @@ program {
                                 }
                             }
                             write(", but `");
-                            if limit[r] == maximum { write("u64"); } else {
-                                if limit[r] == 65535 { write("u16"); } else { write("u8"); }
-                            }
+                            if limit[r] == 255 { write("u8"); }
+                            if limit[r] == 65535 { write("u16"); }
+                            if limit[r] == 4294967295 { write("u32"); }
+                            if limit[r] == maximum { write("u64"); }
                             write("` can only hold values from 0 to "); write(limit[r]);
                         } else { write("arithmetic error"); }
                     } } }
@@ -1139,7 +1142,7 @@ program {
                         emit(34); write(":");
                         if bound[p] == 1 {
                             if input[p] { write("true"); } else { write("false"); }
-                        } else { if arg_minus[p] { write("-"); } write(input[p]); }
+                        } else { if input_minus[p] { write("-"); } write(input[p]); }
                         p = p+1;
                     }
                     write("}");
