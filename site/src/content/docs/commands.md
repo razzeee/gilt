@@ -1481,6 +1481,8 @@ program {
     assert(sent.ok);
     let flushed = stream.flush();
     assert(flushed.ok);
+    let done = stream.close();
+    assert(done.ok);
 }
 ```
 
@@ -1496,10 +1498,24 @@ succeeds without reading. The runtime treats the bytes as raw data.
 The arguments are a fixed byte array, a starting offset and a byte count.
 An invalid range returns `size_limit`. Each call continues after a short
 transfer until it fills the request or reports `eof`, `interrupted`,
-`zero_progress` for a stalled write, or `host_error`. Check `count` before
-retrying. It includes all bytes transferred by this call. To write to
-stderr, use `stream.write_error` and `stream.flush_error`. Writes flush
-earlier buffered output first.
+`zero_progress` for a stalled write, `permission_denied` for `EACCES` or
+`EPERM`, `timeout` for `ETIMEDOUT`, or `host_error` for other failures,
+including a broken pipe. The byte limit does not set a deadline.
+
+Check `count` before retrying. It includes all bytes transferred by this
+call. `offset` is the starting offset plus `count`. The flags `stdin`,
+`stdout` and `stderr` identify the stream. `read`, `write`, `flush` and
+`close` identify the operation. For example, if a write fails to flush
+earlier buffered output, `flush` is true and `count` is zero. To write to
+stderr, use `stream.write_error` and `stream.flush_error`.
+
+The service owns one duplicate descriptor per required stream. Use
+`stream.close_input()` for stdin, `stream.close()` for stdout and
+`stream.close_error()` for stderr. Closing an output flushes it first.
+The service attempts one close even if the flush fails and reports the
+first failure. A failed close consumes the handle. Later calls return
+`closed` without touching the host. Legacy output and diagnostics keep
+their original descriptors. Process exit releases any remaining handles.
 
 The build report lists the standard streams the program uses. The runtime
 checks access before the first statement. Stream calls require `let` and

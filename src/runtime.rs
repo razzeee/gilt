@@ -30,7 +30,7 @@ enum Expr {
 impl Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Transfer(name, field) => write!(f, "v_{name}.{field}"),
+            Self::Transfer(name, field) => write!(f, "v_{name}.t_{field}"),
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, _) | Self::BufferIndex(n, i) => match &**i {
@@ -1870,15 +1870,17 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.i += 2;
         let op = self.peek().to_owned();
         let service = match op.as_str() {
-            "read" => "stdin",
-            "write" | "flush" => "stdout",
-            "write_error" | "flush_error" => "stderr",
-            _ => return Err(self.error("expected read, write, write_error, flush or flush_error")),
+            "read" | "close_input" => "stdin",
+            "write" | "flush" | "close" => "stdout",
+            "write_error" | "flush_error" | "close_error" => "stderr",
+            _ => return Err(self.error("expected a stream read, write, flush or close operation")),
         };
         self.i += 1;
         self.streams.entry(service).or_insert(at);
         self.expect("(")?;
-        let call = if matches!(op.as_str(), "flush" | "flush_error") {
+        let call = if op.starts_with("close") {
+            format!("stream_close({service})")
+        } else if matches!(op.as_str(), "flush" | "flush_error") {
             format!("stream_flush({service})")
         } else {
             let data = self.peek().to_owned();
@@ -1913,6 +1915,17 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             if !matches!(
                 field.as_str(),
                 "ok" | "count"
+                    | "offset"
+                    | "read"
+                    | "write"
+                    | "flush"
+                    | "close"
+                    | "closed"
+                    | "stdin"
+                    | "stdout"
+                    | "stderr"
+                    | "permission_denied"
+                    | "timeout"
                     | "eof"
                     | "interrupted"
                     | "host_error"

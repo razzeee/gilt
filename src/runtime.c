@@ -14,28 +14,81 @@
 typedef uint64_t U;
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
 #include <unistd.h>
-typedef struct { U count,ok,eof,interrupted,host_error,size_limit,zero_progress; } Transfer;
-static Transfer stream_failure(U count) {
-    return (Transfer){.count=count,.interrupted=errno==EINTR,.host_error=errno!=EINTR};
+typedef struct {
+    U t_count,t_offset;
+    U t_read,t_write,t_flush,t_close,t_closed,t_stdin,t_stdout,t_stderr;
+    U t_ok,t_eof,t_interrupted,t_permission_denied,t_timeout,t_host_error,t_size_limit,t_zero_progress;
+} Transfer;
+static int stream_fds[3]={-1,-1,-1};
+static Transfer stream_result(FILE *stream) {
+    return (Transfer){.t_stdin=stream==stdin,.t_stdout=stream==stdout,.t_stderr=stream==stderr,
+                      .t_closed=stream_fds[fileno(stream)]<0};
+}
+static Transfer stream_failure(Transfer result) {
+    switch(errno) {
+        case EINTR: result.t_interrupted=1; break;
+        case EACCES: case EPERM: result.t_permission_denied=1; break;
+        case ETIMEDOUT: result.t_timeout=1; break;
+        default: result.t_host_error=1;
+    }
+    return result;
 }
 static Transfer stream_flush(FILE *stream) {
-    if(fflush(stream)) return stream_failure(0);
-    return (Transfer){.ok=1};
+    Transfer result=stream_result(stream);
+    result.t_flush=1;
+    if(result.t_closed) return result;
+    if(fflush(stream)) return stream_failure(result);
+    result.t_ok=1;
+    return result;
+}
+static Transfer stream_close(FILE *stream) {
+    Transfer result=stream_result(stream);
+    result.t_close=1;
+    if(result.t_closed) return result;
+    int index=fileno(stream), fd=stream_fds[index];
+    stream_fds[index]=-1;
+    if(!result.t_stdin && fflush(stream)) {
+        result.t_close=0;
+        result.t_flush=1;
+        result=stream_failure(result);
+        close(fd);
+        return result;
+    }
+    if(close(fd)) return stream_failure(result);
+    result.t_ok=1;
+    return result;
 }
 static Transfer stream_transfer(FILE *stream,uint8_t *data,U capacity,U start,U size) {
-    if(start>capacity || size>capacity-start) return (Transfer){.size_limit=1};
-    int fd=fileno(stream);
-    int input=fd==STDIN_FILENO;
-    if(size && !input && fflush(stream)) return stream_failure(0);
-    U count=0;
-    while(count<size) {
-        uint8_t *next=data+start+count;
-        ssize_t n=input?read(fd,next,size-count):write(fd,next,size-count);
-        if(n<0) return stream_failure(count);
-        if(!n) return (Transfer){.count=count,.eof=input,.zero_progress=!input};
-        count+=n;
+    Transfer result=stream_result(stream);
+    result.t_offset=start;
+    result.t_read=result.t_stdin;
+    result.t_write=!result.t_read;
+    if(result.t_closed) return result;
+    if(start>capacity || size>capacity-start) {
+        result.t_size_limit=1;
+        return result;
     }
-    return (Transfer){.count=count,.ok=1};
+    if(size && result.t_write && fflush(stream)) {
+        result.t_write=0;
+        result.t_flush=1;
+        return stream_failure(result);
+    }
+    int fd=stream_fds[fileno(stream)];
+    while(result.t_count<size) {
+        uint8_t *next=data+result.t_offset;
+        U remaining=size-result.t_count;
+        ssize_t n=result.t_read?read(fd,next,remaining):write(fd,next,remaining);
+        if(n<0) return stream_failure(result);
+        if(!n) {
+            result.t_eof=result.t_read;
+            result.t_zero_progress=result.t_write;
+            return result;
+        }
+        result.t_count+=n;
+        result.t_offset+=n;
+    }
+    result.t_ok=1;
+    return result;
 }
 #endif
 static char **args;
@@ -844,11 +897,14 @@ static int stdout_unavailable(void) {
     return flags<0 || (mode!=O_WRONLY && mode!=O_RDWR);
 }
 #endif
-#ifdef GILT_STREAM_OUTPUT
-static void require_writable(int fd,const char *message) {
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+static void open_stream(int fd,const char *message) {
     int flags=fcntl(fd,F_GETFL);
     int mode=flags&O_ACCMODE;
-    if(flags<0 || (mode!=O_WRONLY && mode!=O_RDWR)) fail(message);
+    int required=fd==STDIN_FILENO?O_RDONLY:O_WRONLY;
+    if(flags<0 || (mode!=required && mode!=O_RDWR)) fail(message);
+    stream_fds[fd]=fcntl(fd,F_DUPFD_CLOEXEC,3);
+    if(stream_fds[fd]<0) fail("cannot acquire standard stream");
 }
 #endif
 int main(int argc,char **argv) {
@@ -871,17 +927,16 @@ int main(int argc,char **argv) {
     }
 #endif
 #ifdef GILT_STREAM_STDIN
-    int input=fcntl(STDIN_FILENO,F_GETFL);
-    if(input<0 || ((input&O_ACCMODE)!=O_RDONLY && (input&O_ACCMODE)!=O_RDWR)) fail("std.v1.stream requires readable stdin");
+    open_stream(STDIN_FILENO,"std.v1.stream requires readable stdin");
 #endif
 #ifdef GILT_STREAM_OUTPUT
     if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");
 #endif
 #ifdef GILT_STREAM_STDOUT
-    require_writable(STDOUT_FILENO,"std.v1.stream requires writable stdout");
+    open_stream(STDOUT_FILENO,"std.v1.stream requires writable stdout");
 #endif
 #ifdef GILT_STREAM_STDERR
-    require_writable(STDERR_FILENO,"std.v1.stream requires writable stderr");
+    open_stream(STDERR_FILENO,"std.v1.stream requires writable stderr");
 #endif
 #ifdef GILT_WALL_CLOCK
     clock_ns(CLOCK_REALTIME);

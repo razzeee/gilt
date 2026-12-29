@@ -610,9 +610,14 @@ With `bytes data[64];`, bind `let r = stream.read(data,0,64);` for stdin.
 Use `stream.write(data,0,r.count)` for stdout or `stream.write_error` for
 stderr. Bind `stream.flush()` or `stream.flush_error()` to check a flush.
 Check `.ok` and `.count` on each result. A short transfer continues until
-completion, `.eof`, `.interrupted`, `.zero_progress` or `.host_error`.
-An invalid range returns `.size_limit` before any transfer. The count
-includes bytes transferred before a failure. Stream calls require a `let`
+completion, `.eof`, `.interrupted`, `.zero_progress`, `.permission_denied`,
+`.timeout` or `.host_error`. An invalid range returns `.size_limit`.
+`.offset` is the start plus `.count`, including partial progress.
+Check `.stdin`, `.stdout` or `.stderr` and `.read`, `.write`, `.flush`
+or `.close` to locate a failure. Writes flush earlier buffered output first.
+`stream.close_input()`, `stream.close()` and `stream.close_error()` consume
+the service's stdin, stdout and stderr handles respectively, even on failure.
+Later calls return `.closed`. Legacy output stays open. Stream calls require a `let`
 outside helpers, input readers and task scopes. Verification and task
 tracing reject stream effects.
 

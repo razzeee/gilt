@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     process::{Command, Stdio},
 };
 
@@ -33,6 +33,11 @@ fn stream_effects_require_explicit_native_bindings() {
         ),
         (
             "import std.v1.stream; scope { let r=stream.flush(); }",
+            "task scopes",
+        ),
+        (
+            "import std.v1.clock; import std.v1.stream;
+             let end=clock.deadline_ns(10); scope(end) { let r=stream.close(); }",
             "task scopes",
         ),
         (
@@ -85,6 +90,53 @@ fn eof_preserves_a_short_binary_record_and_legacy_output_order() {
 }
 
 #[test]
+fn broken_pipe_is_recoverable_and_unavailable_streams_fail_before_execution() {
+    let c = gilt::runtime::emit(
+        "program { import std.v1.stream; bytes b[1];
+         let input=stream.read(b,0,0);
+         let sent=stream.write(b,0,1);
+         assert(sent.write && sent.stdout && sent.host_error && sent.count==0);
+         let err=stream.flush_error(); assert(err.ok); }",
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let source = dir.path().join("app.c");
+    fs::write(&source, c).unwrap();
+    assert!(
+        Command::new("gcc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&app)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let broken = Command::new(&app).stdout(writer).output().unwrap();
+    assert!(broken.status.success(), "{broken:?}");
+    assert!(broken.stderr.is_empty());
+    for service in ["stdin", "stdout", "stderr"] {
+        let mut command = Command::new(&app);
+        match service {
+            "stdin" => command.stdin(fs::File::create(dir.path().join("write-only")).unwrap()),
+            "stdout" => command.stdout(fs::File::open(&source).unwrap()),
+            _ => command.stderr(fs::File::open(&source).unwrap()),
+        };
+        let result = command.output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{service}");
+        assert!(result.stdout.is_empty());
+        let expected = match service {
+            "stdin" => "gilt: std.v1.stream requires readable stdin\n",
+            "stdout" => "gilt: std.v1.stream requires writable stdout\n",
+            _ => "",
+        };
+        assert_eq!(result.stderr, expected.as_bytes());
+    }
+}
+
+#[test]
 fn task_tracing_rejects_streams_before_host_effects() {
     let c = gilt::runtime::emit(
         "program { import std.v1.stream; import std.v1.clock;
@@ -116,20 +168,47 @@ fn task_tracing_rejects_streams_before_host_effects() {
         );
         assert!(!dir.path().join("events").exists());
     }
+    let (mut reader, mut writer) = std::io::pipe().unwrap();
+    writer.write_all(b"complete\n").unwrap();
+    drop(writer);
+    let replay = Command::new(dir.path().join("a.out"))
+        .env("GILT_TASK_REPLAY", "/dev/stdin")
+        .stdin(reader.try_clone().unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(replay.status.code(), Some(3));
+    assert!(replay.stdout.is_empty());
+    assert_eq!(
+        replay.stderr,
+        b"gilt: task tracing does not support std.v1.stream\n"
+    );
+    let mut remaining = Vec::new();
+    reader.read_to_end(&mut remaining).unwrap();
+    assert_eq!(remaining, b"complete\n");
 }
 
 #[cfg(target_os = "linux")]
-fn run(body: &str, host: &str, services: &[&str]) {
+fn run(body: &str, host: &str, services: &[&str]) -> Vec<u8> {
     let source = format!("program {{ import std.v1.stream; bytes data[4]; {body} }}");
     let program = gilt::runtime::compile(&source, false, None).unwrap();
     assert_eq!(program.imports, ["std.v1.stream"]);
     assert_eq!(program.required_services, services);
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.c"), program.code).unwrap();
-    fs::write(dir.path().join("host.c"), host).unwrap();
+    let check = r#"#include <sys/stat.h>
+static int same_stream(int fd, int expected) {
+    struct stat a,b;
+    return fd>=3 && !fstat(fd,&a) && !fstat(expected,&b) &&
+        a.st_dev==b.st_dev && a.st_ino==b.st_ino;
+}
+"#;
+    fs::write(dir.path().join("host.c"), format!("{check}{host}")).unwrap();
+    let mut gcc = Command::new("gcc");
+    if host.contains("__wrap_close") {
+        gcc.arg("-Wl,--wrap=close");
+    }
     assert!(
-        Command::new("gcc")
-            .current_dir(dir.path())
+        gcc.current_dir(dir.path())
             .args([
                 "app.c",
                 "host.c",
@@ -144,6 +223,7 @@ fn run(body: &str, host: &str, services: &[&str]) {
     let result = Command::new(dir.path().join("app")).output().unwrap();
     assert!(result.status.success(), "{result:?}");
     assert_eq!(result.stderr, b"");
+    result.stdout
 }
 
 #[test]
@@ -163,7 +243,7 @@ fn input_preserves_partial_progress_and_distinguishes_empty_eof_and_failure() {
 #include <errno.h>
 ssize_t __wrap_read(int fd, void *p, size_t n) {
     static int call;
-    if(fd!=0 || !n) _exit(3);
+    if(!same_stream(fd,0) || !n) _exit(3);
     switch(call++) {
         case 0: *(unsigned char*)p=255; return 1;
         case 1: *(unsigned char*)p=42; return 1;
@@ -176,6 +256,88 @@ int __wrap_fflush(void *f) { return 0; }
 ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
 "#,
         &["stdin"],
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn close_consumes_each_stream_once_even_on_failure_and_preserves_legacy_output() {
+    let output = run(
+        "let input=stream.close_input();
+         assert(input.ok && input.close && input.stdin);
+         let readback=stream.read(data,0,1);
+         assert(readback.closed && readback.count==0);
+         let out=stream.close();
+         assert(out.close && out.stdout && out.host_error && out.count==0);
+         let again=stream.close();
+         assert(again.closed && again.close);
+         let sent=stream.write(data,0,1);
+         assert(sent.closed && sent.write);
+         let flushed=stream.flush();
+         assert(flushed.closed && flushed.flush);
+         let err=stream.close_error();
+         assert(err.close && err.stderr && err.ok);
+         emit(65);",
+        r#"#include <unistd.h>
+#include <stdio.h>
+#include <errno.h>
+int __real_close(int);
+int __wrap_close(int fd) {
+    static int call;
+    if(!same_stream(fd,call) || ++call>3 || __real_close(fd)) _exit(4);
+    if(call==2) { errno=EIO; return -1; }
+    return 0;
+}
+ssize_t __wrap_read(int fd, void *p, size_t n) { _exit(5); }
+ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
+int __real_fflush(FILE *);
+int __wrap_fflush(FILE *f) { return __real_fflush(f); }
+"#,
+        &["stderr", "stdin", "stdout"],
+    );
+    assert_eq!(output, b"A");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn failures_identify_the_operation_stream_and_first_untransferred_byte() {
+    run(
+        "let part=stream.read(data,1,3);
+         assert(part.read && part.stdin && part.host_error && part.count==1 && part.offset==2);
+         let denied=stream.read(data,0,1);
+         assert(denied.permission_denied && denied.host_error==0 && denied.count==0);
+         let blocked=stream.write(data,1,3);
+         assert(blocked.flush && blocked.stdout && blocked.permission_denied && blocked.count==0);
+         let late=stream.write_error(data,1,3);
+         assert(late.write && late.stderr && late.timeout && late.host_error==0 && late.count==1 && late.offset==2);
+         let failed=stream.write(data,0,4);
+         assert(failed.host_error && failed.write && failed.stdout && failed.count==2);",
+        r#"#include <unistd.h>
+#include <stdio.h>
+#include <errno.h>
+ssize_t __wrap_read(int fd, void *p, size_t n) {
+    static int call;
+    if(!call++) return 1;
+    errno=call==2?EIO:EACCES;
+    return -1;
+}
+int __wrap_fflush(FILE *f) {
+    static int call;
+    if(call++) return 0;
+    errno=EPERM;
+    return EOF;
+}
+ssize_t __wrap_write(int fd, const void *p, size_t n) {
+    static int call;
+    switch(call++) {
+        case 0: if(n!=3) _exit(4); return 1;
+        case 1: errno=ETIMEDOUT; return -1;
+        case 2: return 2;
+        default: errno=EIO; return -1;
+    }
+}
+"#,
+        &["stderr", "stdin", "stdout"],
     );
 }
 
@@ -203,11 +365,11 @@ ssize_t __wrap_read(int fd, void *p, size_t n) { _exit(5); }
 ssize_t __wrap_write(int fd, const unsigned char *p, size_t n) {
     static int call;
     switch(call++) {
-        case 0: if(fd==1 && n==2 && *p==65) return 1; break;
-        case 1: if(fd==1 && n==1 && *p==255) return 0; break;
-        case 2: if(fd==1 && n==2 && *p==65) return 1; break;
+        case 0: if(same_stream(fd,1) && n==2 && *p==65) return 1; break;
+        case 1: if(same_stream(fd,1) && n==1 && *p==255) return 0; break;
+        case 2: if(same_stream(fd,1) && n==2 && *p==65) return 1; break;
         case 3: errno=EINTR; return -1;
-        case 4: if(fd==2 && n==1 && *p==255) return 1; break;
+        case 4: if(same_stream(fd,2) && n==1 && *p==255) return 1; break;
     }
     _exit(4);
 }
