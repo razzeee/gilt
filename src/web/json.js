@@ -11,7 +11,7 @@ function jsonDecoder(name, fields) {
     throw Object.assign(new TypeError(`${path}: ${reason} (expected ${expected})`),
       {path, expected, reason});
   }
-  return function decode(text) {
+  function decode(text) {
     if (arguments.length !== 1 || typeof text !== 'string')
       fail('$', 'record', 'expected JSON text');
     let bytes = text.length;
@@ -39,10 +39,12 @@ function jsonDecoder(name, fields) {
       const escape = /["\\/bfnrt]|u([\da-fA-F]{4})/y;
       let count = 0;
       let high = false;
+      let escapedHigh = false;
       while (at < text.length && text[at] !== '"') {
         let unit = text.charCodeAt(at++);
         if (unit < 32) fail(path, expected, 'expected JSON string');
-        if (unit === 92) {
+        const escaped = unit === 92;
+        if (escaped) {
           escape.lastIndex = at;
           const match = escape.exec(text);
           if (!match) fail(path, expected, 'expected JSON string');
@@ -50,8 +52,10 @@ function jsonDecoder(name, fields) {
           if (match[1]) unit = parseInt(match[1], 16);
         }
         const low = unit >= 0xdc00 && unit <= 0xdfff;
-        if (high !== low) fail(path, expected, 'invalid Unicode scalar');
+        if (high !== low || (low && escapedHigh !== escaped))
+          fail(path, expected, 'invalid Unicode scalar');
         high = unit >= 0xd800 && unit <= 0xdbff;
+        escapedHigh = escaped;
         if (!high && ++count > limit) fail(path, expected, 'scalar limit exceeded');
       }
       if (high) fail(path, expected, 'invalid Unicode scalar');
@@ -130,5 +134,48 @@ function jsonDecoder(name, fields) {
     for (const [key, items] of Object.entries(result))
       if (Array.isArray(items)) decodedLists.set(items, `${name}.${key}`);
     return result;
-  };
+  }
+  if (![...schema.values()].some(field => field.type === 'list')) {
+    decode.encode = function encode(record) {
+      if (arguments.length !== 1 || !record || typeof record !== 'object' || Array.isArray(record))
+        fail('$', 'record', 'expected record');
+      for (const [index, key] of Reflect.ownKeys(record).entries()) {
+        if (schema.has(key)) continue;
+        if (typeof key !== 'string') fail('$', 'declared field', 'unknown field');
+        if (key.length <= 64)
+          fail(`$[${JSON.stringify(key)}]`, 'declared field', 'unknown field');
+        let hash = 0x811c9dc5;
+        for (let i = 0; i < key.length; i++)
+          hash = Math.imul(hash ^ key.charCodeAt(i), 0x01000193);
+        const tag = (hash >>> 0).toString(16).padStart(8, '0');
+        fail(`$[@${index}#${tag}]`, 'declared field', 'unknown field');
+      }
+      let text = '{';
+      for (const [key, {type, optional, nullable}] of schema) {
+        const path = `$.${key}`;
+        const property = Object.getOwnPropertyDescriptor(record, key);
+        if (!property) {
+          if (optional) continue;
+          fail(path, type, 'missing field');
+        }
+        let value = property.value;
+        if (value !== null || !nullable) {
+          if (type === 'u64' && typeof value === 'bigint' && value >= 0n && value <= 18446744073709551615n)
+            value = String(value);
+          else if (!(type === 'u8' && Number.isInteger(value) && value >= 0 && value <= 255)
+                && !(type === 'bool' && typeof value === 'boolean')
+                && !(type === 'string' && typeof value === 'string'))
+            fail(path, type, 'invalid value');
+        }
+        if (typeof value === 'string' && value.length > 1048576)
+          fail(path, type, 'output byte limit exceeded');
+        text += (text.length === 1 ? '' : ',') + JSON.stringify(key) + ':' + JSON.stringify(value);
+        if (text.length >= 1048576) fail(path, type, 'output byte limit exceeded');
+      }
+      text += '}';
+      decode(text);
+      return text;
+    };
+  }
+  return decode;
 }

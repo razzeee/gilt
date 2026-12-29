@@ -35,6 +35,12 @@ proof exits 1, including solver errors and `unknown` answers. Treat
 Z3 and hashing require `pidfd_open` for timeouts.
 JSON reports need `/usr/bin/sha256sum` and include the input
 hashes and per-function results. Use `second/gilt` for `--modular`.
+For Unicode labels, use `second/gilt prove tests/fixtures/label-slice.gilt`
+and `second/gilt samples tests/fixtures/label-slice.gilt`. The installed
+stage checks scalar bounds and UTF-8 byte lengths in inline proofs with a
+reviewed source. It supports content comparisons in named examples only.
+Slice preconditions can inspect the first scalar of an input. Calls in
+preconditions, modular proofs and builds are unsupported for string programs.
 For a native C executable, run `second/gilt-driver build examples/transfer.proof
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
@@ -42,6 +48,12 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
+--target web --out web-app`. Node loads the module and runs its named
+examples before publication. Import `web-app/program.mjs` in a separate
+caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
+and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
+with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
 For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
 REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
 The direct backend accepts `u8` or `bool` identities and literals of the
@@ -293,9 +305,9 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
-and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
-accepts `u16` and `u32` with aliases `uint16` and `uint32`. Run
+Both compilers accept `bool`, `u8`, `u16` and `u64` in scalar signatures.
+Use `byte` or `uint8` for `u8`, `uint16` for `u16` and `uint64` for `u64`.
+The production compiler also accepts `u32` and `uint32`. Run
 `gilt fmt` to restore the short names. It keeps the alias when a record or
 enum has the short name. Contract snapshots keep the alias when a layout
 in the same review would otherwise have the same name. `boolean` is an identifier.
@@ -311,7 +323,9 @@ conversions. Use JavaScript `Number` through 32 bits and `BigInt` for 64
 bits. Fractional and out-of-range arguments throw `TypeError`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
-`length <= 255` for a `u16` input. A negative signed input also needs a
+`length <= 255` for a `u16` input. The standalone compiler supports this
+conversion in function bodies. Run `second/gilt check packet.gilt` to check
+all 65,536 lengths before a direct build. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
 Conversions check the destination range in contracts too. Production native
@@ -358,6 +372,16 @@ borrowed during the call. On success, release each owned string result
 with `gilt_utf8_release(&result)`. Status 1 includes malformed UTF-8,
 2 means allocation failure or the 1 MiB call limit, and 3 includes a
 slice outside the string. Failures leave the output unchanged.
+
+Web builds exchange JavaScript strings without normalization and reject
+lone surrogates. Pass scalar offsets and counts as `BigInt`. Concatenation
+and slice results share a 1 MiB UTF-8 budget per exported call, including
+nested calls. Exceeding it throws `RangeError`.
+
+For Wasm strings, write UTF-8 into the first 1 MiB of exported `memory`.
+Pass an `i32` offset and byte length. Read the returned `[offset, length]`
+before calling `gilt_release(offset)` once. Up to eight results stay live.
+Invalid ranges, malformed UTF-8 and exhaustion trap.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -579,6 +603,42 @@ digits, no sign and no leading zeroes. The decoder returns a `number` for
 `u8` and a `bigint` for `u64`.
 The example prints `true`. The returned record is frozen. The manifest lists
 these decoders under `runtime_only_json`. The solver does not verify decoding.
+
+To share a flat record with a Linux x86-64 C caller, save just the `decodeHit`
+declaration in `hit.gilt`. Use the `fits` policy above. Create the baseline
+once on the approved revision and keep it outside the candidate's control.
+
+```sh
+gilt baseline policy.gilt --view hit.gilt --out hit.contracts.json
+gilt build policy.gilt --baseline hit.contracts.json --view hit.gilt --target web --out web-hit
+gilt build policy.gilt --baseline hit.contracts.json --view hit.gilt --backend c --emit sharedlib --out native-hit
+node --input-type=module -e 'import {decodeHit} from "./web-hit/program.mjs";
+  console.log(decodeHit.encode({title:"東", rank:2, active:true, id:9007199254740993n}))'
+```
+
+Both encoders write compact JSON in sorted field order. The example prints
+`{"active":true,"id":"9007199254740993","rank":2,"title":"東"}`.
+Input and output each have a 1048576-byte UTF-8 limit.
+
+When the web encoder rejects an unknown key longer than 64 UTF-16 code
+units, its error path has the form `$[@index#tag]`. Use
+`Reflect.ownKeys(record)[index]` to find the key. The eight hex digits
+help distinguish keys at the same index across records. Tags can collide.
+
+Include `native-hit/program.h` and link `native-hit/libprogram.so`. Pass a
+`gilt_utf8` and a pointer to an empty `gilt_json_record_decodeHit` to
+`gilt_json_decode_decodeHit`. Check the returned `gilt_json_error.reason`
+before reading the record. A null reason means success. On failure, `path`
+identifies the field. For unknown keys, `$[@start:end]` gives the byte range
+of the quoted key, excluding `end`. Native field names allow up to 253 bytes.
+
+Read `field_id.number` as `uint64_t` and `field_title.text` as borrowed
+UTF-8. Each field's `state` is `GILT_VALUE`, `GILT_NULL` or `GILT_MISSING`.
+Pass the record pointer and an empty `gilt_utf8` output pointer to
+`gilt_json_encode_decodeHit`. Both calls leave outputs unchanged on failure.
+Release the encoded output and the record's `storage` separately with
+`gilt_utf8_release`. The native bindings file accepts only flat `json`
+declarations and requires a baseline created with `--view`.
 
 Use `list` to bound the number of records and `string` with a limit to
 bound Unicode scalars. For example, add this declaration before building:
@@ -1391,6 +1451,10 @@ Runtime checks remain.
   0 or 1 for `bool`. For the selected 8, 16, 32 or 64-bit integer type,
   sign-extend signed values and zero-extend unsigned values to 64 bits.
   Invalid values return 1 without a write.
+- On Linux x86-64, `--backend llvm --emit sharedlib` uses the same tagged
+  ABI with Clang 15 or newer. Return the single `Option` or `Result`
+  argument unchanged or match it and return a constructor in each arm.
+  Use the bound payload, a literal or `None`. Omit `requires` and `decreases`.
 - Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
   production compiler for the same byte and boolean functions on Linux
   ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that

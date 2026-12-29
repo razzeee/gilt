@@ -122,14 +122,7 @@ fn oversized_string_witness_leaves_arithmetic_failure_inconclusive() {
 
 #[test]
 fn guarded_label_slices_preserve_scalar_and_byte_limits() {
-    let source = r#"
-        fn label(s: string, start: u64, n: u64) -> string
-            requires s.utf8_bytes <= 32 && start + n <= s.scalar_count;
-            ensures result.scalar_count == n && result.utf8_bytes <= 32;
-            ensures n <= result.utf8_bytes && result.utf8_bytes <= 4 * n;
-        { s.slice(start, n) }
-        fn sample() -> u64 ensures result == 6; { ("a😀" + "é").slice(1, 2).utf8_bytes }
-    "#;
+    let source = include_str!("fixtures/label-slice.gilt");
     for mut verifier in [
         Verifier::new(&solver_path()),
         Verifier::modular(&solver_path()),
@@ -142,12 +135,7 @@ fn guarded_label_slices_preserve_scalar_and_byte_limits() {
 
 #[test]
 fn removing_the_scalar_guard_replays_the_admitted_label_at_the_slice() {
-    let source = r#"
-        fn label(s: string) -> string
-            requires s.scalar_count == 2 && s.utf8_bytes == 5;
-            requires s.slice(0, 1).utf8_bytes == 4;
-        { if s.scalar_count >= 3 { s.slice(1, 2) } else { "" } }
-    "#;
+    let source = include_str!("fixtures/label-guard.gilt");
     let broken = source.replace(
         r#"if s.scalar_count >= 3 { s.slice(1, 2) } else { "" }"#,
         "s.slice(1, 2)",
@@ -299,7 +287,7 @@ fn numeric_results_do_not_hide_strings_from_export() {
                 .contains("`string`")
         );
         for emit in [gilt::web::emit, gilt::web::emit_runtime] {
-            assert_eq!(emit(&program).unwrap_err().code, "unsupported");
+            emit(&program).unwrap();
         }
     }
 }
@@ -754,7 +742,7 @@ fn unrestricted_strings_leave_exhaustive_verification_incomplete() {
     assert!(error["message"].as_str().unwrap().contains("unbounded"));
     let mut program = syntax::parse(source).unwrap();
     engine::typecheck(&mut program).unwrap();
-    assert_eq!(gilt::web::emit(&program).unwrap_err().code, "unsupported");
+    gilt::web::emit_runtime(&program).unwrap();
     let proof = gilt::symbolic::prove(source, None, "unused");
     assert_eq!(proof.report.diagnostics[0].code, "unsupported");
     let error = &proof.report.diagnostics[0];

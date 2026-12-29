@@ -6,7 +6,7 @@
 
 **Blocked by:** 42: Prove a guarded label slice
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The installed stage proves and executes the reviewed slice example on empty and multibyte labels.
-- [ ] An invalid escape reports the original span. Removing the slice guard yields a replayable out-of-bounds case.
+- [x] The installed stage proves and executes the reviewed slice example on empty and multibyte labels.
+- [x] An invalid escape reports the original span. Removing the slice guard yields a replayable out-of-bounds case.

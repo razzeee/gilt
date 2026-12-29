@@ -6,7 +6,7 @@
 
 **Blocked by:** 42: Prove a guarded label slice
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Round-trip an owned UTF-8 result and release it after its source buffer is gone.
-- [ ] Reject out-of-bounds or overflowing memory ranges and invalid UTF-8 without changing previously returned data.
+- [x] Round-trip an owned UTF-8 result and release it after its source buffer is gone.
+- [x] Reject out-of-bounds or overflowing memory ranges and invalid UTF-8 without changing previously returned data.
