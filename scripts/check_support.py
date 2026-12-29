@@ -392,7 +392,7 @@ def matrix(compiler, tool):
             yield rejected(compiler, tool, f"--emit {emit}", "expected --out OUTPUT", runtime=True)
     mixed = "--target web --target wasm"
     if compiler == "production":
-        for scalar in ("u16", "i8", "i16", "i32", "i64"):
+        for scalar in ("u16", "u32", "u64", "i8", "i16", "i32", "i64"):
             for route in ("native exe c", "native sharedlib c"):
                 yield from publish(compiler, tool, route, scalar=scalar)
         for scalar in ("u16", "u32", "u64", "i8", "i16", "i32", "i64"):

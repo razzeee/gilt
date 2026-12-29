@@ -119,8 +119,8 @@ fn packet(length: u16) -> bool
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
-The production native C backend builds `u16` executables. LLVM and direct
-Linux x86-64 builds support both `u16` and `u32` in scalar functions.
+Production native C, LLVM and direct Linux x86-64 builds support both
+`u16` and `u32` in scalar functions.
 The production JavaScript backend supports all integer widths and checked
 conversions.
 

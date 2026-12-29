@@ -53,7 +53,9 @@ fn decimal_runner_checks_token_boundaries_and_full_width_values() {
         "fn id(x: u64) -> u64 { x }
          fn bit(x: bool) -> bool { x }
          fn byte(x: u16) -> u8 requires x <= 255; { convert<u8>(x) }
-         fn next(x: uint16) -> u16 requires x < 65535; { x + 1 }",
+         fn next(x: uint16) -> u16 requires x < 65535; { x + 1 }
+         fn increment(x: uint32) -> u32 requires x < 4294967295; { x + 1 }
+         fn narrow(x: u64) -> u32 requires x <= 4294967295; { convert<u32>(x) }",
     )
     .unwrap();
     engine::validate(&mut program).unwrap();
@@ -77,13 +79,18 @@ fn decimal_runner_checks_token_boundaries_and_full_width_values() {
     let out = run("2 255\n3 65534");
     assert!(out.status.success());
     assert_eq!(out.stdout, b"255\n65535\n");
-    for trap in ["2 256", "3 65535"] {
+    let out = run("4 4294967294\n5 4294967295");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"4294967295\n4294967295\n");
+    for trap in ["2 256", "3 65535", "4 4294967295", "5 4294967296"] {
         let out = run(trap);
         assert_eq!(out.status.code(), Some(3), "{trap}");
         assert!(out.stdout.is_empty());
     }
     for bad in [
         "0 18446744073709551616",
+        "4 4294967296",
+        "4 -1",
         "0 -1",
         "0 1x",
         "4294967296 0",

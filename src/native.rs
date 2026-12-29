@@ -232,6 +232,7 @@ fn limit(t: Option<Type>) -> &'static str {
         Some(Type::I64) => "INT64_MAX",
         Some(Type::U8) => "255",
         Some(Type::U16) => "UINT16_MAX",
+        Some(Type::U32) => "UINT32_MAX",
         Some(Type::U64) => "UINT64_MAX",
         _ => unreachable!(),
     }
@@ -245,7 +246,14 @@ pub(crate) fn check_integers(program: &Program, operation: &str) -> Result<(), c
 pub(crate) fn check_library(program: &Program, operation: &str) -> Result<(), crate::Diagnostic> {
     program.check_integer_widths(
         operation,
-        &[Type::U16, Type::I8, Type::I16, Type::I32, Type::I64],
+        &[
+            Type::U16,
+            Type::U32,
+            Type::I8,
+            Type::I16,
+            Type::I32,
+            Type::I64,
+        ],
         true,
     )
 }
