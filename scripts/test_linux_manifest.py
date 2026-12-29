@@ -1,15 +1,66 @@
 from contextlib import chdir
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from linux_manifest import PACKAGE_FILES, cargo_features, check_archive, inventory
 
 
 class LinuxManifest(unittest.TestCase):
+    def test_machine_path_diagnostics_hide_binary_contents(self):
+        cases = (
+            (b"secret/home/private", "prefix", 6, "other"),
+            (b"\x00/private-cache", "configured", 1, "other"),
+            (b"\x00-I/opt/secret", "absolute", 3, "other"),
+            (b"\x49\xb9/usr/libH/secret", "absolute", 2, "movabs"),
+        )
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, CARGO_HOME="/private-cache"):
+            root = Path(work)
+            for content, category, offset, instruction in cases:
+                for writing in (True, False):
+                    with self.subTest(category=category, writing=writing):
+                        (root / "gilt").write_bytes(content + b"\x1b\n" + b"secret" * 100)
+                        with self.assertRaises(SystemExit) as error:
+                            inventory(root, writing)
+                        self.assertRegex(str(error.exception), (
+                            rf"\Agilt: machine path in package \({category}, offset {offset}, "
+                            rf"{instruction}, [x0#/]*\|/[x0#/]{{1,31}}\)\Z"
+                        ))
+
+    def test_packed_runtime_strings_in_compiler(self):
+        layouts = (
+            (b"/usr/lib/libSystem.B.dylib",
+             b"fatal runtime error: thread local panicked on drop, aborting\n"),
+            (b"/dev/random",
+             b"failed to generate random datathe number of hardware threads is not known "
+             b"for the target platform/usr/lib/debug/.build-id//usr/lib/debugfatal runtime error: "
+             b"the System allocator may not use TLS with destructors, aborting\n"),
+        )
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "package"
+            (root / "bootstrap").mkdir(parents=True)
+            for name in PACKAGE_FILES:
+                (root / name).touch()
+            for path, suffix in layouts:
+                for writing in (True, False):
+                    with self.subTest(path=path, writing=writing):
+                        (root / "gilt").write_bytes(path + suffix)
+                        inventory(root, writing)
+                        (root / "gilt").write_bytes(b"")
+                        (root / "unions.gilt").write_bytes(path + suffix)
+                        with self.assertRaisesRegex(SystemExit, "unions.gilt: machine path"):
+                            inventory(root, writing)
+                        (root / "unions.gilt").write_bytes(b"")
+                        for tail in (b"/builder", suffix[:6] + b"/builder", suffix[:-1] + b"/builder"):
+                            (root / "gilt").write_bytes(path + tail)
+                            with self.assertRaisesRegex(SystemExit, "gilt: machine path"):
+                                inventory(root, writing)
+
     def test_recomputed_manifest_cannot_replace_license(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work) / "package"
