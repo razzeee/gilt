@@ -331,6 +331,7 @@ in `LICENSE`. The archive contains the same text in `licenses.txt`.
 
 Distribution remains blocked pending human review. The bootstrap sources
 alone do not provide Corresponding Source for the packaged Rust compiler.
+[Stage and inspect the matching Linux source](docs/linux-source.md) before review.
 For a download under GPLv3 section 6(d), offer equivalent access to the
 matching source at no extra charge and give clear directions beside the
 binary. Include the preferred sources for modification, covered dependencies,
