@@ -17,13 +17,12 @@ clang: error: linker command failed with exit code 1 (use -v to see invocation)
 """
 
 
-def before_build(*, first=True):
-    startup = [
+def before_build():
+    return [
         CompletedProcess([], 0, "gilt 0.1.0", ""),
         CompletedProcess([], 0, "gilt prove\ngilt build", ""),
         CompletedProcess([], 0, "name: gilt\nensures", ""),
-    ] if first else []
-    return startup + [
+        CompletedProcess([], 2, "", "broken.proof: rename this file to use the .gilt extension"),
         CompletedProcess([], 0, "1 tests passed\nExamples only", ""),
         CompletedProcess([], 0, "identity: verified\nZ3 version", ""),
         CompletedProcess([], 1, "", 'error[postcondition] counterexample: {"x":255}'),
@@ -33,7 +32,7 @@ def before_build(*, first=True):
 class OfflineCheck(unittest.TestCase):
     def check_llvm_failure(self, missing, error, *, leave_output=False):
         failure = CompletedProcess([], 2, "", error)
-        responses = iter(before_build() + [failure] + before_build(first=False) + [failure])
+        responses = iter(before_build() + [failure])
 
         def run(args, **kwargs):
             if leave_output and args[1] == "build":
