@@ -74,11 +74,13 @@ Use `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
 to select a range. The native C runtime evaluates `flag` once and evaluates
 only the selected start and count, once each. If overlap depends on the
 choice, the runtime compares the selected range with each conflicting live
-slice on the same buffer. Both owners stay protected
-until the last use. Inside the block, `s = b[0,1];` replaces the borrow.
+slice on the same buffer. Testing the same unchanged scalar or literal
+`arg` position narrows the borrow to the selected owner in each branch.
+After a possible change to the scalar, protect both owners until the last
+use. Inside the block, `s = b[0,1];` replaces the borrow.
 After a branch, the compiler checks every range that can reach the next
-use. A replacement owner must already be in scope when `s` opens. Close
-any slices derived from `s` before reassigning it. `--verify` supports
+use. A replacement owner must already be in scope when `s` opens. Finish
+using slices derived from `s` before reassigning it. `--verify` supports
 selection between slices of fixed byte arrays. It checks bounds on each
 reachable arm and separation for conflicting slices of the same owner. Both
 native backends keep their range checks. Slice reassignment and dynamic allocation remain

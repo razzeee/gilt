@@ -909,6 +909,43 @@ fn direct_rejects_computed_slice_inputs_before_publication() {
 }
 
 #[test]
+fn selected_slice_tracks_the_selector_until_it_changes() {
+    let source = "program { bytes a[1]; bytes b[1]; let f=arg(1);
+        slice shared h=if f { a[0,1] } else { b[0,1] } {
+            if f { b[0]=1; } else { a[0]=1; }
+            emit(h[0]);
+        }
+    }";
+    gilt::runtime::emit(source).unwrap();
+    for changed in [
+        source.replace("b[0]=1", "a[0]=1"),
+        source.replace("if f { b", "f=arg(2); if f { b"),
+        source.replace("if f { b", "if arg(2) { f=0; } if f { b"),
+        source
+            .replace("if f { b", "while arg(2) { if f { b")
+            .replace("emit(h[0]);", "emit(h[0]); f=0; }"),
+    ] {
+        let error = gilt::runtime::emit(&changed).unwrap_err();
+        assert!(error.message.contains("write to"), "{error:?}");
+        assert!(matches!(&changed[error.start..error.end], "a" | "b"));
+    }
+}
+
+#[test]
+fn repeated_selection_rejects_fixed_overlap_only_for_an_unchanged_selector() {
+    let source = "program { bytes a[1]; bytes b[1]; let f=arg(1);
+        slice x=if f { a[0,1] } else { b[0,1] } {
+            slice y=if f { a[0,1] } else { b[0,1] } { emit(x[0]); }
+        }
+    }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
+    assert!(error.message.contains("overlaps active slice `x`"));
+    gilt::runtime::emit(&source.replace("slice y", "f=arg(2); slice y")).unwrap();
+    gilt::runtime::emit(&source.replace("emit(x[0]);", "")).unwrap();
+}
+
+#[test]
 fn selected_slice_protects_each_owner_through_reassignment_and_joins() {
     for (initial, change) in [
         ("if i { a[0,1] } else { b[1,1] }", ""),
@@ -931,6 +968,30 @@ fn selected_slice_protects_each_owner_through_reassignment_and_joins() {
             assert_eq!(error.start, source.find(&format!("{owner}[0]=1")).unwrap());
             gilt::runtime::emit(&source.replace("emit(t[0]);", "")).unwrap();
         }
+    }
+}
+
+#[test]
+fn parent_reassignment_requires_the_last_reachable_child_use() {
+    let body = "bytes a[1]; bytes b[1]; a[0]=65; b[0]=66;
+        slice shared p=a[0,1] {
+            slice shared h=p[0,1] { emit(h[0]); p=b[0,1]; emit(p[0]); }
+        }";
+    let output = run(body);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"AB");
+    for replacement in [
+        "p=b[0,1]; emit(h[0]);",
+        "if arg(1) { p=b[0,1]; } emit(h[0]);",
+        "while arg(1) { emit(h[0]); p=b[0,1]; }",
+        "slice shared child=h[0,1] { p=b[0,1]; emit(child[0]); }",
+    ] {
+        let source = format!("program {{ {} }}", body.replace("p=b[0,1];", replacement));
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(error.start, source.find("p=b").unwrap());
+        assert_eq!(&source[error.start..error.end], "p");
+        assert!(error.message.contains("reassign `p`"), "{error:?}");
+        assert!(error.message.contains("used again at byte"), "{error:?}");
     }
 }
 

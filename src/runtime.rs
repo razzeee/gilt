@@ -228,12 +228,32 @@ impl PendingRanges {
 
 #[derive(Clone)]
 struct Origin {
+    selection: Option<(Selector, bool)>,
     owner: String,
     owner_at: usize,
     roots: BTreeSet<String>,
     bounds: Option<(u64, u64)>,
     borrow: usize,
     owner_access: Option<OwnerAccess>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Selector {
+    Scalar(String),
+    Argument(u64),
+}
+
+impl Selector {
+    fn of(expr: &Expr) -> Option<Self> {
+        match expr {
+            Expr::Var(name) => Some(Self::Scalar(name.clone())),
+            Expr::Arg(index, _) => match **index {
+                Expr::Number(i) => Some(Self::Argument(i)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 enum BorrowFlow {
@@ -353,6 +373,7 @@ impl BorrowFlow {
 enum Access {
     Read,
     Write,
+    Reassign,
     Move,
     Resize,
     Suspend(usize),
@@ -377,7 +398,10 @@ impl View {
         self.last_use = self.last_use.max(other.last_use);
         for origin in &other.origins {
             if let Some(existing) = self.origins.iter_mut().find(|o| {
-                o.borrow == origin.borrow && o.owner == origin.owner && o.bounds == origin.bounds
+                o.borrow == origin.borrow
+                    && o.owner == origin.owner
+                    && o.bounds == origin.bounds
+                    && o.selection == origin.selection
             }) {
                 changed |= existing.owner_access.is_none() && origin.owner_access.is_some();
                 existing.owner_access = existing.owner_access.or(origin.owner_access);
@@ -407,6 +431,7 @@ impl View {
         let (action, end) = match action {
             Access::Read => ("read from", owner_end),
             Access::Write => ("write to", owner_end),
+            Access::Reassign => ("reassign", owner_end),
             Access::Move => ("move", owner_end),
             Access::Resize => ("resize", owner_end),
             Access::Suspend(end) => ("suspend while borrowing", end),
@@ -914,6 +939,7 @@ pub(crate) fn reserved_variable(name: &str) -> bool {
 }
 
 enum Binding<'a> {
+    Condition(Selector),
     Buffer(&'a str),
     Snapshot(&'a str, &'a str),
 }
@@ -1051,6 +1077,13 @@ impl Parser<'_> {
             code += &format!("free(v_{name}); remaining+=cap_{name};\n");
         }
         self.vars = outer;
+        for origin in self.views.values_mut().flat_map(|v| &mut v.origins) {
+            if let Some((Selector::Scalar(name), _)) = &origin.selection
+                && !self.vars.contains_key(name)
+            {
+                origin.selection = None;
+            }
+        }
         self.scalar_inputs
             .retain(|name| self.vars.contains_key(name));
         self.transfers
@@ -1115,7 +1148,14 @@ impl Parser<'_> {
                 continue;
             }
             let reassigned = view.origins.iter().any(|o| o.borrow >= at);
-            if reassigned || view.pending_ranges.latest >= at {
+            let invalidated = view.origins.iter().any(|o| {
+                o.selection.is_none()
+                    && entry[name]
+                        .origins
+                        .iter()
+                        .any(|old| old.owner_at == o.owner_at && old.selection.is_some())
+            });
+            if reassigned || invalidated || view.pending_ranges.latest >= at {
                 let back_edge = self.loop_origins.entry(at).or_default();
                 if let Some(previous) = back_edge.get_mut(name) {
                     self.recheck |= previous.join(view);
@@ -1132,6 +1172,19 @@ impl Parser<'_> {
         self.reachable = reachable;
         Ok(body)
     }
+    fn narrow(&mut self, selector: &Selector, arm: bool) {
+        for view in self.views.values_mut() {
+            let possible = |o: &Origin| {
+                o.selection
+                    .as_ref()
+                    .is_none_or(|(s, yes)| s != selector || *yes == arm)
+            };
+            if view.origins.iter().any(possible) {
+                view.origins.retain(possible);
+            }
+        }
+    }
+
     fn branches(
         &mut self,
         at: usize,
@@ -1150,6 +1203,9 @@ impl Parser<'_> {
             self.snapshots.insert(name.into(), element.into());
         }
         let flow_start = self.borrow_flow.len();
+        if let Some(Binding::Condition(selector)) = &binding {
+            self.narrow(selector, true);
+        }
         let yes = self.block()?;
         let then_flow = self.borrow_flow.split_off(flow_start);
         if let Some(Binding::Buffer(name)) = binding {
@@ -1164,6 +1220,9 @@ impl Parser<'_> {
         let then_views = std::mem::replace(&mut self.views, entry);
         let then_moved = std::mem::replace(&mut self.moved, moved);
         let then_live = std::mem::replace(&mut self.tasks.live_payloads, live_payloads);
+        if let Some(Binding::Condition(selector)) = &binding {
+            self.narrow(selector, false);
+        }
         let no = if self.eat("else") {
             Some(self.block()?)
         } else {
@@ -1482,7 +1541,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
                 };
                 return Ok((code, Step::Loop(cond, invariants, decreases, body)));
             }
-            let (yes, no) = self.branches(at, None)?;
+            let (yes, no) = self.branches(at, Selector::of(&cond).map(Binding::Condition))?;
             let mut s = format!("if ({cond}) {}", yes.code);
             if let Some(no) = &no {
                 s += &format!(" else {}", no.code);
@@ -1683,17 +1742,13 @@ Walk tree=walk({i}ULL);
             {
                 return Err(self.error("parallel files cannot reassign outer slices"));
             }
-            if self
-                .views
-                .values()
-                .any(|v| v.origins.iter().any(|o| o.owner == op))
-            {
-                return Err(self.error("cannot reassign a slice with a derived slice in scope"));
-            }
             let shared = view.shared;
             self.i += 2;
             let (code, origins, _) = self.slice_value(&op, shared, at)?;
             self.expect(";")?;
+            if self.reachable {
+                self.record_access(&op, at, Access::Reassign);
+            }
             let view = self.views.get_mut(&op).unwrap();
             view.origins = origins;
             view.pending_ranges = PendingRanges::default();
@@ -1985,11 +2040,30 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let condition = self.expr(1)?;
             let guard = Recorded(&condition, Some(&self.scalar_inputs)).to_string();
             self.expect("{")?;
-            let (yes, a, mut slice, first) = self.slice_range(name, shared, at, &mut pending)?;
+            let selector = Selector::of(&condition);
+            let entry = selector.as_ref().map(|s| {
+                let entry = self.views.clone();
+                self.narrow(s, true);
+                entry
+            });
+            let (yes, mut a, mut slice, first) =
+                self.slice_range(name, shared, at, &mut pending)?;
             self.expect("}")?;
             self.expect("else")?;
             self.expect("{")?;
-            let (no, b, alternative, second) = self.slice_range(name, shared, at, &mut pending)?;
+            let then_views = entry.map(|entry| std::mem::replace(&mut self.views, entry));
+            if let Some(s) = &selector {
+                self.narrow(s, false);
+            }
+            let (no, mut b, alternative, second) =
+                self.slice_range(name, shared, at, &mut pending)?;
+            if let (Some(s), Some(then_views)) = (selector, then_views) {
+                a.selection = Some((s.clone(), true));
+                b.selection = Some((s, false));
+                for (key, view) in &mut self.views {
+                    view.join(&then_views[key]);
+                }
+            }
             self.expect("}")?;
             self.branch = outer_branch;
             slice.choice = Some((condition, Box::new(alternative)));
@@ -2286,6 +2360,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok((
             code,
             Origin {
+                selection: None,
                 owner: owner.clone(),
                 owner_at,
                 roots,
@@ -2358,7 +2433,19 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if !matches!(action, Access::Read) {
             self.check_task_write(name, at)?;
         }
+        self.record_access(name, at, action);
+        Ok(())
+    }
+
+    fn record_access(&mut self, name: &str, at: usize, action: Access) {
         for view in self.views.values_mut() {
+            if matches!(action, Access::Write) {
+                for origin in &mut view.origins {
+                    if matches!(&origin.selection, Some((Selector::Scalar(s), _)) if s == name) {
+                        origin.selection = None;
+                    }
+                }
+            }
             if matches!(action, Access::Read) && view.shared {
                 continue;
             }
@@ -2370,7 +2457,6 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 });
             }
         }
-        Ok(())
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let start = self.tokens[self.i].start;
