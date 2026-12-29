@@ -68,16 +68,18 @@ in [compiler architecture](docs/profiling.md#compiler-architecture).
 ## Verification
 
 Use the [Rust-free development workflow](docs/development.md#develop-the-standalone-compiler-without-rust)
-for routine changes. For compiler changes, run the focused regression first,
-then `sh scripts/check-bootstrap.sh`.
+for routine changes. Run focused checks through `scripts/dev`, for example
+`scripts/dev python3 -m unittest -v scripts.test_dev`. For compiler changes,
+run the focused regression first, then `scripts/dev test`.
 
 For scanner changes, edit the sources in `bootstrap/`. Regenerate stale
-tables with `python3 bootstrap/generate.py --from-c-seed` and run
-`python3 bootstrap/generate.py --from-c-seed --check`.
+tables with `scripts/dev python3 bootstrap/generate.py --from-c-seed` and run
+`scripts/dev python3 bootstrap/generate.py --from-c-seed --check`.
 
 Before starting the next change, run `scripts/dev smoke`.
 
-For script changes, run `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+For script changes, run `scripts/dev doctor test`, then
+`scripts/dev python3 -m unittest discover -s scripts -p 'test_*.py' -v`.
 Report skipped checks, missing tools, solver timeouts and unsupported inputs.
 
 ### Reference checks
@@ -89,13 +91,13 @@ the same settings. Run the focused regression first, then the full suite.
 Integration tests need Z3, GCC, PCRE2 development files and Node.
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked -- --include-ignored
+scripts/dev cargo fmt --check
+scripts/dev cargo clippy --locked --all-targets -- -D warnings
+scripts/dev cargo test --locked -- --include-ignored
 ```
 
 Check scanner generation with the rebuilt reference compiler:
-`python3 bootstrap/generate.py PATH_TO_GILT --check`.
+`scripts/dev python3 bootstrap/generate.py PATH_TO_GILT --check`.
 
 ## Benchmarks and research
 

@@ -1,24 +1,37 @@
 # Development setup
 
 Run `scripts/dev` or `scripts/dev doctor` from the checkout. It lists tools,
-reports the host and probes the build and temporary directories with a small
-write. Free space describes the filesystem. Check local quotas and storage
-policy before large jobs.
+reports the host and shows the build and temporary directories. Before
+each command the wrapper writes and syncs a small file in each directory.
+A successful write does not guarantee space for a build. Check local
+quotas and storage policy before large jobs.
 
 The C seed build and smoke check need Bash, Python 3, GCC, binutils, libc
 development headers, a POSIX shell, GNU coreutils, diffutils, sed and Z3.
-Run `scripts/dev doctor test` to check for Node.js and the extra Wasm tools.
-Standalone Wasm tests need
-Clang with the wasm32 backend and multivalue support, plus `wasm-ld`.
-The diagnostic checks tool discovery. The tests execute the result.
+Run focused checks and full Python discovery at the checkout root:
+
+```sh
+scripts/dev doctor test
+scripts/dev python3 -m unittest -v scripts.test_dev
+scripts/dev python3 -m unittest discover -s scripts -p 'test_*.py' -v
+```
+
+The test profile runs Z3, GCC and Node.js and compiles and links a small
+Wasm module with Clang's wasm32 multivalue support and `wasm-ld`. The
+default seed profile needs neither Rust nor Wasm tools. The focused
+suite checks the wrapper in a checkout and a linked worktree. Discovery
+lists skipped tests and their reasons. Report those alongside the result.
 
 `scripts/dev` sources your optional Bash settings from
 `${XDG_CONFIG_HOME:-$HOME/.config}/gilt/dev.sh` before running a command.
 Keep local tool paths there. Set `GILT_Z3` and `GILT_TEST_CVC5` to solver
 executables, `SPLIT_ROOT` to a non-sibling Split checkout, and `TMPDIR`
 and `CARGO_TARGET_DIR` to absolute paths on a writable filesystem.
-The release directory comes first on `PATH`. By default, temporary files
-go under the Cargo target directory in `tmp/`.
+Export `LD_LIBRARY_PATH` there if Clang needs libraries outside the
+system search path. The wrapper puts the release directory ahead of
+the inherited `PATH`. When needed it adds a directory with a `z3` link
+first so child processes use the configured solver. By default,
+temporary files go under the Cargo target directory in `tmp/`.
 
 ### Prepare a compiler version
 
@@ -35,9 +48,9 @@ version into the `gilt` package entries in `Cargo.toml` and `Cargo.lock`.
 Check all three files and regenerate the standalone guidance before committing:
 
 ```sh
-python3 scripts/compiler_version.py
-python3 scripts/check_trial_capabilities.py --write-guide
-python3 scripts/check_trial_capabilities.py
+scripts/dev python3 scripts/compiler_version.py
+scripts/dev python3 scripts/check_trial_capabilities.py --write-guide
+scripts/dev python3 scripts/check_trial_capabilities.py
 ```
 
 The first check prints the compiler version if the files agree. The other
@@ -50,7 +63,7 @@ edition, CLI compatibility version and artifact ABI unchanged.
 After committing the version, run this separate reference check with Rust:
 
 ```sh
-python3 scripts/check_reference_version.py
+scripts/dev python3 scripts/check_reference_version.py
 ```
 
 It builds `gilt` twice in separate temporary directories with
@@ -81,7 +94,7 @@ exit stops the command. For example:
 GILT_BUILD_LOCK="$HOME/.gilt-build.lock"
 gilt_preflight() {
     case "$1" in
-        build|test|smoke|compare|cargo) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
+        build|test|smoke|compare|cargo|python3) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
     esac
 }
 ```
@@ -113,7 +126,7 @@ suite, including the direct backend and Wasm execution.
 Check the current seed and scanner tables before editing:
 
 ```sh
-python3 bootstrap/generate.py --from-c-seed --check
+scripts/dev python3 bootstrap/generate.py --from-c-seed --check
 ```
 
 This needs Python 3, GCC, binutils and libc development headers. GCC
@@ -128,7 +141,7 @@ Regenerate the seed and scanner tables, review the changed `.in` files,
 then rebuild and test:
 
 ```sh
-python3 bootstrap/generate.py --from-c-seed
+scripts/dev python3 bootstrap/generate.py --from-c-seed
 scripts/dev test
 ```
 
@@ -556,7 +569,7 @@ Leave energy collection disabled if access is unavailable.
 ## Bounded search schedules
 
 ```sh
-cargo test --locked --test web_records pair_ -- --ignored
+scripts/dev cargo test --locked --test web_records pair_ -- --ignored
 ```
 
 The test checks 96 schedules. Two children each send one source ID through
