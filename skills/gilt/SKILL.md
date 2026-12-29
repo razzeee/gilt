@@ -283,6 +283,22 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Convert a reading
+
+Run `gilt samples reading.gilt`:
+
+```gilt
+fn whole(x: f64) -> i8 { convert<i8>(x) }
+fn rounded(x: u32) -> f32 { convert<f32>(x) }
+test boundary { whole(-128.75) == -128 && rounded(16777217) == 16777216.0 }
+```
+
+Conversion to an integer truncates toward zero and rejects nonfinite or
+out-of-range results. Conversion to a float rounds to nearest with ties
+to even. Changing precision preserves signed zero. Finite overflow fails
+with `conversion-range`. Symbolic proofs and exports do not support these
+conversions.
+
 ## Check a double-precision reading
 
 Use `f64` or `float64` in pure signatures. Run `gilt samples reading.gilt`:
@@ -294,7 +310,9 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 ```
 
 Each operation rounds to binary64 with ties to even. Keep both operands
-at the same precision. `gilt prove` and exports do not support `f64`.
+at the same precision. Use `gilt prove` to check a contract over all
+binary64 inputs. A failure reports the input bits as 16 hexadecimal
+digits. Exports do not support `f64`.
 
 ## Check a single-precision reading
 

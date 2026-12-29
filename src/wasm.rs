@@ -464,6 +464,18 @@ fn wasm_exports_reject_f32() {
     }
 }
 
+#[test]
+fn wasm_exports_reject_float_conversions_in_integer_functions() {
+    for ty in ["f32", "f64"] {
+        let source = format!("fn round(x: u8) -> u8 {{ convert<u8>(convert<{ty}>(x)) }}");
+        let mut program = gilt::syntax::parse(&source).unwrap();
+        gilt::engine::typecheck(&mut program).unwrap();
+        for export in [emit, emit_runtime] {
+            assert!(export(&program).unwrap_err().contains(ty));
+        }
+    }
+}
+
 fn module(p: &Program, checked: bool) -> Result<Vec<u8>, String> {
     values::validate(p)?;
     let mut module = b"\0asm\x01\0\0\0".to_vec();

@@ -6,7 +6,7 @@
 
 **Blocked by:** 30: Prove a rounded f32 threshold; 31: Execute double-precision measurements
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove the binary64 threshold with concrete admission. Reject changed precision or protected literal semantics.
-- [ ] Compare edited and clean outcomes after a provider change and restoration, including exact witness bits and locations.
+- [x] Prove the binary64 threshold with concrete admission. Reject changed precision or protected literal semantics.
+- [x] Compare edited and clean outcomes after a provider change and restoration, including exact witness bits and locations.
