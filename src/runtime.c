@@ -368,6 +368,7 @@ static void cancel_get(Task *task);
 static void request_get_stop(Task *task);
 static void finish_get(Task *task);
 static void drain_get(Task *task);
+static int get_ready(Task *task);
 #endif
 typedef struct TaskScope {
     struct TaskScope *parent;
@@ -850,7 +851,7 @@ static void yield_task(void) {
 static void drain_tasks(void) {
 #ifdef GILT_STREAM_HTTP
     for(size_t i=task_scope->base;i<task_count;i++)
-        if(tasks[i].unjoined_get && !tasks[i].host) drain_get(&tasks[i]);
+        if(tasks[i].unjoined_get && get_ready(&tasks[i])) drain_get(&tasks[i]);
 #endif
     for(size_t i=task_scope->base;i<task_count;i++) run_task(i);
     check_deadline();

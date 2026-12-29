@@ -304,6 +304,13 @@ static void finish_get(Task *task) {
     }
     get_outcome(task);
 }
+static int get_ready(Task *task) {
+    if(!task->host) return 1;
+#ifdef GILT_TASK_TRACE
+    if(http_script) return task->host->completion!=0;
+#endif
+    return atomic_load(&task->host->done);
+}
 static void drain_get(Task *task) {
     if(task->host) finish_get(task);
     check_deadline();
@@ -326,7 +333,7 @@ static U poll_get(size_t slot) {
         withdraw_get(task->host,CURLE_OPERATION_TIMEDOUT);
         pthread_mutex_unlock(&get_pool.lock);
     }
-    return atomic_load(&task->host->done)?GET_READY:GET_PENDING;
+    return get_ready(task)?GET_READY:GET_PENDING;
 }
 static U join_get(size_t slot,uint8_t **data,U *len,U *cap) {
     check_deadline();
