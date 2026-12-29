@@ -281,6 +281,7 @@ the ABI check and the rejection cases before advertising support.
 | Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`. Both reject `u32`, signed integers, `f32`, `f64` and `string` at the parameter type. |
 | Production | Pure `obligation` | Boolean split certificate | Replay succeeds for `bool` and rejects `u16`. |
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
+| Production | Pure `build` | Native C host triple | Run the `u16` identity at 0 and 65535. |
 | Both | Pure `build --target all` | Each selected target's ABI | Check the default set and `--emit exe` and `--emit module`. Production also publishes objects, static libraries and shared libraries. The installed stage rejects those three requests. |
 | Production | `runtime --emit module` and `runtime --emit sharedlib` | `gilt-js-v1`, `gilt-wasm-v1` and `x86_64-linux-sysv-gilt-v2` | Call each byte identity at 0 and 255. The installed stage rejects both commands. |
 | Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. |
@@ -294,7 +295,8 @@ certificate replay and translation validation separately. A startup check
 alone leaves execution at `not-run`.
 
 Each listed unsupported target and output pair must fail. Production also
-rejects `u16` exports and a joint web and Wasm build where only Wasm forbids
+rejects `u16` web, Wasm and joint native and web exports. It also rejects
+a joint web and Wasm build where only Wasm forbids
 the precondition. Both compilers must refuse an occupied destination.
 The check compares file contents, modes and directory entries after each
 rejection, including the previous release and any staging files.

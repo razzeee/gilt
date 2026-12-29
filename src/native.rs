@@ -77,7 +77,11 @@ fn expression(
         Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
         Kind::Neg(_) => return Err("unsupported signed negation".into()),
         Kind::String(_) => return Err("unsupported string literal".into()),
-        Kind::Convert(..) => return Err("unsupported integer conversion".into()),
+        Kind::Convert(ty, _, operand) => format!(
+            "checked_convert({},{})",
+            expression(operand, program, names)?,
+            limit(Some(*ty))
+        ),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
             expression(c, program, names)?,
@@ -102,11 +106,8 @@ fn expression(
             let left = expression(a, program, names)?;
             let right = expression(b, program, names)?;
             if let Some(op) = Arithmetic::parse(op) {
-                let max = match expr.ty {
-                    Some(Type::U8) => "255",
-                    Some(Type::U64) => "UINT64_MAX",
-                    _ => return Err("untyped native arithmetic".into()),
-                };
+                let ty = expr.ty.ok_or("untyped native arithmetic")?;
+                let max = limit(Some(ty));
                 arithmetic(op, left, right, max)
             } else if ["==", "!=", "<", "<=", ">", ">=", "&&", "||"].contains(&op.as_str()) {
                 format!("({left} {op} {right})")
@@ -130,15 +131,20 @@ fn limit(t: Option<Type>) -> &'static str {
         None => "0",
         Some(Type::Bool) => "1",
         Some(Type::U8) => "255",
+        Some(Type::U16) => "UINT16_MAX",
         Some(Type::U64) => "UINT64_MAX",
         _ => unreachable!(),
     }
 }
 
+pub(crate) fn check_integers(program: &Program, operation: &str) -> Result<(), crate::Diagnostic> {
+    program.check_integer_support(operation, &[Type::U16], true)
+}
+
 pub fn emit(program: &Program) -> Result<String, String> {
     program
         .require_builtin_types("native export")
-        .and_then(|_| program.reject_uncompiled_integers("native export"))
+        .and_then(|_| check_integers(program, "native export"))
         .map_err(|d| d.message)?;
     let _emit = profile::span("native.emit");
     let mut c = String::from(
@@ -146,6 +152,7 @@ pub fn emit(program: &Program) -> Result<String, String> {
     );
     c.insert_str(0, "#define _POSIX_C_SOURCE 200809L\n");
     c.push_str(include_str!("native_io.c"));
+    c.push_str("static uint64_t checked_convert(uint64_t n, uint64_t max) { if(n>max) exit(3); return n; }\n");
     c.push_str("typedef struct { uint64_t tag, payload; } Tagged;\n");
     for (i, f) in program.functions.iter().enumerate() {
         c.push_str(&format!(

@@ -792,7 +792,7 @@ impl Verifier {
         source: &str,
         protected: Option<&str>,
         examples: bool,
-        build: Option<&str>,
+        build: Option<BuildOptions<'_>>,
     ) -> ProofRun {
         let _proof = profile::span("proof.total");
         profile::count("proof.source_bytes", source.len());
@@ -817,7 +817,17 @@ pub fn prove(source: &str, protected: Option<&str>, solver: &str) -> ProofRun {
     Verifier::new(solver).prove(source, protected)
 }
 
-pub fn prove_build(source: &str, protected: &str, solver: &str, options: &str) -> ProofRun {
+pub struct BuildOptions<'a> {
+    pub cache_key: &'a str,
+    pub native_c: bool,
+}
+
+pub fn prove_build(
+    source: &str,
+    protected: &str,
+    solver: &str,
+    options: BuildOptions<'_>,
+) -> ProofRun {
     Verifier::new(solver).verify(source, Some(protected), true, Some(options))
 }
 
@@ -901,7 +911,7 @@ fn prove_cached(
     cache: &mut BTreeMap<String, String>,
     mode: ProofMode,
     examples: bool,
-    build: Option<&str>,
+    build: Option<BuildOptions<'_>>,
 ) -> ProofRun {
     let mut run = ProofRun {
         counterexample_owners: BTreeMap::new(),
@@ -922,11 +932,16 @@ fn prove_cached(
         run.fail(e);
         return run;
     }
-    if build.is_some()
-        && let Err(e) = program.reject_uncompiled_integers("code generation")
-    {
-        run.fail(e);
-        return run;
+    if let Some(options) = &build {
+        let support = if options.native_c {
+            crate::native::check_integers(&program, "code generation")
+        } else {
+            program.reject_uncompiled_integers("code generation")
+        };
+        if let Err(e) = support {
+            run.fail(e);
+            return run;
+        }
     }
     if let Some(protected) = protected
         && let Err(e) = baseline::compare(&program, protected)
@@ -966,7 +981,7 @@ fn prove_cached(
         }
     }
     let persistent = build.zip(protected).and_then(|(options, trusted)| {
-        proof_cache::ProofCache::open(&solver.path, &run.report.solver, options, trusted)
+        proof_cache::ProofCache::open(&solver.path, &run.report.solver, options.cache_key, trusted)
     });
     if persistent.is_some() {
         run.report

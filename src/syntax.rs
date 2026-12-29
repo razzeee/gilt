@@ -252,7 +252,7 @@ pub struct Test {
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub first_string: Option<std::ops::Range<usize>>,
-    pub first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
+    pub integer_sites: Vec<(Type, std::ops::Range<usize>)>,
     pub first_conversion: Option<std::ops::Range<usize>>,
     pub generic_functions: Vec<std::ops::Range<usize>>,
     pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
@@ -276,8 +276,21 @@ impl Program {
     }
 
     pub fn reject_uncompiled_integers(&self, operation: &str) -> Result<(), Diagnostic> {
+        self.check_integer_support(operation, &[], false)
+    }
+
+    pub(crate) fn check_integer_support(
+        &self,
+        operation: &str,
+        supported: &[Type],
+        conversions: bool,
+    ) -> Result<(), Diagnostic> {
         self.reject_strings(operation)?;
-        if let Some((ty, span)) = &self.first_uncompiled_integer {
+        if let Some((ty, span)) = self
+            .integer_sites
+            .iter()
+            .find(|(ty, _)| !supported.contains(ty))
+        {
             return Err(Diagnostic::new(
                 "unsupported",
                 format!("{operation} does not support `{ty}`"),
@@ -285,7 +298,7 @@ impl Program {
                 span.end,
             ));
         }
-        if let Some(span) = &self.first_conversion {
+        if !conversions && let Some(span) = &self.first_conversion {
             return Err(Diagnostic::new(
                 "unsupported",
                 format!("{operation} does not support integer conversions"),
@@ -479,7 +492,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
         declared: BTreeSet::new(),
         generics: Default::default(),
         alias: None,
-        first_uncompiled_integer: None,
+        integer_sites: Vec::new(),
         first_string: None,
         first_conversion: None,
         scalars: None,
@@ -679,7 +692,7 @@ fn reference_scan(
 
 struct Parser<'a> {
     declared: BTreeSet<String>,
-    first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
+    integer_sites: Vec<(Type, std::ops::Range<usize>)>,
     first_string: Option<std::ops::Range<usize>>,
     first_conversion: Option<std::ops::Range<usize>>,
     alias: Option<std::ops::Range<usize>>,
@@ -839,13 +852,17 @@ impl<'a> Parser<'a> {
         };
         let token = self.take();
         if !matches!(ty, Scalar::U8 | Scalar::U64 | Scalar::Bool) {
-            self.first_uncompiled_integer
-                .get_or_insert((ty.into(), token.start..token.end()));
+            self.note_integer(ty.into(), token);
         }
         if let Some(scalars) = &mut self.scalars {
             scalars.insert(token.start, (ty, token.text.len()));
         }
         Ok(ty)
+    }
+    fn note_integer(&mut self, ty: Type, token: Token<'_>) {
+        if !self.integer_sites.iter().any(|(seen, _)| *seen == ty) {
+            self.integer_sites.push((ty, token.start..token.end()));
+        }
     }
     fn starts_conversion(&self, token: Token<'_>) -> bool {
         !self.web
@@ -937,7 +954,7 @@ impl<'a> Parser<'a> {
             self.expand_templates(&mut program)?;
         }
         program.records = self.records;
-        program.first_uncompiled_integer = self.first_uncompiled_integer;
+        program.integer_sites = self.integer_sites;
         program.first_string = self.first_string;
         program.first_conversion = self.first_conversion;
         program.enums = self.enums;
@@ -1074,8 +1091,7 @@ impl<'a> Parser<'a> {
             }
             "!" => Kind::Not(Box::new(self.expr(7)?)),
             "-" if !self.web => {
-                self.first_uncompiled_integer
-                    .get_or_insert((Type::I8, token.start..token.end()));
+                self.note_integer(Type::I8, token);
                 let decimal = self.token().text.starts_with(|c: char| c.is_ascii_digit());
                 let inner = self.expr(7)?;
                 match inner.kind {

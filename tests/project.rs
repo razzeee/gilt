@@ -1103,7 +1103,77 @@ fn packet_length_proof_checks_the_increment_and_lifts_the_contract_sum() {
 }
 
 #[test]
-fn packet_length_proof_does_not_enable_compiled_targets() {
+#[ignore = "requires gcc and z3; CI runs with --include-ignored"]
+fn packet_length_native_c_checks_decimal_records() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    let source = include_str!("../examples/packet_length.gilt");
+    fs::write(dir.join("packet.gilt"), source).unwrap();
+    run(dir, "baseline packet.gilt --out reviewed.json", 0);
+    run(
+        dir,
+        "build packet.gilt --baseline reviewed.json --target native --backend c --out app",
+        0,
+    );
+    let check = |input: &str, code, replies: &[u8]| {
+        let path = dir.join("input");
+        fs::write(&path, input).unwrap();
+        let output = Command::new(dir.join("app/program"))
+            .stdin(fs::File::open(path).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{input:?}");
+        assert_eq!(output.stdout, replies, "{input:?}");
+    };
+    check("0 0\n0 255\n0 256\n0 65535", 0, b"1 0\n1 255\n0 0\n0 0\n");
+    check(" \n", 0, b"");
+    for bad in [
+        "0 65536",
+        "0 -1",
+        "0 18446744073709551616",
+        "0 1x",
+        "0",
+        "x",
+    ] {
+        check(&format!("0 42\n{bad}"), 4, b"1 42\n");
+    }
+    let previous = fs::read(dir.join("app/program")).unwrap();
+    let manifest = fs::read(dir.join("app/build.json")).unwrap();
+    let mixed = "build packet.gilt --baseline reviewed.json --target native --target web";
+    let report: Value = serde_json::from_str(&run(dir, &format!("{mixed} --out next"), 1)).unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "unsupported", "{report}");
+    let length_type = source.find("u16").unwrap();
+    assert_eq!(error["start"], length_type);
+    assert_eq!(error["end"], length_type + 3);
+    assert!(!dir.join("next").exists());
+    run(dir, &format!("{mixed} --out app"), 2);
+    assert_eq!(fs::read(dir.join("app/program")).unwrap(), previous);
+    assert_eq!(fs::read(dir.join("app/build.json")).unwrap(), manifest);
+}
+
+#[test]
+fn packet_length_native_c_identifies_the_first_unsupported_width() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    let source = "fn size(x: u16, y: uint32) -> u16 { x }";
+    fs::write(dir.join("size.gilt"), source).unwrap();
+    run(dir, "baseline size.gilt --out reviewed.json", 0);
+    let report: Value = serde_json::from_str(&run(
+        dir,
+        "build size.gilt --baseline reviewed.json --target native --out app",
+        1,
+    ))
+    .unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "unsupported", "{report}");
+    assert_eq!(error["start"], source.find("uint32").unwrap());
+    assert_eq!(error["end"], source.find("uint32").unwrap() + 6);
+    assert!(!dir.join("app").exists());
+}
+
+#[test]
+fn packet_length_proof_does_not_enable_web_exports() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
     fs::write(dir.join("size.gilt"), "fn size(x: uint16) -> u16 { x }").unwrap();
