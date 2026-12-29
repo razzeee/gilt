@@ -210,7 +210,7 @@ fn infer(
         }
         Kind::Neg(inner) => {
             let ty = infer(inner, env, program, spec, None)?;
-            if !matches!(ty, Type::I8 | Type::Int) {
+            if !ty.is_signed() && ty != Type::Int {
                 return Err(error(expr, "type", "unary minus requires a signed integer"));
             }
             ty
@@ -337,7 +337,7 @@ fn resolve(
     };
     expr.ty = Some(ty);
     if !spec
-        && ty != Type::I8
+        && !ty.is_signed()
         && (matches!(expr.kind, Kind::Neg(_))
             || matches!(&expr.kind, Kind::Number(n) if n < &BigInt::ZERO))
     {

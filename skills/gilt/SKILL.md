@@ -283,7 +283,10 @@ lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 Conversions check the destination range in contracts too. Compiled targets
 do not support them.
 
-For signed bytes, use `i8` or `int8` with the production compiler.
+The production compiler accepts `i8`, `i16`, `i32` and `i64`, also spelled
+`int8`, `int16`, `int32` and `int64`. `gilt exhaustive` visits one `i16`
+input in order from -32768 through 32767. Use `gilt prove` for functions
+with `i32` or `i64` inputs. Each exceeds the exhaustive limit.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
 directly. Negating that value in an executable expression overflows.
@@ -292,7 +295,7 @@ Division truncates toward zero. Guard `x / y` with
 zero divisors. `-128 % -1` yields zero.
 `gilt prove` checks that each evaluated `i8` operation stays within range.
 Contracts can compute `-x` even when `x` is -128. Compiled targets reject
-`i8` and unary minus.
+signed integers and unary minus.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -663,6 +666,17 @@ helpers. At a cooperative checkpoint, `deadline expired` stops pending
 and suspended work. Expired children report `expired` on stderr. On failure
 in a timed scope, diagnostics and buffered output share a 100 ms limit.
 Blocked output can be lost. The program exits with status 2.
+
+For cooperative task tests, compile the generated C with
+`gcc -DGILT_TASK_TRACE=256 out/program.c -o traced`. Run
+`GILT_TASK_RECORD=run.trace ./traced` with a new file, then
+`GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
+recorded clock readings and stdout outcomes without repeating writes.
+Diagnostics use the trace's task IDs across scopes and still go to stderr.
+Replay checks runtime failure reasons. Recording and replay reject file
+and document input, `read_lists` and `write_lists` before execution.
+Task values and output bytes stay out of the trace. Replay reports the
+first divergent event or rejects a trace that filled its buffer with status 3.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.

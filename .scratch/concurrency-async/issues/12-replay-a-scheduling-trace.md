@@ -6,7 +6,7 @@
 
 **Blocked by:** 03: Propagate deadlines through a scope
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Replay recorded logical choices, deadlines, wakeups and terminal outcomes with a controlled clock and no recorded payloads.
-- [ ] Change one event to locate the first divergence. A trace reaching the storage limit is marked incomplete.
+- [x] Replay recorded logical choices, deadlines, wakeups and terminal outcomes with a controlled clock and no recorded payloads.
+- [x] Change one event to locate the first divergence. A trace reaching the storage limit is marked incomplete.
