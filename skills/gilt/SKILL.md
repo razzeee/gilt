@@ -656,7 +656,7 @@ calls that require stdout.
 
 With the Cargo compiler and the default `gilt runtime` backend, use
 `scope { spawn h(x = 40) { return x + 2; } let n = join(h); print(n); }`
-inside `program`. It prints `42`. Spawn copies one `u64` into a child.
+inside `program`. It prints `42`. Spawn copies a scalar input into a child.
 The child can print, write or assert before returning one `u64`. Use
 `spawn` and `let name = join(handle);` directly in the scope. A handle
 cannot leave the scope or be joined twice. The single worker runs a
@@ -669,6 +669,14 @@ The first runtime error cancels pending and suspended children. The
 program reports the error and each outcome in spawn order on stderr,
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
+
+Use `spawn h(x = move(packet)) { x[0] = 42; return x[0]; }` to transfer
+a byte buffer without copying it. The parent loses access at spawn.
+The runtime releases the buffer when the child finishes, fails or is
+cancelled. Use `share(packet)` for read-only access to a byte buffer,
+`bytes` array or shared byte slice. Finish all readers with `join`,
+`cancel` or scope exit before changing any possible owner. End exclusive
+slice uses before a join or scope exit that can run a child.
 
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
