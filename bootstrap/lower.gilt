@@ -39,7 +39,10 @@ program {
         if field == 1 { end[tokens] = n; }
         if field == 2 {
             if n != 1 {
-                if budget && end[tokens]-original[tokens] > budget-size { print("token storage exhausted"); assert(0); }
+                if budget && end[tokens]-original[tokens] > budget-size {
+                    write("token storage exhausted at bytes "); write(original[tokens]); write(".."); print(end[tokens]);
+                    assert(0);
+                }
                 size = size+(end[tokens]-original[tokens]);
                 kind[tokens] = n;
                 tokens = tokens+1;
@@ -68,7 +71,12 @@ program {
             assert(end[tokens] > i && end[tokens]-i <= length-size);
             let a = size;
             size = size+(end[tokens]-i);
-            if kind[tokens] {
+            let first = 0;
+            if tokens == 0 && size == 7 {
+                let j = 0;
+                while j < size { first = first*256+byte(j); j = j+1; }
+            }
+            if kind[tokens] || (tokens == 0 && first != kw_program) {
                 write("unsupported token at bytes "); write(i); write(".."); write(end[tokens]); write(": ");
                 while a < size { emit(byte(a)); a = a+1; }
                 print("");

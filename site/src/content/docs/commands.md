@@ -3128,14 +3128,32 @@ cmp bootstrap/compiler.in compiler.c
 `cmp` exits with status 0 when the new compiler translates its own source
 to the exact bytes of the reviewed C seed. This checks one translation.
 The standalone command retains runtime checks and skips source proofs.
-It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
+To use the installed driver without the shell, try the same program with
+both backends:
+
+```sh
+printf '%s\n' 'program { let a[2]; a[1] = 42; print(a[arg(1)]); }' > lookup.gilt
+stage/gilt-driver runtime lookup.gilt --backend c --out lookup-c
+stage/gilt-driver runtime lookup.gilt --backend direct --out lookup-direct
+lookup-c/program 1
+lookup-direct/program 1
+```
+
+Both print `42`. Passing `2` instead exits with status 2 because the array
+has only two elements. Each output directory contains a `build.json` file.
+The artifact records `runtime_checks` as `enabled`. The driver neither runs
+the program nor proves its source, so `execution` and `source_proof.status`
+are `not-run`. The installed driver rejects `--verify`.
+
+The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
+The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
 `arg_is`, `write`, `print` and `emit(value)`. Both direct runtime builds
 and pure builds accept more than 64 KiB of token text. Reviewed JSON
 snapshots and project contract maps can also exceed 64 KiB. Token and
 expression tables grow on demand. The direct runtime also accepts
 `let a[];` outside loops for a zeroed table that grows on access.
-Set `GILT_TOKEN_BYTES` to a positive byte count to limit pure or direct
-runtime token text. Comments and whitespace do not count. To exercise
+Set `GILT_TOKEN_BYTES` to a positive byte count to limit pure and runtime
+token text on both backends. Comments and whitespace do not count. To exercise
 exhaustion during example execution, set `GILT_ARITHMETIC_WORDS` to a
 positive word count. For example, this command stops before it can store
 the sum and exits with status 2:
