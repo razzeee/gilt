@@ -104,16 +104,18 @@ fn infer(
             end,
         )
     };
+    let type_name = |ty: Type| {
+        ty.name_with(program.records, program.enums, |name| {
+            program.records.iter().any(|r| r.name == name)
+                || program.enums.iter().any(|e| e.name == name)
+        })
+    };
     let width_error = |expected: Type, actual: Type, value: &Expr| {
         (expected != actual && expected.is_integer() && actual.is_integer()).then(|| {
             let min = expected.minimum();
             let max = expected.maximum().unwrap();
-            let shadowed = |name: &str| {
-                program.records.iter().any(|r| r.name == name)
-                    || program.enums.iter().any(|e| e.name == name)
-            };
-            let expected = expected.name_with(program.records, program.enums, shadowed);
-            let actual = actual.name_with(program.records, program.enums, shadowed);
+            let expected = type_name(expected);
+            let actual = type_name(actual);
             error(
                 value,
                 "type",
@@ -203,17 +205,13 @@ fn infer(
             result.ok_or_else(mismatch)?
         }
         Kind::Number(_) => Type::Int,
-        Kind::Convert(destination, _, inner) => {
+        Kind::Convert(destination, name, inner) => {
             let source = infer(inner, env, program, spec, None)?;
             if !destination.is_integer() || !(source.is_integer() || source == Type::Int) {
-                let name = |ty: Type| ty.name_with(program.records, program.enums, |_| false);
+                let source = type_name(source);
                 return Err(Diagnostic::new(
                     "type",
-                    format!(
-                        "cannot convert `{}` to `{}`: both types must be integers",
-                        name(source),
-                        name(*destination)
-                    ),
+                    format!("cannot convert `{source}` to `{name}`: both types must be integers"),
                     start,
                     end,
                 ));
@@ -816,7 +814,7 @@ impl Budget {
                     .ok_or_else(|| field.error("unknown field"))
             }
             Kind::Number(n) => Ok(Value::Number(n.clone())),
-            Kind::Convert(destination, _, inner) => {
+            Kind::Convert(destination, name, inner) => {
                 let Value::Number(n) = self.eval(inner, env, program, spec)? else {
                     return Err(error(inner, "type", "expected an integer"));
                 };
@@ -827,7 +825,7 @@ impl Budget {
                         expr,
                         "conversion-range",
                         format!(
-                            "cannot convert {n} to `{destination}`: expected {min}..={max}; check the range before converting"
+                            "cannot convert {n} to `{name}`: expected {min}..={max}; check the range before converting"
                         ),
                     ));
                 }

@@ -167,6 +167,34 @@ fn boolean_conversions_name_the_operand_and_destination() {
 }
 
 #[test]
+fn conversion_errors_distinguish_shadowed_integers_from_named_types() {
+    for declaration in ["record u16 { v: bool }", "enum u16 { Small, Large }"] {
+        for (from, to) in [("u16", "uint16"), ("uint16", "u16")] {
+            let expr = format!("convert<{to}>(x)");
+            let source = format!("{declaration} fn f(x: {from}) -> {to} {{ {expr} }}");
+            let report = gilt::examples(&source);
+            let error = &report.diagnostics[0];
+            assert_eq!(error.code, "type");
+            assert_eq!(&source[error.start..error.end], expr);
+            assert!(
+                error.message.contains(&format!("`{from}` to `{to}`")),
+                "{error:?}"
+            );
+        }
+
+        let source = format!("{declaration} fn f(x: i8) -> uint16 {{ convert<uint16>(x) }}");
+        let report = gilt::check(&source, false);
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "conversion-range", "{error:?}");
+        assert_eq!(&source[error.start..error.end], "convert<uint16>(x)");
+        assert!(
+            error.message.contains("cannot convert -128 to `uint16`"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn suggested_conversion_still_targets_the_integer_when_u16_is_shadowed() {
     for declaration in ["record u16 { v: bool }", "enum u16 { Small, Large }"] {
         let mut source = format!("{declaration} fn f(x: u8) -> uint16 {{ x }}");
