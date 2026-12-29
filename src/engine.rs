@@ -166,6 +166,18 @@ fn infer(
     }
     let ty = match &mut expr.kind {
         Kind::Record(record) => records::infer_record(record, env, program, spec, start, end)?,
+        Kind::Slice(input, offset, count) => {
+            if infer(input, env, program, spec, Some(Type::String))? != Type::String {
+                return Err(error(input, "type", "slice requires a string"));
+            }
+            for bound in [offset, count] {
+                let ty = infer(bound, env, program, spec, Some(Type::U64))?;
+                if merge(ty, Type::U64).is_none() {
+                    return Err(error(bound, "type", "slice bounds must be u64"));
+                }
+            }
+            Type::String
+        }
         Kind::Field(input, field) => {
             let ty = match infer(input, env, program, spec, None)? {
                 Type::Record(id) => records::field_type(&program.records[id], field)?,
@@ -299,8 +311,9 @@ fn infer(
             }
             match op.as_str() {
                 "==" | "!=" => Type::Bool,
+                "+" if ty == Type::String => Type::String,
                 _ if ty == Type::String => {
-                    return Err(error(expr, "type", "strings support only == and !="));
+                    return Err(error(expr, "type", "strings support only +, == and !="));
                 }
                 "&&" | "||" if ty == Type::Bool => Type::Bool,
                 "<" | "<=" | ">" | ">=" if ty != Type::Bool => Type::Bool,
@@ -388,6 +401,11 @@ fn resolve(
     }
     match &mut expr.kind {
         Kind::Field(input, _) => resolve(input, input.ty.unwrap(), program, spec)?,
+        Kind::Slice(input, start, count) => {
+            resolve(input, Type::String, program, spec)?;
+            resolve(start, Type::U64, program, spec)?;
+            resolve(count, Type::U64, program, spec)?;
+        }
         Kind::Record(_) => (),
         Kind::Number(n) => {
             if !spec
@@ -491,7 +509,7 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
             visit_expr(a, visit);
             visit_expr(b, visit);
         }
-        Kind::If(c, a, b) => {
+        Kind::If(c, a, b) | Kind::Slice(c, a, b) => {
             visit_expr(c, visit);
             visit_expr(a, visit);
             visit_expr(b, visit);
@@ -825,8 +843,44 @@ pub fn eval_example(
     (result, budget.failed_call)
 }
 
+fn scalar_slice<'a>(
+    expr: &Expr,
+    text: &'a str,
+    start: u64,
+    count: u64,
+) -> Result<&'a str, Diagnostic> {
+    let end = start.checked_add(count).ok_or_else(|| {
+        error(
+            expr,
+            "slice-bounds",
+            format!("slice start {start} plus count {count} overflows u64"),
+        )
+    })?;
+    let outside = || {
+        error(
+            expr,
+            "slice-bounds",
+            format!(
+                "scalar range {start}..{end} is out of bounds for {} scalars",
+                text.chars().count()
+            ),
+        )
+    };
+    let mut chars = text.chars();
+    let mut advance = |n: u64| {
+        let n = usize::try_from(n).map_err(|_| outside())?;
+        if n != 0 && chars.nth(n - 1).is_none() {
+            return Err(outside());
+        }
+        Ok(text.len() - chars.as_str().len())
+    };
+    let first = advance(start)?;
+    Ok(&text[first..advance(count)?])
+}
+
 struct Budget {
     remaining: usize,
+    string_bytes: usize,
     failed_call: Option<std::ops::Range<usize>>,
 }
 
@@ -834,8 +888,29 @@ impl Budget {
     fn new() -> Self {
         Self {
             remaining: 100_000,
+            string_bytes: 1 << 20,
             failed_call: None,
         }
+    }
+
+    fn string_result(&mut self, expr: &Expr, left: &str, right: &str) -> Result<Value, Diagnostic> {
+        let exhausted = || {
+            error(
+                expr,
+                "execution-limit",
+                "string result exceeds the remaining allocation budget",
+            )
+        };
+        let bytes = left.len().checked_add(right.len()).ok_or_else(exhausted)?;
+        let remaining = self.string_bytes.checked_sub(bytes).ok_or_else(exhausted)?;
+        let mut result = String::new();
+        result
+            .try_reserve_exact(bytes)
+            .map_err(|_| error(expr, "allocation", "cannot allocate string result"))?;
+        result.push_str(left);
+        result.push_str(right);
+        self.string_bytes = remaining;
+        Ok(Value::String(result))
     }
 
     fn eval(
@@ -855,6 +930,23 @@ impl Budget {
         self.remaining -= 1;
         match &expr.kind {
             Kind::Record(record) => self.eval_record(record, env, program, spec),
+            Kind::Slice(input, start, count) => {
+                let Value::String(text) = self.eval(input, env, program, spec)? else {
+                    return Err(error(input, "type", "slice requires a string"));
+                };
+                let mut bound = |arg: &Expr| match self.eval(arg, env, program, spec)? {
+                    Value::Number(n) => n.to_u64().ok_or_else(|| {
+                        error(
+                            arg,
+                            "slice-bounds",
+                            format!("slice bound {n} is outside u64"),
+                        )
+                    }),
+                    _ => Err(error(arg, "type", "slice bounds must be u64")),
+                };
+                let slice = scalar_slice(expr, &text, bound(start)?, bound(count)?)?;
+                self.string_result(expr, slice, "")
+            }
             Kind::Field(input, field) => match self.eval(input, env, program, spec)? {
                 Value::String(s) => Ok(Value::Number(string_measure(field)?(&s).into())),
                 Value::Record(_, mut fields) => fields
@@ -953,6 +1045,9 @@ impl Budget {
                     return Ok(Value::Bool(lhs != rhs));
                 }
                 match (lhs, rhs) {
+                    (Value::String(a), Value::String(b)) if op == "+" => {
+                        self.string_result(expr, &a, &b)
+                    }
                     (Value::Bool(a), Value::Bool(b)) => match op.as_str() {
                         "&&" => Ok(Value::Bool(a && b)),
                         "||" => Ok(Value::Bool(a || b)),
