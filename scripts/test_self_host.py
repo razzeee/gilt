@@ -2083,22 +2083,36 @@ process.on('beforeExit', () => {
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
 
     def test_installed_unsupported_scalar_ranges(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "comparison")
+        shell = shutil.copy2(ROOT / "bootstrap/gilt", stage)
         for name in ("b", "longer"):
             for ty, flags in (("int16", ("--backend", "direct")),
                               ("uint32", ("--target", "web")),
-                              ("string", ("--target", "web"))):
-                with self.subTest(name=name, ty=ty):
+                              ("string", ("--target", "web")),
+                              ("int16", ("--target", "wasm")),
+                              ("string", ("--target", "wasm")),
+                              ("uint32", ("--emit", "object")),
+                              ("string", ("--emit", "object"))):
+                with self.subTest(name=name, ty=ty, flags=flags):
                     prefix = f"// café 📦\nfn {name}()->u8 {{ 0 }}\n"
                     source = prefix + f"fn adjust(x: {ty}) -> {ty} {{ x }}"
                     self.source.write_text(source)
                     self.trusted.write_text(f"fn {name}()->u8 {{ 1 }}\nfn adjust(x:{ty})->{ty} {{ x }}")
                     start = source.encode().index(ty.encode())
-                    result = self.build((*flags, "--json"))
-                    self.assertEqual(result.returncode, 2, result)
-                    error, = json.loads(result.stdout)["diagnostics"]
-                    self.assertEqual((error["start"], error["end"], error["expression"]),
-                                     (start, start + len(ty), ty))
+                    human = self.build(flags)
+                    self.assertEqual(human.returncode, 2, human)
+                    self.assertIn(f"at bytes {start}..{start + len(ty)}", human.stderr)
                     self.assertFalse(self.out.exists())
+                    for tool in (self.tool,) if "object" in flags else (self.tool, shell):
+                        result = run(tool, "build", self.source, "--baseline", self.trusted,
+                                     *flags, "--out", self.out, "--json", cwd=self.work)
+                        self.assertEqual(result.returncode, 2, result)
+                        report = json.loads(result.stdout)
+                        self.assertIn("diagnostics", report, result)
+                        error, = report["diagnostics"]
+                        self.assertEqual((error["start"], error["end"], error["expression"]),
+                                         (start, start + len(ty), ty))
+                        self.assertFalse(self.out.exists())
 
     def test_installed_slice_signs(self):
         for bounds in ("1, 1", "0 - 1, 1", "1, 0 - 1"):

@@ -585,8 +585,9 @@ program {
             }
             if (declared[scan] == string_type || word[scan] == 257) &&
                 (js || wasm || direct || object || diagnose_target || diagnose_format || single || format || contracts || proof) {
-                if wasm { print("!installed Wasm driver does not support string"); }
-                else { write(first[scan]); write(" "); write(last[scan]); print(" unsupported string operation"); }
+                write(first[scan]); write(" "); write(last[scan]);
+                if wasm || arg_is(3,"diagnose-wasm") { print(" installed Wasm driver does not support string"); }
+                else { print(" unsupported string operation"); }
                 assert(0);
             }
             scan = scan+1;
