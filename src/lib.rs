@@ -23,6 +23,34 @@ pub mod workspace_manifest;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+pub struct InvalidSource {
+    pub prefix: String,
+    pub diagnostic: Diagnostic,
+    pub sha256: String,
+}
+
+pub fn read_source(path: &std::path::Path) -> std::io::Result<Result<String, Box<InvalidSource>>> {
+    Ok(decode_source(std::fs::read(path)?))
+}
+
+pub fn decode_source(bytes: Vec<u8>) -> Result<String, Box<InvalidSource>> {
+    String::from_utf8(bytes).map_err(|error| {
+        let utf8 = error.utf8_error();
+        let start = utf8.valid_up_to();
+        let end = utf8
+            .error_len()
+            .map_or(error.as_bytes().len(), |len| start + len);
+        let mut bytes = error.into_bytes();
+        let sha256 = baseline::hash(&bytes);
+        bytes.truncate(start);
+        Box::new(InvalidSource {
+            prefix: String::from_utf8(bytes).unwrap(),
+            diagnostic: Diagnostic::new("syntax", "invalid UTF-8 in source", start, end),
+            sha256,
+        })
+    })
+}
+
 pub fn compiler_sha256() -> std::io::Result<&'static str> {
     use sha2::{Digest, Sha256};
     use std::{fs::File, io, sync::OnceLock};

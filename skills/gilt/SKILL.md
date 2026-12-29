@@ -293,6 +293,13 @@ zero divisors. `-128 % -1` yields zero.
 Contracts can compute `-x` even when `x` is -128. Compiled targets reject
 signed integers and unary minus.
 
+Use `string` for immutable Unicode text in pure signatures. The name
+`string` remains available for functions and variables. Run `gilt samples`
+to check calls, branches and contracts on concrete inputs. `"😀"` equals
+`"\u{1F600}"`. Equality does not normalize text. Use `\"`, `\\`, `\n`,
+`\r`, `\t` and `\0` inside quotes. String inputs make `gilt exhaustive`
+incomplete. Proof and compiled targets reject strings.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.

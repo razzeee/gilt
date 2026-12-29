@@ -76,6 +76,7 @@ fn expression(
         }
         Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
         Kind::Neg(_) => return Err("unsupported signed negation".into()),
+        Kind::String(_) => return Err("unsupported string literal".into()),
         Kind::Convert(..) => return Err("unsupported integer conversion".into()),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
@@ -315,6 +316,7 @@ fn compile_with(
 
 fn wire(value: &Value) -> String {
     match value {
+        Value::String(_) => unreachable!("strings have no native representation"),
         Value::Record(..) => unreachable!("records have no native representation"),
         Value::Bool(v) => u8::from(*v).to_string(),
         Value::Number(n) => n.to_string(),

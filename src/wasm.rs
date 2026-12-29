@@ -191,6 +191,7 @@ impl Code<'_> {
                 out.push(0x0b);
             }
             Kind::Neg(_) => unreachable!("signed expressions cannot be exported"),
+            Kind::String(_) => unreachable!("strings cannot be exported"),
             Kind::Convert(..) => unreachable!("integer conversions cannot be exported"),
             Kind::Not(a) => {
                 self.emit(out, a);
@@ -272,6 +273,21 @@ pub fn emit(p: &Program) -> Result<Vec<u8>, String> {
 
 pub fn emit_runtime(p: &Program) -> Result<Vec<u8>, String> {
     module(p, true)
+}
+
+#[test]
+fn wasm_exports_reject_strings_even_in_boolean_expressions() {
+    for source in [
+        "fn label(x: string) -> string { x }",
+        r#"fn same() -> bool { "a" == "b" }"#,
+    ] {
+        let mut program = gilt::syntax::parse(source).unwrap();
+        gilt::engine::typecheck(&mut program).unwrap();
+        for export in [emit, emit_runtime] {
+            let error = export(&program).unwrap_err();
+            assert!(error.contains("`string`"), "{error}");
+        }
+    }
 }
 
 fn module(p: &Program, checked: bool) -> Result<Vec<u8>, String> {

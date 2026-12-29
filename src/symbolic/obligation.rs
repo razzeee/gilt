@@ -139,7 +139,12 @@ fn execute(args: &[String], report: &mut Value) -> Result<(), Box<dyn Error>> {
     if matches!(mode.as_str(), "--generate" | "--replay") {
         certificate::describe(report, mode);
     }
-    let source = fs::read_to_string(file)?;
+    let source = crate::read_source(Path::new(file))?.map_err(|error| {
+        let d = error.diagnostic;
+        report["diagnostic"] = json!(d);
+        report["source_sha256"] = json!(error.sha256);
+        format!("{}: {} at {}", d.code, d.message, d.location(&error.prefix))
+    })?;
     let (bundle, program, index) = reconstruct(
         &source,
         &fs::read_to_string(baseline.ok_or("expected --baseline <trusted-file>")?)?,
