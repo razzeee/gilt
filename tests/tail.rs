@@ -191,19 +191,26 @@ fn signed_swaps_keep_both_old_values_on_a_small_stack() {
     let dir = tmp.path();
     let input = dir.join("input");
     fs::write(&input, "0 1000001 -9223372036854775808 9223372036854775807\n0 1000000 -9223372036854775808 9223372036854775807\n").unwrap();
-    for (out, flags) in [
+    for (out, width, flags) in [
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        ("direct", &["--backend", "direct"][..]),
-        ("c", &["--backend", "c"][..]),
-        ("modules", &["--target", "web", "--target", "wasm"][..]),
+        ("direct", "u32", &["--backend", "direct"][..]),
+        ("c", "u32", &["--backend", "c"][..]),
+        ("c64", "u64", &["--backend", "c"][..]),
+        (
+            "modules",
+            "u32",
+            &["--target", "web", "--target", "wasm"][..],
+        ),
     ] {
-        let stalled = SIGNED_SWAP.replace("n - 1", "n");
-        let failed = build_swap(dir, SWAP_REVIEW, &stalled, out, flags);
+        let reviewed = SWAP_REVIEW.replace("u32", width);
+        let source = SIGNED_SWAP.replace("u32", width);
+        let stalled = source.replace("n - 1", "n");
+        let failed = build_swap(dir, &reviewed, &stalled, out, flags);
         assert_eq!(failed.status.code(), Some(1), "{failed:?}");
         let report: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
         assert_eq!(report["diagnostics"][0]["code"], "decreases", "{report}");
         assert!(!dir.join(out).exists());
-        let built = build_swap(dir, SWAP_REVIEW, SIGNED_SWAP, out, flags);
+        let built = build_swap(dir, &reviewed, &source, out, flags);
         assert!(built.status.success(), "{built:?}");
         if out == "modules" {
             let host = r#"
