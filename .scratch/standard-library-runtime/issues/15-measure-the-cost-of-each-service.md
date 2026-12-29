@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Review host capabilities across calls; 12: Release resources after failed requests
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Inspect the numeric program's dependencies and verify it acquires no unused network service.
-- [ ] Validate results before comparing size, dependencies and peak and retained resources per service. Keep unsupported routes visible.
+- [x] Inspect the numeric program's dependencies and verify it acquires no unused network service.
+- [x] Validate results before comparing size, dependencies and peak and retained resources per service. Keep unsupported routes visible.
