@@ -6,7 +6,7 @@
 
 **Blocked by:** 41: Join and slice labels
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove bounds for an admitted guarded slice. A removed guard produces a replayable label and exact failing range.
-- [ ] Reject a protected unit change and compare clean and reused proofs. Unsupported content reasoning remains explicit and proof makes no memory availability claim.
+- [x] Prove bounds for an admitted guarded slice. A removed guard produces a replayable label and exact failing range.
+- [x] Reject a protected unit change and compare clean and reused proofs. Unsupported content reasoning remains explicit and proof makes no memory availability claim.
