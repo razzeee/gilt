@@ -271,17 +271,21 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
         with tempfile.TemporaryDirectory() as work:
             tool = Path(work) / "wrong"
             tool.write_text(f"""#!{sys.executable}
-import sys, os
-print(os.getcwd(), file=sys.stderr)
-print("{{}}", flush=True)
+import sys
+good = '{{"checked":2,"errors":{{}},"typechecked":true,"proved":false}}'
+print(good, flush=True)
 for edit in sys.stdin:
-    print("{{}}", flush=True)
+    print(good, flush=True)
 """)
             tool.chmod(0o700)
             rows = workflows.observe(tool, steps)
         self.assertFalse(workflows.matches(rows, steps))
         row, = json.loads(json.dumps(rows))
-        self.assertFalse(Path(row["stderr"].strip()).exists())
+        self.assertFalse(Path(row["input"]["env"]["HOME"]).exists())
+        self.assertEqual((row["exit"], row["stderr"]), (0, ""))
+        results = [json.loads(line) for line in row["stdout"].splitlines()]
+        self.assertEqual([i for i, pair in enumerate(zip(results, steps[0].stdout, strict=True))
+                          if pair[0] != pair[1]], [1])
         self.assertEqual(row["input"]["files"]["b.gilt"], "fn g(x:u8)->u8 { f(x) }")
         self.assertEqual(row["input"]["edits"], [
             {"files": {"a.gilt": "fn other(x:u8)->u8 { x }"}, "stdin": "[0]\n"},
