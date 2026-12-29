@@ -281,7 +281,7 @@ impl Proof {
                 let i = self.index(s, i, *len)?;
                 Ok(format!("(select {} {i})", s.values[n]))
             }
-            Expr::Call(op, index, _) if op == "arg" => {
+            Expr::Arg(index, _) => {
                 let Expr::Number(i) = **index else {
                     return Err(diagnostic(
                         self.at,
@@ -479,7 +479,7 @@ impl Proof {
             Some(p) => self.bind("Int", &format!("(+ {} {start})", p.start)),
             None => start,
         };
-        for (other, reader) in &slice.disjoint {
+        for (other, reader, _) in &slice.disjoint {
             let active = &s.slices[other];
             let Some(same) = active.owners.get(&slice.owner) else {
                 continue;
@@ -627,7 +627,7 @@ impl Proof {
                         "slice reassignment is outside the verified numeric subset",
                     ));
                 }
-                Step::Buffer => {
+                Step::Buffer | Step::Storage(_) => {
                     return Err(diagnostic(
                         *at,
                         "dynamic buffer allocation is outside the verified numeric subset",

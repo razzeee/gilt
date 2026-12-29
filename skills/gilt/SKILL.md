@@ -1038,7 +1038,7 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 ## Choose the check
 
-For dynamic storage in the Cargo compiler's ordinary C runtime, declare
+For dynamic storage in the Cargo compiler's ordinary native runtime, declare
 `budget(8);` once at program scope. Use `buffer b[2,8] { print(b[1]); }
 else { print("refused"); }` for two zeroed bytes with capacity eight.
 The budget covers all live buffer capacities. Index and slice by length.
@@ -1051,7 +1051,17 @@ for three more bytes. `append(b,42) {} else { return; }` adds one byte.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.
-Use fixed buffers for `--verify` and `--backend direct`.
+Run `gilt runtime examples/packet_reuse.gilt --backend c --out reply`
+and `./reply/program 1 17 42 91 8 9 0 | od -An -tu1`. Expect `42 17 59 0`.
+The reader retries with one padding byte after the budget refuses nine.
+On Linux x86-64, `--backend direct` also runs this reader. It supports
+conditional slices of fixed and growable buffers. Use fixed `bytes` for
+`--verify`. Use C for nested views, slice reassignment, `copy` and
+`truncate`. Direct builds require literal argument positions in slice
+bounds and conditions, including through `let` bindings. Use C for `arg(i)`
+in those expressions. The installed standalone runtime accepts fixed `u64` arrays
+on both backends. It rejects `bytes`, `slice`, `budget` and `--verify`.
+These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
 --backend c --out inventory` with the Cargo compiler. Declare a record
@@ -1108,7 +1118,8 @@ after closing any derived slices. The new owner must be in scope when
 `s` opens. `--verify` checks the selected ranges of fixed byte arrays
 under each branch condition. It rejects slice reassignment and dynamic
 allocation. Keep the condition and both ranges in the reviewed baseline.
-Replay numeric inputs from a failed proof with an ordinary build.
+For a failed range proof before the first loop, replay the reported
+numeric inputs with an ordinary build.
 If one arm borrows from a slice and the other
 from its buffer, reading the result alone does not keep the slice live
 on the buffer arm. To replay a range error, use the reported numeric

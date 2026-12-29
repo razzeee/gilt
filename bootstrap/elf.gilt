@@ -76,6 +76,14 @@ program {
     let argument_is = 218;
     let static_array = 219;
     let table = 220;
+    let array_base = 222;
+    let read_byte = 223;
+    let store_byte = 224;
+    let diagnostic = 225;
+    let show_argument = 226;
+    let map_bytes = 227;
+    let unmap_bytes = 228;
+    let copy_bytes = 229;
     let uses_tables = 0;
     let uses_lines = 0;
     let stream = 10;
@@ -396,7 +404,8 @@ program {
                 if op > integer {
                     if (operation == runtime)+helper {
                         assert(op > runtime);
-                        assert(op < table+1);
+                        assert(op < copy_bytes+1);
+                        if op > table { assert(operation == runtime); }
                         if op == assign_slot { op = store_slot; }
                     } else {
                         assert(operation == stream);
@@ -582,6 +591,56 @@ program {
                     image[pc+4] = 255; pc = pc+8;
                     image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
                 }
+                if op == map_bytes {
+                    image[pc] = 88; image[pc+1] = 86; pc = pc+2;
+                    image[pc] = 72; image[pc+1] = 137; image[pc+2] = 198; pc = pc+3;
+                    image[pc] = 49; image[pc+1] = 255; pc = pc+2;
+                    image[pc] = 186; image[pc+1] = 3; pc = pc+5;
+                    image[pc] = 65; image[pc+1] = 186; image[pc+2] = 34; pc = pc+6;
+                    image[pc] = 106; image[pc+1] = 255; image[pc+2] = 65; image[pc+3] = 88; pc = pc+4;
+                    image[pc] = 69; image[pc+1] = 49; image[pc+2] = 201; pc = pc+3;
+                    image[pc] = mov_eax; image[pc+1] = 9; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = syscall; pc = pc+2;
+                    image[pc] = 72; image[pc+1] = 133; image[pc+2] = 192; pc = pc+3;
+                    image[pc] = 72; image[pc+1] = 15; image[pc+2] = 72; image[pc+3] = 199; pc = pc+4;
+                    image[pc] = 94; image[pc+1] = 80; pc = pc+2;
+                }
+                if op == unmap_bytes {
+                    image[pc] = 88; image[pc+1] = 95; image[pc+2] = 86; pc = pc+3;
+                    image[pc] = 72; image[pc+1] = 137; image[pc+2] = 198; pc = pc+3;
+                    image[pc] = mov_eax; image[pc+1] = 11; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = syscall; image[pc+2] = 94; pc = pc+3;
+                }
+                if op == copy_bytes {
+                    image[pc] = 89; image[pc+1] = 95; image[pc+2] = 88; image[pc+3] = 86; pc = pc+4;
+                    image[pc] = 72; image[pc+1] = 137; image[pc+2] = 198; pc = pc+3;
+                    image[pc] = 243; image[pc+1] = 164; image[pc+2] = 94; pc = pc+3;
+                }
+                if op == array_base {
+                    let pointer = address[operand];
+                    assert(pointer > 0);
+                    image[pc] = 104; pc = pc+1;
+                    let stop = pc+4;
+                    while pc < stop {
+                        image[pc] = pointer%256; pointer = pointer/256; pc = pc+1;
+                    }
+                }
+                if op == read_byte {
+                    image[pc] = 88; image[pc+1] = 15; image[pc+2] = 182;
+                    image[pc+3] = 0; image[pc+4] = 80; pc = pc+5;
+                }
+                if op == store_byte {
+                    image[pc] = 89; image[pc+1] = 88; image[pc+2] = 136; image[pc+3] = 8; pc = pc+4;
+                }
+                if op == diagnostic {
+                    image[pc] = 86; pc = pc+1;
+                    image[pc] = 191; image[pc+1] = 2; pc = pc+5;
+                    image[pc] = 190; image[pc+1] = 1; pc = pc+5;
+                    image[pc] = mov_eax; image[pc+1] = 33; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = syscall; image[pc+2] = 94; pc = pc+3;
+                    image[pc] = 133; image[pc+1] = 192; pc = pc+2;
+                    image[pc] = 15; image[pc+1] = negative; branch[pc+2] = invalid; pc = pc+6;
+                }
                 let declare = op == array;
                 if op == table {
                     assert(operation == runtime);
@@ -677,6 +736,7 @@ program {
                     }
                 }
                 let lookup = op == cli_argument;
+                if op == show_argument { lookup = 1; }
                 if op == open_file { lookup = 1; }
                 if op == argument_is { lookup = 1; }
                 if lookup {
@@ -684,6 +744,17 @@ program {
                     image[pc] = 72; image[pc+1] = 59; image[pc+2] = 6; pc = pc+3;
                     image[pc] = 15; image[pc+1] = 131; branch[pc+2] = invalid; pc = pc+6;
                     image[pc] = 72; image[pc+1] = 139; image[pc+2] = 124; image[pc+3] = 198; image[pc+4] = 8; pc = pc+5;
+                }
+                if op == show_argument {
+                    image[pc] = 86; image[pc+1] = 87; pc = pc+2;
+                    image[pc] = 72; image[pc+1] = 199; image[pc+2] = 193;
+                    image[pc+3] = 255; image[pc+4] = 255; image[pc+5] = 255; image[pc+6] = 255; pc = pc+7;
+                    image[pc] = 49; image[pc+1] = 192; image[pc+2] = 242; image[pc+3] = 174; pc = pc+4;
+                    image[pc] = 94; image[pc+1] = 72; image[pc+2] = 141; image[pc+3] = 87; image[pc+4] = 255; pc = pc+5;
+                    image[pc] = 72; image[pc+1] = 41; image[pc+2] = 242; pc = pc+3;
+                    image[pc] = 191; image[pc+1] = 2; pc = pc+5;
+                    image[pc] = mov_eax; image[pc+1] = 1; pc = pc+5;
+                    image[pc] = 15; image[pc+1] = syscall; image[pc+2] = 94; pc = pc+3;
                 }
                 let literal_io = op == write_text;
                 if op == argument_is { literal_io = 1; }

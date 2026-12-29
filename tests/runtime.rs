@@ -724,15 +724,63 @@ fn selected_slice_follows_shared_ancestors_in_a_deep_chain() {
 }
 
 #[test]
-fn selected_slice_is_rejected_at_the_declaration_by_direct() {
-    let source = "program { bytes a[1]; bytes b[1];
-        slice shared s=if arg(1) { a[0,1] } else { b[0,1] } { emit(s[0]); }
+fn direct_rejects_the_nested_owner_in_a_selected_slice() {
+    let source = "program { bytes a[1]; bytes b[1]; // café 📦
+        slice shared parent=a[0,1] {
+            slice shared s=if arg(1) { b[0,1] } else { parent[0,1] } { emit(s[0]); }
+        }
     }";
-    let at = source.find("slice").unwrap();
+    let at = source.find("parent[").unwrap();
     assert_eq!(
         gilt::runtime::direct_runtime(source).unwrap_err(),
-        format!("direct: unsupported runtime statement at byte {at}")
+        format!(
+            "direct: unsupported nested slice at bytes {at}..{}: parent",
+            at + 6
+        )
     );
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn direct_rejects_computed_slice_inputs_before_publication() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let build = |out| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(["runtime", "app.gilt", "--backend", "direct", "--out", out])
+            .output()
+            .unwrap()
+    };
+    let path = dir.join("app.gilt");
+    fs::write(&path, "program { print(7); }").unwrap();
+    let prior = build("prior");
+    assert!(prior.status.success(), "{prior:?}");
+    let program = dir.join("prior/program");
+    let before = fs::read(&program).unwrap();
+    for body in [
+        "slice s=a[0,arg(i)] { emit(s[0]); }",
+        "let n=arg(i); let count=n; slice s=a[0,count] { emit(s[0]); }",
+        "slice s=if arg(i) { a[0,1] } else { a[1,1] } { emit(s[0]); }",
+    ] {
+        let source = format!("program {{ bytes a[2]; let i=arg(1); // café 📦\n {body} }}");
+        let at = source.find("arg(i)").unwrap();
+        let message = format!(
+            "direct: unsupported computed argument in slice at bytes {at}..{}: arg(i)",
+            at + 6
+        );
+        assert_eq!(gilt::runtime::direct_runtime(&source).unwrap_err(), message);
+        fs::write(&path, source).unwrap();
+        let failure = build("new");
+        assert_eq!(failure.status.code(), Some(2), "{failure:?}");
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains(&message),
+            "{failure:?}"
+        );
+        assert!(!dir.join("new").exists());
+        assert!(!build("prior").status.success());
+        assert_eq!(fs::read(&program).unwrap(), before);
+    }
 }
 
 #[test]
@@ -864,6 +912,69 @@ const PACKET: &str = "program {
         if flag { assert(a[n]==65); } else { assert(b[n]==66); }
     }
 }";
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+#[ignore = "requires GCC and Z3"]
+fn packet_splits_match_on_both_native_backends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for (case, range, trap) in [
+        ("valid", "[n,8-n]", ""),
+        ("overlap", "[n-1,8-n]", "overlapping slices"),
+        ("outside", "[n,9-n]", "slice outside buffer"),
+    ] {
+        let source = if trap.is_empty() {
+            PACKET.to_owned()
+        } else {
+            PACKET
+                .replace("[n,8-n]", range)
+                .replace("a[0,n]", "a[0,n-arg(3)%n]")
+                .replace("b[0,n]", "b[0,n-arg(4)%n]")
+        };
+        fs::write(dir.join("app.gilt"), &source).unwrap();
+        fs::write(dir.join("review.gilt"), &source).unwrap();
+        let programs = ["c", "direct"].map(|backend| {
+            let out = format!("{case}-{backend}");
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
+            cmd.current_dir(dir)
+                .args(["runtime", "app.gilt", "--backend", backend, "--out", &out]);
+            if trap.is_empty() {
+                cmd.args(["--verify", "--baseline", "review.gilt"]);
+            }
+            let build = cmd.output().unwrap();
+            assert!(build.status.success(), "{build:?}");
+            dir.join(out).join("program")
+        });
+        for (flag, byte) in [("0", b'B'), ("1", b'A')] {
+            for split in 0..=8 {
+                let [c, direct] = programs.each_ref().map(|program| {
+                    Command::new(program)
+                        .args([flag, &split.to_string(), "00", "0"])
+                        .output()
+                        .unwrap()
+                });
+                let selected = (1..8).contains(&split);
+                let failed = selected && !trap.is_empty();
+                assert_eq!(c.status.code(), Some(if failed { 2 } else { 0 }));
+                assert_eq!(
+                    c.stdout,
+                    if selected && !failed {
+                        vec![byte]
+                    } else {
+                        vec![]
+                    }
+                );
+                if failed {
+                    assert!(String::from_utf8_lossy(&c.stderr).contains(trap), "{c:?}");
+                } else {
+                    assert!(c.stderr.is_empty(), "{c:?}");
+                }
+                assert_eq!(direct, c, "{case} {flag} {split}");
+            }
+        }
+    }
+}
 
 #[test]
 #[ignore = "requires GCC and Z3"]

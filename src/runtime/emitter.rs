@@ -191,7 +191,7 @@ impl Emitter<'_> {
                 let table = self.vars.get(name)?;
                 (i < *len).then(|| table.get(i).copied().unwrap_or(0))
             }
-            Expr::Call(op, index, _) if op == "arg" => self
+            Expr::Arg(index, _) => self
                 .args
                 .get(self.value(index)?.checked_sub(1)? as usize)
                 .copied(),

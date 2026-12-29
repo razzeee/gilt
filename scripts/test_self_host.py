@@ -42,6 +42,23 @@ class SelfHost(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_packet_reader_reports_the_original_budget_range(self):
+        packet = (ROOT / "examples/packet_reuse.gilt").read_text()
+        text = "// café 📦\n" + packet
+        start = text.encode().index(b"budget")
+        for suffix in (".gilt", ".proof"):
+            source = self.source.with_suffix(suffix)
+            source.write_text(text)
+            for backend in ("direct", "c"):
+                with self.subTest(suffix=suffix, backend=backend):
+                    result = run(self.tool, "runtime", source, "--backend", backend, "--out", self.out)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertIn(f"{source}: unsupported token at bytes {start}..{start+6}: budget",
+                                  result.stderr)
+                    self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_large_image(self):
         self.check_large_image(self.tool, self.direct_env())
 
