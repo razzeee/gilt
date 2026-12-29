@@ -1812,17 +1812,25 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok((code, origins, slice))
     }
 
-    fn always_derived_from(&self, reader: &str, ancestor: &str) -> bool {
+    fn every_derivation_matches(
+        &self,
+        reader: &str,
+        matches: impl Fn(&str, &View, &Origin) -> bool,
+    ) -> bool {
         let mut pending = vec![reader];
         let mut seen = BTreeSet::new();
         while let Some(name) = pending.pop() {
-            if name == ancestor || !seen.insert(name) {
+            if !seen.insert(name) {
                 continue;
             }
             let Some(view) = self.views.get(name) else {
                 return false;
             };
-            pending.extend(view.origins.iter().map(|origin| origin.owner.as_str()));
+            for origin in &view.origins {
+                if !matches(name, view, origin) {
+                    pending.push(&origin.owner);
+                }
+            }
         }
         true
     }
@@ -1927,22 +1935,21 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         let mut disjoint = Vec::new();
         let mut conflict = None;
+        let overlaps = |origin: &Origin| {
+            origin.owner == owner
+                && matches!((bounds, origin.bounds), (Some((a, b)), Some((c, d))) if a < d && c < b)
+        };
         for (view, active) in &self.views {
             if view == name || shared && active.shared {
                 continue;
             }
-            let mut overlaps = 0;
-            let mut guard = false;
-            for origin in active.origins.iter().filter(|o| o.owner == owner) {
-                if let (Some((a, b)), Some((c, d))) = (bounds, origin.bounds) {
-                    if a < d && c < b {
-                        overlaps += 1;
-                    }
-                } else {
-                    guard = true;
-                }
-            }
-            if !guard && overlaps == 0 {
+            let overlap = active.origins.iter().find(|o| overlaps(o));
+            if overlap.is_none()
+                && !active
+                    .origins
+                    .iter()
+                    .any(|o| o.owner == owner && (bounds.is_none() || o.bounds.is_none()))
+            {
                 continue;
             }
             let id = *self.range_ids.entry((at, view.clone())).or_insert_with(|| {
@@ -1956,7 +1963,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
             let definite = uses
                 .iter()
-                .find(|usage| self.always_derived_from(&usage.reader, view));
+                .find(|usage| self.every_derivation_matches(&usage.reader, |v, _, _| v == view));
             for usage in definite.map_or(uses.as_slice(), std::slice::from_ref) {
                 let later = usage.at;
                 let mut context = branch.clone();
@@ -1966,10 +1973,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 if let Some(site) = usage.branch.filter(|site| Some(*site) != self.branch) {
                     context += &format!(" (branch at byte {site})");
                 }
-                if definite.is_some() && overlaps == active.origins.len() {
-                    let borrow = active.origins[0].borrow;
+                if let Some(origin) = overlap
+                    && self.every_derivation_matches(&usage.reader, |v, ancestor, o| {
+                        v != name && !(shared && ancestor.shared) && overlaps(o)
+                    })
+                {
+                    let borrow = origin.borrow;
                     let mut details = context.clone();
-                    for root in &active.origins[0].roots {
+                    for root in &origin.roots {
                         if root != &owner {
                             details += &format!(" (buffer `{root}`)");
                         }

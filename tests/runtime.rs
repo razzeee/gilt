@@ -933,6 +933,22 @@ fn selected_slice_replay_follows_the_chosen_scalar_inputs() {
 }
 
 #[test]
+fn selected_slice_replay_keeps_the_input_copied_before_reassignment() {
+    let tmp = compile(
+        "bytes a[1]; let original=arg(1); let copy=original; original=arg(2);
+         slice s=a[copy,1] { print(s[0]); }",
+    );
+    let output = Command::new(tmp.path().join("out/program"))
+        .args(["2", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.ends_with("arg(1)=2\n"), "{error}");
+    assert!(!error.contains("arg(2)="), "{error}");
+}
+
+#[test]
 fn selected_slice_replay_omits_unrelated_reads_and_keeps_high_positions() {
     let tmp = compile(
         "bytes a[2]; bytes b[2]; let unrelated=arg(1);
@@ -956,6 +972,22 @@ fn selected_slice_replay_omits_unrelated_reads_and_keeps_high_positions() {
     }
     assert!(!error.contains("987654"), "{error}");
     assert!(!error.contains("arg(4)="), "{error}");
+}
+
+#[test]
+fn selected_slice_rejects_overlap_through_either_direct_or_nested_borrow() {
+    let source = "program { bytes a[1]; slice s=a[0,1] {
+        slice t=if arg(1) { s[0,1] } else { a[0,1] } {
+            slice u=a[0,1] { print(t[0]); }
+        }
+    } }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(error.start, source.find("u=a").unwrap() + 2);
+    assert!(error.message.contains("overlaps active slice"), "{error:?}");
+    assert!(error.message.contains(&format!(
+        "used again at byte {}",
+        source.find("t[0]").unwrap()
+    )));
 }
 
 #[test]
