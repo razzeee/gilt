@@ -640,6 +640,7 @@ impl Parser<'_> {
         if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             || self.vars.contains_key(&name)
             || self.tasks.handles.contains_key(&name)
+            || self.tasks.channels.contains_key(&name)
             || reserved_variable(&name)
         {
             return Err(self.error("expected a fresh variable name"));
@@ -1021,6 +1022,14 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         }
         if op == "spawn" && !matches!(self.tokens[self.i + 1].text, "=" | "[") {
             return self.spawn_task();
+        }
+        if matches!(op.as_str(), "channel" | "send")
+            && !matches!(self.tokens[self.i + 1].text, "=" | "[")
+        {
+            return self.channel_statement(&op);
+        }
+        if op == "close" && self.tokens[self.i + 1].text == "(" {
+            return self.close_channel();
         }
         if op == "cancel" && self.tokens[self.i + 1].text == "(" {
             return self.cancel_task();
@@ -1453,8 +1462,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 {
                     return self.stream_binding(name);
                 }
-                if self.peek() == "join" && self.tokens[self.i + 1].text == "(" {
-                    return self.join_task(name);
+                if matches!(self.peek(), "join" | "poll" | "receive")
+                    && self.tokens[self.i + 1].text == "("
+                {
+                    return self.task_result(name);
                 }
                 if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
                     return self.clock_binding(name);

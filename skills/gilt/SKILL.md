@@ -678,6 +678,17 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
 
+Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
+Capacity is a literal from 1 to 64. Each send uses a child slot. A full
+channel suspends the sender. `let s = poll(h);` reports pending `0`,
+accepted `1`, closed `2` or cancelled `3`. `let r = receive(q, out);`
+replaces a live byte buffer with the oldest accepted value on `1`.
+It returns `0` when empty and open. After `close(q);`, drain accepted
+buffers until `receive` returns `2`. Use
+`let s = join(h, out);` once to recover a rejected buffer. Joining
+a pending send withdraws it and returns `4`. Acceptance leaves `out`
+unchanged on join. The first decision wins, including `cancel(h);`.
+
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
 deadline. A nested scope must supply or inherit a deadline. The earliest
