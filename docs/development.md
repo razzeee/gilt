@@ -252,15 +252,21 @@ Each `kind: trial` record reports these checks in order:
 
 1. `previous` installs and activates the archive's production compiler in
    a temporary private prefix and saves a sample project and contract file.
-2. `trial` installs with `--trial` and checks the published driver path
-   and the existing installation.
-3. `targets` checks the published driver's listing for Z3, GCC and direct
-   native builds. `sample` runs the packaged example with that driver.
+2. `trial` installs with `--trial`, checks the published driver path and the
+   existing installation, and compares each copied input with the signed manifest.
+3. `targets` checks the driver's listing for Z3, GCC and direct native builds
+   and asks Z3 to solve two known cases. `sample` runs the packaged example
+   and checks a direct executable at unsigned 64-bit boundaries. A faulty
+   body must produce a confirmed counterexample with `x=4294967296`.
 4. `skills` compares the trial directory's top-level `gilt skills` output
    byte for byte with the reviewed file.
 5. `rebuild` moves the stage, rebuilds it with the C backend, compares file
-   contents and permissions and runs the example with the rebuilt driver.
-6. `rollback` checks the signed inputs, removes the trial and both stages,
+   contents and permissions and repeats the sample checks with only Z3 on
+   the search path. It then edits the samples help line in `driver.gilt`
+   and rebuilds again. Each tool must be distinct and only the `driver`
+   binary may change. After the original source is restored, `--help`
+   must still show the edited line.
+6. `rollback` checks the signed inputs, removes the trial and its stages,
    then runs the active launcher again. The launcher, production files,
    project and archive inputs must remain unchanged.
 

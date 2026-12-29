@@ -1,9 +1,11 @@
 import argparse
 from datetime import date
 import json
+import math
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -35,9 +37,15 @@ def read_evidence(parser, path):
     def invalid_number(value):
         parser.error(f"evidence: invalid JSON number {value}")
 
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            invalid_number(value)
+        return number
+
     try:
         return json.loads(path.read_bytes(), object_pairs_hook=unique_fields,
-                          parse_constant=invalid_number)
+                          parse_constant=invalid_number, parse_float=finite_float)
     except ValueError as error:
         parser.error(f"evidence: {error}")
 
@@ -118,6 +126,37 @@ def stage_files(stage):
     return files
 
 
+def check_source_edit(stage, original, cwd, env):
+    source = stage / "driver.gilt"
+    text = source.read_bytes()
+    line = b"gilt samples SOURCE"
+    statement = b'print("' + line + b'");'
+    if text.count(statement) != 1:
+        raise ValueError("expected one samples help line in driver.gilt")
+    driver = stage / "gilt-driver"
+    before = subprocess.check_output([driver, "--help"], cwd=cwd, env=env)
+    if before.splitlines().count(line) != 1:
+        raise ValueError("unexpected samples help before rebuild")
+    replacement = b"gilt samples " + secrets.token_hex(12).encode()
+    source.write_bytes(text.replace(statement, statement.replace(line, replacement)))
+    edited = original | {source.name: digest(source)}
+    changed = cwd / "changed"
+    subprocess.run([driver, "rebuild", changed, "--backend", "c"],
+                   cwd=cwd, env=env, stdout=sys.stderr, check=True)
+    files = stage_files(changed)
+    if (stage_files(stage) != edited or files["driver"] == original["driver"]
+            or files != dict(edited, driver=files["driver"])):
+        raise ValueError("expected the source edit to rebuild only the driver tool")
+    shutil.rmtree(stage)
+    (changed / source.name).write_bytes(text)
+    after = subprocess.check_output([changed / driver.name, "--help"], cwd=cwd, env=env)
+    if after != before.replace(line, replacement):
+        raise ValueError("rebuilt driver did not apply the samples help edit")
+    for inventory in (original, files):
+        if len({inventory[name] for name in STAGE_TOOLS}) != len(STAGE_TOOLS):
+            raise ValueError("duplicate stage tools in rebuild")
+
+
 def check_trial(run, archive, verify, work, prefix, env, guidance):
     def invoke(*command):
         return subprocess.check_output(command, cwd=work, env=env)
@@ -147,7 +186,9 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
         shutil.rmtree(output)
         probe.write_bytes(contract.replace(b"{x>4294967296}", b"{x>4294967295}"))
         failed = subprocess.run([*build, output], cwd=cwd, env=environment, capture_output=True)
-        if (failed.returncode != 1 or b"counterexample: high" not in failed.stderr
+        diagnostic = (b"gilt: " + os.fsencode(probe)
+                      + b": counterexample: high at bytes 29..51: result==(x>4294967296)")
+        if (failed.returncode != 1 or failed.stderr.splitlines()[-2:] != [diagnostic, b"x=4294967296"]
                 or os.path.lexists(output) or baseline.read_bytes() != contract):
             raise ValueError(f"{driver}: expected a counterexample at 4294967296: {failed.stderr!r}")
 
@@ -198,14 +239,21 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
         if not output.endswith(os.fsencode(driver) + b"\n") or snapshot() != before:
             raise ValueError("unexpected published driver or changed installation")
         original = stage_files(stage)
+        for filename in STAGE_INPUTS:
+            if original[filename] != metadata["entries"][f"bootstrap/{filename}"]["sha256"]:
+                raise ValueError(f"{filename}: stage input differs from signed manifest")
         run[step] = "passed"
 
         step = "targets"
         targets = invoke(driver, "build", "--list-targets").splitlines()
         for line in (b"verification available z3", b"native exe c available gcc",
-                     b"native exe direct available x86_64-linux"):
+                      b"native exe direct available x86_64-linux"):
             if line not in targets:
                 raise ValueError(f"missing trial target: {line.decode()}")
+        answers = subprocess.check_output(["z3", "-in"], cwd=work, env=env,
+                                          input=b"(check-sat)\n(assert false)\n(check-sat)\n")
+        if answers.splitlines() != [b"sat", b"unsat"]:
+            raise ValueError("unexpected Z3 answers")
         run[step] = "passed"
 
         step = "sample"
@@ -241,12 +289,15 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
                 if stage_files(rebuilt) != original or stage_files(relocated) != original:
                     raise ValueError("relocated rebuild changed stage files or permissions")
                 shutil.rmtree(relocated)
-                for tool in tools.iterdir():
-                    if tool.name != "z3":
-                        tool.unlink()
+                build_tools = {tool: tool.readlink() for tool in tools.iterdir() if tool.name != "z3"}
+                for tool in build_tools:
+                    tool.unlink()
                 sample(rebuilt / driver.name, example_copy, cwd, isolated)
                 if stage_files(rebuilt) != original:
                     raise ValueError("rebuilt stage changed during execution")
+                for tool, target in build_tools.items():
+                    tool.symlink_to(target)
+                check_source_edit(rebuilt, original, cwd, isolated)
             finally:
                 Path(storage).chmod(0o700)
                 saved.rename(work)
@@ -289,7 +340,7 @@ def record(args, candidate, archive, verify, work):
                 run[step] = "failed"
                 break
             run[step] = "passed"
-    print(json.dumps([run], indent=2))
+    print(json.dumps([run], indent=2, allow_nan=False))
     return 0 if qualifies(candidate, run) else 1
 
 
@@ -335,7 +386,8 @@ def main():
     for index, run in enumerate(records):
         validate_result(parser, index, run, args.trial)
     hosts = [args.host] if any(qualifies(candidate, run) for run in records) else []
-    print(json.dumps(dict(candidate=candidate, evidence=records, qualified_hosts=hosts), indent=2))
+    print(json.dumps(dict(candidate=candidate, evidence=records, qualified_hosts=hosts),
+                     indent=2, allow_nan=False))
     return 0 if hosts else 1
 
 

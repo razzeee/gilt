@@ -42,7 +42,7 @@ class LinuxInstall(unittest.TestCase):
         self.destination = self.prefix / self.name
         self.archive = self.root / (self.name + ".tar.gz")
 
-    def package(self, extra=None, minimum="2.17", size=None, compiler=None, seed=None):
+    def package(self, extra=None, minimum="2.17", size=None, compiler=None, seed=None, inputs=None):
         if compiler is None:
             compiler = f"""#!/bin/sh
 case "$1" in
@@ -69,6 +69,8 @@ esac
                         data = (Path(__file__).resolve().parents[1] / "LICENSE").read_bytes()
                     if name == "bootstrap/gilt" and seed is not None:
                         data = seed
+                    if inputs and name in inputs:
+                        data = inputs[name]
                     member.size = len(data)
                     member.mode = 0o755 if name in {"gilt", "bootstrap/gilt"} else 0o644
                     entries[name] = dict(type="file", mode=member.mode, size=len(data),
@@ -199,10 +201,19 @@ EOF
 chmod +x "$2/gilt-driver"
 """
 
-    def run_trial(self, seed, guidance=b"reviewed guidance\n"):
+    def run_trial(self, seed, guidance=b"reviewed guidance\n", *, clean=False, substitute=False,
+                  rollback_only=False):
         skill = self.root / "SKILL.md"
         skill.write_bytes(guidance)
-        self.package(seed=seed, compiler=b"""#!/bin/sh
+        inputs = {}
+        if b'cat > "$2/driver.c"' in seed:
+            setup, script = seed.split(b'cat > "$2/driver.c" <<\'EOF\'\n')
+            driver, tail = script.split(b"\nEOF\n", 1)
+            inputs["bootstrap/driver.gilt"] = b'print("gilt samples SOURCE");\n'
+            if not substitute:
+                inputs["bootstrap/driver.c"] = driver
+                seed = setup + tail
+        self.package(seed=seed, inputs=inputs, compiler=b"""#!/bin/sh
 case "$1" in
     --version) echo gilt 1.0.0 ;;
     samples) test -f "$2" && echo '1 tests passed. Examples only' ;;
@@ -210,7 +221,18 @@ case "$1" in
     *) exit 1 ;;
 esac
 """)
-        return self.hosts("--trial", "--run", "native", "--skills", skill)
+        options = ("--trial", "--run", "native", "--skills", skill)
+        if rollback_only:
+            self.assertFalse(clean)
+            self.host_script()
+            script = self.root / "rollback.py"
+            script.write_text("""from unittest.mock import patch
+import release_hosts
+with patch.object(release_hosts, "check_source_edit"):
+    raise SystemExit(release_hosts.main())
+""")
+            return self.hosts(*options, script=script)
+        return self.hosts(*options, *(["--clean"] if clean else []))
 
     def test_self_copying_shell_cannot_qualify_as_a_compiler(self):
         result = self.run_trial(self.qualification_seed)
@@ -227,8 +249,6 @@ esac
         self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [])
 
     def stage_seed(self):
-        (self.root / "z3").symlink_to("/bin/false")
-        self.env["PATH"] = f"{self.root}:{self.env['PATH']}"
         return b"""#!/bin/sh
 set -eu
 umask 077
@@ -237,7 +257,8 @@ for file in bootstrap/*; do
     case "$file" in bootstrap/gilt|bootstrap/native_strings.*) continue ;; esac
     cp "$file" "$2/"
 done
-gcc -x c -o "$2/gilt-driver" - <<'EOF'
+gcc -DPREFIX="\\"${PWD%/*/*}\\"" -x c -o "$2/gilt-driver" - <<'EOF'
+#include <stdlib.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
@@ -248,6 +269,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     char *args[argc+4];
+    setenv("prefix", PREFIX, 1);
     args[0] = "/bin/sh";
     args[1] = "-c";
     args[2] = ". \\"${0%/*}/driver.c\\"";
@@ -259,15 +281,16 @@ EOF
 for tool in compiler project scan rules tables pure elf lower baseline samples response report projects imperative preview editor rebuild modular driver; do
     cp "$2/gilt-driver" "$2/$tool"
 done
-printf 'prefix="%s"\\n' "${PWD%/*/*}" > "$2/driver.c"
-cat >> "$2/driver.c" <<'EOF'
+cat > "$2/driver.c" <<'EOF'
 set -eu
 case "$1" in
+    --help) exec "${0%/*}/driver" ;;
     samples) test -f "$2" && echo 'examples passed: 1' ;;
     build)
         if test "$2" != --list-targets; then
             if /bin/grep -q '{x>4294967295}' "$2"; then
-                echo 'counterexample: high' >&2
+                echo "gilt: $2: counterexample: high at bytes 29..51: result==(x>4294967296)" >&2
+                echo 'x=4294967296' >&2
                 exit 1
             fi
             /bin/mkdir "$8"
@@ -279,11 +302,33 @@ case "$1" in
         echo 'native exe direct available x86_64-linux' ;;
     rebuild)
         test "$3 $4" = '--backend c'
-        /bin/cp -R "${0%/*}" "$2" ;;
+        /bin/cp -R "${0%/*}" "$2"
+        /bin/sh "$2/driver.c" compile "$2" ;;
+    compile)
+        umask 077
+        gcc -I"$2" -x c -o "$2/driver" - <<'C'
+#include <stdio.h>
+#define print puts
+int main(void) {
+#include "driver.gilt"
+}
+C
+        ;;
     *) exit 1 ;;
 esac
 EOF
+/bin/sh "$2/driver.c" compile "$2"
 """
+
+    def test_trial_rejects_substituted_stage_input(self):
+        (self.root / "z3").symlink_to("/bin/false")
+        self.env["PATH"] = f"{self.root}:{self.env['PATH']}"
+        result = self.run_trial(self.stage_seed(), clean=True, substitute=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["trial"], "failed")
+        self.assertIn("driver.c", result.stderr)
+        self.assertEqual(run["targets"], "skipped")
 
     def test_trial_rejects_build_with_wrong_answers(self):
         result = self.run_trial(self.stage_seed().replace(b'cp "$0"', b'cp /bin/true'))
@@ -291,10 +336,25 @@ EOF
         self.assertEqual(run["sample"], "failed", result.stderr)
         self.assertIn("program output", result.stderr)
 
+    def test_trial_requires_a_working_solver(self):
+        (self.root / "z3").symlink_to("/bin/false")
+        self.env["PATH"] = f"{self.root}:{self.env['PATH']}"
+        result = self.run_trial(self.stage_seed())
+        self.assertEqual(json.loads(result.stdout)[0]["targets"], "failed", result.stderr)
+
     def test_trial_rejects_driver_that_accepts_faulty_body(self):
         result = self.run_trial(self.stage_seed().replace(b"if /bin/grep", b"if false && /bin/grep"))
         run, = json.loads(result.stdout)
         self.assertEqual(run["sample"], "failed", result.stderr)
+
+    def test_trial_requires_confirmed_boundary_witness(self):
+        seed = self.stage_seed()
+        for broken in (seed.replace(b"counterexample:", b"could not confirm counterexample:"),
+                       seed.replace(b"x=4294967296", b"x=42949672960"),
+                       seed.replace(b"x=4294967296", b"")):
+            with self.subTest(seed=broken[-600:]):
+                result = self.run_trial(broken)
+                self.assertEqual(json.loads(result.stdout)[0]["sample"], "failed", result.stderr)
 
     def test_rebuilt_driver_cannot_delegate_to_previous_compilers(self):
         seed = self.stage_seed()
@@ -307,8 +367,29 @@ EOF
                 self.assertEqual(run["rebuild"], "failed", result.stderr)
                 self.assertIn("exit status 127", result.stderr)
 
-    def test_rehearsal_checks_rollback_after_isolated_rebuild(self):
+    def test_trial_rejects_self_copy_even_with_signed_inputs(self):
+        seed = self.stage_seed().replace(b'/bin/sh "$2/driver.c" compile "$2" ;;', b': ;;')
+        result = self.run_trial(seed)
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["rebuild"], "failed", result.stderr)
+        self.assertIn("source edit", result.stderr)
+        self.assertEqual(run["rollback"], "skipped")
+
+    def test_trial_rejects_duplicate_tools_even_if_help_changes(self):
         result = self.run_trial(self.stage_seed())
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["rebuild"], "failed", result.stderr)
+        self.assertIn("duplicate stage tools", result.stderr)
+
+    def test_trial_rejects_changed_binary_with_stale_help(self):
+        seed = self.stage_seed().replace(b'exec "${0%/*}/driver"', b"echo 'gilt samples SOURCE'")
+        result = self.run_trial(seed)
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["rebuild"], "failed", result.stderr)
+        self.assertIn("did not apply the samples help edit", result.stderr)
+
+    def test_rehearsal_checks_rollback_after_isolated_rebuild(self):
+        result = self.run_trial(self.stage_seed(), rollback_only=True)
         run, = json.loads(result.stdout)
         self.assertFalse(run["clean"])
         self.assertEqual(run["rollback"], "passed", result.stderr)
@@ -336,7 +417,7 @@ EOF
             ("rollback", during_listing(b"rm prefix/gilt")),
         ):
             with self.subTest(step=step):
-                result = self.run_trial(broken)
+                result = self.run_trial(broken, rollback_only=step == "rollback")
                 self.assertEqual(result.returncode, 1, result.stderr)
                 run, = json.loads(result.stdout)
                 self.assertEqual(run[step], "failed", result.stderr)
@@ -370,7 +451,8 @@ EOF
         self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [self.host])
         self.assertEqual(self.hosts(evidence).returncode, 2)
         for field in ('"clean":false', '"nested":{"a":1,"a":2}', '"extra":NaN',
-                      '"extra":Infinity', '"extra":-Infinity'):
+                      '"extra":Infinity', '"extra":-Infinity', '"extra":1e999',
+                      '"nested":[-1e999]'):
             with self.subTest(field=field):
                 evidence.write_text(json.dumps([passed]).replace("{", "{" + field + ",", 1))
                 result = self.hosts("--trial", evidence)
