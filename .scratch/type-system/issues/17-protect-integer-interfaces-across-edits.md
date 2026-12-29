@@ -6,7 +6,7 @@
 
 **Blocked by:** 14: Convert across integer signs and widths; 15: Match mixed integer payloads
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each protected type or conversion edit fails against unchanged trusted inputs. Alias-only changes retain current source spans.
-- [ ] Compare edited, restored and clean checks including caller invalidation, weak-contract classification and final structured summaries.
+- [x] Each protected type or conversion edit fails against unchanged trusted inputs. Alias-only changes retain current source spans.
+- [x] Compare edited, restored and clean checks including caller invalidation, weak-contract classification and final structured summaries.
