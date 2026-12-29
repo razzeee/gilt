@@ -4,6 +4,7 @@ set -euo pipefail
 archive=$(realpath "${1:?pass the Linux archive}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+umask 022
 tar -xzf "$archive" -C "$work"
 root="$work/$(basename "$archive" .tar.gz)"
 
