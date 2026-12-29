@@ -1824,6 +1824,41 @@ can read and write initialized bytes. The parent needs a new value for
 cancellation and failure release the transferred allocation and restore
 its budget.
 
+### Pass a record inside a variant
+
+```sh
+cat > payload.gilt <<'EOF'
+program {
+    budget(2);
+    buffer packet[1,1] {
+        buffer delta[1,1] {
+            packet[0] = 40;
+            delta[0] = 2;
+            scope {
+                spawn writer(Some(Item { data: x, add: y }) =
+                             Some(Item { data: move(packet), add: share(delta) })) {
+                    x[0] = x[0] + y[0];
+                    return x[0];
+                }
+                let result = join(writer);
+                print(result);
+                print(delta[0]);
+            }
+        } else { assert(0); }
+    } else { assert(0); }
+}
+EOF
+gilt runtime payload.gilt --out payload
+./payload/program
+```
+
+The child writes `42` to the transferred buffer. The parent prints `42`
+and can still read `2` from `delta`. The pattern on the left must match
+the inline constructor on the right, including every field name. Field
+order can differ. Each child binding must be fresh. A nested `share`
+keeps its owner read-only until the reader finishes. Wrapping a slice
+in a record or variant never lets you move it.
+
 ### Set a deadline for child tasks
 
 ```sh
