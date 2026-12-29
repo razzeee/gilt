@@ -1816,11 +1816,55 @@ Before the first statement, the runtime reads each clock the program uses
 and discards the sample. Deadlines require only the monotonic clock.
 If a required clock is unavailable, the program exits before writing output.
 
-Bind each clock call with `let`. Only `clock.remaining_ns` accepts a
-deadline. A failed clock read, a timestamp before the Unix epoch or
+Bind each clock call with `let`. A failed clock read, a timestamp before the Unix epoch or
 arithmetic outside `u64` stops the program with status 2. Pass the sampled
 time to a pure policy as a `u64` parameter. Clock calls themselves are
 outside `--verify` and the direct backend.
+
+### Fetch a bounded loopback response
+
+Use the Cargo compiler with the native C backend and libcurl development
+files with gzip support. Save this program as `fetch.gilt`.
+
+```gilt
+program {
+    import std.v1.clock;
+    import std.v1.http;
+    import std.v1.output;
+    bytes data[64];
+    let end = clock.deadline_ns(2000000000);
+    let r = http.get(1,data,64,4096,250,end);
+    output.print(r.status);
+    if r.ok { output.print(r.count); }
+}
+```
+
+In an empty directory, run `printf 'OK' > reading` and
+`python3 -m http.server 8080 --bind 127.0.0.1`. In another terminal, run:
+
+```sh
+gilt runtime fetch.gilt --backend c --out fetch
+./fetch/program http://127.0.0.1:8080/reading
+```
+
+The program prints `200` and `2` on separate lines. Stop the server with
+Ctrl+C. Argument 1 must specify `http://127.0.0.1:PORT/` and an optional
+path. The client bypasses proxies and never follows redirects or retries.
+
+The call accepts up to 64 decoded bytes and 4096 header bytes, including
+status lines and line endings. Connecting gets at most 250 milliseconds
+within the shared two-second deadline. The client rounds remaining time
+down to whole milliseconds. A zero connection or time budget returns
+`timeout` before connecting.
+
+`ok` requires a complete 2xx response. `count` measures bytes copied,
+even on failure. Discard partial data. Check `status_error` for other
+HTTP statuses, `transport_error` for failed connections or incomplete
+transfers, and `invalid_data` for a rejected URL or malformed response.
+`status` is zero until a status arrives. Other failures are `missing`
+for an absent argument, `size_limit`, `timeout` and `host_error`.
+GET calls cannot run inside input readers, task scopes, task traces or
+verified programs.
 
 ### Limit byte buffer storage
 
