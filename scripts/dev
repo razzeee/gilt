@@ -31,11 +31,23 @@ if (($#)); then
     fi
 fi
 mkdir -p "$TMPDIR"
-if [[ ${1:-} == smoke ]]; then
-    shift
-    exec python3 "$SPLIT_ROOT/smoke.py" "$@"
-fi
-if (($#)); then
-    exec "$@"
-fi
-exec python3 "$root/scripts/doctor.py"
+case ${1-doctor} in
+    doctor)
+        if (($#)); then shift; fi
+        exec python3 "$root/scripts/doctor.py" "$@" ;;
+    build)
+        if (($# > 2)); then echo 'usage: scripts/dev build [OUTPUT]' >&2; exit 2; fi
+        mkdir -p "$CARGO_TARGET_DIR"
+        exec "$root/bootstrap/gilt" bootstrap "${2-$CARGO_TARGET_DIR/stage}" ;;
+    test)
+        if (($# > 1)); then echo 'usage: scripts/dev test' >&2; exit 2; fi
+        cd "$root"
+        exec sh scripts/check-bootstrap.sh ;;
+    smoke)
+        shift
+        exec python3 "$root/scripts/smoke.py" "$@" ;;
+    compare)
+        shift
+        exec python3 "$SPLIT_ROOT/smoke.py" "$@" ;;
+    *) exec "$@" ;;
+esac

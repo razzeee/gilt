@@ -17,7 +17,8 @@ class Dev(unittest.TestCase):
         self.config.parent.mkdir()
         self.config.write_text('export CARGO_TARGET_DIR="$XDG_CONFIG_HOME/build"\n')
         (self.main / "scripts").mkdir(parents=True)
-        shutil.copy2(Path(__file__).with_name("dev"), self.main / "scripts/dev")
+        for name in ("dev", "doctor.py"):
+            shutil.copy2(Path(__file__).with_name(name), self.main / "scripts")
         self.env = dict(PATH=os.environ["PATH"], HOME=str(self.root),
                         XDG_CONFIG_HOME=str(self.root))
 
@@ -30,9 +31,75 @@ class Dev(unittest.TestCase):
         git("commit", "-m", "fixture")
         git("worktree", "add", "--detach", self.linked)
 
-    def dev(self, tree, *args, check=True):
+    def standalone(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name in "bash sh python3 dirname mktemp mkdir rm cp cat sed cmp mv gcc as ld".split():
+            (tools / name).symlink_to(shutil.which(name))
+        (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
+        self.env.update(PATH=str(tools), LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+        return tools
+
+    def test_standalone_doctor(self):
+        tools = self.standalone()
+        for args in ((), ("doctor",)):
+            result = self.dev(self.main, *args, check=False)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn("z3:", result.stdout)
+        reference = self.dev(self.main, "doctor", "reference", check=False)
+        self.assertNotEqual(reference.returncode, 0)
+        self.assertIn("cargo: missing", reference.stdout)
+        (tools / "z3").unlink()
+        missing = self.dev(self.main, check=False)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("z3: missing", missing.stdout)
+
+    def seed_checkout(self):
+        tools = self.standalone()
+        root = Path(__file__).resolve().parents[1]
+        shutil.copytree(root / "bootstrap", self.main / "bootstrap")
+        (self.main / "src").symlink_to(root / "src")
+        shutil.copy2(root / "scripts/smoke.py", self.main / "scripts")
+        return tools
+
+    def test_seed_failures(self):
+        tools = self.seed_checkout()
+        seed = self.main / "bootstrap/compiler.in"
+        original = seed.read_bytes()
+        seed.write_text("#error broken seed\n")
+        failed = self.dev(self.main, "smoke", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("broken seed", failed.stderr)
+        seed.write_bytes(original)
+        (tools / "z3").unlink()
+        for command in ("build", "smoke"):
+            failed = self.dev(self.main, command, check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("missing z3", failed.stderr)
+            self.assertNotIn("verified", failed.stdout)
+
+    def test_seed_smoke(self):
+        self.seed_checkout()
+        result = self.dev(self.main, "smoke", check=False, timeout=180)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn("verified", result.stdout)
+        self.assertIn("counterexample: n=255", result.stdout)
+
+    def test_bootstrap_suite_and_comparison_commands(self):
+        self.standalone()
+        (self.main / "scripts/check-bootstrap.sh").write_text('pwd\nexit 3\n')
+        result = self.dev(self.main, "test", check=False)
+        self.assertEqual(result.returncode, 3, result)
+        self.assertEqual(result.stdout.strip(), str(self.main))
+        split = self.root / "language-benchmarks"
+        split.mkdir()
+        (split / "smoke.py").write_text("import sys\nprint(*sys.argv[1:])\n")
+        result = self.dev(self.main, "compare", "--rounds", "3")
+        self.assertEqual(result.stdout, "--rounds 3\n")
+
+    def dev(self, tree, *args, check=True, timeout=10):
         return subprocess.run([tree / "scripts/dev", *args], cwd=self.root, env=self.env,
-                              text=True, capture_output=True, check=check, timeout=10)
+                              text=True, capture_output=True, check=check, timeout=timeout)
 
     def test_same_commit_in_two_checkouts(self):
         def settings(tree):
