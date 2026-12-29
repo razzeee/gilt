@@ -972,6 +972,13 @@ and `remove(stock, key) as old` bind a read-only copy of the previous record
 on success. Handle failure with `else` on every operation. A stored zero
 succeeds on lookup. Traverse `stock[i]` by position in ascending key order.
 
+For text keys, run `gilt runtime examples/inventory-labels.gilt --backend c
+--out labels` and `./labels/program`. Declare `label: string` and use
+`by label`. Budget eight bytes per key. Pass a literal or a string key
+field to `lookup` and `remove`. `write(stock[i].label)` preserves embedded
+zeroes. Iteration compares Unicode scalars lexicographically without
+normalization, so `"e\u{301}"` and `"é"` remain distinct.
+
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively
 at offset 8. Use the slice for reads and writes while the borrow is active.

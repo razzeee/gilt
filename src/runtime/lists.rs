@@ -3,13 +3,47 @@ use super::{Access, BTreeMap, Binding, Parsed, Parser, Step};
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Collection {
     pub element: String,
-    key: Option<(usize, usize)>,
+    key: Option<(usize, Field)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Field {
+    Byte,
+    Integer,
+    String,
+}
+
+impl Field {
+    pub(super) fn width(self) -> usize {
+        match self {
+            Self::Byte => 1,
+            Self::Integer | Self::String => 8,
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Record {
-    pub fields: BTreeMap<String, (usize, usize)>,
+    pub fields: BTreeMap<String, (usize, Field)>,
     pub size: usize,
+}
+
+pub(super) fn string_key_table(keys: &BTreeMap<String, usize>) -> String {
+    let mut ranks = String::new();
+    let mut values = String::new();
+    for (rank, (text, id)) in keys.iter().enumerate() {
+        ranks += &format!("static const U key_{id}={rank};\n");
+        values += &format!("{{{}, {}}},\n", super::c_string(text), text.len());
+    }
+    format!(
+        "{ranks}static void output_key(FILE *sink,U key) {{
+            static const struct {{const char *bytes; size_t len;}} keys[]={{
+                {values}
+            }};
+            size_t n=keys[key].len;
+            if(host_failed(\"text\",fwrite(keys[key].bytes,1,n,sink)!=n)) fail(\"write failed\");
+        }}\n"
+    )
 }
 
 impl Parser<'_> {
@@ -54,13 +88,13 @@ impl Parser<'_> {
         fields.sort_by_key(|(_, (offset, _))| *offset);
         let schema = fields
             .iter()
-            .map(|(name, (_, width))| format!("{name}:{width}"))
+            .map(|(name, (_, field))| format!("{name}:{}", field.width()))
             .collect::<Vec<_>>()
             .join(",");
         let header = super::c_string(&format!("GL1:{element}{{{schema}}}\n"));
         let widths = fields
             .iter()
-            .map(|(_, (_, width))| width.to_string())
+            .map(|(_, (_, field))| field.width().to_string())
             .collect::<Vec<_>>()
             .join(",");
         let args = format!(
@@ -108,17 +142,25 @@ impl Parser<'_> {
             }
             self.i += 1;
             self.expect(":")?;
-            let width = match self.peek() {
-                "u64" => 8,
-                "u8" => 1,
-                ty if self.task_type(ty) => 0,
-                _ => return Err(self.error("unknown record field type")),
+            let kind = match self.peek() {
+                "u64" => Some(Field::Integer),
+                "u8" => Some(Field::Byte),
+                ty if self.task_type(ty) => None,
+                "string" => {
+                    self.string_keys.entry(String::new()).or_insert(0);
+                    Some(Field::String)
+                }
+                _ => {
+                    return Err(
+                        self.error("unknown record field type; map keys require u8, u64 or string")
+                    );
+                }
             };
             fields.insert(field.clone(), self.peek().to_owned());
             self.i += 1;
-            if width != 0 {
-                record.fields.insert(field, (record.size, width));
-                record.size += width;
+            if let Some(kind) = kind {
+                record.fields.insert(field, (record.size, kind));
+                record.size += kind.width();
             }
             if !self.eat(",") || self.peek() == "}" {
                 break;
@@ -150,12 +192,19 @@ impl Parser<'_> {
                 .fields
                 .get(self.peek())
                 .copied()
-                .ok_or_else(|| self.error("expected a declared integer key field"))?;
-            self.i += 1;
+                .ok_or_else(|| self.error("expected a declared map key field"))?;
             Some(field)
         } else {
             None
         };
+        for (field, &(offset, kind)) in &self.records[&element].fields {
+            if kind == Field::String && key != Some((offset, kind)) {
+                return Err(self.error(&format!("string field `{field}` must be the map key")));
+            }
+        }
+        if map {
+            self.i += 1;
+        }
         self.lists.insert(name.clone(), Collection { element, key });
         self.vars.insert(name.clone(), 0);
         self.buffers.push(name.clone());
@@ -248,13 +297,14 @@ free(v_{name}); remaining+=cap_{name};}}",
         name: &str,
         site: usize,
         element: &str,
-        (offset, width): (usize, usize),
+        (offset, kind): (usize, Field),
     ) -> Parsed<(String, Step)> {
+        let width = kind.width();
         let size = self.records[element].size;
         let (prepare, validate, store) = match op {
             "insert" | "replace" => self.item(element)?,
             "lookup" | "remove" => (
-                format!("U field_{offset}={};", self.expr(1)?),
+                format!("U field_{offset}={};", self.field_value(kind)?),
                 String::new(),
                 String::new(),
             ),
@@ -307,6 +357,34 @@ free(v_{name}); remaining+=cap_{name};}}",
             yes.code, no.code), Step::Buffer))
     }
 
+    fn field_value(&mut self, kind: Field) -> Parsed<String> {
+        if kind != Field::String {
+            if self.peek().starts_with('"') {
+                return Err(self.error("expected an integer field value"));
+            }
+            return Ok(self.expr(1)?.to_string());
+        }
+        if self.peek().starts_with('"') {
+            let text = crate::syntax::decode_string(self.tokens[self.i])?;
+            self.i += 1;
+            let next = self.string_keys.len();
+            let id = self.string_keys.entry(text).or_insert(next);
+            return Ok(format!("key_{id}"));
+        }
+        let error = self.error("expected a string key");
+        let name = self.peek().to_owned();
+        if !self.snapshots.contains_key(&name) && self.list_element(&name).is_none() {
+            return Err(error);
+        }
+        let at = self.tokens[self.i].start;
+        let value = self.variable()?;
+        if !value.is_string_key() {
+            return Err(error);
+        }
+        self.access(&name, at, Access::Read)?;
+        Ok(value.to_string())
+    }
+
     fn item(&mut self, element: &str) -> Parsed<(String, String, String)> {
         let mut fields = self.records[element].fields.clone();
         self.expect(element)?;
@@ -315,14 +393,14 @@ free(v_{name}); remaining+=cap_{name};}}",
         let mut validate = String::new();
         let mut store = String::new();
         loop {
-            let (offset, width) = fields
+            let (offset, kind) = fields
                 .remove(self.peek())
                 .ok_or_else(|| self.error(&format!("unknown or duplicate field of `{element}`")))?;
             self.i += 1;
             self.expect(":")?;
-            let value = self.expr(1)?;
+            let value = self.field_value(kind)?;
             prepare += &format!("U field_{offset}={value};\n");
-            if width == 1 {
+            if kind == Field::Byte {
                 validate += &format!("field_{offset}<=255 && ");
                 store += &format!("dest[{offset}]=field_{offset};\n");
             } else {

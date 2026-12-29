@@ -1924,6 +1924,18 @@ Replacement prints the previous count `7` for key 2. Removal prints `8`,
 then lookup takes `else` and prints `missing`. Maps use the same byte
 budget and C build as lists.
 
+To report inventory in Unicode scalar order, run:
+
+```sh
+gilt runtime examples/inventory-labels.gilt --backend c --out labels
+./labels/program
+```
+
+The map uses `label: string` and `by label`. The report prints six entries.
+The second label contains a zero between `e` and `z`. The next two labels
+look alike, but `e` followed by a combining accent has count 3 and the
+single scalar `é` has count 4. The map preserves both spellings.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:

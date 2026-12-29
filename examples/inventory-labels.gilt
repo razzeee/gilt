@@ -1,0 +1,19 @@
+program {
+    record Item { count: u8, label: string }
+    budget(99);
+    map<Item> stock[6] by label {
+        insert(stock, Item { label: "😀", count: 6 }) {} else { return; }
+        insert(stock, Item { label: "é", count: 4 }) {} else { return; }
+        insert(stock, Item { label: "e\0z", count: 2 }) {} else { return; }
+        insert(stock, Item { label: "\u{e000}", count: 5 }) {} else { return; }
+        insert(stock, Item { label: "e", count: 1 }) {} else { return; }
+        insert(stock, Item { label: "e\u{301}", count: 3 }) {} else { return; }
+        let i = 0;
+        while i < len(stock) {
+            write(stock[i].label);
+            write(": ");
+            print(stock[i].count);
+            i = i + 1;
+        }
+    }
+}
