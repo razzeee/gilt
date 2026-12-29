@@ -24,15 +24,18 @@
     "prove modular timeout or unknown": {"status": "incomplete", "exit": 2, "code": "incomplete"},
     "prove missing Z3": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
     "prove inline missing sha256sum": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
-    "prove inline hash error or timeout": {"status": "incomplete", "exit": 2, "code": "incomplete"},
+    "prove inline hash error": {"status": "incomplete", "exit": 2, "code": "incomplete"},
+    "prove inline hash timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
     "verify missing Z3": {"status": "incomplete", "exit": 3, "code": "missing-dependency"},
     "build missing C compiler or Node.js": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "multi-file replay": {"status": "invalid", "exit": 2, "code": "unsupported-limit"},
     "check arithmetic budget exhausted": {"status": "incomplete", "exit": 2, "code": "unsupported-limit"},
     "unsupported translation route": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "Boolean translation input": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "string content reasoning": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "unsupported replay function": {"status": "invalid", "exit": 1, "code": "unsupported-proof", "certificate_replay": "failed"},
     "replay missing sha256sum": {"status": "incomplete", "exit": 1, "code": "missing-dependency", "certificate_replay": "failed"},
+    "replay hash timeout before deadline": {"status": "incomplete", "exit": 1, "code": "proof-incomplete", "certificate_replay": "failed"},
     "replay hash error before deadline": {"status": "failed", "exit": 1, "code": null, "certificate_replay": "failed"},
     "replay timeout": {"status": "incomplete", "exit": 1, "code": "proof-incomplete", "certificate_replay": "failed"},
     "translation timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"}
@@ -220,11 +223,11 @@
     "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c"],
     "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit"],
     "unsupported-proof": ["preview --prove", "verify --modular", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
-    "unsupported-limit": ["arithmetic budget exhausted"]
+    "unsupported-limit": ["multi-file replay", "arithmetic budget exhausted"]
   },
   "diagnostics": {
     "missing-dependency": "Install the required tool or configure its path before retrying.",
-    "proof-incomplete": "The Z3 version check, replay or translation validation timed out.",
+    "proof-incomplete": "The Z3 version check, hashing, replay or translation validation timed out.",
     "proof-inconclusive": "An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.",
     "incomplete": "The modular solver timed out or answered unknown, or hashing failed during inline proof.",
     "contract-insufficient": "The caller needs a stronger callee guarantee.",

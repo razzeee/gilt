@@ -100,11 +100,26 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "replay timeout"):
             trial.check(self.inventory)
 
+    def test_limit_diagnostic_distinguishes_invalid_request_from_exhaustion(self):
+        for request, status, wrong in (
+            ("multi-file replay", "invalid", "incomplete"),
+            ("check arithmetic budget exhausted", "incomplete", "invalid"),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                row = data["outcomes"].get(request)
+                self.assertEqual(row, {"status": status, "exit": 2, "code": "unsupported-limit"})
+                row["status"] = wrong
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
     def test_hash_failures_depend_on_the_phase_and_cause(self):
         for request, status, exit_status, code in (
             ("prove inline missing sha256sum", "incomplete", 2, "missing-dependency"),
-            ("prove inline hash error or timeout", "incomplete", 2, "incomplete"),
+            ("prove inline hash error", "incomplete", 2, "incomplete"),
+            ("prove inline hash timeout", "incomplete", 2, "proof-incomplete"),
             ("replay missing sha256sum", "incomplete", 1, "missing-dependency"),
+            ("replay hash timeout before deadline", "incomplete", 1, "proof-incomplete"),
             ("replay hash error before deadline", "failed", 1, None),
         ):
             with self.subTest(request=request):
@@ -141,6 +156,8 @@ class TrialCapabilities(unittest.TestCase):
             ("replay timeout", "status", "failed"),
             ("replay missing sha256sum", "exit", True),
             ("replay missing sha256sum", "code", "proof-incomplete"),
+            ("replay hash timeout before deadline", "status", "failed"),
+            ("prove inline hash timeout", "code", "incomplete"),
             ("replay hash error before deadline", "code", "missing-dependency"),
             ("string content reasoning", "status", "incomplete"),
             ("prove modular timeout or unknown", "code", "proof-inconclusive"),
@@ -163,6 +180,7 @@ class TrialCapabilities(unittest.TestCase):
             ("unsupported-backend", "native object c"),
             ("unsupported-target", "both"),
             ("unsupported-emit", "runtime module"),
+            ("unsupported-limit", "multi-file replay"),
         ):
             with self.subTest(request=request):
                 data = json.loads(trial.INVENTORY.read_text())

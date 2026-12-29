@@ -31,10 +31,15 @@ replay functions exit 1. An exhaustive check exits 1 with status `failed`
 if a function exceeds the input limit or has an unsupported input type.
 The function's status is `inconclusive` in both cases.
 
+For `unsupported-limit`, check the status. One replay certificate requires
+a single source, so a multi-file replay request is `invalid`. Exhausting the
+arithmetic budget during `check` leaves the result `incomplete`. Both exit 2.
+
 Human diagnostics show codes in brackets. Read the JSON `status` for the
-overall result. Missing tools and timeouts leave the check `incomplete`.
-For `prove`, a Z3 version timeout gives `proof-incomplete`. An inline solver
-timeout or `unknown` gives `proof-inconclusive`. Both exit 2.
+overall result. For `prove`, a Z3 version timeout or an inline hash timeout
+gives `proof-incomplete`. An inline solver timeout or `unknown` gives
+`proof-inconclusive`. Both codes mean `incomplete` and exit 2. See the
+[outcome table under Diagnostics](#diagnostics) for other checks.
 Never treat missing output as proof.
 
 Where to find a JSON diagnostic code:
@@ -44,10 +49,10 @@ Where to find a JSON diagnostic code:
   failures and standalone `obligation` replay failures.
 - For a build, read `source_proof.diagnostics[].code` for source proof
   errors and `replay.code` for replay errors. An unsupported replay function
-  sets `status` and `replay.status` to `invalid`. A replay timeout or missing
-  `sha256sum` during replay sets both to `incomplete`. If the hash command
-  fails or times out before the replay deadline, both report `failed` without
-  a code. All these cases exit 1 and set `certificate_replay` to `failed`.
+  sets `status` and `replay.status` to `invalid`. A replay timeout, a hash
+  timeout or a missing `sha256sum` during replay sets both to `incomplete`.
+  Other hash execution errors set both to `failed` without a code.
+  All these cases exit 1 and set `certificate_replay` to `failed`.
 - For projects, read `results[].code` next to `detail` or
   `results[].diagnostic.code` for a nested diagnostic. In a JSONL diagnostic
   event, read `result.diagnostic.code`.
@@ -133,7 +138,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c` |
 | `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `staticlib`, `runtime module`, `prove --emit` |
 | `unsupported-proof` | `preview --prove`, `verify --modular`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
-| `unsupported-limit` | `arithmetic budget exhausted` |
+| `unsupported-limit` | `multi-file replay`, `arithmetic budget exhausted` |
 
 | Request or result | Status | Function status | Exit | Code | `certificate_replay` |
 | --- | --- | --- | --- | --- | --- |
@@ -145,21 +150,24 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | prove modular timeout or unknown | incomplete |  | 2 | incomplete |  |
 | prove missing Z3 | incomplete |  | 2 | missing-dependency |  |
 | prove inline missing sha256sum | incomplete |  | 2 | missing-dependency |  |
-| prove inline hash error or timeout | incomplete |  | 2 | incomplete |  |
+| prove inline hash error | incomplete |  | 2 | incomplete |  |
+| prove inline hash timeout | incomplete |  | 2 | proof-incomplete |  |
 | verify missing Z3 | incomplete |  | 3 | missing-dependency |  |
 | build missing C compiler or Node.js | incomplete |  | 2 | missing-dependency |  |
+| multi-file replay | invalid |  | 2 | unsupported-limit |  |
 | check arithmetic budget exhausted | incomplete |  | 2 | unsupported-limit |  |
 | unsupported translation route | invalid |  | 2 | unsupported-proof |  |
 | Boolean translation input | invalid |  | 2 | unsupported-proof |  |
 | string content reasoning | invalid |  | 2 | unsupported-proof |  |
 | unsupported replay function | invalid |  | 1 | unsupported-proof | failed |
 | replay missing sha256sum | incomplete |  | 1 | missing-dependency | failed |
+| replay hash timeout before deadline | incomplete |  | 1 | proof-incomplete | failed |
 | replay hash error before deadline | failed |  | 1 | none | failed |
 | replay timeout | incomplete |  | 1 | proof-incomplete | failed |
 | translation timeout | incomplete |  | 2 | proof-incomplete |  |
 
 - `missing-dependency`: Install the required tool or configure its path before retrying.
-- `proof-incomplete`: The Z3 version check, replay or translation validation timed out.
+- `proof-incomplete`: The Z3 version check, hashing, replay or translation validation timed out.
 - `proof-inconclusive`: An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.
 - `incomplete`: The modular solver timed out or answered unknown, or hashing failed during inline proof.
 - `contract-insufficient`: The caller needs a stronger callee guarantee.
