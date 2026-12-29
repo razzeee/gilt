@@ -12,7 +12,8 @@ import installed_coverage
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_REVISION = "6f6d379dd6a7e9be63b62f60cb7775602ee3b982"
 SOURCE_PATHS = ("src", "skills/gilt/SKILL.md", "Cargo.toml", "Cargo.lock", "build.rs",
-                "vendor", "bootstrap/elf.gilt", "docs/language.md")
+                "vendor", "bootstrap/elf.gilt", "bootstrap/precedence.in", "bootstrap/scan.in",
+                "docs/language.md")
 PINNED_CHECKS = "86877f023ec3539d386892931726cd368c10984830623e30f155cbffdb3b805b"
 WEB = (
     "Build release_integers.gilt. Call signed and unsigned identities with Number through 32 bits and BigInt "
@@ -112,8 +113,12 @@ def services(commands, reject):
     )
     for service, check in {
         "output": "Print ready. Require ready plus newline and stdout access. Repeat on direct without io_limits.",
-        "stream": "Require stdin and stdout. Copy three bytes including NUL. Check identical output and count 3.",
-        "file": "Require file_read. Use file.read(1,data,4) on four bytes. Check count 4 and size_limit for five.",
+        "stream": "Require stdin, stdout and stderr. Copy three bytes including NUL to stdout and "
+            "stream.write_error(data,0,3). Check both streams byte for byte and both counts of 3.",
+        "file": "Require file_read, file_create and file_replace. Use file.read(1,data,4) on four bytes. "
+            "Check count 4 and size_limit for five. Use file.create(2,data,4) twice. Require exists on "
+            "the second call and unchanged bytes. Use file.replace(2,data,3) and check only the first "
+            "three bytes remain. Require missing for replacement of an absent file.",
         "clock": "Require clock. Read monotonic time twice. Check nondecreasing values and zero after expiry.",
         "http": "Require clock and http. GET three bytes from loopback. Check count 3 and size_limit at two.",
     }.items():
@@ -133,6 +138,13 @@ def services(commands, reject):
             reject[f"runtime --verify with {module}"] = (
                 f"Verify a program using {module}. Expect runtime-proof and no successful proof."
             )
+    for route in ("--backend direct", "--emit module", "--emit sharedlib", "--verify"):
+        error = ("runtime-proof" if route == "--verify" else
+                 "runtime-target at the first list operation with 'cannot exchange nested lists'")
+        reject[f"runtime {route} with nested lists"] = (
+            "Use examples/inventory-lists.gilt and a fresh --out. Exercise read_lists and write_lists "
+            f"as the first operation separately. Require exit 1 and {error}."
+        )
     for emit in ("module", "sharedlib"):
         types = ["f32", "f64", "string"]
         if emit == "sharedlib":
@@ -144,6 +156,44 @@ def services(commands, reject):
     reject["runtime --emit sharedlib with conversion"] = (
         "Export convert<u64>(x) for u8 x. Expect unsupported at the conversion."
     )
+
+
+def invalid_sources(reject):
+    source = ('Write UTF-8 `fn f() -> string {\\n  "λ` with a literal newline in bad.gilt. '
+              "Append byte FF, then repeat with truncated F0 9F instead. Require exit 1 and "
+              "syntax: invalid UTF-8 in source. ")
+    human = "Check stdout for error[syntax], bad.gilt:2:5 and a caret after λ."
+    machine = "Check one JSON report on stdout with byte spans [24,25) and [24,26) respectively. "
+    proof = "Require failed, source_sha256 of all raw bytes and solver_queries 0."
+    change = "Supply --baseline and --out. Require failed, the actual base_sha256 and empty proofs."
+    for route, check in {
+        "prove": proof,
+        "baseline": "Supply --out. " + proof,
+        "chunk base": change,
+        "chunk candidate": change,
+        "merge base": change,
+        "contract-quality": "Require incomplete and empty functions.",
+        "contract-compare old": "Use --function f. Require incomplete with revision old and diagnostic.",
+        "contract-compare new": "Use --function f. Require incomplete with revision new and diagnostic.",
+        "contract-alternatives review": "Pass valid --examples. Require invalid with diagnostic source review.",
+        "contract-alternatives examples": "Pass bad.gilt to --examples. Require invalid with diagnostic source examples.",
+        "samples": "Require failed and evidence_kind examples-only.",
+        **dict.fromkeys(("check", "test", "lint", "bench"), "Require failed."),
+    }.items():
+        name = f"{route} invalid UTF-8"
+        reject[name] = source + "Use valid remaining inputs and required options. " + human
+        reject[name + " --json"] = source + machine + check
+    for route in ("runtime --out DIR", "runtime --verify --baseline bad.gilt", "fmt --check"):
+        reject[f"{route} invalid UTF-8"] = source + human
+    for route, check in {
+        "audit": "Require failed and empty checked, skipped and hints.",
+        "native-check --out DIR": "Require failed with diagnostics.",
+        "build --baseline FILE --target wasm --out DIR": proof,
+        "preview --function f --baseline FILE --expect stale --body true --json": "Check diagnostics.",
+        "obligation --function f --baseline FILE --generate FILE --json": "Check diagnostic.",
+        "validate-translation bad.gilt app": "Check diagnostics before opening app.",
+    }.items():
+        reject[f"{route} invalid UTF-8"] = source + machine + check
 
 
 def expectation(change, observation):
@@ -202,6 +252,27 @@ def inventory():
         if entry not in rows["production"]:
             raise ValueError(f"unknown pinned command: {entry}")
         rows["production"][entry] = expectation("revised", observation)
+    rows["targets"]["wasm module wasm"] = expectation("revised", (
+        "Build release_integers.gilt. Check the Wasm module format and all 256 byte identities. "
+        "Call i8/u8/i16/u16/i32/u32 as i32 and i64/u64 as i64. "
+        "Check each minimum, zero and maximum. Read signed results directly, u32 with >>> 0 and "
+        "u64 with BigInt.asUintN(64, value). Require a trap one below and above each 8/16-bit range. "
+        "Check arity and reject noninteger Number or wrong types in the host before coercion. "
+        "Reject external u32 -1 and 4294967296 and require BigInt in range for 64 bits."
+    ))
+    rows["targets"]["native sharedlib direct"] = expectation("revised", (
+        "Link a C caller and check all 256 byte identities. For Option<i8> identity require "
+        "GILT_V1_OK for None with payload 0 and "
+        "Some(-128), Some(-1), Some(0), Some(127) with sign extension to 64 bits. Compare returned "
+        "tags and payloads. Require GILT_V1_INVALID_ARGUMENT and unchanged output for Some with raw "
+        "payload 128, 255 or sign-extended -129, None with payload 1 and tag 2. For Result<i8, u8> "
+        "accept UINT64_MAX only for Ok(-1) and 255 only for Err(255). Reject the swapped payloads "
+        "without writing. Repeat a valid call after each failure."
+    ))
+    rows["rejections"]["unsupported symbolic domain"] = expectation("revised", (
+        "Prove fn reading(x: f64) -> i16 { convert<i16>(x) }. Require nonzero exit, unsupported "
+        "at convert<i16>(x) and guidance that floating-point conversion supports only i8 or u8."
+    ))
     rows["targets"]["web module javascript"] = expectation("revised", WEB)
     rows["targets"]["native sharedlib c"] = expectation("revised", (
         "Link program.h and libprogram.so with a C client. Call gilt_c_v1_identity on all 256 bytes. "
@@ -216,6 +287,8 @@ def inventory():
             "Return them in reverse order. Require Wasm results [255, 7] for input [7, 255].",
     }
     reject = {
+        "prove invalid tagged payload": "Prove fn bad() -> Option<string> { None }. Require a type "
+            "error for the string payload before any solver query.",
         "build native and web with u32": "Build u32 identity for both targets together. "
             "Require unsupported at u32. Confirm both single-target builds accept it separately.",
         "native sharedlib c tagged value": "Use Option<u8> identity without a view. Require scalar parameters and results.",
@@ -231,10 +304,22 @@ def inventory():
         reject[entry] = "Supply a view. Expect --view requires a scalar web build or native C shared library."
     rows["rejections"]["--view without scalar web"] = {"change": "superseded", "replacements": restrictions}
     rows["rejections"]["Wasm non-scalar source"] = {
-        "change": "superseded", "replacements": ["build --target wasm with .vts"]}
+        "change": "superseded", "replacements": [
+            "build FILE --target wasm (record)", "build --target wasm with .vts"]}
+    for target in ("native C", "web", "wasm"):
+        commands[f"{target} checked conversions"] = (
+            "Build guarded convert<u8>(x) for i64 x, returning 0 outside 0..255. Check -1, 0, 255, "
+            "256 and both i64 limits. Widen i8 to i64 at -128 and 127 and u32 to u64 at 4294967295. "
+            "Check the exact mathematical values."
+        )
+        reject[f"{target} unchecked narrowing"] = (
+            "Remove the guard under the same contracts. Require conversion-range at convert<u8>(x) "
+            "with an i64 witness below 0 or above 255."
+        )
     views(commands, reject)
     reviews(commands, reject)
     services(commands, reject)
+    invalid_sources(reject)
     for group, additions in (("production", commands), ("rejections", reject)):
         for entry, observation in additions.items():
             if entry in rows[group]:

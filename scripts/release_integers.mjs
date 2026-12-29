@@ -16,7 +16,9 @@ for (const width of byteOnly ? [8] : [8, 16, 32, 64]) {
       ? Array.from({ length: 256 }, (_, i) => min + BigInt(i))
       : [min, min + 1n, 0n, 1n, max - 1n, max];
     for (const x of inputs) {
-      assert.equal(identity(value(x)), value(x), `${name}(${x})`);
+      const result = identity(value(x));
+      assert.equal(result, value(x), `${name}(${x})`);
+      if (byteOnly) console.log(result);
     }
     for (const x of [wrongType(1), value(min - 1n), value(max + 1n), 0.5, "1"]) {
       assert.throws(() => identity(x), `${name} accepted ${typeof x} ${x}`);

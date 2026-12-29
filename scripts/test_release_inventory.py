@@ -1,15 +1,52 @@
 import copy
+import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import compare_installed
+import installed_builds
 import release_inventory
 
 
 class ReleaseInventory(unittest.TestCase):
+    def test_scanner_inputs_are_protected_but_script_edits_are_allowed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=test", "-c",
+                                                "user.email=test@example.org", *args], cwd=root)
+            git("init", "-q")
+            (root / "bootstrap").mkdir()
+            (root / "scripts").mkdir()
+            tables = [root / "bootstrap" / name for name in ("precedence.in", "scan.in")]
+            for table in tables:
+                table.write_bytes((release_inventory.ROOT / "bootstrap" / table.name).read_bytes())
+            git("add", "bootstrap")
+            git("commit", "-qm", "Original tables")
+            revision = git("rev-parse", "HEAD").decode().strip()
+            with patch.object(release_inventory, "ROOT", root), patch.object(
+                    release_inventory, "SOURCE_REVISION", revision):
+                original = release_inventory.source_identity()
+                (root / "scripts/test.py").write_text("pass\n")
+                git("add", "scripts")
+                git("commit", "-qm", "Change scripts")
+                current = release_inventory.source_identity()
+                self.assertEqual(original["source_sha256"], current["source_sha256"])
+                self.assertNotEqual(original["revision"], current["revision"])
+                for table in tables:
+                    table.write_text("changed")
+                    with self.assertRaises(ValueError):
+                        release_inventory.source_identity()
+                    git("commit", "-qam", "Change table")
+                    with self.assertRaises(ValueError):
+                        release_inventory.source_identity()
+                    git("revert", "--no-edit", "HEAD")
+
     def test_validate_only_current_unexecuted_inventory(self):
         report = json.loads(json.dumps(release_inventory.inventory()))
         release_inventory.validate(report)
@@ -53,11 +90,46 @@ class ReleaseInventory(unittest.TestCase):
                 if row["change"] == "superseded":
                     self.assertTrue(row["replacements"])
                     for replacement in row["replacements"]:
-                        self.assertEqual(rows[replacement]["change"], "new")
+                        matches = [group[replacement] for group in report["rows"].values()
+                                   if replacement in group]
+                        self.assertEqual([item["change"] for item in matches], ["new"])
                 else:
                     self.assertEqual(row["stages"], {"c": "untested", "direct": "untested"})
                     self.assertTrue(row["observation"].strip())
         self.assertEqual(report["rows"]["production"]["--help"]["change"], "revised")
+        self.assertCountEqual(report["rows"]["rejections"]["Wasm non-scalar source"]["replacements"],
+                              ["build FILE --target wasm (record)", "build --target wasm with .vts"])
+
+    def test_release_boundaries(self):
+        rows = release_inventory.inventory()["rows"]
+        for route in ("--backend direct", "--emit module", "--emit sharedlib", "--verify"):
+            check = rows["rejections"][f"runtime {route} with nested lists"]["observation"]
+            self.assertIn("runtime-proof" if route == "--verify" else "runtime-target", check)
+            self.assertIn("read_lists", check)
+        for service, declarations in (("file", ("file_create", "file_replace")), ("stream", ("stderr",))):
+            check = rows["production"][f"runtime FILE --backend c with std.v1.{service}"]["observation"]
+            for name in declarations:
+                self.assertIn(name, check)
+        for target, terms in (
+            ("native sharedlib direct", ("256", "Option<i8>", "Result<i8, u8>", "sign", "255", "unchanged")),
+            ("wasm module wasm", ("256", "u16", "i32", "u32", "i64", "u64", ">>> 0", "BigInt.asUintN", "trap")),
+        ):
+            for term in terms:
+                self.assertIn(term, rows["targets"][target]["observation"])
+        for target in ("native C", "web", "wasm"):
+            self.assertIn("256", rows["production"][f"{target} checked conversions"]["observation"])
+            self.assertIn("conversion-range", rows["rejections"][f"{target} unchecked narrowing"]["observation"])
+        self.assertIn("f64", rows["rejections"]["unsupported symbolic domain"]["observation"])
+
+    def test_bad_source_keeps_character_columns_and_byte_offsets_distinct(self):
+        rejects = release_inventory.inventory()["rows"]["rejections"]
+        for route in ("prove", "baseline", "contract-compare old", "contract-compare new",
+                      "contract-quality", "contract-alternatives examples", "chunk candidate"):
+            self.assertIn("bad.gilt:2:5", rejects[f"{route} invalid UTF-8"]["observation"])
+            self.assertIn("[24,25)", rejects[f"{route} invalid UTF-8 --json"]["observation"])
+        self.assertIn("solver_queries", rejects["prove invalid UTF-8 --json"]["observation"])
+        self.assertIn("checked", rejects["audit invalid UTF-8"]["observation"])
+        self.assertNotIn("audit invalid UTF-8 --json", rejects)
 
     def test_release_routes_and_negative_controls(self):
         rows = release_inventory.inventory()["rows"]
@@ -91,6 +163,76 @@ class ReleaseInventory(unittest.TestCase):
         self.assertIn("gilt-js-v2", rows["production"]["runtime FILE --emit module"]["observation"])
         self.assertIn("build native and web with u32", rows["rejections"])
         self.assertIn("runtime --verify with std.v1.output", rows["production"])
+
+    def test_release_byte_report_requires_both_combined_builds_and_callers(self):
+        def stage(name, fault=""):
+            directory = root / name
+            directory.mkdir(exist_ok=True)
+            for component in ("driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 "
+                              "baseline native_io.c runtime.c project samples response report projects").split():
+                (directory / component).write_text(name)
+            driver = directory / "gilt-driver"
+            driver.write_text("""#!/bin/sh
+set -eu
+test "$*" = "build identity.gilt --baseline trusted.json --target native --target web --out app"
+cp -r "${0%/*}/outputs" app
+echo 'target: native; backend: c; startup: passed'
+echo 'target: web; backend: javascript; startup: passed'
+echo 'source proof: passed; certificate replay: not-run; execution and translation validation: not-run'
+""" + ("echo broken >&2; exit 1\n" if fault == "build" else ""))
+            driver.chmod(0o700)
+            out = directory / "outputs"
+            out.mkdir(exist_ok=True)
+            (out / "program.c").write_text("")
+            native = out / "program"
+            native.write_text("#!/bin/sh\ncut -d' ' -f1\n" if fault == "native" else "#!/bin/sh\ncut -d' ' -f2\n")
+            native.chmod(0o700)
+            web = out / "program.mjs"
+            web.write_text("export function identity(x) {"
+                           + ("return x;" if fault == "web" else
+                              "if(Number.isInteger(x) && x>=0 && x<=255) return x; throw Error();") + "}")
+            idle = dict(execution="not-run", translation_validation="not-run", certificate_replay="not-run")
+            def digest(data):
+                return hashlib.sha256(data).hexdigest()
+
+            manifest = dict(idle, source_proof={"status": "passed"}, executables_validated=False,
+                            source_sha256=digest(installed_builds.IDENTITY.encode()),
+                            baseline_sha256=digest(installed_builds.SHARED["trusted.json"].encode()),
+                            compiler_sha256=installed_builds.stage_digest(directory), artifacts=[
+                                dict(idle, target="native", backend="c", path="program", startup="passed",
+                                     sha256=digest(native.read_bytes())),
+                                dict(idle, target="web", backend="javascript", path="program.mjs", startup="passed",
+                                     sha256=digest(web.read_bytes()), abi="gilt-js-v2", emit="module")])
+            if fault in ("compiler", "baseline"):
+                manifest[fault + "_sha256"] = "0" * 64
+            (out / "build.json").write_text(json.dumps(manifest))
+            if fault == "missing":
+                web.unlink()
+            return driver
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            c = stage("c")
+            for fault in ("", "build", "missing", "native", "web", "compiler", "baseline", "same"):
+                with self.subTest(fault=fault):
+                    direct = c if fault == "same" else stage("direct", fault)
+                    result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("release_bytes.py"),
+                                             "--c", c, "--direct", direct], capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, int(bool(fault)), result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["decision"], "NO SWITCH")
+                    self.assertEqual(report["matches"], not fault)
+                    for route, driver in (("c", c), ("direct", direct)):
+                        row = report["stages"][route]
+                        self.assertEqual(row["stage_sha256"], installed_builds.stage_digest(driver.parent))
+                        if not fault:
+                            for target in ("native", "web"):
+                                self.assertEqual(row[target]["stdout"], "".join(f"{n}\n" for n in range(256)))
+                                self.assertEqual(row[target]["stderr"], "")
+                    if fault == "build":
+                        self.assertEqual(row["build"]["stderr"], "broken\n")
+                    if fault == "web":
+                        self.assertIn("AssertionError", row["web"]["stderr"])
 
     def test_mixed_target_caller_requires_number_bytes(self):
         caller = Path(__file__).with_name("release_integers.mjs").resolve()

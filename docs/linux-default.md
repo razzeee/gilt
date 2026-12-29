@@ -45,6 +45,18 @@ For the combined native and web byte identity build, use
 `node scripts/release_integers.mjs --byte OUT/program.mjs`. Keep the
 pinned caller and its results separate.
 
+Run the combined build on both relocated installations with:
+
+```sh
+python3 scripts/release_bytes.py --c "$C_STAGE/gilt-driver" \
+  --direct "$DIRECT_STAGE/gilt-driver" > release-bytes.json
+```
+
+The check uses fixed identity contracts and records the stage digests,
+build manifests and output streams. Exit 0 requires both native and web
+callers to return all 256 bytes on both stages. The runner must establish
+which backend built each stage. This report grants no promotion credit.
+
 ### Remaining evidence
 
 Production commands, targets and rejections still lack passing comparisons.
