@@ -25,8 +25,10 @@ binutils, libc headers, GNU coreutils, sed, `cmp` and Z3 on the host.
 Set `trial="$prefix/trial-$(basename "$ARCHIVE" .tar.gz)"`. Run
 `"$trial/stage/gilt-driver" samples "$trial/unions.gilt"` for one example.
 Use that driver in place of `second/gilt-driver` below. Run
-`"$trial/gilt" skills` for this guide. The stage lacks `skills` and static
-and shared library builds. Check `build --list-targets` before building.
+`"$trial/stage/gilt-driver" skills` for the standalone commands and offline
+example. `"$trial/gilt" skills` prints this reference guide. The standalone
+compiler cannot build static or shared libraries. Check `build --list-targets`
+before building.
 To return, run `"$previous" samples "$trial/unions.gilt"` with the saved
 compiler path. Leave `PATH`, project files and the active launcher alone.
 

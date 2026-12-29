@@ -1442,14 +1442,51 @@ fn check(x:u64)->u64
                     self.assertIn("expected", result.stderr)
                     self.assertEqual(set(self.work.iterdir()), original)
 
+    def test_standalone_version_matches_reference(self):
+        expected = b"gilt " + (ROOT / "VERSION").read_bytes().rstrip(b"\n") + b"\n"
+        for compiler in (self.reference(), self.tool):
+            output = subprocess.run([compiler, "--version"], env={"PATH": ""}, cwd=self.work,
+                                    capture_output=True, check=True)
+            self.assertEqual((output.stdout, output.stderr), (expected, b""))
+
+    def test_standalone_skill_example(self):
+        skill = (ROOT / "skills/gilt-standalone/SKILL.md").read_text()
+        source = skill.split("```gilt\n")[1].split("```")[0]
+        commands = skill.split("```sh\n")[1].split("```")[0].splitlines()
+        self.assertEqual(commands, ["gilt samples keep.gilt", "gilt check keep.gilt --json"])
+        for faulty in (False, True):
+            body = source.replace("    n\n", "    if n == 255 { 0 } else { n }\n") if faulty else source
+            (self.work / "keep.gilt").write_text(body)
+            samples, check = [run(self.tool, *line.split()[1:], cwd=self.work, env={"PATH": ""})
+                              for line in commands]
+            if faulty:
+                self.assertNotEqual(samples.returncode, 0)
+                self.assertEqual(check.returncode, 1, check)
+                self.assertEqual(json.loads(check.stdout)["diagnostics"][0]["counterexample"], {"n": 255})
+            else:
+                self.assertEqual((samples.returncode, samples.stdout), (0, "examples passed: 1\n"))
+                self.assertEqual(check.returncode, 0, check)
+                self.assertEqual(json.loads(check.stdout)["functions"], [
+                    {"name": "keep", "status": "verified", "admitted_inputs": 256, "total_inputs": 256}])
+
     def test_driver_help_and_targets(self):
         driver = self.tool
         env = {"PATH": "", "CC": "absent cc", "GILT_Z3": "absent-z3"}
+        for flag in ("--version", "-V"):
+            result = run(driver, flag, cwd=self.work, env=env, check=True)
+            self.assertEqual((result.stdout, result.stderr),
+                             ("gilt " + (ROOT / "VERSION").read_text().strip() + "\n", ""))
+        skills = run(driver, "skills", cwd=self.work, env=env, check=True)
+        self.assertEqual(skills.stderr, "")
+        self.assertEqual(skills.stdout, (ROOT / "skills/gilt-standalone/SKILL.md").read_text())
+        self.assertEqual(list(self.work.iterdir()), [])
         for args in [("-h",), ("--help",), *((name, "--help") for name in
                      ("init", "workspace", "check", "test", "verify", "build"))]:
             with self.subTest(args=args):
-                help_text = run(driver, *args, env=env, check=True)
+                help_text = run(driver, *args, cwd=self.work, env=env, check=True)
                 self.assertEqual(help_text.stderr, "")
+                for request in ("--version", "-V", "skills"):
+                    self.assertIn(f"gilt {request}", help_text.stdout.splitlines())
                 for command in ("bootstrap", "rebuild", "init", "check", "test", "verify", "workspace", "build"):
                     self.assertIn(f"gilt {command} ", help_text.stdout)
         for args in [(), ("oops",), ("build", "--list-targets", "--out", self.out),

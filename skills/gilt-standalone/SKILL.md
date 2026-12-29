@@ -1,0 +1,54 @@
+---
+name: gilt-standalone
+description: Use when checking a .gilt edit, proving contracts or choosing a build target with the standalone gilt trial.
+---
+
+# Check a change with standalone gilt
+
+Use the selected trial executable for `gilt` below. Keep its siblings together.
+Run `gilt --version` to identify it and `gilt --help` for supported requests.
+These commands and this guide need no solver or development tools.
+
+## Try a file offline
+
+Save this as `keep.gilt` in an empty directory:
+
+```gilt
+fn keep(n: u8) -> u8
+    ensures result == n;
+{
+    n
+}
+
+test upper_bound {
+    keep(255) == 255
+}
+```
+
+```sh
+gilt samples keep.gilt
+gilt check keep.gilt --json
+```
+
+The first command runs one example. The second checks the contract for
+all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and
+repeat both commands. Both should fail at 255.
+
+## Choose the evidence
+
+Keep reviewed contracts and expected results separate from the edit.
+Use `.gilt` for sources. Preserve comments when editing by hand.
+The standalone formatter refuses files with comments.
+
+- `gilt check FILE` enumerates up to 65,536 inputs before preconditions
+  for bool, u8, i8, u16 and i16. `gilt test FILE` also runs examples.
+- `gilt check FILE --edition 1` checks types only. For an edition 1
+  project, `gilt test PATH` runs examples. Run `gilt verify` at the
+  project root with Z3 and require whole-project scope.
+- `gilt prove FILE --baseline TRUSTED.json` uses Z3 for source proof.
+  Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need
+  sha256sum. A timeout, unknown answer or inconclusive check leaves
+  verification incomplete. Report the failing expression and input.
+- `gilt build --list-targets` checks local tools. Verified builds need
+  Z3 and sha256sum. Check generated code separately against independent
+  expected results. A source proof covers the source contract only.

@@ -75,8 +75,13 @@ program {
             print("wasm exe unsupported");
         }
     }
+    let guidance = arg(3) == 2 && (arg_is(4,"--version") || arg_is(4,"-V") || arg_is(4,"skills"));
+    if invalid == 0 && guidance { print("dispatch response guidance"); }
     if invalid == 0 && help {
         print("exit 0");
+        print("gilt --version");
+        print("gilt -V");
+        print("gilt skills");
         print("gilt bootstrap [STAGE] OUTPUT");
         print("gilt rebuild OUTPUT [--backend c|direct]");
         print("gilt init [PATH]");
@@ -101,7 +106,7 @@ program {
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
     }
-    let dispatch = invalid == 0 && help == 0 && listing == 0;
+    let dispatch = invalid == 0 && help == 0 && listing == 0 && guidance == 0;
     let imperative = arg_is(4,"runtime");
     let proving = arg_is(4,"prove");
     let preview = arg_is(4,"preview");
