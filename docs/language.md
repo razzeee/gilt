@@ -424,8 +424,28 @@ Use `gilt samples` for concrete calls. The full input domain exceeds the
 exhaustive limit. `gilt prove` checks binary32 and binary64 operations in bodies and
 contracts, including each rounding step. A counterexample reports the
 input precision and hexadecimal bits. Replay preserves the sign of zero.
-For NaNs, only the classification is guaranteed. Tagged payloads, recursive
-signatures and exports remain unsupported for both precisions.
+For NaNs, only the classification is guaranteed. Tagged payloads and
+recursive signatures remain unsupported for both precisions.
+
+`gilt build --target web` exports scalar `f32` and `f64` as JavaScript
+`Number` values. An `f32` argument must already be representable in
+binary32. Use `Math.fround` to round a reading before the call. The module
+checks host arithmetic at import and reports unsupported execution if
+rounding or subnormal handling fails.
+
+Each binary32 operation rounds with `Math.fround`, including division.
+For two binary32 significands, the normalized quotient has a denominator
+below 2²⁴. A distinct binary32 midpoint has denominator 2²⁴, so the gap
+exceeds 2⁻⁴⁸, larger than the binary64 rounding error. Subnormal results
+have coarser spacing. An exact tie stays exact until the binary32 rounding.
+
+For JSON, use the same `type` and `bits` fields as counterexamples. Write
+the number with `DataView.setFloat32` or `setFloat64` in big-endian order
+and encode the bytes as `0x` followed by 8 or 16 hexadecimal digits.
+For example, `{"type":"f32","bits":"0x80000000"}` is negative zero and
+`{"type":"f64","bits":"0xfff0000000000000"}` is negative infinity.
+Serializing a JavaScript number directly loses the sign of zero and turns
+infinities and NaNs into `null`.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between

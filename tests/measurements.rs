@@ -100,12 +100,7 @@ fn double_precision_samples_do_not_claim_exhaustive_checks_or_exports() {
     engine::typecheck(&mut program).unwrap();
     assert!(gilt::native::emit(&program).unwrap_err().contains("f64"));
     assert!(gilt::llvm::emit(&program).unwrap_err().contains("f64"));
-    assert!(
-        gilt::web::emit(&program)
-            .unwrap_err()
-            .message
-            .contains("f64")
-    );
+    gilt::web::emit(&program).unwrap();
 }
 
 #[test]
@@ -282,12 +277,7 @@ fn samples_cannot_certify_the_full_f32_domain() {
     engine::typecheck(&mut program).unwrap();
     assert!(gilt::native::emit(&program).unwrap_err().contains("f32"));
     assert!(gilt::llvm::emit(&program).unwrap_err().contains("f32"));
-    assert!(
-        gilt::web::emit(&program)
-            .unwrap_err()
-            .message
-            .contains("f32")
-    );
+    gilt::web::emit(&program).unwrap();
 }
 
 #[test]

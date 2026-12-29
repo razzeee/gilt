@@ -326,6 +326,19 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
+Restore the guard and build the policy for JavaScript:
+
+```sh
+gilt baseline threshold.gilt --out reviewed.json
+gilt build threshold.gilt --baseline reviewed.json --target web --out app
+node --input-type=module -e 'import {crosses} from "./app/program.mjs"; console.log(crosses(16777216), crosses(16777218))'
+```
+
+The module prints `false true`. JavaScript callers pass `Number` values
+for both precisions. Use `Math.fround` before passing an `f32` reading
+that needs rounding. The module rejects an inexact `f32` argument and
+checks the host's rounding behavior when imported.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:

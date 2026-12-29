@@ -618,6 +618,45 @@ pub(crate) fn visit_calls<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a str, &'
     });
 }
 
+pub(crate) fn reject_float_conversions(
+    program: &Program,
+    operation: &str,
+) -> Result<(), Diagnostic> {
+    if program.first_conversion.is_none()
+        || (program.first_f32.is_none() && program.first_f64.is_none())
+    {
+        return Ok(());
+    }
+    for f in &program.functions {
+        for expr in f.requires.iter().chain([&f.body]).chain(&f.ensures) {
+            let mut unsupported = None;
+            visit_expr(expr, &mut |e| {
+                if let Kind::Convert(to, _, input) = &e.kind
+                    && (to.is_float() || input.ty.is_some_and(Type::is_float))
+                {
+                    let ty = if to.is_float() {
+                        *to
+                    } else {
+                        input.ty.unwrap()
+                    };
+                    unsupported = Some(Diagnostic::new(
+                        "unsupported",
+                        format!(
+                            "{operation} does not support floating-point conversions involving `{ty}`"
+                        ),
+                        e.start,
+                        e.end,
+                    ));
+                }
+            });
+            if let Some(error) = unsupported {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn visit_expr<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
     visit(expr);
     match &expr.kind {

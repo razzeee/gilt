@@ -1145,7 +1145,7 @@ fn prove_cached(
             |operation, conversions| program.check_integer_support(operation, widths, conversions);
         let support = match options.target {
             BuildTarget::JavaScript => {
-                program.check_integer_sites("JavaScript code generation", widths, true)
+                program.check_integer_widths("JavaScript code generation", widths, true)
             }
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
             BuildTarget::NativeCLibrary => {
@@ -1179,30 +1179,9 @@ fn prove_cached(
         run.fail(e);
         return run;
     }
-    if program.first_conversion.is_some()
-        && (program.first_f32.is_some() || program.first_f64.is_some())
-    {
-        for f in &program.functions {
-            for expr in f.requires.iter().chain([&f.body]).chain(&f.ensures) {
-                let mut unsupported = None;
-                engine::visit_expr(expr, &mut |e| {
-                    if let Kind::Convert(to, _, input) = &e.kind
-                        && (to.is_float() || input.ty.is_some_and(Type::is_float))
-                    {
-                        unsupported = Some(Diagnostic::new(
-                            "unsupported",
-                            "symbolic verification does not support floating-point conversions",
-                            e.start,
-                            e.end,
-                        ));
-                    }
-                });
-                if let Some(error) = unsupported {
-                    run.fail(error);
-                    return run;
-                }
-            }
-        }
+    if let Err(error) = engine::reject_float_conversions(&program, "symbolic verification") {
+        run.fail(error);
+        return run;
     }
     if program.first_string.is_some() {
         if let Err(error) = strings::check_content(&program) {

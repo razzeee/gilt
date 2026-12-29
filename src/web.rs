@@ -129,6 +129,15 @@ fn expression(e: &Expr, checked: bool, budget: &str) -> String {
                 None => format!("({{{fields}}})"),
             }
         }
+        Kind::Field(input, field) if input.ty.is_some_and(Type::is_float) => {
+            let test = match field.name.as_str() {
+                "is_finite" => "Number.isFinite",
+                "is_nan" => "Number.isNaN",
+                "is_infinite" => "isInfinite",
+                _ => unreachable!(),
+            };
+            format!("{test}({})", js(input))
+        }
         Kind::Field(input, field) if input.ty == Some(Type::String) => {
             let measure = match field.name.as_str() {
                 "scalar_count" => "scalarCount",
@@ -165,13 +174,16 @@ fn expression(e: &Expr, checked: bool, budget: &str) -> String {
         Kind::Not(a) => format!("(!{})", js(a)),
         Kind::Neg(a) => {
             let negated = format!("(-({}))", js(a));
-            if checked {
+            if checked && !e.ty.unwrap().is_float() {
                 bounded(negated, e.ty.unwrap())
             } else {
                 negated
             }
         }
-        Kind::Decimal(..) => unreachable!("floats cannot be exported"),
+        Kind::Decimal(_, bits) if e.ty == Some(Type::F32) => {
+            format!("{:?}", f64::from(f32::from_bits(*bits as u32)))
+        }
+        Kind::Decimal(_, bits) => format!("{:?}", f64::from_bits(*bits)),
         Kind::String(s) => serde_json::to_string(s).unwrap(),
         Kind::Slice(input, start, count) => {
             format!(
@@ -192,6 +204,12 @@ fn expression(e: &Expr, checked: bool, budget: &str) -> String {
         }
         Kind::Binary(_, a, b) if e.ty == Some(Type::String) => {
             format!("concatStrings(reserve, {}, {})", js(a), js(b))
+        }
+        Kind::Binary(op, a, b) if e.ty == Some(Type::F32) => {
+            format!("round32({} {op} {})", js(a), js(b))
+        }
+        Kind::Binary(op, a, b) if e.ty == Some(Type::F64) => {
+            format!("({} {op} {})", js(a), js(b))
         }
         Kind::Binary(op, a, b) if checked && matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
             bounded(format!("{} {op} {}", js(a), js(b)), e.ty.unwrap())
@@ -227,6 +245,10 @@ fn domain(name: &str, ty: Type) -> String {
         )
     } else if ty == Type::Bool {
         format!("typeof {name} === 'boolean'")
+    } else if ty == Type::F32 {
+        format!("typeof {name} === 'number' && Object.is(round32({name}), {name})")
+    } else if ty == Type::F64 {
+        format!("typeof {name} === 'number'")
     } else if ty == Type::String {
         format!("isScalarString({name})")
     } else {
@@ -244,9 +266,15 @@ pub fn emit(program: &Program) -> Result<String, Diagnostic> {
 }
 
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
-    program.reject_floats("JavaScript export")?;
     let _emit = crate::profile::span("web.emit");
     let mut out = String::new();
+    if program.first_f32.is_some() || program.first_f64.is_some() {
+        engine::reject_float_conversions(program, "JavaScript export")?;
+        out.push_str(include_str!("web/float.js"));
+        if program.first_f32.is_some() {
+            out.push_str(include_str!("web/f32.js"));
+        }
+    }
     values::helpers(program, &mut out);
     let (budget, fresh) = if program.first_string.is_some() {
         out.push_str(include_str!("web/string.js"));
