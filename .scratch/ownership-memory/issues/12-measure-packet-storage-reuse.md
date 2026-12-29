@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Reuse packet storage safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An intentionally incorrect byte or exit status prevents a performance comparison.
-- [ ] Record identical workload digests, timed samples and separate counts of copies, allocations, peak bytes and retained bytes.
+- [x] An intentionally incorrect byte or exit status prevents a performance comparison.
+- [x] Record identical workload digests, timed samples and separate counts of copies, allocations, peak bytes and retained bytes.
