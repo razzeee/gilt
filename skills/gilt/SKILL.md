@@ -1247,6 +1247,9 @@ byte offset to find the statement and check the reported value.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.
+In the `else` block of `buffer`, `reserve` or `append`, check `refusal()`
+for `1` on invalid size or overflow, `2` on insufficient budget and `3`
+on allocator failure.
 Run `gilt runtime examples/packet_reuse.gilt --backend c --out reply`
 and `./reply/program 1 17 42 91 8 9 0 | od -An -tu1`. Expect `42 17 59 0`.
 The reader retries with one padding byte after the budget refuses nine.

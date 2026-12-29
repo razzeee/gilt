@@ -361,6 +361,11 @@ impl Program<'_> {
         self.store("", "remaining");
     }
 
+    fn refusal(&mut self, at: usize, reason: u64) {
+        self.words.extend([CONSTANT, reason]);
+        self.store("", &format!("refusal{at}"));
+    }
+
     pub(super) fn storage(&mut self, op: &Storage, at: usize) -> Result<(), String> {
         match op {
             Storage::Budget(limit) => {
@@ -372,10 +377,12 @@ impl Program<'_> {
                 self.store(name, "len");
                 self.expr(cap, at)?;
                 self.store(name, "cap");
+                self.refusal(at, 1);
                 self.load(name, "len");
                 self.load(name, "cap");
                 self.words.extend([COMPARE, LE]);
                 let refused = self.branch(IF_FALSE);
+                self.refusal(at, 2);
                 self.load(name, "cap");
                 self.load("", "remaining");
                 self.words
@@ -383,6 +390,7 @@ impl Program<'_> {
                 self.store(name, "base");
                 self.load(name, "cap");
                 let empty = self.branch(IF_FALSE);
+                self.refusal(at, 3);
                 self.load(name, "cap");
                 self.words.extend([MAP_BYTES, 0]);
                 self.store(name, "base");
@@ -419,6 +427,7 @@ impl Program<'_> {
                     self.words.extend([CONSTANT, 1]);
                 }
                 self.store(name, "extra");
+                self.refusal(at, 1);
                 self.load(name, "extra");
                 self.words.extend([CONSTANT, u64::MAX]);
                 self.load(name, "len");
@@ -432,9 +441,11 @@ impl Program<'_> {
                 self.load(name, "need");
                 self.words.extend([COMPARE, LT]);
                 let fits = self.branch(IF_FALSE);
+                self.refusal(at, 2);
                 self.load(name, "need");
                 self.load("", "remaining");
                 self.words.extend([COMPARE, LE, IF_FALSE, refused]);
+                self.refusal(at, 3);
                 self.load(name, "need");
                 self.words.extend([MAP_BYTES, 0]);
                 self.store(name, "next");

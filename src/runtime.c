@@ -1044,19 +1044,21 @@ static void remove_item(uint8_t *data,U index,U new_len,U width) {
     uint8_t *dest=data+index*width;
     memmove(dest,dest+width,(new_len-index)*width);
 }
-static int reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
-    if(extra>UINT64_MAX-len) return 0;
+typedef enum { STORAGE_OK, STORAGE_RANGE, STORAGE_BUDGET, STORAGE_ALLOCATOR } StorageResult;
+static StorageResult reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
+    if(extra>UINT64_MAX-len) return STORAGE_RANGE;
     U need=len+extra;
-    if(need<=*cap) return 1;
-    if(need>*remaining || need>SIZE_MAX) return 0;
+    if(need<=*cap) return STORAGE_OK;
+    if(need>SIZE_MAX) return STORAGE_RANGE;
+    if(need>*remaining) return STORAGE_BUDGET;
     uint8_t *next=calloc(need,1);
-    if(!next) return 0;
+    if(!next) return STORAGE_ALLOCATOR;
     if(len) memcpy(next,*data,len);
     free(*data);
     *remaining=*remaining-need+*cap;
     *data=next;
     *cap=need;
-    return 1;
+    return STORAGE_OK;
 }
 #ifdef GILT_TABLES
 typedef struct { U **pages; size_t count; } Table;

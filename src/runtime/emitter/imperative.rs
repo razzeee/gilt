@@ -210,6 +210,7 @@ impl Program<'_> {
                 self.words.extend([LOAD, self.slots[name]]);
             }
             Expr::BufferSize(name, field) => self.load(name, field),
+            Expr::Refusal(site) => self.load("", &format!("refusal{site}")),
             _ if self.address(expr, at)? => self.words.extend([storage::READ_BYTE, 0]),
             Expr::Index(name, index, _) => {
                 self.expr(index, at)?;

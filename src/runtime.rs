@@ -22,6 +22,7 @@ enum Expr {
     BufferIndex(String, Box<Expr>),
     ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
+    Refusal(usize),
     Offset(Box<Expr>, String, Box<IndexSite>),
     Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
@@ -93,6 +94,7 @@ impl Expr {
                 write!(f, "*{stride}+{offset},{})", kind.width())
             }
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
+            Self::Refusal(at) => write!(f, "((U)refusal_{at})"),
             Self::Offset(_, name, site) => {
                 let (base, limit, root, borrow, inputs) = match site.bound {
                     IndexBound::Slice => (
@@ -533,6 +535,7 @@ struct Parser<'a> {
     deadlines: BTreeSet<String>,
     bytes: BTreeSet<String>,
     budget: bool,
+    refusal: Option<usize>,
     buffers: Vec<String>,
     records: BTreeMap<String, lists::Record>,
     string_keys: BTreeMap<String, usize>,
@@ -833,6 +836,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         deadlines: BTreeSet::new(),
         bytes: BTreeSet::new(),
         budget: false,
+        refusal: None,
         buffers: Vec::new(),
         records: BTreeMap::new(),
         string_keys: BTreeMap::new(),
@@ -982,6 +986,7 @@ pub(crate) fn reserved_variable(name: &str) -> bool {
 
 enum Binding<'a> {
     Condition(Selector),
+    Growth,
     Buffer(&'a str),
     Snapshot(&'a str, &'a str),
 }
@@ -1266,7 +1271,13 @@ impl Parser<'_> {
             self.narrow(selector, false);
         }
         let no = if self.eat("else") {
-            Some(self.block()?)
+            let outer = self.refusal;
+            if matches!(binding, Some(Binding::Buffer(_) | Binding::Growth)) {
+                self.refusal = Some(at);
+            }
+            let block = self.block()?;
+            self.refusal = outer;
+            Some(block)
         } else {
             None
         };
@@ -1385,7 +1396,7 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
                 Step::Buffer,
             ));
         }
-        let (yes, no) = self.branches(at, None)?;
+        let (yes, no) = self.branches(at, Some(Binding::Growth))?;
         let no = no.ok_or_else(|| self.error("expected `else` for buffer growth failure"))?;
         let (prepare, extra, append) = if op == lists::Operation::Append {
             (
@@ -1398,7 +1409,8 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         };
         let code = format!(
             "{{{prepare}
-if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
+StorageResult refusal_{at}=reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining);
+if(refusal_{at}==STORAGE_OK) {{
     {append}
     {}
 }} else {} }}",
@@ -1867,8 +1879,11 @@ Walk tree=walk({i}ULL);
                 let code = format!(
                     "{{U len_{name}={len}; U cap_{name}={cap};
 uint8_t *v_{name}=NULL;
-if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
-   (!cap_{name} || (v_{name}=calloc(cap_{name},1)))) {{
+StorageResult refusal_{at}=STORAGE_OK;
+if(len_{name}>cap_{name} || cap_{name}>SIZE_MAX) refusal_{at}=STORAGE_RANGE;
+else if(cap_{name}>remaining) refusal_{at}=STORAGE_BUDGET;
+else if(cap_{name} && !(v_{name}=calloc(cap_{name},1))) refusal_{at}=STORAGE_ALLOCATOR;
+if(refusal_{at}==STORAGE_OK) {{
     remaining-=cap_{name};
     {init}
     {}
@@ -2838,6 +2853,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(Expr::Number(self.number()?));
         }
         let op = self.peek().to_owned();
+        if op == "refusal" && self.tokens[self.i + 1].text == "(" {
+            let at = self
+                .refusal
+                .ok_or_else(|| self.error("refusal() requires a buffer failure block"))?;
+            self.i += 2;
+            self.expect(")")?;
+            return Ok(Expr::Refusal(at));
+        }
         if matches!(op.as_str(), "len" | "capacity") && self.tokens[self.i + 1].text == "(" {
             self.i += 2;
             let name = self.peek().to_owned();

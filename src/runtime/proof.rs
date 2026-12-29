@@ -337,6 +337,7 @@ impl Proof {
             Expr::BufferIndex(..)
             | Expr::ListField(..)
             | Expr::BufferSize(..)
+            | Expr::Refusal(_)
             | Expr::Call(..)
             | Expr::Length
             | Expr::Transfer(..)

@@ -144,6 +144,10 @@ evaluates each size once. The success block owns `b` and can read and write
 zero-initialized bytes at indices below `length`. Zero capacity needs no
 allocation. Creation takes the `else` branch if length exceeds capacity,
 capacity exceeds the remaining budget or the allocator refuses the request.
+In the `else` block of `buffer`, `reserve` or `append`, `refusal()` returns
+`1` for an invalid size or overflow, `2` for insufficient budget and `3`
+for allocator failure. The innermost failure block determines the result.
+Handling a refusal writes nothing unless the program requests output.
 Block exit and `return;` release the current owner's allocation and restore
 its budget. A terminating trap exits the process without unwinding blocks.
 Parallel file loops cannot create, move or resize buffers. Dynamic buffers require

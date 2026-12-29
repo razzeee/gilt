@@ -345,6 +345,65 @@ fn live_packet_header_blocks_growth_into_spare_capacity_on_either_owner() {
 }
 
 #[test]
+fn refusal_requires_a_buffer_failure_block() {
+    for source in [
+        "program { print(refusal()); }",
+        "program { budget(1); buffer b[1,1] { print(refusal()); } else {} }",
+        "program { budget(1); buffer b[2,1] {} else {} print(refusal()); }",
+    ] {
+        let error = gilt::runtime::emit(source).unwrap_err();
+        assert_eq!(&source[error.start..error.end], "refusal");
+        assert!(error.message.contains("failure block"), "{error:?}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn refusal_distinguishes_size_budget_and_nested_retry_on_both_backends() {
+    let dir = build_both(
+        "program { budget(4);
+        buffer bad[3,2] {} else {
+            print(refusal());
+            buffer large[0,5] {} else { print(refusal()); }
+            print(refusal());
+        }
+        buffer b[1,1] {
+            b[0]=42;
+            reserve(b,18446744073709551615) {} else { print(refusal()); }
+            reserve(b,3) {} else { print(refusal()); }
+            append(b,7) { print(b[0]); print(b[1]); } else { print(refusal()); }
+            append(b,9) {} else { print(refusal()); }
+        } else { return; }
+    }",
+    );
+    for backend in ["out", "direct"] {
+        let run = Command::new(dir.path().join(backend).join("program"))
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert!(run.stderr.is_empty(), "{run:?}");
+        assert_eq!(run.stdout, b"1\n2\n1\n1\n2\n42\n7\n2\n");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn allocator_refusal_is_distinct_and_allows_retry() {
+    let dir = build(
+        "budget(4);
+        buffer b[1,1] { reserve(b,1) {} else { print(refusal()); } } else { print(refusal()); }
+        buffer retry[4,4] { print(capacity(retry)); } else { print(refusal()); }",
+    );
+    count_releases(
+        &dir,
+        &[
+            ("0", "1", "3\n4\n", "2 1 1\n"),
+            ("0", "2", "3\n4\n", "3 2 2\n"),
+        ],
+    );
+}
+
+#[test]
 fn bounded_buffer_checks_length_even_with_spare_capacity() {
     let dir = build(
         r#"budget(4);
