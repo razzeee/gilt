@@ -1,0 +1,68 @@
+program {
+    record Item { sku: u64, count: u8 }
+    budget(45);
+    map<Item> stock[3] by sku {
+        let remaining = arg(1);
+        let op = 2;
+        while remaining > 0 {
+            let key = arg(op + 1);
+            let amount = arg(op + 2);
+            let increase = arg_is(op, "increase");
+            let decrease = arg_is(op, "decrease");
+            assert(arg_is(op, "add") || arg_is(op, "lookup") || arg_is(op, "remove") || increase || decrease);
+            if arg_is(op, "add") {
+                lookup(stock, key) as existing {
+                    write("duplicate");
+                } else {
+                    if len(stock) == 3 {
+                        write("full");
+                    } else {
+                        if amount > 255 {
+                            write("overflow");
+                        } else {
+                            insert(stock, Item { sku: key, count: amount }) {
+                                write("added");
+                            } else { write("unavailable"); }
+                        }
+                    }
+                }
+            }
+            if arg_is(op, "lookup") {
+                lookup(stock, key) as item { write(item.count); } else { write("missing"); }
+            }
+            if arg_is(op, "remove") {
+                remove(stock, key) as old { write("removed"); } else { write("missing"); }
+            }
+            if increase || decrease {
+                lookup(stock, key) as item {
+                    if increase && amount > 255 - item.count {
+                        write("overflow");
+                    } else {
+                        if decrease && amount > item.count {
+                            write("underflow");
+                        } else {
+                            let next = item.count;
+                            if increase { next = next + amount; } else { next = next - amount; }
+                            replace(stock, Item { sku: key, count: next }) as old {
+                                write("adjusted");
+                            } else { assert(0); }
+                        }
+                    }
+                } else { write("missing"); }
+            }
+            write(" ");
+            write(capacity(stock));
+            let i = 0;
+            while i < len(stock) {
+                write(" ");
+                write(stock[i].sku);
+                write(":");
+                write(stock[i].count);
+                i = i + 1;
+            }
+            print("");
+            remaining = remaining - 1;
+            op = op + 3;
+        }
+    }
+}
