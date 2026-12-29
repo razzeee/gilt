@@ -42,7 +42,7 @@ class LinuxInstall(unittest.TestCase):
         self.destination = self.prefix / self.name
         self.archive = self.root / (self.name + ".tar.gz")
 
-    def package(self, extra=None, minimum="2.17", size=None, compiler=None):
+    def package(self, extra=None, minimum="2.17", size=None, compiler=None, seed=None):
         if compiler is None:
             compiler = f"""#!/bin/sh
 case "$1" in
@@ -65,6 +65,8 @@ esac
                     package.addfile(member)
                 else:
                     data = compiler if name == "gilt" else b"sample"
+                    if name == "bootstrap/gilt" and seed is not None:
+                        data = seed
                     member.size = len(data)
                     member.mode = 0o755 if name in {"gilt", "bootstrap/gilt"} else 0o644
                     entries[name] = dict(type="file", mode=member.mode, size=len(data),
@@ -118,6 +120,49 @@ esac
     def succeed(self, *options):
         result = self.verify(*options)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    trial_seed = b"""#!/bin/sh
+set -eu
+test "$1" = bootstrap
+mkdir "$2"
+cat > "$2/gilt-driver" <<'EOF'
+#!/bin/sh
+test "$1" = samples && test -f "$2" && echo 'examples passed: 1'
+EOF
+chmod +x "$2/gilt-driver"
+"""
+
+    def test_trial_leaves_same_version_active_and_project_untouched(self):
+        self.package()
+        self.succeed()
+        self.succeed("--activate")
+        active = self.prefix / "gilt"
+        before = active.lstat()
+        self.package(seed=self.trial_seed)
+        result = self.verify("--trial")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        trial = self.prefix / ("trial-" + self.name)
+        driver = trial / "stage/gilt-driver"
+        self.assertEqual(result.stdout.splitlines()[-1], str(driver))
+        self.assertEqual(subprocess.check_output([driver, "samples", trial / "unions.gilt"]),
+                         b"examples passed: 1\n")
+        self.assertNotEqual(self.verify("--trial").returncode, 0)
+        self.assertEqual(active.lstat(), before)
+        self.active(self.version)
+        self.assertEqual(self.keep.read_bytes(), b"trusted")
+
+    def test_failed_trial_never_publishes_a_stage(self):
+        for fault, reason in [
+            (b"exit 1", "trial bootstrap failed"),
+            (b'printf "#!/bin/sh\\necho wrong\\n" > "$2/gilt-driver"', "trial sample failed"),
+            (b'ln -s missing "$2/gilt"', "unexpected installed shell"),
+        ]:
+            with self.subTest(fault=fault):
+                self.package(seed=self.trial_seed + fault)
+                result = self.verify("--trial")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(list(self.prefix.iterdir()), [self.keep])
 
     def hosts(self, *options, script=Path(__file__).with_name("release_hosts.py")):
         return subprocess.run([

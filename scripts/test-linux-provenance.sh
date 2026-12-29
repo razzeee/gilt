@@ -35,6 +35,14 @@ diff -r "$manual/$name" "$prefix/$name"
 "$manual/$name/gilt" --version
 verify --prefix "$prefix" --activate
 "$prefix/gilt" --version
+previous=$(readlink "$prefix/gilt")
+verify --prefix "$prefix" --trial
+trial="$prefix/trial-$name"
+"$trial/gilt" skills | cmp - skills/gilt/SKILL.md
+"$trial/stage/gilt-driver" samples "$trial/unions.gilt" | grep -Fx 'examples passed: 1'
+test "$(readlink "$prefix/gilt")" = "$previous"
+"$prefix/gilt" samples "$trial/unions.gilt" | grep -F '1 tests passed'
+diff -r "$manual/$name/bootstrap" "$trial/bootstrap"
 
 reject() {
     if verify "${@:2}" >"$work/error" 2>&1; then
@@ -50,6 +58,8 @@ printf 'gilt %s\n' "$(cat "$work/other.pub")" > "$work/allowed_signers"
 reject "publisher signature verification failed"
 mkdir -m 700 "$work/rejected"
 reject "publisher signature verification failed" --prefix "$work/rejected"
+reject "publisher signature verification failed" --prefix "$work/rejected" --trial
+test ! -e "$work/rejected/trial-$name"
 test ! -e "$work/rejected/$name"
 mv "$work/trusted" "$work/allowed_signers"
 revision=0000000000000000000000000000000000000000 reject "revision mismatch"

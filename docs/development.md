@@ -95,6 +95,63 @@ copy of gilt. The separate `check` job builds the Rust reference, runs the
 comparison tests and checks generation with `python3 bootstrap/generate.py
 target/debug/gilt --check`. Both jobs must pass.
 
+### Try the standalone Linux compiler
+
+The trial uses the same GNU/Linux x86-64 archive as the production compiler.
+Follow the [signed download instructions](../README.md#package-the-linux-compiler) to obtain the
+trusted verifier, manifest checker, allowed signers and expected revision.
+Keep the previous compiler installed. You can reinstall it in a separate
+prefix with its own signed archive and revision, without `--trial`.
+
+Use Python 3.11 or later, OpenSSH `ssh-keygen` with `-Y verify`, glibc
+at least as new as the manifest requires and a filesystem that supports
+`renameat2` without replacement. Put GCC, binutils, GNU coreutils, sed,
+`cmp` and Z3 on a trusted `PATH`. The seed also needs `/bin/sh` and libc
+development files. Allow space for the archive, extraction, temporary C
+builds and final stage. No Rust toolchain or network access is required.
+
+Set `PREVIOUS` to the absolute path of your current compiler. Use a new
+private directory outside your projects, without symlinks in its path.
+Stop if any command fails.
+
+```sh
+previous=${PREVIOUS:?set the previous compiler path}
+"$previous" --version
+prefix=$(mktemp -d "$HOME/gilt-trial.XXXXXXXX")
+python3 scripts/verify_linux.py "${ARCHIVE:?set the signed archive path}" \
+  --allowed-signers ./allowed_signers --revision "${EXPECTED_REVISION:?}" \
+  --host x86_64-unknown-linux-gnu --prefix "$prefix" --trial
+trial="$prefix/trial-$(basename "$ARCHIVE" .tar.gz)"
+"$trial/gilt" skills
+"$trial/stage/gilt-driver" build --list-targets
+"$trial/stage/gilt-driver" samples "$trial/unions.gilt"
+"$previous" samples "$trial/unions.gilt"
+```
+
+The installer verifies the archive, builds the C stage, proves the scanner
+rules and checks the bundled example before publishing the directory. The
+signature covers the archive. Your local tools build the stage. Expect
+`examples passed: 1` from the stage and `1 tests passed` from the previous
+compiler. Each runs one example. Use `prove` with Z3 for a universal check.
+
+Only the explicit `stage/gilt-driver` path selects the trial. Its sibling
+tools must stay together. The top-level `gilt` provides the production
+commands and bundled guidance. The stage lacks `skills`, static and shared
+library builds and full production command coverage. Web and Wasm execution
+need Node.js. Wasm builds also need Clang with wasm32 and multivalue support
+and `wasm-ld`. See [how to compare an installed stage](#compare-an-installed-stage).
+
+To roll back, resume using `"$previous"` as in the last command. No project,
+shell or active launcher change is necessary. Use copies for edits and new
+output directories for builds. Discard only the private trial directory
+when finished. `--activate` and `--remove` manage production installations.
+
+Run the Rust-free cycle above separately from the
+[pinned comparison](#compare-an-installed-stage) with `STAGE="$trial/stage"`.
+A local trial cannot qualify a clean host. Keep the current default until
+the required inventory, independent comparisons and Rust-free job pass and
+maintainers review performance and external dependencies.
+
 ### Check an installed Linux compiler offline
 
 Use the production GNU/Linux x86-64 package. Check `runtime` in its manifest
