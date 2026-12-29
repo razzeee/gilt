@@ -49,6 +49,35 @@ the trusted workflow. A failed decision raises `ValueError`. Stop on any error.
 4. `require_publication` also requires `provenance` to pass offline
    verification of GitHub artifact attestations for the tested bytes.
 
+## Reference checks
+
+Ordinary pushes and pull requests run the C seed, smoke and standalone
+tests. Invoke [Rust reference](../.github/workflows/reference.yml) separately
+for every release and host default promotion. The native platform workflows
+still run on `native-builds` and by manual dispatch.
+
+The reference workflow builds both compilers at the same revision. To
+repeat the comparison locally with a fresh output directory, run:
+
+```sh
+cargo build --locked --bin gilt
+scripts/dev build ./stage
+python3 scripts/check_reference.py target/debug/gilt ./stage/gilt-driver
+```
+
+Both compilers must match the reviewed results for the repaired identity,
+every byte witness, arithmetic failures, a vacuous contract and input limits.
+The alpha exception `unsupported exhaustive domain` covers only exhaustive
+checking of `Option<u8>` identity. Rust verifies 257 inputs. The standalone
+compiler must report `unsupported-domain` and an inconclusive function.
+
+Only record `rust_reference` as passed after the entire workflow succeeds.
+Repeat the comparison with the installed candidate. Bind its `differences`
+to the `compatibility` result as a tuple. A checkout run alone cannot
+qualify an archive. Before default promotion, call `require_promotion_checks`
+with fresh results for that host and candidate. It rejects every difference,
+including the alpha exception. These checks do not authorize a default change.
+
 ## Pending external prerequisites
 
 - Repository administrators must designate reviewers and tag creators,

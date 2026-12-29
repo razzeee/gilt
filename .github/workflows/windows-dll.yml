@@ -2,7 +2,7 @@ name: Windows x86-64 DLL
 
 on:
   push:
-    branches: [main, native-builds]
+    branches: [native-builds]
   workflow_dispatch:
 
 permissions:
