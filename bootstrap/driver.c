@@ -4,11 +4,14 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <poll.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/pidfd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -294,6 +297,34 @@ static int replace(const char *source, int original, int formatted) {
     return 0;
 }
 
+static int external(char **args, int input, int output, unsigned seconds) {
+    int errors = memfd_create("errors", MFD_CLOEXEC);
+    posix_spawn_file_actions_t actions;
+    if (errors < 0 || lseek(input, 0, SEEK_SET) < 0 ||
+        posix_spawn_file_actions_init(&actions) ||
+        posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) ||
+        posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) ||
+        posix_spawn_file_actions_adddup2(&actions, errors, STDERR_FILENO) ||
+        posix_spawn_file_actions_addclosefrom_np(&actions, 3))
+        fail("cannot prepare external command");
+    pid_t pid;
+    int rc = posix_spawnp(&pid, args[0], &actions, NULL, args, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (!rc) {
+        struct pollfd child = {.fd = pidfd_open(pid, 0), .events = POLLIN};
+        int ready = child.fd < 0 ? -1 : poll(&child, 1, seconds * 1000);
+        if (ready <= 0) kill(pid, SIGKILL);
+        if (child.fd >= 0) close(child.fd);
+        int status;
+        if (waitpid(pid, &status, 0) < 0) fail("cannot wait for external command");
+        if (!ready || (WIFEXITED(status) && WEXITSTATUS(status) == 124)) rc = 124;
+        else if (ready < 0 || !WIFEXITED(status) || WEXITSTATUS(status) ||
+                 lseek(errors, 0, SEEK_END) != 0) rc = 1;
+    } else rc = rc == ENOENT ? 127 : 126;
+    close(errors);
+    return rc;
+}
+
 static int run(const char *root, char **args, int output, unsigned seconds) {
     char path[PATH_MAX];
     if (snprintf(path, sizeof path, "%s/%s", root, args[0]) >= (int)sizeof path)
@@ -378,7 +409,30 @@ int main(int argc, char **argv) {
         }
         int index, other;
         int regular = sscanf(line, "regular %31s", state) == 1;
-        if (sscanf(line, "ancestors %31s %d %31s %31s", state, &index, manifest, boundary) == 4) {
+        unsigned timeout;
+        char name[64], fallback[64], option[64];
+        if (sscanf(line, "external %31s %d %d %u %63s %63s %63s", state, &index, &other,
+                   &timeout, name, fallback, option) == 7) {
+            if (index < 0 || index >= buffers || other < 0 || other >= buffers || index == other ||
+                ftruncate(files[other], 0) || lseek(files[other], 0, SEEK_SET) < 0)
+                fail("invalid external command");
+            char *tool = getenv(name);
+            char *args[] = {tool && *tool ? tool : fallback, option, NULL};
+            code = external(args, files[index], files[other], timeout);
+        } else if (sscanf(line, "resource %31s %d %63s", state, &index, name) == 3) {
+            char path[PATH_MAX];
+            if (index < 0 || index >= buffers ||
+                snprintf(path, sizeof path, "%s/%s", root, name) >= (int)sizeof path)
+                fail("invalid resource");
+            code = load(path, files[index]);
+        } else if (sscanf(line, "review %31s %d %d", state, &index, &other) == 3) {
+            if (index < 2 || index >= argc || other < 0 || other >= buffers)
+                fail("invalid review request");
+            struct stat a, b;
+            code = 3;
+            if (!stat(source, &a) && !stat(argv[index], &b))
+                code = a.st_dev == b.st_dev && a.st_ino == b.st_ino ? 2 : load(argv[index], files[other]);
+        } else if (sscanf(line, "ancestors %31s %d %31s %31s", state, &index, manifest, boundary) == 4) {
             if (index < 0 || index >= argc) fail("invalid path argument");
             code = ancestors(index ? argv[index] : ".", manifest, boundary, selection, parent, files[1]);
         } else if (sscanf(line, "manifest %31s %d", state, &index) == 2) {

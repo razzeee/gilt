@@ -1230,6 +1230,20 @@ To run just the seven named examples without a shell or Z3, use
 `examples passed: 7`. A failed example exits with status 1 and reports
 the test name and byte range.
 
+To prove the file without a shell, put `z3` on `PATH` or set `GILT_Z3`
+to its executable, then run:
+
+```sh
+second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json --json
+second/gilt-driver prove examples/broken.proof --json
+```
+
+The first command checks the reviewed contracts and reports 15 solver
+checks. The second exits with status 2 after replaying `x=255` and
+identifies `(x + 1)` as the failing expression. A timeout, an unknown
+answer, a solver error or a failed replay leaves the proof `incomplete`
+with no confirmed input. Use `second/gilt prove` for `--modular`.
+
 To format a single `.gilt` or `.proof` file without a shell, run:
 
 ```sh
