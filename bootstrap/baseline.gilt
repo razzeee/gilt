@@ -8,6 +8,8 @@ program {
     let changes = arg_is(2,"changes");
     let manifest = arg_is(2,"manifest") || mappings || failed || policy || workspace;
     let decode = arg_is(2,"decode");
+    let certificate = arg_is(2,"certificate");
+    let evidence = decode && arg_is(3,"certificate");
     let ascii = decode && (arg_is(3,"contracts") || arg_is(3,"changes"));
     let target[4096];
     let n = 0;
@@ -49,8 +51,13 @@ program {
                                     else { emit(224+c/4096); emit(128+(c/64)%64); }
                                     c = 128+c%64;
                                 }
-                            } else { assert(c == 47 || c == 92 || c == 34); }
+                            } else {
+                                if evidence && c == 110 { c = 10; }
+                                else { assert(c == 47 || c == 92 || c == 34); }
+                            }
+                            if evidence && c == 10 { emit(92); c = 110; }
                         }
+                        if evidence { assert(c != 34 && c != 92); }
                         assert(c >= 32 && (ascii == 0 || c < 127));
                         emit(c);
                     }
@@ -115,7 +122,7 @@ program {
                                     assert(token == 58);
                                     state = need_value;
                                 } else {
-                                    if manifest && (token == 116 || token == 102 || token == 110) {
+                                    if (manifest || certificate) && (token == 116 || token == 102 || token == 110) {
                                         if token == 102 {
                                             assert(byte(pos) == 97 && byte(pos+1) == 108 && byte(pos+2) == 115 && byte(pos+3) == 101);
                                             pos = pos + 4;
@@ -178,6 +185,63 @@ program {
             }
             assert(state == complete && depth == 0);
             let node = child[0];
+            if certificate {
+                assert(node && byte(value[node]) == object);
+                let owner = node;
+                let item = child[node];
+                while item || owner != node {
+                    if item == 0 {
+                        print("}");
+                        item = sibling[owner];
+                        owner = node;
+                    } else {
+                        let p = key[item];
+                        while byte(p) {
+                            let c = byte(p);
+                            assert(c == 95 || (c >= 97 && c <= 122) || (c >= 48 && c <= 57));
+                            emit(c); p = p+1;
+                        }
+                        emit(32);
+                        p = value[item];
+                        let tag = byte(p);
+                        if tag == object {
+                            assert(owner == node);
+                            print("{");
+                            owner = item;
+                            item = child[item];
+                        } else {
+                            if tag == array {
+                                assert(owner == node);
+                                print("[");
+                                let elem = child[item];
+                                while elem {
+                                    p = value[elem];
+                                    if byte(p) == quote {
+                                        emit(quote); p = p+1;
+                                        while byte(p) { emit(byte(p)); p = p+1; }
+                                        emit(10);
+                                    } else {
+                                        assert(byte(p) == 116 || byte(p) == 102);
+                                        print(byte(p) == 116);
+                                    }
+                                    elem = sibling[elem];
+                                }
+                                print("]");
+                            } else {
+                                assert(tag == quote || tag == 49);
+                                emit(tag);
+                                if tag == quote {
+                                    p = p+1;
+                                    while byte(p) { emit(byte(p)); p = p+1; }
+                                }
+                                emit(10);
+                            }
+                            item = sibling[item];
+                        }
+                    }
+                }
+                node = 0;
+            }
             if lookup || keys {
                 assert(node && byte(value[node]) == object);
                 let item = child[node];

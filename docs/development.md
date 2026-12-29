@@ -235,6 +235,29 @@ installed `gilt --help`. Review changes to the pinned revision and expected
 results independently. Any failing or untested production requirement
 blocks a default switch.
 
+To check the inventory for a decision, add `--require shell_retirement`
+or `--require default_promotion` to the comparison command. Exit 1 means
+that a required case failed or remains untested. `blocking` lists those
+cases for both decisions. Shell retirement covers the shared commands
+and standalone workflows. Default promotion covers the pinned production
+commands, targets and rejections. Neither check establishes that a stage
+runs without Rust or the old driver. Check that separately on relocated
+C and direct installations.
+
+`reviewed_tests` links each measured entry to its exact comparison and
+ticket. For a gap, look up its group and entry in `follow_up`, then use
+the fixture and expected observations in `checks`. For example,
+`test [PATH] --exact ID --show-output --jsonl` needs the selected test's
+ID, its output and the final stream summary. Running without `--show-output`
+leaves this entry open. The boundary comparison also leaves the repair,
+arithmetic errors and project file selection untested. In a project,
+`check --json FILE` checks types and `check FILE --json` checks every
+input in a supported finite domain.
+Review the inventory and the separate coverage list in
+`scripts/installed_coverage.py` together whenever the command set changes.
+The comparison rejects entries missing from either list and disagreements
+about which production cases block shell retirement.
+
 ### Check scalar support before publication
 
 On Linux x86-64, run the current production compiler and a relocated stage
