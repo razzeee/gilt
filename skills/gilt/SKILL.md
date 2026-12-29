@@ -1034,9 +1034,15 @@ for three more bytes. `append(b,42) {} else { return; }` adds one byte.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.
-Use fixed buffers for `--verify`. On Linux x86-64, `--backend direct`
-supports slices of either fixed or growable buffers, including conditional
-selection. Use C for nested views, slice reassignment, `copy` and `truncate`.
+Run `gilt runtime examples/packet_reuse.gilt --backend c --out reply`
+and `./reply/program 1 17 42 91 8 9 0 | od -An -tu1`. Expect `42 17 59 0`.
+The reader retries with one padding byte after the budget refuses nine.
+On Linux x86-64, `--backend direct` also runs this reader. It supports
+conditional slices of fixed and growable buffers. Use fixed `bytes` for
+`--verify`. Use C for nested views, slice reassignment, `copy` and
+`truncate`. The installed standalone runtime accepts fixed `u64` arrays
+on both backends. It rejects `bytes`, `slice`, `budget` and `--verify`.
+These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
 --backend c --out inventory` with the Cargo compiler. Declare a record

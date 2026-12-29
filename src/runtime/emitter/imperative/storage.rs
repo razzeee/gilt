@@ -30,7 +30,7 @@ pub(super) fn has_slices(block: &Block) -> bool {
     })
 }
 
-impl Program {
+impl Program<'_> {
     fn store(&mut self, name: &str, field: &str) {
         let next = self.slots.len() as u64;
         let slot = *self.slots.entry(format!("{name}.{field}")).or_insert(next);
@@ -178,7 +178,7 @@ impl Program {
             name, owner, at, ..
         } = slice;
         if self.views.contains_key(owner) {
-            return Err(format!("direct: unsupported nested slice at byte {at}"));
+            return Err(self.unsupported("nested slice", *at));
         }
         if self.owners.contains(owner) {
             self.load(owner, "base");
@@ -220,7 +220,7 @@ impl Program {
         self.store(name, "end");
         for (view, reader, message) in &slice.disjoint {
             if reader != view {
-                return Err(format!("direct: unsupported derived slice at byte {at}"));
+                return Err(self.unsupported("derived slice", *at));
             }
             self.load(name, "base");
             self.load(view, "base");

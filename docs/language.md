@@ -179,6 +179,34 @@ same owner with its original bytes, length and capacity.
 with the same length and capacity. Both capacities count against the budget.
 If the request fails, the `else` block can still use `b`.
 
+### Choose a compiler for packet storage
+
+The production compiler built with Cargo checks ownership in ordinary and
+verified builds. Its C backend supports fixed `bytes`, shared and exclusive
+slices, conditional selection, reassignment and dynamic storage. Use
+`--verify` for fixed ranges and selection. It rejects slice reassignment
+and allocation. On Linux x86-64, both C and direct builds can run the
+packet reader below.
+
+The installed standalone compiler accepts `let a[2];` for a fixed array
+of `u64` values. Neither its C nor its direct runtime accepts `bytes`,
+`slice` or `budget`. Its `runtime` command has no `--verify` option.
+Both compilers accept `.gilt` and legacy `.proof` files.
+
+Run the [packet reader](../examples/packet_reuse.gilt) from the repository
+root with the Cargo compiler:
+
+```sh
+gilt runtime examples/packet_reuse.gilt --backend c --out reply
+./reply/program 1 17 42 91 8 9 0 | od -An -tu1
+```
+
+The reply is `42 17 59 0`. The first argument selects the left header.
+After the last read the program moves its owner, appends the checksum
+and requests nine padding bytes. The eleven-byte budget cannot cover the
+old and new allocations, so the reader retries with one byte of padding.
+Change `1` to `0` to select the right header and get `8 91 99 0`.
+
 ### Bounded lists of records
 
 Run `gilt runtime examples/inventory-list.gilt --backend c --out inventory`

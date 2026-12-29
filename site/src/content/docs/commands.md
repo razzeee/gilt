@@ -2241,6 +2241,30 @@ six bytes during the copy: two for the old buffer and four for the new one.
 The failed request leaves the length at two. Appending one byte fits the
 five-byte budget. Truncation keeps the new capacity of three.
 
+### Reuse a packet after its last read
+
+Run these commands from the repository root with the Cargo compiler:
+
+```sh
+gilt runtime examples/packet_reuse.gilt --backend c --out reply
+./reply/program 1 17 42 91 8 9 0 | od -An -tu1
+./reply/program 0 17 42 91 8 9 0 | od -An -tu1
+```
+
+The first run prints `42 17 59 0`. The second prints `8 91 99 0`.
+The reader reverses the selected header and appends the sum modulo 256.
+Nine padding bytes exceed the budget, so it retries with one zero byte.
+
+Insert `left[0] = 0;` just before `let id = header[1];` in a copy of the
+example. The compiler and editor highlight `left`. The message gives
+the byte offsets of the borrow and the later read. Move the write just
+after the read to end the conflict.
+
+The same commands accept a copy named `packet.proof`. The Cargo compiler
+rejects `budget` with `--verify` on both backends. The installed
+standalone compiler rejects `budget` on both backends. Its runtime accepts
+fixed `u64` arrays and has no byte slices or source proofs.
+
 ### Keep inventory items in order
 
 Run the list example from the repository with the Cargo compiler:

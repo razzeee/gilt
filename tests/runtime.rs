@@ -724,6 +724,20 @@ fn selected_slice_follows_shared_ancestors_in_a_deep_chain() {
 }
 
 #[test]
+fn direct_rejects_the_nested_owner_in_a_selected_slice() {
+    let source = "program { bytes a[1]; bytes b[1]; // café 📦
+        slice shared parent=a[0,1] {
+            slice shared s=if arg(1) { b[0,1] } else { parent[0,1] } { emit(s[0]); }
+        }
+    }";
+    let at = source.find("parent[").unwrap();
+    assert_eq!(
+        gilt::runtime::direct_runtime(source).unwrap_err(),
+        format!("direct: unsupported nested slice at bytes {at}..{}: parent", at + 6)
+    );
+}
+
+#[test]
 fn selected_slice_protects_each_owner_through_reassignment_and_joins() {
     for (initial, change) in [
         ("if i { a[0,1] } else { b[1,1] }", ""),

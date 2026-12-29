@@ -36,6 +36,7 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
         RUNTIME
     };
     let mut program = Program {
+        source,
         words: vec![entry, 0, 0],
         slots: BTreeMap::new(),
         arrays: BTreeMap::new(),
@@ -55,7 +56,8 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     super::emit(program.words, None)
 }
 
-struct Program {
+struct Program<'a> {
+    source: &'a str,
     words: Vec<u64>,
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
@@ -67,7 +69,13 @@ struct Program {
     returns: bool,
 }
 
-impl Program {
+impl Program<'_> {
+    fn unsupported(&self, kind: &str, at: usize) -> String {
+        let operation = crate::runtime::operation_at(self.source, at);
+        let end = at + operation.len();
+        format!("direct: unsupported {kind} at bytes {at}..{end}: {operation}")
+    }
+
     fn operand(&mut self, operand: Operand<&Expr>) -> Result<(), String> {
         self.expr(operand.value, operand.at)?;
         if let Some(check) = operand.check {
@@ -179,11 +187,7 @@ impl Program {
                     }
                     self.words.extend([LABEL, end]);
                 }
-                _ => {
-                    return Err(format!(
-                        "direct: unsupported runtime statement at byte {at}"
-                    ));
-                }
+                _ => return Err(self.unsupported("runtime statement", *at)),
             }
         }
         while self.owners.len() > outer {
