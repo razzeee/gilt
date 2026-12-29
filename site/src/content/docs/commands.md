@@ -2328,7 +2328,7 @@ single scalar `é` has count 4. The map preserves both spellings.
 | --- | --- | --- |
 | Cargo compiler, native C | Spawn, yield, join, cancel, bounded channels and scoped HTTP GET | Runtime checks only. The default worker is cooperative. HTTP uses a separate host pool. |
 | Cargo compiler, direct native | Serial runtime subset | Rejects `scope` as an unsupported statement. |
-| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task programs. C can exit with status 2 without a message. Direct identifies the first unsupported token. |
+| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task scopes with status 2 and identify the unsupported token and its byte range. |
 | Cargo web build and `gilt-web`, browser | Query validation, decoding and pure publication decisions | JavaScript schedules replies and requests abort. Neither browser nor Wasm builds run native task scopes. |
 
 Use the Cargo compiler's `gilt lsp` to check a `program` while editing.
