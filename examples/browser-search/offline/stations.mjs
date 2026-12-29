@@ -43,6 +43,7 @@ export function mount(root, request = localSource()) {
     else if (error) notice = 'Search failed. Retry the search.';
     else if (!results.length) notice = 'No stations found.';
     else notice = results.length === 1 ? '1 station found.' : `${results.length} stations found.`;
+    if (!active && root.activeElement === nodes.stop) nodes.query.focus();
     render(nodes, {
       results: results.length ? results : empty,
       notice, stop: !active, retry: !error && !canceled
