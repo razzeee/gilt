@@ -110,6 +110,8 @@ fn malformed_utf8_reports_the_original_lead_byte_without_echoing_input() {
 #[test]
 fn stream_effects_require_explicit_native_bindings() {
     let source = "program { import std.v1.stream; let done=stream.flush(); assert(done.ok); }";
+    let error = gilt::runtime::verify(source).unwrap_err();
+    assert_eq!(&source[error.start..error.end], "stream.flush()");
     assert!(
         gilt::runtime::verify(source)
             .unwrap_err()

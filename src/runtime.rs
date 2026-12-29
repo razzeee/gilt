@@ -24,7 +24,7 @@ enum Expr {
     Offset(Box<Expr>, String, std::ops::Range<usize>),
     Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
-    Binary(String, Box<Expr>, Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>, std::ops::Range<usize>),
     Length,
     Json(String),
 }
@@ -89,7 +89,7 @@ impl Expr {
             Self::Call(op, a, Some(text)) => write!(f, "{op}({},{})", nested(a), c_string(text)),
             Self::Length => f.write_str("length"),
             Self::Json(field) => write!(f, "((U)doc.{field})"),
-            Self::Binary(op, lhs, rhs) => {
+            Self::Binary(op, lhs, rhs, _) => {
                 let (lhs, rhs) = (nested(lhs), nested(rhs));
                 match op.as_str() {
                     "+" => write!(f, "add({lhs},{rhs})"),
@@ -123,7 +123,7 @@ struct Invariant {
 }
 
 enum Step {
-    Stream,
+    Service(&'static str, std::ops::Range<usize>),
     Call(usize),
     Return,
     Init(String, Expr),
@@ -139,8 +139,6 @@ enum Step {
     EmitByte(Expr),
     Lines(u64, Block),
     File,
-    FileOutput,
-    Clock,
     Task,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
@@ -1847,11 +1845,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 )
             } else {
                 self.expect("=")?;
-                if matches!(self.peek(), "stream" | "file" | "http")
-                    && !self.vars.contains_key(self.peek())
-                    && self.tokens[self.i + 1].text == "."
-                {
-                    return self.stream_binding(name);
+                if self.transfer_call() {
+                    return self.transfer_binding(name);
                 }
                 if matches!(self.peek(), "join" | "poll" | "receive")
                     && self.tokens[self.i + 1].text == "("
@@ -2487,7 +2482,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if !self.imports.contains(&"std.v1.clock") {
             return Err(self.error("declare `import std.v1.clock;` at the start of the program"));
         }
-        self.clock_call.get_or_insert(self.tokens[self.i].start);
+        let at = self.tokens[self.i].start;
+        self.clock_call.get_or_insert(at);
         self.i += 2;
         let op = self.peek().to_owned();
         if !matches!(
@@ -2516,7 +2512,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.expect(";")?;
         let code = format!("U v_{name}={call};");
         self.vars.insert(name, 0);
-        Ok((code, Step::Clock))
+        Ok((
+            code,
+            Step::Service("clock readings are", at..self.tokens[self.i - 2].start + 1),
+        ))
     }
     fn select_stdin(&mut self, format: StdinFormat) -> Parsed<()> {
         if self.stdin_format.is_some_and(|previous| previous != format) {
@@ -2527,7 +2526,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.stdin_format = Some(format);
         Ok(())
     }
-    fn stream_binding(&mut self, name: String) -> Parsed<(String, Step)> {
+    fn transfer_call(&self) -> bool {
+        matches!(self.peek(), "stream" | "file" | "http")
+            && !self.vars.contains_key(self.peek())
+            && self.tokens[self.i + 1].text == "."
+    }
+    fn transfer_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         let file = self.peek() == "file";
         let (module, import) = match self.peek() {
             "file" => ("file", "std.v1.file"),
@@ -2643,11 +2647,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.vars.insert(name.clone(), 0);
         self.transfers
             .insert(name.clone(), if utf8 { "utf8" } else { module });
-        let step = match service {
-            "file_read" => Step::File,
-            "file_create" | "file_replace" => Step::FileOutput,
-            _ => Step::Stream,
+        let label = match service {
+            "file_read" => "file input is",
+            "file_create" | "file_replace" => "file output is",
+            _ => "stream transfers are",
         };
+        let step = Step::Service(label, at..self.tokens[self.i - 2].start + 1);
         let ty = if module == "http" {
             "HttpResult"
         } else {
@@ -2656,6 +2661,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok((format!("{ty} v_{name}={call};"), step))
     }
     fn atom(&mut self) -> Parsed<Expr> {
+        let atom_start = self.tokens[self.i].start;
         if let Some(&module) = self.transfers.get(self.peek())
             && self.vars.contains_key(self.peek())
         {
@@ -2694,10 +2700,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.i += 1;
             return Ok(Expr::Transfer(name, field));
         }
-        if matches!(self.peek(), "stream" | "file" | "http")
-            && !self.vars.contains_key(self.peek())
-            && self.tokens[self.i + 1].text == "."
-        {
+        if self.transfer_call() {
             return Err(self.error(&format!(
                 "bind a {} outcome with `let` before using it in a pure expression",
                 self.peek()
@@ -2734,6 +2737,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     "/".into(),
                     Box::new(Expr::BufferSize(name, "cap")),
                     Box::new(Expr::Number(self.records[&collection.element].size as u64)),
+                    atom_start..self.tokens[self.i - 1].start + 1,
                 ));
             }
             return Ok(Expr::BufferSize(
@@ -2764,7 +2768,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect(",")?;
             let b = self.expr(1)?;
             self.expect(")")?;
-            return Ok(Expr::Binary(op, Box::new(a), Box::new(b)));
+            return Ok(Expr::Binary(
+                op,
+                Box::new(a),
+                Box::new(b),
+                atom_start..self.tokens[self.i - 1].start + 1,
+            ));
         }
         if self.eat("length") {
             return Ok(Expr::Length);
@@ -2838,7 +2847,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let op = op.to_owned();
             self.i += 1;
             let rhs = self.expr(prec + 1)?;
-            lhs = Expr::Binary(op, Box::new(lhs), Box::new(rhs));
+            let last = self.tokens[self.i - 1];
+            lhs = Expr::Binary(
+                op,
+                Box::new(lhs),
+                Box::new(rhs),
+                self.tokens[start].start..last.start + last.text.len(),
+            );
         }
         self.depth -= 1;
         Ok(lhs)

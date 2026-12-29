@@ -341,7 +341,7 @@ impl Proof {
                 self.at,
                 "only numeric arguments are supported in verified programs",
             )),
-            Expr::Binary(op, l, r) => {
+            Expr::Binary(op, l, r, span) => {
                 let a = self.eval(s, l)?;
                 if op == "wrapping_add" {
                     let b = self.eval(s, r)?;
@@ -374,15 +374,23 @@ impl Proof {
                 match smt {
                     "+" | "-" | "*" => {
                         let v = self.bind("Int", &term);
-                        self.check(
+                        self.goal(
                             s,
                             &format!("(and (<= 0 {v}) (<= {v} {MAX}))"),
                             "arithmetic stays in u64 range",
+                            false,
+                            span.clone(),
                         );
                         Ok(v)
                     }
                     "div" | "mod" => {
-                        self.check(s, &format!("(> {b} 0)"), "nonzero divisor");
+                        self.goal(
+                            s,
+                            &format!("(> {b} 0)"),
+                            "nonzero divisor",
+                            false,
+                            span.clone(),
+                        );
                         Ok(self.bind("Int", &term))
                     }
                     _ => Ok(self.bind("Int", &format!("(ite {term} 1 0)"))),
@@ -659,22 +667,12 @@ impl Proof {
                         "task scopes are outside the verified numeric subset",
                     ));
                 }
-                Step::Stream => {
-                    return Err(diagnostic(
-                        *at,
-                        "stream transfers are outside the verified numeric subset",
-                    ));
-                }
-                Step::Clock => {
-                    return Err(diagnostic(
-                        *at,
-                        "clock readings are outside the verified numeric subset",
-                    ));
-                }
-                Step::FileOutput => {
-                    return Err(diagnostic(
-                        *at,
-                        "file output is outside the verified numeric subset",
+                Step::Service(label, span) => {
+                    return Err(Diagnostic::new(
+                        "runtime-proof",
+                        format!("{label} outside the verified numeric subset"),
+                        span.start,
+                        span.end,
                     ));
                 }
                 Step::File | Step::Lines(..) => {

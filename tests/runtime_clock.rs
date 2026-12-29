@@ -886,6 +886,8 @@ fn clock_access_is_explicit_and_deadlines_are_opaque() {
         assert!(error.message.contains(expected), "{error:?}");
     }
     let source = "program { import std.v1.clock; let t = clock.wall_ns(); assert(t); }";
+    let error = gilt::runtime::verify(source).unwrap_err();
+    assert_eq!(&source[error.start..error.end], "clock.wall_ns()");
     assert!(
         gilt::runtime::direct_runtime(source)
             .unwrap_err()

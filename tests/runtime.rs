@@ -263,6 +263,9 @@ fn versioned_output_protects_helper_effects_and_verifies_the_body() {
             .unwrap()
     };
     let reviewed = &["--verify", "--baseline", "reviewed.gilt"];
+    let faulty = source.replace("40+2", "0-1");
+    let error = gilt::runtime::verify(&faulty).unwrap_err();
+    assert_eq!(&faulty[error.start..error.end], "0-1");
     let good = build(source, reviewed, "prior");
     assert!(good.status.success(), "{good:?}");
     let report: serde_json::Value = serde_json::from_slice(&good.stdout).unwrap();
