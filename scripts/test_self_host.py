@@ -2702,6 +2702,187 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
         result = run(*args, env=dict(env, GILT_REPLAY_CHECKER=str(checker)), check=True)
         self.assertEqual(json.loads(result.stdout)["certificate_replay"], "passed")
 
+    def test_driver_web_module(self):
+        reviewed = ("fn previous(x:u8)->u8 requires x>0; ensures result==x-1; {x-1}\n"
+                    "fn choose(x:Result<bool,u64>)->Result<bool,u64> {x}\n"
+                    "fn maybe(x:Option<u8>)->Option<u8> {x}\n"
+                    "test one {previous(1)==0}\n")
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--target", "web", "--out", self.out, "--json")
+        built = run(*args, cwd=self.work, check=True)
+        report = json.loads(built.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        artifact, = report["artifacts"]
+        self.assertEqual(artifact, {
+            "path": "program.mjs", "target": "web", "backend": "javascript",
+            "abi": "gilt-js-v2", "emit": "module", "startup": "passed",
+            "sha256": hashlib.sha256((self.out / "program.mjs").read_bytes()).hexdigest(),
+            "certificate_replay": "not-run", "execution": "not-run",
+            "translation_validation": "not-run",
+        })
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {previous, choose, maybe} from './program.mjs';
+            assert.equal(previous(1), 0);
+            assert.equal(previous(255), 254);
+            assert.deepEqual(choose([0, false]), [0, false]);
+            assert.deepEqual(choose([1, 18446744073709551615n]), [1, 18446744073709551615n]);
+            assert.deepEqual(maybe([0, 0n]), [0, 0n]);
+            assert.deepEqual(maybe([1, 255]), [1, 255]);
+            assert.throws(() => maybe([1, 255n]));
+            assert.throws(() => previous(1, 2));
+            for (const x of [0, -1, 256, 1.5, 1n, true, undefined])
+                assert.throws(() => previous(x));
+            for (const x of [[0, 0], [1, 1], [1, 2n**64n], [2, 0n], [0], null])
+                assert.throws(() => choose(x));
+        """, cwd=self.out, check=True)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        failed = run(*args, cwd=self.work)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("cannot publish", json.loads(failed.stdout)["error"])
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_driver_web_integers(self):
+        reviewed = """fn echo(x:u16)->uint16 {x}
+fn packet(x:uint16)->byte {if x<=255 {convert<uint8>(x)} else {0}}
+fn octet(x:byte)->uint8 {x}
+fn large(x:uint64)->u64 {x}
+test maximum {echo(65535)==65535}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        run(self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+            self.trusted, "--target", "web", "--out", self.out, cwd=self.work, check=True)
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {echo, packet, octet, large} from './program.mjs';
+            assert.equal(echo(65535), 65535);
+            assert.equal(echo(0), 0);
+            assert.equal(packet(255), 255);
+            assert.equal(packet(256), 0);
+            assert.equal(octet(255), 255);
+            assert.equal(large(18446744073709551615n), 18446744073709551615n);
+            for (const x of [-1, 65536, 65535n, 0.5, NaN, Infinity, '1', true, null]) {
+                assert.throws(() => echo(x));
+                assert.throws(() => packet(x));
+            }
+            for (const x of [256, 255n, -1, 1.5]) assert.throws(() => octet(x));
+            for (const x of [1, -1n, 2n**64n, '1']) assert.throws(() => large(x));
+        """, cwd=self.out, check=True)
+
+    def test_driver_web_unsupported_interfaces(self):
+        for ty, expression in (("i32", "i32"), ("u32", "u32"), ("Option<u16>", "u16"),
+                               ("Result<u8,uint16>", "uint16"), ("string", None)):
+            with self.subTest(ty=ty):
+                reviewed = f"fn echo(x:{ty})->{ty} {{x}}"
+                self.trusted.write_text(reviewed)
+                self.source.write_text(reviewed)
+                failed = run(self.tool.with_name("gilt-driver"), "build", self.source,
+                             "--baseline", self.trusted, "--target", "web", "--out", self.out,
+                             "--json", cwd=self.work)
+                self.assertEqual(failed.returncode, 2, failed)
+                report = json.loads(failed.stdout)
+                if expression:
+                    self.assertEqual(report["source_proof"]["status"], "failed")
+                    diagnostic, = report["source_proof"]["diagnostics"]
+                    self.assertEqual(diagnostic["expression"], expression)
+                else:
+                    self.assertIn("unsupported web interface", report["error"])
+                    self.assertEqual(report["startup"], "not-run")
+                self.assertFalse(self.out.exists())
+
+    def test_driver_web_required_checks(self):
+        reviewed = "fn echo(x:u8)->u8 ensures result==x; {x} test zero {echo(0)==0}"
+        self.trusted.write_text(reviewed)
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--target", "web", "--out", self.out, "--json")
+        self.source.write_text(reviewed.replace("{x}", "{0}"))
+        failed = run(*args, cwd=self.work)
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertEqual(json.loads(failed.stdout)["source_proof"]["status"], "failed")
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        for flags in (("--emit", "exe"), ("--emit", "object"), ("--backend", "c"),
+                      ("--backend", "direct"), ("--require-translation-validation",)):
+            self.assertEqual(run(*args, *flags, cwd=self.work).returncode, 2)
+            self.assertFalse(self.out.exists())
+        env = {"PATH": str(self.work), "GILT_Z3": shutil.which("z3")}
+        node = self.work / "node"
+        for state, message, startup in (
+            ("missing", "missing Node.js", "not-run"),
+            ("non-executable", "cannot start Node.js", "not-run"),
+            ("failing", "web startup failed", "failed"),
+        ):
+            if state == "non-executable":
+                node.touch()
+            if state == "failing":
+                node.symlink_to(shutil.which("false"))
+            failed = run(*args, "--emit", "module", cwd=self.work, env=env)
+            self.assertEqual(failed.returncode, 2, failed)
+            report = json.loads(failed.stdout)
+            self.assertEqual(report["source_proof"]["status"], "passed")
+            self.assertIn(message, report["error"])
+            self.assertEqual(report["startup"], startup)
+            self.assertEqual(report["execution"], "not-run")
+            self.assertNotIn("artifacts", report)
+            self.assertFalse(self.out.exists())
+            node.unlink(missing_ok=True)
+        node.symlink_to(shutil.which("node"))
+        built = run(*args[:-1], "--emit", "module", cwd=self.work, env=env, check=True)
+        self.assertIn("backend: javascript", built.stdout)
+        self.assertIn("startup: passed", built.stdout)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        node.unlink()
+        self.assertEqual(run(*args, cwd=self.work, env=env).returncode, 2)
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_driver_web_replay(self):
+        _, baseline, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                baseline, "--target", "web", "--require-replay", certificate,
+                "--out", self.out, "--json")
+        node = self.work / "node"
+        node.write_text('#!/bin/sh\n: > started\nexec "$REAL_NODE" "$@"\n')
+        node.chmod(0o755)
+        started = self.work / "started"
+        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer,
+                   PATH=f"{self.work}:{os.environ['PATH']}", REAL_NODE=shutil.which("node"))
+        invalid = json.dumps(proof | {"steps": ["1", "1", ""]})
+        certificate.write_text(invalid)
+        failed = run(*args, cwd=self.work, env=env)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(json.loads(failed.stdout)["certificate_replay"], "failed")
+        self.assertFalse(started.exists())
+        self.assertFalse(self.out.exists())
+        certificate.write_text(json.dumps(proof))
+        built = run(*args, cwd=self.work, env=env, check=True)
+        artifact, = json.loads(built.stdout)["artifacts"]
+        self.assertEqual((artifact["certificate_replay"], artifact["startup"]), ("passed", "passed"))
+        started.unlink()
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        certificate.write_text(invalid)
+        failed = run(*args, cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["certificate_replay"], "failed")
+        self.assertEqual(report["startup"], "not-run")
+        self.assertFalse(started.exists())
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_driver_project_web(self):
+        tool = self.tool.with_name("gilt-driver")
+        entry, _ = self.init_answer_project(tool)
+        built = run(tool, "build", "--source", "src/answer.proof", "--target", "web",
+                    "--out", self.out, "--json", cwd=entry.parent, check=True)
+        self.assertEqual(json.loads(built.stdout)["verification"]["exit"], 0)
+        run("node", "--input-type=module", "-e",
+            "import {answer} from './program.mjs'; if(answer(255)!==255) process.exit(1)",
+            cwd=self.out, check=True)
+
     def test_native_driver_requires_fresh_replay(self):
         source, baseline, producer, obligation, proof = self.boolean_certificate()
         certificate = self.work / "proof.json"
@@ -2742,7 +2923,7 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
         self.assertFalse(self.out.exists())
         self.source.write_text(source)
         for options in (("--replay-timeout-ms", "60001"), ("--require-translation-validation",),
-                         ("--backend", "unknown"), ("--target", "web")):
+                         ("--backend", "unknown"), ("--target", "web", "--emit", "exe")):
             self.assertEqual(run(*args, *options, env=env).returncode, 2)
             self.assertFalse(self.out.exists())
         for budget in ("0", "1"):
