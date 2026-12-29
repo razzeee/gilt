@@ -188,6 +188,25 @@ run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
 `int8` names the same type
 as `i8`. Compiled targets reject signed bytes and unary minus.
 
+## Run Unicode examples
+
+Save this as `label.gilt` and run `gilt samples label.gilt`:
+
+```gilt
+fn label(string: string, show: bool) -> string
+    ensures result == if show { string } else { "" };
+{
+    if show { string } else { "" }
+}
+
+test visible { label("温度\t😀", true) == "温度\t\u{1F600}" }
+test hidden { label("λ", false) == "" }
+```
+
+Both calls check the postcondition. They cover only the supplied inputs.
+`gilt exhaustive label.gilt` exits with status 3 because the set of possible
+strings is unbounded. Symbolic proof and compiled targets reject strings.
+
 ## Verify against a reviewed revision
 
 Start in an empty directory with Git configured. Review the generated

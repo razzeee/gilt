@@ -249,6 +249,16 @@ struct Output {
     human: bool,
 }
 impl Output {
+    fn read_source(&mut self, file: &Path, name: &str) -> Result<Option<String>> {
+        match super::read_source(file)? {
+            Ok(source) => Ok(Some(source)),
+            Err((prefix, diagnostic)) => {
+                self.diagnostic(name, &prefix, &diagnostic, false);
+                Ok(None)
+            }
+        }
+    }
+
     fn event(&mut self, row: Value) {
         if self.stream {
             println!(
@@ -676,7 +686,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let mut reviewed = BTreeMap::new();
     for file in &files {
         let name = selection.name(file)?;
-        let source = fs::read_to_string(file)?;
+        let Some(source) = out.read_source(file, name)? else {
+            complete = false;
+            continue;
+        };
         if protected && o.has("--out") {
             let digest = baseline::hash(&source);
             out.event(json!({"phase":"reviewed-source","id":name,"status":"selected","source_sha256":digest,"trusted_tree":tree,"detail":format!("Source SHA-256: {digest}")}));

@@ -16,6 +16,22 @@ use std::{
     time::Instant,
 };
 
+fn read_source(path: &Path) -> io::Result<Result<String, (String, gilt::Diagnostic)>> {
+    Ok(String::from_utf8(fs::read(path)?).map_err(|error| {
+        let utf8 = error.utf8_error();
+        let start = utf8.valid_up_to();
+        let end = utf8
+            .error_len()
+            .map_or(error.as_bytes().len(), |len| start + len);
+        let mut bytes = error.into_bytes();
+        bytes.truncate(start);
+        (
+            String::from_utf8(bytes).unwrap(),
+            gilt::Diagnostic::new("syntax", "invalid UTF-8 in source", start, end),
+        )
+    }))
+}
+
 fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let file = args.get(1).ok_or("expected a source file")?;
     let mut baseline_file = None;
@@ -730,7 +746,18 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     {
         return Err("unknown command or option; see --help".into());
     }
-    let source = fs::read_to_string(&args[1])?;
+    let source = match read_source(Path::new(&args[1]))? {
+        Ok(source) => source,
+        Err((prefix, diagnostic)) => {
+            let mut report = Report::default();
+            if command == "samples" {
+                report.evidence_kind = "examples-only";
+            }
+            report.fail(diagnostic);
+            emit(&report, flag == Some("--json"), &args[1], &prefix);
+            return Ok(false);
+        }
+    };
     if command == "fmt" {
         let (formatted, hint) = match syntax::format_with_hint(&source) {
             Ok(s) => s,
