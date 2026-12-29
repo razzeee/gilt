@@ -1,0 +1,3 @@
+fn accepts(value: u64, limit: u64) -> bool
+    ensures result == (value <= limit);
+{ value <= limit }

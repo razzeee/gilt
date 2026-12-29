@@ -2,7 +2,11 @@ import {bind, canSearch, count, decodePage, field, initial, render, submitState}
 import {createSearch} from './lifecycle.mjs';
 import {createPairSearch} from './pair-controller.mjs';
 
-function paired(sources) {
+const outstanding = new Set();
+const maxOutstanding = 6;
+const maxResults = 3;
+
+export function paired(sources) {
   if (sources.length !== 2) throw new RangeError('expected two station sources');
   const requests = [sources[0], sources[1]];
   let deliver;
@@ -11,10 +15,17 @@ function paired(sources) {
     deliver(JSON.stringify({results}));
   });
   return (query, {success, failure, signal}) => {
+    if (outstanding.size + requests.length > maxOutstanding) {
+      failure(new RangeError('Too many outstanding station requests'));
+      return;
+    }
     const ticket = pair.start();
     deliver = success;
     const queue = [];
-    const pending = new Set();
+    const children = requests.map(() => new AbortController());
+    const pending = new Set(children);
+    for (const child of children) outstanding.add(child);
+    let rows = 0;
     let timer;
     function stop() {
       pair.cancel(ticket);
@@ -29,6 +40,8 @@ function paired(sources) {
       try {
         if (error) throw error;
         results = decodePage(text).results;
+        rows += results.length;
+        if (rows > maxResults) throw new RangeError('Too many stations in the combined result');
       } catch (reason) {
         if (pair.reply(ticket, source, null)) {
           stop();
@@ -40,14 +53,15 @@ function paired(sources) {
       if (queue.length) timer = setTimeout(processNext, 1);
     }
     requests.forEach((request, index) => {
-      if (signal.aborted) return;
-      const child = new AbortController();
-      pending.add(child);
+      const child = children[index];
       function enqueue(reply) {
-        if (!pending.delete(child) || signal.aborted || child.signal.aborted) return;
+        if (!pending.delete(child)) return;
+        outstanding.delete(child);
+        if (signal.aborted || child.signal.aborted) return;
         queue.push({source: BigInt(index + 1), ...reply});
         if (queue.length === 1) timer = setTimeout(processNext, 1);
       }
+      if (signal.aborted) return enqueue({error: signal.reason});
       try {
         request(query, {
           signal: child.signal, success: text => enqueue({text}), failure: error => enqueue({error})
@@ -61,7 +75,7 @@ function paired(sources) {
 
 function localSource(stations) {
   let malformed = true;
-  return (query, {success, signal}) => {
+  return (query, {success, failure, signal}) => {
     const key = query.toLowerCase();
     const results = stations.filter(row => row.title.toLowerCase().includes(key));
     if (key === 'kyoto' && results.length && malformed) {
@@ -69,7 +83,10 @@ function localSource(stations) {
       results[0] = {...results[0], id: '02'};
     }
     const timer = setTimeout(() => success(JSON.stringify({results})), 1500);
-    signal.addEventListener('abort', () => clearTimeout(timer), {once: true});
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      failure(signal.reason);
+    }, {once: true});
   };
 }
 

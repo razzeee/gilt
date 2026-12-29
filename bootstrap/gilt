@@ -163,7 +163,13 @@ evidence() {
     } > "$tmp/out/build.json"
 }
 compile() {
-    "$1" "$2" c > "$tmp/code.c"
+    "$1" "$2" c > "$tmp/code.c" || {
+        status=$?
+        [ "${4:-}" = runtime ] || exit "$status"
+        "$root/scan" "$tmp/input" 0 1 > "$tmp/events"
+        lower "$tmp/input" "$tmp/events" > "$tmp/words" || lower_error "$source" c
+        die "$source: invalid or unsupported runtime program"
+    }
     translation=$tmp/code.c
     if [ "${4:-}" = tables ]; then
         sed -En 's/^static U (v[0-9]+)\[65535\];.*/s@\1\\[checked(@(*cell(\\\&\1,@g/p' "$translation" > "$tmp/tables.sed"
@@ -177,12 +183,18 @@ lower() {
     "$root/project" tokens "$1" "$2" > "$tmp/text" || return 2
     "$root/lower" "$tmp/text" "$2" "${3:-$token_bytes}"
 }
+lower_error() {
+    if read -r reason < "$tmp/words"; then
+        case "$reason" in
+            "unsupported token at bytes "*) die "$1: $reason" ;;
+            *" storage exhausted") if [ "$2" = direct ]; then die "$1: $reason"; fi ;;
+        esac
+    fi
+}
 compile_direct() {
     "$root/scan" "$1" 0 1 > "$tmp/events"
     if ! lower "$1" "$tmp/events" > "$tmp/words"; then
-        if read -r reason < "$tmp/words"; then
-            case "$reason" in "unsupported token at bytes "*|*" storage exhausted") die "${3:-$1}: $reason" ;; esac
-        fi
+        lower_error "${3:-$1}" direct
         die "direct: invalid or unsupported runtime program: ${3:-$1}"
     fi
     if ! "$root/elf" 0 "$tmp/words" > "$2"; then
@@ -1426,7 +1438,7 @@ case ${1:-} in
                 runtime=$root/runtime.c
                 "$root/project" compact "$tmp/input" > "$tmp/compact" ||
                     die "$source: invalid runtime source or compact source storage exhausted"
-                compile "$root/compiler" "$tmp/compact" "$tmp/out/program"
+                compile "$root/compiler" "$tmp/compact" "$tmp/out/program" runtime
                 ;;
             *) die "unsupported backend $backend" ;;
         esac

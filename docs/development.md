@@ -316,7 +316,7 @@ Leave energy collection disabled if access is unavailable.
 ## Bounded search schedules
 
 ```sh
-cargo test --locked --test web_records pair_policy_replays_duplicate_admission_and_checks_both_orders -- --ignored
+cargo test --locked --test web_records pair_ -- --ignored
 ```
 
 The test checks 96 schedules. Two children each send one source ID through

@@ -18,9 +18,154 @@ fn build_program(source: &str) -> tempfile::TempDir {
 
 const PACKET_READER: &str = include_str!("../examples/packet_reuse.gilt");
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn fixed_byte_stores_report_invalid_values_on_both_backends() {
+    let dir = build(
+        "bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
+        slice shared s=a[0,1] { emit(s[0]); }",
+    );
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir.path())
+        .args([
+            "runtime",
+            "app.gilt",
+            "--backend",
+            "direct",
+            "--out",
+            "direct",
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    for backend in ["out", "direct"] {
+        let run = |value| {
+            Command::new(dir.path().join(backend).join("program"))
+                .args(["2", value])
+                .output()
+                .unwrap()
+        };
+        let valid = run("255");
+        assert!(valid.status.success(), "{valid:?}");
+        assert_eq!(valid.stdout, [255]);
+        assert!(valid.stderr.is_empty());
+        let invalid = run("256");
+        assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
+        assert!(invalid.stdout.is_empty());
+        assert_eq!(invalid.stderr, b"gilt: index out of range\n");
+    }
+}
+
+#[test]
+fn unsupported_packet_proof_marks_the_budget_keyword() {
+    let source = format!("// café 📦\n{PACKET_READER}");
+    let error = gilt::runtime::verify(&source).unwrap_err();
+    assert_eq!(error.code, "runtime-proof");
+    assert_eq!(&source[error.start..error.end], "budget");
+}
+
+#[test]
+fn legacy_packet_reader_retries_with_one_padding_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("packet.proof"), PACKET_READER).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir.path())
+        .args(["runtime", "packet.proof", "--backend", "c", "--out", "out"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let run = Command::new(dir.path().join("out/program"))
+        .args(["1", "17", "42", "91", "8", "9", "0"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, [42, 17, 59, 0]);
+}
+
 fn copying_reply(first: bool, left: [u8; 2], right: [u8; 2]) -> Vec<u8> {
     let [kind, id] = if first { left } else { right };
     vec![id, kind, kind.wrapping_add(id)]
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn packet_growth_matches_on_both_routes_and_failed_proofs_keep_output() {
+    let dir = build_program(PACKET_READER);
+    let build = |backend: &str, out: &str, verify: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
+        cmd.current_dir(dir.path()).args([
+            "runtime",
+            "app.gilt",
+            "--backend",
+            backend,
+            "--out",
+            out,
+        ]);
+        if verify {
+            cmd.arg("--verify");
+        }
+        cmd.output().unwrap()
+    };
+    let direct = build("direct", "direct", false);
+    assert!(direct.status.success(), "{direct:?}");
+    for first in [false, true] {
+        let [c, direct] = ["out", "direct"].map(|out| {
+            let (left, right) = if first { (256, 91) } else { (17, 256) };
+            Command::new(dir.path().join(out).join("program"))
+                .args([u64::from(first), left, 42, right, 8, 0, 0].map(|n| n.to_string()))
+                .output()
+                .unwrap()
+        });
+        assert_eq!(c.status.code(), Some(2));
+        assert!(c.stdout.is_empty());
+        assert_eq!(c.stderr, b"gilt: index out of range\n");
+        assert_eq!(direct, c);
+        let reply = copying_reply(first, [255, 1], [91, 8]);
+        for padding in [0, 1, 2, 3, 5, 9, u64::MAX] {
+            for early in [false, true] {
+                let [c, direct] = ["out", "direct"].map(|out| {
+                    Command::new(dir.path().join(out).join("program"))
+                        .args(
+                            [u64::from(first), 255, 1, 91, 8, padding, u64::from(early)]
+                                .map(|n| n.to_string()),
+                        )
+                        .output()
+                        .unwrap()
+                });
+                let available = if first { 5 } else { 2 };
+                let count = if padding <= available { padding } else { 1 };
+                let mut expected = reply.clone();
+                expected.resize(if early { 0 } else { 3 + count as usize }, 0);
+                assert_eq!(c.status.code(), Some(0), "{c:?}");
+                assert_eq!(c.stdout, expected);
+                assert!(c.stderr.is_empty(), "{c:?}");
+                assert_eq!(direct, c, "{first} {padding} {early}");
+            }
+        }
+    }
+    for (backend, out) in [("c", "out"), ("direct", "direct")] {
+        let contents = || {
+            fs::read_dir(dir.path().join(out))
+                .unwrap()
+                .map(|file| {
+                    let file = file.unwrap();
+                    (file.file_name(), fs::read(file.path()).unwrap())
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = contents();
+        for target in [out, "unpublished"] {
+            let failure = build(backend, target, true);
+            assert_eq!(failure.status.code(), Some(1), "{failure:?}");
+            assert!(
+                String::from_utf8_lossy(&failure.stdout).contains("dynamic buffer allocation"),
+                "{failure:?}"
+            );
+            assert!(failure.stderr.is_empty(), "{failure:?}");
+            assert_eq!(contents(), before);
+            assert!(!dir.path().join("unpublished").exists());
+        }
+    }
 }
 
 #[test]
@@ -316,16 +461,20 @@ fn bounded_buffer_requires_a_budget_and_a_scoped_owner() {
 #[test]
 fn bounded_buffer_rejects_unsupported_builds_before_publication() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.proof"),
-        "program { budget(0); buffer a[0,0] {} else {} }",
-    )
-    .unwrap();
-    for (flags, message) in [
-        (vec!["--verify"], "dynamic buffer allocation"),
+    for (source, flags, message) in [
+        (
+            "program { budget(0); buffer a[0,0] {} else {} }",
+            vec!["--verify"],
+            "dynamic buffer allocation",
+        ),
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        (vec!["--backend", "direct"], "unsupported runtime statement"),
+        (
+            "program { budget(2); buffer a[1,1] { buffer b=copy(a) {} else {} } else {} }",
+            vec!["--backend", "direct"],
+            "unsupported runtime statement",
+        ),
     ] {
+        fs::write(dir.path().join("app.proof"), source).unwrap();
         let run = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(dir.path())
             .args(["runtime", "app.proof", "--out", "out"])
@@ -463,7 +612,7 @@ fn task_inputs_release_once_on_join_cancel_return_and_failure() {
                     print(x[0]);
                     return len(x);
                 }
-                spawn second(y = move(b)) { assert(arg(1) != 2); return y[0]; }
+                spawn second(y = move(b)) { assert(arg(1) != 3); assert(arg(1) != 2); return y[0]; }
                 if arg(1) == 1 { return; }
                 let result = join(first);
                 assert(result == 1);
@@ -475,7 +624,13 @@ fn task_inputs_release_once_on_join_cancel_return_and_failure() {
         &dir,
         &[("0", "0", "42\n", "3 3 3\n"), ("1", "0", "42\n", "2 2 2\n")],
     );
-    check_failed_transfers(&dir, "2", "assertion failed", "cancelled", "failed");
+    check_failed_transfers(
+        &dir,
+        "2",
+        "assertion failed: assert(arg(1)!=2) arg(1)=2",
+        "cancelled",
+        "failed",
+    );
     let dir = build(
         "budget(1); buffer a[1,1] { scope {
             spawn pending(x = move(a)) { assert(0); return x[0]; }

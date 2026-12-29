@@ -626,7 +626,7 @@ digits, no sign and no leading zeroes. The decoder returns a `number` for
 The example prints `true`. The returned record is frozen. The manifest lists
 these decoders under `runtime_only_json`. The solver does not verify decoding.
 
-To share a flat record with a Linux x86-64 C caller, save just the `decodeHit`
+To share a record with a Linux x86-64 C caller, save just the `decodeHit`
 declaration in `hit.gilt`. Use the `fits` policy above. Create the baseline
 once on the approved revision and keep it outside the candidate's control.
 
@@ -658,8 +658,8 @@ Read `field_id.number` as `uint64_t` and `field_title.text` as borrowed
 UTF-8. Each field's `state` is `GILT_VALUE`, `GILT_NULL` or `GILT_MISSING`.
 Pass the record pointer and an empty `gilt_utf8` output pointer to
 `gilt_json_encode_decodeHit`. Both calls leave outputs unchanged on failure.
-Release the encoded output and the record's `storage` separately with
-`gilt_utf8_release`. The native bindings file accepts only flat `json`
+Release the encoded output with `gilt_utf8_release` and the decoded record
+with `gilt_json_release_decodeHit`. The native bindings file accepts only `json`
 declarations and requires a baseline created with `--view`.
 
 Use `list` to bound the number of records and `string` with a limit to
@@ -692,6 +692,17 @@ console.log(Object.hasOwn(results[0], "title"), results[1].title, results[2].tit
 This prints `false null 0`. `optional` allows an absent field. `nullable`
 allows an explicit `null`. Use both in that order to allow either. An empty
 string or list stays empty. The decoder freezes each list and record.
+`decodePage.encode({results: [{}, {title: null}, {title: ""}]})` produces
+the same compact JSON as the input above.
+
+In C, check `page.field_results.state` before reading the list. For
+`GILT_VALUE`, `page.field_results.len` counts records. Use
+`const gilt_json_item_decodePage_results *rows = page.field_results.items;`
+and read `rows[i].field_title` for each index below that count. Item type
+names join the decoder and list field names with underscores. Choose distinct
+names so two paths never produce the same type name. List storage belongs
+to the decoded page. Call `gilt_json_release_decodePage(&page)` once after
+the last use. Native decoding limits list allocations to 64 MiB per input.
 
 Limits range from 1 through 1048576. A declaration can nest up to four
 lists. The decoder accepts at most 1048576 UTF-8 bytes, including whitespace.
@@ -855,7 +866,10 @@ pending cleanup `3`, limit `4`, failure `5` or timeout `6`.
 `cancel(h);` blocks publication even if the response is ready. It cannot
 undo a GET the server received. `let r = join(h,out);` waits for cleanup
 and replaces the byte buffer `out` only on success `1`. Other results
-are `3` through `6`. Scope exit waits for unjoined requests. Each request
+are `3` through `6`. Join handles the result. Scope exit waits for unjoined
+requests. An unjoined limit or failure
+reports `failed`, a timeout reports `expired`, and both cancel siblings.
+Each request
 holds a `GILT_IO_TRANSFERS` slot until cleanup. The default is one.
 Scoped GETs share a separate host pool with up to `GILT_TASK_WORKERS`
 workers and `GILT_TASK_QUEUE` waiting requests. To overlap two GETs, set
@@ -884,11 +898,14 @@ child. Completed results survive cancellation. Joining a cancelled
 child raises `task cancelled`.
 Fallthrough and `return;` drain pending children in creation order.
 The first runtime error cancels pending and suspended children. The
-program reports the error and each outcome in spawn order on stderr,
+program reports the error and each outcome in spawn order on stderr.
+Child assertion failures include the expression and any `arg` values
+read directly in it. The program
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
 The direct backend and both standalone runtime backends reject task
-scopes before publication. `gilt lsp` marks a repeated join at the second
+scopes before publication. Both standalone backends report the first
+unsupported token and its byte range. `gilt lsp` marks a repeated join at the second
 handle. Reuse the first result. For browser search, use the event loop
 adapter and pure policies in `examples/browser-search`. The native demo
 uses a separate HTTP pool. See its README for both checks.
@@ -911,7 +928,9 @@ For native parallel execution, compile with
 The limit includes the caller and accepts 1 through 64. The default is
 1. With multiple workers, joining a pending child or leaving a scope
 runs all pending siblings in that scope before the parent resumes.
-Child output can interleave. Waiting sends use no worker. After a
+Child output can interleave. Workers park sends to full channels and
+return to the pool. Receive can dispatch queued sends on that channel
+without running unrelated children. After a
 failure, running siblings stop at yield or return before the parent
 releases inputs. Recording and replay use one worker.
 
@@ -961,8 +980,13 @@ For cooperative task tests, compile the generated C with
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
 Replay checks runtime failure reasons. Recording and replay reject file and
-document input, `std.v1.stream` operations, `read_lists` and `write_lists`
+document input, live `std.v1.http`, `std.v1.stream`, `read_lists` and `write_lists`
 before opening the trace or running the program.
+For scoped GET tests only, supply `GILT_TASK_HTTP` in both modes. Use
+argument strings as response bodies. Script logical task IDs followed by
+`s` for success, `t` for timeout, `f` for failure, `l` for limit or `a`
+for release acknowledgement. For example, `1s1a0a` delivers task 1 and
+acknowledges both tasks after the program cancels task 0. No request runs.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 
@@ -1120,7 +1144,7 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 ## Choose the check
 
-For dynamic storage in the Cargo compiler's ordinary C runtime, declare
+For dynamic storage in the Cargo compiler's ordinary native runtime, declare
 `budget(8);` once at program scope. Use `buffer b[2,8] { print(b[1]); }
 else { print("refused"); }` for two zeroed bytes with capacity eight.
 The budget covers all live buffer capacities. Index and slice by length.
@@ -1133,7 +1157,17 @@ for three more bytes. `append(b,42) {} else { return; }` adds one byte.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.
-Use fixed buffers for `--verify` and `--backend direct`.
+Run `gilt runtime examples/packet_reuse.gilt --backend c --out reply`
+and `./reply/program 1 17 42 91 8 9 0 | od -An -tu1`. Expect `42 17 59 0`.
+The reader retries with one padding byte after the budget refuses nine.
+On Linux x86-64, `--backend direct` also runs this reader. It supports
+conditional slices of fixed and growable buffers. Use fixed `bytes` for
+`--verify`. Use C for nested views, slice reassignment, `copy` and
+`truncate`. Direct builds require literal argument positions in slice
+bounds and conditions, including through `let` bindings. Use C for `arg(i)`
+in those expressions. The installed standalone runtime accepts fixed `u64` arrays
+on both backends. It rejects `bytes`, `slice`, `budget` and `--verify`.
+These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
 --backend c --out inventory` with the Cargo compiler. Declare a record
@@ -1190,7 +1224,8 @@ after closing any derived slices. The new owner must be in scope when
 `s` opens. `--verify` checks the selected ranges of fixed byte arrays
 under each branch condition. It rejects slice reassignment and dynamic
 allocation. Keep the condition and both ranges in the reviewed baseline.
-Replay numeric inputs from a failed proof with an ordinary build.
+For a failed range proof before the first loop, replay the reported
+numeric inputs with an ordinary build.
 If one arm borrows from a slice and the other
 from its buffer, reading the result alone does not keep the slice live
 on the buffer arm. To replay a range error, use the reported numeric
