@@ -230,6 +230,43 @@ and signed manifest digest qualifies. Both commands exit with status 1
 when the host does not qualify. The publisher signature covers the manifest.
 Review the origin of each result separately.
 
+### Qualify the signed Linux trial
+
+Use the same `hosts` function and signed archive. Copy `skills/gilt/SKILL.md`
+from the trusted revision to `./SKILL.md`. On a clean, disconnected native
+GNU/Linux x86-64 host with the trial prerequisites and no Rust toolchain, run:
+
+```sh
+hosts --trial --run native --clean --skills ./SKILL.md > trial.json
+hosts --trial trial.json > trial-matrix.json
+```
+
+For a rehearsal, omit `--clean`. The runner inherits `PATH` and relies on
+the operator to report the host mode and isolation. A rehearsal exits 1
+even when all checks pass. Inspect the individual results in `trial.json`.
+Use separate arrays for production and trial evidence. Both commands verify
+the publisher signature and bind the result to the host, revision, archive
+and manifest. The signature does not authenticate the runner's report.
+
+Each `kind: trial` record reports these checks in order:
+
+1. `previous` installs and activates the archive's production compiler in
+   a temporary private prefix and saves a sample project and contract file.
+2. `trial` installs with `--trial` and checks the published driver path
+   and the existing installation.
+3. `targets` checks the published driver's listing for Z3, GCC and direct
+   native builds. `sample` runs the packaged example with that driver.
+4. `skills` compares the trial directory's top-level `gilt skills` output
+   byte for byte with the reviewed file.
+5. `rebuild` moves the stage, rebuilds it with the C backend, compares file
+   contents and permissions and runs the example with the rebuilt driver.
+6. `rollback` checks the signed inputs, removes the trial and both stages,
+   then runs the active launcher again. The launcher, production files,
+   project and archive inputs must remain unchanged.
+
+Keep the trial result separate from the [pinned comparison](#compare-an-installed-stage).
+Passing this check does not change the default compiler.
+
 ### Compare compiler generations
 
 To check a verified GNU/Linux x86-64 archive without a checkout, copy
