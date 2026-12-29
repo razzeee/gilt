@@ -54,6 +54,13 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+Repeat `--target` to publish a group with `gilt-driver build`. For example,
+`--target native --target web` builds a C executable and a JavaScript module.
+Use `--target all` to include Wasm, or `--target all --emit module` for
+JavaScript and Wasm alone. Omit `--backend` for groups. The driver publishes
+one directory after every target passes its checks. Read each artifact's
+hash and startup status in `build.json`. Required translation validation
+accepts only a single native direct executable.
 For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate
@@ -1066,14 +1073,17 @@ values, checked arithmetic, comparisons, `&&`, `||`, `if`, `while`,
 Ordinary direct builds also support `arg_is` and `lines` with `length`
 and `byte(i)`. Use the C backend for `find` and `emit;`.
 Both modes check arguments, arithmetic, indices and byte values at runtime.
-An installed standalone stage also accepts `runtime SOURCE --backend direct
---out NEW_DIRECTORY` on Linux x86-64 for the bootstrap language, including
-`bootstrap/compiler.gilt`. It supports fixed u64 arrays, file input and raw
-byte output. It does not support `bytes` buffers or `--verify`.
+For the bootstrap language, run `second/gilt-driver runtime bootstrap/compiler.gilt
+--backend c --out compiler` or choose `--backend direct` on Linux x86-64.
+Run `compiler/program bootstrap/compiler.gilt c` to print the C translation.
+Both backends support fixed u64 arrays, file input and raw byte output.
+The installed driver rejects `bytes` buffers and `--verify`. In `build.json`,
+`runtime_checks: enabled` describes the executable. `source_proof.status`
+and `execution` stay `not-run`.
 Standalone pure builds and direct runtime builds accept more than 64 KiB
 of token text. Reviewed JSON can also exceed 64 KiB. Token and expression
-tables grow on demand. Set `GILT_TOKEN_BYTES` to cap token text in either
-route, excluding whitespace and comments. `GILT_ARITHMETIC_WORDS` caps
+tables grow on demand. Set `GILT_TOKEN_BYTES` to cap pure and runtime token
+text on both backends, excluding whitespace and comments. `GILT_ARITHMETIC_WORDS` caps
 mathematical integer storage during example execution. Both limits take
 positive integers. Only the standalone direct runtime accepts `let a[];`
 for a growing zeroed table outside loops.
