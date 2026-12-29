@@ -59,6 +59,8 @@ On Linux x86-64, --emit object selects native direct and exports one function.
 Use a new output directory. Publication waits for every selected target.
 Single-file builds prove named examples. Native startup uses empty input.
 C and web startup run examples. Direct and Wasm builds skip example execution.
+For string results, use native C and compile program.c with -DGILT_LIBRARY
+to call gilt_c_v1_NAME. Release owned results with gilt_utf8_release.
 Wasm builds skip startup. See build.json for each target.
 For a project, use one exact listed source ID. Build verifies the whole project first.
 Project builds also need realpath and sort. See verification.results for source and scope.
@@ -248,6 +250,14 @@ bootstrap() {
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
        "$root/driver.gilt" "$root/projects.gilt" "$runtime" "$io" "$dir/"
+    if [ -f "${runtime%/*}/native_strings.h" ]; then
+        {
+            echo '#include <setjmp.h>
+static _Thread_local jmp_buf failure;
+static _Noreturn void trap(void) { longjmp(failure, 1); }'
+            cat "${runtime%/*}/native_strings.h" "${runtime%/*}/native_strings.c"
+        } >> "$dir/native_io.c"
+    fi
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         cp "$root/gilt-driver" "$dir/"

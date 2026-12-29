@@ -40,7 +40,13 @@ and `second/gilt samples tests/fixtures/label-slice.gilt`. The installed
 stage checks scalar bounds and UTF-8 byte lengths in inline proofs with a
 reviewed source. It supports content comparisons in named examples only.
 Slice preconditions can inspect the first scalar of an input. Calls in
-preconditions, modular proofs and builds are unsupported for string programs.
+preconditions and modular proofs are unsupported for string programs.
+Build a copy of the label policy with `second/gilt build candidate.gilt
+--baseline tests/fixtures/label-slice.gilt --target native --out app`.
+Compile `app/program.c` with `-DGILT_LIBRARY` to link a C caller. Pass a
+borrowed `gilt_utf8`, a `uint64_t` start and count in scalars, and an empty
+`gilt_utf8 *` output to `gilt_c_v1_label`. Release the owned result with
+`gilt_utf8_release`. Only the C backend supports installed label builds.
 For a native C executable, run `second/gilt-driver build examples/transfer.proof
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and

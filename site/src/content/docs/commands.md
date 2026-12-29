@@ -867,13 +867,45 @@ copy you edit:
 cp tests/fixtures/label-slice.gilt candidate.gilt
 second/gilt prove candidate.gilt --baseline tests/fixtures/label-slice.gilt --json
 second/gilt samples candidate.gilt
+second/gilt build candidate.gilt --baseline tests/fixtures/label-slice.gilt --target native --out labels
 ```
 
 The proof checks that every admitted slice has the requested scalar count
 and fits in 32 UTF-8 bytes. It assumes enough memory for the result.
 The examples check concrete values, including an empty label and a slice
-containing an emoji. The standalone stage supports these strings in inline
-proofs and examples. It cannot build an executable for this policy.
+containing an emoji. The installed C backend runs the examples when it
+starts `labels/program`. To call the policy from C, compile the published
+source with `GILT_LIBRARY` to omit the example runner:
+
+```sh
+cat > caller.c <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+typedef struct { const uint8_t *data; uint64_t len; } gilt_utf8;
+int32_t gilt_c_v1_label(gilt_utf8, uint64_t, uint64_t, gilt_utf8 *);
+void gilt_utf8_release(gilt_utf8 *);
+
+int main(void) {
+    const uint8_t bytes[] = "a😀é";
+    gilt_utf8 input = {bytes, sizeof bytes - 1}, out = {0};
+    int status = gilt_c_v1_label(input, 1, 2, &out);
+    if (status) return status;
+    fwrite(out.data, 1, out.len, stdout);
+    gilt_utf8_release(&out);
+}
+EOF
+cc -std=c11 -DGILT_LIBRARY labels/program.c caller.c -o caller
+./caller
+```
+
+The caller prints `😀é`. Keep the input bytes readable until the call
+returns. Start and count use Unicode scalars. The returned bytes remain
+valid after you free the input. Release each successful result once.
+The output stays unchanged on failure. Status 1 means invalid arguments
+or malformed UTF-8, 2 means allocation failed or exceeded the 1 MiB call
+budget, and 3 means a precondition or slice bounds check failed.
+The installed stage exports string results with `string` and `u64`
+parameters. Use addition for arithmetic in label preconditions.
 
 To try an edition 1 project, use a new directory:
 
