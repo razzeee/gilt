@@ -110,7 +110,7 @@ fn check_full_pipe(mut command: Command, stderr: bool, status: i32) {
     {
         child.kill().unwrap();
         child.wait().unwrap();
-        panic!("timed scope blocked on a full pipe");
+        panic!("runtime blocked on a full pipe");
     }
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(status));
@@ -174,35 +174,72 @@ fn inner_expiry_exits_with_buffered_output_and_full_stdout() {
 }
 
 #[test]
-fn replay_rejects_file_inputs_before_any_program_effect() {
-    for reader in ["lines(1) { emit; }", "document(1) { json { json_emit; } }"] {
-        let dir = tempfile::tempdir().unwrap();
-        let code = gilt::runtime::emit(&format!(
-            "program {{ print(42); {reader} scope {{ spawn h(x = 1) {{ return x; }} }} }}"
-        ))
-        .unwrap();
-        fs::write(dir.path().join("app.c"), code).unwrap();
-        assert!(
-            Command::new("gcc")
-                .current_dir(dir.path())
-                .args(["-DGILT_TASK_TRACE=64", "app.c"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
-            let result = Command::new(dir.path().join("a.out"))
-                .current_dir(dir.path())
-                .env(mode, "events")
-                .output()
-                .unwrap();
-            assert_eq!(result.status.code(), Some(3));
-            assert_eq!(
-                result.stderr,
-                b"gilt: task tracing does not support file input\n"
+fn tracing_rejects_live_io_before_any_program_effect() {
+    use std::io::Seek;
+
+    for (body, unsupported) in [
+        (
+            "import std.v1.stream; print(42); bytes b[1]; let r=stream.read(b,0,1);",
+            "std.v1.stream",
+        ),
+        ("print(42); lines(1) { emit; }", "file input"),
+        (
+            "print(42); document(1) { json { json_emit; } }",
+            "file input",
+        ),
+        (
+            "print(42); record Item { n: u8 } budget(1); list<Item> a[1] { read_lists(a) {} else {} }",
+            "list exchange",
+        ),
+        (
+            "print(42); record Item { n: u8 } budget(1); list<Item> a[1] { write_lists(a); }",
+            "list exchange",
+        ),
+    ] {
+        for scope in ["", "scope { spawn h(x = 1) { return x; } }"] {
+            let dir = tempfile::tempdir().unwrap();
+            let code = gilt::runtime::emit(&format!("program {{ {body} {scope} }}")).unwrap();
+            fs::write(dir.path().join("app.c"), code).unwrap();
+            assert!(
+                Command::new("gcc")
+                    .current_dir(dir.path())
+                    .args(["-DGILT_TASK_TRACE=64", "app.c"])
+                    .status()
+                    .unwrap()
+                    .success()
             );
-            assert!(result.stdout.is_empty());
-            assert!(!dir.path().join("events").exists());
+            let input = dir.path().join("input");
+            let mut frame = b"GL1:Item{n:1}\n".to_vec();
+            frame.extend(1u64.to_le_bytes());
+            frame.extend(0u64.to_le_bytes());
+            fs::write(&input, frame).unwrap();
+            let events = dir.path().join("events");
+            for (mode, script) in [
+                ("GILT_TASK_RECORD", None),
+                ("GILT_TASK_REPLAY", None),
+                ("GILT_TASK_REPLAY", Some("number 0\nbyte 0\ncomplete\n")),
+            ] {
+                if let Some(script) = script {
+                    fs::write(&events, script).unwrap();
+                }
+                let mut stdin = fs::File::open(&input).unwrap();
+                let mut command = Command::new(dir.path().join("a.out"));
+                command
+                    .current_dir(dir.path())
+                    .env(mode, "events")
+                    .stdin(stdin.try_clone().unwrap());
+                let result = command.output().unwrap();
+                assert_eq!(result.status.code(), Some(3));
+                assert_eq!(
+                    String::from_utf8_lossy(&result.stderr),
+                    format!("gilt: task tracing does not support {unsupported}\n")
+                );
+                assert!(result.stdout.is_empty());
+                #[cfg(target_os = "linux")]
+                check_full_pipe(command, true, 3);
+                assert_eq!(stdin.stream_position().unwrap(), 0);
+                assert_eq!(events.exists(), script.is_some());
+            }
         }
     }
 }
@@ -232,6 +269,40 @@ fn traced(dir: &tempfile::TempDir, mode: &str, clock: &str) -> Command {
         .env("UNAVAILABLE_CLOCK", clock)
         .env(mode, "events");
     command
+}
+
+#[test]
+fn replay_redacts_malformed_clock_events() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 1) { return x; } }
+         output.print(now);",
+    );
+    build_trace(&dir, 64);
+    for (event, expected, actual) in [
+        ("failure 123456", "a recorded failure", "tick"),
+        ("private 123456", "invalid event", "tick"),
+        ("tick 123456private", "invalid event", "tick"),
+        ("tick 0123456", "invalid event", "tick"),
+        ("tick 18446744073709551616", "invalid event", "tick"),
+        ("tick-error 3", "invalid event", "tick-error"),
+        ("wall-error 3", "invalid event", "tick"),
+        ("stdout 2", "invalid event", "tick"),
+        ("number 2", "invalid event", "tick"),
+        ("hex 2", "invalid event", "tick"),
+        ("byte 2", "invalid event", "tick"),
+        ("text 2", "invalid event", "tick"),
+        ("flush 2", "invalid event", "tick"),
+    ] {
+        fs::write(dir.path().join("events"), format!("{event}\ncomplete\n")).unwrap();
+        let result = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+        assert_eq!(result.status.code(), Some(3));
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            format!("gilt: task trace diverged at event 1: expected {expected}, got {actual}\n")
+        );
+        assert!(result.stdout.is_empty());
+    }
 }
 
 #[test]
@@ -322,6 +393,64 @@ fn recording_cannot_use_the_trace_as_closed_stdout() {
         .unwrap();
     assert_eq!(result.status.code(), Some(3));
     assert!(fs::read(dir.path().join("events")).unwrap().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replay_rejects_a_partially_written_trace() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 1) { return x; } }
+         let i = 0;
+         while i < 100 { output.print(123456789); i = i + 1; }",
+    );
+    build_trace(&dir, 512);
+    let recorded = Command::new("bash")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1 && exec ./trace"])
+        .current_dir(dir.path())
+        .env("UNAVAILABLE_CLOCK", "ticks")
+        .env("GILT_TASK_RECORD", "events")
+        .output()
+        .unwrap();
+    assert_eq!(recorded.status.code(), Some(3));
+    assert_eq!(recorded.stderr, b"gilt: task trace write failed\n");
+    let events = fs::read(dir.path().join("events")).unwrap();
+    assert_eq!(events.len(), 1024);
+    assert!(events.starts_with(b"tick 0\nstdout 0\n"));
+    let replayed = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+    assert_eq!(replayed.status.code(), Some(3));
+    assert!(replayed.stdout.is_empty());
+    assert!(matches!(
+        replayed.stderr.as_slice(),
+        b"gilt: incomplete task trace\n" | b"gilt: invalid task trace\n"
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replay_preserves_flush_failure_after_a_short_stdout_write() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 123456789) { output.print(x); return x; } }",
+    );
+    build_trace(&dir, 64);
+    let path = dir.path().join("output");
+    fs::write(&path, [0; 1020]).unwrap();
+    let recorded = Command::new("bash")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1 && exec ./trace >>output"])
+        .current_dir(dir.path())
+        .env("UNAVAILABLE_CLOCK", "ticks")
+        .env("GILT_TASK_RECORD", "events")
+        .output()
+        .unwrap();
+    assert_eq!(recorded.status.code(), Some(1));
+    assert_eq!(&fs::read(path).unwrap()[1020..], b"1234");
+    let events = fs::read_to_string(dir.path().join("events")).unwrap();
+    assert!(events.ends_with("flush 1\ncomplete\n"));
+    assert!(!events.contains("1234"));
+    let replayed = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+    assert_eq!(replayed.status.code(), Some(1));
+    assert!(replayed.stdout.is_empty());
 }
 
 #[cfg(target_os = "linux")]

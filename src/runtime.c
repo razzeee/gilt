@@ -93,10 +93,20 @@ static Transfer stream_transfer(FILE *stream,uint8_t *data,U capacity,U start,U 
 #endif
 static char **args;
 static U nargs;
-#ifdef GILT_TASKS
-#include <inttypes.h>
+#if defined(GILT_TASKS) || defined(GILT_TASK_TRACE)
 #include <signal.h>
 #include <sys/time.h>
+static void bound_failure_output(int status);
+#endif
+#ifdef GILT_TASK_TRACE
+static _Noreturn void trace_error(const char *message) {
+    bound_failure_output(3);
+    fprintf(stderr,"gilt: %s\n",message);
+    _Exit(3);
+}
+#endif
+#ifdef GILT_TASKS
+#include <inttypes.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
 typedef struct { U (*run)(U); U input, result; TaskState state; } Task;
 typedef struct TaskScope {
@@ -116,11 +126,15 @@ static size_t event_count, cursor;
 static FILE *recording;
 static int replaying;
 static U task_ids[64], next_task_id;
-static void bound_failure_output(int status);
-static _Noreturn void trace_error(const char *message) {
-    bound_failure_output(3);
-    fprintf(stderr,"gilt: %s\n",message);
-    _Exit(3);
+static int event_value(const char *line,const char *kind,U limit,U *result) {
+    size_t n=strlen(kind);
+    if(strncmp(line,kind,n) || line[n]!=' ') return 0;
+    const char *digits=line+n+1;
+    if(*digits<'0' || *digits>'9' || (*digits=='0' && digits[1])) return 0;
+    char *end;
+    errno=0;
+    *result=strtoull(digits,&end,10);
+    return !errno && !*end && *result<=limit;
 }
 static const char *expected_event(void) {
     if(cursor==event_count) return "end";
@@ -128,16 +142,16 @@ static const char *expected_event(void) {
     if(!strncmp(line,"failure ",8)) return "a recorded failure";
     static const char *const kinds[]={
         "spawn","run","yield","wake","failed","cancelled","expired","succeeded",
-        "deadline","tick","wall","tick-error","wall-error","stdout","number",
-        "hex","byte","text","flush"
+        "deadline","tick","wall"
     };
-    for(size_t i=0;i<sizeof kinds/sizeof *kinds;i++) {
-        size_t n=strlen(kinds[i]);
-        if(strncmp(line,kinds[i],n) || line[n]!=' ') continue;
-        const char *digits=line+n+1;
-        size_t count=strspn(digits,"0123456789");
-        if(count && count<=20 && !digits[count]) return line;
-    }
+    static const char *const completions[]={"stdout","number","hex","byte","text","flush"};
+    U value;
+    for(size_t i=0;i<sizeof kinds/sizeof *kinds;i++)
+        if(event_value(line,kinds[i],UINT64_MAX,&value)) return line;
+    for(size_t i=0;i<sizeof completions/sizeof *completions;i++)
+        if(event_value(line,completions[i],1,&value)) return line;
+    if(event_value(line,"tick-error",2,&value) || event_value(line,"wall-error",2,&value))
+        return line;
     return "invalid event";
 }
 static _Noreturn void diverged(const char *actual) {
@@ -157,11 +171,7 @@ static void finish_trace(void) {
     if(fputs(event_count==GILT_TASK_TRACE?"incomplete\n":"complete\n",recording)==EOF ||
        fclose(recording)) trace_error("task trace write failed");
 }
-static void start_trace(void) {
-    const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
-#if defined(GILT_FILES) || defined(GILT_DOCUMENT)
-    if(path || script) trace_error("task tracing does not support file input");
-#endif
+static void start_trace(const char *path,const char *script) {
     if(script) {
         if(path) trace_error("choose task recording or replay");
         FILE *input=fopen(script,"r");
@@ -205,11 +215,9 @@ static void trace_event(const char *kind,U value) {
     trace_line(line);
 }
 static U scripted_value(const char *kind,U limit) {
-    const char *value=cursor<event_count?strchr(events[cursor],' '):NULL;
-    errno=0;
-    U result=value?strtoull(value+1,NULL,10):0;
-    if(errno || result>limit) diverged(kind);
-    trace_event(kind,result);
+    U result;
+    if(cursor==event_count || !event_value(events[cursor],kind,limit,&result)) diverged(kind);
+    cursor++;
     return result;
 }
 static int record_completion(const char *kind,int failed) {
@@ -279,6 +287,8 @@ static void drain_tasks(void) {
     task_count=task_scope->base;
     task_scope=task_scope->parent;
 }
+#endif
+#if defined(GILT_TASKS) || defined(GILT_TASK_TRACE)
 static volatile sig_atomic_t reporting_status;
 static void stop_reporting(int signum) {
     (void)signum;
@@ -908,22 +918,20 @@ static void open_stream(int fd,const char *message) {
 }
 #endif
 int main(int argc,char **argv) {
-#if defined(GILT_TASK_TRACE) && (defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT))
-    if(getenv("GILT_TASK_RECORD") || getenv("GILT_TASK_REPLAY")) {
-#ifdef GILT_TASKS
+#ifdef GILT_TASK_TRACE
+    const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
+    if(path || script) {
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");
+#elif defined(GILT_FILES) || defined(GILT_DOCUMENT)
+        trace_error("task tracing does not support file input");
+#elif defined(GILT_LIST_IO)
+        trace_error("task tracing does not support list exchange");
+#elif defined(GILT_TASKS)
+        start_trace(path,script);
 #else
-        fprintf(stderr,"gilt: task tracing does not support std.v1.stream\n");
-        return 3;
+        trace_error("task tracing requires a task scope");
 #endif
-    }
-#endif
-#if defined(GILT_TASKS) && defined(GILT_TASK_TRACE)
-    start_trace();
-#elif defined(GILT_TASK_TRACE)
-    if(getenv("GILT_TASK_RECORD") || getenv("GILT_TASK_REPLAY")) {
-        fprintf(stderr,"gilt: task tracing requires a task scope\n");
-        return 3;
     }
 #endif
 #ifdef GILT_STREAM_STDIN

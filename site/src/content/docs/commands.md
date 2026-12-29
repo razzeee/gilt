@@ -1809,7 +1809,9 @@ the same arguments. The trace omits output bytes, so it cannot detect a
 change in the value printed by the same operation.
 
 Tracing requires a task scope. Recording and replay reject programs that
-read files or documents before running any program statements.
+read files or documents, call `std.v1.stream` operations, or use `read_lists`
+or `write_lists`, even outside a task scope. The runtime checks for these
+operations before it opens a trace or runs any statements.
 Replay checks each scheduling decision and reports the first
 mismatch by event number, starting at one. Trace errors exit with status 3.
 On a timed failure, the runtime saves the trace before printing diagnostics.
