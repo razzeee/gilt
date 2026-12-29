@@ -6,7 +6,7 @@
 
 **Blocked by:** 04: Check overlapping selected views
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove the guarded split for both input choices and check the emitted program retains range checks.
-- [ ] Changing the owner selection fails the original review. A separately reviewed unsafe split yields a replayable numeric witness.
+- [x] Prove the guarded split for both input choices and check the emitted program retains range checks.
+- [x] Changing the owner selection fails the original review. A separately reviewed unsafe split yields a replayable numeric witness.

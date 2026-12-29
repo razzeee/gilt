@@ -6,7 +6,7 @@
 
 **Blocked by:** 11: Join two scripted search sources; 08: Run a bounded native worker pool; 09: Wait for host cleanup after cancellation
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A loopback service observes both requests started before replying. Reverse the replies and check one publication in source order.
-- [ ] Force timeout and cancellation separately. Verify retained prior results, terminal outcomes and host resource release independently.
+- [x] A loopback service observes both requests started before replying. Reverse the replies and check one publication in source order.
+- [x] Force timeout and cancellation separately. Verify retained prior results, terminal outcomes and host resource release independently.

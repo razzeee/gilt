@@ -1,4 +1,4 @@
-use super::{Block, Diagnostic, Expr, Invariant, Parsed, Step};
+use super::{Block, Diagnostic, Expr, Invariant, Parsed, Slice, Step};
 use crate::{baseline, symbolic};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,23 @@ struct State {
     path: String,
     values: BTreeMap<String, String>,
     arrays: BTreeMap<String, (usize, u64)>,
-    slices: BTreeMap<String, (String, String)>,
+    slices: BTreeMap<String, View>,
+}
+
+#[derive(Clone)]
+struct View {
+    start: String,
+    count: String,
+    owners: BTreeMap<String, String>,
+    ancestors: BTreeMap<String, String>,
+}
+
+impl View {
+    fn roots<'a>(&'a self, s: &State) -> impl Iterator<Item = (&'a String, &'a String)> {
+        self.ancestors
+            .iter()
+            .filter(|(name, _)| s.arrays.contains_key(*name))
+    }
 }
 
 impl State {
@@ -29,10 +45,17 @@ struct Proof {
     quantified: Option<Vec<String>>,
     query: String,
     next: usize,
-    args: BTreeSet<u64>,
-    goals: Vec<(usize, &'static str)>,
+    args: BTreeMap<u64, usize>,
+    goals: Vec<Goal>,
+    in_helper: bool,
     at: usize,
     loops: usize,
+}
+
+struct Goal {
+    at: usize,
+    label: &'static str,
+    replay: Option<usize>,
 }
 
 fn diagnostic(at: usize, msg: &str) -> Diagnostic {
@@ -51,6 +74,7 @@ fn obligations(program: &Block) -> Parsed<Proof> {
         slices: BTreeMap::new(),
     };
     p.block(&mut initial.clone(), program)?;
+    p.in_helper = true;
     while let Some(id) = p.pending_helpers.pop_last() {
         p.block(&mut initial.clone(), &program.helpers[id])?;
     }
@@ -98,14 +122,14 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
     let output = symbolic::process(&symbolic::solver_path(), &["-in", "-smt2"], &p.query)
         .map_err(|e| diagnostic(0, &e))?;
     let mut answers = output.lines();
-    for (at, label) in &p.goals {
+    for Goal { at, label, replay } in &p.goals {
         match answers.next() {
             Some("unsat") => (),
             Some("sat") => {
-                return Err(diagnostic(
-                    *at,
-                    &format!("cannot prove {label}; check the code and loop invariants"),
-                ));
+                let detail = replay
+                    .and_then(|end| p.witness(end))
+                    .unwrap_or_else(|| "check the code and loop invariants".into());
+                return Err(diagnostic(*at, &format!("cannot prove {label}; {detail}")));
             }
             Some("unknown") => {
                 return Err(diagnostic(*at, &format!("solver inconclusive for {label}")));
@@ -117,7 +141,7 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
         return Err(diagnostic(0, "unexpected solver output"));
     }
     let mut report = serde_json::json!({"status":"passed","loops":p.loops,"obligations":p.goals.len(),
-        "u64_arguments":p.args,"query_sha256":baseline::hash(&p.query),
+        "u64_arguments":p.args.keys().collect::<Vec<_>>(),"query_sha256":baseline::hash(&p.query),
         "properties":["array-bounds","u64-arithmetic","assertions","loop-termination"]});
     if !program.imports.is_empty() {
         report["imports"] = program.imports.as_slice().into();
@@ -129,10 +153,19 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
 fn writes(block: &Block, names: &mut BTreeSet<String>) {
     for (_, step) in &block.steps {
         match step {
-            Step::Assign(Expr::Var(n) | Expr::Index(n, ..), ..) => {
+            Step::Assign(Expr::Var(n) | Expr::Index(n, ..) | Expr::BufferIndex(n, ..), ..) => {
                 names.insert(n.clone());
             }
-            Step::Loop(_, _, _, body) | Step::Slice(_, body) => writes(body, names),
+            Step::Loop(_, _, _, body) => writes(body, names),
+            Step::Slice(slice, body) => {
+                writes(body, names);
+                if names.remove(&slice.name) {
+                    names.insert(slice.owner.clone());
+                    if let Some((_, other)) = &slice.choice {
+                        names.insert(other.owner.clone());
+                    }
+                }
+            }
             Step::If(_, yes, no) => {
                 writes(yes, names);
                 if let Some(no) = no {
@@ -145,6 +178,33 @@ fn writes(block: &Block, names: &mut BTreeSet<String>) {
 }
 
 impl Proof {
+    fn witness(&self, end: usize) -> Option<String> {
+        let args = self
+            .args
+            .iter()
+            .filter_map(|(&i, &at)| (at < end).then_some(i))
+            .collect::<Vec<_>>();
+        let names = args.iter().map(|i| format!("arg{i}")).collect::<Vec<_>>();
+        let mut query = self.query[..end].replace("(check-sat)\n", "");
+        query += &format!("(check-sat)\n(get-value ({}))\n", names.join(" "));
+        let model = symbolic::process(&symbolic::solver_path(), &["-in", "-smt2"], &query).ok()?;
+        let mut fields = model
+            .split(['(', ')', ' ', '\n', '\r', '\t'])
+            .filter(|s| !s.is_empty());
+        if fields.next()? != "sat" {
+            return None;
+        }
+        let mut detail = "replay with".to_owned();
+        for (i, name) in args.into_iter().zip(names) {
+            if fields.next()? != name {
+                return None;
+            }
+            let value = fields.next()?.parse::<u64>().ok()?;
+            detail += &format!(" arg({i})={value}");
+        }
+        fields.next().is_none().then_some(detail)
+    }
+
     fn fresh(&mut self, sort: &str) -> String {
         self.next += 1;
         let name = format!("v{}", self.next);
@@ -176,9 +236,21 @@ impl Proof {
         }
     }
     fn check(&mut self, s: &State, condition: &str, label: &'static str) {
-        self.goals.push((self.at, label));
+        self.goal(s, condition, label, false);
+    }
+    fn check_slice(&mut self, s: &State, condition: &str, label: &'static str) {
+        let replay = !self.in_helper && self.loops == 0 && !self.args.is_empty();
+        self.goal(s, condition, label, replay);
+    }
+    fn goal(&mut self, s: &State, condition: &str, label: &'static str, replay: bool) {
         let claim = self.scoped(format!("(=> {} {condition})", s.path));
-        self.query += &format!("(push)\n(assert (not {claim}))\n(check-sat)\n(pop)\n");
+        self.query += &format!("(push)\n(assert (not {claim}))\n");
+        self.goals.push(Goal {
+            at: self.at,
+            label,
+            replay: replay.then_some(self.query.len()),
+        });
+        self.query += "(check-sat)\n(pop)\n";
     }
     fn index(&mut self, s: &State, e: &Expr, len: usize) -> Parsed<String> {
         let i = self.eval(s, e)?;
@@ -194,9 +266,11 @@ impl Proof {
             Expr::Number(n) => Ok(n.to_string()),
             Expr::Var(n) => Ok(s.values[n].clone()),
             Expr::Offset(i, name) => {
-                let (start, len) = &s.slices[name];
+                let View {
+                    start, count: len, ..
+                } = &s.slices[name];
                 let i = self.eval(s, i)?;
-                self.check(
+                self.check_slice(
                     s,
                     &format!("(and (<= 0 {i}) (< {i} {len}))"),
                     "slice index in bounds",
@@ -220,12 +294,24 @@ impl Proof {
                         "expected a positive command argument index below INT_MAX",
                     ));
                 }
-                if self.args.insert(i) {
+                if let std::collections::btree_map::Entry::Vacant(entry) = self.args.entry(i) {
+                    entry.insert(self.query.len());
                     self.query += &format!(
                         "(declare-const arg{i} Int)\n(assert (and (<= 0 arg{i}) (<= arg{i} {MAX})))\n"
                     );
                 }
                 Ok(format!("arg{i}"))
+            }
+            Expr::BufferIndex(name, index) if s.slices.contains_key(name) => {
+                let i = self.eval(s, index)?;
+                let mut value = "0".to_owned();
+                for (root, guard) in s.slices[name].roots(s) {
+                    value = self.bind(
+                        "Int",
+                        &format!("(ite {guard} (select {} {i}) {value})", s.values[root]),
+                    );
+                }
+                Ok(value)
             }
             Expr::BufferIndex(..)
             | Expr::ListField(..)
@@ -331,6 +417,11 @@ impl Proof {
         self.invariant(s, inv, Some("loop invariant on entry"))?;
         let mut modified = BTreeSet::new();
         writes(body, &mut modified);
+        for (name, view) in &s.slices {
+            if modified.remove(name) {
+                modified.extend(view.roots(s).map(|(root, _)| root.clone()));
+            }
+        }
         for name in modified {
             if !s.values.contains_key(&name) {
                 continue;
@@ -366,6 +457,91 @@ impl Proof {
         self.assume(s, &format!("(= {cond} 0)"));
         Ok(())
     }
+    fn range(&mut self, s: &State, slice: &Slice) -> Parsed<View> {
+        self.at = slice.at;
+        let start = self.eval(s, &slice.start)?;
+        let count = self.eval(s, &slice.count)?;
+        let parent = s.slices.get(&slice.owner);
+        if parent.is_some()
+            || !matches!(
+                (&slice.start, &slice.count),
+                (Expr::Number(_), Expr::Number(_))
+            )
+        {
+            let limit = parent.map_or_else(|| slice.capacity.to_string(), |p| p.count.clone());
+            self.check_slice(
+                s,
+                &format!("(and (<= 0 {start}) (> {count} 0) (<= (+ {start} {count}) {limit}))"),
+                "nonempty slice inside buffer",
+            );
+        }
+        let start = match parent {
+            Some(p) => self.bind("Int", &format!("(+ {} {start})", p.start)),
+            None => start,
+        };
+        for (other, reader) in &slice.disjoint {
+            let active = &s.slices[other];
+            let Some(same) = active.owners.get(&slice.owner) else {
+                continue;
+            };
+            let Some(live) = s.slices[reader].ancestors.get(other) else {
+                continue;
+            };
+            let View {
+                start: a, count: n, ..
+            } = active;
+            let apart = format!("(or (<= (+ {start} {count}) {a}) (<= (+ {a} {n}) {start}))");
+            self.check_slice(
+                s,
+                &format!("(=> (and {same} {live}) {apart})"),
+                "disjoint slices",
+            );
+        }
+        let owners = BTreeMap::from([(slice.owner.clone(), "true".into())]);
+        let mut ancestors = owners.clone();
+        ancestors.insert(slice.name.clone(), "true".into());
+        if let Some(p) = parent {
+            ancestors.extend(p.ancestors.clone());
+        }
+        Ok(View {
+            start,
+            count,
+            owners,
+            ancestors,
+        })
+    }
+
+    fn select(&mut self, s: &State, slice: &Slice) -> Parsed<View> {
+        let Some((guard, alternative)) = &slice.choice else {
+            return self.range(s, slice);
+        };
+        let flag = self.eval(s, guard)?;
+        let cond = format!("(distinct {flag} 0)");
+        let mut left = s.clone();
+        let mut right = s.clone();
+        self.assume(&mut left, &cond);
+        self.assume(&mut right, &format!("(not {cond})"));
+        let mut yes = self.range(&left, slice)?;
+        let no = self.range(&right, alternative)?;
+        yes.start = self.bind("Int", &format!("(ite {cond} {} {})", yes.start, no.start));
+        yes.count = self.bind("Int", &format!("(ite {cond} {} {})", yes.count, no.count));
+        for (a, b) in [
+            (&mut yes.owners, no.owners),
+            (&mut yes.ancestors, no.ancestors),
+        ] {
+            for name in b.keys() {
+                a.entry(name.clone()).or_insert_with(|| "false".into());
+            }
+            for (name, selected) in a {
+                let other = b.get(name).map_or("false", String::as_str);
+                if selected != other {
+                    *selected = self.bind("Bool", &format!("(ite {cond} {selected} {other})"));
+                }
+            }
+        }
+        Ok(yes)
+    }
+
     fn block(&mut self, s: &mut State, block: &Block) -> Parsed<()> {
         let mut locals = Vec::new();
         for (at, step) in &block.steps {
@@ -381,39 +557,8 @@ impl Proof {
                     s.values.insert(n.clone(), value);
                 }
                 Step::Slice(slice, body) => {
-                    let start = self.eval(s, &slice.start)?;
-                    let count = self.eval(s, &slice.count)?;
-                    let parent = slice.parent.as_ref().map(|p| &s.slices[p]);
-                    if parent.is_some()
-                        || !matches!(
-                            (&slice.start, &slice.count),
-                            (Expr::Number(_), Expr::Number(_))
-                        )
-                    {
-                        let limit =
-                            parent.map_or_else(|| slice.capacity.to_string(), |(_, n)| n.clone());
-                        self.check(
-                            s,
-                            &format!(
-                                "(and (<= 0 {start}) (> {count} 0) (<= (+ {start} {count}) {limit}))"
-                            ),
-                            "nonempty slice inside buffer",
-                        );
-                    }
-                    let start = match parent {
-                        Some((base, _)) => format!("(+ {base} {start})"),
-                        None => start,
-                    };
-                    let end = format!("(+ {start} {count})");
-                    for other in &slice.disjoint {
-                        let (a, n) = &s.slices[other];
-                        self.check(
-                            s,
-                            &format!("(or (<= {end} {a}) (<= (+ {a} {n}) {start}))"),
-                            "disjoint slices",
-                        );
-                    }
-                    s.slices.insert(slice.name.clone(), (start, count));
+                    let view = self.select(s, slice)?;
+                    s.slices.insert(slice.name.clone(), view);
                     self.block(s, body)?;
                     s.slices.remove(&slice.name);
                 }
@@ -443,6 +588,18 @@ impl Proof {
                                 self.bind(ARRAY, &format!("(store {} {i} {value})", s.values[n]));
                             s.values.insert(n.clone(), updated);
                         }
+                        Expr::BufferIndex(name, index) if s.slices.contains_key(name) => {
+                            let i = self.eval(s, index)?;
+                            let roots: Vec<_> = s.slices[name].roots(s).collect();
+                            for (root, guard) in roots {
+                                let old = &s.values[root];
+                                let updated = self.bind(
+                                    ARRAY,
+                                    &format!("(ite {guard} (store {old} {i} {value}) {old})"),
+                                );
+                                s.values.insert(root.clone(), updated);
+                            }
+                        }
                         _ => unreachable!(),
                     }
                 }
@@ -464,10 +621,10 @@ impl Proof {
                     );
                 }
                 Step::Text(..) => (),
-                Step::Select => {
+                Step::ReassignSlice => {
                     return Err(diagnostic(
                         *at,
-                        "slice selection and reassignment are outside the verified numeric subset",
+                        "slice reassignment is outside the verified numeric subset",
                     ));
                 }
                 Step::Buffer => {
