@@ -6,7 +6,7 @@
 
 **Blocked by:** 28: Read single-precision measurements
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check rounded results of all four operations against independent bits, including subnormal results and signed zero.
-- [ ] Classify NaN and infinity correctly. Check unordered comparisons and both zero signs as divisors.
+- [x] Check rounded results of all four operations against independent bits, including subnormal results and signed zero.
+- [x] Classify NaN and infinity correctly. Check unordered comparisons and both zero signs as divisors.
