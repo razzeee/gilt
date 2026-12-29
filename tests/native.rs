@@ -49,8 +49,13 @@ fn byte_complement_matches_the_interpreter_and_reports_a_faulty_body() {
 #[ignore = "requires gcc; CI runs with --include-ignored"]
 fn decimal_runner_checks_token_boundaries_and_full_width_values() {
     use std::{fs, process::Command};
-    let mut program =
-        syntax::parse("fn id(x: u64) -> u64 { x } fn bit(x: bool) -> bool { x }").unwrap();
+    let mut program = syntax::parse(
+        "fn id(x: u64) -> u64 { x }
+         fn bit(x: bool) -> bool { x }
+         fn byte(x: u16) -> u8 requires x <= 255; { convert<u8>(x) }
+         fn next(x: uint16) -> u16 requires x < 65535; { x + 1 }",
+    )
+    .unwrap();
     engine::validate(&mut program).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -69,6 +74,14 @@ fn decimal_runner_checks_token_boundaries_and_full_width_values() {
     let out = run("0\t+000\r\n1 1\n0 18446744073709551615");
     assert!(out.status.success());
     assert_eq!(out.stdout, b"0\n1\n18446744073709551615\n");
+    let out = run("2 255\n3 65534");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"255\n65535\n");
+    for trap in ["2 256", "3 65535"] {
+        let out = run(trap);
+        assert_eq!(out.status.code(), Some(3), "{trap}");
+        assert!(out.stdout.is_empty());
+    }
     for bad in [
         "0 18446744073709551616",
         "0 -1",
@@ -80,6 +93,24 @@ fn decimal_runner_checks_token_boundaries_and_full_width_values() {
     ] {
         assert_eq!(run(bad).status.code(), Some(4), "{bad}");
     }
+}
+
+#[test]
+#[ignore = "requires gcc; CI runs with --include-ignored"]
+fn packet_length_native_validation_matches_every_length() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("packet");
+    let report =
+        native::validate(include_str!("../examples/packet_length.gilt"), &out, None).unwrap();
+    assert_eq!(report.admitted_cases, 65536);
+    let actual = std::fs::read_to_string(out.join("actual.txt")).unwrap();
+    assert!(actual.lines().eq((0..=65535).map(|length| {
+        if length <= 255 {
+            format!("1 {length}")
+        } else {
+            "0 0".into()
+        }
+    })));
 }
 
 #[test]

@@ -119,7 +119,8 @@ fn packet(length: u16) -> bool
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
-Compiled targets reject `u16` and `u32`.
+Only the production native C backend builds `u16` executables. Compiled
+targets reject `u32`.
 
 To return a byte when the length fits, try this version with both
 `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
@@ -132,7 +133,21 @@ fn packet(length: u16) -> Option<u8>
 }
 ```
 
-Both checks cover all 65,536 inputs. Replace the body with
+Both checks cover all 65,536 inputs. To run the compiled policy with GCC
+and Z3 installed, review the contract and run:
+
+```sh
+gilt baseline packet.gilt --out reviewed.json
+gilt build packet.gilt --baseline reviewed.json --target native --backend c --out app
+printf '0 0\n0 255\n0 256\n0 65535\n' | ./app/program
+```
+
+The first number selects function zero. The replies are `1 0`, `1 255`,
+`0 0` and `0 0`, one per line. A leading `1` means `Some`. A leading `0`
+means `None`. EOF between calls succeeds. A missing length, a malformed
+decimal or a length outside 0 through 65535 stops the program with status 4.
+
+Replace the body with
 `{ Some(convert<u8>(length)) }` and run the checks again. Each reports
 `conversion-range` at the conversion for a length above 255.
 
@@ -806,7 +821,8 @@ Read the diagnostic `code` to decide what to do next:
 - `contract-insufficient`: the bodies are safe, but the caller needs a
   stronger guarantee. Review the callee contracts.
 - `incomplete`: the stage could not confirm a violation or finish the proof.
-  Check the solver and its time limit. No input is confirmed.
+  The message distinguishes `unknown`, a timeout, a missing or failed solver,
+  an unexpected reply and a failed replay. No input is confirmed.
 
 Add `--recheck edited.gilt` to check a second revision against the same
 reviewed baseline. The stage reuses identical solver queries only within
@@ -1835,11 +1851,62 @@ Before the first statement, the runtime reads each clock the program uses
 and discards the sample. Deadlines require only the monotonic clock.
 If a required clock is unavailable, the program exits before writing output.
 
-Bind each clock call with `let`. Only `clock.remaining_ns` accepts a
-deadline. A failed clock read, a timestamp before the Unix epoch or
+Bind each clock call with `let`. A failed clock read, a timestamp before the Unix epoch or
 arithmetic outside `u64` stops the program with status 2. Pass the sampled
 time to a pure policy as a `u64` parameter. Clock calls themselves are
 outside `--verify` and the direct backend.
+
+### Fetch a bounded loopback response
+
+Use the Cargo compiler with the native C backend and libcurl development
+files with gzip support. Save this program as `fetch.gilt`.
+
+```gilt
+program {
+    import std.v1.clock;
+    import std.v1.http;
+    import std.v1.output;
+    bytes data[64];
+    let end = clock.deadline_ns(2000000000);
+    let r = http.get(1,data,64,4096,250,end);
+    output.print(r.status);
+    if r.ok { output.print(r.count); }
+}
+```
+
+In an empty directory, run `printf 'OK' > reading` and
+`python3 -m http.server 8080 --bind 127.0.0.1`. In another terminal, run:
+
+```sh
+gilt runtime fetch.gilt --backend c --out fetch
+./fetch/program http://127.0.0.1:8080/reading
+```
+
+The program prints `200` and `2` on separate lines. Stop the server with
+Ctrl+C. For cleartext HTTP, argument 1 must start with
+`http://127.0.0.1:PORT/`.
+
+For HTTPS, pass an explicit `https://` URL without embedded credentials.
+Choose the URL from trusted configuration. The caller can select any HTTPS
+host. The native client uses libcurl's default trust store and checks the
+certificate and hostname before sending the GET. A failed check returns
+`transport_error` with status zero. The client bypasses proxies, returns
+redirects as `status_error` and never retries.
+
+The call accepts up to 64 decoded bytes and 4096 header bytes, including
+status lines and line endings. Connecting gets at most 250 milliseconds
+within the shared two-second deadline. The client rounds remaining time
+down to whole milliseconds. A zero connection or time budget returns
+`timeout` before connecting.
+
+`ok` requires a complete 2xx response. `count` measures bytes copied,
+even on failure. Discard partial data. Check `status_error` for other
+HTTP statuses, `transport_error` for failed connections or incomplete
+transfers, and `invalid_data` for a rejected URL or malformed response.
+`status` is zero until a status arrives. Other failures are `missing`
+for an absent argument, `size_limit`, `timeout` and `host_error`.
+GET calls cannot run inside input readers, task scopes, task traces or
+verified programs.
 
 ### Limit byte buffer storage
 
