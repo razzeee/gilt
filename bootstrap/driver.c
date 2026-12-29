@@ -312,7 +312,7 @@ static int snapshot(const char *dir, const char *folder, const char *name, const
     return code;
 }
 
-static int replace(const char *source, int original, int formatted) {
+static int write_file(const char *source, int original, int formatted) {
     char path[PATH_MAX];
     const char *slash = strrchr(source, '/');
     int prefix = slash ? slash + 1 - source : 0;
@@ -321,6 +321,13 @@ static int replace(const char *source, int original, int formatted) {
     int out = mkstemp(path);
     if (out < 0) return 2;
     int failed = lseek(formatted, 0, SEEK_SET) < 0 || copy(formatted, out);
+    if (original < 0) {
+        if (close(out) || failed || renameat2(AT_FDCWD, path, AT_FDCWD, source, RENAME_NOREPLACE)) {
+            unlink(path);
+            return 2;
+        }
+        return 0;
+    }
     struct stat st;
     int current = open(source, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
     failed = failed || current < 0 || fstat(current, &st) || !S_ISREG(st.st_mode) ||
@@ -377,7 +384,7 @@ static int publish(const char *dest, int *files, char **names, int count) {
     return rc != 0;
 }
 
-static int stage_step(const char *root, char *line, int detail) {
+static int stage_step(const char *root, char *line, int detail, char *program) {
     char *op = strtok(line, "|");
     char *path = strtok(NULL, "|");
     if (!op || !path) return 1;
@@ -393,6 +400,9 @@ static int stage_step(const char *root, char *line, int detail) {
         if (args[0][0] == '@') {
             if (snprintf(tool, sizeof tool, "%s/%s", root, args[0]+1) >= (int)sizeof tool) return 1;
             args[0] = tool;
+        } else if (!strcmp(args[0], "$")) {
+            if (!program) return 1;
+            args[0] = program;
         } else if (!strcmp(args[0], "CC")) {
             char *cc = getenv("CC");
             args[0] = cc && *cc ? cc : "gcc";
@@ -402,7 +412,8 @@ static int stage_step(const char *root, char *line, int detail) {
         if (!pid) {
             if (strcmp(path, "-") && !freopen(path, "w", stdout)) _exit(126);
             close_range(3, UINT_MAX, 0);
-            execvp(args[0], args);
+            if (args[0] == program) execv(program, args);
+            else execvp(args[0], args);
             perror(args[0]);
             _exit(127);
         }
@@ -449,13 +460,18 @@ static int remove_entry(const char *path, const struct stat *st, int type, struc
     return remove(path);
 }
 
-static int stage(const char *root, const char *dest, int request, int detail) {
+static int stage(const char *root, const char *dest, int request, int detail, const char *program) {
     char tmp[PATH_MAX];
     const char *slash = strrchr(dest, '/');
     int prefix = slash ? (int)(slash - dest + 1) : 0;
     struct stat st;
     if (!lstat(dest, &st)) return 2;
     if (errno != ENOENT) return 1;
+    char resolved[PATH_MAX];
+    if (program && (!realpath(program, resolved) || access(resolved, X_OK))) {
+        if (dprintf(detail, "%s\n", program) < 0) return 1;
+        return 4;
+    }
     if (snprintf(tmp, sizeof tmp, "%.*s.gilt.XXXXXX", prefix, dest) >= (int)sizeof tmp) return 1;
     int cwd = open(".", O_DIRECTORY | O_RDONLY);
     if (cwd < 0) return 1;
@@ -474,7 +490,7 @@ static int stage(const char *root, const char *dest, int request, int detail) {
                         else if (errno == EEXIST) rc = 2;
                         break;
                     }
-                    int error = stage_step(root, line, detail);
+                    int error = stage_step(root, line, detail, program ? resolved : NULL);
                     if (error) { rc = error; break; }
                 }
             }
@@ -593,6 +609,22 @@ static int source_size(int fd, char *bytes, size_t capacity) {
     return 0;
 }
 
+static int executable(const char *tool) {
+    const char *path = strchr(tool, '/') ? "" : getenv("PATH");
+    if (!path) path = "/bin:/usr/bin";
+    for (;;) {
+        size_t len = strcspn(path, ":");
+        char candidate[PATH_MAX];
+        struct stat st;
+        if (len < sizeof candidate &&
+            snprintf(candidate, sizeof candidate, "%.*s%s%s", (int)len, path, len ? "/" : "", tool)
+                < (int)sizeof candidate &&
+            !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) return 1;
+        if (!path[len]) return 0;
+        path += len + 1;
+    }
+}
+
 int main(int argc, char **argv) {
     struct timespec started;
     if (clock_gettime(CLOCK_MONOTONIC, &started)) fail("cannot read clock");
@@ -643,6 +675,12 @@ int main(int argc, char **argv) {
     FILE *selected = NULL;
     long long deadline = 0;
     char phase[16];
+    struct record {
+        struct record *next;
+        char key[64];
+        size_t size;
+        char data[];
+    } *records = NULL;
     for (;;) {
         int rc = run(root, driver, request, 0, deadline);
         if (deadline && milliseconds() >= deadline) {
@@ -722,7 +760,13 @@ int main(int argc, char **argv) {
             code = 0;
         } else if (sscanf(line, "stage %31s %d", state, &index) == 2) {
             if (index < 2 || index >= argc) fail("invalid destination");
-            code = stage(root, argv[index], request, files[9]);
+            int supplied = sscanf(line, "stage %*s %*d %d", &other) == 1;
+            if (supplied && (other < 2 || other >= argc)) fail("invalid stage program");
+            code = stage(root, argv[index], request, files[9], supplied ? argv[other] : NULL);
+        } else if (sscanf(line, "newFile %31s %d %d", state, &index, &other) == 3) {
+            if (index < 2 || index >= argc || other < 0 || other >= buffers)
+                fail("invalid file destination");
+            code = write_file(argv[index], -1, files[other]);
         } else if (sscanf(line, "publish %31s %d %n", state, &index, &offset) == 2) {
             if (index < 2 || index >= argc) fail("invalid destination");
             int inputs[buffers], n = 0;
@@ -900,6 +944,20 @@ int main(int argc, char **argv) {
                 if (fd >= 0) close(fd);
                 if (self >= 0) close(self);
             }
+        } else if (sscanf(line, "tools %31s %d", state, &index) == 2) {
+            if (index < 0 || index >= buffers || ftruncate(files[index], 0) ||
+                lseek(files[index], 0, SEEK_SET) < 0) fail("invalid tool buffer");
+            FILE *list = fdopen(dup(request), "r");
+            if (!list) fail("cannot read tool list");
+            while (fscanf(list, "%63s %63s", variable, name) == 2) {
+                const char *value = strcmp(variable, "-") ? getenv(variable) : NULL;
+                if (!value || !*value) value = name;
+                if (strchr(value, '\n') || dprintf(files[index], "%d%s\n", executable(value), value) < 0)
+                    fail("cannot report tool");
+            }
+            if (ferror(list)) fail("cannot read tool list");
+            fclose(list);
+            code = 0;
         } else if (sscanf(line, "environment %31s %d %63s", state, &index, variable) == 3) {
             if (index < 0 || index >= buffers) fail("invalid environment request");
             const char *value = getenv(variable);
@@ -943,6 +1001,32 @@ int main(int argc, char **argv) {
                    copy(fd, files[0]) ? 2 : 0;
             if (fd >= 0) close(fd);
             if (!code) code = source_size(files[0], bytes, sizeof bytes);
+        } else if (sscanf(line, "remember %31s %d %63s", state, &index, name) == 3 ||
+                   sscanf(line, "matches %31s %d %63s", state, &index, name) == 3) {
+            if (index < 0 || index >= buffers) fail("invalid record buffer");
+            off_t size = lseek(files[index], 0, SEEK_END);
+            if (size < 0) fail("cannot measure record");
+            code = 0;
+            if (line[0] == 'r') {
+                struct record *item = malloc(sizeof *item + size);
+                if (!item || pread(files[index], item->data, size, 0) != size)
+                    fail("cannot save record");
+                strcpy(item->key, name);
+                item->size = size;
+                item->next = records;
+                records = item;
+            } else {
+                struct record *item = records;
+                while (item && strcmp(item->key, name)) item = item->next;
+                code = !item || item->size != (size_t)size;
+                for (off_t pos = 0; !code && pos < size;) {
+                    char chunk[16384];
+                    ssize_t n = pread(files[index], chunk, sizeof chunk, pos);
+                    if (n <= 0) fail("cannot read record");
+                    code = memcmp(chunk, item->data + pos, n) != 0;
+                    pos += n;
+                }
+            }
         } else if (sscanf(line, "compare %31s %d %d", state, &index, &other) == 3) {
             if (index < 0 || index >= buffers || other < 0 || other >= buffers)
                 fail("invalid comparison");
@@ -950,7 +1034,7 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "compare %31s", state) == 1) {
             code = compare(files[0], files[3]);
         } else if (sscanf(line, "replace %31s", state) == 1) {
-            code = replace(source, files[0], files[3]);
+            code = write_file(source, files[0], files[3]);
         } else {
             int slot;
             unsigned seconds;
