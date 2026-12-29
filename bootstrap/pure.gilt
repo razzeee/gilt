@@ -1436,7 +1436,7 @@ program {
                         let u = ty[base+1];
                         if t == decimal && (u == f32 || u == f64) { t = u; }
                         if u == decimal && (t == f32 || t == f64) { u = t; }
-                        assert(t != decimal || op == if_kw);
+                        assert(t != decimal || op == if_kw || op == 43);
                         assert(t == u || (t == 0 && (u == small || u == short || u == wide || (u >= 16 && u <= 20))) ||
                                (u == 0 && (t == small || t == short || t == wide || (t >= 16 && t <= 20))));
                         if t == 0 { t = u; }
@@ -1482,6 +1482,7 @@ program {
                         t = want[n];
                         assert(t == f32 || t == f64);
                         ty[n] = t;
+                        if op == 43 { operator[n] = fp_add+4*(t == f64); }
                         if op == decimal && literal[n] {
                             let unit = 8388608;
                             let e = 150;

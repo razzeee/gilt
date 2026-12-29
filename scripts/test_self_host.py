@@ -1755,6 +1755,21 @@ process.on('beforeExit', () => {
         self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x4b800000"}})
         self.assertEqual(self.trusted.read_text(), reviewed)
 
+    def test_installed_nested_reading_addition(self):
+        for width, other in (("f32", "f64"), ("f64", "f32")):
+            with self.subTest(width=width):
+                reviewed = (f"fn above(x:{width})->bool ensures result == (x > 2.0); "
+                            "{x > (1.0 + 1.0)}")
+                self.trusted.write_text(reviewed)
+                self.source.write_text(reviewed)
+                prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+                run(*prove, check=True)
+                self.source.write_text(reviewed.replace("1.0 + 1.0", f"convert<{other}>(x) + 1.0"))
+                failed = run(*prove)
+                self.assertEqual(failed.returncode, 2, failed)
+                error, = json.loads(failed.stdout)["diagnostics"]
+                self.assertIn("type mismatch", error["message"])
+
     def test_installed_rounded_threshold64(self):
         reviewed = (ROOT / "tests/fixtures/threshold64.gilt").read_text()
         self.trusted.write_text(reviewed)
