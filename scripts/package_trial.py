@@ -14,20 +14,11 @@ import check_trial_capabilities as capabilities
 from compiler_version import read_version
 from linux_manifest import ABSOLUTE_PATH, BOOTSTRAP_FILES, check_archive, digest, output, reject_path, runtime
 from trial_stages import HOST
+from trial_inputs import EXTRAS, INPUTS, TOOLS
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = set("""
-gilt gilt-driver compiler project scan rules tables pure elf lower baseline samples
-response report projects imperative preview editor rebuild modular driver
-""".split())
-EXTRAS = {"LICENSE", "examples/transfer.gilt", "examples/transfer.contracts.json",
-          "examples/eligibility.gilt"}
-RUNTIME = {"runtime.c", "native_io.c", "native_strings.c", "native_strings.h"}
 FILES = TOOLS | EXTRAS | (set(BOOTSTRAP_FILES) - {"native_strings.c", "native_strings.h"})
-INPUTS = (EXTRAS | {"VERSION", "bootstrap/capabilities.json", "skills/gilt-standalone/SKILL.md"}
-          | {f"src/{name}" for name in RUNTIME}
-          | {f"bootstrap/{name}" for name in BOOTSTRAP_FILES if name not in RUNTIME})
 
 
 def build(work, root):
