@@ -4,6 +4,7 @@
 **Requirements:** REQ-host, REQ-scope, REQ-rebuild
 **Blocked by:** 18: Activate and roll back trials; 14: Rebuild matching source
 **Status:** blocked
+**Reason:** The trial needs a clean native GNU/Linux x86-64 run on glibc 2.38. The tested host ran glibc 2.44.
 
 - [ ] Without checkout or caches, exercise offline guidance, reviewed examples, a passing proof, a known counterexample and native execution with independent expected results. Exercise installed rebuilds.
 - [ ] Remove each required tool separately and verify unaffected commands. Refuse qualification for stale digests, unavailable hosts, cross-builds, emulation or translation. Require real host evidence.
