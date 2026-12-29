@@ -4942,7 +4942,7 @@ test maximum {echo(65535)==65535}
         reviewed = """fn reading(old:int32, current:i32)->i32 ensures result==current; {current}
 fn offset(n:uint32)->u32 {n}
 fn delta(n:int64)->i64 ensures n==result; {n}
-fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; {y}
+fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; {y}
 """
         self.trusted.write_text(reviewed)
         self.source.write_text(reviewed)
@@ -5023,6 +5023,46 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; {y}
                 self.assertIn(diagnostic["message"], human.stderr)
                 self.assertIn(f": {expression}", human.stderr)
                 self.assertFalse(self.out.exists())
+
+    def check_web_rejection(self, source, expression, message):
+        self.out = Path(tempfile.mkdtemp(dir=self.work)) / "app"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        start = source.index(expression)
+        end = start + len(expression)
+        failed = self.build(("--target", "web", "--json"))
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertFalse(self.out.exists())
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["source_proof"]["status"], "passed", report)
+        diagnostic, = report["diagnostics"]
+        self.assertEqual(diagnostic["message"], message)
+        self.assertEqual((diagnostic["start"], diagnostic["end"], diagnostic["expression"]),
+                         (start, end, expression))
+        human = self.build(("--target", "web"))
+        self.assertEqual(human.returncode, 2, human)
+        self.assertIn(f"{message} at bytes {start}..{end}: {expression}", human.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_driver_web_integer_tagged_signatures(self):
+        for source, expression in (
+            ("fn f(x:i8,y:Option<u8>)->i8 {x}", "Option<u8>"),
+            ("fn f(y:Result<u8,bool>,x:u32)->u32 {x}", "Result<u8,bool>"),
+            ("fn f(x:i8)->Option<u8> {None}", "Option<u8>"),
+        ):
+            with self.subTest(source=source):
+                self.check_web_rejection(source, expression,
+                                         "web requires scalar parameters and return types with signed integers or u32")
+
+    def test_driver_web_integer_result_equality(self):
+        for ty, clauses in (
+            ("i8", "ensures result==result;"),
+            ("u32", "ensures x==result; ensures result==result;"),
+            ("i8", "requires x==y; ensures result==result; ensures result==y;"),
+        ):
+            with self.subTest(clauses=clauses):
+                self.check_web_rejection(f"fn f(x:{ty},y:{ty})->{ty} {clauses} {{x}}", "result==result",
+                                         "web requires at least one parameter in each signed integer or u32 equality")
 
     def test_driver_web_unsupported_interfaces(self):
         for ty, expression in (("Option<i32>", "i32"), ("Option<u32>", "u32"), ("Option<u16>", "u16"),
