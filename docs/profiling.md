@@ -300,7 +300,11 @@ tools and `/proc/self/fd` for anonymous files.
 
 `samples` executes the seven tests and checks contracts on the calls they
 make. A failed test reports its name and the byte range of its expression.
-Use the production compiler for exhaustive `check` or `test` on a file.
+`second/gilt check examples/transfer.proof --json` reports `inconclusive`
+for the transfer functions. Their `u64` parameters exceed the limit of
+65,536 inputs per function. For `bool` and `u8` parameters within that
+limit, `check` enumerates inputs before applying preconditions. It skips
+named examples. Use the production compiler for exhaustive `test`.
 
 With Node, Clang with Wasm multivalue support and `wasm-ld` installed:
 
