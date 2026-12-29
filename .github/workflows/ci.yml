@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: sudo apt-get update && sudo apt-get install -y clang lld libpcre2-dev
+      - run: sudo apt-get update && sudo apt-get install -y clang lld libpcre2-dev libcurl4-openssl-dev
       - run: mkdir -p /tmp/opencode
       - run: cargo build --locked --bin gilt
       - run: python -m unittest discover -v -s scripts -p 'test_*.py'
