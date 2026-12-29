@@ -310,7 +310,7 @@ struct RangeUse {
 struct Parser<'a> {
     imports: Vec<&'static str>,
     streams: BTreeMap<&'static str, usize>,
-    transfers: BTreeSet<String>,
+    transfers: BTreeMap<String, &'static str>,
     helper_ids: BTreeMap<String, usize>,
     helpers: Vec<Block>,
     in_helper: bool,
@@ -380,12 +380,17 @@ impl Block {
         services.into_iter().collect()
     }
     fn check_service_target(&self, target: &str) -> Parsed<()> {
-        if let Some(&at) = self.streams.values().min() {
+        if let Some((&service, &at)) = self.streams.iter().min_by_key(|(_, at)| **at) {
+            let module = if service == "file_read" {
+                "file"
+            } else {
+                "stream"
+            };
             return Err(Diagnostic::new(
                 "runtime-target",
-                format!("`{target}` cannot use std.v1.stream; use the native C backend"),
+                format!("`{target}` cannot use std.v1.{module}; use the native C backend"),
                 at,
-                at + "stream".len(),
+                at + module.len(),
             ));
         }
         if let Some((start, end)) = self.list_io {
@@ -435,6 +440,7 @@ pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
         || !(source.contains("output")
             || source.contains("clock")
             || source.contains("stream")
+            || source.contains("file")
             || source.contains("_lists"))
     {
         return None;
@@ -581,7 +587,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
     Parser {
         imports: Vec::new(),
         streams: BTreeMap::new(),
-        transfers: BTreeSet::new(),
+        transfers: BTreeMap::new(),
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
         in_helper: false,
@@ -789,7 +795,7 @@ impl Parser<'_> {
         self.enter()?;
         self.expect("{")?;
         while self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
-            let expected = "expected `import std.v1.output;`, `import std.v1.clock;` or `import std.v1.stream;`";
+            let expected = "expected `import std.v1.output;`, `import std.v1.clock;`, `import std.v1.stream;` or `import std.v1.file;`";
             for token in ["import", "std", ".", "v1", "."] {
                 if !self.eat(token) {
                     return Err(self.error(expected));
@@ -799,6 +805,7 @@ impl Parser<'_> {
                 "output" => "std.v1.output",
                 "clock" => "std.v1.clock",
                 "stream" => "std.v1.stream",
+                "file" => "std.v1.file",
                 _ => return Err(self.error(expected)),
             };
             if self.imports.contains(&service) {
@@ -853,7 +860,8 @@ impl Parser<'_> {
         self.vars = outer;
         self.scalar_inputs
             .retain(|name, _| self.vars.contains_key(name));
-        self.transfers.retain(|name| self.vars.contains_key(name));
+        self.transfers
+            .retain(|name, _| self.vars.contains_key(name));
         self.deadlines.retain(|name| self.vars.contains_key(name));
         self.bytes = outer_bytes;
         self.depth -= 1;
@@ -1560,8 +1568,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 )
             } else {
                 self.expect("=")?;
-                if self.peek() == "stream"
-                    && !self.vars.contains_key("stream")
+                if matches!(self.peek(), "stream" | "file")
+                    && !self.vars.contains_key(self.peek())
                     && self.tokens[self.i + 1].text == "."
                 {
                     return self.stream_binding(name);
@@ -2078,8 +2086,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
-        if self.transfers.contains(&name) {
-            return Err(self.error("stream outcomes are read-only"));
+        if let Some(module) = self.transfers.get(&name) {
+            return Err(self.error(&format!("{module} outcomes are read-only")));
         }
         if self.deadlines.contains(&name) {
             return Err(self.error("use `clock.remaining_ns` to read a deadline"));
@@ -2194,18 +2202,28 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok((code, Step::Clock))
     }
     fn stream_binding(&mut self, name: String) -> Parsed<(String, Step)> {
-        if !self.imports.contains(&"std.v1.stream") {
-            return Err(self.error("declare `import std.v1.stream;` at the start of the program"));
+        let file = self.peek() == "file";
+        let (module, import) = if file {
+            ("file", "std.v1.file")
+        } else {
+            ("stream", "std.v1.stream")
+        };
+        if !self.imports.contains(&import) {
+            return Err(self.error(&format!(
+                "declare `import {import};` at the start of the program"
+            )));
         }
         if self.in_scope() || self.walking || self.lines || self.document || self.json {
-            return Err(self.error(
-                "stream transfers require serial execution outside input readers and task scopes",
-            ));
+            return Err(self.error(&format!(
+                "{module} transfers require serial execution outside input readers and task scopes",
+            )));
         }
         let at = self.tokens[self.i].start;
         self.i += 2;
         let op = self.peek().to_owned();
         let service = match op.as_str() {
+            "read" if file => "file_read",
+            _ if file => return Err(self.error("expected `file.read`")),
             "read" | "close_input" => "stdin",
             "write" | "flush" | "close" => "stdout",
             "write_error" | "flush_error" | "close_error" => "stderr",
@@ -2219,6 +2237,16 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         } else if matches!(op.as_str(), "flush" | "flush_error") {
             format!("stream_flush({service})")
         } else {
+            let path = if file {
+                if self.peek().parse::<u64>() == Ok(0) {
+                    return Err(self.error("expected a file argument index starting at 1"));
+                }
+                let index = self.number()?;
+                self.expect(",")?;
+                Some(index)
+            } else {
+                None
+            };
             let data = self.peek().to_owned();
             if !self.bytes.contains(&data) {
                 return Err(self.error("expected a fixed bytes array"));
@@ -2231,55 +2259,52 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.access(&data, self.tokens[self.i].start, access)?;
             self.i += 1;
             self.expect(",")?;
-            let start = self.expr(1)?;
-            self.expect(",")?;
-            let size = self.expr(1)?;
-            format!("stream_transfer({service},v_{data},sizeof v_{data},{start},{size})")
+            let first = self.expr(1)?;
+            if let Some(index) = path {
+                format!("file_read({index}ULL,v_{data},sizeof v_{data},{first})")
+            } else {
+                self.expect(",")?;
+                let size = self.expr(1)?;
+                format!("stream_transfer({service},v_{data},sizeof v_{data},{first},{size})")
+            }
         };
         self.expect(")")?;
         self.expect(";")?;
         self.vars.insert(name.clone(), 0);
-        self.transfers.insert(name.clone());
-        Ok((format!("Transfer v_{name}={call};"), Step::Stream))
+        self.transfers.insert(name.clone(), module);
+        let step = if file { Step::File } else { Step::Stream };
+        Ok((format!("Transfer v_{name}={call};"), step))
     }
     fn atom(&mut self) -> Parsed<Expr> {
-        if self.transfers.contains(self.peek()) && self.vars.contains_key(self.peek()) {
+        if let Some(&module) = self.transfers.get(self.peek())
+            && self.vars.contains_key(self.peek())
+        {
             let name = self.peek().to_owned();
             self.i += 1;
             self.expect(".")?;
             let field = self.peek().to_owned();
-            if !matches!(
-                field.as_str(),
-                "ok" | "count"
-                    | "offset"
-                    | "read"
-                    | "write"
-                    | "flush"
-                    | "close"
-                    | "closed"
-                    | "stdin"
-                    | "stdout"
-                    | "stderr"
-                    | "permission_denied"
-                    | "timeout"
-                    | "eof"
-                    | "interrupted"
-                    | "host_error"
-                    | "size_limit"
-                    | "zero_progress"
-            ) {
-                return Err(self.error("expected a stream outcome field"));
+            let valid = match field.as_str() {
+                "ok" | "count" | "offset" | "read" | "close" | "permission_denied" | "timeout"
+                | "interrupted" | "host_error" | "size_limit" => true,
+                "open" | "missing" => module == "file",
+                "write" | "flush" | "closed" | "stdin" | "stdout" | "stderr" | "eof"
+                | "zero_progress" => module == "stream",
+                _ => false,
+            };
+            if !valid {
+                return Err(self.error(&format!("expected a {module} outcome field")));
             }
             self.i += 1;
             return Ok(Expr::Transfer(name, field));
         }
-        if self.peek() == "stream"
-            && !self.vars.contains_key("stream")
+        if matches!(self.peek(), "stream" | "file")
+            && !self.vars.contains_key(self.peek())
             && self.tokens[self.i + 1].text == "."
         {
-            return Err(
-                self.error("bind a stream outcome with `let` before using it in a pure expression")
-            );
+            return Err(self.error(&format!(
+                "bind a {} outcome with `let` before using it in a pure expression",
+                self.peek()
+            )));
         }
         if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
             return Err(

@@ -632,6 +632,14 @@ Later calls return `.closed`. Legacy output stays open. Stream calls require a `
 outside helpers, input readers and task scopes. Verification and task
 tracing reject stream effects.
 
+For a bounded native C file read, declare `import std.v1.file;`. With
+`bytes data[64];`, bind `let r = file.read(1,data,64);`. Argument 1
+selects the path. The call closes the file before returning. Use the first
+`r.count` bytes as a complete file only when `r.ok` holds. Check `.missing`,
+`.permission_denied`, `.size_limit`, `.interrupted`, `.timeout` or
+`.host_error` on failure. The same execution restrictions apply as for
+standard streams.
+
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
 unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
