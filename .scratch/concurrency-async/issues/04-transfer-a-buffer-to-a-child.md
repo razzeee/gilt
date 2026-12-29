@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Move an owned buffer to one child and share sufficiently long-lived immutable data. Release each resource once.
-- [ ] Reject later parent use, overlapping mutable captures and unsupported borrows across suspension. Identify both uses and the owner.
+- [x] Move an owned buffer to one child and share sufficiently long-lived immutable data. Release each resource once.
+- [x] Reject later parent use, overlapping mutable captures and unsupported borrows across suspension. Identify both uses and the owner.
