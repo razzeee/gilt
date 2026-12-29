@@ -3,6 +3,24 @@ name: Toolchain
 on: [push, pull_request]
 
 jobs:
+  release-fixtures:
+    name: Release regression fixtures
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          tools=$(mktemp -d)
+          for tool in bash dirname mkdir git python3 ssh-keygen gh; do
+            ln -s "$(command -v "$tool")" "$tools/$tool"
+          done
+          export PATH="$tools"
+          scripts/dev python3 -m unittest scripts.test_release_fixtures
+          scripts/dev python3 scripts/release_fixtures.py
+
   bootstrap:
     runs-on: ubuntu-latest
     container: ubuntu:24.04

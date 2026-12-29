@@ -170,6 +170,30 @@ reference compiler, use `scripts/dev compare --reference "$GILT_REFERENCE"`.
 Split builds neither compiler. Check the compiler path and hash in the
 receipt. The checkout revision alone cannot identify the compiler's source.
 
+### Run the release regression fixtures
+
+Run the same checks as the **Release regression fixtures** job on pushes
+and pull requests. Use Linux with Python 3.11 or later, Git, OpenSSH
+`ssh-keygen` and a GitHub CLI that supports offline attestation checks.
+
+```sh
+scripts/dev python3 -m unittest scripts.test_release_fixtures
+scripts/dev python3 scripts/release_fixtures.py
+```
+
+The first command tests the runner. The second lists the opt-in cases,
+then runs packaging, matching source, redistribution, reproducibility,
+offline verification, installation and host qualification fixtures.
+Expect `OK` and exit status zero. A missing or empty group, a skipped
+fixture or a failure makes the command exit with an error.
+
+The fixtures use temporary keys and test data. They need no Rust, installed
+gilt, private archives or production credentials. They upload nothing.
+Run the C builds, private archive checks and native host tests separately.
+A passing run supplies regression evidence only. It leaves the
+[promotion requirements](adr/0002-self-hosted-development.md) and
+[release controls](adr/0003-release-authorization.md) unchanged.
+
 ### Try the standalone Linux compiler
 
 The trial uses the same GNU/Linux x86-64 archive as the production compiler.
