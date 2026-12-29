@@ -33,7 +33,7 @@ mkdir "$work/$name/bootstrap"
 chmod 00755 "$work/$name/bootstrap"
 install -m755 bootstrap/gilt "$work/$name/bootstrap/"
 install -m644 bootstrap/{compiler,scan,rules,tables,pure,project,operator,precedence,punctuation}.gilt \
-    bootstrap/{lexer,identifier}.proof bootstrap/{compiler,scan,byte_classes,operator_pairs,precedence}.in \
+    bootstrap/{lexer,identifier}.gilt bootstrap/{compiler,scan,byte_classes,operator_pairs,precedence}.in \
     bootstrap/{baseline,samples,elf,integer,lower,response,report,projects,imperative,preview,editor,rebuild,modular,driver}.gilt bootstrap/driver.c \
     bootstrap/{scalar.h,scalar.mjs,scalar.smt2} src/{runtime,native_io}.c src/native_strings.{h,c} \
     "$work/$name/bootstrap/"

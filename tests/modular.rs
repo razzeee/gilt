@@ -146,7 +146,7 @@ fn identical_calls_remain_deterministic_even_with_weak_contracts() {
 #[ignore = "requires Z3"]
 fn unrelated_function_preserves_lexer_queries() {
     let mut verifier = Verifier::modular(&symbolic::solver_path());
-    let source = include_str!("../bootstrap/lexer.proof");
+    let source = include_str!("../bootstrap/lexer.gilt");
     let original = verifier.prove(source, None);
     let extended = format!("{source}fn extra(x: u8) -> u8 ensures result == x; {{ x }}");
     let next = verifier.prove(&extended, None);

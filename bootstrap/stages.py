@@ -9,7 +9,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT.parent / "src/runtime.c"
-RULES = ["lexer.proof", "identifier.proof", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
+RULES = ["lexer.gilt", "identifier.gilt", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
 
 
 def build(compiler, source, output):

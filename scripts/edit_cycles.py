@@ -70,7 +70,7 @@ def cycles(args, work, output):
     policy = work / "policy.mjs"
     native = work / "native"
     proof = args.bin / "gilt"
-    lexer = ROOT / "bootstrap/lexer.proof"
+    lexer = ROOT / "bootstrap/lexer.gilt"
     commands = {
         "transfer_proof": [proof, "prove", ROOT / "examples/transfer.gilt", "--baseline",
                            ROOT / "examples/transfer.contracts.json"],

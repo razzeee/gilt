@@ -36,7 +36,7 @@ outside `PATH`.
 ```sh
 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --bins -j1
 mkdir -p target/profiles
-GILT_PROFILE=target/profiles target/debug/gilt prove bootstrap/lexer.proof
+GILT_PROFILE=target/profiles target/debug/gilt prove bootstrap/lexer.gilt
 GILT_PROFILE=target/profiles target/debug/gilt-web build \
   examples/browser-search/transitions.vts \
   examples/browser-search/transitions.contracts.json target/search.mjs
@@ -151,11 +151,11 @@ and diagnostics. They do not measure warm editor sessions.
 
 ## Bootstrap checks
 
-The Python checks use the Rust compiler as stage zero. [The lexer rules](../bootstrap/lexer.proof)
+The Python checks use the Rust compiler as stage zero. [The lexer rules](../bootstrap/lexer.gilt)
 classify whitespace, digits and identifier bytes. The symbolic check proves
 their source contracts. The [native test](../tests/bootstrap.rs) compiles
 the rules through C and checks all 1,024 answers against Rust's byte predicates.
-The generator combines these rules with the [two-byte scanner](../bootstrap/identifier.proof).
+The generator combines these rules with the [two-byte scanner](../bootstrap/identifier.gilt).
 It derives the identifier flags in the [byte table](../bootstrap/byte_classes.in)
 from the scanner's results and checks that the flags reproduce all 65,536
 lengths. The native test checks the lengths against Rust. Changing the second

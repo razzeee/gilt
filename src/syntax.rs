@@ -485,11 +485,11 @@ fn bootstrap_scanner_matches_source_spans() {
         include_str!("../examples/unions.gilt"),
         include_str!("../examples/inventory_item.gilt"),
         include_str!("../tests/fixtures/tagged.gilt"),
-        include_str!("../bootstrap/identifier.proof"),
+        include_str!("../bootstrap/identifier.gilt"),
         include_str!("../bootstrap/operator.gilt"),
         include_str!("../bootstrap/precedence.gilt"),
         include_str!("../bootstrap/punctuation.gilt"),
-        include_str!("../bootstrap/lexer.proof"),
+        include_str!("../bootstrap/lexer.gilt"),
         "// λ\r\n\t_01!=12//x\n\n a=>b+-4\x0c",
     ] {
         fs::write(&input, source).unwrap();
