@@ -3098,6 +3098,10 @@ test uint64 {boolean(byte(2)<3)}"""
             result = run(stage / "gilt-driver", "prove", self.source, "--baseline", self.trusted,
                          "--json", cwd=self.work, env=dict(os.environ, SCAN=str(self.tool.parent / "scan")))
             self.assertEqual(self.trusted.read_text(), substitute)
+            self.assertEqual(self.source.read_text(), weaker)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["source_sha256"], hashlib.sha256(candidate.encode()).hexdigest())
+            self.assertEqual(report["baseline_sha256"], hashlib.sha256(reviewed.encode()).hexdigest())
             self.assertEqual(result.returncode == 0, passed, result)
             if not passed:
                 self.assertIn("contract or test changed", result.stdout)
@@ -3106,6 +3110,69 @@ test uint64 {boolean(byte(2)<3)}"""
         rejected = run(stage / "gilt-driver", "prove", self.source, "--baseline", self.trusted,
                        cwd=self.work)
         self.assertIn("separate", rejected.stderr)
+
+    def test_inline_proof_requires_solver_version(self):
+        self.source.write_text("fn keep(x:u8)->u8 {x}")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo bad; exit "$VERSION"; fi\n'
+                          'cat >/dev/null\nprintf "sat\\nunsat\\n"\n')
+        solver.chmod(0o700)
+        for version in ("0", "1"):
+            env = dict(os.environ, GILT_Z3=str(solver), VERSION=version)
+            for tool in (self.reference(), self.tool.with_name("gilt-driver"), self.tool):
+                args = (tool, "prove", self.source)
+                human = run(*args, env=env)
+                self.assertEqual(human.returncode, 1, human)
+                self.assertNotIn("passed:", human.stdout)
+                result = run(*args, "--json", env=env)
+                self.assertEqual(result.returncode, 1, result)
+                report = json.loads(result.stdout)
+                self.assertEqual((report["status"], report["solver_queries"]), ("failed", 0))
+                self.assertEqual(report["diagnostics"][0]["code"], "solver")
+
+    def test_inline_proof_replays_each_failure(self):
+        self.source.write_text("fn first(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}\n"
+                               "fn second(y:u8)->u8 ensures result==y; {if y==7 {0} else {y}}")
+        args = ("prove", self.source)
+        reference = run(self.reference(), *args, "--json")
+        self.assertEqual(reference.returncode, 1, reference)
+        expected = json.loads(reference.stdout)
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -in ]; then\n'
+                          '  query=$(mktemp "$LOG/query.XXXXXXXX") || exit 1\n'
+                          '  cat > "$query"\n  exec "$REAL" "$@" < "$query"\n'
+                          'fi\nexec "$REAL" "$@"\n')
+        solver.chmod(0o700)
+        env = dict(os.environ, GILT_Z3=str(solver), LOG=str(self.work),
+                   REAL=os.getenv("GILT_Z3", "z3"))
+        tool = self.tool.with_name("gilt-driver")
+        actual = run(tool, *args, "--json", env=env)
+        self.assertEqual(actual.returncode, 1, actual)
+        report = json.loads(actual.stdout)
+        for key in ("status", "functions", "solver_queries"):
+            self.assertEqual(report[key], expected[key])
+        self.assertEqual([(d["function"], d["counterexample"]) for d in report["diagnostics"]],
+                         [("first", {"x": "255"}), ("second", {"y": "7"})])
+        self.assertCountEqual(report["query_sha256"].values(),
+                              [hashlib.sha256(q.read_bytes()).hexdigest()
+                               for q in self.work.glob("query.*")])
+        human = run(tool, *args)
+        self.assertEqual(human.returncode, 1, human)
+        self.assertIn("x=255", human.stderr)
+        self.assertIn("y=7", human.stderr)
+
+    def test_inline_proof_replays_constants_without_requesting_values(self):
+        self.source.write_text("fn first(x:u8)->u8 ensures result==x; {x+1} "
+                               "fn second()->u8 ensures result==1; {0}")
+        args = ("prove", self.source, "--json")
+        expected = json.loads(run(self.reference(), *args).stdout)
+        actual = run(self.tool, *args)
+        self.assertEqual(actual.returncode, 1, actual)
+        report = json.loads(actual.stdout)
+        self.assertEqual(report["functions"], expected["functions"])
+        self.assertEqual(report["solver_queries"], expected["solver_queries"])
+        self.assertEqual(report["diagnostics"][1]["counterexample"], {})
+        self.assertEqual(len(report["query_sha256"]), 2)
 
     def test_compare_inline_proof_report(self):
         source = ROOT / "examples/transfer.proof"
@@ -3190,6 +3257,13 @@ test uint64 {boolean(byte(2)<3)}"""
         report = json.loads(result.stdout)
         self.assertEqual(report["status"], "incomplete")
         self.assertIn("pidfd_open", report["diagnostics"][0]["message"])
+        self.trusted.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        result = run(self.tool.with_name("gilt-driver"), "prove", self.source,
+                     "--baseline", self.trusted, "--json", env=dict(os.environ, LD_PRELOAD=str(shim)))
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        self.assertIn("pidfd_open", error["message"])
+        self.assertIn("hash", error["message"])
 
     def test_single_file_incomplete_proof(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}")
@@ -3216,6 +3290,7 @@ test uint64 {boolean(byte(2)<3)}"""
                 ("solver failed", "", "", 1),
                 ("timeout", "sat\nunsat\n", "", 124),
                 ("unknown", "sat\nunknown\n", "", 0),
+                ("unknown", "unknown\nunsat\n", "", 0),
                 ("unexpected", "sat\nunsat", "", 0),
                 ("unexpected", "sat\nsat\ngarbage\n", "", 0),
                 ("unknown", "sat\nsat\n", "sat\nunknown\n", 0),
@@ -3227,12 +3302,28 @@ test uint64 {boolean(byte(2)<3)}"""
                     broken = dict(context, GILT_Z3="/missing" if reason == "missing" else str(solver),
                                   REPLY=reply, MODEL=model, STATUS=str(status))
                     result = run(tool, "prove", self.source, "--json", cwd=self.work, env=broken)
-                    self.assertEqual(result.returncode, 2, result)
+                    failed = reason in ("missing", "unknown", "solver failed", "timeout")
+                    self.assertEqual(result.returncode, 1 if failed else 2, result)
                     report = json.loads(result.stdout)
-                    self.assertEqual(report["status"], "incomplete")
+                    self.assertEqual(report["status"], "failed" if failed else "incomplete")
                     error, = report["diagnostics"]
                     self.assertIn(reason, error["message"])
                     self.assertNotIn("counterexample", error)
+                    if failed:
+                        human = run(tool, "prove", self.source, cwd=self.work, env=broken)
+                        self.assertEqual(human.returncode, 1, human)
+                        self.assertIn(reason, human.stderr)
+                        if reason != "missing":
+                            self.assertEqual(error["code"], "proof-inconclusive")
+                            function, = report["functions"]
+                            self.assertEqual(function["status"], "inconclusive")
+                            self.assertFalse(function["counterexample_replayed"])
+                            if not model:
+                                reference = run(self.reference(), "prove", self.source, "--json", env=broken)
+                                self.assertEqual(reference.returncode, 1, reference)
+                                expected = json.loads(reference.stdout)
+                                for key in ("functions", "status", "solver_queries"):
+                                    self.assertEqual(report[key], expected[key])
 
     def test_installed_counterexample(self):
         reviewed = (f"fn balance(n:u64)->u64 requires n=={MAX}; "
@@ -3816,10 +3907,13 @@ test uint64 {boolean(byte(2)<3)}"""
         self.source.write_text(reviewed.replace("{x}", "{0}"))
         failed = run(self.tool, *args)
         self.assertEqual(failed.returncode, 1)
-        error, = json.loads(failed.stdout)["diagnostics"]
+        error, example = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(error["function"], "keep")
         self.assertEqual(error["expression"], "result==x")
         self.assertEqual(error["counterexample"], {"x": "1"})
+        self.assertEqual(example["message"], "failed test: one")
+        self.assertEqual(example["expression"], "keep(1)==1")
+        self.assertNotIn("counterexample", example)
         self.assertEqual(self.trusted.read_text(), reviewed)
 
     def test_known_frontend_differences(self):

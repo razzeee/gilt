@@ -1284,10 +1284,13 @@ second/gilt-driver prove examples/broken.proof --json
 
 The first command checks the reviewed contracts and reports 15 solver
 checks. The second exits with status 1 after replaying `x=255` and
-identifies `(x + 1)` as the failing expression. A timeout, an unknown
-answer, a solver error or a failed replay leaves the proof `incomplete`
-with exit status 2 and no confirmed input. The kernel must allow
-`pidfd_open` so the driver can enforce the solver timeout.
+identifies `(x + 1)` as the failing expression. The driver checks the Z3
+version in both output modes and replays each reported counterexample.
+A solver error, timeout or `unknown` answer also fails the proof with
+exit status 1. An `inconclusive` function has no confirmed counterexample.
+A malformed reply or failed replay leaves the proof `incomplete` with
+exit status 2. The kernel must allow `pidfd_open` so the driver can
+enforce timeouts for Z3 and hashing.
 
 JSON reports use `/usr/bin/sha256sum` to hash the source, the optional
 baseline and each SMT batch sent to Z3. `solver_queries` counts function

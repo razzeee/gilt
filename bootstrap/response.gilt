@@ -24,20 +24,53 @@ program {
             else { print(" solver checks"); }
         }
     }
+    if arg_is(1,"version") {
+        let valid = 0;
+        lines(2) {
+            if valid == 0 && length > 11 && byte(0) == 90 && byte(1) == 51 && byte(2) == 32 &&
+                byte(3) == 118 && byte(4) == 101 && byte(5) == 114 && byte(6) == 115 &&
+                byte(7) == 105 && byte(8) == 111 && byte(9) == 110 && byte(10) == 32 {
+                valid = 1;
+                let i = 11;
+                while i < length {
+                    if byte(i) < 32 || byte(i) >= 127 { valid = 2; }
+                    i = i+1;
+                }
+            } else { valid = 2; }
+        }
+        assert(valid == 1);
+    }
+    if arg_is(1,"failures") {
+        let json = arg(3);
+        if json {
+            emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("failed"); emit(34);
+            emit(44); emit(34); write("diagnostics"); emit(34); write(":[");
+        }
+        let count = 0;
+        lines(2) {
+            if json && count { emit(44); }
+            let i = 0;
+            while i < length { emit(byte(i)); i = i+1; }
+            if json == 0 { emit(10); }
+            count = count+1;
+        }
+        assert(count);
+        if json { print("]}"); }
+    }
     if arg_is(1,"proof-report") {
         let reviewed = arg(8) != 0;
-        let model = arg(9);
+        let model = 0;
         let answers[];
         let checks = 0;
         lines(6) { answers[checks] = length; checks = checks+1; }
-        let witness = checks;
-        if model {
+        let witness[];
+        lines(9) {
             let n = 0;
-            lines(10) {
-                if witness == checks && answers[n] != length { witness = n; }
-                n = n+1;
-            }
-            assert(witness < checks);
+            let i = 0;
+            while i < length && byte(i) != 32 { n = n*10+(byte(i)-48); i = i+1; }
+            assert(n && n <= checks && length == i+4);
+            witness[n-1] = byte(i+1) == 49;
+            if byte(i+3) == 49 { model = model+1; }
         }
         lines(2) {
             let i = 0;
@@ -52,9 +85,6 @@ program {
         emit(44); emit(34); write("solver"); emit(34); emit(58); emit(34);
         let version = 0;
         lines(4) {
-            assert(version == 0 && length > 11 && byte(0) == 90 && byte(1) == 51 && byte(2) == 32 &&
-                   byte(3) == 118 && byte(4) == 101 && byte(5) == 114 && byte(6) == 115 &&
-                   byte(7) == 105 && byte(8) == 111 && byte(9) == 110 && byte(10) == 32);
             version = 1;
             let i = 0;
             while i < length {
@@ -75,7 +105,10 @@ program {
             if hashes == 1+reviewed {
                 write("query_sha256"); emit(34); write(":{"); emit(34); write("inline.smt2");
             }
-            if hashes == 2+reviewed { write("counterexample.smt2"); }
+            if hashes >= 2+reviewed {
+                if model > 1 { write(hashes-1-reviewed); emit(46); }
+                write("counterexample.smt2");
+            }
             emit(34); emit(58); emit(34);
             let i = 0;
             while i < 64 {
@@ -99,22 +132,28 @@ program {
                 if answers[row] == 5 { tests = tests+1; }
             } else {
                 assert(row+1 < checks);
-                let admitted = answers[row] == 3;
-                let violation = answers[row+1] == 3;
-                let replayed = row+1 == witness;
+                let replayed = witness[row+1];
                 if functions { emit(44); }
                 functions = functions+1;
                 emit(123); emit(34); write("name"); emit(34); emit(58); emit(34);
                 i = i+1;
                 while i < length && byte(i) != 32 { emit(byte(i)); i = i+1; }
                 emit(34); emit(44); emit(34); write("status"); emit(34); emit(58); emit(34);
-                if admitted && violation == 0 { write("verified"); } else {
-                    if replayed || admitted == 0 { write("failed"); } else { write("inconclusive"); }
+                if answers[row] == 3 && answers[row+1] == 5 { write("verified"); } else {
+                    if replayed || answers[row] == 5 { write("failed"); } else { write("inconclusive"); }
                 }
-                emit(34); emit(44); emit(34); write("non_vacuity"); emit(34); emit(58); emit(34);
-                if admitted { write("sat"); } else { write("unsat"); }
-                emit(34); emit(44); emit(34); write("counterexample_query"); emit(34); emit(58); emit(34);
-                if violation { write("sat"); } else { write("unsat"); }
+                let query = 0;
+                while query < 2 {
+                    emit(34); emit(44); emit(34);
+                    if query { write("counterexample_query"); } else { write("non_vacuity"); }
+                    emit(34); emit(58); emit(34);
+                    let answer = answers[row+query];
+                    if answer == 3 { write("sat"); }
+                    if answer == 5 { write("unsat"); }
+                    if answer == 7 { write("unknown"); }
+                    if answer == 6 || answer == 8 { write("not-run"); }
+                    query = query+1;
+                }
                 emit(34); emit(44); emit(34); write("counterexample_replayed"); emit(34); emit(58);
                 if replayed { write("true"); } else { write("false"); }
                 emit(44); emit(34); write("concrete_counterexample_query"); emit(34); write(":null,");
@@ -270,7 +309,9 @@ program {
                 let i = 0;
                 if row < stop {
                     assert((length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116) ||
-                        (length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116));
+                        (length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116) ||
+                        (arguments && length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
+                            byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110));
                 }
                 if row == stop {
                     assert(length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116);
@@ -486,6 +527,7 @@ program {
     }
     if arg_is(1,"diagnostic") {
         let human = arg_is(2,"") || arg_is(2,"human");
+        let fragment = arg_is(2,"fragment");
         let expression = arg_is(2,"expression");
         let lo = arg(3);
         let hi = arg(4);
@@ -537,8 +579,11 @@ program {
         if expression { field = 6; } else {
             field = 5;
             if human { write("gilt: "); } else {
-                emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("failed"); emit(34);
-                emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("source"); emit(34); emit(58);
+                if fragment == 0 {
+                    emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("failed"); emit(34);
+                    emit(44); emit(34); write("diagnostics"); emit(34); write(":[");
+                }
+                emit(123); emit(34); write("source"); emit(34); emit(58);
             }
         }
         while field {
@@ -616,6 +661,8 @@ program {
                 }
             }
         }
-        if human || expression { emit(10); } else { print("}]}"); }
+        if human || expression { emit(10); } else {
+            if fragment { print("}"); } else { print("}]}"); }
+        }
     }
 }
