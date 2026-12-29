@@ -96,7 +96,7 @@ program {
         print("gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT");
         print("gilt runtime SOURCE --verify [--baseline FILE]");
         print("Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]");
-        print("Use --require-replay FILE [--replay-timeout-ms N] for file builds.");
+        print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
         invalid = 1;
@@ -218,7 +218,7 @@ program {
             }
             let positional = size && path[0] != 45;
             if entry {
-                if positional || reviewed || required { problem = 1; }
+                if positional || reviewed { problem = 1; }
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
         }
         if problem == 0 && arg(14) == 0 {

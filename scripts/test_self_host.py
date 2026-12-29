@@ -3527,6 +3527,16 @@ process.on('beforeExit', () => {
     def test_project_build_selection(self):
         self.check_project_build_selection(self.tool, self.reference())
 
+    def test_project_replay_requires_a_reviewed_contract(self):
+        tool = self.tool.with_name("gilt-driver")
+        run(tool, "init", cwd=self.work, check=True)
+        (self.work / "contracts.json").write_text("{}")
+        result = run(tool, "build", "--source", "src/main.gilt", "--out", self.out,
+                     "--require-replay", "proof.json", cwd=self.work)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("failed  missing-contract  src/main.gilt", result.stdout)
+        self.assertFalse(self.out.exists())
+
     def test_driver_project_build_selection(self):
         driver = self.tool.with_name("gilt-driver")
         self.check_project_build_selection(driver, driver)

@@ -2,7 +2,8 @@ program {
     let failed = arg_is(2,"failed");
     let mappings = arg_is(2,"examples");
     let policy = arg_is(2,"policy");
-    let lookup = arg_is(2,"lookup");
+    let compact = arg_is(2,"replay-contract");
+    let lookup = arg_is(2,"lookup") || compact;
     let keys = arg_is(2,"keys");
     let workspace = arg_is(2,"workspace");
     let changes = arg_is(2,"changes");
@@ -259,6 +260,7 @@ program {
                     item = sibling[item];
                 }
                 if node { key[node] = 0; sibling[node] = 0; }
+                if compact { assert(node); }
             }
             if failed {
                 assert(node && byte(value[node]) == array);
@@ -461,12 +463,16 @@ program {
                     depth = depth - 1;
                     emit(byte(value[node]) + 2);
                     node = sibling[node];
+                    if compact && node { emit(44); }
                 } else {
                     let p = key[node];
                     if p != 0 {
                         emit(quote);
-                        while byte(p) != 0 { emit(byte(p)); p = p + 1; }
-                        emit(10);
+                        while byte(p) != 0 {
+                            if compact && (byte(p) == quote || byte(p) == 92) { emit(92); }
+                            emit(byte(p)); p = p + 1;
+                        }
+                        if compact { emit(quote); emit(58); } else { emit(10); }
                     }
                     p = value[node];
                     let tag = byte(p);
@@ -478,10 +484,14 @@ program {
                     } else {
                         if tag == quote {
                             p = p + 1;
-                            while byte(p) != 0 { emit(byte(p)); p = p + 1; }
-                            emit(10);
+                            while byte(p) != 0 {
+                                if compact && (byte(p) == quote || byte(p) == 92) { emit(92); }
+                                emit(byte(p)); p = p + 1;
+                            }
+                            if compact { emit(quote); } else { emit(10); }
                         }
                         node = sibling[node];
+                        if compact && node { emit(44); }
                     }
                 }
             }

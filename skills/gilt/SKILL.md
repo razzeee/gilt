@@ -130,7 +130,11 @@ subdirectory covers only a selection. With Git installed, add `--trusted-ref REF
 to check the manifest, contract map and trusted examples against a reviewed
 commit. On Linux x86-64, run
 `(cd demo && ../second/gilt-driver build --source src/main.gilt --backend direct --out app --json)`.
-Use an exact project-relative file ID. Omit `--baseline` and `--require-replay`.
+Use an exact project-relative file ID. Omit `--baseline`.
+For a project with one source and one call-free Boolean function, add
+`--require-replay proof.json`. Generate the certificate against that source's
+entry in the reviewed contract map, encoded as compact JSON with sorted keys
+and no trailing newline. Check `certificate_replay` for `passed`.
 Add `--trusted-ref REF` to pin the reviewed inputs.
 The installed stage verifies the whole project first. Check the `source`
 and `scope` IDs in `verification.results` for `src/main.gilt` and `project`.
