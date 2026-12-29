@@ -64,7 +64,9 @@ class ReleasePolicy(unittest.TestCase):
             require(self.candidate, checks)
 
     def test_only_the_recorded_alpha_limit_can_differ(self):
-        for version, difference in (("2026.12.0", "unsupported exhaustive domain"),
+        for version, difference in (("2026.12.18446744073709551616-alpha.1", "unsupported exhaustive domain"),
+                                    ("2026.12.0-alpha.1٢", "unsupported exhaustive domain"),
+                                    ("2026.12.0", "unsupported exhaustive domain"),
                                     ("2026.12.0-beta.1", "unsupported exhaustive domain"),
                                     ("2026.12.0-alpha.1", "test FILE --json (repaired identity)"),
                                     ("2026.12.0-alpha.1", "new refusal")):

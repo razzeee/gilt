@@ -4,7 +4,10 @@ import tomllib
 
 
 def read_version(root):
-    version = (root / "VERSION").read_bytes().decode("utf-8").removesuffix("\n")
+    return validate_version((root / "VERSION").read_bytes().decode("utf-8").removesuffix("\n"))
+
+
+def validate_version(version):
     match = re.fullmatch(r"[1-9][0-9]{3}\.(?:[1-9]|1[0-2])\.(0|[1-9][0-9]{0,19})"
                          r"(?:-[a-z]+\.[1-9][0-9]*)?", version)
     if not match or int(match[1]) >= 2**64:

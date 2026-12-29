@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 import re
 
+from compiler_version import validate_version
+
 
 def _require_names(names):
     if any(not isinstance(name, str) or not name.strip() for name in names):
@@ -8,10 +10,13 @@ def _require_names(names):
 
 
 def require_compatibility(version, differences):
+    try:
+        validate_version(version)
+    except ValueError as error:
+        raise ValueError(f"compatibility: {error}") from error
     if differences == ():
         return
-    if (not re.fullmatch(r"[1-9]\d{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)-alpha\.[1-9]\d*", version)
-            or differences != ("unsupported exhaustive domain",)):
+    if "-alpha." not in version or differences != ("unsupported exhaustive domain",):
         raise ValueError(f"compatibility: unapproved differences for {version}: {differences}")
 
 

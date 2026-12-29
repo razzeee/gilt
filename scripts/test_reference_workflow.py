@@ -5,12 +5,43 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import check_reference
 
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
 class ReferenceWorkflow(unittest.TestCase):
+    def test_qualification_exercises_project_proof_and_executable_controls(self):
+        steps = [step for _, group in check_reference.cases() for step in group]
+        commands = [step.command for step in steps]
+        self.assertIn("verify . --trusted-ref HEAD^ --json", commands)
+        self.assertIn("test . --failed --jsonl", commands)
+        self.assertIn("prove edit.gilt --baseline trusted.json --json", commands)
+        self.assertIn("prove edit.gilt --modular --baseline trusted.json --json", commands)
+        self.assertEqual({step.outcome for step in steps if hasattr(step, "outcome")},
+                         {"fault", "translation", "invalid", "replay"})
+        for backend in ("c", "direct"):
+            self.assertTrue(any(f"--emit exe --backend {backend}" in command for command in commands))
+
+    def test_exact_tagged_identity_parity_needs_no_exception(self):
+        name = "unsupported exhaustive domain"
+        steps = dict(check_reference.cases())[name]
+        with tempfile.TemporaryDirectory() as work, patch.object(check_reference, "cases", return_value=[(name, steps)]):
+            reference = Path(work) / "reference"
+            standalone = Path(work) / "standalone"
+            for tool in (reference, standalone):
+                tool.write_text("""#!/bin/sh
+echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"passed","tests_passed":0,"diagnostics":[],"functions":[{"name":"opt","status":"verified","admitted_inputs":257,"total_inputs":257}]}'
+""")
+                tool.chmod(0o700)
+            self.assertEqual(check_reference.compare(reference, standalone), (1, ()))
+            standalone.write_text(standalone.read_text().replace("257", "256"))
+            with self.assertRaisesRegex(ValueError, r"stdout.functions\[0\].admitted_inputs: expected 257, actual 256"):
+                check_reference.compare(reference, standalone)
+
     def test_alpha_difference_requires_the_recorded_refusal(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -43,6 +74,9 @@ echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"pa
             self.assertIn("byte witnesses", result.stderr)
             self.assertIn("production", result.stderr)
             self.assertIn("installed", result.stderr)
+            self.assertIn("check input.gilt --json", result.stderr)
+            self.assertIn("expected exit 1, actual exit 0", result.stderr)
+            self.assertIn("stdout", result.stderr)
 
     def test_default_checks_use_the_seed_and_keep_rust_separate(self):
         ci = (WORKFLOWS / "ci.yml").read_text()
