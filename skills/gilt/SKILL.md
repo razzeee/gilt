@@ -294,7 +294,9 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 ```
 
 Each operation rounds to binary64 with ties to even. Keep both operands
-at the same precision. `gilt prove` and exports do not support `f64`.
+at the same precision. Use `gilt prove` to check a contract over all
+binary64 inputs. A failure reports the input bits as 16 hexadecimal
+digits. Exports do not support `f64`.
 
 ## Check a single-precision reading
 
