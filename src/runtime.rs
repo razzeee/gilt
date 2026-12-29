@@ -508,9 +508,11 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     if p.uses_json || !p.helpers.is_empty() || p.tasks.used || p.list_io.is_some() {
         let mut definitions = String::new();
         if p.list_io.is_some() {
+            runtime.insert_str(0, "#define GILT_LIST_IO\n");
             definitions.push_str(include_str!("runtime/lists.c"));
         }
         if p.uses_json {
+            runtime.insert_str(0, "#define GILT_DOCUMENT\n");
             definitions.push_str(include_str!("json.c"));
         }
         for (id, helper) in p.helpers.iter_mut().enumerate() {
@@ -531,7 +533,7 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
         runtime.insert_str(0, "#define GILT_STDOUT\n");
     }
     body.code = format!(
-        "{regex}{}{}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
+        "{regex}{}{}{}{}\n{}\nreturn flush_output();\n}}\n",
         if p.parallel {
             "#define GILT_PARALLEL\n"
         } else {
@@ -1023,7 +1025,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
             }
-            code += "return fflush(stdout)!=0;";
+            code += "return flush_output();";
             return Ok((code, Step::Return));
         }
         if self.eat("while") || self.eat("if") {
@@ -1436,9 +1438,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let e = self.expr(1)?;
             self.expect(")")?;
             (
-                format!(
-                    "if(fprintf(sink,\"%016llx\",(unsigned long long)({e}))<0) fail(\"write failed\");"
-                ),
+                format!("output_number(sink,{e},1);"),
                 Step::Output(e, Output::Hex),
             )
         } else if self.eat("path") {
@@ -1454,7 +1454,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let e = self.expr(1)?;
             self.expect(")")?;
             (
-                format!("if(fputc(checked({e},256),sink)==EOF) fail(\"write failed\");"),
+                format!("output_byte(sink,checked({e},256));"),
                 Step::EmitByte(e),
             )
         } else if self.eat("emit") {
@@ -1481,24 +1481,19 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             } else if self.peek().starts_with('"') {
                 let text = self.string()?;
                 (
-                    format!(
-                        "if(fputs({},sink)<0) fail(\"write failed\");",
-                        c_string(&text)
-                    ),
+                    format!("output_text(sink,{});", c_string(&text)),
                     Step::Text(text, output),
                 )
             } else {
                 let e = self.expr(1)?;
                 (
-                    format!(
-                        "if(fprintf(sink,\"%llu\",(unsigned long long)({e}))<0) fail(\"write failed\");"
-                    ),
+                    format!("output_number(sink,{e},0);"),
                     Step::Output(e, output),
                 )
             };
             self.expect(")")?;
             if op == "print" {
-                s += "if(fputc('\\n',sink)==EOF) fail(\"write failed\");"
+                s += "output_byte(sink,'\\n');"
             }
             (s, step)
         } else {
