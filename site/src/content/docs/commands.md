@@ -1688,6 +1688,45 @@ in a variable or join it twice. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes require
 runtime checks and do not support `--verify`.
 
+### Pass a buffer to a child
+
+```sh
+cat > transfer.gilt <<'EOF'
+program {
+    budget(2);
+    buffer packet[1,2] {
+        packet[0] = 40;
+        scope {
+            spawn reader(x = share(packet)) { return x[0]; }
+            let before = join(reader);
+            spawn writer(y = move(packet)) {
+                y[0] = y[0] + 2;
+                return y[0];
+            }
+            let after = join(writer);
+            print(before);
+            print(after);
+        }
+    } else { assert(0); }
+}
+EOF
+gilt runtime transfer.gilt --out transfer
+./transfer/program
+```
+
+The program prints `40` and `42`. `share` lets children read the same
+bytes. It accepts a byte buffer, a `bytes` array or a shared byte slice.
+Join or cancel all readers before writing, resizing or moving the owner.
+Scope exit also ends sharing. For a selected slice, this rule covers
+every possible owner. Finish using exclusive slices before a join or
+scope exit that can run a child.
+
+`move` gives the child the byte buffer without copying it. The child
+can read and write initialized bytes. The parent needs a new value for
+`packet` before using it again, even after joining the writer. Completion,
+cancellation and failure release the transferred allocation and restore
+its budget.
+
 ### Set a deadline for child tasks
 
 ```sh

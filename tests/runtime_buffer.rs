@@ -355,11 +355,130 @@ fn bounded_buffer_releases_each_allocation_on_return_and_refusal() {
 }
 
 #[cfg(target_os = "linux")]
-fn count_releases(dir: &tempfile::TempDir, cases: &[(&str, &str, &str, &str)]) {
+#[test]
+fn task_inputs_release_once_on_join_cancel_return_and_failure() {
+    let dir = build(
+        "budget(4);
+        buffer a[1,2] { buffer b[1,2] {
+            a[0] = 40;
+            scope {
+                spawn first(x = move(a)) {
+                    x[0] = x[0] + capacity(x);
+                    yield;
+                    print(x[0]);
+                    return len(x);
+                }
+                spawn second(y = move(b)) { assert(arg(1) != 2); return y[0]; }
+                if arg(1) == 1 { return; }
+                let result = join(first);
+                assert(result == 1);
+                buffer retry[4,4] {} else { assert(0); }
+            }
+        } else { assert(0); } } else { assert(0); }",
+    );
+    count_releases(
+        &dir,
+        &[("0", "0", "42\n", "3 3 3\n"), ("1", "0", "42\n", "2 2 2\n")],
+    );
+    check_failed_transfers(&dir, "2", "assertion failed", "cancelled", "failed");
+    let dir = build(
+        "budget(1); buffer a[1,1] { scope {
+            spawn pending(x = move(a)) { assert(0); return x[0]; }
+            cancel(pending); cancel(pending);
+            buffer retry[1,1] {} else { assert(0); }
+        } } else { assert(0); }",
+    );
+    count_releases(&dir, &[("0", "0", "", "2 2 2\n")]);
+    let dir = build(
+        "budget(1); buffer packet[1,1] {
+            packet[0] = 21;
+            scope {
+                spawn first(x = share(packet)) { yield; return x[0]; }
+                spawn second(y = share(packet)) { return y[0]; }
+                let a = join(first);
+                let b = join(second);
+                packet[0] = a + b;
+            }
+            print(packet[0]);
+        } else { assert(0); }",
+    );
+    count_releases(&dir, &[("0", "0", "42\n", "1 1 1\n")]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parent_failure_and_expiry_release_both_transferred_buffers() {
+    let dir = build(
+        "import std.v1.clock;
+        budget(2);
+        buffer a[1,1] { buffer b[1,1] {
+            let end = clock.deadline_ns(3);
+            scope(end) {
+                spawn first(x = move(a)) { yield; return x[0]; }
+                spawn second(y = move(b)) { return y[0]; }
+                assert(arg(1));
+            }
+        } else { assert(0); } } else { assert(0); }",
+    );
+    link_counted(&dir);
+    check_failed_transfers(&dir, "0", "assertion failed", "cancelled", "cancelled");
+    check_failed_transfers(&dir, "1", "deadline expired", "expired", "expired");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parent_can_replace_a_buffer_while_the_child_owns_the_original() {
+    let dir = build(
+        "budget(3);
+        buffer packet[1,2] { buffer replacement[1,1] {
+            packet[0] = 40;
+            scope {
+                spawn first(x = move(packet)) { return x[0] + capacity(x); }
+                packet = move(replacement);
+                packet[0] = 7;
+                let result = join(first);
+                print(result);
+                print(packet[0]);
+                buffer retry[2,2] {} else { assert(0); }
+            }
+        } else { assert(0); } } else { assert(0); }",
+    );
+    count_releases(&dir, &[("0", "0", "42\n7\n", "3 3 3\n")]);
+}
+
+#[cfg(target_os = "linux")]
+fn check_failed_transfers(
+    dir: &tempfile::TempDir,
+    arg: &str,
+    error: &str,
+    first: &str,
+    second: &str,
+) {
+    let failed = Command::new(dir.path().join("counted"))
+        .arg(arg)
+        .env("REFUSE", "0")
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(2), "{failed:?}");
+    assert!(failed.stdout.is_empty());
+    assert_eq!(
+        failed.stderr,
+        format!("gilt: {error}\ntask 0: {first}\ntask 1: {second}\n2 2 2\n").as_bytes()
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn link_counted(dir: &tempfile::TempDir) {
     fs::write(
         dir.path().join("counts.c"),
         r#"#include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
+int __wrap_clock_gettime(clockid_t id, struct timespec *out) {
+    static long tick;
+    *out = (struct timespec){0,tick++};
+    return 0;
+}
 void *__real_calloc(size_t,size_t);
 void __real_free(void *);
 static unsigned attempts, allocations, releases;
@@ -384,13 +503,18 @@ __attribute__((destructor)) static void report(void) {
         .args([
             "out/program.c",
             "counts.c",
-            "-Wl,--wrap=calloc,--wrap=free",
+            "-Wl,--wrap=calloc,--wrap=free,--wrap=clock_gettime",
             "-o",
             "counted",
         ])
         .output()
         .unwrap();
     assert!(link.status.success(), "{link:?}");
+}
+
+#[cfg(target_os = "linux")]
+fn count_releases(dir: &tempfile::TempDir, cases: &[(&str, &str, &str, &str)]) {
+    link_counted(dir);
     for &(early, refuse, stdout, counts) in cases {
         let run = Command::new(dir.path().join("counted"))
             .arg(early)

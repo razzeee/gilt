@@ -1,9 +1,18 @@
-use super::{BTreeMap, Parsed, Parser, Step, reserved_variable};
+use super::{
+    Access, BTreeMap, BTreeSet, Diagnostic, OwnerAccess, Parsed, Parser, Step, reserved_variable,
+};
+
+struct SharedInput {
+    name: String,
+    roots: BTreeSet<String>,
+    site: usize,
+}
 
 #[derive(Default)]
 pub(super) struct Tasks {
     pub(super) functions: String,
     pub(super) handles: BTreeMap<String, (usize, bool)>,
+    pending: BTreeMap<usize, Option<SharedInput>>,
     depth: Option<usize>,
     base: usize,
     pub(super) timed: bool,
@@ -50,8 +59,24 @@ impl Parser<'_> {
         ))
     }
 
-    pub(super) fn finish_scope(&self, code: &mut String) {
+    fn suspend(&mut self, token: usize) {
+        let token = &self.tokens[token];
+        for view in self.views.values_mut().filter(|v| !v.shared) {
+            for origin in &mut view.origins {
+                origin.owner_access.get_or_insert(OwnerAccess {
+                    at: token.start,
+                    action: Access::Suspend(token.start + token.text.len()),
+                    branch: self.branch,
+                });
+            }
+        }
+    }
+
+    pub(super) fn finish_scope(&mut self, code: &mut String) {
         if self.tasks.depth == Some(self.depth) {
+            if !self.tasks.pending.split_off(&self.tasks.base).is_empty() {
+                self.suspend(self.i - 1);
+            }
             code.push_str("drain_tasks();\n");
         }
     }
@@ -72,6 +97,98 @@ impl Parser<'_> {
         Ok(name.to_owned())
     }
 
+    pub(super) fn check_task_write(&self, name: &str, at: usize) -> Parsed<()> {
+        for input in self.tasks.pending.values().flatten() {
+            for root in &input.roots {
+                if root == name
+                    || self
+                        .views
+                        .get(name)
+                        .is_some_and(|v| v.roots().any(|r| r == root))
+                {
+                    return Err(Diagnostic::new(
+                        "runtime",
+                        format!(
+                            "cannot modify `{name}`: owner `{root}` is shared by task capture `{}` at byte {}",
+                            input.name, input.site
+                        ),
+                        at,
+                        at + name.len(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn shared_input(&mut self) -> Parsed<(String, SharedInput)> {
+        let name = self.peek().to_owned();
+        let site = self.tokens[self.i].start;
+        if self.list_element(&name).is_some() {
+            return Err(self.error("task sharing requires bytes"));
+        }
+        let mut roots = BTreeSet::from([name.clone()]);
+        let input = if let Some(view) = self.views.get(&name) {
+            if !view.shared {
+                let origin = &view.origins[0];
+                return Err(self.error(&format!(
+                    "cannot share exclusive slice `{name}` borrowed from `{}` at byte {}",
+                    origin.owner, origin.borrow
+                )));
+            }
+            roots = view.roots().cloned().collect();
+            format!(".data=v_{name}+start_{name},.len=count_{name},.cap=count_{name}")
+        } else if self.bytes.contains(&name) {
+            format!(".data=v_{name},.len=sizeof v_{name},.cap=sizeof v_{name}")
+        } else {
+            self.check_buffer(&name)?;
+            format!(".data=v_{name},.len=len_{name},.cap=cap_{name}")
+        };
+        self.access(&name, site, Access::Read)?;
+        self.i += 1;
+        Ok((input, SharedInput { name, roots, site }))
+    }
+
+    fn moved_input(&mut self) -> Parsed<String> {
+        let source = self.peek().to_owned();
+        let site = self.tokens[self.i].start;
+        if self.views.contains_key(&source) {
+            self.use_view(&source, site)?;
+            let mut message = format!("cannot move slice `{source}`");
+            for origin in &self.views[&source].origins {
+                message += &format!(
+                    "; `{source}` borrows from `{}` at byte {}",
+                    origin.owner, origin.borrow
+                );
+                for (name, view) in &self.views {
+                    if name == &source || view.shared {
+                        continue;
+                    }
+                    for other in view.origins.iter().filter(|o| o.owner == origin.owner) {
+                        let overlap = match (origin.bounds, other.bounds) {
+                            (Some((a, b)), Some((c, d))) if b <= c || d <= a => continue,
+                            (Some(_), Some(_)) => "overlaps",
+                            _ => "may overlap",
+                        };
+                        message += &format!(
+                            "; `{source}` {overlap} slice `{name}` borrowed at byte {}",
+                            other.borrow
+                        );
+                    }
+                }
+            }
+            return Err(self.error(&format!("{message}; move the owner instead")));
+        }
+        self.check_buffer(&source)?;
+        if self.lists.contains_key(&source) {
+            return Err(self.error("task transfer requires a byte buffer"));
+        }
+        self.access(&source, site, Access::Move)?;
+        self.moved.insert(source.clone(), site);
+        self.i += 1;
+        Ok(source)
+    }
+
     pub(super) fn spawn_task(&mut self) -> Parsed<(String, Step)> {
         if self.tasks.depth != Some(self.depth) {
             return Err(self.error("spawn must appear directly inside a task scope"));
@@ -88,16 +205,64 @@ impl Parser<'_> {
         let param = self.task_name()?;
         self.i += 1;
         self.expect("=")?;
-        let input = self.expr(1)?;
+        let buffer = matches!(self.peek(), "move" | "share") && self.tokens[self.i + 1].text == "(";
+        let mut shared = None;
+        let mut clear = String::new();
+        let (input, bind) = if buffer {
+            let share = self.peek() == "share";
+            self.i += 2;
+            let input = if share {
+                let (input, capture) = self.shared_input()?;
+                shared = Some(capture);
+                input
+            } else {
+                let source = self.moved_input()?;
+                clear = format!("v_{source}=NULL; len_{source}=cap_{source}=0;");
+                format!(".data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining")
+            };
+            self.expect(")")?;
+            let qualifier = if share { "const " } else { "" };
+            (
+                input,
+                format!(
+                    "{qualifier}uint8_t *v_{param}=task->data; U len_{param}=task->len, cap_{param}=task->cap;"
+                ),
+            )
+        } else {
+            (
+                format!(".input={}", self.expr(1)?),
+                format!("U v_{param}=task->input;"),
+            )
+        };
         self.expect(")")?;
         self.expect("{")?;
         let outer = std::mem::take(&mut self.vars);
         self.vars.insert(param.clone(), 0);
+        if buffer {
+            self.buffers.push(param.clone());
+        }
         let mut body = String::new();
         while matches!(self.peek(), "print" | "write" | "assert" | "yield")
+            || (buffer && self.peek() == param && self.tokens[self.i + 1].text == "[")
             || (self.peek() == "output" && self.tokens[self.i + 1].text == ".")
         {
-            if self.eat("yield") {
+            if let Some(input) = &shared
+                && self.peek() == param
+                && self.tokens[self.i + 1].text == "["
+            {
+                let owners = input
+                    .roots
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(self.error(&format!(
+                    "cannot write `{param}`: shared capture `{}` at byte {} borrows from {owners}",
+                    input.name, input.site
+                )));
+            }
+            if self.peek() == "yield" && self.tokens[self.i + 1].text != "[" {
+                self.i += 1;
                 self.expect(";")?;
                 body.push_str("yield_task();");
             } else {
@@ -109,14 +274,22 @@ impl Parser<'_> {
         self.expect(";")?;
         self.expect("}")?;
         self.vars = outer;
+        if buffer {
+            self.buffers.pop();
+        }
         self.tasks.functions.push_str(&format!(
-            "static U child_{id}(U v_{param}) {{ FILE *sink=stdout; {body} return {result}; }}\n"
+            "static U child_{id}(Task *task) {{ FILE *sink=stdout; {bind} {body} return {result}; }}\n"
         ));
         self.tasks.handles.insert(handle, (slot, false));
-        Ok((format!("spawn_task(child_{id},{input});"), Step::Task))
+        self.tasks.pending.insert(slot, shared);
+        Ok((
+            format!("spawn_task((Task){{.run=child_{id},{input},.state=PENDING}}); {clear}"),
+            Step::Task,
+        ))
     }
 
     fn task_handle(&mut self, operation: &str) -> Parsed<usize> {
+        let token = self.i;
         self.i += 2;
         let handle = self.peek().to_owned();
         if self.tasks.depth != Some(self.depth) {
@@ -138,6 +311,9 @@ impl Parser<'_> {
         self.i += 1;
         self.expect(")")?;
         self.expect(";")?;
+        if self.tasks.pending.remove(&slot).is_some() && operation == "join" {
+            self.suspend(token);
+        }
         Ok(slot)
     }
 
