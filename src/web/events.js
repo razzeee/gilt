@@ -1,8 +1,17 @@
 function formEvents(fields) {
   const mounted = new WeakMap();
   const read = formView([['input', 'value']]);
-  return function (nodes, handlers) {
-    if (arguments.length !== 2 || !handlers || typeof handlers !== 'object' ||
+  function bind(nodes, handlers) {
+    if (arguments.length !== 2) throw new TypeError('expected one handler per event');
+    return install(nodes, handlers);
+  }
+  bind.withView = function (nodes, handlers, view, values) {
+    return install(nodes, handlers, () => view(nodes, values));
+  };
+  return bind;
+
+  function install(nodes, handlers, initialize) {
+    if (!handlers || typeof handlers !== 'object' ||
         Object.keys(handlers).length !== fields.length)
       throw new TypeError('expected one handler per event');
     const targets = new Set();
@@ -15,9 +24,9 @@ function formEvents(fields) {
         let type = kind === 'submit' ? HTMLFormElement : HTMLButtonElement;
         if (kind === 'input') {
           read({input: node});
-          type = node.localName === 'textarea' ? HTMLTextAreaElement : HTMLInputElement;
+          type = nativeProperty(node, Element, 'localName') === 'textarea' ? HTMLTextAreaElement : HTMLInputElement;
         }
-        Object.getOwnPropertyDescriptor(type.prototype, 'name').get.call(node);
+        nativeProperty(node, type, 'name');
       } catch {
         throw new TypeError(`invalid ${kind} target for ${field}`);
       }
@@ -37,6 +46,7 @@ function formEvents(fields) {
           else handler(signal);
         }, {signal});
       }
+      initialize?.();
     } catch (error) {
       controller.abort();
       throw error;

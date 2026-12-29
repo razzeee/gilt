@@ -1,3 +1,7 @@
+function nativeProperty(node, type, key) {
+  return Object.getOwnPropertyDescriptor(type.prototype, key).get.call(node);
+}
+
 function formView(fields) {
   const htmlNamespace = 'http://www.w3.org/1999/xhtml';
   const controls = {
@@ -22,8 +26,7 @@ function formView(fields) {
   }
 
   function isHtml(node) {
-    return Object.getOwnPropertyDescriptor(Element.prototype, 'namespaceURI').get.call(node)
-      === htmlNamespace;
+    return nativeProperty(node, Element, 'namespaceURI') === htmlNamespace;
   }
 
   return function (nodes, values) {
@@ -32,17 +35,18 @@ function formView(fields) {
     const write = arguments.length === 2;
     if (write && (!values || typeof values !== 'object' || Object.keys(values).length !== fields.length))
       throw new TypeError('expected one value per form field');
-    const operations = fields.map(([field, kind, decoder, label, limit, labelLimit]) => {
+    const operations = fields.map(([field, kind, list]) => {
       const node = nodes?.[field];
       let tag, inputType;
       try {
-        tag = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get.call(node);
+        tag = nativeProperty(node, Element, 'localName');
         if (kind === 'value' && tag === 'input')
-          inputType = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type').get.call(node);
+          inputType = nativeProperty(node, HTMLInputElement, 'type');
       } catch {
         throw new TypeError(`invalid ${kind} target for ${field}`);
       }
       if (kind === 'list') {
+        const {decoder, label, limit, labelLimit} = list;
         const doc = node.ownerDocument;
         const prototype = (doc?.defaultView?.Element ?? Element).prototype;
         if (!doc || !isHtml(node) || (tag !== 'ul' && tag !== 'ol') ||
@@ -55,8 +59,8 @@ function formView(fields) {
             throw new TypeError(`list limit exceeded for ${field}`);
           const value = Array.from(children, (item, index) => {
             const text = item.textContent;
-            if (!isHtml(item) || item.localName !== 'li' ||
-                typeof text !== 'string' || /[\uD800-\uDFFF]/u.test(text))
+            if (!isHtml(item) || nativeProperty(item, Element, 'localName') !== 'li' ||
+                !isScalarString(text))
               throw new TypeError(`invalid list item for ${field}[${index}]`);
             if (labelLimit != null) {
               let count = 0;
@@ -93,8 +97,8 @@ function formView(fields) {
           (write && !writable(node, key, tag)))
         throw new TypeError(`invalid ${kind} target for ${field}`);
       const value = write ? values[field] : current;
-      if ((write && !Object.hasOwn(values, field)) || typeof value !== type ||
-          (type === 'string' && /[\uD800-\uDFFF]/u.test(value)))
+      if ((write && !Object.hasOwn(values, field)) ||
+          (type === 'string' ? !isScalarString(value) : typeof value !== 'boolean'))
         throw new TypeError(`invalid ${kind} value for ${field}`);
       return {field, node, key, kind, value};
     });

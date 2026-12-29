@@ -61,6 +61,8 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         symbolic::Verifier::new(&symbolic::solver_path())
     };
     let mut run = verifier.prove(&source, protected.as_deref());
+    let mut diagnostic_source = (file.as_str(), source.as_str());
+    let view_source;
     if let Some(directory) = evidence {
         run.save(Path::new(directory), &source, protected.as_deref())?;
     }
@@ -73,19 +75,28 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         } else {
             Ok(baseline::snapshot(&program))
         };
-        match snapshot {
-            Ok(snapshot) => {
-                let content = if let Some(view) = view {
-                    let source = fs::read_to_string(view)?;
-                    let bindings = gilt::web::view_module(&program, &source, true)
-                        .map_err(|error| format!("{view}: {error}"))?;
-                    serde_json::to_string_pretty(&build::WebBaseline {
+        let content = match (snapshot, view) {
+            (Err(error), _) => Err(error),
+            (Ok(snapshot), None) => Ok(serde_json::to_string_pretty(&snapshot)?),
+            (Ok(snapshot), Some(view)) => {
+                view_source = fs::read_to_string(view)?;
+                diagnostic_source = (view, &view_source);
+                match gilt::web::parse_view_module(&program, &view_source, true) {
+                    Ok(bindings) => Ok(serde_json::to_string_pretty(&build::WebBaseline {
                         contracts: snapshot,
                         json_schemas: bindings.json_schemas,
-                    })?
-                } else {
-                    serde_json::to_string_pretty(&snapshot)?
-                };
+                    })?),
+                    Err(mut error) => {
+                        if json {
+                            error.message = format!("{view}: {}", error.message);
+                        }
+                        Err(error)
+                    }
+                }
+            }
+        };
+        match content {
+            Ok(content) => {
                 let mut file = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -108,7 +119,12 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             );
         }
         for diagnostic in &run.report.diagnostics {
-            show_diagnostic(file, &source, diagnostic, "error");
+            show_diagnostic(
+                diagnostic_source.0,
+                diagnostic_source.1,
+                diagnostic,
+                "error",
+            );
         }
         println!(
             "{}; {} tests passed; {}",

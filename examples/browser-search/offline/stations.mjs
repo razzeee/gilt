@@ -1,4 +1,4 @@
-import {bind, canSearch, count, decodePage, field, render, submitState} from './app/program.mjs';
+import {bind, canSearch, count, decodePage, field, initial, render, submitState} from './app/program.mjs';
 import {createSearch} from './lifecycle.mjs';
 
 function localSource() {
@@ -25,16 +25,15 @@ export function mount(root, request = localSource()) {
       .map(id => [id, root.getElementById(id)])
   );
   const empty = decodePage('{"results":[]}').results;
-  render(nodes, {results: empty, notice: 'Enter a station name.', stop: true, retry: true});
-  function input(value) {
-    submitState(nodes, {submit: !canSearch(count(value.trim()))});
+  function disabled(value) {
+    return !canSearch(count(value.trim()));
   }
-  input(field(nodes).query);
   let app;
-  let lastQuery;
   let canceled = false;
-  function publish({active, query, results, error}) {
-    lastQuery = query;
+  let latest;
+  function publish(snapshot, signal) {
+    latest = snapshot;
+    const {active, query, results, error} = snapshot;
     if (active) canceled = false;
     let notice;
     if (active) notice = `Searching for ${query}...`;
@@ -44,29 +43,35 @@ export function mount(root, request = localSource()) {
     else if (!results.length) notice = 'No stations found.';
     else notice = results.length === 1 ? '1 station found.' : `${results.length} stations found.`;
     if (!active && root.activeElement === nodes.stop) nodes.query.focus();
+    if (signal.aborted || latest !== snapshot) return;
     render(nodes, {
       results: results.length ? results : empty,
       notice, stop: !active, retry: !error && !canceled
     });
   }
-  return bind(nodes, {
-    query: input,
+  return bind.withView(nodes, {
+    query(value) {
+      submitState(nodes, {submit: disabled(value)});
+    },
     search(signal) {
       const query = field(nodes).query.trim();
       if (!canSearch(count(query))) return;
-      app ??= createSearch({request, publish, decodePage, signal});
+      app ??= createSearch({request, publish: state => publish(state, signal), decodePage, signal});
       app.start(query);
     },
     stop() {
-      nodes.query.focus();
       canceled = true;
       app.cancel();
     },
-    retry() {
-      nodes.query.focus();
-      field(nodes, {query: lastQuery});
-      input(lastQuery);
-      app.start(lastQuery);
+    retry(signal) {
+      const {query} = latest;
+      field(nodes, {query});
+      submitState(nodes, {submit: disabled(query)});
+      app.start(query);
+      if (!signal.aborted) nodes.query.focus();
     }
+  }, initial, {
+    submit: disabled(field(nodes).query), results: empty,
+    notice: 'Enter a station name.', stop: true, retry: true
   });
 }
