@@ -2,6 +2,8 @@ function nativeProperty(node, type, key) {
   return Object.getOwnPropertyDescriptor(type.prototype, key).get.call(node);
 }
 
+const prepareForm = new WeakMap();
+
 function formView(fields) {
   const htmlNamespace = 'http://www.w3.org/1999/xhtml';
   const controls = {
@@ -29,10 +31,17 @@ function formView(fields) {
     return nativeProperty(node, Element, 'namespaceURI') === htmlNamespace;
   }
 
-  return function (nodes, values) {
+  prepareForm.set(view, (nodes, values) => prepare(nodes, values, true));
+  return view;
+
+  function view(nodes, values) {
     if (arguments.length !== 1 && arguments.length !== 2)
       throw new TypeError('expected form targets and optional values');
-    const write = arguments.length === 2;
+    if (arguments.length === 1) return prepare(nodes, values, false);
+    prepare(nodes, values, true)();
+  }
+
+  function prepare(nodes, values, write) {
     if (write && (!values || typeof values !== 'object' || Object.keys(values).length !== fields.length))
       throw new TypeError('expected one value per form field');
     const operations = fields.map(([field, kind, list]) => {
@@ -111,10 +120,12 @@ function formView(fields) {
           throw new TypeError(`overlapping form targets: ${op.field} and ${other.field}`);
       }
     }
-    for (const {node, key, kind, value} of operations) {
-      if (kind === 'status') node.setAttribute('role', 'status');
-      if (kind === 'list') node.replaceChildren(value);
-      else node[key] = value;
-    }
-  };
+    return () => {
+      for (const {node, key, kind, value} of operations) {
+        if (kind === 'status') node.setAttribute('role', 'status');
+        if (kind === 'list') node.replaceChildren(value);
+        else node[key] = value;
+      }
+    };
+  }
 }

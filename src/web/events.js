@@ -6,7 +6,7 @@ function formEvents(fields) {
     return install(nodes, handlers);
   }
   bind.withView = function (nodes, handlers, view, values) {
-    return install(nodes, handlers, () => view(nodes, values));
+    return install(nodes, handlers, prepareForm.get(view)(nodes, values));
   };
   return bind;
 
@@ -46,7 +46,6 @@ function formEvents(fields) {
           else handler(signal);
         }, {signal});
       }
-      initialize?.();
     } catch (error) {
       controller.abort();
       throw error;
@@ -57,6 +56,7 @@ function formEvents(fields) {
       mounted.set(node, dispose);
     }
     for (const remove of previous) remove();
+    if (!signal.aborted) initialize?.();
     function dispose() {
       for (const node of targets) {
         if (mounted.get(node) === dispose) mounted.delete(node);

@@ -179,6 +179,27 @@ async function check(browser, out, {width, keyboard}, evidence) {
   await page.evaluate(() => requests.get('Old').failure(Error('after remount')));
   await expect('Enter a station name.', []);
   await ownership(['Old', 'New', 'First', 'Next']);
+  await submit('Pending');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await focused(cancel);
+  const blurred = await cancel.evaluate(stop => {
+    let delivered = false;
+    customElements.define('blur-on-reset', class extends HTMLElement {
+      disconnectedCallback() { stop.blur(); }
+    });
+    document.querySelector('#notice').append(document.createElement('blur-on-reset'));
+    stop.addEventListener('blur', () => {
+      delivered = true;
+      requests.get('Pending').success('{"results":[{"title":"Stale","id":"4"}]}');
+    }, {once: true});
+    remount();
+    return delivered;
+  });
+  assert.ok(blurred);
+  await expect('Enter a station name.', [], page.locator('body'));
+  assert.ok(await cancel.isDisabled() && await retry.isDisabled());
+  await ownership(['Old', 'New', 'First', 'Next', 'Pending']);
   await page.close();
   return states;
 }
