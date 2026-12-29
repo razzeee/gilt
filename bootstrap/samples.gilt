@@ -4,6 +4,10 @@ program {
     let child[];
     let degree[];
     let limit[];
+    let signed_node[];
+    let signed_param[];
+    let minus[];
+    let arg_minus[];
     let owner[];
     let entry[];
     let measure[];
@@ -85,6 +89,7 @@ program {
             } else {
                 if code == 9 {
                     bound[params] = row[1];
+                    signed_param[params] = row[1] == 127 || row[1] == 32767 || row[1] == 2147483647 || row[1] == 9223372036854775807;
                     second[params] = row[2];
                     param_start[params] = row[3];
                     param_stop[params] = row[4];
@@ -109,6 +114,7 @@ program {
                         child[nodes] = root+row[2];
                         degree[nodes] = row[3];
                         limit[nodes] = row[4];
+                        signed_node[nodes] = row[4] == 127 || row[4] == 32767 || row[4] == 2147483647 || row[4] == 9223372036854775807;
                         nodes = nodes+1;
                     } }
                 }
@@ -223,6 +229,10 @@ program {
                 assert(extra == 0);
                 emit(10);
             } else {
+                if byte(0) == 45 {
+                    assert(signed_param[p] && length > 1);
+                    arg_minus[p] = 1; i = 1; emit(45);
+                }
                 while i < length {
                     assert(byte(i) >= 48 && byte(i) <= 57);
                     let digit = bit*10+byte(i)-48;
@@ -231,7 +241,7 @@ program {
                     bit = digit%divisor;
                     i = i+1;
                 }
-                if bit { assert(x <= second[p]); } else { assert(x <= bound[p]); }
+                if bit { assert(x <= second[p]); } else { assert(x <= bound[p]+arg_minus[p]); }
                 if divisor == 2 { write(bit); write(":"); }
                 print(x);
             }
@@ -333,6 +343,9 @@ program {
                 let radix = 0;
                 if bound[p] != maximum && second[p] != maximum {
                     radix = bound[p]+1;
+                    if signed_param[p] {
+                        if radix > maximum/2 { radix = 0; } else { radix = radix*2; }
+                    }
                     if second[p] { radix = radix+second[p]+1; }
                 }
                 if second[p] { unsupported[test] = 1; }
@@ -342,6 +355,11 @@ program {
                     total = total*radix;
                     input[p] = remaining%radix;
                     remaining = remaining/radix;
+                    if signed_param[p] {
+                        arg_minus[p] = input[p] <= bound[p];
+                        if arg_minus[p] { input[p] = bound[p]+1-input[p]; }
+                        else { input[p] = input[p]-(bound[p]+1); }
+                    }
                     arg_value[p] = input[p];
                     value[nodes+1+(p-operand[test])] = input[p];
                 }
@@ -398,7 +416,7 @@ program {
                     }
                     if k == body[n]+1 {
                         body_root[n] = r;
-                        value[n] = value[r]; tag[n] = tag[r];
+                        value[n] = value[r]; tag[n] = tag[r]; minus[n] = minus[r];
                     } else {
                         ok = value[r] || excluded;
                         if (exhaustive || project) && ok == 0 {
@@ -451,6 +469,7 @@ program {
                     }
                 } else {
                     big[n] = 0;
+                    minus[n] = 0;
                     tag[n] = 0;
                     let copy = 0;
                     if code == 256 || code == 257 { value[n] = id; }
@@ -506,13 +525,13 @@ program {
                         value[n] = strings;
                         strings = strings+1;
                     }
-                    if code == 1 { value[n] = arg_value[id]; tag[n] = arg_tag[id]; }
+                    if code == 1 { value[n] = arg_value[id]; tag[n] = arg_tag[id]; minus[n] = arg_minus[id]; }
                     if code == 10 { copy = owner[n]+1; }
                     if code == 5 { value[n] = value[child[id]]; }
                     if code == 3 {
                         tag[n] = id;
                         value[n] = 0;
-                        if degree[n] { value[n] = value[a]; big[n] = big[a]; }
+                        if degree[n] { value[n] = value[a]; big[n] = big[a]; minus[n] = minus[a]; }
                     }
                     if code == 2 {
                         let callee = entry[id];
@@ -527,7 +546,8 @@ program {
                             while j < degree[n] && ok {
                                 let max = bound[p+j];
                                 if tag[a+j] { max = second[p+j]; }
-                                ok = big[a+j] == 0 && value[a+j] <= max;
+                                ok = big[a+j] == 0 && (minus[a+j] == 0 || signed_param[p+j]) && value[a+j] <= max+minus[a+j];
+                                arg_minus[p+j] = minus[a+j];
                                 arg_value[p+j] = value[a+j]; arg_tag[p+j] = tag[a+j];
                                 j = j+1;
                             }
@@ -547,11 +567,22 @@ program {
                     if branch || code == 9766 || code == 31868 { copy = stack[depth]+1; }
                     if copy {
                         value[n] = value[copy-1]; tag[n] = tag[copy-1]; big[n] = big[copy-1];
+                        minus[n] = minus[copy-1];
                     }
                     if code == 33 { value[n] = value[a] == 0; }
-                    if code == 264 {
-                        ok = big[a] == 0 && value[a] <= limit[n];
+                    if code == 265 {
                         value[n] = value[a];
+                        minus[n] = value[a] && minus[a] == 0;
+                        if big[a] {
+                            big[n] = big[a];
+                            digits[big[n]] = digits[big[n]] == 0;
+                        }
+                        if limit[n] { ok = value[n] <= limit[n]+minus[n]; }
+                    }
+                    if code == 264 {
+                        ok = big[a] == 0 && (minus[a] == 0 || signed_node[n]) && value[a] <= limit[n]+minus[a];
+                        value[n] = value[a];
+                        minus[n] = minus[a];
                     }
                     if degree[n] == 2 && code != 2 && code != 9766 && code != 31868 && (code < 261 || code > 263) {
                         let x = value[a];
@@ -559,7 +590,7 @@ program {
                         let arithmetic = code == 43 || code == 45 || code == 42 || code == 47 || code == 37;
                         let less = x < y;
                         let equal = x == y;
-                        if arithmetic && limit[n] {
+                        if arithmetic && limit[n] && signed_node[n] == 0 {
                             if code == 43 { ok = x <= maximum-y; if ok { value[n] = x+y; } }
                             if code == 45 { ok = x >= y; if ok { value[n] = x-y; } }
                             if code == 42 { ok = y == 0 || x <= maximum/y; if ok { value[n] = x*y; } }
@@ -568,14 +599,14 @@ program {
                             if ok { ok = value[n] <= limit[n]; }
                         }
                         let wide_error = (project || exhaustive) && ok == 0 && limit[n] == maximum && (code == 43 || code == 42);
-                        if wide_error || (arithmetic && limit[n] == 0) || big[a] || big[b] {
+                        if wide_error || (arithmetic && (limit[n] == 0 || signed_node[n])) || big[a] || big[b] || minus[a] || minus[b] {
                             let j = a;
                             while j <= b {
                                 if big[j] == 0 {
                                     if budget && used+2 > budget { print("arithmetic storage exhausted"); assert(0); }
                                     big[j] = used;
                                     let v = value[j];
-                                    digits[used] = 0;
+                                    digits[used] = minus[j];
                                     used = used+2;
                                     while v > 0 {
                                         if budget && used >= budget { print("arithmetic storage exhausted"); assert(0); }
@@ -698,15 +729,14 @@ program {
                                 }
                                 used = z+len;
                                 big[n] = out;
-                                if digits[out] == 0 {
-                                    let v = 0;
-                                    j = len;
-                                    while j > 0 && v <= (maximum-digits[z+j-1])/10 {
-                                        j = j-1;
-                                        v = v*10+digits[z+j];
-                                    }
-                                    if j == 0 { big[n] = 0; value[n] = v; }
+                                let v = 0;
+                                j = len;
+                                while j > 0 && v <= (maximum-digits[z+j-1])/10 {
+                                    j = j-1;
+                                    v = v*10+digits[z+j];
                                 }
+                                if j == 0 { big[n] = 0; value[n] = v; minus[n] = digits[out]; }
+                                if signed_node[n] { ok = ok && j == 0 && v <= limit[n]+minus[n]; }
                             }
                         }
                         if code == 15677 { value[n] = equal; }
@@ -740,6 +770,9 @@ program {
             assert(ok == 0 && failure);
             write(lo[failure]); write(" "); write(hi[failure]);
             if op[failure] == 260 { write(" !"); }
+            if op[failure] == 264 { write(" >"); }
+            if signed_node[failure] && (op[failure] == 265 || op[failure] == 43 || op[failure] == 45 ||
+               op[failure] == 42 || op[failure] == 47 || op[failure] == 37) { write(" +"); }
             emit(10);
         }
         if project == 0 && frame == 0 && (ok == 0 || value[test] == 0) {
@@ -1022,7 +1055,9 @@ program {
                 if issue == 2 { write("vacuous-contract"); }
                 if issue == 3 { write("postcondition"); }
                 if issue == 4 { write("precondition"); }
-                if issue == 5 { write("arithmetic"); }
+                if issue == 5 {
+                    if op[r] == 264 { write("conversion-range"); } else { write("arithmetic"); }
+                }
                 if issue == 6 { write("test-failed"); }
                 if json { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); }
                 else { if project { write(" "); } else { write("]: "); } }
@@ -1040,11 +1075,23 @@ program {
                 }
                 if issue == 5 {
                     if op[r] == 264 {
-                        write("cannot convert "); write(value[r]); write(" to `u8`: expected 0 to 255");
-                    }
-                    if op[r] == 47 || op[r] == 37 {
-                        write("the divisor in `"); write(lhs[id]); write(" "); emit(op[r]);
+                        write("cannot convert "); if minus[r] { write("-"); } write(value[r]); write(" to `");
+                        if signed_node[r] { write("i"); } else { write("u"); }
+                        if limit[r] == 127 || limit[r] == 255 { write("8"); }
+                        if limit[r] == 32767 || limit[r] == 65535 { write("16"); }
+                        if limit[r] == 2147483647 || limit[r] == 4294967295 { write("32"); }
+                        if limit[r] == 9223372036854775807 || limit[r] == maximum { write("64"); }
+                        write("`: expected ");
+                        if signed_node[r] { write("-"); write(limit[r]+1); } else { write("0"); }
+                        write(" to "); write(limit[r]);
+                    } else { if (op[r] == 47 || op[r] == 37) && rhs[id] == 0 {
+                        write("the divisor in `");
+                        if minus[child[r]] { write("-"); }
+                        write(lhs[id]); write(" "); emit(op[r]);
                         write(" 0` is zero");
+                    } else { if signed_node[r] {
+                        write("signed arithmetic result outside the range -"); write(limit[r]+1);
+                        write(" to "); write(limit[r]);
                     } else {
                         if op[r] == 43 || op[r] == 45 || op[r] == 42 {
                             write("this expression evaluates to ");
@@ -1061,8 +1108,8 @@ program {
                                 if limit[r] == 65535 { write("u16"); } else { write("u8"); }
                             }
                             write("` can only hold values from 0 to "); write(limit[r]);
-                        } else { if op[r] != 264 { write("arithmetic error"); } }
-                    }
+                        } else { write("arithmetic error"); }
+                    } } }
                 }
                 if issue < 5 {
                     emit(96);
@@ -1073,7 +1120,7 @@ program {
                     while i < stop[name_id] { emit(data[i]); i = i+1; }
                     emit(96);
                     if issue == 1 {
-                        if unsupported[id] { write(" has a tagged input; exhaustive check supports bool, u8 and u16 inputs"); }
+                        if unsupported[id] { write(" has a tagged input; exhaustive check supports bool, u8, i8, u16 and i16 inputs"); }
                         else { write(" exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"); }
                     }
                     if issue == 2 { write(" admits no inputs; refusing vacuous verification"); }
@@ -1092,7 +1139,7 @@ program {
                         emit(34); write(":");
                         if bound[p] == 1 {
                             if input[p] { write("true"); } else { write("false"); }
-                        } else { write(input[p]); }
+                        } else { if arg_minus[p] { write("-"); } write(input[p]); }
                         p = p+1;
                     }
                     write("}");

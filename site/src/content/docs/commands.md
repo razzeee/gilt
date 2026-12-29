@@ -824,6 +824,23 @@ index `0`. The program prints `255`, `0` and `0` on separate lines.
 Replace the body in `packet.gilt` with `{ convert<u8>(length) }` and rerun
 `check`. The first failing length is 256.
 
+For signed adjustments, build the [temperature example](https://github.com/razzeee/gilt/blob/main/tests/fixtures/adjust.gilt)
+with the installed C backend:
+
+```sh
+cp tests/fixtures/adjust.gilt adjust.gilt
+second/gilt check adjust.gilt
+second/gilt build adjust.gilt --baseline tests/fixtures/adjust.gilt --target native --backend c --out adjust-app
+printf '0 -120 -8\n0 -120 -9\n0 127 1\n' | adjust-app/program
+```
+
+`check` tries all 65,536 pairs. The program prints `-128`, `-120` and `127`.
+It keeps the original reading when the sum falls outside the signed byte
+range. Replace the first guard with `false` in `adjust.gilt` and run
+`second/gilt prove adjust.gilt --baseline tests/fixtures/adjust.gilt --json`.
+The report points to `reading + delta` and gives a pair whose sum is below
+`-128`.
+
 To check a Unicode label policy, keep the reviewed file separate from the
 copy you edit:
 

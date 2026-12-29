@@ -299,9 +299,9 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Both compilers accept `bool`, `u8`, `u16` and `u64` in scalar signatures.
-Use `byte` or `uint8` for `u8`, `uint16` for `u16` and `uint64` for `u64`.
-The production compiler also accepts `u32` and `uint32`. Run
+Both compilers accept `bool`, `u8`, `u16`, `u32` and `u64` in scalar signatures.
+Use `byte` or `uint8` for `u8`, `uint16` for `u16`, `uint32` for `u32`
+and `uint64` for `u64`. Run
 `gilt fmt` to restore the short names. It keeps the alias when a record or
 enum has the short name. Contract snapshots keep the alias when a layout
 in the same review would otherwise have the same name. `boolean` is an identifier.
@@ -327,8 +327,12 @@ C builds support conversions among `u8`, `u16`, `u64` and signed integers. Run
 `gilt native-check examples/packet_length.gilt --out packet-check` to compare
 the compiled replies with the interpreter for all 65,536 lengths.
 
-The production compiler accepts `i8`, `i16`, `i32` and `i64`, also spelled
-`int8`, `int16`, `int32` and `int64`. `gilt exhaustive` visits one `i16`
+Both compilers accept `i8`, `i16`, `i32` and `i64`, also spelled
+`int8`, `int16`, `int32` and `int64`. For standalone builds with signed
+integers or `u32`, use `--target native --backend c` and nonrecursive
+scalar functions. Use `convert<T>(x)` in the body to check a typed integer
+against the destination range. `second/gilt check tests/fixtures/adjust.gilt`
+checks every pair of signed bytes. `gilt exhaustive` visits one `i16`
 input in order from -32768 through 32767. Use `gilt prove` for functions
 with `i32` or `i64` inputs. Each exceeds the exhaustive limit.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
