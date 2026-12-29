@@ -6,7 +6,7 @@
 
 **Blocked by:** 14: Prove a bounded inventory update
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Replay add, lookup, adjust and remove operations and compare the entire sorted report after each step.
-- [ ] Unknown keys, overflow, underflow and full capacity preserve state. Record retained storage against the fixed-array control after parity checks.
+- [x] Replay add, lookup, adjust and remove operations and compare the entire sorted report after each step.
+- [x] Unknown keys, overflow, underflow and full capacity preserve state. Record retained storage against the fixed-array control after parity checks.

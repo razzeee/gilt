@@ -1,6 +1,152 @@
 use super::*;
 use std::fmt::Write;
 
+const PACKET: &str = include_str!("../../examples/packet_length.gilt");
+
+#[test]
+fn conversion_preserves_identifiers_and_evaluates_nested_operands_once() {
+    let nested = (0..18).fold("convert(7)".to_owned(), |arg, _| {
+        format!("convert<byte>({arg})")
+    });
+    let source = format!(
+        "fn convert(x: u8) -> u8 requires x < 255; {{ x + 1 }}
+        fn below(convert: u8, uint16: u8) -> bool {{ convert<uint16 }}
+        test convert {{ below(1, 2) && convert(0)<2 && {nested} == 8 }}"
+    );
+    let formatted = crate::syntax::format(&source).unwrap();
+    assert!(formatted.contains("convert<u8>(convert(7))"));
+    assert_eq!(crate::syntax::format(&formatted).unwrap(), formatted);
+    for source in [
+        &source[..],
+        &formatted,
+        "fn convert<T>(x: T) -> bool { true }
+        test generic { convert<u8>(0) }",
+    ] {
+        let report = crate::examples(source);
+        assert_eq!(report.tests_passed, 1, "{report:?}");
+    }
+}
+
+#[test]
+fn conversion_checks_signed_bounds_and_rejects_nonintegers() {
+    for (source, expression) in [
+        ("fn f(x: i8) -> u8 { convert<u8>(x) }", "convert<u8>(x)"),
+        ("fn f(x: u8) -> i8 { convert<i8>(x) }", "convert<i8>(x)"),
+        (
+            "fn f(x: u8) -> u8 ensures convert<u8>(x + 1) > x; { x }",
+            "convert<u8>(x + 1)",
+        ),
+    ] {
+        let report = crate::check(source, false);
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "conversion-range");
+        assert_eq!(&source[error.start..error.end], expression);
+    }
+    for source in [
+        "fn f(x: bool) -> u8 { convert<u8>(x) }",
+        "fn f(x: u8) -> bool { convert<bool>(x) }",
+        "fn f(x: Option<u8>) -> u8 { convert<u8>(x) }",
+        "fn f(x: u8) -> u16 { convert<u8>(x) }",
+    ] {
+        assert_eq!(
+            crate::check(source, false).diagnostics[0].code,
+            "type",
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn conversion_rejects_export_even_with_supported_signature_types() {
+    let source = "fn narrow(x: u64) -> u8 { convert<u8>(x) }";
+    let mut program = crate::syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let error = crate::web::emit(&program).unwrap_err();
+    assert_eq!(error.code, "unsupported");
+    assert_eq!(&source[error.start..error.end], "convert<u8>(x)");
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn conversion_checks_only_the_final_mathematical_value_in_contracts() {
+    let source = "fn wide(x: u8) -> u64
+        ensures convert<u8>(x + 18446744073709551616 - 18446744073709551616) == result;
+        { convert<u64>(x) }";
+    let report = crate::check(source, false);
+    assert_eq!(report.status, "passed", "{report:?}");
+    let report = prove(source, None, &solver_path()).report;
+    assert_eq!(report.status, "passed", "{report:?}");
+    let faulty = source
+        .replace(" - 18446744073709551616", "")
+        .replace("== result", "> result");
+    let report = prove(&faulty, None, &solver_path()).report;
+    assert_eq!(report.diagnostics[0].code, "conversion-range", "{report:?}");
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn packet_length_guard_proves_and_removal_replays_at_conversion() {
+    let reviewed = crate::syntax::parse(PACKET).unwrap();
+    let trusted = serde_json::to_string(&baseline::protected_snapshot(&reviewed).unwrap()).unwrap();
+    let faulty = PACKET.replace(
+        "if (length <= 255) { Some(convert<u8>(length)) } else { None }",
+        "Some(convert<u8>(length))",
+    );
+    let mut program = crate::syntax::parse(&faulty).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let exhaustive = crate::check(&faulty, false);
+    let failure = &exhaustive.diagnostics[0];
+    assert_eq!(failure.code, "conversion-range");
+    assert_eq!(
+        failure.counterexample.as_ref().unwrap()["length"],
+        Value::Number(256.into())
+    );
+    for mut verifier in [
+        Verifier::new(&solver_path()),
+        Verifier::modular(&solver_path()),
+    ] {
+        let report = verifier.prove(PACKET, Some(&trusted)).report;
+        assert_eq!(report.status, "passed", "{report:?}");
+        let report = verifier.prove(&faulty, Some(&trusted)).report;
+        assert_eq!(report.status, "failed", "{report:?}");
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "conversion-range", "{error:?}");
+        let mut inputs = error.counterexample.clone().unwrap();
+        let Value::Number(length) = &inputs["length"] else {
+            panic!()
+        };
+        assert!((256.into()..=65535.into()).contains(length));
+        let replay = engine::execute(&program.functions[0], &mut inputs, &program).unwrap_err();
+        assert_eq!(replay.code, error.code);
+        for d in [error, &replay] {
+            assert_eq!(&faulty[d.start..d.end], "convert<u8>(length)");
+        }
+    }
+}
+
+#[test]
+fn packet_length_matches_checked_byte_conversion_for_every_length() {
+    use crate::syntax::Case;
+    assert_eq!(crate::syntax::format(PACKET).unwrap(), PACKET);
+    let report = crate::check(PACKET, false);
+    assert_eq!(report.status, "passed", "{report:?}");
+    assert_eq!(report.functions[0].admitted_inputs, 65536);
+    let mut program = crate::syntax::parse(PACKET).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    for length in 0..=u16::MAX {
+        let mut env = Env::from([("length".into(), Value::Number(length.into()))]);
+        let expected = match u8::try_from(length) {
+            Ok(byte) => Value::Tagged(Case::Some, Some(Box::new(Value::Number(byte.into())))),
+            Err(_) => Value::Tagged(Case::None, None),
+        };
+        assert_eq!(
+            engine::execute(&program.functions[0], &mut env, &program).unwrap(),
+            expected,
+            "length {length}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "requires Z3; set GILT_TEST_CVC5 to compare cvc5 models"]
 fn replay_solver_models_at_integer_boundaries() {

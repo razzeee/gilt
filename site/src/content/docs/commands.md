@@ -121,6 +121,21 @@ doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
 Compiled targets reject `u16` and `u32`.
 
+To return a byte when the length fits, try this version with both
+`gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> Option<u8>
+    ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+{
+    if (length <= 255) { Some(convert<u8>(length)) } else { None }
+}
+```
+
+Both checks cover all 65,536 inputs. Replace the body with
+`{ Some(convert<u8>(length)) }` and run the checks again. Each reports
+`conversion-range` at the conversion for a length above 255.
+
 Replace the function with this one and run `gilt prove packet.gilt`:
 
 ```gilt
@@ -1577,6 +1592,25 @@ the list to two items. Each item takes nine bytes. `budget(27)` covers
 the first item and the new two-item allocation during growth. With
 `budget(26)` the second append takes `else` and the program returns
 before printing. Lists require a C build without `--verify`.
+
+To exchange two lists with a native program, run:
+
+```sh
+gilt runtime examples/inventory-lists.gilt --backend c --out exchange
+python3 - <<'PY'
+import struct, subprocess
+header = b"GL1:Item{sku:8,count:1}\n"
+item = struct.pack("<QB", 500, 7)
+data = header + struct.pack("<QQQ", 2, 1, 0) + item
+out = subprocess.check_output(["./exchange/program"], input=data)
+assert out == header + struct.pack("<QQQ", 2, 0, 1) + item
+PY
+```
+
+The host sends one item and an empty row. The program writes the rows
+in reverse order. `read_lists` checks the field layout, both lengths and
+the shared budget before replacing either list. Close stdin after the
+frame so the program can check for trailing bytes.
 
 To report inventory in numeric key order, run:
 
