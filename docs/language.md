@@ -389,11 +389,21 @@ or both. The compiler rounds directly to binary32, with ties to even.
 A finite literal that rounds to infinity is an error. Integer literals
 retain their integer type.
 
-A parameter, return type or typed operand of `==` or `!=` supplies the
-precision, including through `if` branches. `1.0 == 1e0` alone lacks a
-precision. Use `gilt samples` for concrete calls. The full input domain
-exceeds the exhaustive limit. Floating-point arithmetic, tagged payloads,
-recursive signatures, symbolic proofs and exports are unsupported.
+A parameter, return type or typed arithmetic or comparison operand supplies
+the precision, including through `if` branches. `1.0 == 1e0` alone lacks a
+precision. Each `+`, `-`, `*` and `/` rounds to the nearest binary32 value
+with ties to even. Negation reverses the sign, including on zero.
+Arithmetic preserves subnormal values.
+
+`1.0 / x` yields positive infinity for positive zero and negative infinity
+for negative zero. Zero divided by zero yields NaN. Both signs of zero
+compare equal. With a NaN operand, only `!=` is true, even when comparing
+a NaN with itself. Use `x.is_finite`, `x.is_infinite` and `x.is_nan` to
+classify an `f32` in a body, contract or test.
+
+Use `gilt samples` for concrete calls. The full input domain exceeds the
+exhaustive limit. Tagged payloads, recursive signatures, symbolic proofs
+and exports remain unsupported for `f32`.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between

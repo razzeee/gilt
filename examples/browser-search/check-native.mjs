@@ -3,14 +3,16 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
-import {createPairSearch} from './pair-controller.mjs';
 
 const serial = process.argv[3] === '1';
-const publications = [];
-const search = createPairSearch(pair => publications.push(pair));
+const replySize = 3;
+const expectedLeft = {
+  success: ['1', '7'], stale: ['1', '7'], timeout: ['6', '42'], cancel: ['3', '42'],
+  malformed: ['1', '255'], failed: ['5', '42']
+};
+let prior = ['8', '9'];
 
 async function run(mode, right) {
-  const ticket = search.start();
   const pending = new Map();
   const server = createServer((request, response) => {
     assert.equal(request.method, 'GET');
@@ -23,7 +25,8 @@ async function run(mode, right) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
-  const child = spawn(process.argv[2], [`${base}/left`, `${base}/right`, mode], {timeout: 10000});
+  const action = ['cancel', 'timeout'].includes(mode) ? mode : 'search';
+  const child = spawn(process.argv[2], [`${base}/left`, `${base}/right`, action, ...prior], {timeout: 10000});
   const closed = once(child, 'close');
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
@@ -31,30 +34,27 @@ async function run(mode, right) {
     const lines = [];
     for await (const line of createInterface({input: child.stdout})) {
       lines.push(line);
-      if (lines.length === 3) {
+      if (lines.length === replySize) {
         assert.deepEqual(lines, ['2', '1', right]);
         assert.equal(pending.size, 2);
-        assert.equal(search.reply(ticket, BigInt(lines[0]), BigInt(line)), true);
-        assert.deepEqual(publications, mode === 'success' ? [] : [[7n, 3n]]);
-        if (mode === 'stale') search.start();
-        if (!serial && (mode === 'success' || mode === 'stale')) {
+        child.stdin.end(mode === 'stale' ? '2' : '1');
+        if (!serial && action === 'search') {
           assert.equal(child.exitCode, null);
-          pending.get('/left').end('7');
+          const response = pending.get('/left');
+          if (mode === 'failed') response.statusCode = 503;
+          response.end(mode === 'malformed' ? '!' : '7');
         }
       }
-      if (lines.length === 6) {
-        const expected = {success: ['1', '7'], stale: ['1', '7'], timeout: ['6', '42'], cancel: ['3', '42']};
-        assert.deepEqual(lines.slice(3), ['1', ...expected[mode]]);
-        const [first, status, value] = lines.slice(3).map(BigInt);
-        if (status === 3n) assert.equal(search.cancel(ticket), true);
-        else assert.equal(search.reply(ticket, first, status === 1n ? value : null), mode !== 'stale');
-        assert.equal(search.reply(ticket, first, 9n), false);
-        assert.deepEqual(publications, [[7n, 3n]]);
+      if (lines.length === 2 * replySize) {
+        assert.deepEqual(lines.slice(replySize), ['1', ...expectedLeft[mode]]);
       }
     }
     assert.deepEqual(await closed, [0, null], stderr);
     assert.equal(stderr, '');
-    assert.equal(lines.length, 6);
+    const [published, ...visible] = lines.slice(2 * replySize);
+    assert.equal(published, mode === 'success' ? '1' : '0');
+    assert.deepEqual(visible, ['7', '3']);
+    prior = visible;
   } finally {
     child.kill();
     server.close();
@@ -67,4 +67,6 @@ if (!serial) {
   await run('timeout', '4');
   await run('cancel', '5');
   await run('stale', '6');
+  await run('malformed', '7');
+  await run('failed', '8');
 }

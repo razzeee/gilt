@@ -1254,9 +1254,9 @@ process.on('beforeExit', () => {
                                  "--out", self.out)
                     self.assertEqual(result.returncode, 2, result)
                     self.assertFalse(self.out.exists())
-                    if backend == "direct":
-                        token = "scope" if source == self.source else "import"
-                        self.assertIn(f": {token}", result.stderr)
+                    token = "scope" if source == self.source else "import"
+                    start = source.read_bytes().index(token.encode())
+                    self.assertIn(f"unsupported token at bytes {start}..{start+len(token)}: {token}", result.stderr)
 
     def test_installed_collection_examples_are_rejected_before_publication(self):
         backends = ["c"]

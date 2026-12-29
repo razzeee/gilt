@@ -266,14 +266,16 @@ Use `f32` in pure signatures. `float32` is an alias. Run this with
 
 ```gilt
 fn read(x: f32) -> f32 { x }
-test halfway { read(16777217.0) == 16777216.0 }
+test halfway { read(16777216.0) + 1.0 == 16777216.0 }
+test missing { (read(0.0) / 0.0).is_nan }
 ```
 
-The call supplies the precision. The decimal rounds directly to the even
-binary32 neighbor. Use a decimal point or exponent for `f32` literals.
-The example checks one input. Full-domain enumeration, symbolic proofs,
-floating-point arithmetic, exports and the standalone compiler do not
-support `f32`.
+The call supplies the precision. Use a decimal point or exponent for `f32`
+literals. Each `+`, `-`, `*` and `/` rounds to binary32 with ties to even.
+Division by zero can produce infinity or NaN. Guard comparisons with
+`x.is_finite` or check `x.is_infinite` and `x.is_nan` separately.
+Full-domain enumeration, symbolic proofs, exports and the standalone
+compiler do not support `f32`.
 
 ## Run a named record example
 
@@ -864,7 +866,10 @@ pending cleanup `3`, limit `4`, failure `5` or timeout `6`.
 `cancel(h);` blocks publication even if the response is ready. It cannot
 undo a GET the server received. `let r = join(h,out);` waits for cleanup
 and replaces the byte buffer `out` only on success `1`. Other results
-are `3` through `6`. Scope exit waits for unjoined requests. Each request
+are `3` through `6`. Join handles the result. Scope exit waits for unjoined
+requests. An unjoined limit or failure
+reports `failed`, a timeout reports `expired`, and both cancel siblings.
+Each request
 holds a `GILT_IO_TRANSFERS` slot until cleanup. The default is one.
 Scoped GETs share a separate host pool with up to `GILT_TASK_WORKERS`
 workers and `GILT_TASK_QUEUE` waiting requests. To overlap two GETs, set
@@ -893,11 +898,14 @@ child. Completed results survive cancellation. Joining a cancelled
 child raises `task cancelled`.
 Fallthrough and `return;` drain pending children in creation order.
 The first runtime error cancels pending and suspended children. The
-program reports the error and each outcome in spawn order on stderr,
+program reports the error and each outcome in spawn order on stderr.
+Child assertion failures include the expression and any `arg` values
+read directly in it. The program
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
 The direct backend and both standalone runtime backends reject task
-scopes before publication. `gilt lsp` marks a repeated join at the second
+scopes before publication. Both standalone backends report the first
+unsupported token and its byte range. `gilt lsp` marks a repeated join at the second
 handle. Reuse the first result. For browser search, use the event loop
 adapter and pure policies in `examples/browser-search`. The native demo
 uses a separate HTTP pool. See its README for both checks.
@@ -920,7 +928,9 @@ For native parallel execution, compile with
 The limit includes the caller and accepts 1 through 64. The default is
 1. With multiple workers, joining a pending child or leaving a scope
 runs all pending siblings in that scope before the parent resumes.
-Child output can interleave. Waiting sends use no worker. After a
+Child output can interleave. Workers park sends to full channels and
+return to the pool. Receive can dispatch queued sends on that channel
+without running unrelated children. After a
 failure, running siblings stop at yield or return before the parent
 releases inputs. Recording and replay use one worker.
 
@@ -970,8 +980,13 @@ For cooperative task tests, compile the generated C with
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
 Replay checks runtime failure reasons. Recording and replay reject file and
-document input, `std.v1.stream` operations, `read_lists` and `write_lists`
+document input, live `std.v1.http`, `std.v1.stream`, `read_lists` and `write_lists`
 before opening the trace or running the program.
+For scoped GET tests only, supply `GILT_TASK_HTTP` in both modes. Use
+argument strings as response bodies. Script logical task IDs followed by
+`s` for success, `t` for timeout, `f` for failure, `l` for limit or `a`
+for release acknowledgement. For example, `1s1a0a` delivers task 1 and
+acknowledges both tasks after the program cancels task 0. No request runs.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 
@@ -1375,10 +1390,12 @@ Runtime checks remain.
   `decreases`. Each step evaluates all
   arguments before replacing any parameter and reuses the same stack space.
   Functions can also take and return `Option` and `Result` with `bool`,
-  `u8` or `u64` payloads. Nested `match` arms can use outer bindings.
+  signed or unsigned integer payloads of any supported width.
+  Nested `match` arms can use outer bindings.
   Pass each tagged value as `tag payload`. Use `0 0` for `None`, tag 1
   for `Some`, tag 0 for `Ok` and tag 1 for `Err`. Invalid tags and
-  payloads outside the selected case's range cause exit status 4.
+  payloads outside the selected case's range cause exit status 4 before
+  the call. For `Result<i8, u8>`, `0 -1` and `1 255` are valid.
   Tagged signatures, `u16`, `u32`, signed integers and conversions
   bypass the native function cache.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted

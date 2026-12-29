@@ -254,11 +254,15 @@ Save this as `reading.gilt` and run `gilt samples reading.gilt`:
 fn read(x: f32) -> f32 { x }
 test halfway { read(16777217.0) == 16777216.0 }
 test next { read(1.6777218e7) == 16777218.0 }
+test rounded_sum { read(16777216.0) + 1.0 - 16777216.0 == 0.0 }
+test missing { (read(0.0) / 0.0).is_nan }
 ```
 
 The first input lies halfway between two binary32 values and rounds to
-the even neighbor. The second input is exactly representable. `read`
-supplies the precision for both comparisons. `gilt fmt` shortens `float32`
+the even neighbor. The second input is exactly representable. The sum
+rounds back to `16777216.0` before subtraction. The last test checks that
+zero divided by zero produces NaN. Use `x.is_finite` to reject both NaN
+and infinity before comparing a reading. `gilt fmt` shortens `float32`
 to `f32`. `gilt check` cannot enumerate every `f32` input.
 
 ## Run Unicode examples
@@ -1431,7 +1435,8 @@ or out-of-range argument exits with status 4 and preserves earlier replies.
 Arithmetic and conversion failures exit with status 3.
 
 The production direct backend also accepts `Option` and `Result` with
-`bool`, `u8` or `u64` payloads. Pass the tag followed by the payload.
+`bool` payloads and signed or unsigned integers of 8, 16, 32 or 64 bits.
+Pass the tag followed by the decimal payload.
 Use `0 0` for `None`, `1 n` for `Some(n)`, `0 n` for `Ok(n)` and `1 n`
 for `Err(n)`. The runner prints tagged results in the same format.
 
@@ -1453,6 +1458,23 @@ The first call prints `1 18446744073709551615`. The second prints `1 42`.
 An invalid tag or a payload outside the selected case's range causes exit
 status 4. For example, `0 1 2 0 0` supplies `2` for a boolean.
 Programs with tagged parameters or results bypass the native function cache.
+
+```sh
+cat > flip.gilt <<'EOF'
+fn flip(x: Result<i8, u8>) -> Result<u8, i8> {
+    match x { Ok(n) => Err(n), Err(b) => Ok(b) }
+}
+EOF
+gilt baseline flip.gilt --out flip.json
+gilt build flip.gilt --baseline flip.json --backend direct --out flip-app
+printf '0 0 -128\n0 1 255\n' | flip-app/program
+```
+
+The runner prints `1 -128` and `0 255`. It checks the selected case before
+calling `flip`, so `0 0 255` and `0 1 -128` each exit with status 4.
+Each tagged argument uses two 64-bit words, tag then payload. Signed payloads
+are sign-extended and unsigned payloads are zero-extended. The callee
+returns the tag in `r8` and the payload in `rax`.
 
 To reuse machine code across production builds of `echo.gilt`, use a
 private cache directory. Each build still proves the source against
@@ -2294,6 +2316,10 @@ The request owns `data` until cleanup. Only a successful join replaces
 and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
 `4` for a limit, `5` for a failed request and `6` for a request timeout.
 Expiry of the enclosing scope stops the program after cleanup.
+Join handles the request result. At scope exit the runtime checks ready
+GETs and immediate refusals before dispatching pending children. A limit or
+failed request reports `failed` and a request timeout reports `expired`.
+Either cancels unfinished siblings and exits with status 2.
 
 The native C backend requires thread-safe libcurl with asynchronous DNS.
 Scoped GETs use a separate pool of up to `GILT_TASK_WORKERS` host threads.
@@ -2497,7 +2523,7 @@ single scalar `é` has count 4. The map preserves both spellings.
 | --- | --- | --- |
 | Cargo compiler, native C | Spawn, yield, join, cancel, bounded channels and scoped HTTP GET | Runtime checks only. The default worker is cooperative. HTTP uses a separate host pool. |
 | Cargo compiler, direct native | Serial runtime subset | Rejects `scope` as an unsupported statement. |
-| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task programs. C can exit with status 2 without a message. Direct identifies the first unsupported token. |
+| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task scopes with status 2 and identify the unsupported token and its byte range. |
 | Cargo web build and `gilt-web`, browser | Query validation, decoding and pure publication decisions | JavaScript schedules replies and requests abort. Neither browser nor Wasm builds run native task scopes. |
 
 Use the Cargo compiler's `gilt lsp` to check a `program` while editing.
@@ -2781,6 +2807,8 @@ toward the limit. Each worker takes the oldest pending child when it
 finishes or yields. Output from different children can interleave.
 Recording or replaying a trace uses the single-worker schedule.
 
+Workers park sends to a full channel and return to the pool. A receive
+can dispatch queued sends on its channel before taking the oldest item.
 Waiting sends occupy queue slots without tying up workers. Other children
 can run while sends wait. The parent can receive or close a channel even
 when the queue is full. If it joins a pending child first, it must wait
@@ -2855,9 +2883,26 @@ limit or batch size only if it changes a recorded event, such as a send
 decision or a yield.
 
 Tracing requires a task scope. Recording and replay reject programs that
-read files or documents, call `std.v1.stream` operations, or use `read_lists`
+read files or documents, use live `std.v1.http`, call `std.v1.stream`, or use `read_lists`
 or `write_lists`, even outside a task scope. The runtime checks for these
 operations before it opens a trace or runs any statements.
+
+For scoped GETs, supply a script in both modes. With the cancellation
+example above, build and run:
+
+```sh
+gcc -DGILT_TASK_TRACE=256 fetch/program.c -pthread -lcurl -o fetch-trace
+GILT_TASK_HTTP=0a GILT_TASK_RECORD=get.trace ./fetch-trace OK
+GILT_TASK_HTTP=0a GILT_TASK_REPLAY=get.trace ./fetch-trace OK
+```
+
+The argument supplies the response body instead of a URL. No network
+request runs. `0a` acknowledges release after cancellation. A poll can
+advance one event. Join and cleanup advance until acknowledgement.
+Use a task ID followed by `s` for success, `t` for timeout, `f` for
+transport failure or `l` for a limit. For example, `1s0t1a0a` completes
+task 1 first, times out task 0, then acknowledges both. Serial GETs
+remain unsupported. Keep payloads separate from the trace.
 Replay checks each scheduling decision and reports the first
 mismatch by event number, starting at one. Trace errors exit with status 3.
 On a timed failure, the runtime saves the trace before printing diagnostics.

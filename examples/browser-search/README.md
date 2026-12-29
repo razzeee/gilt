@@ -2,8 +2,8 @@
 
 Run from the repository root on Linux with the Cargo builds of `gilt`
 and `gilt-web`, Z3, Python, GCC, GNU ld, Node and the libcurl development
-files. Use a fresh output directory. Both checks use the same reviewed
-publication policies.
+files. Use a fresh output directory. The browser uses the reviewed policies.
+The native client implements the publication check in gilt.
 
 ```sh
 out=$(mktemp -d)
@@ -39,7 +39,11 @@ With two, it waits for both requests and replies on the right first.
 The fixture line-buffers stdout so the driver sees that reply before
 releasing the left request. It checks worker counts, libcurl cleanup
 and buffer release. Only the successful pair publishes `[7, 3]`.
-Timeout, cancellation and replacement leave that pair visible.
+The driver passes the previous pair as arguments 4 and 5. After the right
+reply it writes the current group to stdin, `1` for the original request or
+`2` for a replacement. The client checks that byte before publication and
+prints a publication flag followed by the visible pair. Timeout, cancellation
+and replacement leave the previous pair visible.
 
 ## Run the offline browser
 
@@ -57,7 +61,7 @@ an external host stops using memory.
 
 ```sh
 cargo test --locked --test web_records \
-  pair_policy_replays_duplicate_admission_and_checks_both_orders -- --include-ignored
+  pair_ -- --include-ignored
 ```
 
 This test also compares the controller and a compiled channel example
