@@ -137,8 +137,12 @@ def type_rejection(compiler, status, scalar, error):
     if (error["start"], error["end"]) != (start, start + len(scalar)):
         return False
     if compiler == "production":
-        return (status == 1 and error.get("code") == "syntax"
-                and error["message"] == "expected `u8`, `u16`, `u64`, or `bool`")
+        if scalar == "string":
+            return (status == 1 and error.get("code") == "unsupported"
+                    and error["message"] == "symbolic verification does not support `string`")
+        return (scalar in ("f32", "f64") and status == 1 and error.get("code") == "syntax"
+                and error["message"] ==
+                "expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, or `bool`")
     return (status == 2 and "code" not in error and error["message"] == "invalid parameter type"
             and error["expression"] == scalar)
 
@@ -150,7 +154,8 @@ def source_cases(compiler, tool):
         yield case(compiler, command, "u8", outcome, **result)
     for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
                    "f32", "f64", "string"):
-        supported = scalar in ("bool", "u8", "u64") or (compiler == "production" and scalar == "u16")
+        supported = scalar in ("bool", "u8", "u64") or (
+            compiler == "production" and scalar in ("u16", "u32", "i8", "i16", "i32", "i64"))
         source = IDENTITY.replace("u8", scalar)
         with tempfile.TemporaryDirectory() as work:
             Path(work, "probe.gilt").write_text(source)
@@ -371,7 +376,8 @@ def matrix(compiler, tool):
     mixed = "--target web --target wasm"
     if compiler == "production":
         yield from publish(compiler, tool, "native exe c", scalar="u16")
-        for flags in ("--target web", "--target wasm", "--target native --target web"):
+        for flags in ("--target web", "--target wasm", "--target native --target web",
+                      "--target native --backend llvm", "--target native --backend direct"):
             yield rejected(compiler, tool, flags,
                            "code generation does not support `u16`", scalar="u16")
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
