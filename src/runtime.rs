@@ -228,44 +228,64 @@ enum BorrowFlow {
     LoopCarry(String),
 }
 
+struct BorrowSite<'a> {
+    view: &'a str,
+    nonconflicting_parents: Vec<Option<&'a str>>,
+}
+
 impl BorrowFlow {
     fn unresolved_readers<'a>(
         steps: &[Self],
-        sites: &BTreeMap<usize, (&'a str, bool)>,
+        sites: &BTreeMap<usize, BorrowSite<'a>>,
         mut alternatives: Vec<BTreeSet<&'a str>>,
     ) -> Vec<BTreeSet<&'a str>> {
         for step in steps.iter().rev() {
             if alternatives.is_empty() || alternatives.iter().any(BTreeSet::is_empty) {
                 break;
             }
-            match step {
+            let other = match step {
                 Self::Bind(at) => {
-                    if let Some(&(view, overlaps)) = sites.get(at) {
-                        alternatives.retain_mut(|live| !live.remove(view) || !overlaps);
-                    }
+                    let Some(site) = sites.get(at) else {
+                        continue;
+                    };
+                    let mut other = Vec::new();
+                    alternatives.retain_mut(|live| {
+                        if !live.remove(site.view) {
+                            return true;
+                        }
+                        for parent in &site.nonconflicting_parents {
+                            let mut incoming = live.clone();
+                            incoming.extend(parent);
+                            other.push(incoming);
+                        }
+                        false
+                    });
+                    other
                 }
                 Self::LoopCarry(view) => {
                     for live in &mut alternatives {
                         live.remove(view.as_str());
                     }
+                    continue;
                 }
                 Self::Branch(yes, no) => {
                     let other = Self::unresolved_readers(yes, sites, alternatives.clone());
                     alternatives = Self::unresolved_readers(no, sites, alternatives);
-                    for incoming in other {
-                        if alternatives.iter().any(|set| set.is_subset(&incoming)) {
-                            continue;
-                        }
-                        alternatives.retain(|set| !incoming.is_subset(set));
-                        alternatives.push(incoming);
-                    }
-                    const MAX_ALTERNATIVES: usize = 64;
-                    if alternatives.len() > MAX_ALTERNATIVES {
-                        let excess = alternatives.split_off(MAX_ALTERNATIVES);
-                        for (common, set) in alternatives.iter_mut().zip(excess) {
-                            common.retain(|view| set.contains(view));
-                        }
-                    }
+                    other
+                }
+            };
+            for incoming in other {
+                if alternatives.iter().any(|set| set.is_subset(&incoming)) {
+                    continue;
+                }
+                alternatives.retain(|set| !incoming.is_subset(set));
+                alternatives.push(incoming);
+            }
+            const MAX_ALTERNATIVES: usize = 64;
+            if alternatives.len() > MAX_ALTERNATIVES {
+                let excess = alternatives.split_off(MAX_ALTERNATIVES);
+                for (common, set) in alternatives.iter_mut().zip(excess) {
+                    common.retain(|view| set.contains(view));
                 }
             }
         }
@@ -2082,7 +2102,6 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         let mut disjoint = Vec::new();
         let mut conflict = None;
         let mut live = BTreeSet::new();
-        let mut sites = BTreeMap::new();
         let mut witness = None;
         let overlaps = |origin: &Origin| {
             origin.owner == owner
@@ -2113,16 +2132,6 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let definite = uses
                 .iter()
                 .find(|usage| self.every_derivation_matches(&usage.reader, |v, _, _| v == view));
-            if definite.is_some() && overlap.is_some() {
-                live.insert(view.as_str());
-                for origin in &active.origins {
-                    let hit = overlaps(origin);
-                    sites
-                        .entry(origin.borrow)
-                        .and_modify(|(_, all)| *all &= hit)
-                        .or_insert((view.as_str(), hit));
-                }
-            }
             for usage in definite.map_or(uses.as_slice(), std::slice::from_ref) {
                 let later = usage.at;
                 let mut context = branch.clone();
@@ -2154,7 +2163,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     );
                     if unavoidable {
                         conflict = Some(diagnostic);
-                    } else if definite.is_some() {
+                    } else {
+                        if definite.is_some() {
+                            live.insert(view.as_str());
+                        } else if let Some((reader, _)) = self.views.get_key_value(&usage.reader) {
+                            live.insert(reader.as_str());
+                        }
                         witness = Some(diagnostic);
                     }
                 }
@@ -2171,11 +2185,26 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
             disjoint.push(view.clone());
         }
-        if conflict.is_none()
-            && live.len() > 1
-            && BorrowFlow::unresolved_readers(&self.borrow_flow, &sites, vec![live]).is_empty()
-        {
-            conflict = witness;
+        if conflict.is_none() && !live.is_empty() {
+            let mut sites = BTreeMap::new();
+            for (view, active) in &self.views {
+                for origin in &active.origins {
+                    let site = sites.entry(origin.borrow).or_insert_with(|| BorrowSite {
+                        view,
+                        nonconflicting_parents: Vec::new(),
+                    });
+                    if view == name || shared && active.shared || !overlaps(origin) {
+                        site.nonconflicting_parents.push(
+                            self.views
+                                .contains_key(&origin.owner)
+                                .then_some(origin.owner.as_str()),
+                        );
+                    }
+                }
+            }
+            if BorrowFlow::unresolved_readers(&self.borrow_flow, &sites, vec![live]).is_empty() {
+                conflict = witness;
+            }
         }
         code += &format!(
             "v_{name}=v_{owner}; base_{name}=(uintptr_t)v_{owner}; start_{name}=start; count_{name}=count; borrow_{name}={owner_at}; root_{name}={root};}}"

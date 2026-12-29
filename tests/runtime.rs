@@ -1187,6 +1187,57 @@ fn selected_slice_join_agrees_with_the_surviving_byte() {
 }
 
 #[test]
+fn selected_slice_keeps_a_shared_parent_live_through_either_reader() {
+    let source = "program { bytes a[1]; bytes b[1];
+        slice shared p=a[0,1] {
+            slice shared x=b[0,1] { slice shared y=b[0,1] {
+                if arg(1) { x=p[0,1]; } else { y=p[0,1]; }
+                slice u=a[0,1] { print(x[0]); print(y[0]); }
+            } }
+        }
+    }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
+    assert!(
+        error.message.contains("overlaps active slice `p`"),
+        "{error:?}"
+    );
+    gilt::runtime::emit(&source.replace("y=p", "y=b")).unwrap();
+}
+
+#[test]
+fn selected_slice_overlap_depends_on_the_byte_each_branch_keeps_live() {
+    for first in 0..2 {
+        for nested in 0..2 {
+            for direct in 0..2 {
+                let source = format!(
+                    "program {{ bytes a[2]; bytes b[1];
+                        slice shared p=b[0,1] {{
+                        slice shared q=a[{nested},1] {{
+                        slice shared r=q[0,1] {{
+                        slice shared x=b[0,1] {{ slice shared y=b[0,1] {{
+                            if arg(1) {{
+                                p=a[{first},1]; x=p[0,1];
+                            }} else {{
+                                y=if arg(2) {{ r[0,1] }} else {{ a[{direct},1] }};
+                            }}
+                            slice u=a[0,1] {{ print(x[0]); print(y[0]); }}
+                        }} }} }} }} }}
+                    }}"
+                );
+                let result = gilt::runtime::emit(&source);
+                if [first, nested, direct] == [0, 0, 0] {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
+                } else {
+                    result.unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn selected_slice_rejects_overlap_when_branches_choose_different_live_readers() {
     let body = "bytes a[1]; bytes b[1];
         slice shared x=b[0,1] { slice shared y=b[0,1] {
