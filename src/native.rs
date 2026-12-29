@@ -45,6 +45,11 @@ fn expression(
 ) -> Result<String, String> {
     Ok(match &expr.kind {
         Kind::Record(_) | Kind::Field(..) => return Err("unsupported native record".into()),
+        Kind::Number(n) if expr.ty.is_some_and(Type::is_signed) => match n.to_i64() {
+            Some(i64::MIN) => "INT64_MIN".into(),
+            Some(value) => format!("({value}LL)"),
+            None => return Err("native literal outside i64".into()),
+        },
         Kind::Number(n) => format!(
             "UINT64_C({})",
             n.to_u64().ok_or("native literal outside u64")?
@@ -75,13 +80,12 @@ fn expression(
             )
         }
         Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
-        Kind::Neg(_) => return Err("unsupported signed negation".into()),
-        Kind::String(_) => return Err("unsupported string literal".into()),
-        Kind::Convert(ty, _, operand) => format!(
-            "checked_convert({},{})",
-            expression(operand, program, names)?,
-            limit(Some(*ty))
+        Kind::Neg(a) => checked(
+            expr.ty.unwrap(),
+            format!("-(__int128){}", expression(a, program, names)?),
         ),
+        Kind::String(_) => return Err("unsupported string literal".into()),
+        Kind::Convert(ty, _, operand) => checked(*ty, expression(operand, program, names)?),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
             expression(c, program, names)?,
@@ -105,10 +109,18 @@ fn expression(
         Kind::Binary(op, a, b) => {
             let left = expression(a, program, names)?;
             let right = expression(b, program, names)?;
-            if let Some(op) = Arithmetic::parse(op) {
+            if let Some(arithmetic_op) = Arithmetic::parse(op) {
                 let ty = expr.ty.ok_or("untyped native arithmetic")?;
-                let max = limit(Some(ty));
-                arithmetic(op, left, right, max)
+                if ty.is_signed() {
+                    let right = if matches!(op.as_str(), "/" | "%") {
+                        format!("divisor({right})")
+                    } else {
+                        right
+                    };
+                    checked(ty, format!("((__int128){left} {op} {right})"))
+                } else {
+                    arithmetic(arithmetic_op, left, right, limit(Some(ty)))
+                }
             } else if ["==", "!=", "<", "<=", ">", ">=", "&&", "||"].contains(&op.as_str()) {
                 format!("({left} {op} {right})")
             } else {
@@ -121,8 +133,30 @@ fn expression(
 fn c_type(t: Type) -> &'static str {
     if t.cases().is_some() {
         "Tagged"
+    } else if t.is_signed() {
+        "int64_t"
     } else {
         "uint64_t"
+    }
+}
+
+fn checked(ty: Type, value: String) -> String {
+    format!(
+        "(({})checked({}, {}, {}))",
+        c_type(ty),
+        value,
+        minimum(Some(ty)),
+        limit(Some(ty))
+    )
+}
+
+fn minimum(t: Option<Type>) -> &'static str {
+    match t {
+        Some(Type::I8) => "INT8_MIN",
+        Some(Type::I16) => "INT16_MIN",
+        Some(Type::I32) => "INT32_MIN",
+        Some(Type::I64) => "INT64_MIN",
+        _ => "0",
     }
 }
 
@@ -130,6 +164,10 @@ fn limit(t: Option<Type>) -> &'static str {
     match t {
         None => "0",
         Some(Type::Bool) => "1",
+        Some(Type::I8) => "INT8_MAX",
+        Some(Type::I16) => "INT16_MAX",
+        Some(Type::I32) => "INT32_MAX",
+        Some(Type::I64) => "INT64_MAX",
         Some(Type::U8) => "255",
         Some(Type::U16) => "UINT16_MAX",
         Some(Type::U64) => "UINT64_MAX",
@@ -138,22 +176,20 @@ fn limit(t: Option<Type>) -> &'static str {
 }
 
 pub(crate) fn check_integers(program: &Program, operation: &str) -> Result<(), crate::Diagnostic> {
-    program.check_integer_support(operation, &[Type::U16], true)
+    program.check_integer_support(
+        operation,
+        &[Type::U16, Type::I8, Type::I16, Type::I32, Type::I64],
+        true,
+    )
 }
 
-pub fn emit(program: &Program) -> Result<String, String> {
+fn functions(program: &Program, mut c: String) -> Result<String, String> {
     program
         .require_builtin_types("native export")
         .and_then(|_| check_integers(program, "native export"))
         .map_err(|d| d.message)?;
     let _emit = profile::span("native.emit");
-    let mut c = String::from(
-        "#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic uint64_t arith(unsigned op,uint64_t a,uint64_t b,uint64_t max) {\n __uint128_t v=0; switch(op) { case 0: v=(__uint128_t)a+b; break; case 1: if(a<b) exit(3); v=a-b; break; case 2: v=(__uint128_t)a*b; break; case 3: if(!b) exit(3); v=a/b; break; case 4: if(!b) exit(3); v=a%b; break; default: exit(3); } if(v>max) exit(3); return (uint64_t)v; }\n",
-    );
-    c.insert_str(0, "#define _POSIX_C_SOURCE 200809L\n");
-    c.push_str(include_str!("native_io.c"));
-    c.push_str("static uint64_t checked_convert(uint64_t n, uint64_t max) { if(n>max) exit(3); return n; }\n");
-    c.push_str("typedef struct { uint64_t tag, payload; } Tagged;\n");
+    c.push_str(include_str!("native_arithmetic.c"));
     for (i, f) in program.functions.iter().enumerate() {
         c.push_str(&format!(
             "static {} f{i}({});\n",
@@ -202,11 +238,12 @@ pub fn emit(program: &Program) -> Result<String, String> {
             ));
             for (j, arg) in t.args.iter().enumerate() {
                 c.push_str(&format!(
-                    "uint64_t next{j}={}; ",
+                    "{} next{j}={}; ",
+                    c_type(f.params[j].1),
                     expression(arg, program, &names)?
                 ));
             }
-            c.push_str(&format!("if(next{0}>=a{0}) exit(3); ", t.measure));
+            c.push_str(&format!("if(next{0}>=a{0}) trap(); ", t.measure));
             for j in 0..t.args.len() {
                 c.push_str(&format!("a{j}=next{j}; "));
             }
@@ -220,20 +257,74 @@ pub fn emit(program: &Program) -> Result<String, String> {
             expression(result, program, &names)?
         ));
     }
-    c.push_str("int main(void) { uint64_t f; while(number(&f)) { uint64_t result; switch(f) {\n");
+    Ok(c)
+}
+
+pub fn emit_library(program: &Program) -> Result<(String, String), String> {
+    let mut c = functions(
+        program,
+        String::from(
+            "#include <setjmp.h>\nstatic _Thread_local jmp_buf failure;\nstatic _Noreturn void trap(void) { longjmp(failure, 1); }\n",
+        ),
+    )?;
+    let mut header = String::from("#include <stdint.h>\n");
+    for (i, f) in program.functions.iter().enumerate() {
+        if f.returns.cases().is_some() || f.params.iter().any(|(_, t)| t.cases().is_some()) {
+            return Err(format!(
+                "native C library requires scalar parameters and results in {}",
+                f.name
+            ));
+        }
+        if !f
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(format!("unsupported native C library name: {}", f.name));
+        }
+        let mut signature = format!("int32_t gilt_c_v1_{}(", f.name);
+        let mut checks = String::new();
+        let mut args = Vec::new();
+        for (j, (_, ty)) in f.params.iter().enumerate() {
+            signature.push_str(&format!("{} a{j}, ", c_type(*ty)));
+            args.push(format!("a{j}"));
+            if ty.is_signed() && *ty != Type::I64 {
+                checks.push_str(&format!("if(a{j}<{}) return 1;\n", minimum(Some(*ty))));
+            }
+            if !matches!(ty, Type::I64 | Type::U64) {
+                checks.push_str(&format!("if(a{j}>{}) return 1;\n", limit(Some(*ty))));
+            }
+        }
+        signature.push_str(&format!("{} *out)", c_type(f.returns)));
+        header.push_str(&format!("{signature};\n"));
+        c.push_str(&format!("{signature} {{\nif(!out) return 1;\n{checks}if(setjmp(failure)) return 3;\n*out=f{i}({});\nreturn 0;\n}}\n",args.join(",")));
+    }
+    Ok((c, header))
+}
+
+pub fn emit(program: &Program) -> Result<String, String> {
+    let mut c = functions(
+        program,
+        String::from(
+            "#define _POSIX_C_SOURCE 200809L\n#include <stdio.h>\n#include <stdlib.h>\nstatic _Noreturn void trap(void) { exit(3); }\n",
+        ),
+    )?;
+    c.push_str(include_str!("native_io.c"));
+    c.push_str("int main(void) { __int128 f; while(number(&f,0,UINT64_MAX)) { __int128 result; switch(f) {\n");
     for (i, f) in program.functions.iter().enumerate() {
         c.push_str(&format!("case {i}: {{\n"));
         for (j, (_, ty)) in f.params.iter().enumerate() {
             if let Some([(_, a), (_, b)]) = ty.cases() {
-                c.push_str(&format!("Tagged a{j}; if(!number(&a{j}.tag) || a{j}.tag>1 || !number(&a{j}.payload) || a{j}.payload>(a{j}.tag ? {} : {})) return 4;\n",limit(b),limit(a)));
+                c.push_str(&format!("Tagged a{j}; if(!number(&a{j}.tag,0,1) || !number(&a{j}.payload,a{j}.tag ? {} : {},a{j}.tag ? {} : {})) return 4;\n",minimum(b),minimum(a),limit(b),limit(a)));
                 continue;
             }
             if *ty == Type::Int {
                 return Err("unresolved native parameter".into());
             }
             let max = limit(Some(*ty));
+            let min = minimum(Some(*ty));
             c.push_str(&format!(
-                "uint64_t a{j}; if(!number(&a{j}) || a{j}>{max}) return 4;\n"
+                "__int128 a{j}; if(!number(&a{j},{min},{max})) return 4;\n"
             ));
         }
         let args = (0..f.params.len())
@@ -282,26 +373,26 @@ fn run(mut command: Command) -> Result<(), String> {
 }
 
 pub fn compile(c_path: &Path, binary: &Path, log: &Path) -> Result<(), String> {
-    compile_with(c_path, binary, log, "-O1")
+    compile_with(c_path, binary, log, &["-O1"])
+}
+
+pub fn compile_library(c_path: &Path, binary: &Path, log: &Path) -> Result<(), String> {
+    compile_with(c_path, binary, log, &["-O1", "-fPIC", "-shared"])
 }
 
 pub fn compile_runtime(c_path: &Path, binary: &Path, log: &Path) -> Result<(), String> {
-    compile_with(c_path, binary, log, "-O2")
+    compile_with(c_path, binary, log, &["-O2"])
 }
 
-fn compile_with(
-    c_path: &Path,
-    binary: &Path,
-    log: &Path,
-    optimization: &str,
-) -> Result<(), String> {
+fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Result<(), String> {
     let mut compile = Command::new("gcc");
     compile
-        .args(["-std=c11", optimization, "-pipe", "-s"])
+        .args(["-std=c11", "-pipe", "-s"])
+        .args(flags)
         .arg(c_path)
         .arg("-o")
         .arg(binary);
-    if optimization == "-O2" {
+    if flags.contains(&"-O2") {
         let text = fs::read_to_string(c_path).map_err(|e| e.to_string())?;
         if text
             .lines()

@@ -946,6 +946,35 @@ fn signed_ranges_require_proof_for_wide_inputs_and_replay_both_endpoints() {
 }
 
 #[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[ignore = "requires gcc and z3; CI runs with --include-ignored"]
+fn signed_native_c_builds() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = "fn widen(x: i8) -> i64 ensures result == x; { convert<i64>(x) }";
+    fs::write(dir.join("read.gilt"), source).unwrap();
+    fs::write(
+        dir.join("reviewed.gilt"),
+        "fn widen(x: i8) -> i64 ensures result == x; { 0 }",
+    )
+    .unwrap();
+    for (kind, path) in [("exe", "program"), ("sharedlib", "libprogram.so")] {
+        let report: Value = serde_json::from_str(&run(
+            dir,
+            &format!(
+                "build read.gilt --baseline reviewed.gilt --backend c --emit {kind} --out {kind}"
+            ),
+            0,
+        ))
+        .unwrap();
+        assert_eq!(report["source_proof"]["status"], "passed");
+        assert_eq!(report["artifacts"][0]["backend"], "c");
+        assert!(dir.join(kind).join(path).is_file());
+    }
+    assert!(dir.join("sharedlib/program.h").is_file());
+}
+
+#[test]
 fn signed_temperature_rejects_unsupported_targets() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
@@ -969,7 +998,7 @@ fn signed_temperature_rejects_unsupported_targets() {
         )
         .unwrap();
         for args in [
-            "build read.gilt --baseline reviewed.gilt --target native --out app",
+            "build read.gilt --baseline reviewed.gilt --target native --backend direct --out app",
             "build read.gilt --baseline reviewed.gilt --target web --out app",
             "build read.gilt --baseline reviewed.gilt --target wasm --out app",
         ] {

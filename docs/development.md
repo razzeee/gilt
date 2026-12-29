@@ -278,10 +278,10 @@ the ABI check and the rejection cases before advertising support.
 | --- | --- | --- | --- |
 | Both | Pure `check --edition 1` | Source | A faulty byte identity type-checks. |
 | Production | Pure `check` | Source | Exhaustive checking finds the failure at 255. The installed stage rejects this command. |
-| Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`. Both reject `u32`, signed integers, `f32`, `f64` and `string` at the parameter type. |
+| Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`, `u32`, `i8`, `i16`, `i32` and `i64`. Both reject `f32`, `f64` and `string` at the parameter type. |
 | Production | Pure `obligation` | Boolean split certificate | Replay succeeds for `bool` and rejects `u16`. |
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
-| Production | Pure `build` | Native C host triple | Run the `u16` identity at 0 and 65535. |
+| Production | Pure `build --backend c` | Native executable and Linux x86-64 `x86_64-linux-sysv-gilt-c-v1` shared library | Run the `u16`, `i8`, `i16`, `i32` and `i64` identities at both endpoints. |
 | Both | Pure `build --target all` | Each selected target's ABI | Check the default set and `--emit exe` and `--emit module`. Production also publishes objects, static libraries and shared libraries. The installed stage rejects those three requests. |
 | Production | `runtime --emit module` and `runtime --emit sharedlib` | `gilt-js-v1`, `gilt-wasm-v1` and `x86_64-linux-sysv-gilt-v2` | Call each byte identity at 0 and 255. The installed stage rejects both commands. |
 | Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. |
@@ -312,6 +312,28 @@ Check the host's performance counter policy before using `perf`.
 For package energy, follow [Split's measurement instructions](https://github.com/razzeee/language-benchmarks#reproduce-a-run).
 An administrator must authorize access on hosts with restricted counters.
 Leave energy collection disabled if access is unavailable.
+
+## Bounded search schedules
+
+```sh
+cargo test --locked --test web_records pair_policy_replays_duplicate_admission_and_checks_both_orders -- --ignored
+```
+
+The test checks 96 schedules. Two children each send one source ID through
+a native channel with one slot. Either child can send first. The parent
+receives before or after the second send, then drains the channel. The
+second sender waits if the slot is full. The test reuses these four channel
+recordings across four success and failure combinations. The controller
+can cancel at any of the five boundaries around the four operations or
+skip cancellation. Cancellation stops publication while the channel drains.
+
+Each schedule records `1` and `2` for sends, `r` for receive and `c` for
+cancellation. The explorer allows five steps per schedule, 16 pending
+prefixes and 96 schedules. A native trace that fills its 32 events is
+incomplete. The test compares channel events and controller decisions
+with a separate model and replays a controller that publishes on the first
+success. This covers scripted replies only. It makes no claim about browser
+timing or parallel workers.
 
 ## Browser form events
 

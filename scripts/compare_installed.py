@@ -86,7 +86,7 @@ COMMANDS = {
 }
 TARGETS = (
     "native exe c", "native exe llvm", "native exe direct", "native object direct",
-    "native staticlib direct", "native sharedlib direct", "linux-x86_64 alias native",
+    "native staticlib direct", "native sharedlib direct", "native sharedlib c", "linux-x86_64 alias native",
     "linux-arm64 exe direct", "linux-arm64 object direct", "linux-arm64 sharedlib direct",
     "macos-arm64 exe direct", "macos-x86_64 exe direct", "windows-x86_64 exe direct",
     "windows-arm64 exe direct", "windows-x86_64 sharedlib llvm", "macos-arm64 sharedlib llvm",
