@@ -1,0 +1,18 @@
+fn exchange(x: Result<i64, u64>) -> Result<i64, u64> {
+    match x { Err(n) => Err(n), Ok(s) => Ok(s) }
+}
+
+fn agrees(x: Result<i64, u64>, actual: Result<i64, u64>) -> bool {
+    match x {
+        Ok(s) => match actual { Ok(v) => v == s, Err(v) => false },
+        Err(n) => match actual { Ok(v) => false, Err(v) => v == n }
+    }
+}
+
+fn mixed(x: Result<i16, u64>) -> Result<i16, u64> {
+    match x { Ok(s) => Ok(s), Err(wide) => Err(wide) }
+}
+
+fn optional(x: Option<i32>) -> Option<i32> {
+    match x { Some(n) => Some(n), None => None }
+}

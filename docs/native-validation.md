@@ -36,6 +36,30 @@ failure writes a result. Callers must satisfy `requires` clauses.
 Both interfaces truncate signed division toward zero. At each signed minimum,
 division by -1 fails and remainder by -1 returns zero.
 
+### Owned UTF-8 results
+
+The C shared library represents `string` as `gilt_utf8` with `const uint8_t
+*data` and `uint64_t len`. The length counts bytes, including embedded zeroes.
+There is no terminator. Pass a readable, immutable range of exactly `len`
+bytes for the duration of the call. A null pointer is valid only for zero
+length. The library rejects lengths above `PTRDIFF_MAX` and malformed UTF-8
+with status 1. C cannot check whether a non-null address spans the claimed
+range. Slice offsets and counts use Unicode scalars. Invalid slices return 3.
+
+Supply a separate writable output slot. On success the caller owns the
+result and can free its input immediately. Keep the library loaded and call
+`gilt_utf8_release(&result)` once per successful string result before
+reusing the slot. This clears both fields. Copies of the descriptor share
+the allocation and become invalid on release. Never release borrowed
+inputs or free result bytes directly.
+
+Each call can allocate up to 1 MiB for concatenations, their bookkeeping
+and the final copy. Slices borrow bytes internally. Allocation failure or
+budget exhaustion returns 2. All failures leave the output unchanged.
+The library frees temporary storage on every return. Source proofs cover
+lengths and slice bounds. They cannot establish memory availability or
+the validity of caller pointers.
+
 Artifacts include C, the actual executable, source, full input corpus, expected
 and actual outputs, and a report binding source/C/binary/corpus/output hashes.
 Mutation tests deliberately replace a translated identity with a constant and

@@ -40,24 +40,29 @@ if (program.emit().emitSkipped) process.exit(1);
 '''
 
 
-def driver(task):
+def driver(task, arm):
     return '''import {candidate} from './out/candidate.js';
 import fs from 'node:fs';
 const meta = '''+json.dumps({k:task[k] for k in ('inputs','outputs','args')})+''';
+const numberBytes = '''+json.dumps(arm == 'verified')+''';
 function domain(v,t) {
+  if (numberBytes && t==='u8') return Number.isInteger(v) && v>=0 && v<=255;
   return t==='boolean' ? typeof v==='boolean' : typeof v==='bigint' && v>=0n && v<=(t==='u8'?255n:18446744073709551615n);
 }
-function decode(value) {
-  if (typeof value==='string') return BigInt(value);
-  if (value && typeof value==='object') return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,decode(v)]));
-  return value;
+function decode(raw,fields) {
+  return Object.fromEntries(fields.map(([n,t])=>{
+    const value = typeof raw[n]==='string' ? BigInt(raw[n]) : raw[n];
+    if (numberBytes && t==='u8' && typeof value==='bigint' && value>=0n && value<=255n)
+      return [n,Number(value)];
+    return [n,value];
+  }));
 }
 for (const raw of JSON.parse(fs.readFileSync(0,'utf8'))) {
-  const c=decode(raw);
+  const c={state:decode(raw.state,meta.inputs),...decode(raw,meta.args)};
   if (!meta.inputs.every(([n,t])=>domain(c.state[n],t)) || !meta.args.every(([n,t])=>domain(c[n],t))) throw Error('bad fixture');
   const result=candidate(Object.freeze(c.state),...meta.args.map(([n])=>c[n]));
   if (!result || typeof result!=='object' || Object.keys(result).length!==meta.outputs.length || !meta.outputs.every(([n,t])=>domain(result[n],t))) throw Error('output domain/shape');
-  console.log(JSON.stringify(Object.fromEntries(meta.outputs.map(([n])=>[n,result[n]])),(_,v)=>typeof v==='bigint'?String(v):v));
+  console.log(JSON.stringify(Object.fromEntries(meta.outputs.map(([n,t])=>[n,t==='boolean'?result[n]:String(result[n])]))));
 }
 '''
 
@@ -74,7 +79,7 @@ def evaluate(config,task,arm,body,corpus,destination,baseline=None):
         (work/f'candidate.{extension}').write_text(source)
         (work/'body.json').write_text(json.dumps(body))
         (work/'compile.cjs').write_text(TS_CHECK)
-        (work/'driver.mjs').write_text(driver(task))
+        (work/'driver.mjs').write_text(driver(task,arm))
         if arm=='typescript':
             command=NODE+['compile.cjs']
         else:

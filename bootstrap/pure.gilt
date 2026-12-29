@@ -3,6 +3,7 @@ program {
     let js = arg_is(3,"js");
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
+    let object = arg_is(3,"object");
     let native = 0;
     let emit_expected = 0;
     let locations = 0;
@@ -28,7 +29,7 @@ program {
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
     let check = arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
-    assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review || summary);
+    assert(ordered || js || direct || object || baseline || check || samples || diagnose || locate || review || summary);
     let budget = arg(5);
     let size = 0;
     let text[];
@@ -516,7 +517,7 @@ program {
         }
         if labels {
             if diagnose { print("0 0 unsupported string operation"); }
-            assert((js || wasm || direct || arg_is(3,"object") || arg_is(3,"c") || single || format || contracts || proof) == 0);
+            assert((js || wasm || direct || object || arg_is(3,"c") || single || format || contracts || proof) == 0);
         }
         let param_count = 0;
         let pos = 0;
@@ -892,6 +893,7 @@ program {
                 }
             }
             let slots = 0;
+            let minimum = 0;
             let clause = 0;
             let at = pre;
             while clause <= before + after {
@@ -1352,6 +1354,30 @@ program {
                     }
                 }
                 let slot = 0;
+                if object && condition {
+                    assert(params[begin] == small && nodes == 3 && operator[0] == 62);
+                    assert(operator[1] == 1 && operator[2] == number && suffix[2] == 0 && literal[2] < 255);
+                    if literal[2] >= minimum { minimum = literal[2]+1; }
+                }
+                if object && body && test == 0 {
+                    let input = params[begin];
+                    assert(total == 1 && count == 1 && input == result_type && tail == 0 && nodes == 1);
+                    assert(input == small || input == boolean || input < 16);
+                    let value = 256;
+                    if operator[0] != 1 {
+                        assert(input >= 16);
+                        if input == small { assert(operator[0] == number); value = literal[0]; }
+                        else { assert(operator[0] == true_kw || operator[0] == false_kw); value = operator[0] == true_kw; }
+                    }
+                    print(300);
+                    if input < 16 { print(input); minimum = limits[begin]; value = second[begin]; }
+                    else { print(16+(input == boolean)); }
+                    print(text[label+1]-text[label]+1);
+                    print(minimum); print(value);
+                    j = text[label];
+                    while j < text[label+1] { print(byte(j)); print(0); j = j+1; }
+                    print(".");
+                }
                 if direct && clause == 0 && test == 0 {
                     if tail || count != 1 || before || result_type < 16 || params[begin] < 16 { framed = 1; }
                     if framed {

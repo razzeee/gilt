@@ -6,7 +6,7 @@
 
 **Blocked by:** 42: Prove a guarded label slice
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An external caller retains a length-delimited result with embedded zeroes after freeing its input and releases it repeatedly across requests.
-- [ ] Malformed UTF-8 and budget exhaustion return no partial text. Check retained allocations and document native caller obligations.
+- [x] An external caller retains a length-delimited result with embedded zeroes after freeing its input and releases it repeatedly across requests.
+- [x] Malformed UTF-8 and budget exhaustion return no partial text. Check retained allocations and document native caller obligations.

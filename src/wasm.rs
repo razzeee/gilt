@@ -15,7 +15,14 @@ fn uint(bytes: &mut Vec<u8>, mut n: usize) {
 
 fn constant(bytes: &mut Vec<u8>, wide: bool, value: u64) {
     bytes.push(if wide { 0x42 } else { 0x41 });
-    signed(bytes, value as i64);
+    signed(
+        bytes,
+        if wide {
+            value as i64
+        } else {
+            value as i32 as i64
+        },
+    );
 }
 
 fn signed(bytes: &mut Vec<u8>, mut n: i64) {
@@ -33,14 +40,14 @@ fn blob(out: &mut Vec<u8>, bytes: &[u8]) {
 
 fn ty(t: Type) -> u8 {
     match t {
-        Type::U64 => 0x7e,
-        Type::U8 | Type::Bool => 0x7f,
-        Type::Int => unreachable!(),
+        Type::I64 | Type::U64 => 0x7e,
+        Type::I8 | Type::I16 | Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool => 0x7f,
+        Type::Int | Type::String => unreachable!(),
         _ => {
             if t.cases()
                 .unwrap()
                 .iter()
-                .any(|(_, v)| *v == Some(Type::U64))
+                .any(|(_, v)| v.is_some_and(|t| ty(t) == 0x7e))
             {
                 0x7e
             } else {
@@ -99,7 +106,11 @@ impl Code<'_> {
                     .sum::<usize>();
                 self.load(out, slot + offset, t);
             }
-            Kind::Number(n) => constant(out, e.ty == Some(Type::U64), n.to_u64().unwrap()),
+            Kind::Number(n) => constant(
+                out,
+                ty(t) == 0x7e,
+                n.to_u64().unwrap_or_else(|| n.to_i64().unwrap() as u64),
+            ),
             Kind::Bool(b) => constant(out, false, u64::from(*b)),
             Kind::Name(name) => {
                 let i = self.bindings[name];
@@ -123,8 +134,8 @@ impl Code<'_> {
                 constant(out, false, case.tag() as u64);
                 if let Some(value) = payload {
                     self.emit(out, value);
-                    if ty(t) == 0x7e && value.ty != Some(Type::U64) {
-                        out.push(0xad);
+                    if ty(t) == 0x7e {
+                        extend(out, value.ty.unwrap());
                     }
                 } else {
                     constant(out, ty(t) == 0x7e, 0);
@@ -145,7 +156,7 @@ impl Code<'_> {
                         let mut index = slot;
                         if union.cases().is_some()
                             && ty(union) == 0x7e
-                            && arm.payload != Some(Type::U64)
+                            && ty(arm.payload.unwrap()) == 0x7f
                         {
                             index = self.params + self.locals.len();
                             self.locals.push(0x7f);
@@ -190,9 +201,31 @@ impl Code<'_> {
                 self.emit(out, b);
                 out.push(0x0b);
             }
-            Kind::Neg(_) => unreachable!("signed expressions cannot be exported"),
+            Kind::Neg(a) => {
+                constant(out, ty(t) == 0x7e, 0);
+                if self.checked {
+                    let slot = self.save(out, a);
+                    local(out, slot);
+                    constant(out, ty(t) == 0x7e, t.minimum().to_i64().unwrap() as u64);
+                    out.push(if ty(t) == 0x7e { 0x51 } else { 0x46 });
+                    trap_if(out);
+                    local(out, slot);
+                } else {
+                    self.emit(out, a);
+                }
+                out.push(if ty(t) == 0x7e { 0x7d } else { 0x6b });
+            }
             Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
-            Kind::Convert(..) => unreachable!("integer conversions cannot be exported"),
+            Kind::Convert(_, _, a) => {
+                self.emit(out, a);
+                extend(out, a.ty.unwrap());
+                if self.checked {
+                    self.check_conversion(out, a.ty.unwrap(), t);
+                }
+                if ty(t) == 0x7f {
+                    out.push(0xa7);
+                }
+            }
             Kind::Not(a) => {
                 self.emit(out, a);
                 out.push(0x45);
@@ -212,7 +245,11 @@ impl Code<'_> {
                     out.push(0x45);
                 }
             }
-            Kind::Binary(op, a, b) if self.checked && matches!(op.as_str(), "+" | "-" | "*") => {
+            Kind::Binary(op, a, b)
+                if self.checked
+                    && (matches!(op.as_str(), "+" | "-" | "*")
+                        || (op == "/" && matches!(t, Type::I8 | Type::I16))) =>
+            {
                 self.arithmetic(out, op, a, b);
             }
             Kind::Binary(op, a, b) => {
@@ -247,23 +284,43 @@ impl Code<'_> {
                         "%" => [0x70, 0x82],
                         _ => unreachable!(),
                     };
-                    out.push(ops[usize::from(a.ty == Some(Type::U64))]);
+                    let input = a.ty.unwrap();
+                    let signed_op = input.is_signed()
+                        && matches!(op.as_str(), "<" | ">" | "<=" | ">=" | "/" | "%");
+                    out.push(ops[usize::from(ty(input) == 0x7e)] - u8::from(signed_op));
                 }
             }
         }
     }
 }
 
+fn extend(out: &mut Vec<u8>, t: Type) {
+    if ty(t) == 0x7f {
+        out.push(if t.is_signed() { 0xac } else { 0xad });
+    }
+}
+
+fn trap_if(out: &mut Vec<u8>) {
+    out.extend([0x04, 0x40, 0x00, 0x0b]);
+}
+
 fn check(out: &mut Vec<u8>, index: usize, wide: bool, t: Option<Type>) {
-    let max = match t {
-        None => 0,
-        Some(Type::Bool) => 1,
-        Some(Type::U8) => 255,
-        Some(Type::U64) => return,
-        _ => unreachable!(),
+    let (min, max) = match t {
+        None => (0, 0),
+        Some(Type::Bool) => (0, 1),
+        Some(Type::I64 | Type::U64) => return,
+        Some(Type::I32 | Type::U32) if !wide => return,
+        Some(t) => (
+            t.minimum().to_i64().unwrap(),
+            t.maximum().unwrap().to_i64().unwrap(),
+        ),
     };
     local(out, index);
-    constant(out, wide, max);
+    if min != 0 {
+        constant(out, wide, min as u64);
+        out.push(if wide { 0x7d } else { 0x6b });
+    }
+    constant(out, wide, (max - min) as u64);
     out.extend([if wide { 0x56 } else { 0x4b }, 0x04, 0x40, 0x00, 0x0b]);
 }
 
@@ -273,6 +330,59 @@ pub fn emit(p: &Program) -> Result<Vec<u8>, String> {
 
 pub fn emit_runtime(p: &Program) -> Result<Vec<u8>, String> {
     module(p, true)
+}
+
+#[test]
+fn checked_integer_operations_trap_before_a_result_can_wrap() {
+    let mut program = gilt::syntax::parse(
+        "fn product(a:u32,b:u32)->u32 { a * b }
+         fn small(a:i8)->i8 { a / -1 }
+         fn negate(a:i64)->i64 { -a }
+         fn mul(a:i64,b:i64)->i64 { a * b }
+         fn add(a:i64,b:i64)->i64 { a + b }
+         fn sub(a:i64,b:i64)->i64 { a - b }
+         fn narrow(a:u64)->i8 { convert<i8>(a) }
+         fn widen(a:i32)->u64 { convert<u64>(a) }
+         fn cast(a:i64)->i16 { convert<i16>(a) }",
+    )
+    .unwrap();
+    gilt::engine::typecheck(&mut program).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("checked.wasm"),
+        emit_runtime(&program).unwrap(),
+    )
+    .unwrap();
+    let host = r#"
+const a = require('node:assert/strict');
+const bytes = require('node:fs').readFileSync('checked.wasm');
+const p = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+const min = -(1n << 63n), max = -min - 1n;
+for (const x of [min, min+1n, -1n, 0n, 1n, 2n, max]) {
+    for (const y of [min, -2n, -1n, 0n, 1n, 2n, max]) {
+        for (const [fn, expected] of [[p.add,x+y], [p.sub,x-y], [p.mul,x*y]]) {
+            if (expected < min || expected > max) a.throws(() => fn(x,y), WebAssembly.RuntimeError);
+            else a.equal(fn(x,y), expected);
+        }
+    }
+}
+a.equal(p.product(65535,65537) >>> 0, 4294967295);
+a.equal(p.cast(-32768n), -32768);
+a.equal(p.narrow(127n), 127);
+for (const run of [() => p.product(4294967295,4294967295), () => p.small(-128),
+                   () => p.negate(min), () => p.narrow(-1n), () => p.narrow(128n),
+                   () => p.widen(-1), () => p.cast(-32769n)]) {
+    a.throws(run, WebAssembly.RuntimeError);
+}
+"#;
+    assert!(
+        std::process::Command::new("node")
+            .current_dir(dir.path())
+            .args(["-e", host])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 #[test]

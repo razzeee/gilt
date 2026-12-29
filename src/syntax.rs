@@ -160,7 +160,7 @@ impl Type {
         matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
     }
 
-    pub(crate) fn is_signed(self) -> bool {
+    pub fn is_signed(self) -> bool {
         matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64)
     }
 
@@ -168,7 +168,7 @@ impl Type {
         self.is_signed() || self.is_unsigned()
     }
 
-    pub(crate) fn minimum(self) -> BigInt {
+    pub fn minimum(self) -> BigInt {
         match self {
             Self::I8 => i8::MIN.into(),
             Self::I16 => i16::MIN.into(),
@@ -287,6 +287,15 @@ impl Program {
         conversions: bool,
     ) -> Result<(), Diagnostic> {
         self.reject_strings(operation)?;
+        self.check_integer_sites(operation, supported, conversions)
+    }
+
+    pub(crate) fn check_integer_sites(
+        &self,
+        operation: &str,
+        supported: &[Type],
+        conversions: bool,
+    ) -> Result<(), Diagnostic> {
         if let Some((ty, span)) = self
             .integer_sites
             .iter()

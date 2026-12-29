@@ -203,9 +203,7 @@ def grade(a, x, v, hidden=False):
                 (w/"u.js").rename(w/"u.mjs")
             rows = [list(r)+oracle(r,v) for r in ROWS] if hidden else x["tests"]
             (w/"drive.mjs").write_text("import {update} from './u.mjs';for(const row of "+json.dumps(rows)+
-                "){const r=update(...row.slice(0,7).map(x=>typeof x==='boolean'?x:"+
-                ("BigInt(x)" if a=="proof-web" else "x")+
-                "));if(Number(r.epoch)!==row[7]||r.active!==row[8]||Number(r.payload)!==row[9]){console.log('mismatch',row,r);process.exit(1)}}")
+                "){const r=update(...row.slice(0,7));if(Number(r.epoch)!==row[7]||r.active!==row[8]||Number(r.payload)!==row[9]){console.log('mismatch',row,r);process.exit(1)}}")
             code, log = sb(node+["drive.mjs"],True)
             return end("reject" if code and "mismatch" in log else "runtime" if code else "pass",log)
         params = ",".join(k + (": bool" if k in ["active","retry"] else ": u8") for k in ARGS)

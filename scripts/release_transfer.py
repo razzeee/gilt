@@ -21,7 +21,7 @@ class Target(NamedTuple):
 
 TARGETS = {
     "native": Target("native", "libprogram.so", "c", "x86_64-linux-sysv-gilt-v2", "gilt_v2_transfer", "native"),
-    "web": Target("modules", "program.mjs", "javascript", "gilt-js-v1", "transfer", "javascript"),
+    "web": Target("modules", "program.mjs", "javascript", "gilt-js-v2", "transfer", "javascript"),
     "wasm": Target("modules", "program.wasm", "wasm", "gilt-wasm-v1", "transfer", "wasm"),
 }
 

@@ -6,8 +6,8 @@
 
 **Blocked by:** 15: Build a native executable
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Build a supported library format and link or load it from a separate caller.
-- [ ] Check production calling conventions, boundary values and supported tagged returns against reviewed expectations.
-- [ ] Reject an unsupported interface explicitly and leave no partial library.
+- [x] Build a supported library format and link or load it from a separate caller.
+- [x] Check production calling conventions, boundary values and supported tagged returns against reviewed expectations.
+- [x] Reject an unsupported interface explicitly and leave no partial library.

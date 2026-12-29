@@ -56,7 +56,7 @@ test preserved { reply(Err(Underflow(7))) == Some(Err(Underflow(7))) }
 
 This checks that the nested result preserves the error case and its value.
 The [native runtime library](#return-records-to-c) and
-[web modules](#web-value-abi-v1) support nested values. The standalone
+[web modules](#web-value-abi) support nested values. The standalone
 compiler does not.
 
 To try a generic lookup, save this as `lookup.gilt`:
@@ -121,6 +121,8 @@ doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
 The production native C backend builds `u16` executables. LLVM and direct
 Linux x86-64 builds support both `u16` and `u32` in scalar functions.
+The production JavaScript backend supports all integer widths and checked
+conversions.
 
 To return a byte when the length fits, try this version with both
 `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
@@ -146,6 +148,22 @@ The first number selects function zero. The replies are `1 0`, `1 255`,
 `0 0` and `0 0`, one per line. A leading `1` means `Some`. A leading `0`
 means `None`. EOF between calls succeeds. A missing length, a malformed
 decimal or a length outside 0 through 65535 stops the program with status 4.
+
+To call the same policy from JavaScript, use a `Number` for signed and
+unsigned integers through 32 bits and a `BigInt` for 64-bit integers.
+The module uses `BigInt` for intermediate arithmetic.
+
+```sh
+gilt build packet.gilt --baseline reviewed.json --target web --out web
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {packet} from './web/program.mjs';
+assert.deepEqual(packet(255), [1, 255]);
+assert.deepEqual(packet(256), [0, 0n]);
+assert.throws(() => packet(1.5), TypeError);
+assert.throws(() => packet(255n), TypeError);
+JS
+```
 
 Replace the body with
 `{ Some(convert<u8>(length)) }` and run the checks again. Each reports
@@ -253,7 +271,7 @@ one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
 The joined label starts with `x`. The slice skips it and keeps the next
 two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
-strings is unbounded. Compiled targets reject strings.
+strings is unbounded.
 
 Save this function as `clip.gilt` and run `gilt prove clip.gilt --json`.
 
@@ -270,6 +288,36 @@ For example, `"😀"` has four bytes but only one scalar. The verifier
 replays a failing input and reports the slice's source range. Proof does
 not guarantee host memory or the interpreter's allocation budget. Use
 `gilt samples` for comparisons of string contents.
+
+On Linux x86-64, save the reviewed `clip` function as `reviewed.gilt`.
+Build a shared library and run this caller:
+
+```sh
+gilt baseline reviewed.gilt --out trusted.json
+gilt build clip.gilt --baseline trusted.json --backend c --emit sharedlib --out lib
+cat > caller.c <<'EOF'
+#include "lib/program.h"
+#include <string.h>
+int main(void) {
+    const uint8_t input[] = {'x', 0, 0xf0, 0x9f, 0x98, 0x80};
+    gilt_utf8 result = {0};
+    int status = gilt_c_v1_clip((gilt_utf8){input, sizeof input}, 1, 2, &result);
+    if (status) return status;
+    int wrong = result.len != 5 || memcmp(result.data, input + 1, 5);
+    gilt_utf8_release(&result);
+    return wrong;
+}
+EOF
+gcc caller.c -Llib -lprogram -Wl,-rpath,'$ORIGIN/lib' -o caller
+./caller
+```
+
+Exit status 0 confirms that two scalars, a zero and an emoji, survived as
+five bytes. Keep the input readable during the call. The library cannot
+verify that the pointer spans the declared length. Release each successful
+string result before reusing its slot. Malformed UTF-8 returns 1. Allocation
+failure or exceeding the 1 MiB call budget returns 2. Invalid slices return
+3. Failures leave the result untouched.
 
 ## Verify against a reviewed revision
 
@@ -957,7 +1005,7 @@ lists the selected targets on standard error and builds each one once.
 Omit `--emit` with `--target all` to include executables too. A missing
 tool or a failed target leaves the output directory unpublished.
 
-### Web value ABI v1
+### Web value ABI
 
 Use the production compiler to export pure functions with named values:
 
@@ -970,20 +1018,27 @@ This command publishes both modules and `build.json` together. It checks
 arguments and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
 
-JavaScript copies records by
-their exact own field names. Use `bigint` for integers and `boolean` for
-flags. Pass a case as `[tag, payload]`. Tags are zero-based numbers in
+Check `build.json` for `gilt-js-v2` and `gilt-wasm-v1`. When migrating
+from `gilt-js-v1`, change byte arguments and expected results such as `7n`
+to `7`, including record fields and case payloads.
+
+JavaScript copies records by their exact own field names.
+Use `number` for integers through 32 bits, `bigint` for 64-bit integers
+and `boolean` for flags. Pass a case as `[tag, payload]`. Tags are zero-based numbers in
 declaration order. Use `0n` for an empty case. The module checks nested
 fields, integer ranges, tags and pair lengths before running the function.
 Returned records are frozen copies. The caller retains its inputs.
 
-Wasm passes records by value in declaration order. Each `u64` takes one
-`i64`. Read the result with `BigInt.asUintN(64, value)`. Flags and `u8`
-take one `i32` each. A named enum or nested `Option` or `Result` starts
+Wasm passes records by value in declaration order. Each 64-bit integer takes
+one `i64` and uses a JavaScript `BigInt`. Flags and integers through 32 bits
+take one `i32` each and use `Number`. Read signed results directly, `u32`
+with `value >>> 0` and `u64` with `BigInt.asUintN(64, value)`.
+A named enum or nested `Option` or `Result` starts
 with an `i32` tag followed by each case's payload in declaration order.
 Empty cases take no payload slots. Set every inactive slot to zero.
 Scalar `Option` and `Result` keep one shared payload slot, widened to
-`i64` if either case holds a `u64`. Invalid tags, narrow values and
+`i64` if either case holds a 64-bit integer. Sign-extend signed payloads
+and zero-extend unsigned payloads. Invalid tags, narrow values and
 inactive slots trap. Check arity and integer ranges in the host before
 Wasm argument coercion. No pointers or cleanup are required.
 Wasm rejects empty records, values or parameter lists over 1000 slots,
@@ -1000,12 +1055,19 @@ const { instance } = await WebAssembly.instantiate(readFileSync('program.wasm'))
 const max = 18446744073709551615n;
 assert.deepEqual(transfer(max, 0n, max, true),
   { sender: 0n, recipient: max, accepted: true });
-const [sender, recipient, accepted] = instance.exports.transfer(max, 0n, max, 1);
+function amount(x) {
+  if (typeof x !== 'bigint' || x < 0n || x > max) throw new RangeError('u64');
+  return x;
+}
+assert.throws(() => amount(-1n), RangeError);
+const [sender, recipient, accepted] = instance.exports.transfer(
+  amount(max), amount(0n), amount(max), 1);
 assert.deepEqual([sender, BigInt.asUintN(64, recipient), accepted], [0n, max, 1]);
 JS
 ```
 
-Both assertions check that the recipient receives the full `u64` amount.
+The recipient receives the full `u64` amount. The host rejects `-1n`
+before Wasm can interpret its bits as the maximum `u64`.
 
 ## Run a Linux ARM64 executable
 
@@ -2271,6 +2333,26 @@ The second label contains a zero between `e` and `z`. The next two labels
 look alike, but `e` followed by a combining accent has count 3 and the
 single scalar `é` has count 4. The map preserves both spellings.
 
+### Choose a host for two-source search
+
+| Compiler and host | Supported operations | Limits |
+| --- | --- | --- |
+| Cargo compiler, native C | Spawn, yield, join, cancel, bounded channels and scoped HTTP GET | Runtime checks only. The default worker is cooperative. HTTP uses a separate host pool. |
+| Cargo compiler, direct native | Serial runtime subset | Rejects `scope` as an unsupported statement. |
+| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task programs. C can exit with status 2 without a message. Direct identifies the first unsupported token. |
+| Cargo web build and `gilt-web`, browser | Query validation, decoding and pure publication decisions | JavaScript schedules replies and requests abort. Neither browser nor Wasm builds run native task scopes. |
+
+Use the Cargo compiler's `gilt lsp` to check a `program` while editing.
+For example, add `let again = join(answer);` after the join below.
+The editor marks `answer` in the second call with `task handle already joined`.
+Reuse `value` instead. A clean editor check does not select a backend.
+`gilt runtime child.gilt --verify --out checked` rejects `scope` as outside
+the verified numeric subset. These unsupported builds leave no new output
+directory.
+
+Run the [native and offline browser checks](https://github.com/razzeee/gilt/tree/main/examples/browser-search)
+to exercise cancellation and out-of-order replies.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:
@@ -3129,6 +3211,40 @@ cc -Imaybe-lib maybe.c maybe-lib/program.o -o maybe
 
 Exit status 0 confirms that the call preserved `Ok(-1)` and rejected the
 same bits as an unsigned byte without overwriting the first result.
+
+## Link a rebuilt compiler's object
+
+On Linux x86-64, the rebuilt driver can emit one System V ABI version 1
+function. Use Z3 and a reviewed source file:
+
+```sh
+echo 'fn maybe(x: Option<u8>) -> Option<u8> { x }' > reviewed.gilt
+cp reviewed.gilt candidate.gilt
+second/gilt-driver build candidate.gilt --baseline reviewed.gilt --emit object --out lib
+cat > caller.c <<'EOF'
+#include "program.h"
+int main(void) {
+    gilt_tagged_v1 in = {GILT_V1_SOME, {0}, 255}, out = {0};
+    if (gilt_v1_maybe(in, &out) != GILT_V1_OK) return 1;
+    in.tag = GILT_V1_NONE;
+    return gilt_v1_maybe(in, &out) != GILT_V1_INVALID_ARGUMENT ||
+           out.tag != GILT_V1_SOME || out.payload != 255;
+}
+EOF
+cc -Ilib caller.c lib/program.o -o caller
+./caller
+```
+
+Exit status 0 confirms that `Some(255)` survived the invalid `None` call.
+The driver proves the source and publishes the object, header and
+`build.json` together. The report lists both hashes. It leaves execution
+and translation validation at `not-run`.
+
+`--emit object` selects the direct backend. Use an `Option` or `Result`
+identity without `requires` and payload types `bool`, `u8` or `u64`.
+A scalar function can return its single `bool` or `u8` argument or a
+literal of the same type. A `u8` function can require `x > N` for its
+argument `x` and a byte literal `N` below 255.
 
 ## Call a Linux ARM64 library
 

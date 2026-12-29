@@ -699,7 +699,7 @@ fn protocol_field_rejects_u32_codegen_at_first_use() {
     let source = "fn field(x: uint32) -> u32 { x }";
     fs::write(dir.join("field.gilt"), source).unwrap();
     run(dir, "baseline field.gilt --out reviewed.json", 0);
-    for target in ["native", "web", "wasm"] {
+    for target in ["native", "all"] {
         let report: Value = serde_json::from_str(&run(
             dir,
             &format!("build field.gilt --baseline reviewed.json --target {target} --out app"),
@@ -952,21 +952,25 @@ fn signed_native_c_builds() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let source = "fn widen(x: i8) -> i64 ensures result == x; { convert<i64>(x) }";
-    fs::write(dir.join("read.gilt"), source).unwrap();
     fs::write(
         dir.join("reviewed.gilt"),
-        "fn widen(x: i8) -> i64 ensures result == x; { 0 }",
+        "fn widen(x: i8) -> i64 ensures result == x; { convert<i64>(convert<i16>(x)) }",
     )
     .unwrap();
+    run(dir, "baseline reviewed.gilt --out trusted.json", 0);
+    let faulty = source.replace("convert<i64>(x)", "0");
     for (kind, path) in [("exe", "program"), ("sharedlib", "libprogram.so")] {
-        let report: Value = serde_json::from_str(&run(
-            dir,
-            &format!(
-                "build read.gilt --baseline reviewed.gilt --backend c --emit {kind} --out {kind}"
-            ),
-            0,
-        ))
-        .unwrap();
+        let args = format!(
+            "build read.gilt --baseline trusted.json --backend c --emit {kind} --out {kind}"
+        );
+        fs::write(dir.join("read.gilt"), &faulty).unwrap();
+        let failure: Value = serde_json::from_str(&run(dir, &args, 1)).unwrap();
+        assert_eq!(failure["diagnostics"][0]["code"], "postcondition");
+        assert_eq!(failure["functions"][0]["counterexample_replayed"], true);
+        assert!(!dir.join(kind).exists());
+
+        fs::write(dir.join("read.gilt"), source).unwrap();
+        let report: Value = serde_json::from_str(&run(dir, &args, 0)).unwrap();
         assert_eq!(report["source_proof"]["status"], "passed");
         assert_eq!(report["artifacts"][0]["backend"], "c");
         assert!(dir.join(kind).join(path).is_file());
@@ -975,10 +979,10 @@ fn signed_native_c_builds() {
 }
 
 #[test]
-fn signed_temperature_rejects_unsupported_targets() {
-    let d = tempfile::tempdir().unwrap();
-    let dir = d.path();
+fn signed_temperature_rejects_direct_library_exports() {
     for bits in [8, 16, 32, 64] {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
         let ty = format!("int{bits}");
         let source =
             format!("fn read(x: {ty}) -> i{bits} {{ x }} test cold {{ read(-128) == -128 }}");
@@ -992,23 +996,14 @@ fn signed_temperature_rejects_unsupported_targets() {
             },
             0,
         );
-        fs::write(
-            dir.join("reviewed.gilt"),
-            format!("fn read(x: i{bits}) -> i{bits} {{ x }}"),
-        )
-        .unwrap();
-        for args in [
-            "build read.gilt --baseline reviewed.gilt --target native --backend direct --out app",
-            "build read.gilt --baseline reviewed.gilt --target web --out app",
-            "build read.gilt --baseline reviewed.gilt --target wasm --out app",
-        ] {
-            let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
-            let error = &report["diagnostics"][0];
-            assert_eq!(error["code"], "unsupported", "{report}");
-            assert_eq!(error["start"], source.find(&ty).unwrap());
-            assert_eq!(error["end"], source.find(&ty).unwrap() + ty.len());
-            assert!(!dir.join("app").exists());
-        }
+        run(dir, "baseline read.gilt --out reviewed.json", 0);
+        let args = "build read.gilt --baseline reviewed.json --target native --backend direct --emit object --out app";
+        let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "unsupported", "{report}");
+        assert_eq!(error["start"], source.find(&ty).unwrap());
+        assert_eq!(error["end"], source.find(&ty).unwrap() + ty.len());
+        assert!(!dir.join("app").exists());
     }
 }
 
@@ -1202,22 +1197,26 @@ fn packet_length_native_c_identifies_the_first_unsupported_width() {
 }
 
 #[test]
-fn packet_length_proof_does_not_enable_web_exports() {
+fn packet_length_exports_to_both_modules() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
-    fs::write(dir.join("size.gilt"), "fn size(x: uint16) -> u16 { x }").unwrap();
-    run(dir, "baseline size.gilt --out reviewed.json", 0);
-    let report: Value = serde_json::from_str(&run(
-        dir,
-        "build size.gilt --baseline reviewed.json --target web --out app",
-        1,
-    ))
+    fs::write(
+        dir.join("size.gilt"),
+        "fn size(x: uint16) -> u32 { convert<u32>(x) }",
+    )
     .unwrap();
-    let error = &report["diagnostics"][0];
-    assert_eq!(error["code"], "unsupported", "{report}");
-    assert_eq!(error["start"], 11);
-    assert_eq!(error["end"], 17);
-    assert!(!dir.join("app").exists());
+    run(dir, "baseline size.gilt --out reviewed.json", 0);
+    for (out, args) in [
+        (
+            "verified",
+            "build size.gilt --baseline reviewed.json --target web --target wasm",
+        ),
+        ("runtime", "runtime size.gilt --emit module"),
+    ] {
+        run(dir, &format!("{args} --out {out}"), 0);
+        assert!(dir.join(out).join("program.wasm").is_file());
+        assert!(dir.join(out).join("program.mjs").is_file());
+    }
 }
 
 #[test]

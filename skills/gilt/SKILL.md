@@ -48,6 +48,13 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
+REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
+The direct backend accepts `u8` or `bool` identities and literals of the
+same type. Only `u8` accepts `requires x > N;` with a byte literal below 255.
+An `Option` or `Result` identity can carry `bool`, `u8` or `u64` without
+`requires`. Test the ABI with a separate caller. The build proves the
+source and records both file hashes without running the object.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
@@ -305,6 +312,9 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Production
 native C builds support `u16`. LLVM and direct Linux x86-64 executables
 support both `u16` and `u32` in scalar functions.
+Production `--target web` builds support all integer widths and checked
+conversions. Use JavaScript `Number` through 32 bits and `BigInt` for 64
+bits. Fractional and out-of-range arguments throw `TypeError`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. A negative signed input also needs a
@@ -348,7 +358,12 @@ with `requires start + count <= s.scalar_count;`. Each scalar occupies
 one to four UTF-8 bytes. Check `s.utf8_bytes` for a byte limit. Proof
 does not guarantee memory availability or the interpreter's allocation
 budget. Replay stays inconclusive if the input strings exceed 1 MiB in total.
-Use examples for content comparisons. Compiled targets reject strings.
+Use examples for content comparisons. For a native C shared library, pass
+`gilt_utf8` with a readable byte pointer and UTF-8 byte length. Inputs are
+borrowed during the call. On success, release each owned string result
+with `gilt_utf8_release(&result)`. Status 1 includes malformed UTF-8,
+2 means allocation failure or the 1 MiB call limit, and 3 includes a
+slice outside the string. Failures leave the output unchanged.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -380,17 +395,19 @@ limit. Use `gilt prove` for that domain. Counterexamples report `case` and
 `payload`, with `null` for `None`.
 
 Native arguments and results use two decimal fields, tag then payload.
-JavaScript uses `[tag, payload]` with a numeric tag and a boolean or BigInt
-payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
-`u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
+JavaScript uses `[tag, payload]` with a numeric tag and the selected case's
+payload type. Wasm uses an `i32` tag and an `i64` payload if either case holds an
+`i64` or `u64`, otherwise `i32`. Sign-extend signed payloads and zero-extend
+unsigned ones. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
 
 Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
 to export `program.mjs` and `program.wasm` together. This mode checks
 inputs and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
-Web value ABI v1 uses exact field names in JavaScript and declaration
-order in Wasm. JavaScript pairs carry the selected payload. Wasm named
+`gilt-js-v2` uses exact field names and `number` for bytes, including
+record fields and case payloads. `gilt-js-v1` used `bigint` for bytes.
+`gilt-wasm-v1` uses declaration order. JavaScript pairs carry the selected payload. Wasm named
 enums and nested tagged types reserve slots for all payloads after the
 tag. Zero the inactive slots. Cases start at tag zero in declaration
 order. Read unsigned `i64` results with `BigInt.asUintN(64, value)`.
@@ -556,7 +573,7 @@ json decodeHit = { title: string, active: bool, rank: u8, id: u64 };
 ```js
 import {decodeHit} from "./app/program.mjs";
 const hit = decodeHit('{"title":"東京","active":true,"rank":2,"id":"18446744073709551615"}');
-console.log(hit.id === 18446744073709551615n);
+console.log(hit.rank === 2 && hit.id === 18446744073709551615n);
 ```
 
 Pass the original JSON text so the decoder can detect duplicate keys.
@@ -564,7 +581,8 @@ Fields are required by default. Unknown keys, invalid JSON, unpaired surrogates
 and type mismatches throw `TypeError` before the decoder returns a record.
 Use a JSON integer literal from `0` through `255` for `u8`. Encode `u64`
 as a decimal string from `"0"` through `"18446744073709551615"` with ASCII
-digits, no sign and no leading zeroes. Both integer types become `bigint`.
+digits, no sign and no leading zeroes. The decoder returns a `number` for
+`u8` and a `bigint` for `u64`.
 The example prints `true`. The returned record is frozen. The manifest lists
 these decoders under `runtime_only_json`. The solver does not verify decoding.
 
@@ -793,6 +811,11 @@ The first runtime error cancels pending and suspended children. The
 program reports the error and each outcome in spawn order on stderr,
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
+The direct backend and both standalone runtime backends reject task
+scopes before publication. `gilt lsp` marks a repeated join at the second
+handle. Reuse the first result. For browser search, use the event loop
+adapter and pure policies in `examples/browser-search`. The native demo
+uses a separate HTTP pool. See its README for both checks.
 
 Compile generated C with `gcc -DGILT_TASK_QUEUE=2 out/program.c -o limited`
 to allow two pending children or waiting sends in total. `GILT_TASK_LIMIT`
@@ -1369,8 +1392,10 @@ Runtime checks remain.
   client on Linux ARM64 or under emulation before claiming execution.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
-  booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
-  in JavaScript. Check argument ranges before JavaScript coerces to Wasm.
+  booleans and integers through 32 bits, and `i64` for 64-bit integers.
+  Before calling, check arity, `Number.isInteger` or `typeof x === "bigint"`
+  respectively, and the declared range. Read signed results directly.
+  Use `result >>> 0` for `u32` and `BigInt.asUintN(64, result)` for `u64`.
 - `gilt build FILE --baseline TRUSTED.json --target native --target web --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a
