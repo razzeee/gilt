@@ -139,12 +139,16 @@ static void bound_failure_output(int status);
 #ifdef GILT_TASKS
 #include <inttypes.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
+typedef struct {
+    uint8_t *data;
+    U len, cap, *budget, scalar;
+} TaskInput;
 typedef struct Task {
     U (*run)(struct Task *);
-    U input, result;
+    TaskInput *inputs;
+    size_t count;
+    U result;
     TaskState state;
-    uint8_t *data;
-    U len, cap, *budget;
 } Task;
 typedef struct TaskScope {
     struct TaskScope *parent;
@@ -157,11 +161,12 @@ static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
 static _Thread_local Task *active_task;
 static void release_input(Task *task) {
-    if(task->budget) {
-        free(task->data);
-        *task->budget+=task->cap;
-        task->budget=NULL;
-        task->data=NULL;
+    while(task->count) {
+        TaskInput *input=&task->inputs[--task->count];
+        if(input->budget) {
+            free(input->data);
+            *input->budget+=input->cap;
+        }
     }
 }
 #endif

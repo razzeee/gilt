@@ -750,7 +750,8 @@ impl Parser<'_> {
             code.push_str(&statement);
             code.push('\n');
         }
-        self.finish_scope(&mut code);
+        self.finish_scope(&mut code)?;
+        self.finish_payloads(&outer, &mut code);
         for name in self.buffers.drain(outer_buffers..).rev() {
             self.lists.remove(&name);
             self.moved.remove(&name);
@@ -1015,6 +1016,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "record" && !self.vars.contains_key(&op) {
             return self.record();
         }
+        if op == "enum" && !self.vars.contains_key(&op) {
+            return self.task_enum();
+        }
         if matches!(op.as_str(), "read_lists" | "write_lists")
             && self.tokens[self.i + 1].text == "("
         {
@@ -1064,6 +1068,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.in_scope() {
                 code += "while(task_scope) drain_tasks();";
             }
+            self.release_payloads(&mut code);
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
             }
@@ -1325,6 +1330,9 @@ Walk tree=walk({i}ULL);
             let name = self.fresh_name()?;
             if let Some(element) = element {
                 return self.list(name, element, op == "map");
+            }
+            if op == "let" && self.payload_constructor() {
+                return self.task_payload(name);
             }
             if op == "let"
                 && self.peek() == "="
@@ -1802,6 +1810,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.is_payload(&name) {
+            return Err(self.error("transfer a task value with move"));
+        }
         if let Some(module) = self.transfers.get(&name) {
             return Err(self.error(&format!("{module} outcomes are read-only")));
         }
