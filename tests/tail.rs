@@ -6,10 +6,7 @@ use std::{
 };
 
 const SWAP: &str = include_str!("../examples/tail.gilt");
-const SIGNED_SWAP: &str = "fn swap(n:u32,a:i64,b:i64)->i64
-ensures result == if n % 2 == 0 { a } else { b };
-decreases n;
-{if n == 0 { a } else { swap(n - 1, b, a) }}";
+const SIGNED_SWAP: &str = include_str!("fixtures/signed_swap.gilt");
 const ADD: &str = "fn accumulate(n:u64,a:u64)->u64
 requires n+a<=18446744073709551615;
 ensures result==n+a;
@@ -153,6 +150,161 @@ fn induction_requires_the_base_step_and_next_contract() {
         let run = symbolic::prove(&bad, None, &solver);
         assert_ne!(run.report.status, "passed", "{bad}");
         assert_eq!(run.report.functions[0].counterexample_query, "sat", "{bad}");
+    }
+}
+
+fn build_swap(
+    dir: &std::path::Path,
+    reviewed: &str,
+    source: &str,
+    out: &str,
+    flags: &[&str],
+) -> std::process::Output {
+    let trusted = baseline::snapshot(&syntax::parse(reviewed).unwrap());
+    fs::write(
+        dir.join("trusted.json"),
+        serde_json::to_vec(&trusted).unwrap(),
+    )
+    .unwrap();
+    fs::write(dir.join("swap.gilt"), source).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args([
+            "build",
+            "swap.gilt",
+            "--baseline",
+            "trusted.json",
+            "--out",
+            out,
+        ])
+        .args(flags)
+        .output()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires GCC, Z3 and Node"]
+fn signed_swaps_keep_both_old_values_on_a_small_stack() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let c_swap = SIGNED_SWAP.replace("u32", "u64");
+    let input = dir.join("input");
+    fs::write(&input, "0 1000001 -9223372036854775808 9223372036854775807\n0 1000000 -9223372036854775808 9223372036854775807\n").unwrap();
+    for (out, reviewed, flags) in [
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        ("direct", SIGNED_SWAP, &["--backend", "direct"][..]),
+        ("c", c_swap.as_str(), &["--backend", "c"][..]),
+        (
+            "modules",
+            SIGNED_SWAP,
+            &["--target", "web", "--target", "wasm"][..],
+        ),
+    ] {
+        let stalled = reviewed.replace("n - 1", "n");
+        let failed = build_swap(dir, reviewed, &stalled, out, flags);
+        assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+        let report: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
+        assert_eq!(report["diagnostics"][0]["code"], "decreases", "{report}");
+        assert!(!dir.join(out).exists());
+        let built = build_swap(dir, reviewed, reviewed, out, flags);
+        assert!(built.status.success(), "{built:?}");
+        if out == "modules" {
+            let host = r#"
+                import assert from 'node:assert/strict';
+                import {readFileSync} from 'node:fs';
+                import {swap} from './modules/program.mjs';
+                const {instance} = await WebAssembly.instantiate(readFileSync('modules/program.wasm'));
+                for (const run of [swap, instance.exports.swap]) {
+                    assert.equal(run(1000001, -9223372036854775808n, 9223372036854775807n), 9223372036854775807n);
+                    assert.equal(run(1000000, -9223372036854775808n, 9223372036854775807n), -9223372036854775808n);
+                }
+            "#;
+            let run = Command::new("node")
+                .current_dir(dir)
+                .args(["--stack-size=256", "--input-type=module", "-e", host])
+                .output()
+                .unwrap();
+            assert!(run.status.success(), "{run:?}");
+        } else {
+            let run = Command::new("sh")
+                .current_dir(dir)
+                .args(["-c", &format!("ulimit -s 256 && exec {out}/program")])
+                .stdin(fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            assert!(run.status.success(), "{run:?}");
+            assert_eq!(run.stdout, b"9223372036854775807\n-9223372036854775808\n");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires GCC"]
+fn native_signed_steps_trap_even_when_a_stalled_call_would_return() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut program = syntax::parse(include_str!("fixtures/stalled_signed_step.gilt")).unwrap();
+    engine::validate(&mut program).unwrap();
+    fs::write(dir.join("step.c"), gilt::native::emit(&program).unwrap()).unwrap();
+    let gcc = Command::new("gcc")
+        .current_dir(dir)
+        .args(["step.c", "-o", "step"])
+        .output()
+        .unwrap();
+    assert!(gcc.status.success(), "{gcc:?}");
+    let run = |name: &str| {
+        let input = dir.join("input");
+        fs::write(&input, "0 0 65535 -42\n0 1 65535 -42\n").unwrap();
+        let result = Command::new(dir.join(name))
+            .stdin(fs::File::open(input).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(3), "{result:?}");
+        assert_eq!(result.stdout, b"-42\n");
+    };
+    run("step");
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let direct = dir.join("direct");
+        fs::write(&direct, gilt::runtime::direct(&program).unwrap()).unwrap();
+        fs::set_permissions(direct, fs::Permissions::from_mode(0o700)).unwrap();
+        run("direct");
+    }
+}
+
+#[test]
+#[ignore = "requires GCC, Clang and Z3"]
+fn unsupported_signed_swaps_leave_no_artifacts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let c = build_swap(dir, SIGNED_SWAP, SIGNED_SWAP, "c", &["--backend", "c"]);
+    assert_eq!(c.status.code(), Some(1), "{c:?}");
+    let report: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "unsupported", "{report}");
+    assert!(error["message"].as_str().unwrap().contains("u32"));
+    assert!(!dir.join("c").exists());
+    for (backend, source) in [
+        ("llvm", SIGNED_SWAP.to_owned()),
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        (
+            "direct",
+            format!("{SIGNED_SWAP}\nfn identity(x:i64)->i64 {{ x }}"),
+        ),
+    ] {
+        let failed = build_swap(dir, &source, &source, backend, &["--backend", backend]);
+        assert_eq!(failed.status.code(), Some(2), "{failed:?}");
+        let start = source.find("decreases n;").unwrap();
+        let message = format!(
+            "{backend}: unsupported decreases in `swap` at bytes {start}..{}",
+            start + "decreases n;".len()
+        );
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains(&message),
+            "{failed:?}"
+        );
+        assert!(!dir.join(backend).exists());
     }
 }
 
