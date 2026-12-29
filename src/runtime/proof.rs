@@ -281,16 +281,14 @@ impl Proof {
                 let i = self.index(s, i, *len)?;
                 Ok(format!("(select {} {i})", s.values[n]))
             }
-            Expr::Arg(index, _) => {
+            Expr::Arg(index, span) => {
+                let invalid =
+                    |message| Diagnostic::new("runtime-proof", message, span.start, span.end);
                 let Expr::Number(i) = **index else {
-                    return Err(diagnostic(
-                        self.at,
-                        "verified arguments need a literal index",
-                    ));
+                    return Err(invalid("verified arguments need a literal index"));
                 };
                 if i == 0 || i >= i32::MAX as u64 {
-                    return Err(diagnostic(
-                        self.at,
+                    return Err(invalid(
                         "expected a positive command argument index below INT_MAX",
                     ));
                 }

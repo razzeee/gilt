@@ -778,34 +778,76 @@ fn direct_accepts_overwritten_computed_slice_inputs() {
 
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-fn direct_slice_replay_uses_only_the_assigned_inputs_on_each_path() {
+fn slice_replay_uses_only_the_assigned_inputs_on_each_path() {
     let tmp = tempfile::tempdir().unwrap();
-    let source = "program { bytes a[1]; let n=arg(1); let i=arg(2);
-        while i { n=arg(3); i=i-1; }
+    let source = "program { bytes a[1]; let n=arg(1); let i=arg(2); let m=6;
+        while i { n=m; m=arg(3); i=i-1; }
         budget(1); buffer b[1,1] {
             reserve(b,arg(4)) { n=n+1; } else { n=arg(5); }
         } else { return; }
-        slice s=a[0,n] { emit(s[0]); }
+        let copy=0; copy=n; n=arg(4);
+        slice s=a[0,copy] { emit(s[0]); }
     }";
     fs::write(tmp.path().join("app.gilt"), source).unwrap();
-    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .current_dir(tmp.path())
-        .args(["runtime", "app.gilt", "--backend", "direct", "--out", "out"])
-        .output()
-        .unwrap();
-    assert!(build.status.success(), "{build:?}");
-    for (iterations, extra, expected) in [
-        ("0", "0", "count=3 arg(1)=2"),
-        ("2", "0", "count=4 arg(3)=3"),
-        ("2", "1", "count=5 arg(5)=5"),
-    ] {
-        let output = Command::new(tmp.path().join("out/program"))
-            .args(["2", iterations, "3", extra, "5"])
+    for backend in ["direct", "c"] {
+        let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(tmp.path())
+            .args([
+                "runtime",
+                "app.gilt",
+                "--backend",
+                backend,
+                "--out",
+                backend,
+            ])
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.trim_end().ends_with(expected), "{error}");
+        assert!(build.status.success(), "{build:?}");
+        for (iterations, extra, expected) in [
+            ("0", "0", "count=3 arg(1)=2"),
+            ("1", "0", "count=7"),
+            ("2", "0", "count=4 arg(3)=3"),
+            ("2", "1", "count=5 arg(5)=5"),
+        ] {
+            let output = Command::new(tmp.path().join(backend).join("program"))
+                .args(["2", iterations, "3", extra, "5"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.trim_end().ends_with(expected), "{backend}: {error}");
+        }
+    }
+}
+
+#[test]
+fn slice_replay_keeps_each_computed_position_across_iterations() {
+    let tmp = compile(
+        "bytes a[1]; let i=6; let n=0;
+         while i { n=n+arg(i); i=i-1; }
+         let copy=n; n=0; slice s=a[0,copy] { print(s[0]); }",
+    );
+    let output = Command::new(tmp.path().join("out/program"))
+        .args(["1", "2", "3", "4", "5", "6"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.ends_with("count=21 arg(1)=1 arg(2)=2 arg(3)=3 arg(4)=4 arg(5)=5 arg(6)=6\n"),
+        "{error}"
+    );
+}
+
+#[test]
+fn verified_arguments_report_the_original_expression() {
+    for expr in ["arg(i)", "arg(0)", "arg(2147483647)"] {
+        let source = format!(
+            "program {{ bytes a[1]; let i=arg(1); let n=0;
+             n=1+{expr}; let copy=n; slice s=a[0,copy] {{ emit(s[0]); }} }}"
+        );
+        let error = gilt::runtime::verify(&source).unwrap_err();
+        assert_eq!(&source[error.start..error.end], expr, "{error:?}");
     }
 }
 

@@ -41,7 +41,7 @@ impl Display for Expr {
     }
 }
 
-struct Recorded<'a>(&'a Expr, Option<&'a BTreeMap<String, usize>>);
+struct Recorded<'a>(&'a Expr, Option<&'a BTreeSet<String>>);
 
 impl Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -53,14 +53,14 @@ impl Expr {
     fn write_c<'a>(
         &'a self,
         f: &mut fmt::Formatter<'_>,
-        inputs: Option<&'a BTreeMap<String, usize>>,
+        inputs: Option<&'a BTreeSet<String>>,
     ) -> fmt::Result {
         let nested = |e: &'a Expr| Recorded(e, inputs);
         match self {
             Self::Transfer(name, field) => write!(f, "v_{name}.t_{field}"),
             Self::Number(n) => write!(f, "{n}ULL"),
-            Self::Var(n) if inputs.is_some_and(|vars| vars.contains_key(n)) => {
-                write!(f, "scalar_input(range_recording,provenance_{n},v_{n})")
+            Self::Var(n) if inputs.is_some_and(|vars| vars.contains(n)) => {
+                write!(f, "scalar_input(range_recording,&provenance_{n},v_{n})")
             }
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, _) | Self::BufferIndex(n, i) => match &**i {
@@ -475,9 +475,8 @@ struct Parser<'a> {
     views: BTreeMap<String, View>,
     borrow_flow: Vec<BorrowFlow>,
     loop_bodies: BTreeMap<usize, Rc<[BorrowFlow]>>,
-    range_inputs: BTreeMap<String, usize>,
-    scalar_inputs: BTreeMap<String, usize>,
-    argument_sites: usize,
+    scalar_inputs: BTreeSet<String>,
+    record_inputs: bool,
     loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
     range_ids: BTreeMap<(usize, String), usize>,
     range_uses: Vec<Vec<RangeUse>>,
@@ -741,11 +740,8 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
 }
 
 fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
-    let argument_sites = if tokens.iter().any(|t| t.text == "slice") {
-        tokens.iter().filter(|t| t.text == "arg").count()
-    } else {
-        0
-    };
+    let record_inputs =
+        tokens.iter().any(|t| t.text == "slice") && tokens.iter().any(|t| t.text == "arg");
     Parser {
         imports: Vec::new(),
         streams: BTreeMap::new(),
@@ -775,9 +771,8 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         views: BTreeMap::new(),
         borrow_flow: Vec::new(),
         loop_bodies: BTreeMap::new(),
-        range_inputs: BTreeMap::new(),
-        scalar_inputs: BTreeMap::new(),
-        argument_sites,
+        scalar_inputs: BTreeSet::new(),
+        record_inputs,
         loop_origins: BTreeMap::new(),
         range_ids: BTreeMap::new(),
         range_uses: Vec::new(),
@@ -1047,7 +1042,7 @@ impl Parser<'_> {
         }
         self.vars = outer;
         self.scalar_inputs
-            .retain(|name, _| self.vars.contains_key(name));
+            .retain(|name| self.vars.contains_key(name));
         self.transfers
             .retain(|name, _| self.vars.contains_key(name));
         self.deadlines.retain(|name| self.vars.contains_key(name));
@@ -1519,10 +1514,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         let mut body = self.block()?;
         self.views.remove(&name);
         self.vars.remove(&name);
-        let slots = self.range_inputs.remove(&name).unwrap().max(1);
         let mut code = format!(
             "{{uint8_t *v_{name}; U start_{name}, count_{name}, borrow_{name}; uintptr_t base_{name}; const char *root_{name};
-                    U positions_{name}[{slots}]; RangeInputs inputs_{name}={{.positions=positions_{name},.capacity={slots}}}; {init}"
+                    RangeInputs inputs_{name} __attribute__((cleanup(release_inputs)))={{0}}; {init}"
         );
         code += &body.code;
         body.code = String::new();
@@ -1833,23 +1827,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
                     return self.clock_binding(name);
                 }
-                let begin = self.i;
                 let e = self.expr(1)?;
-                let slots = self.input_slots(begin);
-                let init = if slots == 0 {
+                let init = if !self.record_inputs {
                     format!("U v_{name}={e};")
                 } else {
                     let value = Recorded(&e, Some(&self.scalar_inputs));
-                    let direct = self.tokens[begin..self.i]
-                        .iter()
-                        .filter(|t| t.text == "arg" || self.scalar_inputs.contains_key(t.text))
-                        .count();
-                    let rank = self.scalar_inputs.len();
-                    let init = format!("U v_{name}; RangeInputs *provenance_{name}=&(RangeInputs){{
-                        .positions=(U[{direct}]){{0}},.capacity={direct},.rank={rank},
-                        .sources=(const RangeInputs *[{direct}]){{0}}}};
-                        {{RangeInputs *const range_recording=provenance_{name}; v_{name}={value};}}");
-                    self.scalar_inputs.insert(name.clone(), slots);
+                    let init = format!("U v_{name}; RangeInputs provenance_{name} __attribute__((cleanup(release_inputs)))={{0}};
+                        {{RangeInputs *const range_recording=&provenance_{name}; v_{name}={value};}}");
+                    self.scalar_inputs.insert(name.clone());
                     init
                 };
                 (0, init, Step::Init(name.clone(), e))
@@ -1959,8 +1944,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 || matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
             let code = if byte {
                 format!("{dst}=checked({e},256);")
-            } else if self.scalar_inputs.contains_key(&op) {
-                format!("{dst}={e}; provenance_{op}=NULL;")
+            } else if self.scalar_inputs.contains(&op) {
+                let value = Recorded(&e, Some(&self.scalar_inputs));
+                format!("{{RangeInputs next_inputs={{0}}; RangeInputs *const range_recording=&next_inputs;
+                    {dst}={value}; release_inputs(&provenance_{op}); provenance_{op}=next_inputs;}}")
             } else {
                 format!("{dst}={e};")
             };
@@ -1976,30 +1963,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             .or_else(|| self.views.get(name)?.element.as_ref())
     }
 
-    fn input_slots(&self, begin: usize) -> usize {
-        if self.argument_sites == 0 {
-            return 0;
-        }
-        self.tokens[begin..self.i]
-            .iter()
-            .map(|t| {
-                if t.text == "arg" {
-                    1
-                } else {
-                    self.scalar_inputs.get(t.text).copied().unwrap_or(0)
-                }
-            })
-            .sum::<usize>()
-            .min(self.argument_sites)
-    }
-
     fn slice_value(
         &mut self,
         name: &str,
         shared: bool,
         at: usize,
     ) -> Parsed<(String, Vec<Origin>, Slice)> {
-        let begin = self.i;
         let mut pending = BTreeMap::new();
         let (code, origins, slice, conflict) = if self.eat("if") {
             let outer_branch = self.branch.replace(self.tokens[self.i - 1].start);
@@ -2025,9 +1994,6 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 self.slice_range(name, shared, at, &mut pending)?;
             (code, vec![origin], slice, conflict)
         };
-        let inputs = self.input_slots(begin);
-        let slots = self.range_inputs.entry(name.into()).or_default();
-        *slots = (*slots).max(inputs);
         let code = format!(
             "{{RangeInputs *const range_recording=&inputs_{name}; range_recording->count=0; {code}}}"
         );
