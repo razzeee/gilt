@@ -6,7 +6,7 @@
 
 **Blocked by:** 15: Match mixed integer payloads; 20: Run integer policies through LLVM
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Independent library calls agree on mixed-width results before and after optimization.
-- [ ] Wrong case selection and incorrect sign extension each fail an external check. Preserve existing tag conventions.
+- [x] Independent library calls agree on mixed-width results before and after optimization.
+- [x] Wrong case selection and incorrect sign extension each fail an external check. Preserve existing tag conventions.
