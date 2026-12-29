@@ -272,14 +272,16 @@ Use `f32` in pure signatures. `float32` is an alias. Run this with
 
 ```gilt
 fn read(x: f32) -> f32 { x }
-test halfway { read(16777217.0) == 16777216.0 }
+test halfway { read(16777216.0) + 1.0 == 16777216.0 }
+test missing { (read(0.0) / 0.0).is_nan }
 ```
 
-The call supplies the precision. The decimal rounds directly to the even
-binary32 neighbor. Use a decimal point or exponent for `f32` literals.
-The example checks one input. Full-domain enumeration, symbolic proofs,
-floating-point arithmetic, exports and the standalone compiler do not
-support `f32`.
+The call supplies the precision. Use a decimal point or exponent for `f32`
+literals. Each `+`, `-`, `*` and `/` rounds to binary32 with ties to even.
+Division by zero can produce infinity or NaN. Guard comparisons with
+`x.is_finite` or check `x.is_infinite` and `x.is_nan` separately.
+Full-domain enumeration, symbolic proofs, exports and the standalone
+compiler do not support `f32`.
 
 ## Run a named record example
 
@@ -1390,10 +1392,12 @@ Runtime checks remain.
   `decreases`. Each step evaluates all
   arguments before replacing any parameter and reuses the same stack space.
   Functions can also take and return `Option` and `Result` with `bool`,
-  `u8` or `u64` payloads. Nested `match` arms can use outer bindings.
+  signed or unsigned integer payloads of any supported width.
+  Nested `match` arms can use outer bindings.
   Pass each tagged value as `tag payload`. Use `0 0` for `None`, tag 1
   for `Some`, tag 0 for `Ok` and tag 1 for `Err`. Invalid tags and
-  payloads outside the selected case's range cause exit status 4.
+  payloads outside the selected case's range cause exit status 4 before
+  the call. For `Result<i8, u8>`, `0 -1` and `1 255` are valid.
   Tagged signatures, `u16`, `u32`, signed integers and conversions
   bypass the native function cache.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
