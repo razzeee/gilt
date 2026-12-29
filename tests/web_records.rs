@@ -233,6 +233,48 @@ fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
         .output()
         .unwrap();
     assert!(scripted.status.success(), "{scripted:?}");
+
+    let receive = "let one = receive(replies,out); assert(one == 1); print(out[0]);";
+    for (name, before, after) in [("early", receive, ""), ("late", "", receive)] {
+        let source = format!(
+            "program {{
+                budget(2);
+                buffer a[1,1] {{ buffer b[1,1] {{ buffer out[0,0] {{
+                    a[0] = arg(1);
+                    b[0] = arg(2);
+                    scope {{
+                        channel replies[1];
+                        send first(replies,move(a));
+                        {before}
+                        send second(replies,move(b));
+                        {after}
+                        let last = receive(replies,out); assert(last == 1); print(out[0]);
+                    }}
+                }} else {{ assert(0); }} }} else {{ assert(0); }} }} else {{ assert(0); }}
+            }}"
+        );
+        let c = dir.path().join("channel.c");
+        fs::write(&c, gilt::runtime::emit(&source).unwrap()).unwrap();
+        assert!(
+            Command::new("gcc")
+                .arg("-DGILT_TASK_TRACE=32")
+                .arg(c)
+                .arg("-o")
+                .arg(dir.path().join(name))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    for file in ["schedules.mjs", "check-schedules.mjs"] {
+        fs::copy(example.join(file), dir.path().join(file)).unwrap();
+    }
+    let schedules = Command::new("node")
+        .current_dir(dir.path())
+        .arg("check-schedules.mjs")
+        .output()
+        .unwrap();
+    assert!(schedules.status.success(), "{schedules:?}");
 }
 
 #[test]

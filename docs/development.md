@@ -313,6 +313,28 @@ For package energy, follow [Split's measurement instructions](https://github.com
 An administrator must authorize access on hosts with restricted counters.
 Leave energy collection disabled if access is unavailable.
 
+## Bounded search schedules
+
+```sh
+cargo test --locked --test web_records pair_policy_replays_duplicate_admission_and_checks_both_orders -- --ignored
+```
+
+The test checks 96 schedules. Two children each send one source ID through
+a native channel with one slot. Either child can send first. The parent
+receives before or after the second send, then drains the channel. The
+second sender waits if the slot is full. The test reuses these four channel
+recordings across four success and failure combinations. The controller
+can cancel at any of the five boundaries around the four operations or
+skip cancellation. Cancellation stops publication while the channel drains.
+
+Each schedule records `1` and `2` for sends, `r` for receive and `c` for
+cancellation. The explorer allows five steps per schedule, 16 pending
+prefixes and 96 schedules. A native trace that fills its 32 events is
+incomplete. The test compares channel events and controller decisions
+with a separate model and replays a controller that publishes on the first
+success. This covers scripted replies only. It makes no claim about browser
+timing or parallel workers.
+
 ## Browser form events
 
 With `playwright-core` available to Node and its Chromium installed, run:
