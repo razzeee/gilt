@@ -18,7 +18,8 @@ program {
     let targets[];
     let targets_count = 0;
     let boolean[];
-    let certificate = arg_is(3,"certificate");
+    let admission = arg_is(3,"admission");
+    let certificate = arg_is(3,"certificate") || admission;
     let exhaustive = arg_is(3,"exhaustive") || certificate;
     let mixed[];
     let tests[];
@@ -189,8 +190,6 @@ program {
     let target = 0;
     let width = 0;
     let cases = 1;
-    let witness = 4096;
-    let assignment = 0;
     let pin[64];
     let reason = 0;
     if certificate {
@@ -225,7 +224,7 @@ program {
             }
         }
         if digits_read != 64 && reason == 0 { reason = 2; }
-        if reason { count = 0; }
+        if reason || admission == 0 { count = 0; }
         targets[0] = target;
     }
     if project {
@@ -260,7 +259,7 @@ program {
             let p = operand[test];
             let remaining = iteration;
             let total = 1;
-            assignment = 0;
+            if admission { remaining = arg(8); }
             while p < operand[test]+degree[test] {
                 let radix = 0;
                 if bound[p] != maximum && second[p] != maximum {
@@ -273,13 +272,13 @@ program {
                 } else {
                     total = total*radix;
                     input[p] = remaining%radix;
-                    if certificate { assignment = assignment*2+input[p]; }
                     remaining = remaining/radix;
                     arg_value[p] = input[p];
                     value[nodes+1+(p-operand[test])] = input[p];
                 }
                 p = p+1;
             }
+            if admission { total = 1; }
             totals[test] = total;
             stepped[test] = 0;
             replay[test] = 0;
@@ -348,9 +347,8 @@ program {
                 }
                 if exhaustive && n == test && k == body[n] && stepped[n] == 0 && ok && excluded == 0 {
                     admitted[test] = admitted[test]+1;
-                    if certificate && assignment < witness { witness = assignment; }
                 }
-                if k < end[n] { push = clause[n]+1; } else {
+                if k < end[n] && (admission == 0 || k < body[n]) { push = clause[n]+1; } else {
                     if stepped[n] && end[n] > body[n]+1 {
                         let call = pending[n];
                         if replay[n] == 0 { call = stack[depth-2]+1; replay[n] = 1; }
@@ -675,39 +673,45 @@ program {
     if project == 0 && frame == 0 { write("examples passed: "); print(passed); }
     if certificate && failures { reason = 3; }
     if certificate { write(reason); write(" "); print(cases); }
-    if certificate && reason == 0 {
-        write("{"); emit(34); write("format"); emit(34); write(":"); emit(34); write("boolean-split-v1"); emit(34);
-        write(","); emit(34); write("obligation"); emit(34); write(":{"); emit(34); write("schema_version"); emit(34); write(":1,");
-        emit(34); write("fragment"); emit(34); write(":"); emit(34); write("boolean"); emit(34);
-        write(","); emit(34); write("semantics"); emit(34); write(":"); emit(34); write("proof-pure-unsigned-v2"); emit(34);
-        write(","); emit(34); write("proof_mode"); emit(34); write(":"); emit(34); write("inline"); emit(34); emit(10);
-        write(","); emit(34); write("producer_sha256"); emit(34); write(":"); emit(34);
+    if certificate && admission == 0 && reason == 0 {
+        write("format "); emit(34); print("boolean-split-v1");
+        print("obligation {");
         let i = 0;
-        while i < 64 { emit(pin[i]); i = i+1; }
-        emit(34); emit(10);
-        let field = 0;
+        let hashes[128];
         lines(6) {
-            if field < 2 {
-                write(","); emit(34);
-                if field { write("baseline"); } else { write("source"); }
-                write("_sha256"); emit(34); write(":"); emit(34);
-                i = 0;
-                while i < 64 { emit(byte(i)); i = i+1; }
-                emit(34); emit(10);
+            if i < 128 {
+                let j = 0;
+                while j < 64 { hashes[i] = byte(j); i = i+1; j = j+1; }
             }
-            field = field+1;
         }
-        write(","); emit(34); write("function"); emit(34); write(":"); emit(34);
-        i = start[target];
-        while i < stop[target] { emit(data[i]); i = i+1; }
-        emit(34);
         let query = 0;
         let binding[];
         let contract[2];
         while query < 2 {
-            write(","); emit(34);
-            if query { write("violation"); } else { write("admission"); }
-            emit(34); write(":"); emit(34); write("; proof-pure-unsigned-v2: ");
+            if query {
+                write("baseline_sha256 "); emit(34);
+                i = 64;
+                while i < 128 { emit(hashes[i]); i = i+1; }
+                emit(10);
+                write("fragment "); emit(34); print("boolean");
+                write("function "); emit(34);
+                i = start[target];
+                while i < stop[target] { emit(data[i]); i = i+1; }
+                emit(10);
+                write("producer_sha256 "); emit(34);
+                i = 0;
+                while i < 64 { emit(pin[i]); i = i+1; }
+                emit(10);
+                write("proof_mode "); emit(34); print("inline");
+                print("schema_version 1");
+                write("semantics "); emit(34); print("proof-pure-unsigned-v2");
+                write("source_sha256 "); emit(34);
+                i = 0;
+                while i < 64 { emit(hashes[i]); i = i+1; }
+                emit(10);
+                write("violation ");
+            } else { write("admission "); }
+            emit(34); write("; proof-pure-unsigned-v2: ");
             i = start[target];
             while i < stop[target] { emit(data[i]); i = i+1; }
             emit(92); write("n(set-logic ALL)"); emit(92); write("n(set-option :timeout 5000)"); emit(92); write("n");
@@ -815,34 +819,12 @@ program {
                 else { write(" true true"); }
                 write(")))");
             }
-            write("))"); emit(92); write("n(check-sat)"); emit(92); write("n"); emit(34); emit(10);
+            write("))"); emit(92); write("n(check-sat)"); emit(92); print("n");
             query = query+1;
         }
-        write("},"); emit(34); write("witness"); emit(34); write(":[");
-        let bit = cases;
-        while bit > 1 {
-            if bit != cases { write(","); }
-            bit = bit/2;
-            if (witness/bit)%2 { write("true"); } else { write("false"); }
-        }
-        print("]");
-        write(","); emit(34); write("steps"); emit(34); write(":[");
-        let row_id = 0;
-        while row_id < cases {
-            let cut = 1;
-            let more = 1;
-            while more {
-                if row_id { write(","); }
-                emit(34);
-                bit = cases;
-                while bit > cut { bit = bit/2; write((row_id/bit)%2); }
-                emit(34);
-                more = (row_id/cut)%2;
-                cut = cut*2;
-            }
-            row_id = row_id+1;
-        }
-        print("]}");
+        print("}");
+        print("steps [");
+        print("witness [");
     }
     if exhaustive && certificate == 0 {
         let json = arg(5);

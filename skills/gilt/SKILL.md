@@ -925,12 +925,12 @@ Runtime checks remain.
   query and checks one admitted input in the source interpreter. It trusts
   the inline translation. Both commands work without Z3 and accept at most
   12 parameters. Read `limits` for the query and certificate byte budgets.
-- The standalone compiler can replay the canonical `boolean-split-v1`
+- The standalone compiler can replay the `boolean-split-v1`
   output of `--generate` with `sha256sum` on PATH. Set
   `GILT_REPLAY_PRODUCER_SHA256` to the independently reviewed digest of
-  the generating compiler. Keep the original field order and witness.
-  The checker reconstructs the queries, checks every Boolean input
-  against the source and compares the complete split sequence. A replay
+  the generating compiler. The checker matches both queries to the source
+  translation, accepts any witness that satisfies the source preconditions
+  and admission query, and checks the violation query at every split leaf. A replay
   leaves `proof`, `execution` and `translation_validation` at `not_run`.
 - For a single call-free Boolean function, add `--require-replay proof.json`
   to `gilt build`. The Rust compiler still requires Z3 and reruns the

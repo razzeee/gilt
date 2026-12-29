@@ -586,9 +586,10 @@ export GILT_REPLAY_PRODUCER_SHA256
 gilt obligation flag.gilt --function flag --baseline review.json --replay flag.cert --json
 ```
 
-Standalone replay reconstructs the two queries, checks each Boolean input
-against the source and compares the witness and all split steps. It expects
-the field order and first admitted witness that `--generate` writes.
+Standalone replay checks that both recorded queries match the source translation.
+The witness must satisfy the source preconditions and the admission query.
+The checker verifies every split and evaluates the violation query at each
+leaf. JSON field order does not matter.
 `certificate_replay: "passed"` covers the named function. Solver proof,
 executable execution and translation validation remain `not_run`.
 
