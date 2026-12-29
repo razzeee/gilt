@@ -221,7 +221,7 @@ impl Program<'_> {
                 self.record_argument(index, span);
                 self.words.extend([ARG, 0]);
             }
-            Expr::Binary(op, lhs, rhs) => {
+            Expr::Binary(op, lhs, rhs, _) => {
                 self.expr(lhs, at)?;
                 if matches!(op.as_str(), "&&" | "||") {
                     let skip = self.words.len() as u64;

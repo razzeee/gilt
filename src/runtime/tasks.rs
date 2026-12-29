@@ -862,12 +862,13 @@ impl Parser<'_> {
     }
 
     pub(super) fn scoped_get(&mut self) -> Parsed<(String, Step)> {
-        if !self.imports.contains(&"std.v1.http") {
+        if !self.services.imports.contains(&"std.v1.http") {
             return Err(self.error("declare `import std.v1.http;` at the start of the program"));
         }
-        self.streams
+        self.services
+            .transfers
             .entry("http")
-            .or_insert(self.tokens[self.i].start);
+            .or_insert((self.tokens[self.i].start, "http"));
         self.i += 2;
         if self.peek() != "get" {
             return Err(self.error("expected `http.get`"));

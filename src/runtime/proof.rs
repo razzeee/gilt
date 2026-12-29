@@ -149,8 +149,8 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
     let mut report = serde_json::json!({"status":"passed","loops":p.loops,"obligations":p.goals.len(),
         "u64_arguments":p.args.keys().collect::<Vec<_>>(),"query_sha256":baseline::hash(&p.query),
         "properties":["array-bounds","u64-arithmetic","assertions","loop-termination"]});
-    if !program.imports.is_empty() {
-        report["imports"] = program.imports.as_slice().into();
+    if !program.services.imports.is_empty() {
+        report["imports"] = program.services.imports.as_slice().into();
         report["required_services"] = program.required_services().into();
     }
     Ok(report)
@@ -345,7 +345,7 @@ impl Proof {
                 self.at,
                 "only numeric arguments are supported in verified programs",
             )),
-            Expr::Binary(op, l, r) => {
+            Expr::Binary(op, l, r, span) => {
                 let a = self.eval(s, l)?;
                 if op == "wrapping_add" {
                     let b = self.eval(s, r)?;
@@ -378,15 +378,23 @@ impl Proof {
                 match smt {
                     "+" | "-" | "*" => {
                         let v = self.bind("Int", &term);
-                        self.check(
+                        self.goal(
                             s,
                             &format!("(and (<= 0 {v}) (<= {v} {MAX}))"),
                             "arithmetic stays in u64 range",
+                            false,
+                            span.clone(),
                         );
                         Ok(v)
                     }
                     "div" | "mod" => {
-                        self.check(s, &format!("(> {b} 0)"), "nonzero divisor");
+                        self.goal(
+                            s,
+                            &format!("(> {b} 0)"),
+                            "nonzero divisor",
+                            false,
+                            span.clone(),
+                        );
                         Ok(self.bind("Int", &term))
                     }
                     _ => Ok(self.bind("Int", &format!("(ite {term} 1 0)"))),
@@ -663,22 +671,12 @@ impl Proof {
                         "task scopes are outside the verified numeric subset",
                     ));
                 }
-                Step::Stream => {
-                    return Err(diagnostic(
-                        *at,
-                        "stream transfers are outside the verified numeric subset",
-                    ));
-                }
-                Step::Clock => {
-                    return Err(diagnostic(
-                        *at,
-                        "clock readings are outside the verified numeric subset",
-                    ));
-                }
-                Step::FileOutput => {
-                    return Err(diagnostic(
-                        *at,
-                        "file output is outside the verified numeric subset",
+                Step::Service(label, span) => {
+                    return Err(Diagnostic::new(
+                        "runtime-proof",
+                        format!("{label} outside the verified numeric subset"),
+                        span.start,
+                        span.end,
                     ));
                 }
                 Step::File | Step::Lines(..) => {

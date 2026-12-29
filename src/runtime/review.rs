@@ -32,7 +32,7 @@ impl Selection {
                 needed.extend(self.roots_of(name));
                 self.inputs(index, needed);
             }
-            Expr::Binary(_, left, right) => {
+            Expr::Binary(_, left, right, _) => {
                 self.inputs(left, needed);
                 self.inputs(right, needed);
             }

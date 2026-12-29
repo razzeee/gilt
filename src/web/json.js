@@ -24,6 +24,7 @@ function jsonDecoder(name, fields) {
       }
     }
     let at = 0;
+    let remaining = 64 * 1048576;
     function space() {
       while (/[ \t\r\n]/.test(text[at])) at++;
     }
@@ -67,10 +68,17 @@ function jsonDecoder(name, fields) {
       if (type === 'list') {
         if (!take('[')) fail(path, type, 'expected list');
         const items = [];
+        let capacity = 0;
         if (!take(']')) {
           do {
             const item = `${path}[${items.length}]`;
             if (items.length >= limit) fail(item, 'record', 'item limit exceeded');
+            if (items.length === capacity) {
+              const next = Math.min(limit, capacity ? 2 * capacity : 1);
+              remaining -= (capacity ? 0 : 16) + (next - capacity) * fields.size * 48;
+              if (remaining < 0) fail(item, 'record', 'allocation limit');
+              capacity = next;
+            }
             items.push(record(fields, item));
           } while (take(','));
           if (!take(']')) fail(path, type, 'expected end of list');
@@ -112,8 +120,7 @@ function jsonDecoder(name, fields) {
           const key = string(path, 'field name');
           const field = schema.get(key);
           if (!field) {
-            const location = key.length > 64 ? `@${start}:${at}` : JSON.stringify(key);
-            fail(`${path}[${location}]`, 'declared field', 'unknown field');
+            fail(`${path}[@${start}:${at}]`, 'declared field', 'unknown field');
           }
           const child = `${path}.${key}`;
           if (entries.has(key)) fail(child, field.type, 'duplicate field');
@@ -153,8 +160,6 @@ function jsonDecoder(name, fields) {
       for (const [index, key] of Reflect.ownKeys(record).entries()) {
         if (schema.has(key)) continue;
         if (typeof key !== 'string') fail(parent, 'declared field', 'unknown field');
-        if (key.length <= 64)
-          fail(`${parent}[${JSON.stringify(key)}]`, 'declared field', 'unknown field');
         let hash = 0x811c9dc5;
         for (let i = 0; i < key.length; i++)
           hash = Math.imul(hash ^ key.charCodeAt(i), 0x01000193);

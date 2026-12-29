@@ -32,7 +32,7 @@ fn arguments(values: &BTreeMap<String, Arguments>, expr: &Expr) -> Arguments {
         | Expr::Index(_, i, _)
         | Expr::BufferIndex(_, i)
         | Expr::Offset(i, ..) => arguments(values, i),
-        Expr::Binary(_, a, b) => {
+        Expr::Binary(_, a, b, _) => {
             let mut args = arguments(values, a);
             args.extend(arguments(values, b));
             args

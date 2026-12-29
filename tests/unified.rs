@@ -101,6 +101,11 @@ fn browser_json_rejects_malformed_declarations_before_emission() {
         assert!(error.contains("at byte"), "{bad}: {error}");
     }
     assert!(web::view_module(&program, "json decode = { id: u64 };", false).is_err());
+    let field = "a".repeat(254);
+    let schema = format!("json page = {{ rows: list(1, {{ {field}: bool }}) }};");
+    let error = web::native_json_module(&program, &schema).err().unwrap();
+    assert_eq!(&schema[error.start..error.end], field);
+    assert!(error.message.contains("page.rows.") && error.message.contains("253"));
     for unsupported in [
         "json page = { a:list(1,{b:list(1,{c:list(1,{d:list(1,{e:list(1,{id:u8})})})})}) };",
         "json hit = { id: u64 }; string join = concat;",
@@ -132,6 +137,12 @@ fn shared_json_uses_one_review_on_native_and_web() {
         json page = { rows: optional nullable list(3, {
             id: optional u64, title: optional nullable string(2), rank: optional u8, note: optional string,
             a: optional list(1, { b: list(1, { c: list(1, { n: u8 }) }) })
+        }) };
+        json wide = { rows: list(100000, {
+            a:optional bool,b:optional bool,c:optional bool,d:optional bool,
+            e:optional bool,f:optional bool,g:optional bool,h:optional bool,
+            i:optional bool,j:optional bool,k:optional bool,l:optional bool,
+            m:optional bool,n:optional bool,o:optional bool,p:optional bool
         }) };";
     fs::write(dir.join("record.gilt"), schema).unwrap();
     fs::write(
@@ -188,7 +199,7 @@ fn shared_json_uses_one_review_on_native_and_web() {
                 .unwrap();
         assert_eq!(
             manifest["runtime_only_json"],
-            serde_json::json!(["hit", "page"])
+            serde_json::json!(["hit", "page", "wide"])
         );
         assert_eq!(fs::read(dir.join("base")).unwrap(), trusted);
     }
@@ -211,14 +222,18 @@ fn shared_json_uses_one_review_on_native_and_web() {
     let native = Command::new(dir.join("caller")).output().unwrap();
     assert!(native.status.success(), "{native:?}");
     let web = browser::node(&dir.join("web")).arg(r#"
-        import {hit} from './program.mjs';
+        import {hit,wide} from './program.mjs';
         import assert from 'node:assert/strict';
+        const rows = n => '{"rows":[' + '{},'.repeat(n-1) + '{}]}';
+        assert.equal(wide(rows(65536)).rows.length,65536);
+        assert.throws(() => wide(rows(100000)), e =>
+          e.path === '$.rows[65536]' && e.reason === 'allocation limit');
         const record = hit(String.raw`{"title":"東🦊\u0000\n","active":true,"rank":255,"id":"18446744073709551615"}`);
         assert.equal(record.id, 18446744073709551615n);
         assert.equal(hit.encode(record), String.raw`{"active":true,"id":"18446744073709551615","rank":255,"title":"東🦊\u0000\n"}`);
         const prefix = 'private'.repeat(100);
         const paths = new Set();
-        for (const key of [prefix + 'A', prefix + 'B']) {
+        for (const key of [prefix + 'A', prefix + 'B', 'private']) {
           assert.throws(() => hit.encode({...record, [key]: 'secret'}), e => {
             assert.equal(e.reason, 'unknown field');
             assert.equal(e.expected, 'declared field');
@@ -228,7 +243,7 @@ fn shared_json_uses_one_review_on_native_and_web() {
             return true;
           });
         }
-        assert.equal(paths.size, 2);
+        assert.equal(paths.size, 3);
         const sparse = '{"active":false,"id":"0","title":null}';
         assert.equal(hit.encode(hit(sparse)), sparse);
         for (const [text, path] of [
@@ -239,7 +254,7 @@ fn shared_json_uses_one_review_on_native_and_web() {
           ['{"rank":256}', '$.rank'],
           ['{"rank":null}', '$.rank'],
           ['{"active":false,"id":"0"}', '$.title'],
-          ['{"other":"secret"}', '$["other"]'],
+          ['{"other":"secret"}', '$[@1:8]'],
           ['{"active":false}', '$.id']
         ]) assert.throws(() => hit(text), e => e.path === path && !String(e).includes('secret'));
     "#).output().unwrap();

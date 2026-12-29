@@ -578,7 +578,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\nAdditional gates:\n  gilt samples <file> [--json]  (examples only)\n  gilt native-check <file> --out <new-directory>\n  gilt validate-translation <source> <executable>  Check Linux x86-64 direct results and traps or linked LLVM comparisons for all 256 byte inputs, direct guarded u64 arithmetic with Z3, or direct tagged returns\n  gilt store <existing-directory> init <sender> <recipient>\n  gilt store <existing-directory> read\n  gilt store <existing-directory> transfer <id> <amount> <true|false>"
         );
         println!(
-            "\n  gilt --cli-version 2 build [path] [--baseline FILE] [--target TARGET] --out DIRECTORY [--json|--jsonl]  File builds require --baseline\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
+            "\n  gilt --cli-version 2 build [path] [--baseline FILE] [--target TARGET] --out DIRECTORY [--json|--jsonl]  File builds require --baseline\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--review <trusted-build.json>] [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         println!(
             "  gilt runtime <source> --emit sharedlib --out <new-directory>  Linux x86-64 ABI v2, runtime checks only"
@@ -652,6 +652,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         let file = args.get(1).ok_or("expected runtime SOURCE")?;
         let mut flags = args[2..].iter();
         let mut emit = None;
+        let mut review = None;
         let (mut verify, mut baseline, mut out, mut backend) = (false, None, None, None);
         while let Some(flag) = flags.next() {
             let mut value = || {
@@ -669,6 +670,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
                     })
                 }
                 "--baseline" if baseline.is_none() => baseline = Some(value()?),
+                "--review" if review.is_none() => review = Some(value()?),
                 "--out" if out.is_none() => out = Some(value()?),
                 "--backend" if backend.is_none() => {
                     backend = Some(match value()?.as_str() {
@@ -679,6 +681,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
                 }
                 _ => return Err(format!("unexpected runtime option {flag}").into()),
             }
+        }
+        if review.is_some() && (emit.is_some() || out.is_none()) {
+            return Err("runtime --review requires a native executable build".into());
         }
         if baseline.is_some() && !verify {
             return Err("runtime --baseline requires --verify".into());
@@ -698,7 +703,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             return Ok(false);
         };
         if let Some(target) = emit.or((backend == Some(true)).then_some("direct"))
-            && let Some(d) = gilt::runtime::unsupported_output(&source, target)
+            && let Some(d) = gilt::runtime::unsupported_services(&source, target)
         {
             show_diagnostic(file, &source, &d, "error");
             return Ok(false);
@@ -755,7 +760,13 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             }
         };
         if let Some(out) = out {
-            build::runtime(&source, program, Path::new(out), backend.unwrap_or(false))?;
+            build::runtime(
+                &source,
+                program,
+                Path::new(out),
+                backend.unwrap_or(false),
+                review.map(Path::new),
+            )?;
         } else {
             println!("{}", serde_json::to_string(&program.proof)?);
         }

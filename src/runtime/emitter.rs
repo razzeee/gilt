@@ -195,7 +195,7 @@ impl Emitter<'_> {
                 .args
                 .get(self.value(index)?.checked_sub(1)? as usize)
                 .copied(),
-            Expr::Binary(op, lhs, rhs) => {
+            Expr::Binary(op, lhs, rhs, _) => {
                 let a = self.value(lhs)?;
                 match op.as_str() {
                     "&&" => return Some(u64::from(a != 0 && self.value(rhs)? != 0)),
@@ -258,7 +258,7 @@ impl Emitter<'_> {
                         self.run(no)?;
                     }
                 }
-                Step::Loop(Expr::Binary(op, lhs, _), _, _, body)
+                Step::Loop(Expr::Binary(op, lhs, _, _), _, _, body)
                     if op == "<"
                         && matches!(lhs.as_ref(), Expr::Var(name) if name == "cursor")
                         && self.emit_functions(body)? => {}

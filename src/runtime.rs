@@ -26,7 +26,7 @@ enum Expr {
     Offset(Box<Expr>, String, Box<IndexSite>),
     Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
-    Binary(String, Box<Expr>, Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>, std::ops::Range<usize>),
     Length,
     Json(String),
 }
@@ -132,7 +132,7 @@ impl Expr {
             Self::Call(op, a, Some(text)) => write!(f, "{op}({},{})", nested(a), c_string(text)),
             Self::Length => f.write_str("length"),
             Self::Json(field) => write!(f, "((U)doc.{field})"),
-            Self::Binary(op, lhs, rhs) => {
+            Self::Binary(op, lhs, rhs, _) => {
                 let (lhs, rhs) = (nested(lhs), nested(rhs));
                 match op.as_str() {
                     "+" => write!(f, "add({lhs},{rhs})"),
@@ -147,13 +147,19 @@ impl Expr {
     }
 }
 
-struct Block {
+#[derive(Default)]
+struct Services {
     imports: Vec<&'static str>,
-    streams: BTreeMap<&'static str, usize>,
-    helpers: Vec<Block>,
-    output_call: Option<usize>,
+    legacy: BTreeSet<&'static str>,
+    transfers: BTreeMap<&'static str, (usize, &'static str)>,
     clock_call: Option<usize>,
     list_io: Option<(usize, usize)>,
+}
+
+struct Block {
+    services: Services,
+    helpers: Vec<Block>,
+    output_call: Option<(usize, bool)>,
     code: String,
     steps: Vec<(usize, Step)>,
 }
@@ -165,7 +171,7 @@ struct Invariant {
 }
 
 enum Step {
-    Stream,
+    Service(&'static str, std::ops::Range<usize>),
     Call(usize),
     Return,
     Init(String, Expr),
@@ -181,8 +187,6 @@ enum Step {
     EmitByte(Expr),
     Lines(u64, Block),
     File,
-    FileOutput,
-    Clock,
     Task,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
@@ -515,16 +519,13 @@ enum StdinFormat {
 }
 
 struct Parser<'a> {
-    imports: Vec<&'static str>,
+    services: Services,
     stdin_format: Option<StdinFormat>,
-    streams: BTreeMap<&'static str, usize>,
     transfers: BTreeMap<String, &'static str>,
     helper_ids: BTreeMap<String, usize>,
     helpers: Vec<Block>,
     in_helper: bool,
-    output_call: Option<usize>,
-    clock_call: Option<usize>,
-    list_io: Option<(usize, usize)>,
+    output_call: Option<(usize, bool)>,
     wall_clock: bool,
     monotonic_clock: bool,
     serial_http: bool,
@@ -582,8 +583,14 @@ pub struct Compilation {
 
 impl Block {
     fn required_services(&self) -> Vec<&'static str> {
-        let mut services = self.streams.keys().copied().collect::<BTreeSet<_>>();
-        if self.clock_call.is_some() {
+        let mut services = self
+            .services
+            .transfers
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        services.extend(self.services.legacy.iter().copied());
+        if self.services.clock_call.is_some() {
             services.insert("clock");
         }
         if self.output_call.is_some() {
@@ -592,14 +599,7 @@ impl Block {
         services.into_iter().collect()
     }
     fn check_service_target(&self, target: &str) -> Parsed<()> {
-        if let Some((&service, &at)) = self.streams.iter().min_by_key(|(_, at)| **at) {
-            let module = if service.starts_with("file_") {
-                "file"
-            } else if service == "http" {
-                "http"
-            } else {
-                "stream"
-            };
+        if let Some(&(at, module)) = self.services.transfers.values().min() {
             return Err(Diagnostic::new(
                 "runtime-target",
                 format!("`{target}` cannot use std.v1.{module}; use the native C backend"),
@@ -607,7 +607,7 @@ impl Block {
                 at + module.len(),
             ));
         }
-        if let Some((start, end)) = self.list_io {
+        if let Some((start, end)) = self.services.list_io {
             return Err(Diagnostic::new(
                 "runtime-target",
                 format!("`{target}` cannot exchange nested lists; use the native C backend"),
@@ -615,7 +615,7 @@ impl Block {
                 end,
             ));
         }
-        if let Some(at) = self.clock_call {
+        if let Some(at) = self.services.clock_call {
             return Err(Diagnostic::new(
                 "runtime-target",
                 format!("`{target}` cannot use std.v1.clock; use the native C backend"),
@@ -623,13 +623,9 @@ impl Block {
                 at + "clock".len(),
             ));
         }
-        if let Some(at) = self.output_call {
+        if let Some((at, helper)) = self.output_call {
             let message = if target == "direct" {
-                if !self
-                    .helpers
-                    .iter()
-                    .any(|helper| helper.output_call == Some(at))
-                {
+                if !helper {
                     return Ok(());
                 }
                 "`direct` cannot call runtime helpers; use the native C backend".to_owned()
@@ -649,15 +645,10 @@ impl Block {
     }
 }
 
-pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
-    if target == "c"
-        || !(source.contains("output")
-            || source.contains("clock")
-            || source.contains("stream")
-            || source.contains("file")
-            || source.contains("http")
-            || source.contains("_lists"))
-    {
+pub use unsupported_services as unsupported_output;
+
+pub fn unsupported_services(source: &str, target: &str) -> Option<Diagnostic> {
+    if target == "c" || !source.contains("program") {
         return None;
     }
     parse(source).ok()?.check_service_target(target).err()
@@ -673,7 +664,7 @@ pub fn compile(source: &str, verify: bool, reviewed: Option<&str>) -> Parsed<Com
     Ok(Compilation {
         required_services: program.required_services(),
         code: program.code,
-        imports: program.imports,
+        imports: program.services.imports,
         proof,
     })
 }
@@ -816,16 +807,13 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         .any(|t| matches!(t.text, "slice" | "buffer" | "bytes"))
         && tokens.iter().any(|t| t.text == "arg");
     Parser {
-        imports: Vec::new(),
-        streams: BTreeMap::new(),
+        services: Services::default(),
         stdin_format: None,
         transfers: BTreeMap::new(),
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
         in_helper: false,
         output_call: None,
-        clock_call: None,
-        list_io: None,
         wall_clock: false,
         monotonic_clock: false,
         serial_http: false,
@@ -872,12 +860,12 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
 fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
-    let http = body.streams.contains_key("http");
+    let http = body.services.transfers.contains_key("http");
     if http
         || p.uses_json
         || !p.helpers.is_empty()
         || p.tasks.used
-        || p.list_io.is_some()
+        || body.services.list_io.is_some()
         || !p.string_keys.is_empty()
     {
         let mut definitions = String::new();
@@ -887,7 +875,7 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
         if !p.string_keys.is_empty() {
             definitions += &lists::string_key_table(&p.string_keys);
         }
-        if p.list_io.is_some() {
+        if body.services.list_io.is_some() {
             runtime.insert_str(0, "#define GILT_LIST_IO\n");
             definitions.push_str(include_str!("runtime/lists.c"));
         }
@@ -906,7 +894,10 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     if p.stdin_format == Some(StdinFormat::Utf8) {
         runtime.insert_str(0, "#define GILT_STREAM_UTF8\n");
     }
-    for service in body.streams.keys() {
+    if body.services.legacy.contains("stdin") {
+        runtime.insert_str(0, "#define GILT_LIST_STDIN\n");
+    }
+    for service in body.services.transfers.keys() {
         runtime.insert_str(
             0,
             &format!("#define GILT_STREAM_{}\n", service.to_ascii_uppercase()),
@@ -1073,11 +1064,11 @@ impl Parser<'_> {
                 "http" => "std.v1.http",
                 _ => return Err(self.error(expected)),
             };
-            if self.imports.contains(&service) {
+            if self.services.imports.contains(&service) {
                 return Err(self.error("duplicate service import"));
             }
-            self.imports.push(service);
-            self.imports.sort_unstable();
+            self.services.imports.push(service);
+            self.services.imports.sort_unstable();
             self.i += 1;
             self.expect(";")?;
         }
@@ -1139,12 +1130,13 @@ impl Parser<'_> {
         self.bytes = outer_bytes;
         self.depth -= 1;
         Ok(Block {
-            imports: self.imports.clone(),
-            streams: self.streams.clone(),
+            services: if self.depth == 0 {
+                std::mem::take(&mut self.services)
+            } else {
+                Services::default()
+            },
             helpers: Vec::new(),
             output_call: self.output_call,
-            clock_call: self.clock_call,
-            list_io: self.list_io,
             code: code + "}",
             steps,
         })
@@ -1447,11 +1439,11 @@ if(refusal_{at}==STORAGE_OK) {{
         if let Some(id) = helper {
             self.i += 3;
             self.expect(";")?;
-            self.output_call = self.output_call.or(self.helpers[id].output_call);
+            self.output_call = self.helpers[id].output_call.or(self.output_call);
             return Ok((format!("helper_{id}(sink);"), Step::Call(id)));
         }
         if self.peek() == "output" && self.tokens[self.i + 1].text == "." {
-            if !self.imports.contains(&"std.v1.output") {
+            if !self.services.imports.contains(&"std.v1.output") {
                 return Err(
                     self.error("declare `import std.v1.output;` at the start of the program")
                 );
@@ -1460,9 +1452,19 @@ if(refusal_{at}==STORAGE_OK) {{
             if !matches!(self.peek(), "print" | "write") {
                 return Err(self.error("expected `output.print` or `output.write`"));
             }
-            self.output_call.get_or_insert(at);
+            self.output_call.get_or_insert((at, self.in_helper));
         } else if self.in_helper && !matches!(self.peek(), "assert" | "if") {
             return Err(self.error("expected output, assertion, if or a call to an earlier helper"));
+        } else if !self.services.imports.is_empty() {
+            match self.peek() {
+                "files" | "lines" | "matching" | "document" => {
+                    self.services.legacy.insert("file_read");
+                }
+                "print" | "write" | "hex" | "emit" | "path" | "json_emit" => {
+                    self.output_call.get_or_insert((at, false));
+                }
+                _ => {}
+            }
         }
         let op = self.peek().to_owned();
         if op == "record" && !self.vars.contains_key(&op) {
@@ -1476,8 +1478,13 @@ if(refusal_{at}==STORAGE_OK) {{
         {
             if op == "read_lists" {
                 self.select_stdin(StdinFormat::Bytes)?;
+                if !self.services.imports.is_empty() {
+                    self.services.legacy.insert("stdin");
+                }
+            } else if !self.services.imports.is_empty() {
+                self.output_call.get_or_insert((at, false));
             }
-            self.list_io.get_or_insert((at, at + op.len()));
+            self.services.list_io.get_or_insert((at, at + op.len()));
             return self.exchange_lists(&op, at);
         }
         if op == "scope" && matches!(self.tokens[self.i + 1].text, "{" | "(") {
@@ -1938,11 +1945,8 @@ if(refusal_{at}==STORAGE_OK) {{
                 )
             } else {
                 self.expect("=")?;
-                if matches!(self.peek(), "stream" | "file" | "http")
-                    && !self.vars.contains_key(self.peek())
-                    && self.tokens[self.i + 1].text == "."
-                {
-                    return self.stream_binding(name);
+                if self.transfer_call() {
+                    return self.transfer_binding(name);
                 }
                 if matches!(self.peek(), "join" | "poll" | "receive")
                     && self.tokens[self.i + 1].text == "("
@@ -2620,25 +2624,21 @@ if(refusal_{at}==STORAGE_OK) {{
         Ok(name)
     }
     fn clock_binding(&mut self, name: String) -> Parsed<(String, Step)> {
-        if !self.imports.contains(&"std.v1.clock") {
+        if !self.services.imports.contains(&"std.v1.clock") {
             return Err(self.error("declare `import std.v1.clock;` at the start of the program"));
         }
-        self.clock_call.get_or_insert(self.tokens[self.i].start);
+        let at = self.tokens[self.i].start;
+        self.services.clock_call.get_or_insert(at);
         self.i += 2;
-        let op = self.peek().to_owned();
-        if !matches!(
-            op.as_str(),
-            "wall_ns" | "monotonic_ns" | "deadline_ns" | "remaining_ns"
-        ) {
-            return Err(
-                self.error("expected `wall_ns`, `monotonic_ns`, `deadline_ns` or `remaining_ns`")
-            );
+        let op = self.tokens[self.i];
+        if op.text.is_empty() {
+            return Err(self.error("expected a clock operation"));
         }
-        self.wall_clock |= op == "wall_ns";
-        self.monotonic_clock |= op != "wall_ns";
         self.i += 1;
         self.expect("(")?;
-        let call = match op.as_str() {
+        self.wall_clock |= op.text == "wall_ns";
+        self.monotonic_clock |= op.text != "wall_ns";
+        let call = match op.text {
             "wall_ns" => "clock_ns(CLOCK_REALTIME)".to_owned(),
             "monotonic_ns" => "clock_ns(CLOCK_MONOTONIC)".to_owned(),
             "deadline_ns" => {
@@ -2646,13 +2646,24 @@ if(refusal_{at}==STORAGE_OK) {{
                 self.deadlines.insert(name.clone());
                 format!("deadline_ns({duration})")
             }
-            _ => format!("remaining_ns(v_{})", self.deadline_name()?),
+            "remaining_ns" => format!("remaining_ns(v_{})", self.deadline_name()?),
+            _ => {
+                return Err(Diagnostic::new(
+                    "runtime",
+                    "expected `wall_ns`, `monotonic_ns`, `deadline_ns` or `remaining_ns`",
+                    op.start,
+                    op.start + op.text.len(),
+                ));
+            }
         };
         self.expect(")")?;
         self.expect(";")?;
         let code = format!("U v_{name}={call};");
         self.vars.insert(name, 0);
-        Ok((code, Step::Clock))
+        Ok((
+            code,
+            Step::Service("clock readings are", at..self.tokens[self.i - 2].start + 1),
+        ))
     }
     fn select_stdin(&mut self, format: StdinFormat) -> Parsed<()> {
         if self.stdin_format.is_some_and(|previous| previous != format) {
@@ -2663,14 +2674,19 @@ if(refusal_{at}==STORAGE_OK) {{
         self.stdin_format = Some(format);
         Ok(())
     }
-    fn stream_binding(&mut self, name: String) -> Parsed<(String, Step)> {
+    fn transfer_call(&self) -> bool {
+        matches!(self.peek(), "stream" | "file" | "http")
+            && !self.vars.contains_key(self.peek())
+            && self.tokens[self.i + 1].text == "."
+    }
+    fn transfer_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         let file = self.peek() == "file";
         let (module, import) = match self.peek() {
             "file" => ("file", "std.v1.file"),
             "http" => ("http", "std.v1.http"),
             _ => ("stream", "std.v1.stream"),
         };
-        if !self.imports.contains(&import) {
+        if !self.services.imports.contains(&import) {
             return Err(self.error(&format!(
                 "declare `import {import};` at the start of the program"
             )));
@@ -2686,11 +2702,13 @@ if(refusal_{at}==STORAGE_OK) {{
         let service = match op.as_str() {
             "get" if module == "http" => "http",
             _ if module == "http" => return Err(self.error("expected `http.get`")),
-            "read" if file => "file_read",
+            "read" | "read_at" if file => "file_read",
             "create" if file => "file_create",
             "replace" if file => "file_replace",
             _ if file => {
-                return Err(self.error("expected `file.read`, `file.create` or `file.replace`"));
+                return Err(self.error(
+                    "expected `file.read`, `file.read_at`, `file.create` or `file.replace`",
+                ));
             }
             "read" | "read_utf8" | "close_input" => "stdin",
             "write" | "flush" | "close" => "stdout",
@@ -2704,7 +2722,10 @@ if(refusal_{at}==STORAGE_OK) {{
             self.select_stdin(StdinFormat::Bytes)?;
         }
         self.i += 1;
-        self.streams.entry(service).or_insert(at);
+        self.services
+            .transfers
+            .entry(service)
+            .or_insert((at, module));
         self.expect("(")?;
         let call = if op.starts_with("close") {
             format!("stream_close({service})")
@@ -2742,7 +2763,7 @@ if(refusal_{at}==STORAGE_OK) {{
             if !self.bytes.contains(&data) {
                 return Err(self.error("expected a fixed bytes array"));
             }
-            let access = if matches!(op.as_str(), "read" | "get") {
+            let access = if matches!(op.as_str(), "read" | "read_at" | "get") {
                 Access::Write
             } else {
                 Access::Read
@@ -2765,8 +2786,14 @@ if(refusal_{at}==STORAGE_OK) {{
                         format!("http_get({args},{headers},{connect_ms},v_{end})")
                     }
                     "read" => format!("file_read({args})"),
+                    "read_at" => {
+                        self.expect(",")?;
+                        let limit = self.expr(1)?;
+                        format!("file_input({args},{limit},0)")
+                    }
                     "create" => format!("file_output({args},0)"),
-                    _ => format!("file_output({args},1)"),
+                    "replace" => format!("file_output({args},1)"),
+                    _ => unreachable!(),
                 }
             } else {
                 self.expect(",")?;
@@ -2779,11 +2806,12 @@ if(refusal_{at}==STORAGE_OK) {{
         self.vars.insert(name.clone(), 0);
         self.transfers
             .insert(name.clone(), if utf8 { "utf8" } else { module });
-        let step = match service {
-            "file_read" => Step::File,
-            "file_create" | "file_replace" => Step::FileOutput,
-            _ => Step::Stream,
+        let label = match service {
+            "file_read" => "file input is",
+            "file_create" | "file_replace" => "file output is",
+            _ => "stream transfers are",
         };
+        let step = Step::Service(label, at..self.tokens[self.i - 2].start + 1);
         let ty = if module == "http" {
             "HttpResult"
         } else {
@@ -2792,6 +2820,7 @@ if(refusal_{at}==STORAGE_OK) {{
         Ok((format!("{ty} v_{name}={call};"), step))
     }
     fn atom(&mut self) -> Parsed<Expr> {
+        let atom_start = self.tokens[self.i].start;
         if let Some(&module) = self.transfers.get(self.peek())
             && self.vars.contains_key(self.peek())
         {
@@ -2830,10 +2859,7 @@ if(refusal_{at}==STORAGE_OK) {{
             self.i += 1;
             return Ok(Expr::Transfer(name, field));
         }
-        if matches!(self.peek(), "stream" | "file" | "http")
-            && !self.vars.contains_key(self.peek())
-            && self.tokens[self.i + 1].text == "."
-        {
+        if self.transfer_call() {
             return Err(self.error(&format!(
                 "bind a {} outcome with `let` before using it in a pure expression",
                 self.peek()
@@ -2878,6 +2904,7 @@ if(refusal_{at}==STORAGE_OK) {{
                     "/".into(),
                     Box::new(Expr::BufferSize(name, "cap")),
                     Box::new(Expr::Number(self.records[&collection.element].size as u64)),
+                    atom_start..self.tokens[self.i - 1].start + 1,
                 ));
             }
             return Ok(Expr::BufferSize(
@@ -2908,7 +2935,12 @@ if(refusal_{at}==STORAGE_OK) {{
             self.expect(",")?;
             let b = self.expr(1)?;
             self.expect(")")?;
-            return Ok(Expr::Binary(op, Box::new(a), Box::new(b)));
+            return Ok(Expr::Binary(
+                op,
+                Box::new(a),
+                Box::new(b),
+                atom_start..self.tokens[self.i - 1].start + 1,
+            ));
         }
         if self.eat("length") {
             return Ok(Expr::Length);
@@ -2982,7 +3014,13 @@ if(refusal_{at}==STORAGE_OK) {{
             let op = op.to_owned();
             self.i += 1;
             let rhs = self.expr(prec + 1)?;
-            lhs = Expr::Binary(op, Box::new(lhs), Box::new(rhs));
+            let last = self.tokens[self.i - 1];
+            lhs = Expr::Binary(
+                op,
+                Box::new(lhs),
+                Box::new(rhs),
+                self.tokens[start].start..last.start + last.text.len(),
+            );
         }
         self.depth -= 1;
         Ok(lhs)
