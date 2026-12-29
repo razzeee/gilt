@@ -106,15 +106,27 @@ def web_caller(role):
             f"if(typeof y!=='{kind}')throw Error('wrong byte ABI');console.log(String(y))}}"]
 
 
-def pinned_consumer(out, env):
-    argv = web_caller("production")
+def run_consumer(out, env, argv, data, timeout):
     try:
-        result = subprocess.run(argv, cwd=out, env=env, input="", text=True, capture_output=True, timeout=30)
+        result = subprocess.run(argv, cwd=out, env=env, input=data, text=True, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
         return {"argv": argv, "exit": None, "error": str(error),
                 "stdout": (getattr(error, "stdout", None) or b"").decode(errors="backslashreplace"),
                 "stderr": (getattr(error, "stderr", None) or b"").decode(errors="backslashreplace")}
     return {"argv": argv, "exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+
+class ConsumerFailure(ValueError):
+    def __init__(self, target, result, data, timeout):
+        super().__init__(f"{target} execution failed ({result['exit']}): {result['stderr']}")
+        self.details = dict(result, target=target, stdin=data, timeout=timeout)
+
+
+def checked_output(out, target, env, args, data, timeout):
+    result = run_consumer(out, env, args, data, timeout)
+    if result["exit"] != 0 or result["stderr"]:
+        raise ConsumerFailure(target, result, data, timeout)
+    return result["stdout"]
 
 
 def execute(out, target, env, role="installed"):
@@ -129,10 +141,7 @@ def execute(out, target, env, role="installed"):
                   "for(let i=0;i<256;i++) console.log(instance.exports.identity(i))")
         args = ["node", "--input-type=module", "-e", script]
         data = ""
-    result = subprocess.run(args, cwd=out, env=env, input=data, text=True, capture_output=True, timeout=30)
-    if result.returncode or result.stderr:
-        raise ValueError(f"{target} execution failed ({result.returncode}): {result.stderr}")
-    return result.stdout
+    return checked_output(out, target, env, args, data, 30)
 
 
 def stage_digest(stage):
@@ -151,21 +160,27 @@ def observe(root, case, env, role="installed", boolean=None):
     digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                for path in out.iterdir() if path.name != "build.json"}
     evidence = {}
+    results = {}
     if case.pinned_web:
-        evidence["pinned_consumer"] = pinned_consumer(out, env)
-    if boolean:
-        results = {target: boolean(out, target, env) for target in case.targets}
-    elif case.command.startswith("runtime "):
-        results = {}
+        evidence["pinned_consumer"] = run_consumer(out, env, web_caller("production"), "", 30)
+    if case.command.startswith("runtime "):
         for value in ("0", "254", "255"):
             result = subprocess.run(["./program", value], cwd=out, env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True, timeout=5)
             results[value] = [result.returncode, result.stdout, result.stderr]
     else:
-        results = {target: execute(out, target, env, role) for target in case.targets
-                   if not (case.pinned_web and role == "production" and target == "web")}
-        if case.pinned_web and role == "production":
-            results["web"] = evidence["pinned_consumer"]["stdout"]
+        for target in case.targets:
+            try:
+                if boolean:
+                    results[target] = boolean(out, target, env)
+                elif case.pinned_web and role == "production" and target == "web":
+                    results[target] = evidence["pinned_consumer"]["stdout"]
+                else:
+                    results[target] = execute(out, target, env, role)
+            except ConsumerFailure as error:
+                evidence["error"] = str(error)
+                evidence["failed_consumer"] = dict(error.details, cwd=str(out.relative_to(root)))
+                break
     unchanged = all((root / name).read_bytes() == text.encode() for name, text in case.files.items())
     return dict(manifest=manifest, digests=digests, results=results, unchanged=unchanged, **evidence)
 

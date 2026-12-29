@@ -3570,6 +3570,33 @@ else printf 'sat\\nsat\\n'; fi
         self.assertTrue(issue["expression"])
         self.assertIsNone(issue["counterexample"])
 
+    def test_model_error_after_unknown_keeps_the_solver_answer(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {0}")
+        solver = self.work / "solver"
+        solver.write_text("""#!/bin/sh
+if [ "$1" = -version ]; then echo 'Z3 version fixture'
+elif grep -q get-value; then
+    printf 'sat\\n%s\\n(error "line 12 column 15: model is not available")\\n' "$ANSWER"
+    exit "$STATUS"
+else printf 'sat\\nsat\\n'; fi
+""")
+        solver.chmod(0o700)
+        for args, code in [(("verify",), 3), (("prove", self.source), 1)]:
+            for answer, status, reason in [("unknown", 1, "solver returned unknown"),
+                                           ("sat", 1, "solver failed"), ("unknown", 124, "solver timeout")]:
+                with self.subTest(args=args, answer=answer, status=status):
+                    env = dict(os.environ, GILT_Z3=str(solver), ANSWER=answer, STATUS=str(status))
+                    result = run(self.tool, *args, "--json", env=env, cwd=self.work)
+                    self.assertEqual(result.returncode, code, result)
+                    report = json.loads(result.stdout)
+                    issue, = ([r["diagnostic"] for r in report["results"] if "diagnostic" in r]
+                              if code == 3 else report["diagnostics"])
+                    self.assertEqual(issue["code"], "proof-inconclusive")
+                    self.assertIn(reason, issue["message"])
+                    self.assertTrue(issue["expression"])
+                    self.assertIsNone(issue.get("counterexample"))
+
     def test_project_verify_incomplete(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         solver = self.work / "solver"

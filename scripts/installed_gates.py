@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
 import installed_builds as builds
 
@@ -106,29 +105,32 @@ def run_boolean(out, target, env):
                 "import {identity} from './program.mjs';for(const x of [false,true]){"
                 "const y=identity(x);if(typeof y!=='boolean')throw Error();console.log(+y)}"]
         data = ""
-    result = subprocess.run(args, cwd=out, env=env, input=data, text=True, capture_output=True, timeout=10)
-    if result.returncode or result.stderr:
-        raise ValueError(f"{target}: {result.stderr}")
-    return result.stdout
+    return builds.checked_output(out, target, env, args, data, 10)
 
 
-def faulty_emitter(tool, root):
+def faulty_emitter(tool, root, inputs):
     stage = root / "faulty"
     stage.mkdir()
+    inputs["stage_copies"] = {}
     for path in Path(tool).parent.iterdir():
-        if path.is_file() and path.name not in ("elf", "gilt"):
-            shutil.copy(path, stage / path.name)
+        if path.is_file() and path.name != "gilt":
+            target = stage / ("elf.original" if path.name == "elf" else path.name)
+            shutil.copy(path, target)
+            inputs["stage_copies"][str(target.relative_to(root))] = path.name
     emitter = stage / "elf"
-    emitter.write_text(f"""#!{sys.executable}
+    emitter.write_text("""#!/usr/bin/env python3
+from pathlib import Path
 import subprocess, sys
-image = subprocess.check_output([{str(Path(tool).with_name("elf"))!r}, *sys.argv[1:]], close_fds=False)
+image = subprocess.check_output([Path(__file__).with_name("elf.original"), *sys.argv[1:]], close_fds=False)
 instruction = bytes.fromhex("b8 d5 00 00 00")
 if image.count(instruction) != 1:
     sys.exit(2)
 sys.stdout.buffer.write(image.replace(instruction, bytes.fromhex("b8 d4 00 00 00")))
 """)
     emitter.chmod(0o700)
-    return str(stage / Path(tool).name)
+    inputs["files"]["faulty/elf"] = emitter.read_text()
+    inputs["modes"] = {"faulty/elf": 0o700}
+    return "./faulty/" + Path(tool).name
 
 
 def fault_control(tool, root, env):

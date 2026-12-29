@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -157,6 +158,48 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
                "stderr": "gilt: translation validation failed\n{}\n"}
         self.assertFalse(comparison.installed_workflows.matches([row], [fault]))
 
+    def test_translation_fault_inputs_replay_after_workspace_removal(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["build FILE --require-translation-validation"][1]
+        fault = next(step for step in steps if step.outcome == "fault")
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work)
+            tool = stage / "gilt-driver"
+            tool.write_text("""#!/bin/sh
+if [ "$1" = build ]; then
+    mkdir original
+    "$(dirname "$0")/elf" > original/program
+fi
+""")
+            tool.chmod(0o700)
+            emitter = stage / "elf"
+            emitter.write_text("#!/bin/sh\nprintf 'image\\270\\325\\000\\000\\000'\n")
+            emitter.chmod(0o700)
+            for name in ("driver compiler scan pure lower scalar.h scalar.mjs scalar.smt2 baseline "
+                         "native_io.c runtime.c project samples response report projects").split():
+                (stage / name).touch()
+            for role in ("production", "installed"):
+                with self.subTest(role=role):
+                    row, = workflows.observe(tool, [fault], role, production=tool)
+                    inputs = json.loads(json.dumps(row["input"]))
+                    self.assertFalse(Path(inputs["env"]["HOME"]).exists())
+                    expected = bytes.fromhex("696d616765 b8 d4 00 00 00")
+                    if role == "production":
+                        self.assertEqual(base64.b64decode(inputs["files_base64"]["faulty"]), expected)
+                    else:
+                        self.assertEqual(row["argv"][0], "./faulty/gilt-driver")
+                        replay = stage / "replay/faulty"
+                        replay.mkdir(parents=True)
+                        for target, source in inputs["stage_copies"].items():
+                            path = replay.parent / target
+                            path.write_bytes((stage / source).read_bytes())
+                            path.chmod(0o700)
+                        replacement = replay / "elf"
+                        replacement.write_text(inputs["files"]["faulty/elf"])
+                        replacement.chmod(inputs["modes"]["faulty/elf"])
+                        emitter.unlink()
+                        self.assertEqual(subprocess.check_output([replacement], timeout=10), expected)
+
     def test_retirement_requires_observations_for_every_command(self):
         workflows = comparison.installed_workflows.reviewed()
         reviewed = {value[0] for value in comparison.REVIEWED.values()}
@@ -218,6 +261,36 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
                 module.write_text(f"export function identity(x) {{return {cast}(x)}}")
                 with self.assertRaises(ValueError):
                     comparison.installed_builds.execute(root, "web", None, role)
+
+    def test_failed_byte_consumer_keeps_earlier_results_and_replay_command(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("requires Node")
+        workflows = comparison.installed_workflows
+        case = workflows.reviewed()["build FILE --target TARGET ..."][1][-1]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            out = root / "app"
+            out.mkdir()
+            (out / "build.json").write_text("{}")
+            for name, value in case.files.items():
+                (root / name).write_text(value)
+            program = out / "program"
+            program.write_text("#!/bin/sh\necho native\n")
+            program.chmod(0o700)
+            (out / "program.mjs").write_text(
+                "export function identity(x){if(x===2){console.error('stopped');process.exit(7)}return x}")
+            row = comparison.installed_builds.observe(root, case, None)
+            self.assertEqual(row["results"], {"native": "native\n"})
+            self.assertEqual(row["pinned_consumer"]["exit"], 0)
+            failure = row["failed_consumer"]
+            self.assertEqual(failure["target"], "web")
+            self.assertEqual(failure["exit"], 7)
+            self.assertEqual(failure["stdout"], "0\n1\n")
+            self.assertEqual(failure["stderr"], "stopped\n")
+            replay = subprocess.run(failure["argv"], cwd=root / failure["cwd"], input=failure["stdin"],
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual((replay.returncode, replay.stdout, replay.stderr), (7, "0\n1\n", "stopped\n"))
 
     def test_promotion_uses_the_same_bigint_caller_for_both_modules(self):
         import shutil
