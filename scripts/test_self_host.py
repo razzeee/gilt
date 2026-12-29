@@ -5440,6 +5440,27 @@ test minimum { remainder(-128, -1) == 0 }
                 self.assertTrue((out / "program.wasm").is_file())
             self.check_transfer_exports(out, inputs, expected, [None, None, "eligible", "debit", "credit"])
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    @unittest.skipUnless(Path("/usr/bin/time").is_file(), "requires GNU time")
+    def test_proof_cache_costs(self):
+        result = run(sys.executable, ROOT / "scripts/check_proof_cache.py", self.tool, check=True)
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["cold_build"]["cache_hits"])
+        self.assertGreaterEqual(len(report["rechecks"]), 2)
+        for sample in [report["cold_build"], *report["rechecks"]]:
+            self.assertGreater(sample["elapsed_ns"], 0)
+            self.assertGreater(sample["peak_rss_kib"], 0)
+        for edit in report["rechecks"]:
+            self.assertGreater(edit["cache_hits"], 0)
+            self.assertLess(edit["cache_hits"], edit["solver_checks"])
+            self.assertEqual(edit["clean"]["cache_hits"], 0)
+        self.assertEqual(report["failures"], {
+            "source": {"x": "255"}, "dependency": {"x": "254"},
+            "project": {"x": "253"}, "reviewed": None, "tool": None, "options": None,
+            "example": None,
+        })
+
     def test_modular_contracts(self):
         weak = ("fn left() -> u8 ensures result <= 1; { 0 } "
                 "fn right() -> u8 ensures result <= 1; { 0 } "

@@ -276,6 +276,14 @@ against callee contracts. Add `--recheck edited.gilt` for a second revision.
 Only those two revisions share cached queries. Use the Rust compiler for
 other project commands, editor commands and `runtime --verify`.
 
+On Linux x86-64 with GNU time, run `python3 scripts/check_proof_cache.py second/gilt`.
+It checks the cold native build's source and baseline hashes, then compares
+modular proof reports and failure witnesses with clean runs. Each recheck
+includes the initial proof and the edit. The `clean` measurement covers the
+edited file alone. Times are in nanoseconds. Peak RSS is the largest process
+size in KiB reported by GNU time. The native build reports no hit count, so
+its `cache_hits` is `null`.
+
 Run the named examples without Node, Z3 or a native toolchain:
 
 ```sh
