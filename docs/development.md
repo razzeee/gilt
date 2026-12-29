@@ -150,7 +150,8 @@ Run the Rust-free cycle above separately from the
 [pinned comparison](#compare-an-installed-stage) with `STAGE="$trial/stage"`.
 A local trial cannot qualify a clean host. Keep the current default until
 the required inventory, independent comparisons and Rust-free job pass and
-maintainers review performance and external dependencies.
+maintainers review performance, external dependencies and rollback. See the
+[Linux default decision](linux-default.md).
 
 ### Check an installed Linux compiler offline
 
