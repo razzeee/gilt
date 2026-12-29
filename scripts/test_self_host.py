@@ -2744,9 +2744,16 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
             self.assertEqual(run(*args, *flags, cwd=self.work).returncode, 2)
             self.assertFalse(self.out.exists())
         env = {"PATH": str(self.work), "GILT_Z3": shutil.which("z3")}
-        for message, startup in (("missing Node.js", "not-run"), ("web startup failed", "failed")):
-            if startup == "failed":
-                (self.work / "node").symlink_to(shutil.which("false"))
+        node = self.work / "node"
+        for state, message, startup in (
+            ("missing", "missing Node.js", "not-run"),
+            ("non-executable", "cannot start Node.js", "not-run"),
+            ("failing", "web startup failed", "failed"),
+        ):
+            if state == "non-executable":
+                node.touch()
+            if state == "failing":
+                node.symlink_to(shutil.which("false"))
             failed = run(*args, "--emit", "module", cwd=self.work, env=env)
             self.assertEqual(failed.returncode, 2, failed)
             report = json.loads(failed.stdout)
@@ -2756,13 +2763,13 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
             self.assertEqual(report["execution"], "not-run")
             self.assertNotIn("artifacts", report)
             self.assertFalse(self.out.exists())
-        (self.work / "node").unlink()
-        (self.work / "node").symlink_to(shutil.which("node"))
+            node.unlink(missing_ok=True)
+        node.symlink_to(shutil.which("node"))
         built = run(*args[:-1], "--emit", "module", cwd=self.work, env=env, check=True)
         self.assertIn("backend: javascript", built.stdout)
         self.assertIn("startup: passed", built.stdout)
         before = {p.name: p.read_bytes() for p in self.out.iterdir()}
-        (self.work / "node").unlink()
+        node.unlink()
         self.assertEqual(run(*args, cwd=self.work, env=env).returncode, 2)
         self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
 
@@ -2772,16 +2779,33 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
         args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
                 baseline, "--target", "web", "--require-replay", certificate,
                 "--out", self.out, "--json")
-        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
-        certificate.write_text(json.dumps(proof | {"steps": ["1", "1", ""]}))
+        node = self.work / "node"
+        node.write_text('#!/bin/sh\n: > started\nexec "$REAL_NODE" "$@"\n')
+        node.chmod(0o755)
+        started = self.work / "started"
+        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer,
+                   PATH=f"{self.work}:{os.environ['PATH']}", REAL_NODE=shutil.which("node"))
+        invalid = json.dumps(proof | {"steps": ["1", "1", ""]})
+        certificate.write_text(invalid)
         failed = run(*args, cwd=self.work, env=env)
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(json.loads(failed.stdout)["certificate_replay"], "failed")
+        self.assertFalse(started.exists())
         self.assertFalse(self.out.exists())
         certificate.write_text(json.dumps(proof))
         built = run(*args, cwd=self.work, env=env, check=True)
         artifact, = json.loads(built.stdout)["artifacts"]
         self.assertEqual((artifact["certificate_replay"], artifact["startup"]), ("passed", "passed"))
+        started.unlink()
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        certificate.write_text(invalid)
+        failed = run(*args, cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["certificate_replay"], "failed")
+        self.assertEqual(report["startup"], "not-run")
+        self.assertFalse(started.exists())
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
 
     def test_driver_project_web(self):
         tool = self.tool.with_name("gilt-driver")

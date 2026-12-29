@@ -800,12 +800,12 @@ program {
             }
         }
         if problem {
-            let missing_node = arg_is(2,"127") || arg_is(2,"126");
+            let spawn_failed = arg_is(2,"127") || arg_is(2,"126");
             if mode {
                 emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
                 if web {
                     emit(34); write("startup"); emit(34); emit(58); emit(34);
-                    if arg_is(1,"startup") && missing_node == 0 { write("failed"); }
+                    if arg_is(1,"startup") && spawn_failed == 0 { write("failed"); }
                     else { if arg_is(1,"published") || arg_is(1,"artifacts") { write("passed"); }
                         else { write("not-run"); } }
                     emit(34); emit(44);
@@ -818,8 +818,9 @@ program {
             } else { if arg_is(1,"published") { write("cannot publish build to a new directory"); }
             else { if web {
                 if arg_is(1,"startup") {
-                    if missing_node { write("missing Node.js executable on PATH"); }
-                    else { write("web startup failed"); }
+                    if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
+                    else { if spawn_failed { write("cannot start Node.js"); }
+                        else { write("web startup failed"); } }
                 } else { write("web build failed"); }
             } else { if arg_is(1,"startup") { write("native startup failed"); }
             else { if direct {
@@ -1221,6 +1222,7 @@ program {
                     write(":"); emit(34); write("passed"); emit(34); write("},");
                     emit(34); write("executables_validated"); emit(34); write(":false,");
                     emit(34); write("certificate_replay"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                    if web { emit(34); write("startup"); emit(34); emit(58); emit(34); write("not-run"); emit(34); emit(44); }
                     emit(34); write("execution"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
                     emit(34); write("translation_validation"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
                     emit(34); write("replay"); emit(34); write(":");
