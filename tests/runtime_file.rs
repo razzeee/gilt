@@ -1,6 +1,50 @@
 use std::{fs, process::Command};
 
 #[test]
+fn read_at_advances_across_binary_chunks_without_losing_the_last_byte() {
+    let source = "program { import std.v1.file; bytes data[2];
+        let pos=0; let more=1;
+        while more {
+            let r=file.read_at(1,data,pos,2);
+            emit(r.ok); emit(r.count); emit(r.offset);
+            if r.count>0 { emit(data[0]); }
+            if r.count>1 { emit(data[1]); }
+            pos=r.offset; more=r.count==2;
+        }
+        let end=file.read_at(1,data,pos,2); emit(end.ok); emit(end.count); emit(end.offset);
+        let bad=file.read_at(1,data,18446744073709551615,2); emit(bad.size_limit);
+    }";
+    let single = "program { import std.v1.file; bytes data[2]; let r=file.read_at(1,data,0,2); }";
+    let error = gilt::runtime::verify(single).unwrap_err();
+    assert_eq!(&single[error.start..error.end], "file.read_at(1,data,0,2)");
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.c"),
+        gilt::runtime::emit(source).unwrap(),
+    )
+    .unwrap();
+    fs::write(dir.path().join("input"), [0, 255, 42, 128, 65]).unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .arg("app.c")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result = Command::new(dir.path().join("a.out"))
+        .current_dir(dir.path())
+        .arg("input")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        result.stdout,
+        [1, 2, 2, 0, 255, 1, 2, 4, 42, 128, 1, 1, 5, 65, 1, 0, 5, 1]
+    );
+}
+
+#[test]
 fn create_never_overwrites_and_replace_publishes_only_the_requested_bytes() {
     let source = "program {
         import std.v1.file;
@@ -14,13 +58,20 @@ fn create_never_overwrites_and_replace_publishes_only_the_requested_bytes() {
             assert(invalid.size_limit && invalid.count==0);
             let missing=file.replace(3,b,1);
             assert(missing.open && missing.missing);
+            emit(first.ok); emit(first.count); emit(duplicate.commit); emit(duplicate.exists);
+            emit(duplicate.ok); emit(invalid.size_limit); emit(invalid.count);
+            emit(missing.open); emit(missing.missing);
             return;
         }
         let report=file.replace(2,b,3);
         assert(report.ok && report.offset==3 && report.uncertain==0);
+        emit(report.ok); emit(report.offset); emit(report.uncertain);
     }";
     let program = gilt::runtime::compile(source, false, None).unwrap();
-    assert_eq!(program.required_services, ["file_create", "file_replace"]);
+    assert_eq!(
+        program.required_services,
+        ["file_create", "file_replace", "stdout"]
+    );
     for target in ["direct", "web", "wasm"] {
         let error = gilt::runtime::unsupported_output(source, target).unwrap();
         assert!(error.message.contains("std.v1.file"));
@@ -45,6 +96,12 @@ fn create_never_overwrites_and_replace_publishes_only_the_requested_bytes() {
             .unwrap();
         assert!(result.status.success(), "{result:?}");
         assert_eq!(fs::read(reports.join("latest report")).unwrap(), expected);
+        let flags: &[u8] = if mode == "0" {
+            &[1, 4, 1, 1, 0, 1, 0, 1, 1]
+        } else {
+            &[1, 3, 0]
+        };
+        assert_eq!(result.stdout, flags);
         assert_eq!(fs::read_dir(&reports).unwrap().count(), 1);
     }
 }
@@ -334,6 +391,10 @@ fn file_handles_are_released_before_early_return_and_tracing_prevents_open() {
             let partial=file.read(1,data,4);
             if partial.interrupted {
                 assert(partial.read && partial.count==2 && partial.offset==2);
+                emit(denied.open); emit(denied.permission_denied); emit(denied.count);
+                emit(full.ok); emit(full.count); emit(large.size_limit); emit(large.count);
+                emit(failed.close); emit(failed.host_error); emit(failed.count);
+                emit(partial.interrupted); emit(partial.read); emit(partial.count); emit(partial.offset);
                 emit(data[0]); emit(data[1]);
                 return;
             }
@@ -410,7 +471,10 @@ int __wrap_close(int fd) {
     command.current_dir(dir.path()).arg("config");
     let result = command.output().unwrap();
     assert!(result.status.success(), "{result:?}");
-    assert_eq!(result.stdout, b"ab");
+    assert_eq!(
+        result.stdout,
+        [1, 1, 0, 1, 4, 1, 1, 1, 1, 4, 1, 1, 2, 2, b'a', b'b']
+    );
     assert!(result.stderr.is_empty());
     for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
         let result = command.env(mode, "events").output().unwrap();
@@ -446,7 +510,7 @@ fn read_only_files_distinguish_eof_at_the_limit_from_overflow() {
     )
     .unwrap();
     assert_eq!(program.imports, ["std.v1.file"]);
-    assert_eq!(program.required_services, ["file_read"]);
+    assert_eq!(program.required_services, ["file_read", "stdout"]);
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.c"), program.code).unwrap();
     assert!(

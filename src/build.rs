@@ -48,6 +48,7 @@ pub fn runtime(
     program: gilt::runtime::Compilation,
     out: &Path,
     direct: bool,
+    review: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if out.try_exists()? {
         return Err("runtime output must be a new directory".into());
@@ -58,6 +59,12 @@ pub fn runtime(
         .unwrap_or(Path::new("."));
     let tmp = tempfile::tempdir_in(parent)?;
     let dir = tmp.path().canonicalize()?;
+    let limits = std::collections::BTreeMap::from([
+        ("handles", 2),
+        ("allocations", 1),
+        ("pending_bytes", u64::MAX),
+        ("transfers", 1),
+    ]);
     let artifact = if direct {
         if !DIRECT {
             return Err("runtime --backend direct requires Linux x86-64".into());
@@ -67,8 +74,14 @@ pub fn runtime(
         let path = dir.join("program.c");
         fs::write(&path, program.code)?;
         let log = dir.join("compiler.log");
-        native::compile_runtime(&path, &dir.join("program"), &log)
-            .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
+        native::compile_runtime_with_limits(
+            &path,
+            &dir.join("program"),
+            &log,
+            &limits,
+            program.required_services.contains(&"http"),
+        )
+        .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
         evidence::native(&dir)?
     };
     let proof = program.proof;
@@ -85,6 +98,32 @@ pub fn runtime(
     if !program.imports.is_empty() {
         report["imports"] = program.imports.into();
         report["required_services"] = program.required_services.into();
+        if !direct {
+            report["io_limits"] = serde_json::to_value(limits)?;
+        }
+    }
+    if let Some(path) = review {
+        let text = fs::read_to_string(path)?;
+        let trusted: serde_json::Value = serde_json::from_str(&text)?;
+        for key in [
+            "source_sha256",
+            "imports",
+            "required_services",
+            "io_limits",
+            "evidence_kind",
+            "baseline_sha256",
+        ] {
+            if trusted.get(key) != report.get(key) {
+                return Err(format!("runtime review mismatch in {key}: restore the reviewed source and build settings").into());
+            }
+        }
+        if trusted["compiler_sha256"] != gilt::compiler_sha256()?
+            || trusted["artifacts"][0]["backend"] != artifact["backend"]
+            || trusted["artifacts"][0]["abi"] != artifact["abi"]
+        {
+            return Err("runtime review requires the reviewed compiler, backend and ABI".into());
+        }
+        report["review_sha256"] = baseline::hash(&text).into();
     }
     evidence::write(&dir, &mut report, vec![artifact])?;
     fs::rename(dir, out)?;
@@ -557,7 +596,7 @@ pub(crate) fn execute(
     let source = crate::read_source(Path::new(file))?.and_then(|source| {
         if targets.contains(&"web")
             && source.contains("program")
-            && let Some(diagnostic) = gilt::runtime::unsupported_output(&source, "web")
+            && let Some(diagnostic) = gilt::runtime::unsupported_services(&source, "web")
         {
             return Err(Box::new(gilt::InvalidSource {
                 sha256: baseline::hash(&source),

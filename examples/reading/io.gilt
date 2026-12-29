@@ -15,8 +15,8 @@ program {
     if arg_is(1, "fetch") {
         let end = clock.deadline_ns(1000000000);
         let response = http.get(2,data,512,4096,250,end);
-        if response.timeout { output.print("timeout"); }
-        if response.size_limit { output.print("response too large"); }
+        if response.timeout { output.print("GET_TIMEOUT"); }
+        if response.size_limit { output.print("GET_LIMIT"); }
         assert(response.ok);
         let body = stream.write(data,0,response.count);
         assert(body.ok);
@@ -28,7 +28,7 @@ program {
     let input = stream.read(data,0,size);
     assert(input.ok && input.count == size);
     let report = file.replace(2,data,size);
-    if report.uncertain { output.print("check report before retrying"); }
-    if report.write && report.ok == 0 { output.print("write failed"); }
+    if report.uncertain { output.print("REPLACE_UNCERTAIN"); }
+    if report.write && report.ok == 0 { output.print("REPLACE_WRITE"); }
     assert(report.ok);
 }

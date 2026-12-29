@@ -36,9 +36,12 @@ if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
     except subprocess.CalledProcessError as error:
-        if error.stdout in (
-            b"timeout\n", b"response too large\n", b"write failed\n",
-            b"check report before retrying\n",
-        ):
-            raise SystemExit(error.stdout.decode().strip()) from None
+        messages = {
+            b"GET_TIMEOUT\n": "timeout",
+            b"GET_LIMIT\n": "response too large",
+            b"REPLACE_WRITE\n": "write failed",
+            b"REPLACE_UNCERTAIN\n": "check report before retrying",
+        }
+        if error.stdout in messages:
+            raise SystemExit(messages[error.stdout]) from None
         raise SystemExit(f"{error.cmd[1]} failed") from None

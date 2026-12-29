@@ -757,8 +757,8 @@ Both encoders write compact JSON in sorted field order. The example prints
 `{"active":true,"id":"9007199254740993","rank":2,"title":"東"}`.
 Input and output each have a 1048576-byte UTF-8 limit.
 
-When the web encoder rejects an unknown key longer than 64 UTF-16 code
-units, its error path has the form `$[@index#tag]`. Use
+When the web encoder rejects an unknown string key, its error path has
+the form `$[@index#tag]`. Use
 `Reflect.ownKeys(record)[index]` to find the key. The eight hex digits
 help distinguish keys at the same index across records. Tags can collide.
 
@@ -817,14 +817,18 @@ and read `rows[i].field_title` for each index below that count. Item type
 names join the decoder and list field names with underscores. Choose distinct
 names so two paths never produce the same type name. List storage belongs
 to the decoded page. Call `gilt_json_release_decodePage(&page)` once after
-the last use. Native decoding limits list allocations to 64 MiB per input.
+the last use. Both decoders enforce a 64 MiB list budget per input.
+Each nonempty list uses 16 bytes plus 48 bytes per declared field per
+reserved row. Capacity starts at one and doubles up to the list bound.
+Missing fields count toward this budget. Native field names can use at
+most 253 bytes.
 
 Limits range from 1 through 1048576. A declaration can nest up to four
 lists. The decoder accepts at most 1048576 UTF-8 bytes, including whitespace.
 On failure, inspect the `TypeError` fields `path`, `expected` and `reason`.
 For example, a second result with a three-scalar title fails at
 `$.results[1].title` with `string` and `scalar limit exceeded`.
-For an unknown key longer than 64 UTF-16 code units, the path gives the
+For any unknown key, the path gives the
 key's position in the input. For example, `$.results[0][@27:94]` identifies
 the quoted key at `input.slice(27, 94)`.
 
@@ -937,12 +941,25 @@ selects the path. The call closes the file before returning. Use the first
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
 
+For larger regular files use `let r = file.read_at(1,data,pos,64);`.
+Start at byte zero. On success process `r.count` bytes and continue at
+`r.offset`. A short count means EOF. Each call reopens the path, so the
+caller must keep the file stable across chunks.
+
 `std.v1.file` needs the native C runtime. The Cargo compiler reports
 `runtime-target` at the file call for `build --target web` and
 `runtime --emit module`. `gilt lsp` checks the import without choosing a
 target. For a browser, build the pure policy with `--target web --view`
 and pass the input bytes from JavaScript. See `examples/reading` for an
 offline comparison. The installed self-hosted compiler lacks `--view`.
+
+For a runtime-only build, keep an independently reviewed `build.json` and
+use `gilt runtime app.gilt --review trusted/build.json --out candidate`.
+This pins the exact source, compiler, backend, ABI, verification mode,
+baseline, imports, services and reported I/O limits before publication.
+It does not prove host behavior. Mixed programs include legacy readers and
+writers in the service report and check stdout before executing statements.
+The limits describe compiler-built executables only.
 
 When compiling generated C, set `GILT_IO_HANDLES`, `GILT_IO_ALLOCATIONS`,
 `GILT_IO_PENDING_BYTES` or `GILT_IO_TRANSFERS` to cap file and HTTP requests.

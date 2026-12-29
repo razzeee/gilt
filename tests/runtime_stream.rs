@@ -7,7 +7,7 @@ use std::{
 fn utf8_reader(body: &str) -> tempfile::TempDir {
     let source = format!("program {{ import std.v1.stream; let points[64]; {body} }}");
     let program = gilt::runtime::compile(&source, false, None).unwrap();
-    assert_eq!(program.required_services, ["stdin"]);
+    assert_eq!(program.required_services, ["stdin", "stdout"]);
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.c"), program.code).unwrap();
     assert!(
@@ -110,6 +110,8 @@ fn malformed_utf8_reports_the_original_lead_byte_without_echoing_input() {
 #[test]
 fn stream_effects_require_explicit_native_bindings() {
     let source = "program { import std.v1.stream; let done=stream.flush(); assert(done.ok); }";
+    let error = gilt::runtime::verify(source).unwrap_err();
+    assert_eq!(&source[error.start..error.end], "stream.flush()");
     assert!(
         gilt::runtime::verify(source)
             .unwrap_err()
@@ -251,6 +253,9 @@ fn broken_pipe_is_recoverable_and_unavailable_streams_fail_before_execution() {
          let input=stream.read(b,0,0);
          let sent=stream.write(b,0,1);
          assert(sent.write && sent.stdout && sent.host_error && sent.count==0);
+         bytes flags[4]; flags[0]=sent.write; flags[1]=sent.stdout;
+         flags[2]=sent.host_error; flags[3]=sent.count;
+         let report=stream.write_error(flags,0,4);
          let err=stream.flush_error(); assert(err.ok); }",
     )
     .unwrap();
@@ -271,7 +276,7 @@ fn broken_pipe_is_recoverable_and_unavailable_streams_fail_before_execution() {
     drop(reader);
     let broken = Command::new(&app).stdout(writer).output().unwrap();
     assert!(broken.status.success(), "{broken:?}");
-    assert!(broken.stderr.is_empty());
+    assert_eq!(broken.stderr, [1, 1, 1, 0]);
     for service in ["stdin", "stdout", "stderr"] {
         let mut command = Command::new(&app);
         match service {
@@ -384,7 +389,7 @@ static int same_stream(int fd, int expected) {
 #[test]
 #[cfg(target_os = "linux")]
 fn interrupted_utf8_read_preserves_the_pending_scalar() {
-    run(
+    let output = run(
         "let points[4];
          let first=stream.read_utf8(points,4);
          assert(first.ok && first.count==2 && first.scalars==0);
@@ -398,7 +403,13 @@ fn interrupted_utf8_read_preserves_the_pending_scalar() {
          assert(last.ok && last.count==2 && last.offset==4);
          assert(last.scalars==1 && points[0]==129408);
          let end=stream.read_utf8(points,4);
-         assert(end.eof && end.offset==4 && end.invalid_data==0);",
+         assert(end.eof && end.offset==4 && end.invalid_data==0);
+         emit(first.ok); emit(first.count); emit(first.scalars);
+         emit(empty.ok); emit(empty.offset); emit(empty.count);
+         emit(large.size_limit); emit(large.offset); emit(large.count);
+         emit(paused.interrupted); emit(paused.offset); emit(paused.count);
+         emit(last.ok); emit(last.count); emit(last.offset); emit(last.scalars);
+         emit(end.eof); emit(end.offset); emit(end.invalid_data); print(points[0]);",
         r#"#include <unistd.h>
 #include <errno.h>
 ssize_t __wrap_read(int fd, void *p, size_t n) {
@@ -415,14 +426,22 @@ ssize_t __wrap_read(int fd, void *p, size_t n) {
 int __wrap_fflush(void *f) { return 0; }
 ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
 "#,
-        &["stdin"],
+        &["stdin", "stdout"],
+    );
+    assert_eq!(
+        output,
+        [
+            &[1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 4, 1, 1, 4, 0][..],
+            b"129408\n"
+        ]
+        .concat()
     );
 }
 
 #[test]
 #[cfg(target_os = "linux")]
 fn input_preserves_partial_progress_and_distinguishes_empty_eof_and_failure() {
-    run(
+    let output = run(
         "let empty = stream.read(data,4,0);
          assert(empty.ok && empty.count == 0);
          let part = stream.read(data,1,3);
@@ -431,7 +450,10 @@ fn input_preserves_partial_progress_and_distinguishes_empty_eof_and_failure() {
          let end = stream.read(data,3,1);
          assert(end.eof && end.count == 0);
          let failed = stream.read(data,0,1);
-         assert(failed.host_error && failed.count == 0);",
+         assert(failed.host_error && failed.count == 0);
+         emit(empty.ok); emit(empty.count); emit(part.interrupted); emit(part.count);
+         emit(data[0]); emit(data[1]); emit(data[2]); emit(end.eof); emit(end.count);
+         emit(failed.host_error); emit(failed.count);",
         r#"#include <unistd.h>
 #include <errno.h>
 ssize_t __wrap_read(int fd, void *p, size_t n) {
@@ -448,8 +470,9 @@ ssize_t __wrap_read(int fd, void *p, size_t n) {
 int __wrap_fflush(void *f) { return 0; }
 ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
 "#,
-        &["stdin"],
+        &["stdin", "stdout"],
     );
+    assert_eq!(output, [1, 0, 1, 2, 0, 255, 42, 1, 0, 1, 0]);
 }
 
 #[test]
@@ -470,7 +493,11 @@ fn close_consumes_each_stream_once_even_on_failure_and_preserves_legacy_output()
          assert(flushed.closed && flushed.flush);
          let err=stream.close_error();
          assert(err.close && err.stderr && err.ok);
-         emit(65);",
+         emit(65); emit(input.ok); emit(input.close); emit(input.stdin);
+         emit(readback.closed); emit(readback.count); emit(out.close); emit(out.stdout);
+         emit(out.host_error); emit(out.count); emit(again.closed); emit(again.close);
+         emit(sent.closed); emit(sent.write); emit(flushed.closed); emit(flushed.flush);
+         emit(err.close); emit(err.stderr); emit(err.ok);",
         r#"#include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
@@ -488,7 +515,10 @@ int __wrap_fflush(FILE *f) { return __real_fflush(f); }
 "#,
         &["stderr", "stdin", "stdout"],
     );
-    assert_eq!(output, b"A");
+    assert_eq!(
+        output,
+        [65, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    );
 }
 
 #[test]
@@ -499,7 +529,10 @@ fn close_reports_the_flush_failure_even_when_releasing_the_descriptor_fails() {
          assert(first.flush && first.close==0 && first.stderr && first.count==0);
          assert(first.permission_denied && first.host_error==0 && first.ok==0);
          let second=stream.close_error();
-         assert(second.close && second.closed);",
+         assert(second.close && second.closed);
+         emit(first.flush); emit(first.close); emit(first.stderr); emit(first.count);
+         emit(first.permission_denied); emit(first.host_error); emit(first.ok);
+         emit(second.close); emit(second.closed);",
         r#"#include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
@@ -519,15 +552,15 @@ int __wrap_close(int fd) {
 ssize_t __wrap_read(int fd, void *p, size_t n) { _exit(5); }
 ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
 "#,
-        &["stderr"],
+        &["stderr", "stdout"],
     );
-    assert_eq!(output, b"C");
+    assert_eq!(output, [67, 1, 0, 1, 0, 1, 0, 0, 1, 1]);
 }
 
 #[test]
 #[cfg(target_os = "linux")]
 fn failures_identify_the_operation_stream_and_first_untransferred_byte() {
-    run(
+    let output = run(
         "let part=stream.read(data,1,3);
          assert(part.read && part.stdin && part.host_error && part.count==1 && part.offset==2);
          let denied=stream.read(data,0,1);
@@ -537,7 +570,12 @@ fn failures_identify_the_operation_stream_and_first_untransferred_byte() {
          let late=stream.write_error(data,1,3);
          assert(late.write && late.stderr && late.timeout && late.host_error==0 && late.count==1 && late.offset==2);
          let failed=stream.write(data,0,4);
-         assert(failed.host_error && failed.write && failed.stdout && failed.count==2);",
+         assert(failed.host_error && failed.write && failed.stdout && failed.count==2);
+         emit(part.read); emit(part.stdin); emit(part.host_error); emit(part.count); emit(part.offset);
+         emit(denied.permission_denied); emit(denied.host_error); emit(denied.count);
+         emit(blocked.flush); emit(blocked.stdout); emit(blocked.permission_denied); emit(blocked.count);
+         emit(late.write); emit(late.stderr); emit(late.timeout); emit(late.host_error); emit(late.count); emit(late.offset);
+         emit(failed.host_error); emit(failed.write); emit(failed.stdout); emit(failed.count);",
         r#"#include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
@@ -565,12 +603,18 @@ ssize_t __wrap_write(int fd, const void *p, size_t n) {
 "#,
         &["stderr", "stdin", "stdout"],
     );
+    assert_eq!(
+        output,
+        [
+            1, 1, 1, 1, 2, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 2, 1, 1, 1, 2
+        ]
+    );
 }
 
 #[test]
 #[cfg(target_os = "linux")]
 fn output_stops_at_zero_progress_and_reports_flush_failure() {
-    run(
+    let output = run(
         "data[1]=65; data[2]=255;
          let invalid = stream.write(data,3,2);
          assert(invalid.size_limit && invalid.count == 0);
@@ -583,7 +627,10 @@ fn output_stops_at_zero_progress_and_reports_flush_failure() {
          let flushed = stream.flush_error();
          assert(flushed.host_error && flushed.count == 0);
          let done = stream.flush();
-         assert(done.ok);",
+         assert(done.ok);
+         emit(invalid.size_limit); emit(invalid.count); emit(stalled.zero_progress); emit(stalled.count);
+         emit(interrupted.interrupted); emit(interrupted.count); emit(sent.ok); emit(sent.count);
+         emit(flushed.host_error); emit(flushed.count); emit(done.ok);",
         r#"#include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
@@ -607,4 +654,5 @@ int __wrap_fflush(FILE *f) {
 "#,
         &["stderr", "stdout"],
     );
+    assert_eq!(output, [1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1]);
 }

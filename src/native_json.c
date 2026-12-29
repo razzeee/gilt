@@ -23,6 +23,9 @@ typedef struct JsonAllocation {
     struct JsonAllocation *next;
 } JsonAllocation;
 
+_Static_assert(sizeof(JsonAllocation) <= 16 && sizeof(gilt_json_field) <= 48,
+               "unsupported JSON list layout");
+
 static void json_free(JsonAllocation *block) {
     while (block) {
         JsonAllocation *next = block->next;
@@ -153,20 +156,21 @@ static gilt_json_error json_list(JsonInput *in, const JsonField *f, gilt_json_fi
         snprintf(item, sizeof item, "%s[%llu]", path, (unsigned long long)value->len);
         if (value->len >= f->limit) return json_error(item, "item limit exceeded");
         if (!block) {
-            if (in->remaining < sizeof *block) return json_error(item, "allocation limit");
+            if (in->remaining < 16) return json_error(item, "allocation limit");
             block = calloc(1, sizeof *block);
             if (!block) return json_error(item, "allocation failed");
-            in->remaining -= sizeof *block;
+            in->remaining -= 16;
             block->next = in->blocks;
             in->blocks = block;
         }
         if (value->len == capacity) {
             size_t next = capacity ? 2 * capacity : 1;
             if (next > f->limit) next = f->limit;
-            if (next - capacity > in->remaining / f->stride) return json_error(item, "allocation limit");
+            size_t charge = f->stride / sizeof(gilt_json_field) * 48;
+            if (next - capacity > in->remaining / charge) return json_error(item, "allocation limit");
             void *data = realloc(block->data, next * f->stride);
             if (!data) return json_error(item, "allocation failed");
-            in->remaining -= (next - capacity) * f->stride;
+            in->remaining -= (next - capacity) * charge;
             block->data = value->items = data;
             capacity = next;
         }

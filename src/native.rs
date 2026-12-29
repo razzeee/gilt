@@ -499,10 +499,41 @@ pub fn compile_library(c_path: &Path, binary: &Path, log: &Path) -> Result<(), S
 }
 
 pub fn compile_runtime(c_path: &Path, binary: &Path, log: &Path) -> Result<(), String> {
-    compile_with(c_path, binary, log, &["-O2"])
+    let text = fs::read_to_string(c_path).map_err(|e| e.to_string())?;
+    let http = text
+        .lines()
+        .take_while(|line| line.starts_with("#define "))
+        .any(|line| line == "#define GILT_STREAM_HTTP");
+    compile_runtime_with_limits(c_path, binary, log, &Default::default(), http)
+}
+
+pub fn compile_runtime_with_limits(
+    c_path: &Path,
+    binary: &Path,
+    log: &Path,
+    limits: &std::collections::BTreeMap<&str, u64>,
+    http: bool,
+) -> Result<(), String> {
+    let defines = limits
+        .iter()
+        .map(|(name, value)| format!("-DGILT_IO_{}={value}ULL", name.to_ascii_uppercase()))
+        .collect::<Vec<_>>();
+    let mut flags = vec!["-O2"];
+    flags.extend(defines.iter().map(String::as_str));
+    compile_linked(c_path, binary, log, &flags, http)
 }
 
 fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Result<(), String> {
+    compile_linked(c_path, binary, log, flags, false)
+}
+
+fn compile_linked(
+    c_path: &Path,
+    binary: &Path,
+    log: &Path,
+    flags: &[&str],
+    http: bool,
+) -> Result<(), String> {
     let mut compile = Command::new("gcc");
     compile
         .args(["-std=c11", "-pipe", "-s"])
@@ -512,11 +543,7 @@ fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Res
         .arg(binary);
     if flags.contains(&"-O2") {
         let text = fs::read_to_string(c_path).map_err(|e| e.to_string())?;
-        if text
-            .lines()
-            .take_while(|line| line.starts_with("#define "))
-            .any(|line| line == "#define GILT_STREAM_HTTP")
-        {
+        if http {
             compile.args(["-pthread", "-lcurl"]);
         }
         let features = text.strip_prefix("#define GILT_REGEX\n");
