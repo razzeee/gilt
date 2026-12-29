@@ -241,6 +241,8 @@ fn label(string: string, show: bool) -> string
 
 test visible { label("温度\t😀", true) == "温度\t\u{1F600}" }
 test hidden { label("λ", false) == "" }
+test joined { ("x😀" + "é").slice(1, 2) == "😀é" }
+test terminal { "😀é".slice(2, 0) == "" }
 test size {
     label("😀\0", true).scalar_count == 2 && label("😀\0", true).utf8_bytes == 5
 }
@@ -248,6 +250,8 @@ test size {
 
 Each call checks the postcondition on the supplied input. The emoji takes
 one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
+The joined label starts with `x`. The slice skips it and keeps the next
+two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
 strings is unbounded. Symbolic proof and compiled targets reject strings.
 

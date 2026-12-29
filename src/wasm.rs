@@ -191,7 +191,7 @@ impl Code<'_> {
                 out.push(0x0b);
             }
             Kind::Neg(_) => unreachable!("signed expressions cannot be exported"),
-            Kind::String(_) => unreachable!("strings cannot be exported"),
+            Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
             Kind::Convert(..) => unreachable!("integer conversions cannot be exported"),
             Kind::Not(a) => {
                 self.emit(out, a);
@@ -280,6 +280,8 @@ fn wasm_exports_reject_strings_even_in_boolean_expressions() {
     for source in [
         "fn label(x: string) -> string { x }",
         r#"fn same() -> bool { "a" == "b" }"#,
+        r#"fn measure() -> u64 { "😀".scalar_count }"#,
+        r#"fn bytes() -> u64 { ("λ" + "😀").slice(1, 1).utf8_bytes }"#,
     ] {
         let mut program = gilt::syntax::parse(source).unwrap();
         gilt::engine::typecheck(&mut program).unwrap();
