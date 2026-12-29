@@ -1040,7 +1040,15 @@ program {
                         }
                     }
                     if ok && arg_is(1,"params") { write("run prefix 21 0 response prefix $17 "); print(row); }
-                    if ok && arg_is(1,"modelLines") { write("run values 24 0 response arguments $20 $23 "); print(row); }
+                    if ok && arg_is(1,"modelLines") {
+                        let answer = 0;
+                        lines(29) {
+                            answer = answer+1;
+                            if answer == row && length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
+                                byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110 { inconclusive = 2; }
+                        }
+                        if inconclusive == 0 { write("run values 24 0 response arguments $20 $23 "); print(row); }
+                    }
                     if ok && arg_is(1,"replay") {
                         write("run replayed 30 10 samples $0 $22 replay "); write(target); write(" $24 "); print(budgets[1]);
                     }

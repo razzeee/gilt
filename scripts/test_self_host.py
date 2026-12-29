@@ -1467,10 +1467,15 @@ fn check(x:u64)->u64
         driver = self.tool
         out = self.work / "trusted.json"
         args = (driver, "baseline", source, "--out", out)
+        solver = self.work / "inconclusive"
+        solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
+                          "else cat >/dev/null; printf 'sat\\nunknown\\n'; fi\n")
+        solver.chmod(0o700)
         for code, env in [
             ("fn keep(x:u8)->u8 ensures result==x; {0}", os.environ),
             ("fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }", os.environ),
             ("fn keep(x:u8)->u8 ensures result==x; {x}", {"PATH": ""}),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", dict(os.environ, GILT_Z3=str(solver))),
         ]:
             source.write_text(code)
             self.assertEqual(run(*args, env=env).returncode, 1)
@@ -3544,6 +3549,26 @@ process.on('beforeExit', () => {
                 self.assertEqual(source.read_text(), edit)
             for path, data in protected.items():
                 self.assertEqual(path.read_bytes(), data)
+
+    def test_project_model_unknown_preserves_the_obligation(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        solver = self.work / "solver"
+        solver.write_text("""#!/bin/sh
+if [ "$1" = -version ]; then echo 'Z3 version fixture'
+elif grep -q get-value; then printf 'sat\\nunknown\\n'
+else printf 'sat\\nsat\\n'; fi
+""")
+        solver.chmod(0o700)
+        result = run(self.tool, "verify", "--jsonl", env=dict(os.environ, GILT_Z3=str(solver)), cwd=self.work)
+        self.assertEqual(result.returncode, 3, result)
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(events[-1]["exit"], 3)
+        issue, = [e["result"]["diagnostic"] for e in events if e["event"] == "diagnostic"]
+        self.assertEqual(issue["code"], "proof-inconclusive")
+        self.assertIn("solver returned unknown", issue["message"])
+        self.assertIn("matches_byte", issue["message"])
+        self.assertTrue(issue["expression"])
+        self.assertIsNone(issue["counterexample"])
 
     def test_project_verify_incomplete(self):
         run(self.reference(), "init", cwd=self.work, check=True)
