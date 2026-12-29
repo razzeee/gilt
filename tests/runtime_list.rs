@@ -1,5 +1,180 @@
 use std::{fmt::Write, fs, process::Command};
 
+fn exchange(app: &tempfile::TempDir, input: &[u8]) -> Vec<u8> {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new(app.path().join("list"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    output.stdout
+}
+
+fn frame(rows: &[&[(u64, u8)]]) -> Vec<u8> {
+    let mut data = b"GL1:Item{sku:8,count:1}\n".to_vec();
+    data.extend((rows.len() as u64).to_le_bytes());
+    for row in rows {
+        data.extend((row.len() as u64).to_le_bytes());
+    }
+    for row in rows {
+        for &(sku, count) in *row {
+            data.extend(sku.to_le_bytes());
+            data.push(count);
+        }
+    }
+    data
+}
+
+#[test]
+fn host_exchanges_ordered_lists_with_empty_and_full_rows() {
+    let app = build(include_str!("../examples/inventory-lists.gilt"), &[]);
+    let full = [(500, 0), (u64::MAX, 255)];
+    for first in [&full[..], &[]] {
+        let second = &[(300, 7)];
+        assert_eq!(
+            exchange(&app, &frame(&[first, second])),
+            frame(&[second, first])
+        );
+    }
+}
+
+const REPLACE_ROWS: &str = "program {
+    record Item { sku: u64, count: u8 }
+    budget(36);
+    list<Item> a[18446744073709551615] { list<Item> b[1] {
+        append(a,Item { sku: 1, count: 2 }) {} else { return; }
+        append(b,Item { sku: 3, count: 4 }) {} else { return; }
+        read_lists(a,b) {} else {
+            assert(len(a)==1 && len(b)==1 && capacity(a)==1 && capacity(b)==1);
+        }
+        buffer spare[18,18] { write_lists(a,b); } else { return; }
+    } }
+    buffer all[36,36] {} else { assert(0); }
+}";
+
+#[test]
+fn rejected_frames_preserve_both_owners_and_their_budget() {
+    let app = build(REPLACE_ROWS, &[]);
+    let old = frame(&[&[(1, 2)], &[(3, 4)]]);
+    let input = frame(&[&[(5, 6)], &[(7, 8)]]);
+    assert_eq!(exchange(&app, &input), input);
+    let mut overflow = input.clone();
+    let first = b"GL1:Item{sku:8,count:1}\n".len() + 8;
+    overflow[first..first + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let mut invalid = vec![
+        overflow,
+        frame(&[&[]]),
+        frame(&[&[], &[(1, 1), (2, 2)]]),
+        frame(&[&[(1, 1), (2, 2)], &[(3, 3)]]),
+        input[..input.len() - 1].to_vec(),
+        [input.as_slice(), &[0]].concat(),
+    ];
+    for offset in [2, 4, 13] {
+        let mut corrupt = input.clone();
+        corrupt[offset] ^= 1;
+        invalid.push(corrupt);
+    }
+    for bytes in invalid {
+        assert_eq!(exchange(&app, &bytes), old, "{bytes:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn second_row_allocation_failure_frees_the_first_before_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let allocator = dir.path().join("allocator.c");
+    fs::write(
+        &allocator,
+        "
+        #include <stdlib.h>
+        void *__real_calloc(size_t,size_t);
+        void __real_free(void *);
+        static int calls;
+        static void *pending;
+        void *__wrap_calloc(size_t n,size_t width) {
+            if (++calls==4) return NULL;
+            if (calls==5 && pending) abort();
+            void *p=__real_calloc(n,width);
+            if (calls==3) pending=p;
+            return p;
+        }
+        void __wrap_free(void *p) {
+            if (p==pending) pending=NULL;
+            __real_free(p);
+        }
+    ",
+    )
+    .unwrap();
+    let app = build(
+        REPLACE_ROWS,
+        &[allocator.to_str().unwrap(), "-Wl,--wrap=calloc,--wrap=free"],
+    );
+    assert_eq!(
+        exchange(&app, &frame(&[&[(5, 6)], &[(7, 8)]])),
+        frame(&[&[(1, 2)], &[(3, 4)]])
+    );
+}
+
+#[test]
+fn list_exchange_requires_distinct_available_owners_of_one_type() {
+    for (body, message) in [
+        ("read_lists(a,a) {} else {}", "distinct"),
+        ("write_lists(a,b);", "same record type"),
+        ("write_lists(a,m);", "typed list owner"),
+        ("let c = move(a); write_lists(a);", "moved at byte"),
+        (
+            "slice shared s = a[0,1] { read_lists(a) {} else {} print(s[0].n); }",
+            "cannot resize",
+        ),
+        (
+            "slice s = a[0,1] { write_lists(a); print(s[0].n); }",
+            "cannot read",
+        ),
+    ] {
+        let source = format!(
+            "program {{ record A {{ n: u8 }} record B {{ n: u8 }}
+            budget(8); list<A> a[1] {{ list<B> b[1] {{ map<A> m[1] by n {{ {body} }} }} }} }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert!(error.message.contains(message), "{body}: {error:?}");
+    }
+}
+
+#[test]
+fn unsupported_list_exports_publish_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("app");
+    for flags in [
+        ["--emit", "module"],
+        ["--emit", "sharedlib"],
+        ["--backend", "direct"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .args(["runtime", "examples/inventory-lists.gilt"])
+            .args(flags)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("cannot exchange nested lists"),
+            "{result:?}"
+        );
+        assert!(!out.exists());
+    }
+    assert_eq!(
+        gilt::runtime::verify(include_str!("../examples/inventory-lists.gilt"))
+            .unwrap_err()
+            .code,
+        "runtime-proof"
+    );
+}
+
 #[test]
 fn map_example_orders_keys_numerically() {
     let output = run(include_str!("../examples/inventory-map.gilt"), &[]);
