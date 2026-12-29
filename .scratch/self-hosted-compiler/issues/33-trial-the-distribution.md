@@ -17,6 +17,12 @@ previous compiler by its original path left the default launcher, projects
 and contracts unchanged. The trial instructions and bundled command guidance
 are available locally. No trial package has been published.
 
-The clean GNU/Linux x86-64 installation and two separate external jobs
-remain outstanding. One job must exercise the Rust-free contributor workflow.
-The other must run the independent comparison.
+The [hosted run](https://github.com/razzeee/gilt/actions/runs/52497134291)
+for published revision `6f6d379d` failed. Z3 4.8.12 timed out, and the
+multicall test reported a false diagnostic.
+
+At `f4f48931`, all 28 Rust-free tests passed locally with Z3 4.15.4,
+the exact version pinned in CI. There has been no hosted rerun. The clean
+GNU/Linux x86-64 trial remains blocked. Qualification still requires that
+trial and separate passing hosted runs for the Rust-free contributor
+workflow and the independent comparison.

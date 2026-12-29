@@ -21,8 +21,19 @@ retirement checks. For default promotion, each route had 125 passing checks,
 71 incompatible results and 400 untested cases. These historical results
 cover only that revision.
 
+At `f1fd2b2d`, the release inventory matched after saving and reloading
+all 758 rows. Of those, 579 were unchanged, 162 were new, 15 were revised
+and 2 were superseded.
+
+The compiler sources at `f1fd2b2d` matched `6f6d379d`. On both relocated
+`6f6d379d` stages, C and direct, the independent native and JavaScript
+release callers returned the expected result for all 256 byte values.
+The pinned JavaScript `BigInt` failures remain incompatible for promotion.
+Neither the inventory check nor the byte results change any promotion status.
+
 [The distribution trial](33-trial-the-distribution.md) remains open. It needs
 a clean host, separate Rust-free and independent comparison jobs, and a
-published package with guidance. Reconcile the inventory with the release
-revision and rerun both routes. Maintainers still need to review performance,
-external dependencies and rollback before any switch.
+published package with guidance. Both stages still need independent passing
+results for every applicable release check and follow-up. Maintainers must
+review performance, external dependencies and rollback and record their
+approval before any switch.
