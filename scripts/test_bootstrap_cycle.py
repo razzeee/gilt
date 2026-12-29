@@ -39,12 +39,30 @@ echo previous-failed >&2
 exit 42
 """)
             prior.chmod(0o700)
-            result = subprocess.run(
-                [ROOT / "bootstrap/gilt", "bootstrap", "./previous compiler", "out"],
-                cwd=root, capture_output=True, text=True, env=dict(os.environ, CC="missing-cc"),
-            )
-            self.assertEqual((result.returncode, result.stderr), (42, "previous-failed\n"))
-            self.assertEqual(list(root.iterdir()), [prior])
+            tools = root / "bin"
+            tools.mkdir()
+            decoy = tools / prior.name
+            decoy.write_text("#!/bin/sh\ntouch called\nexit 43\n")
+            decoy.chmod(0o700)
+            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", CC="missing-cc")
+
+            def bootstrap(stage):
+                return subprocess.run(
+                    [ROOT / "bootstrap/gilt", "bootstrap", stage, "out"],
+                    cwd=root, capture_output=True, text=True, env=env,
+                )
+
+            for stage in (prior, f"./{prior.name}", prior.name):
+                with self.subTest(stage=stage):
+                    result = bootstrap(stage)
+                    self.assertEqual((result.returncode, result.stderr), (42, "previous-failed\n"))
+                    self.assertEqual(set(root.iterdir()), {prior, tools})
+
+            prior.unlink()
+            missing = bootstrap(prior.name)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn(prior.name, missing.stderr)
+            self.assertEqual(set(root.iterdir()), {tools})
 
     def test_edit_and_regenerate(self):
         with tempfile.TemporaryDirectory() as work:

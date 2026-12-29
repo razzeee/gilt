@@ -43,6 +43,8 @@ bootstrap_c() {
     if [ "$#" = 0 ]; then
         "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" -x c "$root/compiler.in" -o "$tmp/seed"
         set -- "$tmp/seed"
+    elif [ "${1#*/}" = "$1" ]; then
+        set -- "./$1"
     fi
     compile "$1" "$dir/compiler.gilt" "$tmp/first"
     compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
