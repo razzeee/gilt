@@ -167,6 +167,35 @@ editing or moving any possible owner. A move
 transfers the list and its item limit to a binding of the same record type.
 Leaving the block releases the storage still owned there.
 
+### Exchange nested lists with a host
+
+`read_lists(a, b) { ... } else { ... }` reads one binary frame through
+EOF on standard input. The arguments fix the outer length and row order.
+Supply one or more distinct list owners of the same record type. Each row
+has its own item limit. Finish using any live slices before reading.
+`write_lists(b, a);` borrows both lists for reading and writes one frame
+to standard output. Neither operation transfers pointers to the host.
+Use serial code outside task scopes in the ordinary native C runtime.
+The direct backend, shared libraries, JavaScript and Wasm modules and
+verified builds do not support list exchange.
+
+The GL1 frame for `record Item { sku: u64, count: u8 }` contains:
+
+1. The exact text `GL1:Item{sku:8,count:1}` followed by one LF byte.
+   Include the record name and each field name and byte width in
+   declaration order, without spaces.
+2. The row count followed by all row lengths in items, each a
+   little-endian `u64`.
+3. Each row in order, with consecutive records in field order. Encode
+   `u8` as one byte and `u64` as eight little-endian bytes without padding.
+
+The reader checks the header, row count, item limits and total storage
+before allocating. Both old and incoming storage count against `budget`.
+On success each row has capacity equal to its new length. Invalid input,
+including truncation or trailing bytes, and allocation failure release
+all temporary rows before `else`. The original owners keep their data,
+capacities and limits. Input already consumed is not restored.
+
 ### Maps with integer keys
 
 Run `gilt runtime examples/inventory-map.gilt --backend c --out inventory`
