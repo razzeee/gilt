@@ -1089,7 +1089,7 @@ fn prove_cached(
                     program.reject_uncompiled_integers("code generation")
                 }
             }
-            BuildTarget::Wasm => integers("Wasm code generation", true),
+            BuildTarget::Wasm => program.check_integer_sites("Wasm code generation", widths, true),
             BuildTarget::Other => program.reject_uncompiled_integers("code generation"),
         };
         if let Err(e) = support {

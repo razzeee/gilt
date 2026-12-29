@@ -364,6 +364,11 @@ lone surrogates. Pass scalar offsets and counts as `BigInt`. Concatenation
 and slice results share a 1 MiB UTF-8 budget per exported call, including
 nested calls. Exceeding it throws `RangeError`.
 
+For Wasm strings, write UTF-8 into the first 1 MiB of exported `memory`.
+Pass an `i32` offset and byte length. Read the returned `[offset, length]`
+before calling `gilt_release(offset)` once. Up to eight results stay live.
+Invalid ranges, malformed UTF-8 and exhaustion trap.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.

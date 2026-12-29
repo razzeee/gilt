@@ -273,6 +273,30 @@ two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
 strings is unbounded.
 
+To copy a label through Wasm, save `fn copy(s: string) -> string { s }`
+as `copy.gilt`. Review the baseline before building.
+
+```sh
+gilt baseline copy.gilt --out copy.json
+cat copy.json
+gilt build copy.gilt --baseline copy.json --target wasm --out wasm
+node --input-type=module <<'JS'
+import {readFileSync} from 'node:fs';
+const {instance} = await WebAssembly.instantiate(readFileSync('wasm/program.wasm'));
+const {memory, copy, gilt_release} = instance.exports;
+const input = new Uint8Array(memory.buffer, 0, 1048576);
+const bytes = new TextEncoder().encode('😀');
+input.set(bytes);
+const [offset, length] = copy(0, bytes.length);
+input.fill(0);
+console.log(new TextDecoder().decode(new Uint8Array(memory.buffer, offset, length)));
+gilt_release(offset);
+JS
+```
+
+This prints `😀` after clearing the input. The module borrows the first
+1 MiB for input and returns a separate copy. Release each result once.
+
 Save this function as `clip.gilt` and run `gilt prove clip.gilt --json`.
 
 ```gilt
