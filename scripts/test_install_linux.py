@@ -108,6 +108,78 @@ esac
         result = self.verify(*options)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def hosts(self, *options, script=Path(__file__).with_name("release_hosts.py")):
+        return subprocess.run([
+            sys.executable, script, self.archive,
+            "--allowed-signers", self.signers, "--revision", "a" * 40,
+            "--host", self.host, *options,
+        ], env=self.env, capture_output=True, text=True)
+
+    def test_only_clean_native_evidence_for_this_archive_qualifies(self):
+        self.package()
+        candidate = dict(host=self.host, revision="a" * 40,
+                         archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        passed = dict(candidate, date="2026-01-21", mode="native", clean=True,
+                      install="passed", offline="passed", bootstrap="passed")
+        records = [dict(passed, **change) for change in (
+            dict(revision="b" * 40), dict(archive_sha256="0" * 64),
+            dict(host="aarch64-unknown-linux-gnu"), dict(mode="translated"),
+            dict(mode="emulated"), dict(mode="cross-built"), dict(mode="unavailable"),
+            dict(clean=False), dict(clean="true"), dict(install="failed"),
+            dict(offline="failed"), dict(bootstrap="failed"),
+        )]
+        evidence = self.root / "runs.json"
+        evidence.write_text(json.dumps(records))
+        result = self.hosts(evidence)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["qualified_hosts"], [])
+        self.assertEqual(report["evidence"], records)
+        evidence.write_text(json.dumps(records + [passed]))
+        result = self.hosts(evidence)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["candidate"], candidate)
+        self.assertEqual(report["qualified_hosts"], [self.host])
+        self.assertEqual(report["evidence"], records + [passed])
+        self.archive.write_bytes(b"replacement")
+        result = self.hosts(evidence)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("archive_sha256 mismatch", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_record_host_checks_in_a_fresh_prefix(self):
+        self.package()
+        for name in ("release_hosts.py", "verify_linux.py", "linux_manifest.py"):
+            (self.root / name).write_bytes(Path(__file__).with_name(name).read_bytes())
+        script = self.root / "release_hosts.py"
+        (self.root / "check_linux_offline.py").write_text(r"""
+import subprocess, sys
+from pathlib import Path
+assert subprocess.check_output([Path(sys.argv[1]) / 'gilt', '--version']) == b'gilt 1.0.0\n'
+""")
+        bootstrap = self.root / "check-linux-archive.sh"
+        bootstrap.write_text("exit 1\n")
+        result = self.hosts("--run", "native", "--clean", script=script)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["install"], "passed")
+        self.assertEqual(run["offline"], "passed")
+        self.assertEqual(run["bootstrap"], "failed")
+        bootstrap.write_text('test "$1" = --bootstrap-only && test -f "$2"\n')
+        result = self.hosts("--run", "native", script=script)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        run, = json.loads(result.stdout)
+        self.assertIs(run["clean"], False)
+        self.assertEqual(run["bootstrap"], "passed")
+        result = self.hosts("--run", "native", "--clean", script=script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = self.root / "runs.json"
+        evidence.write_text(result.stdout)
+        matrix = self.hosts(evidence)
+        self.assertEqual(matrix.returncode, 0, matrix.stderr)
+        self.assertEqual(json.loads(matrix.stdout)["qualified_hosts"], [self.host])
+
     def test_upgrade_rollback_and_remove(self):
         baseline = self.prefix / "contracts.json"
         baseline.write_bytes(b"reviewed")
