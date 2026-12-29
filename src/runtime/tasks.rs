@@ -152,12 +152,32 @@ impl Parser<'_> {
     fn moved_input(&mut self) -> Parsed<String> {
         let source = self.peek().to_owned();
         let site = self.tokens[self.i].start;
-        if let Some(view) = self.views.get(&source) {
-            let origin = &view.origins[0];
-            return Err(self.error(&format!(
-                "cannot move slice `{source}` borrowed from `{}` at byte {}; move the owner instead",
-                origin.owner, origin.borrow
-            )));
+        if self.views.contains_key(&source) {
+            self.use_view(&source, site)?;
+            let mut message = format!("cannot move slice `{source}`");
+            for origin in &self.views[&source].origins {
+                message += &format!(
+                    "; `{source}` borrows from `{}` at byte {}",
+                    origin.owner, origin.borrow
+                );
+                for (name, view) in &self.views {
+                    if name == &source || view.shared {
+                        continue;
+                    }
+                    for other in view.origins.iter().filter(|o| o.owner == origin.owner) {
+                        let overlap = match (origin.bounds, other.bounds) {
+                            (Some((a, b)), Some((c, d))) if b <= c || d <= a => continue,
+                            (Some(_), Some(_)) => "overlaps",
+                            _ => "may overlap",
+                        };
+                        message += &format!(
+                            "; `{source}` {overlap} slice `{name}` borrowed at byte {}",
+                            other.borrow
+                        );
+                    }
+                }
+            }
+            return Err(self.error(&format!("{message}; move the owner instead")));
         }
         self.check_buffer(&source)?;
         if self.lists.contains_key(&source) {

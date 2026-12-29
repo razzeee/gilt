@@ -22,22 +22,46 @@ fn run(body: &str) -> std::process::Output {
 
 #[test]
 fn overlapping_writable_inputs_identify_both_slices_and_the_owner() {
+    for (range, first_capture, second_capture) in [
+        ("1", "left", "right"),
+        ("arg(1)", "left", "right"),
+        ("arg(1)", "right", "left"),
+    ] {
+        let source = format!(
+            "program {{ bytes packet[3];
+            slice left = packet[0,2] {{
+                slice right = packet[{range},2] {{
+                    scope {{
+                        spawn first(x = move({first_capture})) {{ x[0] = 1; return x[0]; }}
+                        spawn second(y = move({second_capture})) {{ y[0] = 2; return y[0]; }}
+                    }}
+                }}
+            }}
+        }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        let second = source.rfind("packet[").unwrap();
+        let capture = source.find(&format!("{first_capture})")).unwrap();
+        assert!(err.start == second || err.start == capture, "{err:?}");
+        let first = source.find("slice left").unwrap();
+        for detail in ["left", "right", "packet", &format!("byte {first}")] {
+            assert!(err.message.contains(detail), "{err:?}");
+        }
+        if err.start == capture {
+            let other = source.find("slice right").unwrap();
+            assert!(err.message.contains(&format!("byte {other}")), "{err:?}");
+        }
+    }
     let source = "program { bytes packet[3];
-        slice left = packet[0,2] {
+        slice left = packet[0,1] {
             slice right = packet[1,2] {
-                scope {
-                    spawn first(x = move(left)) { x[0] = 1; return x[0]; }
-                    spawn second(y = move(right)) { y[0] = 2; return y[0]; }
-                }
+                scope { spawn first(x = move(left)) { return x[0]; } }
             }
         }
     }";
     let err = gilt::runtime::emit(source).unwrap_err();
-    assert_eq!(err.start, source.find("packet[1").unwrap(), "{err:?}");
-    let first = source.find("slice left").unwrap();
-    for detail in ["left", "right", "packet", &format!("byte {first}")] {
-        assert!(err.message.contains(detail), "{err:?}");
-    }
+    assert_eq!(err.start, source.find("left)").unwrap());
+    assert!(!err.message.contains("right"), "{err:?}");
 }
 
 #[test]
