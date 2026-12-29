@@ -334,8 +334,10 @@ test boundary { whole(-128.75) == -128 && rounded(16777217) == 16777216.0 }
 Conversion to an integer truncates toward zero and rejects nonfinite or
 out-of-range results. Conversion to a float rounds to nearest with ties
 to even. Changing precision preserves signed zero. Finite overflow fails
-with `conversion-range`. Symbolic proofs and exports do not support these
-conversions.
+with `conversion-range`. Symbolic proofs, native C, JavaScript and Wasm
+support conversions from `f32` or `f64` to `i8` or `u8` in function bodies.
+Guard `i8` with `x > -129.0 && x < 128.0` and `u8` with
+`x > -1.0 && x < 256.0`. Keep floating-point conversions out of contracts.
 
 ## Check a double-precision reading
 
