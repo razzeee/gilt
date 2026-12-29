@@ -675,15 +675,13 @@ program {
                     print("`");
                 } else {
                     if arg_is(4,"invalid or duplicate name") { print("duplicate function name"); } else {
-                        if arg_is(4,"required type") { print("expression does not match its required type"); } else {
-                            if arg_is(4,"type mismatch") || arg_is(4,"wrong argument count") {
-                                print("incompatible expression types (no implicit integer-width conversions)");
-                            } else {
-                                i = 0;
-                                while i < size { emit(message[i]); i = i+1; }
-                                if size == 0 { write("invalid program"); }
-                                emit(10);
-                            }
+                        if arg_is(4,"type mismatch") || arg_is(4,"wrong argument count") {
+                            print("incompatible expression types (no implicit integer-width conversions)");
+                        } else {
+                            i = 0;
+                            while i < size { emit(message[i]); i = i+1; }
+                            if size == 0 { write("invalid program"); }
+                            emit(10);
                         }
                     }
                 }

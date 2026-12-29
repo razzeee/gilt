@@ -1510,7 +1510,7 @@ process.on('beforeExit', () => {
                     self.assertEqual(params["version"], 3)
                     error, = params["diagnostics"]
                     self.assertEqual(error["code"], "type")
-                    self.assertEqual(error["message"], "expression does not match its required type")
+                    self.assertEqual(error["message"], "expected `u8`, found `bool`")
                     send("textDocument/didChange", {
                         "textDocument": {"uri": uri, "version": 2147483647},
                         "contentChanges": [{"text": repaired}],
@@ -2648,7 +2648,7 @@ process.on('beforeExit', () => {
                 a.write_text(original + "\nfn extra()->bool { true }")
                 check([0], 2, {})
                 a.write_text("fn f(x:u8)->bool { true }")
-                check([0], 3, {"1": "expression does not match its required type", **blocked})
+                check([0], 3, {"1": "expected `u8`, found `bool`", **blocked})
                 a.write_text("fn other(x:u8)->u8 { x }")
                 check([0], 2, missing)
                 check([], 0, missing)
@@ -2805,17 +2805,26 @@ process.on('beforeExit', () => {
 
     def test_project_retry_state(self):
         self.source.write_text("test one { false }")
-        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+        reference = self.reference()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, reference):
             command = [tool, "test", self.source, "--edition", "1", "--json"]
             state = self.work / ".gilt/failed.json"
             state.unlink(missing_ok=True)
             self.assertEqual(run(*command, "--failed", cwd=self.work).returncode, 2)
             self.assertEqual(run(*command, cwd=self.work).returncode, 1)
             self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
+            if os.geteuid() != 0:
+                self.source.chmod(0)
+                try:
+                    incomplete = run(*command, cwd=self.work)
+                finally:
+                    self.source.chmod(0o600)
+                self.assertEqual(incomplete.returncode, 3)
+                self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
+                self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
             self.source.write_bytes(b"\xff")
-            incomplete = run(*command, cwd=self.work)
-            self.assertEqual(incomplete.returncode, 3)
-            self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
+            malformed = run(*command, cwd=self.work)
+            self.check_invalid_utf8(malformed, tool == reference, 0)
             self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
             self.source.write_text("test one { false }")
             state.write_text("[")
@@ -3437,13 +3446,34 @@ process.on('beforeExit', () => {
             for tool in (self.tool, self.reference()):
                 self.assertEqual(run(tool, "check", cwd=nested).returncode, 2, change)
 
+    def check_invalid_utf8(self, result, reference, start):
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        summary = events[-1]
+        if reference:
+            self.assertEqual((result.returncode, summary["exit"], summary["status"]), (1, 1, "failed"))
+            rows = summary["results"] if "results" in summary else [e["result"] for e in events[:-1]]
+            diagnostic, = [row["diagnostic"] for row in rows if row["phase"] == "diagnostic"]
+            self.assertEqual(diagnostic, {"code": "syntax", "message": "invalid UTF-8 in source",
+                                          "start": start, "end": start + 1, "counterexample": None})
+        else:
+            self.assertEqual((result.returncode, summary["exit"], summary["status"]), (3, 3, "incomplete"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read files without permission")
     def test_project_io_failure(self):
         nested = self.project_fixture()
-        (nested / "main.gilt").write_bytes(b"// \xff\nfn id(x:u8)->u8 {x}")
-        for tool in (self.tool, self.reference()):
+        (nested / "main.gilt").chmod(0)
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
             result = run(tool, "check", "--jsonl", cwd=nested)
             self.assertEqual(result.returncode, 3)
             self.assertEqual(json.loads(result.stdout.splitlines()[-1])["status"], "incomplete")
+
+    def test_project_invalid_utf8(self):
+        nested = self.project_fixture()
+        (nested / "main.gilt").write_bytes(b"// \xff\nfn id(x:u8)->u8 {x}")
+        reference = self.reference()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, reference):
+            result = run(tool, "check", "--jsonl", cwd=nested)
+            self.check_invalid_utf8(result, tool == reference, 3)
 
     def test_project_from_init(self):
         reference = self.reference()
@@ -4716,7 +4746,7 @@ test maximum {echo(65535)==65535}
     def test_exhaustive_invalid_file(self):
         for expression, code, message in [
                 ("", "syntax", "expected expression"),
-                ("1", "type", "expression does not match its required type")]:
+                ("1", "type", "expected `bool`, found `int`")]:
             with self.subTest(expression=expression):
                 source = f"test bad {{ {expression}}}"
                 self.source.write_text(source)
@@ -5131,7 +5161,7 @@ test maximum {echo(65535)==65535}
             self.assertEqual(selected.stdout, "passed  types  src/main.gilt\ncheck: passed\n")
             legacy.write_text("fn f(x:u8)->bool {\n    x\n}\n")
             failure = check()
-            message = "expression does not match its required type"
+            message = "expected `bool`, found `u8`"
             self.assertEqual((failure.returncode, failure.stdout, failure.stderr), (1,
                 f"passed  types  src/main.gilt\nerror[type]: {message}\n"
                 " --> tests/a.proof:2:5\n2 |     x\n  |     ^\n"
