@@ -936,6 +936,9 @@ int main(int argc,char **argv) {
 #endif
 #ifdef GILT_STREAM_STDIN
     open_stream(STDIN_FILENO,"std.v1.stream requires readable stdin");
+#ifdef GILT_LIST_IO
+    if(setvbuf(stdin,NULL,_IONBF,0)) fail("cannot disable stdin buffering");
+#endif
 #endif
 #ifdef GILT_STREAM_OUTPUT
     if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");

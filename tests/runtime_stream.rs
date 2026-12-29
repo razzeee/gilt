@@ -51,6 +51,45 @@ fn stream_effects_require_explicit_native_bindings() {
 }
 
 #[test]
+fn rejected_list_header_leaves_unread_bytes_for_stream_input() {
+    let c = gilt::runtime::emit(
+        "program {
+            import std.v1.stream;
+            record Item { n: u8 }
+            bytes data[3];
+            budget(1);
+            list<Item> a[1] {
+                read_lists(a) { assert(0); } else {
+                    let tail=stream.read(data,0,3);
+                    assert(tail.eof && tail.count==2);
+                    emit(data[0]); emit(data[1]);
+                }
+            }
+        }",
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.c"), c).unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .arg("app.c")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    writer.write_all(b"GL!\0\xff").unwrap();
+    drop(writer);
+    let result = Command::new(dir.path().join("a.out"))
+        .stdin(reader)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"\0\xff");
+}
+
+#[test]
 fn eof_preserves_a_short_binary_record_and_legacy_output_order() {
     let c = gilt::runtime::emit(
         r#"program {
@@ -296,6 +335,39 @@ int __wrap_fflush(FILE *f) { return __real_fflush(f); }
         &["stderr", "stdin", "stdout"],
     );
     assert_eq!(output, b"A");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn close_reports_the_flush_failure_even_when_releasing_the_descriptor_fails() {
+    let output = run(
+        "let first=stream.close_error();
+         assert(first.flush && first.close==0 && first.stderr && first.count==0);
+         assert(first.permission_denied && first.host_error==0 && first.ok==0);
+         let second=stream.close_error();
+         assert(second.close && second.closed);",
+        r#"#include <unistd.h>
+#include <stdio.h>
+#include <errno.h>
+int __real_close(int);
+int __real_fflush(FILE *);
+int __wrap_fflush(FILE *f) {
+    if(f!=stderr) return __real_fflush(f);
+    errno=EACCES;
+    return EOF;
+}
+int __wrap_close(int fd) {
+    if(!same_stream(fd,2) || __real_close(fd)) _exit(4);
+    putchar('C');
+    errno=EIO;
+    return -1;
+}
+ssize_t __wrap_read(int fd, void *p, size_t n) { _exit(5); }
+ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
+"#,
+        &["stderr"],
+    );
+    assert_eq!(output, b"C");
 }
 
 #[test]
