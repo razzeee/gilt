@@ -11,13 +11,15 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory target/stations
 Open <http://127.0.0.1:8000/>. Search for `Tokyo`, then `Kyoto`. The first
 Kyoto request per mount returns an invalid decimal ID. Tokyo stays visible
 until Retry succeeds. Search for `York` to clear the list. Cancel a search
-during the 1.5 second delay and let its response arrive. Retry repeats the
-canceled query even if you edited the field.
+during the 1.5 second delay. Retry repeats the canceled query even if you
+edited the field.
 
 ## Replace the data source
 
-Pass `mount(document, request)` in `index.html`. The adapter receives the
-trimmed query and `{success, failure}`. Call `success` with the original
+The default search asks two local sources for stations. Pass
+`mount(document, [first, second])` in `index.html` to replace both, or
+`mount(document, request)` to use a single source. Each adapter receives the
+trimmed query and `{success, failure, signal}`. Call `success` with the original
 JSON text so the decoder can check duplicate keys and exact IDs. For example:
 
 ```js
@@ -30,10 +32,17 @@ function request(query, {success, failure}) {
 }
 ```
 
-Report transport errors through `failure(error)` with an `Error`. The
-adapter owns timeouts and resource cleanup. It must leave the DOM alone.
-Cancel invalidates the response and lets the transport finish. Call the
-function returned by `mount` to remove listeners and discard pending replies.
+Report transport errors through `failure(error)` with an `Error`. The pair
+queues at most one reply per source and decodes one source per timer turn.
+Both must succeed. The combined list keeps source order and accepts at most
+three stations. A failed search leaves the previous results visible.
+
+Cancel, replacement and disposal invalidate the group and signal pending
+sources to abort. A failed source also signals its pending sibling. An abort
+request does not confirm that the host stopped. Each adapter owns its
+timeouts and cleanup until the host releases its resources. Adapters must
+leave the DOM alone. Late callbacks cannot publish. Call the function
+returned by `mount` to remove listeners.
 
 ## Check the evidence
 
@@ -41,7 +50,9 @@ function returned by `mount` to remove listeners and discard pending replies.
 compiler's `app/build.json` records the proof that `canSearch` accepts
 positive lengths and lists the runtime decoder and string operation.
 `transitions.proof.json` records the scalar proofs for starting, canceling
-and finishing a request. The build checks both committed contract snapshots.
+and finishing a request. `pair.proof.json` records the proof for accepting
+a source reply and publishing the pair. The build checks all three contract
+snapshots.
 
 To exercise the emitted modules, use Node with `playwright-core` 1.45 or
 later and its Chromium binary already installed. No server is needed:
@@ -56,7 +67,9 @@ buttons. At 320 pixels it uses only the keyboard. In both runs, tabbing
 to Cancel and letting the response arrive should return focus to Station
 name. If Search has focus, it should keep it.
 
-The replay also completes two searches in reverse order, repeats replies
+The replay completes paired sources in both orders, edits the field between
+timer turns and delivers callbacks after abort and disposal. It also
+completes two searches in reverse order, repeats replies
 and submits or remounts during a focus change. It checks request and
 listener counts and verifies that a failed remount keeps the prior view.
 

@@ -206,6 +206,7 @@ pub enum Kind {
     Number(BigInt),
     Bool(bool),
     String(String),
+    Slice(Box<Expr>, Box<Expr>, Box<Expr>),
     Name(String),
     Not(Box<Expr>),
     Neg(Box<Expr>),
@@ -1206,6 +1207,20 @@ impl<'a> Parser<'a> {
             }
             self.take();
             let field = self.field_name()?;
+            if field.name == "slice" && self.at("(") {
+                self.take();
+                let start = self.expr(0)?;
+                self.expect(",")?;
+                let count = self.expr(0)?;
+                self.expect(")")?;
+                lhs = Expr {
+                    start: lhs.start,
+                    end: self.tokens[self.index - 1].end(),
+                    kind: Kind::Slice(Box::new(lhs), Box::new(start), Box::new(count)),
+                    ty: None,
+                };
+                continue;
+            }
             if self.at("(")
                 && matches!(&lhs.kind, Kind::Name(name) if name == "output")
                 && matches!(field.name.as_str(), "print" | "write")
@@ -1272,6 +1287,13 @@ impl Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
             Kind::Record(record) => record.fmt(f),
+            Kind::Slice(value, start, count) => {
+                if matches!(value.kind, Kind::If(..) | Kind::Not(_) | Kind::Neg(_)) {
+                    write!(f, "({value}).slice({start}, {count})")
+                } else {
+                    write!(f, "{value}.slice({start}, {count})")
+                }
+            }
             Kind::Field(value, field) => {
                 if matches!(value.kind, Kind::If(..) | Kind::Not(_) | Kind::Neg(_)) {
                     write!(f, "({value}).{}", field.name)

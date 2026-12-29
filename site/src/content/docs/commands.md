@@ -241,6 +241,8 @@ fn label(string: string, show: bool) -> string
 
 test visible { label("温度\t😀", true) == "温度\t\u{1F600}" }
 test hidden { label("λ", false) == "" }
+test joined { ("x😀" + "é").slice(1, 2) == "😀é" }
+test terminal { "😀é".slice(2, 0) == "" }
 test size {
     label("😀\0", true).scalar_count == 2 && label("😀\0", true).utf8_bytes == 5
 }
@@ -248,6 +250,8 @@ test size {
 
 Each call checks the postcondition on the supplied input. The emoji takes
 one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
+The joined label starts with `x`. The slice skips it and keeps the next
+two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
 strings is unbounded. Symbolic proof and compiled targets reject strings.
 
@@ -1143,10 +1147,29 @@ printf '0 0\n0 2\n' | invert-app/program
 
 The runner prints `0` and `127` on separate lines. Only the selected branch
 runs, so the first input skips the division. The source proof covers the
-contract for every byte. LLVM builds accept `u8`, `u64` and `bool`
-parameters and results without `requires` or `decreases`. Bodies can
-use calls, `if`, comparisons, `!`, short-circuit `&&` and `||`, and
-checked `+`, `-`, `*`, `/` and `%`.
+contract for every byte. LLVM executables accept `bool`, `u8`, `u16`,
+`u32`, `u64`, `i8`, `i16`, `i32` and `i64` parameters and results
+without `requires` or `decreases`. Bodies can use calls, `if`,
+comparisons, `!`, short-circuit `&&` and `||`, checked arithmetic,
+signed negation and `convert<T>`. Tagged values are unsupported.
+
+```sh
+echo 'fn adjust(x: i8, delta: i8) -> i16 ensures result == x + delta; { convert<i16>(x) + convert<i16>(delta) }' > adjust.gilt
+gilt baseline adjust.gilt --out adjust.json
+gilt build adjust.gilt --baseline adjust.json --backend llvm --out adjust-app
+printf '0 -128 -1\n0 127 1\n' | adjust-app/program
+```
+
+The runner prints `-129` and `128`. Both operands widen before addition.
+The public interface uses whitespace-separated decimal tokens. Each call
+starts with a zero-based function number. Only signed arguments accept
+`-`. The runner checks each argument against its declared range before
+passing it to the internal function. Internal arguments and results use
+64 bits with sign extension for signed values and zero extension for
+unsigned values and Booleans. Each result occupies one decimal line.
+End of input between calls succeeds. An incomplete call, malformed
+token or out-of-range argument exits with status 4. An evaluated
+arithmetic or conversion failure exits with status 3.
 
 To compare both backends from the repository root, use the same reviewed
 contracts and select each function by its zero-based position in the file:
@@ -1339,6 +1362,21 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 `program`, `program.c` and `build.json` in a new directory after proof and
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
+
+On Linux x86-64, use `--backend direct` to build without a C compiler or
+linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --backend direct --out direct-app --json
+printf '0 10 0 10 1\n0 10 0 11 1\n' | direct-app/program
+```
+
+The program prints `1` and `0`. The directory contains `program` and
+`build.json`. Check the artifact's `backend` for `direct` and `abi` for
+`x86_64-linux`. Startup checks that the program accepts empty input.
+Run `second/gilt-driver samples examples/transfer.proof` separately to
+check the named examples. If direct compilation fails, the driver stops
+without trying the C compiler.
 
 The driver checks for pending `SIGINT`, `SIGTERM` and `SIGHUP` after
 closing the staged files. A pending signal cancels the build and removes
@@ -1966,8 +2004,51 @@ HTTP statuses, `transport_error` for failed connections or incomplete
 transfers, and `invalid_data` for a rejected URL or malformed response.
 `status` is zero until a status arrives. Other failures are `missing`
 for an absent argument, `size_limit`, `timeout` and `host_error`.
-GET calls cannot run inside input readers, task scopes, task traces or
-verified programs.
+This serial form cannot run inside a task scope. Both GET forms reject
+input readers, task traces and verified programs.
+
+### Cancel a scoped GET
+
+With the same loopback server and commands, replace `fetch.gilt` with:
+
+```gilt
+program {
+    import std.v1.clock;
+    import std.v1.http;
+    budget(65);
+    buffer data[0,64] {
+        buffer out[1,1] {
+            out[0] = 42;
+            let end = clock.deadline_ns(2000000000);
+            scope(end) {
+                http.get h(1,move(data),64,4096,250,end);
+                cancel(h);
+                let result = join(h,out);
+                assert(result == 3);
+            }
+            print(out[0]);
+        } else { assert(0); }
+    } else { assert(0); }
+}
+```
+
+The program prints `42`. Remove `cancel(h);` and change the assertion to
+`assert(result == 1);` to print `79`, the first byte of `OK`.
+The request owns `data` until cleanup. Only a successful join replaces
+`out`. Cancellation wins until join accepts the response, even when
+`let state = poll(h);` reports ready `2`. Poll reports `0` while running
+and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
+`4` for a limit, `5` for a failed request and `6` for a request timeout.
+Expiry of the enclosing scope stops the program after cleanup.
+
+The native C backend uses one host thread per admitted GET and requires
+thread-safe libcurl with asynchronous DNS. The earlier request or scope
+deadline applies. Cancellation asks libcurl to stop at a progress callback.
+The server can already have received the GET. The runtime never retries it.
+Join and scope exit wait for the host thread and libcurl cleanup before
+releasing storage and the `GILT_IO_TRANSFERS` slot. The default is one
+outstanding request. Each request also needs one handle, one allocation
+and room for both byte limits in the pending I/O budget.
 
 ### Limit byte buffer storage
 
@@ -2333,6 +2414,33 @@ its scope. An explicit `yield;` starts a fresh batch. The sibling can yield
 to another pending child. Each caller waits for the sibling it started to
 finish, so there is no bound on how soon the caller resumes. The worker
 cannot interrupt a statement or a blocking host call.
+
+### Run children on native workers
+
+Recompile the `child.gilt` example with two workers:
+
+```sh
+gcc -pthread -DGILT_TASK_WORKERS=2 child/program.c -o children
+./children
+```
+
+The program prints `40` then `42`. Joining `answer` starts both pending
+children. The parent waits for both before it prints the result.
+
+`GILT_TASK_WORKERS` accepts 1 through 64 and defaults to 1. With more
+than one worker, joining a pending child or leaving a scope runs the
+pending children in that scope as a group. The calling thread counts
+toward the limit. Each worker takes the oldest pending child when it
+finishes or yields. Output from different children can interleave.
+Recording or replaying a trace uses the single-worker schedule.
+
+Waiting sends occupy queue slots without tying up workers. Other children
+can run while sends wait. The parent can receive or close a channel even
+when the queue is full. If it joins a pending child first, it must wait
+for the whole group to finish before it can receive. On failure,
+workers stop taking work. Running siblings stop at a yield or return.
+The parent waits for all workers before it frees their inputs and reports
+the first failure. A blocking host call can delay cleanup.
 
 ### Set a deadline for child tasks
 

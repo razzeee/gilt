@@ -43,6 +43,7 @@ program {
         } else { print("dispatch projects start"); }
     }
     let build = arg_is(4,"build");
+    let direct = 0;
     let prove = arg_is(4,"prove") || build;
     let destination = 0;
     let required = 0;
@@ -88,6 +89,7 @@ program {
                         if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; accepted = 1; }
                         if index == target_arg && arg_is(option,"native") { accepted = 1; }
                         if index == backend_arg && arg_is(option,"c") { accepted = 1; }
+                        if index == backend_arg && arg_is(option,"direct") { direct = 1; accepted = 1; }
                         if index == emit_arg && arg_is(option,"exe") { accepted = 1; }
                         if (index == target_arg || index == backend_arg || index == emit_arg) && byte(0) == 45 { problem = 1; }
                     }
@@ -576,7 +578,7 @@ program {
                 emit(58); emit(34); write("incomplete"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             } else { print("exit 2"); write("gilt: "); }
             if problem == 1 {
-                if build { write("expected build SOURCE --baseline FILE --out DIR [--target native] [--backend c] [--emit exe] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
+                if build { write("expected build SOURCE --baseline FILE --out DIR [--target native] [--backend c|direct] [--emit exe] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
                 else { write("expected prove SOURCE [--baseline FILE] [--json]"); }
             }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
@@ -596,7 +598,27 @@ program {
     }
     if build && invalid == 0 && arg(14) == 1 && problem == 0 {
         if ok == 0 { problem = 1; }
-        if arg_is(1,"native") {
+        if direct && ok {
+            if arg_is(1,"native") { write("run lowered 3 0 pure $2 $1 direct 0 "); print(budgets[0]); }
+            let image = arg_is(1,"link");
+            if arg_is(1,"lowered") {
+                let first = 1;
+                lines(15) {
+                    if first {
+                        if length == 3 && byte(0) == 49 && byte(1) == 49 && byte(2) == 48 {
+                            print("resource math 10 integer.gilt");
+                        } else { image = 1; }
+                        first = 0;
+                    }
+                }
+            }
+            if arg_is(1,"math") { print("run mathScan 11 0 scan $10 0 1"); }
+            if arg_is(1,"mathScan") { print("run mathText 12 0 project tokens $10 $11"); }
+            if arg_is(1,"mathText") { print("run mathCode 13 0 lower $12 $11 0"); }
+            if arg_is(1,"mathCode") { print("extend link 3 13"); }
+            if image { print("run compiled 18 0 elf 0 $3"); }
+        }
+        if arg_is(1,"native") && direct == 0 {
             print("store prelude 3");
             print("#define _POSIX_C_SOURCE 200809L");
             print("#include <stdint.h>");
@@ -612,21 +634,12 @@ program {
         if arg_is(1,"compile") { print("execute compiled 3 9 30 18 CC gcc -std=c11 -O2 -x c - -o /proc/self/fd/3"); }
         if arg_is(1,"compiled") && ok { print("execute startup 6 9 10 18 - /proc/self/fd/3"); }
         if arg_is(1,"startup") && ok { print("digests artifacts 11 0 8 18"); }
-        if (arg_is(1,"artifacts") && ok) || (problem && mode) {
+        let report = (arg_is(1,"artifacts") && ok) || (problem && mode);
+        if report {
             if problem { print("report 2"); } else { print("store publish 4"); }
             write("{"); emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
             write(":"); emit(34); write("passed"); emit(34); write("},");
             emit(34); write("executables_validated"); emit(34); write(":false,");
-            let k = 0;
-            while k < 3 {
-                emit(34);
-                if k == 0 { write("certificate_replay"); }
-                if k == 1 { write("execution"); }
-                if k == 2 { write("translation_validation"); }
-                emit(34); write(":"); emit(34);
-                if k == 0 && required { write("passed"); } else { write("not-run"); }
-                emit(34); write(","); k = k+1;
-            }
             if required {
                 emit(34); write("replay"); emit(34); write(":");
                 lines(30) {
@@ -636,34 +649,51 @@ program {
                 write(",");
             }
         }
-        if arg_is(1,"artifacts") && ok {
+        if report && ok {
             let k = 0;
             lines(17) {
                 if k == 0 { emit(34); write("source_"); }
                 if k == 1 { emit(34); write("baseline_"); }
                 if k == 2 {
                     emit(34); write("artifacts"); emit(34); write(":[{");
-                    emit(34); write("path"); emit(34); write(":"); emit(34); write("program"); emit(34); write(",");
-                    emit(34); write("target"); emit(34); write(":"); emit(34); write("native"); emit(34); write(",");
-                    emit(34); write("backend"); emit(34); write(":"); emit(34); write("c"); emit(34); write(",");
-                    emit(34); write("execution"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
-                    emit(34); write("translation_validation"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
-                    emit(34); write("certificate_replay"); emit(34); write(":"); emit(34);
-                    if required { write("passed"); } else { write("not-run"); }
-                    emit(34); write(",");
-                    emit(34); write("startup"); emit(34); write(":"); emit(34); write("passed"); emit(34); write(","); emit(34);
+                    emit(34); write("path"); emit(34); emit(58); emit(34); write("program"); emit(34); emit(44);
+                    emit(34); write("target"); emit(34); emit(58); emit(34); write("native"); emit(34); emit(44);
+                    emit(34); write("backend"); emit(34); emit(58); emit(34);
+                    if direct {
+                        write("direct"); emit(34); emit(44);
+                        emit(34); write("abi"); emit(34); emit(58); emit(34); write("x86_64-linux");
+                    } else { write("c"); }
+                    emit(34); emit(44);
+                    emit(34); write("startup"); emit(34); emit(58); emit(34); write("passed"); emit(34); emit(44); emit(34);
                 }
-                write("sha256"); emit(34); write(":"); emit(34);
+                write("sha256"); emit(34); emit(58); emit(34);
                 let i = 0;
                 while i < 64 { emit(byte(i)); i = i+1; }
-                emit(34);
-                if k < 2 { write(","); }
+                emit(34); emit(44);
                 k = k+1;
             }
             assert(k == 3);
-            print("}]}");
         }
-        if arg_is(1,"publish") { write("publish published "); write(destination); print(" 18 program 3 program.c 4 build.json"); }
+        if report {
+            let k = 0;
+            while k < 3+3*ok {
+                emit(34);
+                if k%3 == 0 { write("certificate_replay"); }
+                if k%3 == 1 { write("execution"); }
+                if k%3 == 2 { write("translation_validation"); }
+                emit(34); write(":"); emit(34);
+                if k%3 == 0 && required { write("passed"); } else { write("not-run"); }
+                emit(34);
+                if k == 2 && ok { write("}]"); }
+                if k == 5 { print("}"); } else { write(","); }
+                k = k+1;
+            }
+        }
+        if arg_is(1,"publish") {
+            write("publish published "); write(destination); write(" 18 program");
+            if direct == 0 { write(" 3 program.c"); }
+            print(" 4 build.json");
+        }
         if arg_is(1,"published") && ok {
             print("report 0");
             if mode {
@@ -673,6 +703,7 @@ program {
                     emit(10);
                 }
             } else {
+                if direct { print("backend: direct"); }
                 write("source proof: passed; certificate replay: ");
                 if required { write("passed"); } else { write("not-run"); }
                 print("; startup: passed; execution and translation validation: not-run");
@@ -683,12 +714,21 @@ program {
                 emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
                 emit(34); write("error"); emit(34); write(":"); emit(34);
             } else { print("exit 2"); write("gilt: "); }
-            if arg_is(1,"compiled") {
+            if arg_is(1,"compiled") && direct == 0 {
                 if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
                 else { write("C compiler failed"); }
             } else { if arg_is(1,"published") { write("cannot publish build to a new directory"); }
             else { if arg_is(1,"startup") { write("native startup failed"); }
-            else { write("native build failed"); } } }
+            else { if direct {
+                write("direct build failed");
+                if arg_is(1,"lowered") {
+                    lines(15) {
+                        write(": ");
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                    }
+                }
+            } else { write("native build failed"); } } } }
             if mode { emit(34); write("}"); }
             emit(10);
         }

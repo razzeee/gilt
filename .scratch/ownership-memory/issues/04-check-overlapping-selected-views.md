@@ -6,7 +6,7 @@
 
 **Blocked by:** 03: Select a view from two buffers
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare shared overlap and adjacent exclusive ranges with independent sets of byte positions for both possible owners.
-- [ ] Reject empty, overflowing and conflicting ranges. Check dynamic guards and source locations on the failing path.
+- [x] Compare shared overlap and adjacent exclusive ranges with independent sets of byte positions for both possible owners.
+- [x] Reject empty, overflowing and conflicting ranges. Check dynamic guards and source locations on the failing path.

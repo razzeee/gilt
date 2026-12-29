@@ -54,7 +54,9 @@ async function check(browser, out, {width, keyboard}, evidence) {
   await focused(search);
   await page.keyboard.press('Tab');
   await focused(cancel);
-  await page.clock.runFor(2000);
+  await page.clock.runFor(1501);
+  assert.equal(await notice.innerText(), 'Searching for Tokyo...');
+  await page.clock.runFor(499);
   await expect('1 station found.', ['Tokyo / 東京']);
   async function activate(control, tabs) {
     if (!keyboard) return control.click();
@@ -107,13 +109,16 @@ async function check(browser, out, {width, keyboard}, evidence) {
     });
     remount();
   });
-  async function ownership(expected) {
-    assert.deepEqual(await page.evaluate(() => issued), expected);
+  async function listeners(count) {
     for (const [id, type] of Object.entries({search: 'submit', query: 'input', retry: 'click', stop: 'click'})) {
       const {result} = await ax.send('Runtime.evaluate', {expression: `document.getElementById('${id}')`});
       const {listeners} = await ax.send('DOMDebugger.getEventListeners', {objectId: result.objectId, depth: 1});
-      assert.equal(listeners.filter(listener => listener.type === type).length, 1, id);
+      assert.equal(listeners.filter(listener => listener.type === type).length, count, id);
     }
+  }
+  async function ownership(expected) {
+    assert.deepEqual(await page.evaluate(() => issued), expected);
+    await listeners(1);
   }
   async function submit(name) {
     await page.keyboard.press('Control+a');
@@ -261,6 +266,112 @@ async function check(browser, out, {width, keyboard}, evidence) {
     await expect('Search canceled.', []);
     assert.ok(await cancel.isDisabled() && await retry.isEnabled());
     await ownership(expected);
+  }
+  await page.evaluate(async () => {
+    const {mount} = await import('./stations.mjs');
+    window.calls = [];
+    window.mountPair = () => mount(document, [1, 2].map(source =>
+      (query, callbacks) => calls.push({query, source, ...callbacks})));
+    window.dispose = mountPair();
+    window.reply = (index, title) => calls[index].success(JSON.stringify({
+      results: [{title, id: String(index + 1)}]
+    }));
+  });
+  for (const [offset, first] of [[0, 0], [2, 1]]) {
+    await submit('Both');
+    assert.deepEqual(await page.evaluate(() => calls.map(c => c.source)), offset ? [1, 2, 1, 2] : [1, 2]);
+    await page.evaluate(([offset, first]) => {
+      reply(offset + first, first ? 'East' : 'West');
+      calls[offset + first].failure(Error('duplicate'));
+      reply(offset + 1 - first, first ? 'West' : 'East');
+    }, [offset, first]);
+    await page.clock.runFor(1);
+    await expect('Searching for Both...', offset ? ['West', 'East'] : []);
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    assert.ok(await search.isDisabled() && await cancel.isEnabled());
+    await page.clock.runFor(1);
+    await expect('2 stations found.', ['West', 'East']);
+  }
+  async function aborted(index) {
+    assert.ok(await page.evaluate(i => calls[i].signal?.aborted, index), `request ${index}`);
+  }
+  await submit('Cancel');
+  await page.evaluate(() => reply(4, 'North'));
+  await page.clock.runFor(1);
+  await activate(cancel, 2);
+  await aborted(5);
+  await page.evaluate(() => {
+    reply(5, 'Late');
+    calls[5].failure(Error('duplicate'));
+  });
+  await page.clock.runFor(5);
+  await expect('Search canceled.', ['West', 'East']);
+  await activate(retry, 2);
+  await page.evaluate(() => calls[6].success('{"results":[{"title":"Bad","id":"02"}]}'));
+  await page.clock.runFor(1);
+  await aborted(7);
+  await expect('Invalid data at $.results[0].id. Retry the search.', ['West', 'East']);
+  await submit('Previous');
+  await submit('Pending');
+  await aborted(8);
+  await aborted(9);
+  await page.evaluate(() => {
+    reply(10, 'Queued');
+    window.dispose = mountPair();
+  });
+  await aborted(11);
+  await submit('Current');
+  await page.evaluate(() => {
+    reply(7, 'Late');
+    reply(8, 'Stale');
+    reply(9, 'Stale');
+    calls[10].failure(Error('duplicate'));
+    reply(11, 'Late');
+    calls[11].failure(Error('late'));
+    reply(13, 'South');
+  });
+  await page.clock.runFor(5);
+  await expect('Searching for Current...', []);
+  await page.evaluate(() => reply(12, 'North'));
+  await page.clock.runFor(1);
+  await expect('2 stations found.', ['North', 'South']);
+  await listeners(1);
+  await submit('Disposed');
+  await page.evaluate(() => {
+    dispose();
+    dispose();
+    reply(14, 'Late');
+    calls[15].failure(Error('late'));
+    document.querySelector('form').dispatchEvent(new Event('submit', {cancelable: true}));
+  });
+  await page.clock.runFor(5);
+  await aborted(14);
+  await aborted(15);
+  await listeners(0);
+  await expect('Searching for Disposed...', ['North', 'South']);
+  assert.deepEqual(await page.evaluate(() => calls.map(c => c.query)),
+    ['Both', 'Both', 'Cancel', 'Cancel', 'Previous', 'Pending', 'Current', 'Disposed'].flatMap(q => [q, q]));
+  await page.evaluate(() => mountPair());
+  await submit('Queued');
+  await page.evaluate(() => {
+    reply(16, 'Queued');
+    reply(17, 'Queued');
+  });
+  await page.clock.runFor(1);
+  await activate(cancel, 2);
+  await page.clock.runFor(5);
+  await expect('Search canceled.', []);
+  await page.clock.resume();
+  for (const [first, second] of [[18, 19], [21, 20]]) {
+    await submit('Live');
+    await page.evaluate(i => reply(i, i % 2 ? 'East' : 'West'), first);
+    await page.keyboard.type(' edit');
+    assert.equal(await query.inputValue(), 'Live edit');
+    await expect('Searching for Live...', first === 18 ? [] : ['West', 'East']);
+    await page.evaluate(i => reply(i, i % 2 ? 'East' : 'West'), second);
+    await page.getByText('2 stations found.', {exact: true}).waitFor();
+    await expect('2 stations found.', ['West', 'East']);
   }
   await page.close();
   return states;
