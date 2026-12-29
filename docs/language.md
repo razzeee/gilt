@@ -16,7 +16,7 @@ spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `i8`, `i16`, `i32`, `i64`, `u8`, `u16`,
-`u32`, `u64`, `bool`, `Option<T>` and `Result<T, E>`. A signed integer
+`u32`, `u64`, `bool`, `string`, `Option<T>` and `Result<T, E>`. A signed integer
 with N bits ranges from `-2^(N-1)` through `2^(N-1) - 1`. For example, `i64` holds
 -9223372036854775808 through 9223372036854775807. Compiled targets reject
 signed integers and unary minus. Use `u16` for
@@ -295,8 +295,21 @@ test zero {
 ```
 
 Bodies contain one expression. `result` names the return value only in
-postconditions. Identifiers are ASCII; keywords, type names, and `result` cannot
-be declaration names. Line comments start with `//`.
+postconditions. Identifiers are ASCII. Reserved keywords and `result` cannot
+be declaration names. Line comments start with `//` outside quoted text.
+
+In pure function signatures, `string` denotes immutable Unicode text. It
+remains an identifier elsewhere. Write literals on one line in UTF-8 between
+double quotes. Use `\"`, `\\`, `\n`, `\r`, `\t` and `\0` for a quote,
+backslash, line feed, carriage return, tab and zero. `\u{1F600}` denotes 😀.
+Use one to six hexadecimal digits for a Unicode scalar through `10FFFF`,
+excluding surrogates `D800` through `DFFF`. Equality compares the exact
+sequence without normalization. Byte buffers do not convert implicitly.
+
+Use `gilt samples` for string inputs. Exhaustive checking reports an
+incomplete result because their domain is unbounded, even with a
+precondition. Symbolic proof, compiled targets, tagged payloads and
+recursive signatures do not support strings.
 
 Expressions include decimal integer literals, booleans, variables, parentheses,
 `!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,

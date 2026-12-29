@@ -18,11 +18,22 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let [_, source, path] = args else {
         return Err("expected validate-translation SOURCE EXECUTABLE".into());
     };
-    let source = fs::read_to_string(source)?;
+    let input = crate::read_source(source.as_ref())?;
     let mut report = json!({
-        "path": path, "source_sha256": baseline::hash(&source),
+        "path": path,
         "execution": "not-run", "source_proof": "not-run", "certificate_replay": "not-run"
     });
+    let source = match input {
+        Ok(source) => source,
+        Err(error) => {
+            report["source_sha256"] = error.sha256.into();
+            report["diagnostics"] = json!([error.diagnostic]);
+            report["translation_validation"] = "not-run".into();
+            println!("{report}");
+            return Ok(false);
+        }
+    };
+    report["source_sha256"] = baseline::hash(&source).into();
     if source
         .lines()
         .map(str::trim)

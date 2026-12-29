@@ -32,7 +32,7 @@ fn mentions(expr: &Expr, name: &str) -> bool {
                     .iter()
                     .any(|arm| arm.binding.as_deref() != Some(name) && used(&arm.body))
         }
-        Kind::Number(_) | Kind::Bool(_) | Kind::Construct(_, None) => false,
+        Kind::Number(_) | Kind::Bool(_) | Kind::String(_) | Kind::Construct(_, None) => false,
     }
 }
 

@@ -4,7 +4,7 @@ use gilt::{
 };
 use serde::Serialize;
 use serde_json::json;
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
 
 const BODIES: [(&str, &str); 3] = [
     ("zero", "0"),
@@ -154,9 +154,14 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if args.len() != 3 + usize::from(json) || args[1] != "--examples" {
         return Err("expected contract-alternatives FILE --examples FILE [--json]".into());
     }
-    let source = fs::read_to_string(&args[0])?;
-    let examples = fs::read_to_string(&args[2])?;
-    let attempts = match review(&source, &examples) {
+    let (source, source_error) = crate::review_input(&args[0])?;
+    let (examples, example_error) = crate::review_input(&args[2])?;
+    let result = match (source_error, example_error) {
+        (Some(d), _) => Err(Located::from(d)),
+        (_, Some(d)) => Err(Located::example(d)),
+        _ => review(&source, &examples),
+    };
+    let attempts = match result {
         Ok(a) => a,
         Err(e) => {
             if json {
