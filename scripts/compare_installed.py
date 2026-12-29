@@ -125,6 +125,7 @@ REJECTIONS = (
     "--changed-since with --reviewed-comments", "lint --changed-since without policy",
 )
 STANDALONE = {
+    "preview FILE --workspace MODULES.json": ("--json",),
     "-h": (), "workspace --help": (), "build --help": (),
     "bootstrap OUTPUT": (), "bootstrap STAGE OUTPUT": (),
     "rebuild OUTPUT": ("--backend c", "--backend direct"),

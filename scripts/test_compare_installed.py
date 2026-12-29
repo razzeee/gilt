@@ -13,6 +13,26 @@ import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_workspace_preview_requires_dependency_failure_and_repair(self):
+        workflows = comparison.installed_workflows
+        for suffix in ("", " --json"):
+            entry = "preview FILE --workspace MODULES.json" + suffix
+            self.assertIn(entry, comparison.audit({})["blocking"]["shell_retirement"]["standalone"])
+            group, steps = workflows.reviewed()[entry]
+            self.assertEqual(group, "standalone")
+            broken, fixed = steps
+            self.assertEqual(broken.command, fixed.command)
+            self.assertIn("--workspace modules.json", broken.command)
+            self.assertEqual(broken.files["trusted.json"], fixed.files["trusted.json"])
+            self.assertNotEqual(broken.files["a.gilt"], fixed.files["a.gilt"])
+            self.assertEqual(broken.stdout["attempts"][0]["workspace"]["errors"],
+                             {"1": "expected `u8`, found `bool`"})
+            self.assertEqual(fixed.stdout["attempts"][0]["status"], "proof-pending")
+            rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stdout": json.dumps(s.stdout),
+                     "stderr": "", "unchanged": True} for s in steps]
+            self.assertTrue(workflows.matches(rows, steps))
+            self.assertFalse(workflows.matches([rows[1], rows[1]], steps))
+
     def test_installed_help_limits_replay_to_one_source(self):
         workflows = comparison.installed_workflows
         steps = workflows.reviewed()["--help"][1]

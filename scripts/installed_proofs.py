@@ -167,6 +167,18 @@ def cases(Step):
                      for s in (WEAK, BROKEN, REPAIR) for cached in (False, True)]
             yield f"prove SOURCE --modular --recheck SOURCE{label}{stream}", ("standalone", steps)
     yield "baseline FILE --out FILE", ("production", [
+        Step("baseline bad.gilt --out base.json",
+             {"bad.gilt": "fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}"}, 1,
+             stderr="((x0 255))\ngilt: bad.gilt: counterexample: keep at bytes 26..35: result==x\nx=255\n",
+             unchanged=True, reference=(1, lambda text: "error[postcondition]" in text
+                                        and 'counterexample: {"x":255}' in text, "")),
+        Step("baseline bad.gilt --out base.json",
+             {"bad.gilt": "fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }"}, 1,
+             stderr="gilt: bad.gilt: failed test: wrong at bytes 35..45: keep(1)==0\n",
+             unchanged=True, reference=(1, lambda text: "error[test-failed]: test `wrong` failed" in text, "")),
+        Step("baseline main.gilt --out base.json", FILES, 1, env={"GILT_Z3": "./missing-z3"},
+             stderr="gilt: missing Z3 executable\n", unchanged=True,
+             reference=(1, lambda text: "error[solver]: cannot start Z3 `./missing-z3`" in text, "")),
         Step("baseline main.gilt --out base.json", FILES, written={"base.json": CONTRACT},
              reference=(0, lambda text: all(name + ": verified" in text for name in NAMES)
                         and "passed; 0 tests passed; Z3" in text, "")),

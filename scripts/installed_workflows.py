@@ -395,6 +395,28 @@ wasm exe unsupported
     bad = good | {"errors": {"1": "unknown function `f`"}, "typechecked": False}
     yield "workspace MANIFEST (JSONL)", ("production", [Step(
         "workspace modules.json", modules, stdout=[good, bad, good], edits=(original.replace("f(", "other("), original))])
+    source = "fn value(x:u8)->u8 { x }\n"
+    baseline = json.dumps({"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": {
+        "value": {"parameters": [["x", "u8"]], "returns": "u8", "requires": [], "ensures": []}}})
+    files = {"modules.json": modules["modules.json"], "b.gilt": source, "trusted.json": baseline}
+    digest = hashlib.sha256(source.encode()).hexdigest()
+    command = (f"preview b.gilt --function value --baseline trusted.json --expect {digest}"
+               " --workspace modules.json --body step(x)")
+    summary = {"function": "value", "start": 21, "end": 22, "affected": ["value"],
+               "affected_modules": ["b.gilt"], "proof_attempts": 0, "retained_examples": 0,
+               "source_sha256": digest, "baseline_sha256": hashlib.sha256(baseline.encode()).hexdigest()}
+    candidate = "fn value(x:u8)->u8 { step(x) }\n"
+    attempt = {"index": 0, "candidate_sha256": hashlib.sha256(candidate.encode()).hexdigest()}
+    message = "expected `u8`, found `bool`"
+    invalid = attempt | {"status": "invalid", "workspace": bad | {"errors": {"1": message}},
+                         "diagnostics": [{"module": 1, "code": "type", "start": 21, "end": 28, "message": message}]}
+    pending = attempt | {"status": "proof-pending", "workspace": good}
+    for suffix in ("", " --json"):
+        yield "preview FILE --workspace MODULES.json" + suffix, ("standalone", [
+            Step(command + suffix, files | {"a.gilt": "fn step(x:u8)->bool { true }"}, 1,
+                 summary | {"status": "invalid", "attempts": [invalid]}, unchanged=True),
+            Step(command + suffix, files | {"a.gilt": "fn step(x:u8)->u8 { x }"}, 0,
+                 summary | {"status": "checked", "attempts": [pending]}, unchanged=True)])
 
 
 def build_steps(build):
