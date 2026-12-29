@@ -99,6 +99,10 @@ Runtime range errors show the original buffer and the range. They list
 numeric arguments read by the selection and bounds expressions for the
 affected slices and their parents. This includes arguments read through
 `let` bindings such as `let i=arg(1);` until the binding is reassigned.
+An out-of-bounds byte access reports the source byte span, index and
+length. For a slice it also names the selected buffer and borrow site.
+For example, `program { bytes a[1]; slice shared h=a[0,1] { emit(h[arg(1)]); } }`
+with argument `2` reports `index=2 length=1 arg(1)=2`.
 
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.

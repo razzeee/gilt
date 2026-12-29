@@ -39,6 +39,57 @@ fn build_both(source: &str) -> tempfile::TempDir {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn indexed_access_reports_the_failing_span_owner_bound_and_inputs() {
+    let source = "// café\nprogram { budget(2); bytes a[1]; buffer b[1,2] {
+        let i=arg(3); i=arg(2);
+        slice h=if arg(1) { a[0,1] } else { b[0,1] } {
+            h[0]=65; emit(h[i]); h[arg(4)]=66;
+        }
+        emit(b[arg(5)]);
+    } else { return; } }";
+    let dir = build_both(source);
+    for (args, access, details, index, replay) in [
+        (
+            ["0", "2", "9", "0", "0"],
+            "h[i]",
+            "h",
+            2,
+            "arg(1)=0 arg(2)=2",
+        ),
+        (
+            ["1", "0", "9", "3", "0"],
+            "h[arg(4)]",
+            "h",
+            3,
+            "arg(1)=1 arg(4)=3",
+        ),
+        (["0", "0", "9", "0", "1"], "b[arg(5)]", "b", 1, "arg(5)=1"),
+    ] {
+        let start = source.find(access).unwrap();
+        let end = start + access.len();
+        let owner = if args[0] == "1" { "a" } else { "b" };
+        let borrow = if details == "h" {
+            let at = source.find(&format!("{owner}[0,1]")).unwrap();
+            format!(" (buffer `{owner}` borrowed at byte {at})")
+        } else {
+            String::new()
+        };
+        let expected = format!(
+            "gilt: index out of range at bytes {start}..{end}: `{details}`{borrow} index={index} length=1 {replay}\n"
+        );
+        for backend in ["out", "direct"] {
+            let run = Command::new(dir.path().join(backend).join("program"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(2), "{run:?}");
+            assert_eq!(run.stderr, expected.as_bytes(), "{run:?}");
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn fixed_byte_stores_report_invalid_values_on_both_backends() {
     let source = "// café\nprogram { bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
         slice shared s=a[0,1] { emit(s[0]); } }";

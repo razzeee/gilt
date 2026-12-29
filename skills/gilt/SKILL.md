@@ -1324,7 +1324,8 @@ numeric inputs with an ordinary build.
 If one arm borrows from a slice and the other
 from its buffer, reading the result alone does not keep the slice live
 on the buffer arm. To replay a range error, use the reported numeric
-arguments. The runtime lists `arg` calls evaluated in the selection and
+arguments. For a bad byte index, use the reported byte span to find the
+access and compare `index` with `length`. The runtime lists `arg` calls evaluated in the selection and
 bounds expressions of the affected slices and their parents. It also
 tracks inputs through `let` bindings until reassignment.
 

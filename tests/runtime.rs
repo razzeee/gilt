@@ -1071,7 +1071,7 @@ fn verified_packet_split_keeps_checks_for_both_selected_inputs() {
     let c = fs::read_to_string(dir.join("out/program.c")).unwrap();
     assert!(c.contains("count>8-start"));
     assert!(c.contains("start<start_header+count_header"));
-    assert!(c.contains("checked(0ULL,count_tail)"));
+    assert!(c.contains("checked_index(0ULL, count_tail, \"tail\""));
     for (flag, split, expected) in [("1", "1", b"A"), ("0", "7", b"B")] {
         let output = Command::new(dir.join("out/program"))
             .args([flag, split])

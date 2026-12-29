@@ -284,7 +284,10 @@ impl Proof {
         match e {
             Expr::Number(n) => Ok(n.to_string()),
             Expr::Var(n) => Ok(s.values[n].clone()),
-            Expr::Offset(i, name, span) => {
+            Expr::Offset(i, _, site) if !matches!(site.bound, super::IndexBound::Slice) => {
+                self.eval(s, i)
+            }
+            Expr::Offset(i, name, site) => {
                 let View {
                     start, count: len, ..
                 } = &s.slices[name];
@@ -293,7 +296,7 @@ impl Proof {
                     s,
                     &format!("(and (<= 0 {i}) (< {i} {len}))"),
                     "slice index in bounds",
-                    span.clone(),
+                    site.span.clone(),
                 );
                 Ok(format!("(+ {start} {i})"))
             }

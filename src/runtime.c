@@ -1180,6 +1180,22 @@ static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
     for(size_t j=0;j<source->count;j++) record_input(inputs,input_positions(source)[j]);
     return value;
 }
+static U check_access(U i,U length,const char *name,U start,U end,const char *root,U borrow,
+                      const RangeInputs *view,const RangeInputs *index) {
+    if(i<length) return i;
+    if(root) report_failure(index,view,"index out of range at bytes %" PRIu64 "..%" PRIu64
+        ": `%s` (buffer `%s` borrowed at byte %" PRIu64 ") index=%" PRIu64 " length=%" PRIu64,
+        start,end,name,root,borrow,i,length);
+    report_failure(index,NULL,"index out of range at bytes %" PRIu64 "..%" PRIu64
+        ": `%s` index=%" PRIu64 " length=%" PRIu64,start,end,name,i,length);
+}
+#define checked_index(value,limit,name,start,end,root,borrow,view) __extension__ ({ \
+    RangeInputs *outer_inputs=range_recording; \
+    RangeInputs index_inputs __attribute__((cleanup(release_inputs)))={0}; \
+    RangeInputs *const range_recording=&index_inputs; \
+    U position=(value); \
+    scalar_input(outer_inputs,&index_inputs,check_access(position,limit,name,start,end,root,borrow,view,&index_inputs)); \
+})
 static U arg(U i,RangeInputs *inputs) {
     char *s=args[checked(i,nargs)], *end;
     errno=0;

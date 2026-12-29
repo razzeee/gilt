@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime::{IndexBound, IndexSite};
 
 const ARRAY_BASE: u64 = 222;
 pub(super) const READ_BYTE: u64 = 223;
@@ -15,17 +16,11 @@ const LT: u64 = 2;
 const EQ: u64 = 4;
 const LE: u64 = 6;
 
-pub(super) fn has_slices(block: &Block) -> bool {
+pub(super) fn has_bytes(block: &Block) -> bool {
     block.steps.iter().any(|(_, step)| match step {
-        Step::Slice(..) => true,
-        Step::If(_, yes, no) => has_slices(yes) || no.as_ref().is_some_and(has_slices),
-        Step::Lines(_, body) | Step::Loop(_, _, _, body) => has_slices(body),
-        Step::Storage(op) => match &**op {
-            Storage::Create(_, _, _, yes, no) | Storage::Grow(_, _, _, yes, no) => {
-                has_slices(yes) || has_slices(no)
-            }
-            _ => false,
-        },
+        Step::Slice(..) | Step::Array(_, _, true) | Step::Storage(_) => true,
+        Step::If(_, yes, no) => has_bytes(yes) || no.as_ref().is_some_and(has_bytes),
+        Step::Lines(_, body) | Step::Loop(_, _, _, body) => has_bytes(body),
         _ => false,
     })
 }
@@ -120,6 +115,16 @@ impl Program<'_> {
         self.literal(TEXT, " count=", None);
         self.load(name, "len");
         self.words.extend([WRITE, 0]);
+        self.show_arguments(name, args, conflict.map(|(view, _)| view), all);
+    }
+
+    fn show_arguments(
+        &mut self,
+        name: &str,
+        args: &BTreeSet<u64>,
+        view: Option<&str>,
+        all: BTreeSet<u64>,
+    ) {
         for i in all {
             let field = format!("arg{i}");
             if args.contains(&i) {
@@ -127,7 +132,7 @@ impl Program<'_> {
             } else {
                 self.words.extend([CONSTANT, 0]);
             }
-            if let Some((view, _)) = conflict
+            if let Some(view) = view
                 && self.views[view].contains(&i)
             {
                 self.load(view, &field);
@@ -158,8 +163,14 @@ impl Program<'_> {
             self.range(slice, &args)?;
         }
         self.recording = None;
+        let mut origins = vec![(slice.at, slice.owner.clone())];
+        if let Some((_, other)) = &slice.choice {
+            origins.push((other.at, other.owner.clone()));
+        }
+        self.origins.insert(slice.name.clone(), origins);
         self.views.insert(slice.name.clone(), args);
         self.block(body)?;
+        self.origins.remove(&slice.name);
         self.views.remove(&slice.name);
         Ok(())
     }
@@ -232,20 +243,34 @@ impl Program<'_> {
         let (Expr::Index(_, index, _) | Expr::BufferIndex(_, index)) = expr else {
             return Ok(false);
         };
-        let (index, name, slice) = match &**index {
-            Expr::Offset(index, name, _) => (&**index, name, true),
-            index => match expr {
-                Expr::BufferIndex(name, _) => (index, name, false),
-                _ => return Ok(false),
-            },
+        let Expr::Offset(index, name, site) = &**index else {
+            return Ok(false);
         };
+        let key = format!("index@{}", site.span.start);
+        let mut args = BTreeSet::new();
+        self.replay.index_arguments(index, &mut args);
+        self.reset_inputs(&key, &args);
+        let outer = self.recording.replace(key.clone());
         self.expr(index, at)?;
+        self.recording = outer;
+        if self.recording.is_some() {
+            for i in &args {
+                self.load(&key, &format!("arg{i}"));
+                let absent = self.branch(IF_FALSE);
+                self.record_argument(*i);
+                self.words.extend([LABEL, absent]);
+            }
+        }
         self.store(name, "index");
         self.load(name, "index");
-        self.load(name, "len");
-        self.check_index();
-        self.load(name, "base");
-        if slice {
+        self.index_limit(name, site);
+        self.check_index(name, site, &key, &args);
+        if matches!(site.bound, IndexBound::Bytes(_)) {
+            self.words.extend([ARRAY_BASE, self.arrays[name]]);
+        } else {
+            self.load(name, "base");
+        }
+        if matches!(site.bound, IndexBound::Slice) {
             self.load(name, "start");
             self.words.extend([ADD, 64]);
         }
@@ -269,12 +294,51 @@ impl Program<'_> {
         self.load("", "byte");
     }
 
-    fn check_index(&mut self) {
+    fn index_limit(&mut self, name: &str, site: &IndexSite) {
+        if let IndexBound::Bytes(len) = site.bound {
+            self.words.extend([CONSTANT, len as u64]);
+        } else {
+            self.load(name, "len");
+        }
+    }
+
+    fn check_index(&mut self, name: &str, site: &IndexSite, key: &str, args: &BTreeSet<u64>) {
         self.words.extend([COMPARE, LT, CONSTANT, 0, COMPARE, EQ]);
         let valid = self.branch(IF_FALSE);
         self.words.extend([DIAGNOSTIC, 0]);
-        self.literal(TEXT, "gilt: index out of range\n", None);
-        self.words.extend([CONSTANT, 0, CHECK, 0, LABEL, valid]);
+        let span = &site.span;
+        self.literal(
+            TEXT,
+            &format!(
+                "gilt: index out of range at bytes {}..{}: `{name}`",
+                span.start, span.end
+            ),
+            None,
+        );
+        let mut all = args.clone();
+        let view = matches!(site.bound, IndexBound::Slice).then_some(name);
+        if let Some(view) = view {
+            all.extend(&self.views[view]);
+            for (at, owner) in self.origins[view].clone() {
+                self.load(view, "borrow");
+                self.words.extend([CONSTANT, at as u64, COMPARE, EQ]);
+                let other = self.branch(IF_FALSE);
+                self.literal(
+                    TEXT,
+                    &format!(" (buffer `{owner}` borrowed at byte {at})"),
+                    None,
+                );
+                self.words.extend([LABEL, other]);
+            }
+        }
+        self.literal(TEXT, " index=", None);
+        self.load(name, "index");
+        self.words.extend([WRITE, 0]);
+        self.literal(TEXT, " length=", None);
+        self.index_limit(name, site);
+        self.words.extend([WRITE, 0]);
+        self.show_arguments(key, args, view, all);
+        self.words.extend([LABEL, valid]);
     }
 
     pub(super) fn release(&mut self, name: &str) {

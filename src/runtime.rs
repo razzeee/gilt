@@ -22,12 +22,25 @@ enum Expr {
     BufferIndex(String, Box<Expr>),
     ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
-    Offset(Box<Expr>, String, std::ops::Range<usize>),
+    Offset(Box<Expr>, String, Box<IndexSite>),
     Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
     Json(String),
+}
+
+struct IndexSite {
+    span: std::ops::Range<usize>,
+    value: String,
+    bound: IndexBound,
+}
+
+#[derive(Clone, Copy)]
+enum IndexBound {
+    Slice,
+    Buffer,
+    Bytes(usize),
 }
 
 impl Expr {
@@ -80,8 +93,35 @@ impl Expr {
                 write!(f, "*{stride}+{offset},{})", kind.width())
             }
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
-            Self::Offset(i, name, _) => {
-                write!(f, "(start_{name}+checked({},count_{name}))", nested(i))
+            Self::Offset(_, name, site) => {
+                let (base, limit, root, borrow, inputs) = match site.bound {
+                    IndexBound::Slice => (
+                        format!("start_{name}+"),
+                        format!("count_{name}"),
+                        format!("root_{name}"),
+                        format!("borrow_{name}"),
+                        format!("&inputs_{name}"),
+                    ),
+                    IndexBound::Buffer => (
+                        String::new(),
+                        format!("len_{name}"),
+                        "NULL".into(),
+                        "0".into(),
+                        "NULL".into(),
+                    ),
+                    IndexBound::Bytes(n) => (
+                        String::new(),
+                        n.to_string(),
+                        "NULL".into(),
+                        "0".into(),
+                        "NULL".into(),
+                    ),
+                };
+                write!(
+                    f,
+                    "({base}checked_index({}, {limit}, \"{name}\", {}, {}, {root}, {borrow}, {inputs}))",
+                    site.value, site.span.start, site.span.end
+                )
             }
             Self::Arg(a, _) => {
                 write!(f, "arg({},range_recording)", nested(a))
@@ -768,8 +808,10 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
 }
 
 fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
-    let record_inputs =
-        tokens.iter().any(|t| t.text == "slice") && tokens.iter().any(|t| t.text == "arg");
+    let record_inputs = tokens
+        .iter()
+        .any(|t| matches!(t.text, "slice" | "buffer" | "bytes"))
+        && tokens.iter().any(|t| t.text == "arg");
     Parser {
         imports: Vec::new(),
         streams: BTreeMap::new(),
@@ -2495,6 +2537,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             index
         };
         let span = start..self.tokens[self.i - 1].start + 1;
+        let checked = |index: Expr, bound, inputs: &BTreeSet<String>| {
+            let value = Recorded(&index, Some(inputs)).to_string();
+            Box::new(Expr::Offset(
+                Box::new(index),
+                name.clone(),
+                Box::new(IndexSite { span, value, bound }),
+            ))
+        };
         if let Some(element) = self
             .snapshots
             .get(&name)
@@ -2511,7 +2561,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let index = if buffer || snapshot {
                 index
             } else {
-                Expr::Offset(Box::new(index), name.clone(), span)
+                *checked(index, IndexBound::Slice, &self.scalar_inputs)
             };
             return Ok(Expr::ListField(
                 name,
@@ -2522,10 +2572,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             ));
         }
         if buffer {
-            return Ok(Expr::BufferIndex(name, Box::new(index)));
+            let index = checked(index, IndexBound::Buffer, &self.scalar_inputs);
+            return Ok(Expr::BufferIndex(name, index));
         }
         if let Some(view) = self.views.get(&name) {
-            let offset = Box::new(Expr::Offset(Box::new(index), name.clone(), span));
+            let offset = checked(index, IndexBound::Slice, &self.scalar_inputs);
             let mut roots = view.roots();
             if let Some(root) = roots.next()
                 && roots.next().is_none()
@@ -2535,7 +2586,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
             return Ok(Expr::BufferIndex(name, offset));
         }
-        Ok(Expr::Index(name, Box::new(index), len))
+        let index = if self.bytes.contains(&name) {
+            checked(index, IndexBound::Bytes(len), &self.scalar_inputs)
+        } else {
+            Box::new(index)
+        };
+        Ok(Expr::Index(name, index, len))
     }
     fn deadline_name(&mut self) -> Parsed<String> {
         if !self.deadlines.contains(self.peek()) {
