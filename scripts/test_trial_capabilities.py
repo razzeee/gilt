@@ -1,0 +1,228 @@
+import json
+import unittest
+
+import check_trial_capabilities as trial
+
+
+class TrialCapabilities(unittest.TestCase):
+    def setUp(self):
+        self.inventory = json.loads(trial.INVENTORY.read_text())
+
+    def test_reviewed_inventory(self):
+        trial.check(self.inventory)
+        trial.check_guide(self.inventory, trial.GUIDE.read_text())
+
+    def test_regeneration_cannot_change_trial_constraints(self):
+        for section, key, wrong in (
+            ("exhaustive", "types", [*self.inventory["exhaustive"]["types"], "u64"]),
+            ("exhaustive", "inputs_before_preconditions", 65537),
+            ("timeout_ms", "minimum", -1),
+            ("timeout_ms", "maximum", 60001),
+            ("timeout_ms", "default", 0),
+            ("diagnostics", "proof-incomplete", "The proof succeeded."),
+            ("budgets", "GILT_TOKEN_BYTES", "Unlimited."),
+            ("build_options", "--optimize", ["yes"]),
+        ):
+            with self.subTest(section=section, key=key):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][key] = wrong
+                trial.check_guide(data, trial.render_guide(data))
+                with self.assertRaisesRegex(ValueError, key):
+                    trial.check(data)
+
+    def test_host_requirements_cannot_be_removed(self):
+        self.inventory["host"] = "Any operating system."
+        with self.assertRaisesRegex(ValueError, "host"):
+            trial.check(self.inventory)
+
+    def test_build_checks_cannot_swap_timeout_flags(self):
+        replay = self.inventory["build_checks"]["--require-replay FILE"]
+        translation = self.inventory["build_checks"]["--require-translation-validation"]
+        replay["timeout"], translation["timeout"] = translation["timeout"], replay["timeout"]
+        with self.assertRaisesRegex(ValueError, "timeout"):
+            trial.check(self.inventory)
+
+    def test_regenerated_guide_cannot_strengthen_existing_scopes(self):
+        for section, request, claim in (
+            ("operations", "verify [PATH]", "modular proof"),
+            ("operations", "preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR",
+             "symbolic proof"),
+            ("build_checks", "--require-replay FILE", "executable verification"),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][request]["proof"] = claim
+                intro = trial.GUIDE.read_text().partition(trial.HEADING)[0]
+                trial.check_guide(data, intro + "\n".join(trial.tables(data)) + "\n")
+                with self.assertRaisesRegex(ValueError, "scope"):
+                    trial.check(data)
+
+    def test_project_verification_cannot_substitute_for_file_coverage(self):
+        del self.inventory["operations"]["check FILE"]
+        with self.assertRaisesRegex(ValueError, "check FILE"):
+            trial.check(self.inventory)
+
+    def test_regeneration_cannot_hide_a_stronger_claim_in_limits(self):
+        for section, request, claim in (
+            ("operations", "verify [PATH]", "Includes modular verification."),
+            ("routes", "wasm module c", "Proves the generated module correct."),
+            ("build_checks", "--require-replay FILE", "Verifies the executable."),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][request]["limits"] += " " + claim
+                with self.assertRaisesRegex(ValueError, "limits"):
+                    trial.check(data)
+
+    def test_reference_wasm_backend_is_not_an_installed_route(self):
+        self.inventory["routes"]["wasm module wasm"] = self.inventory["routes"]["wasm module c"]
+        with self.assertRaisesRegex(ValueError, "wasm module wasm"):
+            trial.check(self.inventory)
+
+    def test_versioned_check_needs_its_own_rejection(self):
+        self.inventory["unsupported"]["unsupported-command"].remove("--cli-version 2 check")
+        with self.assertRaisesRegex(ValueError, "--cli-version 2 check"):
+            trial.check(self.inventory)
+
+    def test_guide_cannot_advertise_an_unavailable_route(self):
+        stale = trial.GUIDE.read_text() + "\n`native exe llvm` is available.\n"
+        with self.assertRaisesRegex(ValueError, "stale"):
+            trial.check_guide(self.inventory, stale)
+
+    def test_stronger_proof_cannot_be_advertised_as_an_ordinary_request(self):
+        operations = self.inventory["operations"]
+        operations["verify [PATH] --modular"] = dict(operations["verify [PATH]"], formats=["human"])
+        with self.assertRaisesRegex(ValueError, "modular"):
+            trial.check(self.inventory)
+
+    def test_timeout_is_not_an_unsupported_proof(self):
+        self.inventory["outcomes"]["replay timeout"]["code"] = "unsupported-proof"
+        with self.assertRaisesRegex(ValueError, "replay timeout"):
+            trial.check(self.inventory)
+
+    def test_limit_diagnostic_distinguishes_invalid_request_from_exhaustion(self):
+        for request, status, wrong in (
+            ("multi-file replay", "invalid", "incomplete"),
+            ("check arithmetic budget exhausted", "incomplete", "invalid"),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                row = data["outcomes"].get(request)
+                self.assertEqual(row, {"status": status, "exit": 2, "code": "unsupported-limit"})
+                row["status"] = wrong
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
+    def test_hash_failures_depend_on_the_phase_and_cause(self):
+        for request, status, exit_status, code in (
+            ("prove inline missing sha256sum", "incomplete", 2, "missing-dependency"),
+            ("prove inline hash error", "incomplete", 2, "incomplete"),
+            ("prove inline hash timeout", "incomplete", 2, "proof-incomplete"),
+            ("replay missing sha256sum", "incomplete", 1, "missing-dependency"),
+            ("replay hash timeout before deadline", "incomplete", 1, "proof-incomplete"),
+            ("replay hash error before deadline", "failed", 1, None),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                row = data["outcomes"].get(request)
+                self.assertIsNotNone(row)
+                self.assertEqual((row["status"], row["exit"], row.get("code")), (status, exit_status, code))
+                if request.startswith("replay"):
+                    self.assertEqual(row["certificate_replay"], "failed")
+                    row["certificate_replay"] = "passed"
+                else:
+                    row["code"] = "proof-inconclusive"
+                trial.check_guide(data, trial.render_guide(data))
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
+    def test_version_timeout_precedes_inline_solver_checks(self):
+        timeout = self.inventory["outcomes"]["prove Z3 version timeout"]
+        self.assertEqual(timeout, {"status": "incomplete", "exit": 2, "code": "proof-incomplete"})
+        timeout["code"] = "proof-inconclusive"
+        with self.assertRaisesRegex(ValueError, "version timeout"):
+            trial.check(self.inventory)
+
+    def test_outcomes_distinguish_refusal_from_incomplete_and_failed_checks(self):
+        for request, field, wrong in (
+            ("exhaustive domain above 65536", "status", "invalid"),
+            ("unsupported exhaustive domain", "function_status", "failed"),
+            ("unsupported exhaustive domain", "exit", 2),
+            ("Boolean translation input", "exit", 1),
+            ("Boolean translation input", "status", "failed"),
+            ("translation timeout", "status", "failed"),
+            ("build missing C compiler or Node.js", "status", "failed"),
+            ("unsupported replay function", "status", "failed"),
+            ("replay timeout", "status", "failed"),
+            ("replay missing sha256sum", "exit", True),
+            ("replay missing sha256sum", "code", "proof-incomplete"),
+            ("replay hash timeout before deadline", "status", "failed"),
+            ("prove inline hash timeout", "code", "incomplete"),
+            ("replay hash error before deadline", "code", "missing-dependency"),
+            ("string content reasoning", "status", "incomplete"),
+            ("prove modular timeout or unknown", "code", "proof-inconclusive"),
+            ("prove missing Z3", "status", "invalid"),
+        ):
+            with self.subTest(request=request, field=field):
+                data = json.loads(trial.INVENTORY.read_text())
+                data["outcomes"][request][field] = wrong
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
+    def test_refusals_cannot_change_diagnostic_categories(self):
+        for code, request in (
+            ("unsupported-proof", "baseline --pin-dependencies"),
+            ("unsupported-proof", "obligation --generate"),
+            ("unsupported-proof", "obligation --check"),
+            ("unsupported-emit", "prove --emit"),
+            ("unsupported-proof", "verify --modular"),
+            ("unsupported-proof", "Boolean translation input"),
+            ("unsupported-backend", "native object c"),
+            ("unsupported-target", "both"),
+            ("unsupported-emit", "runtime module"),
+            ("unsupported-limit", "multi-file replay"),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data["unsupported"][code].remove(request)
+                data["unsupported"]["unsupported-option"].append(request)
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
+    def test_project_build_cannot_drop_the_solver(self):
+        self.inventory["operations"]["build --source FILE --out DIR"]["requires"].remove("Z3")
+        with self.assertRaisesRegex(ValueError, "Z3"):
+            trial.check(self.inventory)
+
+    def test_prerequisites_depend_on_the_request(self):
+        for section, request, requires in (
+            ("operations", "verify [PATH]", ["Z3"]),
+            ("operations", "prove SOURCE", ["Z3", "sha256sum for JSON and witness hashes"]),
+            ("routes", "wasm module c", ["Clang with Wasm multivalue", "Node.js"]),
+            ("build_checks", "--require-replay FILE", ["sha256sum"]),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][request]["requires"] = requires
+                with self.assertRaisesRegex(ValueError, "requires"):
+                    trial.check(data)
+
+    def test_guide_cannot_change_types_example_to_exhaustive(self):
+        stale = trial.GUIDE.read_text().replace("--edition 1 --json", "--json", 1)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            trial.check_guide(self.inventory, stale)
+
+    def test_intro_cannot_overstate_verification_with_unchanged_commands(self):
+        guide = trial.GUIDE.read_text()
+        for stale in (
+            guide.replace("checks types", "proves every contract"),
+            guide.replace("does not verify generated code", "verifies generated code"),
+            guide.replace(trial.HEADING, "All builds prove executable correctness.\n\n" + trial.HEADING),
+        ):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                trial.check_guide(self.inventory, stale)
+
+    def test_guide_distinguishes_project_documents_from_stream_events(self):
+        guide = trial.GUIDE.read_text()
+        self.assertIn("`results[].diagnostic.code`", guide)
+        self.assertIn("`result.diagnostic.code`", guide)
