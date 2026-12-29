@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Counterbalanced variants use identical tasks, reviews and feedback, with bool unchanged.
-- [ ] A fixed correct patch and a failing patch score consistently without model calls. Report formatting effects separately.
+- [x] Counterbalanced variants use identical tasks, reviews and feedback, with bool unchanged.
+- [x] A fixed correct patch and a failing patch score consistently without model calls. Report formatting effects separately.
