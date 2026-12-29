@@ -794,7 +794,7 @@ impl Verifier {
         source: &str,
         protected: Option<&str>,
         examples: bool,
-        build: Option<BuildOptions<'_>>,
+        build: Option<BuildProof<'_>>,
     ) -> ProofRun {
         let _proof = profile::span("proof.total");
         profile::count("proof.source_bytes", source.len());
@@ -824,13 +824,40 @@ pub struct BuildOptions<'a> {
     pub native_c: bool,
 }
 
+pub enum BuildTarget {
+    NativeC,
+    NativeLlvm,
+    Other,
+}
+
+struct BuildProof<'a> {
+    cache_key: &'a str,
+    target: BuildTarget,
+}
+
 pub fn prove_build(
     source: &str,
     protected: &str,
     solver: &str,
     options: BuildOptions<'_>,
 ) -> ProofRun {
-    Verifier::new(solver).verify(source, Some(protected), true, Some(options))
+    let target = if options.native_c {
+        BuildTarget::NativeC
+    } else {
+        BuildTarget::Other
+    };
+    prove_build_for(source, protected, solver, options.cache_key, target)
+}
+
+pub fn prove_build_for(
+    source: &str,
+    protected: &str,
+    solver: &str,
+    cache_key: &str,
+    target: BuildTarget,
+) -> ProofRun {
+    let build = BuildProof { cache_key, target };
+    Verifier::new(solver).verify(source, Some(protected), true, Some(build))
 }
 
 fn cached_solve(
@@ -913,7 +940,7 @@ fn prove_cached(
     cache: &mut BTreeMap<String, String>,
     mode: ProofMode,
     examples: bool,
-    build: Option<BuildOptions<'_>>,
+    build: Option<BuildProof<'_>>,
 ) -> ProofRun {
     let mut run = ProofRun {
         counterexample_owners: BTreeMap::new(),
@@ -935,10 +962,21 @@ fn prove_cached(
         return run;
     }
     if let Some(options) = &build {
-        let support = if options.native_c {
-            crate::native::check_integers(&program, "code generation")
-        } else {
-            program.reject_uncompiled_integers("code generation")
+        let support = match options.target {
+            BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
+            BuildTarget::NativeLlvm => program.check_integer_support(
+                "LLVM code generation",
+                &[
+                    Type::U16,
+                    Type::U32,
+                    Type::I8,
+                    Type::I16,
+                    Type::I32,
+                    Type::I64,
+                ],
+                true,
+            ),
+            BuildTarget::Other => program.reject_uncompiled_integers("code generation"),
         };
         if let Err(e) = support {
             run.fail(e);

@@ -1,6 +1,24 @@
 use std::{fs, path::Path, process::Command};
 
 #[test]
+fn build_cache_key_does_not_enable_llvm_integers() {
+    let proof = gilt::symbolic::prove_build(
+        "fn widen(n: u16) -> u64 { convert<u64>(n) }",
+        "{}",
+        "unused",
+        gilt::symbolic::BuildOptions {
+            cache_key: "native:llvm:None:None:example",
+            native_c: false,
+        },
+    );
+    assert_eq!(proof.report.diagnostics[0].code, "unsupported");
+    assert_eq!(
+        proof.report.diagnostics[0].message,
+        "code generation does not support `u16`"
+    );
+}
+
+#[test]
 #[ignore = "requires Z3, GCC and Clang"]
 fn transfer_release_builds_preserve_balances_and_reject_a_faulty_debit() {
     use sha2::{Digest, Sha256};
@@ -135,6 +153,213 @@ fn run(dir: &Path, binary: &str, input: &str) -> std::process::Output {
         .stdin(fs::File::open(path).unwrap())
         .output()
         .unwrap()
+}
+
+#[test]
+#[ignore = "requires Z3 and Clang"]
+fn packet_and_temperature_match_every_input_at_both_optimization_levels() {
+    use std::fmt::Write;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let reviewed = "fn packet(n: u16) -> i16
+        ensures if n <= 255 { result == n } else { result == -1 }; { 0 }
+        fn adjust(x: i8, delta: i8) -> i16
+        ensures if x + delta < -128 || x + delta > 127 { result == -129 }
+                else { result == x + delta }; { 0 }";
+    fs::write(dir.join("reviewed.gilt"), reviewed).unwrap();
+    let gilt = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let baseline = gilt(&["baseline", "reviewed.gilt", "--out", "trusted.json"]);
+    assert!(baseline.status.success(), "{baseline:?}");
+    let source = reviewed
+        .replacen(
+            "{ 0 }",
+            "{ if n <= 255 { convert<i16>(convert<u8>(n)) } else { -1 } }",
+            1,
+        )
+        .replace(
+            "{ 0 }",
+            "{ if convert<i16>(x) + convert<i16>(delta) < -128 ||
+            convert<i16>(x) + convert<i16>(delta) > 127 { -129 }
+            else { convert<i16>(x + delta) } }",
+        );
+    let build = |source: &str| {
+        fs::write(dir.join("policy.gilt"), source).unwrap();
+        gilt(&[
+            "build",
+            "policy.gilt",
+            "--baseline",
+            "trusted.json",
+            "--backend",
+            "llvm",
+            "--out",
+            "app",
+        ])
+    };
+    let app = dir.join("app");
+    for (name, candidate) in [
+        (
+            "packet",
+            source.replace("if n <= 255 { convert", "if true { convert"),
+        ),
+        ("adjust", source.replace("> 127 { -129 }", "> 127 { -128 }")),
+    ] {
+        let faulty = build(&candidate);
+        assert_eq!(faulty.status.code(), Some(1), "{faulty:?}");
+        let report: serde_json::Value = serde_json::from_slice(&faulty.stdout).unwrap();
+        assert!(
+            report["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == name && f["counterexample_replayed"] == true),
+            "{report}"
+        );
+        assert!(!app.exists());
+    }
+    let good = build(&source);
+    assert!(good.status.success(), "{good:?}");
+    compile(&app, "O0");
+    let mut input = String::new();
+    let mut expected = String::new();
+    for n in 0..=u16::MAX {
+        writeln!(input, "0 {n}").unwrap();
+        writeln!(expected, "{}", u8::try_from(n).map_or(-1, i16::from)).unwrap();
+    }
+    for x in i8::MIN..=i8::MAX {
+        for delta in i8::MIN..=i8::MAX {
+            writeln!(input, "1 {x} {delta}").unwrap();
+            writeln!(expected, "{}", x.checked_add(delta).map_or(-129, i16::from)).unwrap();
+        }
+    }
+    for binary in ["O0", "program"] {
+        let output = run(&app, binary, &input);
+        assert!(output.status.success(), "{binary}: {}", output.status);
+        let actual = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(actual.lines().count(), expected.lines().count());
+        for ((request, want), got) in input.lines().zip(expected.lines()).zip(actual.lines()) {
+            assert_eq!(got, want, "{binary}: {request}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Clang"]
+fn integer_calls_and_evaluated_traps_at_both_optimization_levels() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut program = gilt::syntax::parse(
+        "fn small(x: i8) -> i8 { x }
+         fn widen(x: i8) -> i64 { convert<i64>(small(x)) }
+         fn length(n: u16) -> u64 { convert<u64>(n) }
+         fn word(n: u32) -> i64 { convert<i64>(n) }
+         fn narrow(x: i64) -> i16 { convert<i16>(x) }
+         fn flip(x: i32) -> i32 { -x }
+         fn div(a: i64, b: i64) -> i64 { a / b }
+         fn rem(a: i64, b: i64) -> i64 { a % b }
+         fn neg(x: i64) -> i64 { if x == -9223372036854775808 { x } else { -x } }
+         fn signed(x: u64) -> i64 { convert<i64>(x) }
+         fn unsigned(x: i64) -> u64 { convert<u64>(x) }
+         fn shift(x: i8) -> i8 { (x + 1) - 1 }
+         fn product(x: i64) -> i64 { x * x }
+         fn quotient(x: i16) -> i16 { x / -1 }
+         fn residue(x: i16) -> i16 { x % -1 }
+         fn packet(n: u16) -> u8 { convert<u8>(n) }
+         fn fits(x: i8) -> bool { x <= 0 || small(x - 1) >= 0 }
+         fn lower(x: i8) -> i8 { (x - 1) + 1 }
+         fn square(n: u64) -> u64 { n * n }
+         fn widen_packet(n: u16) -> i64 { convert<i64>(packet(n)) }",
+    )
+    .unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    fs::write(dir.join("program.ll"), gilt::llvm::emit(&program).unwrap()).unwrap();
+    for level in ["O0", "O2"] {
+        compile(dir, level);
+        let check = |input: &str, status, expected: &str| {
+            let out = run(dir, level, input);
+            assert_eq!(out.status.code(), Some(status), "{level} {input}: {out:?}");
+            assert_eq!(out.stdout, expected.as_bytes(), "{level} {input}");
+        };
+        check(" \t\n", 0, "");
+        check(
+            "0 -128 0 127 1 -128 1 +127 1 -0 2 65535 3 4294967295",
+            0,
+            "-128\n127\n-128\n127\n0\n65535\n4294967295\n",
+        );
+        check(
+            "4 -32768 4 32767 5 2147483647 5 -2147483647 13 32767 14 -32768",
+            0,
+            "-32768\n32767\n-2147483647\n2147483647\n-32767\n0\n",
+        );
+        check(
+            "6 -7 3 6 7 -3 6 -7 -3 6 7 3 7 -7 3 7 7 -3 7 -7 -3 7 7 3",
+            0,
+            "-2\n-2\n2\n2\n-1\n1\n-1\n1\n",
+        );
+        check(
+            "7 -9223372036854775808 -1 8 -9223372036854775808 9 9223372036854775807",
+            0,
+            "0\n-9223372036854775808\n9223372036854775807\n",
+        );
+        check("15 255 16 -128 16 127 17 127", 0, "255\n1\n1\n127\n");
+        check("19 0 19 128 19 255", 0, "0\n128\n255\n");
+        for trap in [
+            "4 -32769",
+            "4 32768",
+            "5 -2147483648",
+            "6 -9223372036854775808 -1",
+            "6 1 0",
+            "7 1 0",
+            "9 9223372036854775808",
+            "10 -1",
+            "11 127",
+            "12 -9223372036854775808",
+            "13 -32768",
+            "15 256",
+            "17 -128",
+            "18 18446744073709551615",
+            "19 256",
+        ] {
+            check(&format!("1 -1\n{trap}\n1 1"), 3, "-1\n");
+        }
+        for bad in [
+            "0 -129",
+            "0 +128",
+            "0 --1",
+            "0 -",
+            "0 -1x",
+            "0",
+            "0 + 1",
+            "2 -0",
+            "2 65536",
+            "3 4294967296",
+            "5 -2147483649",
+            "5 2147483648",
+            "8 -9223372036854775809",
+            "8 9223372036854775808",
+            "13 -32769",
+            "13 32768",
+            "8 -184467440737095516160000000000000000000000",
+            "-1",
+        ] {
+            check(bad, 4, "");
+        }
+    }
+}
+
+#[test]
+fn llvm_rejects_tagged_integer_results() {
+    let mut program = gilt::syntax::parse("fn packet(n: u16) -> Option<u16> { Some(n) }").unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    assert_eq!(
+        gilt::llvm::emit(&program).unwrap_err(),
+        "llvm: unsupported type `Option<u16>`"
+    );
 }
 
 #[test]
