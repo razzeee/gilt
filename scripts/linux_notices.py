@@ -5,20 +5,36 @@ from pathlib import Path
 import subprocess
 import tarfile
 
+from linux_manifest import digest
 
 RUST_NOTICE = "COPYRIGHT-library.html"
+NOTICE_PREFIXES = ("LICENSE", "COPYING", "NOTICE", "COPYRIGHT")
 
 
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def component(package):
+def project_notices():
+    notices = {}
+    for entry in subprocess.check_output(["git", "ls-tree", "-z", "HEAD"]).split(b"\0"):
+        if not entry:
+            continue
+        info, name = entry.decode().split("\t", 1)
+        if name.upper().startswith(NOTICE_PREFIXES):
+            mode, _, oid = info.split()
+            if mode not in ("100644", "100755"):
+                raise SystemExit(f"{name}: expected a tracked regular notice")
+            notices[name] = subprocess.check_output(["git", "cat-file", "blob", oid]).decode()
+    return notices
+
+
+def component(package, *, project=False):
     directory = Path(package["manifest_path"]).parent
-    notices = {
+    notices = project_notices() if project else {
         path.name: path.read_text(encoding="utf-8")
         for path in sorted(directory.iterdir())
-        if path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "COPYRIGHT"))
+        if path.name.upper().startswith(NOTICE_PREFIXES)
         and path.is_file()
     }
     return {key: package[key] for key in ("name", "version", "license")} | {"notices": notices}
@@ -47,7 +63,7 @@ def inventory(files, runtime):
     root = metadata["resolve"]["root"]
     tools = ["bootstrap/gilt", "gilt"]
     report = {
-        "project": component(next(p for p in packages.values() if p["id"] == root)),
+        "project": component(next(p for p in packages.values() if p["id"] == root), project=True),
         "source": sorted(files - set(tools) - {"licenses.txt", RUST_NOTICE}),
         "tools": tools,
         "linked": [],
@@ -75,18 +91,17 @@ def check_review(path, archive, report):
     reviewer = review.get("reviewer") if isinstance(review, dict) else None
     if not isinstance(reviewer, str) or not reviewer.strip():
         raise SystemExit("Human review requires a named reviewer")
-    with archive.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    archive_digest = digest(archive)
     expected = {
         "decision": "approved",
-        "archive_sha256": digest,
+        "archive_sha256": archive_digest,
         "project_license": report["project"]["license"],
         "unresolved": [],
     }
     for field, value in expected.items():
         if review.get(field) != value:
             raise SystemExit(f"Human review: missing or invalid {field}")
-    print(f"Redistribution review by {reviewer} covers {digest}")
+    print(f"Redistribution review by {reviewer} covers {archive_digest}")
 
 
 def encode(report):

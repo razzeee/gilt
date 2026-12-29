@@ -134,8 +134,9 @@ Copy `release_hosts.py`, `verify_linux.py`, `linux_manifest.py` and both
 check scripts in this section from a trusted checkout. Bring the archive,
 signed manifest and independently trusted allowed signers file. Set
 `ARCHIVE` to the archive path and `REVISION` to the expected full commit ID.
-On a clean, disconnected GNU/Linux x86-64 machine with the prerequisites
-for both checks, run:
+Before disconnecting the clean GNU/Linux x86-64 machine, install OpenSSH
+with `ssh-keygen -Y verify` support, Python 3.11 or later, the tools in the
+table and Bash, GNU tar, gzip, diffutils and grep. Disconnect and run:
 
 ```sh
 hosts() {

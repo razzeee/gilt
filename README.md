@@ -156,8 +156,10 @@ together and use its `gilt-driver` for all commands. Run
 ### Package the Linux compiler
 
 On GNU/Linux, run `bash scripts/package-linux.sh dist` in a clean Git
-checkout with Rust, Python 3.11 or later, binutils, GNU tar and gzip
-installed. Use a new directory for each build. The archive
+checkout with Rust, Python 3.11 or later, binutils, GNU tar and gzip.
+Install the matching `rust-docs` component before packaging or checking
+notices. Both commands read `COPYRIGHT-library.html` from the toolchain.
+Use a new directory for each build. The archive
 contains the compiler, the standalone bootstrap sources, dependency
 licenses and a union example. To bootstrap offline, install a POSIX shell,
 GCC with binutils and libc development files, GNU coreutils, sed, cmp and
@@ -248,9 +250,12 @@ The [manual workflow](.github/workflows/package.yml) compares two clean
 builds on one runner. A different user builds a third archive on a fresh
 runner. Leave `review` blank to run both builds on the first runner and
 the independent build without transferring files or comparing across hosts.
-With a review, each runner checks its archive against the reviewed digest
-and notices before upload. The comparison job checks the first archive
-again before uploading `gilt-linux`.
+With `review` set, each runner checks its archive against the reviewed digest
+and notices before upload. If the independent digest differs, supply its
+separate human decision in `rebuild_review` as well. This permits comparison
+of both reviewed archives. A mismatch reports the first differing entry
+when possible and blocks `gilt-linux`. After a match the comparison job
+checks the first archive again before uploading `gilt-linux`.
 
 Only a successful comparison qualifies the `gilt-linux` workflow
 artifact for that revision, toolchain and archive digest. The intermediate
@@ -293,7 +298,8 @@ may be absent. These reports do not block packaging. The audit compares
 SHA-256 digests of the evidence files before and after the scan and fails
 if any file changed, appeared or disappeared.
 
-Before distribution, review `licenses.txt` in the archive. This JSON file
+Before distribution, review `licenses.txt` in the archive. The packager reads
+project notices from regular files committed at `HEAD`. This JSON file
 lists the project tools and sources, Cargo dependencies by version and
 license, and their notice texts. `linked` covers normal dependencies for
 the host. `build_only` includes build dependencies and procedural macros.
