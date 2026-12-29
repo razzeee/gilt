@@ -1,0 +1,6 @@
+fn step(active: bool, n: u16, value: i64) -> i64
+    ensures result == value;
+    decreases n;
+{
+    if active { step(false, n, value) } else { value }
+}

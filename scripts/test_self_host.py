@@ -207,7 +207,8 @@ class SelfHost(unittest.TestCase):
                 self.assertEqual(path.lstat().st_mode, other.lstat().st_mode, other)
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects editor driver".split():
+        self.check_imperative_driver(second / "gilt-driver")
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative editor driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1578,6 +1579,86 @@ process.on('beforeExit', () => {
                     if backend == "direct":
                         self.assertRegex(result.stderr, "unsupported token|invalid or unsupported runtime program")
                     self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_imperative_driver(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "moved stage")
+        (stage / "gilt").unlink()
+        self.check_imperative_driver(stage / "gilt-driver")
+
+    def check_imperative_driver(self, driver):
+        source = self.work / "lookup table.gilt"
+        source.write_text("""program {
+            let a[3];
+            let i = 0;
+            while i < 3 { a[i] = 7 + i*4; i = i+1; }
+            let index = arg(1);
+            print(a[index]);
+        }""")
+        for backend in ("c", "direct"):
+            out = self.work / f"lookup {backend}"
+            env = dict(os.environ) if backend == "c" else {"PATH": ""}
+            run(driver, "runtime", source, "--backend", backend, "--out", out,
+                env=env, check=True)
+            program = out / "program"
+            for index, expected in [("0", "7\n"), ("1", "11\n"), ("2", "15\n")]:
+                self.assertEqual(run(program, index, check=True).stdout, expected)
+            for args in [(), ("3",), (str(MAX),)]:
+                failed = run(program, *args)
+                self.assertEqual((failed.returncode, failed.stdout), (2, ""), failed)
+            report = json.loads((out / "build.json").read_bytes())
+            self.assertEqual(report["source_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(report["source_proof"]["status"], "not-run")
+            self.assertIsNone(report["baseline_sha256"])
+            artifact, = report["artifacts"]
+            self.assertEqual(artifact["backend"], backend)
+            self.assertEqual(artifact["runtime_checks"], "enabled")
+            self.assertEqual(artifact["sha256"], hashlib.sha256(program.read_bytes()).hexdigest())
+            for check in ("startup", "execution", "translation_validation"):
+                self.assertEqual(artifact[check], "not-run")
+
+    def test_imperative_diagnostics(self):
+        driver = self.tool.with_name("gilt-driver")
+        for backend in ("c", "direct"):
+            command = (driver, "runtime", self.source, "--backend", backend, "--out", self.out)
+
+            def reject(message, **options):
+                previous = {p.name: p.read_bytes() for p in self.out.glob("*")}
+                result = run(*command, env=dict(os.environ, **options))
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(f"{self.source}: {message}", result.stderr)
+                if previous:
+                    self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, previous)
+                else:
+                    self.assertFalse(self.out.exists())
+
+            self.source.unlink(missing_ok=True)
+            reject("cannot read runtime source")
+            self.source.write_text("// café\nprogram { unsupported(7); }")
+            reject("unsupported token at bytes 19..30: unsupported")
+            self.source.write_text("fn answer()->u8 { 42 }")
+            reject("unsupported token at bytes 0..2: fn")
+            self.source.write_text('program { write("' + "a"*65535 + '"); }')
+            if backend == "direct":
+                reject("instruction storage exhausted")
+            else:
+                reject("invalid runtime source or compact source storage exhausted")
+            self.source.write_text("program { print(7); }")
+            reject("token storage exhausted at bytes 10..15", GILT_TOKEN_BYTES="8")
+            if backend == "c":
+                reject("missing C compiler", CC=str(self.work / "absent"))
+                reject("compiler produced no executable", CC="/bin/true")
+            run(*command, env=dict(os.environ, GILT_TOKEN_BYTES="18"), check=True)
+            self.assertEqual(run(self.out / "program", check=True).stdout, "7\n")
+            self.source.write_text("program { print(8); }")
+            reject("cannot publish runtime output")
+            self.assertEqual(run(self.out / "program", check=True).stdout, "7\n")
+            shutil.rmtree(self.out)
+        failed = run(driver, "runtime", self.source, "--verify", "--out", self.out)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("unsupported", failed.stderr)
+        self.assertFalse(self.out.exists())
 
     def test_fixed_point_and_runtime(self):
         def contents(path):
@@ -3208,6 +3289,105 @@ test one {previous(1)==0}
             self.assertIn("missing Node.js", report["error"])
             self.assertEqual(report["startup"], "not-run")
             self.assertFalse(self.out.exists())
+
+    def test_driver_group_artifacts(self):
+        source = "fn previous(x:u8)->u8 ensures result<=x; {if x==0 {0} else {x-1}}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        result = run(self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                     self.trusted, "--target", "web", *TARGETS, "--out", self.out,
+                     "--json", cwd=self.work, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        expected = [("native", "program", "c", "passed"),
+                    ("web", "program.mjs", "javascript", "passed")]
+        if not MISSING:
+            expected.append(("wasm", "program.wasm", "c", "not-run"))
+        for artifact, row in zip(report["artifacts"], expected, strict=True):
+            self.assertEqual(tuple(artifact[k] for k in ("target", "path", "backend", "startup")), row)
+            data = (self.out / row[1]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+            for key in ("certificate_replay", "execution", "translation_validation"):
+                self.assertEqual(artifact[key], "not-run")
+        native = run(self.out / "program", input="0 0\n0 255\n", check=True)
+        self.assertEqual(native.stdout, "0\n254\n")
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {previous} from './program.mjs';
+            assert.deepEqual([previous(0), previous(255)], [0, 254]);
+        """, cwd=self.out, check=True)
+        if not MISSING:
+            run("node", "--input-type=module", "-e", """
+                import assert from 'node:assert/strict';
+                import {readFileSync} from 'node:fs';
+                const {instance} = await WebAssembly.instantiate(readFileSync('program.wasm'));
+                const {previous} = instance.exports;
+                assert.deepEqual([previous(0), previous(255)], [0, 254]);
+            """, cwd=self.out, check=True)
+
+    def test_driver_group_failure_preserves_outputs(self):
+        source = "fn identity(x:u8)->u8 ensures result==x; {x}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        previous = self.work / "previous"
+        previous.mkdir()
+        (previous / "program").write_bytes(b"previous executable")
+        (previous / "build.json").write_bytes(b"previous report")
+        before = {p.name: p.read_bytes() for p in previous.iterdir()}
+        node = self.work / "node"
+        node.symlink_to(shutil.which("false"))
+        env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}",
+                   GILT_TRANSLATION_CHECKER=str(self.work / "missing"))
+        for out in (self.out, previous):
+            args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                    self.trusted, "--target", "all", "--out", out, "--json")
+            failed = run(*args, cwd=self.work, env=env)
+            self.assertEqual(failed.returncode, 2, failed)
+            report = json.loads(failed.stdout)
+            self.assertEqual(report["source_proof"]["status"], "passed")
+            self.assertEqual(report["error"], "web startup failed")
+            self.assertEqual(report["startup"], "failed")
+            self.assertNotIn("artifacts", report)
+            blocked = run(*args, "--require-translation-validation", cwd=self.work, env=env)
+            self.assertEqual(blocked.returncode, 2, blocked)
+            self.assertIn("requires one native direct executable", blocked.stdout)
+            self.assertFalse(self.out.exists())
+            self.assertEqual({p.name: p.read_bytes() for p in previous.iterdir()}, before)
+            self.assertFalse(list(self.work.glob(".gilt.*")))
+        refused = run(self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                      self.trusted, *NATIVE_WEB, "--out", previous, cwd=self.work)
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertIn("cannot publish", refused.stderr)
+        self.assertEqual({p.name: p.read_bytes() for p in previous.iterdir()}, before)
+        self.assertFalse(list(self.work.glob(".gilt.*")))
+
+    def test_driver_project_modules_require_both_targets(self):
+        driver = self.tool.with_name("gilt-driver")
+        entry, _ = self.init_answer_project(driver)
+        args = (driver, "build", "--source", "src/answer.proof", "--target", "all",
+                "--emit", "module", "--out", self.out)
+        node = self.work / "node"
+        node.write_text('#!/bin/sh\n"$REAL_NODE" "$@" && touch "$LOADED"\n')
+        node.chmod(0o700)
+        loaded = self.work / "loaded"
+        (self.work / "clang").symlink_to(shutil.which("false"))
+        env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}",
+                   REAL_NODE=shutil.which("node"), LOADED=str(loaded), CC="missing-cc")
+        failed = run(*args, cwd=entry.parent, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("clang failed", failed.stderr)
+        self.assertTrue(loaded.exists())
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.work.glob(".gilt.*")))
+        if not MISSING:
+            built = run(*args, cwd=entry.parent, env=dict(os.environ, CC="missing-cc"), check=True)
+            self.assertIn("target: web; backend: javascript; startup: passed", built.stdout)
+            self.assertIn("target: wasm; backend: c; startup: not-run", built.stdout)
+            report = json.loads((self.out / "build.json").read_bytes())
+            self.assertEqual(report["verification"]["exit"], 0)
+            self.assertEqual([a["target"] for a in report["artifacts"]], ["web", "wasm"])
+            self.assertFalse((self.out / "program").exists())
 
     def test_driver_web_module(self):
         reviewed = ("fn previous(x:u8)->u8 requires x>0; ensures result==x-1; {x-1}\n"

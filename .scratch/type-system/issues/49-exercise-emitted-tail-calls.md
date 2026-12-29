@@ -6,7 +6,7 @@
 
 **Blocked by:** 16: Run decreasing calls with new widths; 19: Build signed native calculations; 20: Run integer policies through LLVM; 21: Run integer policies directly on Linux; 22: Run exact integers in JavaScript; 23: Run exact integers in Wasm
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Odd and even long swaps yield the expected signed values with bounded stack use on each supported route.
-- [ ] Retain decrease guards, reject nondecreasing variants and report unsupported combinations before publication.
+- [x] Odd and even long swaps yield the expected signed values with bounded stack use on each supported route.
+- [x] Retain decrease guards, reject nondecreasing variants and report unsupported combinations before publication.

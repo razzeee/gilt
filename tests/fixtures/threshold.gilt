@@ -1,0 +1,5 @@
+fn crosses(x: f32) -> bool
+    ensures result == (x.is_finite && x > 16777216.0);
+{
+    x.is_finite && x + 1.0 > 16777216.0
+}

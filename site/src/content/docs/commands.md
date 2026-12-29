@@ -280,6 +280,21 @@ zero divided by zero produces NaN. Use `x.is_finite` to reject both NaN
 and infinity before comparing a reading. `gilt fmt` shortens `float32`
 to `f32`. `gilt check` cannot enumerate every `f32` input.
 
+Save this as `threshold.gilt` and run `gilt prove threshold.gilt --json`:
+
+```gilt
+fn crosses(x: f32) -> bool
+    ensures result == (x.is_finite && x > 16777216.0);
+{
+    x.is_finite && x + 1.0 > 16777216.0
+}
+```
+
+The proof checks every binary32 input. At the threshold, adding one
+rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
+run the same command. Positive infinity now passes the threshold. The
+counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:
@@ -1655,6 +1670,21 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
 
+To publish the native executable and JavaScript module together, put `node`
+on `PATH` and repeat `--target`:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target native --target web --out release --json
+```
+
+The driver checks both outputs before it creates `release`. If either check
+fails, it leaves any existing directory untouched. `release/build.json`
+records each artifact's hash, backend, startup, replay, execution and
+translation validation results. Use `--target all` to include Wasm or
+`--target all --emit module` for just the two modules. Omit `--backend`
+for groups. Required translation validation rejects the whole group because
+the checker accepts only a native direct executable.
+
 To publish a JavaScript module with the installed driver, put `node` on
 `PATH` and choose a new output directory:
 
@@ -2004,16 +2034,25 @@ printf '0 0\n0 7\n' | guarded-app/program
 The runner prints `0` then `1`. Reversing the operands of `&&` makes
 the proof fail for `x = 0`.
 
-The same single-function backend supports tail recursion with `decreases`.
-Run this example from the repository root:
+The direct backend supports tail recursion in a single scalar function
+without `requires` or conversions. The measure must be unsigned. Other
+parameters and the result can be signed.
 
 ```sh
-gilt baseline examples/tail.gilt --out swap.json
-gilt build examples/tail.gilt --baseline swap.json --backend direct --out swap-app
-printf '0 1000000 10 20\n0 1000001 10 20\n' | (ulimit -s 256 && exec swap-app/program)
+cat > swap.gilt <<'EOF'
+fn swap(n: u32, a: i64, b: i64) -> i64
+    ensures result == if n % 2 == 0 { a } else { b };
+    decreases n;
+{
+    if n == 0 { a } else { swap(n - 1, b, a) }
+}
+EOF
+gilt baseline swap.gilt --out swap.json
+gilt build swap.gilt --baseline swap.json --backend direct --out swap-app
+printf '0 1000000 -10 20\n0 1000001 -10 20\n' | (ulimit -s 256 && exec swap-app/program)
 ```
 
-The runner prints `10` then `20`. Each call evaluates both sides of the
+The runner prints `-10` then `20`. Each call evaluates both sides of the
 swap before updating either parameter. The stack stays within 256 KiB for
 both inputs. If you replace `n - 1` with `n`, the build fails the
 `decreases` check against the same baseline.
@@ -3111,14 +3150,32 @@ cmp bootstrap/compiler.in compiler.c
 `cmp` exits with status 0 when the new compiler translates its own source
 to the exact bytes of the reviewed C seed. This checks one translation.
 The standalone command retains runtime checks and skips source proofs.
-It accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
+To use the installed driver without the shell, try the same program with
+both backends:
+
+```sh
+printf '%s\n' 'program { let a[2]; a[1] = 42; print(a[arg(1)]); }' > lookup.gilt
+stage/gilt-driver runtime lookup.gilt --backend c --out lookup-c
+stage/gilt-driver runtime lookup.gilt --backend direct --out lookup-direct
+lookup-c/program 1
+lookup-direct/program 1
+```
+
+Both print `42`. Passing `2` instead exits with status 2 because the array
+has only two elements. Each output directory contains a `build.json` file.
+The artifact records `runtime_checks` as `enabled`. The driver neither runs
+the program nor proves its source, so `execution` and `source_proof.status`
+are `not-run`. The installed driver rejects `--verify`.
+
+The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
+The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
 `arg_is`, `write`, `print` and `emit(value)`. Both direct runtime builds
 and pure builds accept more than 64 KiB of token text. Reviewed JSON
 snapshots and project contract maps can also exceed 64 KiB. Token and
 expression tables grow on demand. The direct runtime also accepts
 `let a[];` outside loops for a zeroed table that grows on access.
-Set `GILT_TOKEN_BYTES` to a positive byte count to limit pure or direct
-runtime token text. Comments and whitespace do not count. To exercise
+Set `GILT_TOKEN_BYTES` to a positive byte count to limit pure and runtime
+token text on both backends. Comments and whitespace do not count. To exercise
 exhaustion during example execution, set `GILT_ARITHMETIC_WORDS` to a
 positive word count. For example, this command stops before it can store
 the sum and exits with status 2:

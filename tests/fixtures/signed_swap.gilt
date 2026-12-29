@@ -1,0 +1,6 @@
+fn swap(n: u32, a: i64, b: i64) -> i64
+    ensures result == if n % 2 == 0 { a } else { b };
+    decreases n;
+{
+    if n == 0 { a } else { swap(n - 1, b, a) }
+}
