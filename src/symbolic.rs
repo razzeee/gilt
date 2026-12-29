@@ -152,6 +152,7 @@ impl Encoder<'_> {
         let result = match &expr.kind {
             Kind::Record(record) => self.record(record, env, spec)?,
             Kind::String(text) => return self.literal(text),
+            Kind::Decimal(..) => return Err("unsupported floating-point literal".into()),
             Kind::Slice(input, start, count) => {
                 let input = self.term(input, env, spec)?;
                 let start = self.term(start, env, spec)?;
@@ -1051,6 +1052,7 @@ fn prove_cached(
         }
     };
     if let Err(e) = engine::typecheck(&mut program)
+        .and_then(|_| program.reject_f32("symbolic verification"))
         .and_then(|_| program.require_non_generic_functions("symbolic verification"))
     {
         run.fail(e);

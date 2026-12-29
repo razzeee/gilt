@@ -1,0 +1,83 @@
+{
+  "contracts": {
+    "schema_version": 1,
+    "semantics": "proof-pure-unsigned-v2",
+    "functions": {
+      "accepts": {
+        "parameters": [
+          [
+            "value",
+            "u64"
+          ],
+          [
+            "limit",
+            "u64"
+          ]
+        ],
+        "returns": "bool",
+        "requires": [],
+        "ensures": [
+          "(result == (value <= limit))"
+        ]
+      }
+    }
+  },
+  "json_schemas": {
+    "config": [
+      [
+        "limit",
+        {
+          "nullable": false,
+          "optional": false,
+          "type": "u64"
+        }
+      ]
+    ],
+    "reading": [
+      [
+        "label",
+        {
+          "limit": 32,
+          "nullable": false,
+          "optional": false,
+          "type": "string"
+        }
+      ],
+      [
+        "value",
+        {
+          "nullable": false,
+          "optional": false,
+          "type": "u64"
+        }
+      ]
+    ],
+    "report": [
+      [
+        "accepted",
+        {
+          "nullable": false,
+          "optional": false,
+          "type": "bool"
+        }
+      ],
+      [
+        "label",
+        {
+          "limit": 32,
+          "nullable": false,
+          "optional": false,
+          "type": "string"
+        }
+      ],
+      [
+        "value",
+        {
+          "nullable": false,
+          "optional": false,
+          "type": "u64"
+        }
+      ]
+    ]
+  }
+}
