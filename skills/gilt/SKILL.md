@@ -792,10 +792,11 @@ and exit 0.
 
 ## Verify an open document
 
-The standalone stage supports `second/gilt lsp` for syntax and type
-diagnostics on single-file pure functions. Send the full text with an
-increasing version on each edit. Use the Cargo compiler for the other
-editor commands below.
+For single-file pure functions, `second/gilt lsp` supports diagnostics,
+document symbols, hover, definitions and references for functions and
+parameters. Send the full text with an increasing version on each edit.
+Formatting uses the same subset as `second/gilt fmt`. Use the Cargo
+compiler for the other editor commands below.
 
 Start `gilt lsp` over stdio for `.gilt` and `.proof`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
