@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Review host capabilities across calls; 06: Replace reports after successful writes; 08: Decode and encode a shared record; 10: Fetch a bounded loopback response
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run the complete local configuration, reading, policy and replacement flow. Independently decode the result and check the policy proof separately.
-- [ ] Malformed, oversized, timed-out and failed-write cases preserve the last accepted report. A bad policy fails without host calls.
+- [x] Run the complete local configuration, reading, policy and replacement flow. Independently decode the result and check the policy proof separately.
+- [x] Malformed, oversized, timed-out and failed-write cases preserve the last accepted report. A bad policy fails without host calls.
