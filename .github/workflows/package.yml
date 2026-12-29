@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       review:
-        description: Human redistribution review (JSON). Leave blank to test without uploading.
+        description: Human review JSON with archive_sha256 and manifest_sha256. Leave blank for digest checks without uploads.
         type: string
         required: false
       rebuild_review:
-        description: Separate review JSON for a different independent digest. Defaults to review.
+        description: Separate review JSON if either rebuild digest differs. Defaults to review.
         type: string
         required: false
 
@@ -18,6 +18,9 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-24.04
+    outputs: &digests
+      archive_sha256: ${{ steps.report.outputs.archive_sha256 }}
+      manifest_sha256: ${{ steps.report.outputs.manifest_sha256 }}
     defaults:
       run:
         working-directory: first checkout
@@ -25,14 +28,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: first checkout
-      - uses: dtolnay/rust-toolchain@stable
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - &dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential binutils clang libpcre2-dev libcurl4-openssl-dev
+      - &rust
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: '1.101.0'
           components: rust-docs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - run: python -m pip install -r tools/requirements.txt
-      - run: python -m unittest scripts.test_compare_linux scripts.test_linux_notices
+      - run: python -m unittest scripts.test_compare_linux scripts.test_linux_notices scripts.test_package_workflow
       - run: |
           umask 077
           TMPDIR=$(mktemp -d)
@@ -40,6 +51,39 @@ jobs:
           trap 'rm -rf "$TMPDIR"' EXIT
           chmod g+s "$TMPDIR"
           bash scripts/package-linux.sh first
+      - id: report
+        env:
+          DIST: first
+        shell: python
+        run: &report |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          archive, = Path(os.environ["DIST"]).glob("*.tar.gz")
+          manifest = Path(f"{archive}.json")
+          metadata = json.loads(manifest.read_bytes())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as outputs, \
+                  open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("```", file=summary)
+              for key in ("revision", "host", "rustc", "cargo"):
+                  line = f"{key}={metadata[key]}"
+                  print(line)
+                  print(line, file=summary)
+              for name, path in (("archive", archive), ("manifest", manifest)):
+                  with path.open("rb") as stream:
+                      digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                  line = f"{name}_sha256={digest}"
+                  print(line, file=outputs)
+                  for item in (line, f"{name}_bytes={path.stat().st_size}"):
+                      print(item)
+                      print(item, file=summary)
+                  if name == "archive" and digest != metadata["archive_sha256"]:
+                      raise SystemExit("Archive digest differs from manifest")
+              print("```", file=summary)
+          if metadata["revision"] != os.environ["GITHUB_SHA"]:
+              raise SystemExit("Manifest revision differs from dispatch")
       - run: bash scripts/package-linux.sh second
       - run: |
           python scripts/compare_linux.py first/*.tar.gz second/*.tar.gz
@@ -47,7 +91,27 @@ jobs:
           bash scripts/test-linux-provenance.sh first/*.tar.gz
           bash scripts/test-linux-manifest.sh first/*.tar.gz
           bash scripts/check-linux-archive.sh first/*.tar.gz
-          sha256sum first/*.tar.gz
+      - if: inputs.review != ''
+        env:
+          DIST: first
+          REVIEW: ${{ inputs.review }}
+        shell: python
+        run: &check_manifest |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          directory = Path(os.environ["DIST"])
+          archive, = directory.glob("*.tar.gz")
+          manifest = Path(f"{archive}.json")
+          allowed = {archive, manifest, Path(f"{archive}.sha256")}
+          if any(p not in allowed or p.is_symlink() or not p.is_file()
+                 for p in directory.glob("*.tar.gz*")):
+              raise SystemExit("Unexpected upload file")
+          review = json.loads(os.environ["REVIEW"])
+          if review.get("manifest_sha256") != hashlib.sha256(manifest.read_bytes()).hexdigest():
+              raise SystemExit("Human review: missing or invalid manifest_sha256")
       - if: inputs.review != ''
         env:
           REVIEW: ${{ inputs.review }}
@@ -61,24 +125,39 @@ jobs:
 
   rebuild:
     runs-on: ubuntu-24.04
+    outputs: *digests
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rust-docs
+          ref: ${{ github.sha }}
+      - *dependencies
+      - *rust
       - run: |
           sudo useradd --create-home builder
           work=$(mktemp -d)
-          git clone --local --no-hardlinks . "$work/independent checkout"
+          checkout="$work/independent checkout"
+          git init "$checkout"
+          git -C "$checkout" fetch --depth=1 "$GITHUB_WORKSPACE" "$GITHUB_SHA"
+          git -C "$checkout" checkout --detach "$GITHUB_SHA"
           cp -a "$(rustc --print sysroot)" "$work/rust"
           chmod 755 "$work"
           sudo chown -R builder:builder "$work"
-          cd "$work/independent checkout"
-          sudo -Hu builder env PATH="$work/rust/bin:/usr/bin:/bin" \
+          cd "$checkout"
+          sudo -Hu builder env -i HOME=/home/builder PATH="$work/rust/bin:/usr/bin:/bin" \
             bash scripts/package-linux.sh dist
           cp -r dist "$GITHUB_WORKSPACE/rebuilt"
+      - id: report
+        env:
+          DIST: rebuilt
+        shell: python
+        run: *report
+      - if: inputs.review != ''
+        env:
+          DIST: rebuilt
+          REVIEW: ${{ inputs.rebuild_review || inputs.review }}
+        shell: python
+        run: *check_manifest
       - if: inputs.review != ''
         env:
           REVIEW: ${{ inputs.rebuild_review || inputs.review }}
@@ -90,15 +169,40 @@ jobs:
           path: rebuilt/*.tar.gz*
           if-no-files-found: error
 
+  agreement:
+    needs: [package, rebuild]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      PACKAGE_ARCHIVE: ${{ needs.package.outputs.archive_sha256 }}
+      PACKAGE_MANIFEST: ${{ needs.package.outputs.manifest_sha256 }}
+      REBUILD_ARCHIVE: ${{ needs.rebuild.outputs.archive_sha256 }}
+      REBUILD_MANIFEST: ${{ needs.rebuild.outputs.manifest_sha256 }}
+    steps:
+      - name: Check archive and manifest digests
+        shell: python
+        run: |
+          import os
+          import re
+
+          for kind in ("ARCHIVE", "MANIFEST"):
+              first = os.environ[f"PACKAGE_{kind}"]
+              second = os.environ[f"REBUILD_{kind}"]
+              if not re.fullmatch("[0-9a-f]{64}", first) or first != second:
+                  raise SystemExit(f"{kind} SHA-256 missing, invalid or different: {first} vs {second}")
+              print(f"{kind} SHA-256 agrees: {first}")
+
   compare:
     needs: [package, rebuild]
     if: inputs.review != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rust-docs
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - *rust
       - uses: actions/download-artifact@v4
         with:
           name: first-build
@@ -107,6 +211,11 @@ jobs:
         with:
           name: independent-build
           path: rebuilt
+      - env:
+          DIST: first
+          REVIEW: ${{ inputs.review }}
+        shell: python
+        run: *check_manifest
       - run: python3 scripts/compare_linux.py first/*.tar.gz rebuilt/*.tar.gz
       - env:
           REVIEW: ${{ inputs.review }}
