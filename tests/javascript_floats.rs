@@ -76,13 +76,19 @@ fn verified_web_module_guards_byte_conversions() {
         output.stdout
     };
     gilt("baseline readings.gilt --out reviewed.json");
-    let build = gilt("build readings.gilt --baseline reviewed.json --target web --out app --json");
+    let build = gilt("build readings.gilt --baseline reviewed.json --target web --out app");
     let report: serde_json::Value = serde_json::from_slice(&build).unwrap();
+    let app = dir.path().join("app");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(app.join("build.json")).unwrap()).unwrap();
+    assert_eq!(report, saved);
     assert_eq!(report["source_proof"]["status"], "passed", "{report}");
-    node(
-        &dir.path().join("app"),
-        include_str!("fixtures/guarded_readings.mjs"),
-    );
+    let artifacts = report["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 1);
+    assert_eq!(artifacts[0]["target"], "web");
+    assert_eq!(artifacts[0]["backend"], "javascript");
+    assert_eq!(artifacts[0]["path"], "program.mjs");
+    node(&app, include_str!("fixtures/guarded_readings.mjs"));
 }
 
 #[test]
