@@ -3,6 +3,7 @@ function nativeProperty(node, type, key) {
 }
 
 const prepareForm = new WeakMap();
+const latestFormWrite = new WeakMap();
 
 function formView(fields) {
   const htmlNamespace = 'http://www.w3.org/1999/xhtml';
@@ -120,9 +121,21 @@ function formView(fields) {
           throw new TypeError(`overlapping form targets: ${op.field} and ${other.field}`);
       }
     }
-    return () => {
+    return (beforeWrite, signal) => {
+      const version = Symbol();
+      for (const {node, key} of operations) {
+        if (!latestFormWrite.has(node)) latestFormWrite.set(node, Object.create(null));
+        latestFormWrite.get(node)[key] = version;
+      }
+      beforeWrite?.();
       for (const {node, key, kind, value} of operations) {
-        if (kind === 'status') node.setAttribute('role', 'status');
+        if (signal?.aborted) return;
+        const latest = latestFormWrite.get(node);
+        if (latest[key] !== version) continue;
+        if (kind === 'status') {
+          node.setAttribute('role', 'status');
+          if (signal?.aborted || latest[key] !== version) continue;
+        }
         if (kind === 'list') node.replaceChildren(value);
         else node[key] = value;
       }

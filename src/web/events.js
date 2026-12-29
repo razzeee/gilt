@@ -55,8 +55,11 @@ function formEvents(fields) {
       if (mounted.has(node)) previous.add(mounted.get(node));
       mounted.set(node, dispose);
     }
-    for (const remove of previous) remove();
-    if (!signal.aborted) initialize?.();
+    function retirePrevious() {
+      for (const remove of previous) remove();
+    }
+    if (initialize) initialize(retirePrevious, signal);
+    else retirePrevious();
     function dispose() {
       for (const node of targets) {
         if (mounted.get(node) === dispose) mounted.delete(node);

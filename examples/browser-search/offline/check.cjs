@@ -200,6 +200,43 @@ async function check(browser, out, {width, keyboard}, evidence) {
   await expect('Enter a station name.', [], page.locator('body'));
   assert.ok(await cancel.isDisabled() && await retry.isDisabled());
   await ownership(['Old', 'New', 'First', 'Next', 'Pending']);
+  await query.focus();
+  await submit('Previous');
+  await cancel.focus();
+  await cancel.evaluate(stop => {
+    document.querySelector('#notice').append(document.createElement('blur-on-reset'));
+    stop.addEventListener('blur', () => {
+      const query = document.querySelector('#query');
+      query.value = 'Current';
+      query.form.requestSubmit();
+    }, {once: true});
+    remount();
+  });
+  await ownership(['Old', 'New', 'First', 'Next', 'Pending', 'Previous', 'Current']);
+  await expect('Searching for Current...', [], page.locator('body'));
+  assert.ok(await cancel.isEnabled());
+  await query.focus();
+  await activate(cancel, 2);
+  await page.evaluate(() => requests.get('Current').success('{"results":[{"title":"Late","id":"5"}]}'));
+  await expect('Search canceled.', []);
+  assert.ok(await cancel.isDisabled() && await retry.isEnabled());
+  await page.evaluate(async () => {
+    const {bind} = await import('./app/program.mjs');
+    const nodes = Object.fromEntries(
+      ['query', 'search', 'retry', 'stop'].map(id => [id, document.getElementById(id)])
+    );
+    bind(nodes, {
+      query(value, signal) {
+        signal.addEventListener('abort', () => nodes.search.requestSubmit());
+      },
+      search() {}, retry() {}, stop() {}
+    });
+    nodes.query.value = 'Replacement';
+    nodes.query.dispatchEvent(new Event('input'));
+    remount();
+  });
+  await expect('Searching for Replacement...', []);
+  assert.ok(await cancel.isEnabled());
   await page.close();
   return states;
 }
