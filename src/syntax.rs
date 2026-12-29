@@ -6,6 +6,7 @@ mod generics;
 mod records;
 mod strings;
 pub use records::{Field, Record, RecordExpr};
+pub(crate) use strings::decode as decode_string;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
@@ -540,7 +541,7 @@ pub(crate) fn scan(
             2..=4 => {
                 let message = match event {
                     2 => "integer literals require BigInt suffix `n`",
-                    3 if runtime => "expected a quoted ASCII string",
+                    3 if runtime => "expected a quoted string",
                     3 => "unterminated string literal",
                     _ => "unexpected character",
                 };
@@ -642,13 +643,13 @@ fn reference_scan(
             i += 1;
         } else if runtime && bytes[i] == b'"' {
             i += 1;
-            while i < bytes.len() && bytes[i] != b'"' && (32..=126).contains(&bytes[i]) {
+            while i < bytes.len() && bytes[i] != b'"' && bytes[i] >= 32 && bytes[i] != 127 {
                 i += 1;
             }
             if bytes.get(i) != Some(&b'"') {
                 return Err(Diagnostic::new(
                     "syntax",
-                    "expected a quoted ASCII string",
+                    "expected a quoted string",
                     start,
                     i,
                 ));

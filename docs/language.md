@@ -208,7 +208,7 @@ including truncation or trailing bytes, and allocation failure release
 all temporary rows before `else`. The original owners keep their data,
 capacities and limits. Input already consumed is not restored.
 
-### Maps with integer keys
+### Maps with integer or string keys
 
 Run `gilt runtime examples/inventory-map.gilt --backend c --out inventory`
 and `./inventory/program` with the Cargo compiler. Maps have the same
@@ -218,6 +218,18 @@ backend and verification limits as lists.
 field `sku`. Keys are unique. `stock[i]` selects the item at position
 `i` in ascending unsigned numeric order. Use `lookup` to read by key.
 Each operation requires a success block and an `else` block.
+
+For text keys, run `gilt runtime examples/inventory-labels.gilt --backend c
+--out labels` and `./labels/program`. Declare `label: string` and select
+`by label`. Iteration compares Unicode scalars lexicographically, with a
+shorter prefix first. No operation normalizes text. The example stores
+`"e\u{301}"` and `"é"` separately and orders U+E000 before U+1F600.
+Embedded zeroes count in comparisons and survive `write` and `print`.
+
+A string key takes eight bytes per entry. Supply a literal or a string
+key field from an entry or a snapshot. Use `\0` for a zero, `\\` for a
+backslash and `\u{22}` for a quote. Only the key can have type `string`.
+Floating-point keys are invalid.
 
 - `insert(stock, Item { sku: 10, count: 0 })` fails if key 10 exists.
 - `lookup(stock, 10) as item` succeeds even when `item.count` is zero.

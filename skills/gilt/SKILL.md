@@ -726,6 +726,14 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
 
+For named task inputs, declare `record Item { data: buffer, add: u64 }`
+and `enum Job { Send(Item) }` at program scope. Construct
+`let job = Send(Item { data: move(packet), add: 2 });` before spawning
+`spawn h(Send(Item { data: x, add: n }) = move(job)) { return x[0] + n; }`.
+Use `shared` fields for `share` and `buffer` fields for `move`. Construction
+copies scalar values and starts each borrow or move. Match every constructor
+and field by name with fresh bindings. Inline constructors also work at spawn.
+
 Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
 Capacity is a literal from 1 to 64. Each send uses a child slot. A full
 channel suspends the sender. `let s = poll(h);` reports pending `0`,
@@ -955,6 +963,13 @@ new key. `lookup(stock, key) as item`, `replace(stock, Item { ... }) as old`
 and `remove(stock, key) as old` bind a read-only copy of the previous record
 on success. Handle failure with `else` on every operation. A stored zero
 succeeds on lookup. Traverse `stock[i]` by position in ascending key order.
+
+For text keys, run `gilt runtime examples/inventory-labels.gilt --backend c
+--out labels` and `./labels/program`. Declare `label: string` and use
+`by label`. Budget eight bytes per key. Pass a literal or a string key
+field to `lookup` and `remove`. `write(stock[i].label)` preserves embedded
+zeroes. Iteration compares Unicode scalars lexicographically without
+normalization, so `"e\u{301}"` and `"é"` remain distinct.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively

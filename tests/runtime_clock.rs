@@ -635,6 +635,28 @@ fn replay_uses_recorded_ticks_and_omits_task_values() {
 }
 
 #[test]
+fn deadline_expires_a_child_with_multiple_moved_inputs_at_yield() {
+    let result = run_with_clock(
+        "record Pair { a: buffer, b: buffer }
+         budget(2);
+         buffer a[1,1] { buffer b[1,1] {
+             let pair = Pair { a: move(a), b: move(b) };
+             let end = clock.deadline_ns(3);
+             scope(end) {
+                 spawn h(Pair { a: x, b: y } = move(pair)) {
+                     x[0] = y[0]; yield; assert(0); return x[0];
+                 }
+             }
+             output.print(9);
+         } else { assert(0); } } else { assert(0); }",
+        "ticks",
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    assert_eq!(result.stderr, b"gilt: deadline expired\ntask 0: expired\n");
+}
+
+#[test]
 fn nested_scopes_stop_suspended_children_at_the_earliest_deadline() {
     for (outer, inner) in [(9, 100), (100, 8)] {
         let result = run_with_clock(
