@@ -6,7 +6,7 @@
 
 **Blocked by:** 10: Fetch a bounded loopback response
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Use a local HTTPS fixture and established host verification to accept the configured endpoint and reject invalid certificates or hostnames.
-- [ ] Disallowed destinations and redirects cannot trigger a follow-up request. Restrict cleartext fixtures to loopback.
+- [x] Use a local HTTPS fixture and established host verification to accept the configured endpoint and reject invalid certificates or hostnames.
+- [x] Disallowed destinations and redirects cannot trigger a follow-up request. Restrict cleartext fixtures to loopback.
