@@ -335,18 +335,29 @@ The test compares each stage's permissions with the intermediate stage
 under a caller umask of `000`. It also checks the scanner tables and runs
 the relocated second generation after removing its predecessors.
 
-`gilt-driver` runs `samples`, inline `prove`, `fmt`, `init` and project
-`check` and `test` without the shell driver. `second/gilt-driver init demo` creates an
+An installed stage can also start a C bootstrap with its bundled seed or
+an explicit compiler. Both commands need GCC, GNU sed and Z3:
+
+```sh
+second/gilt-driver bootstrap from-seed
+second/gilt-driver bootstrap old/compiler from-previous
+```
+
+`gilt-driver` runs `samples`, `baseline`, `prove`, `fmt`, `init` and project
+`check`, `test` and `verify` without the shell driver. `second/gilt-driver init demo` creates an
 edition 1 project. `second/gilt-driver check demo --jsonl` checks its source
 types. `second/gilt-driver test demo --exact src/main.gilt::seven` runs
 one candidate example and the project's trusted examples.
 `second/gilt-driver fmt examples/transfer.proof --check` exits with
 status 1 if the file needs formatting. Omit `--check` to rewrite it.
-Use `gilt` for other commands. Both rebuild routes compile
+Run `second/gilt-driver build --list-targets` to check tool availability.
+Native C builds use `CC` or GCC. Web builds need Node. Wasm builds need
+Clang, `wasm-ld` and Node. `--trusted-ref` needs Git.
+Both rebuild routes compile
 [driver.gilt](../bootstrap/driver.gilt) with the existing compiler operations.
 The C bootstrap builds a [launcher](../bootstrap/driver.c) for process and
 file access. Direct rebuilds copy that launcher and compile the gilt program
-to ELF. No intermediate compiler generation is required. Keep the stage
+to ELF. Keep the stage
 together when moving it. The launcher uses `/proc/self/exe` to find sibling
 tools and `/proc/self/fd` for anonymous files.
 
@@ -354,8 +365,20 @@ Run `second/gilt-driver prove examples/transfer.proof --baseline examples/transf
 to check the reviewed contracts and prove the file with Z3. Set `GILT_Z3`
 to the solver executable if `z3` is absent from `PATH`. The launcher needs
 glibc 2.36 or later and a kernel that allows `pidfd_open` to enforce
-timeouts for Z3 and `/usr/bin/sha256sum`. JSON proof reports hash the input
+timeouts for Z3 and `/usr/bin/sha256sum`. Inline JSON proof reports hash the input
 snapshots and the SMT batches sent to Z3.
+For a modular proof, compare two copies against the same reviewed file:
+
+```sh
+cp examples/transfer.proof edited.proof
+second/gilt-driver prove examples/transfer.proof --modular \
+  --baseline examples/transfer.contracts.json --recheck edited.proof --json
+```
+
+`cache_hits` counts obligations whose solver input matched a successful
+check in the first proof. The command runs examples again on the edit.
+It discards the cache when it exits.
+
 When upgrading an older installation, rebuild through C first so the direct
 stage inherits the new launcher.
 

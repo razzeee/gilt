@@ -1,15 +1,19 @@
 program {
     let direct = arg(3) == 5 && arg_is(43,"direct");
+    let bootstrap = arg_is(4,"bootstrap");
+    let supplied = bootstrap && arg(3) == 4;
     if arg_is(1,"start") {
         let valid = arg(3) == 3 || (arg(3) == 5 && arg_is(8,"--backend") && (direct || arg_is(43,"c")));
+        if bootstrap { valid = arg(3) == 3 || supplied; }
         let index = 2;
         lines(11) {
-            if length == 0 || (index == 2 && byte(0) == 45) { valid = 0; }
+            if length == 0 || ((index == 2 || bootstrap) && byte(0) == 45) { valid = 0; }
             index = index+1;
         }
         if valid == 0 || index != arg(3) {
             print("exit 2");
-            print("gilt: expected rebuild OUTPUT [--backend c|direct]");
+            if bootstrap { print("gilt: expected bootstrap [STAGE] OUTPUT"); }
+            else { print("gilt: expected rebuild OUTPUT [--backend c|direct]"); }
         } else {
             print("store tools 10");
             print("compiler");
@@ -34,7 +38,8 @@ program {
         }
     }
     if arg_is(1,"tools") {
-        print("stage finished 2");
+        if supplied { print("stage finished 3 2"); }
+        else { print("stage finished 2"); }
         print("copy|runtime.c");
         print("copy|native_io.c");
         print("copy|driver.c");
@@ -84,7 +89,14 @@ program {
                 emit(10);
             } else {
                 if tool == 0 {
-                    print("run|code.c|@compiler|out/compiler.gilt|c");
+                    if bootstrap {
+                        if supplied { print("run|code.c|$|out/compiler.gilt|c"); }
+                        else {
+                            print("copy|compiler.in");
+                            print("run|-|CC|-std=c11|-O2|-s|-DGILT_FILES|-include|out/runtime.c|-x|c|out/compiler.in|-o|seed");
+                            print("run|code.c|./seed|out/compiler.gilt|c");
+                        }
+                    } else { print("run|code.c|@compiler|out/compiler.gilt|c"); }
                     print("run|-|CC|-std=c11|-O2|-s|-DGILT_FILES|-DGILT_TABLES|-include|out/runtime.c|code.c|-o|first");
                     print("run|code.c|./first|out/compiler.gilt|c");
                 } else {
@@ -157,7 +169,10 @@ program {
             print("exit 2");
             if arg_is(2,"2") { write("gilt: output already exists"); }
             if arg_is(2,"3") { write("gilt: stale "); }
-            if arg_is(2,"4") { write("gilt: rebuild command failed: "); }
+            if arg_is(2,"4") {
+                if bootstrap { write("gilt: bootstrap command failed: "); }
+                else { write("gilt: rebuild command failed: "); }
+            }
             if arg_is(2,"1") { write("gilt: cannot stage rebuild inputs or output "); }
             lines(12) {
                 let i = 0;

@@ -452,6 +452,26 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_driver_bootstrap(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        (stage / "gilt").unlink(missing_ok=True)
+        (stage / "compiler").unlink()
+        driver = stage / "gilt-driver"
+        seed = self.work / "previous compiler"
+        shutil.copy(self.tool.parent / "compiler", seed)
+        missing = run(driver, "bootstrap", "missing", self.out, cwd=self.work)
+        self.assertEqual(missing.returncode, 2, missing)
+        self.assertIn("missing", missing.stderr)
+        self.assertFalse(self.out.exists())
+        for args in ((), (seed.name,)):
+            dest = self.work / f"next{len(args)}"
+            run(driver, "bootstrap", *args, dest, cwd=self.work, check=True)
+            self.assertFalse((dest / "gilt").exists())
+            self.assertEqual((dest / "compiler.in").read_bytes(), (ROOT / "bootstrap/compiler.in").read_bytes())
+            run(dest / "gilt-driver", "--help", env={"PATH": ""}, check=True)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_driver_rebuild(self):
         tools = self.work / "tools"
         tools.mkdir()

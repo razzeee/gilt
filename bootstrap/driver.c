@@ -384,7 +384,7 @@ static int publish(const char *dest, int *files, char **names, int count) {
     return rc != 0;
 }
 
-static int stage_step(const char *root, char *line, int detail) {
+static int stage_step(const char *root, char *line, int detail, char *program) {
     char *op = strtok(line, "|");
     char *path = strtok(NULL, "|");
     if (!op || !path) return 1;
@@ -400,6 +400,9 @@ static int stage_step(const char *root, char *line, int detail) {
         if (args[0][0] == '@') {
             if (snprintf(tool, sizeof tool, "%s/%s", root, args[0]+1) >= (int)sizeof tool) return 1;
             args[0] = tool;
+        } else if (!strcmp(args[0], "$")) {
+            if (!program) return 1;
+            args[0] = program;
         } else if (!strcmp(args[0], "CC")) {
             char *cc = getenv("CC");
             args[0] = cc && *cc ? cc : "gcc";
@@ -409,7 +412,8 @@ static int stage_step(const char *root, char *line, int detail) {
         if (!pid) {
             if (strcmp(path, "-") && !freopen(path, "w", stdout)) _exit(126);
             close_range(3, UINT_MAX, 0);
-            execvp(args[0], args);
+            if (args[0] == program) execv(program, args);
+            else execvp(args[0], args);
             perror(args[0]);
             _exit(127);
         }
@@ -456,13 +460,18 @@ static int remove_entry(const char *path, const struct stat *st, int type, struc
     return remove(path);
 }
 
-static int stage(const char *root, const char *dest, int request, int detail) {
+static int stage(const char *root, const char *dest, int request, int detail, const char *program) {
     char tmp[PATH_MAX];
     const char *slash = strrchr(dest, '/');
     int prefix = slash ? (int)(slash - dest + 1) : 0;
     struct stat st;
     if (!lstat(dest, &st)) return 2;
     if (errno != ENOENT) return 1;
+    char resolved[PATH_MAX];
+    if (program && (!realpath(program, resolved) || access(resolved, X_OK))) {
+        if (dprintf(detail, "%s\n", program) < 0) return 1;
+        return 4;
+    }
     if (snprintf(tmp, sizeof tmp, "%.*s.gilt.XXXXXX", prefix, dest) >= (int)sizeof tmp) return 1;
     int cwd = open(".", O_DIRECTORY | O_RDONLY);
     if (cwd < 0) return 1;
@@ -481,7 +490,7 @@ static int stage(const char *root, const char *dest, int request, int detail) {
                         else if (errno == EEXIST) rc = 2;
                         break;
                     }
-                    int error = stage_step(root, line, detail);
+                    int error = stage_step(root, line, detail, program ? resolved : NULL);
                     if (error) { rc = error; break; }
                 }
             }
@@ -751,7 +760,9 @@ int main(int argc, char **argv) {
             code = 0;
         } else if (sscanf(line, "stage %31s %d", state, &index) == 2) {
             if (index < 2 || index >= argc) fail("invalid destination");
-            code = stage(root, argv[index], request, files[9]);
+            int supplied = sscanf(line, "stage %*s %*d %d", &other) == 1;
+            if (supplied && (other < 2 || other >= argc)) fail("invalid stage program");
+            code = stage(root, argv[index], request, files[9], supplied ? argv[other] : NULL);
         } else if (sscanf(line, "newFile %31s %d %d", state, &index, &other) == 3) {
             if (index < 2 || index >= argc || other < 0 || other >= buffers)
                 fail("invalid file destination");
