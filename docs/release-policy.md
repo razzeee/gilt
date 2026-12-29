@@ -49,6 +49,53 @@ the trusted workflow. A failed decision raises `ValueError`. Stop on any error.
 4. `require_publication` also requires `provenance` to pass offline
    verification of GitHub artifact attestations for the tested bytes.
 
+## Verify a trial offline
+
+The release workflow must attest all tested files together with GitHub
+Actions OIDC and GitHub artifact attestations. It needs no stored signing
+key. Use one SLSA provenance v1 statement with a distinct basename and
+SHA-256 for each subject: the binary archive, its `.json` manifest, the
+matching source archive and each additional release file, including the
+inventory, checksums and release notes. Keep the bundle separate.
+
+Use a trusted checkout, Python 3.11 or later and GitHub CLI with offline
+attestation support. The local tests use `gh` 2.101.0. Provision the trusted
+root JSONL file and its expected SHA-256 through a trusted channel before
+going offline. Obtain the expected publisher, repository, workflow path,
+full commit, version and target independently of the download. Never use
+the fixture root for a release.
+
+Keep the files in a private directory. Before extraction or execution, run:
+
+```sh
+python3 scripts/verify_release.py "$archive" "$source" \
+  --bundle "$bundle" --root "$root" --root-sha256 "$root_sha256" \
+  --publisher "$owner" --repository "$owner/$repo" \
+  --workflow .github/workflows/release.yml --revision "$commit" \
+  --version "$version" --target x86_64-unknown-linux-gnu \
+  --asset inventory.json --asset SHA256SUMS --asset release-notes.md
+```
+
+Use the approved workflow path and list each additional subject with
+`--asset`. The verifier expects the signing workflow in the same repository
+at `refs/tags/vVERSION` and checks both source and signer revisions.
+It checks the manifest's version, host, revision, C route and archive
+digest. It prints a JSON map of verified filenames to SHA-256 digests.
+Stop on any error. Use only those exact bytes for installation. A checksum
+beside the download cannot authenticate it. The signing policy separately
+checks tag protection, maintainer authority and reachability from `main`.
+
+Run the local rehearsal on Linux with user namespaces enabled:
+
+```sh
+unshare -Urn python3 -m unittest discover -s scripts -p test_verify_release.py
+```
+
+The fixture uses a local certificate authority and an OpenSSL timestamp
+over a test signature. The archives contain opaque test bytes. This
+exercise checks the offline decision. Real GitHub signing and verification
+remain pending.
+
 ## Reference checks
 
 Ordinary pushes and pull requests run the C seed, smoke and standalone
