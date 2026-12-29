@@ -48,6 +48,7 @@ impl Display for Expr {
             }
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
+            Self::Call(op, a, None) if op == "arg" => write!(f, "arg({a},recording)"),
             Self::Call(op, a, None) => write!(f, "{op}({a})"),
             Self::Call(op, a, Some(text)) => write!(f, "{op}({a},{})", c_string(text)),
             Self::Length => f.write_str("length"),
@@ -126,7 +127,7 @@ struct Slice {
 #[derive(Clone)]
 struct View {
     origins: Vec<Origin>,
-    pending_ranges: BTreeSet<usize>,
+    pending_ranges: BTreeSet<(usize, String)>,
     element: Option<String>,
     available: BTreeSet<String>,
     shared: bool,
@@ -166,7 +167,8 @@ impl View {
     fn join(&mut self, other: &Self) -> bool {
         let mut changed = self.capacity < other.capacity;
         let pending = self.pending_ranges.len();
-        self.pending_ranges.extend(&other.pending_ranges);
+        self.pending_ranges
+            .extend(other.pending_ranges.iter().cloned());
         changed |= self.pending_ranges.len() != pending;
         self.capacity = self.capacity.max(other.capacity);
         self.last_use = self.last_use.max(other.last_use);
@@ -255,6 +257,7 @@ struct Parser<'a> {
     snapshots: BTreeMap<String, String>,
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
+    range_inputs: BTreeMap<String, usize>,
     loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
     range_uses: BTreeMap<(usize, String), RangeUse>,
     overlap: Option<Diagnostic>,
@@ -488,6 +491,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         snapshots: BTreeMap::new(),
         moved: BTreeMap::new(),
         views: BTreeMap::new(),
+        range_inputs: BTreeMap::new(),
         loop_origins: BTreeMap::new(),
         range_uses: BTreeMap::new(),
         overlap: None,
@@ -763,7 +767,12 @@ impl Parser<'_> {
                 continue;
             }
             let reassigned = view.origins.iter().any(|o| o.borrow >= at);
-            if reassigned || view.pending_ranges.range(at..).next().is_some() {
+            if reassigned
+                || view
+                    .pending_ranges
+                    .last()
+                    .is_some_and(|(site, _)| *site >= at)
+            {
                 let back_edge = self.loop_origins.entry(at).or_default();
                 if let Some(previous) = back_edge.get_mut(name) {
                     self.recheck |= previous.join(view);
@@ -1337,12 +1346,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
             if op == "slice" {
                 self.expect("=")?;
-                let mut code = format!(
-                    "{{uint8_t *v_{name}; U start_{name}, count_{name}, borrow_{name}; uintptr_t base_{name}; const char *root_{name};"
-                );
                 let (init, origins, slice) = self.slice_value(&name, shared, at)?;
                 let element = self.list_element(&origins[0].owner).cloned();
-                code += &init;
                 let length = slice
                     .as_ref()
                     .map_or(usize::MAX, |slice| match slice.count {
@@ -1365,6 +1370,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 let mut body = self.block()?;
                 self.views.remove(&name);
                 self.vars.remove(&name);
+                let slots = self.range_inputs.remove(&name).unwrap().max(1);
+                let mut code = format!(
+                    "{{uint8_t *v_{name}; U start_{name}, count_{name}, borrow_{name}; uintptr_t base_{name}; const char *root_{name};
+                    U positions_{name}[{slots}]; RangeInputs inputs_{name}={{.positions=positions_{name},.capacity={slots}}}; {init}"
+                );
                 code += &body.code;
                 body.code = String::new();
                 code.push('}');
@@ -1549,6 +1559,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         shared: bool,
         at: usize,
     ) -> Parsed<(String, Vec<Origin>, Option<Slice>)> {
+        let begin = self.i;
         let mut pending = BTreeSet::new();
         let (code, origins, slice, conflict) = if self.eat("if") {
             let outer_branch = self.branch.replace(self.tokens[self.i - 1].start);
@@ -1572,8 +1583,34 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 self.slice_range(name, shared, at, &mut pending)?;
             (code, vec![origin], Some(slice), conflict)
         };
-        for view in pending {
-            self.views.get_mut(&view).unwrap().pending_ranges.insert(at);
+        let inputs = self.tokens[begin..self.i]
+            .iter()
+            .filter(|t| t.text == "arg")
+            .count();
+        let slots = self.range_inputs.entry(name.into()).or_default();
+        *slots = (*slots).max(inputs);
+        let code =
+            format!("{{RangeInputs *const recording=&inputs_{name}; recording->count=0; {code}}}");
+        for active in pending {
+            let mut readers = BTreeSet::from([active.clone()]);
+            loop {
+                let before = readers.len();
+                for (reader, view) in &self.views {
+                    if view.origins.iter().any(|o| readers.contains(&o.owner)) {
+                        readers.insert(reader.clone());
+                    }
+                }
+                if readers.len() == before {
+                    break;
+                }
+            }
+            for reader in readers {
+                self.views
+                    .get_mut(&reader)
+                    .unwrap()
+                    .pending_ranges
+                    .insert((at, active.clone()));
+            }
         }
         if self.overlap.is_none() {
             self.overlap = conflict;
@@ -1636,17 +1673,22 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         };
         let min_start = if let Expr::Number(a) = start { a } else { 0 };
         let min_count = if let Expr::Number(n) = count { n } else { 1 };
+        let roots = self.views.get(&owner).map_or_else(
+            || BTreeSet::from([owner.clone()]),
+            |v| v.roots().cloned().collect(),
+        );
         if min_count == 0
             || min_start
                 .checked_add(min_count)
                 .is_none_or(|end| end > capacity as u64)
         {
-            return Err(Diagnostic::new(
-                "runtime",
-                format!("slice `{name}` must be nonempty and inside `{owner}`"),
-                owner_at,
-                range_end,
-            ));
+            let mut message = format!("slice `{name}` must be nonempty and inside `{owner}`");
+            for root in &roots {
+                if root != &owner {
+                    message += &format!(" (buffer `{root}`)");
+                }
+            }
+            return Err(Diagnostic::new("runtime", message, owner_at, range_end));
         }
         let bounds = match (&start, &count) {
             (Expr::Number(a), Expr::Number(n)) => Some((*a, a + n)),
@@ -1660,7 +1702,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         let branch = self
             .branch
             .map_or_else(String::new, |site| format!(" (branch at byte {site})"));
-        let mut code = format!("{{U start={start}; U count={count};");
+        let inputs = parent
+            .as_ref()
+            .map_or_else(|| "NULL".to_owned(), |p| format!("&inputs_{p}"));
+        let mut code =
+            format!("{{inputs_{name}.parent={inputs}; U start={start}; U count={count};");
         if dynamic || bounds.is_none() || parent.is_some() {
             let limit = if dynamic {
                 format!("len_{owner}")
@@ -1670,7 +1716,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 capacity.to_string()
             };
             code += &format!(
-                "if(!count || start>={limit} || count>{limit}-start) report_failure(1,\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}` (buffer `%s`){branch} start=%llu count=%llu\",{root},(unsigned long long)start,(unsigned long long)count);"
+                "if(!count || start>={limit} || count>{limit}-start) report_failure(&inputs_{name},NULL,\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}` (buffer `%s`){branch} start=%llu count=%llu\",{root},(unsigned long long)start,(unsigned long long)count);"
             );
         }
         if let Some(p) = &parent {
@@ -1730,17 +1776,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             );
             code += &format!(
                 "if((uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
-                    report_failure(1,\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
+                    report_failure(&inputs_{name},&inputs_{view},\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
                 }}"
             );
             disjoint.push(view.clone());
         }
         code += &format!(
             "v_{name}=v_{owner}; base_{name}=(uintptr_t)v_{owner}; start_{name}=start; count_{name}=count; borrow_{name}={owner_at}; root_{name}={root};}}"
-        );
-        let roots = self.views.get(&owner).map_or_else(
-            || BTreeSet::from([owner.clone()]),
-            |v| v.roots().cloned().collect(),
         );
         Ok((
             code,
@@ -1766,26 +1808,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if !self.reachable {
             return Ok(());
         }
-        self.use_view_once(name, at, &mut BTreeSet::new(), &mut Vec::new())
-    }
-    fn use_view_once(
-        &mut self,
-        name: &str,
-        at: usize,
-        visited: &mut BTreeSet<String>,
-        derivations: &mut Vec<usize>,
-    ) -> Parsed<()> {
-        if let Some(view) = self.views.get_mut(name)
-            && visited.insert(name.to_owned())
-        {
-            view.last_use = at;
-            for range in std::mem::take(&mut view.pending_ranges) {
-                if derivations.contains(&range) {
-                    view.pending_ranges.insert(range);
-                    continue;
-                }
+        if let Some(view) = self.views.get_mut(name) {
+            for key in std::mem::take(&mut view.pending_ranges) {
                 if let std::collections::btree_map::Entry::Vacant(entry) =
-                    self.range_uses.entry((range, name.to_owned()))
+                    self.range_uses.entry(key)
                 {
                     entry.insert(RangeUse {
                         at,
@@ -1794,14 +1820,24 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     self.recheck = true;
                 }
             }
+        }
+        self.use_view_once(name, at, &mut BTreeSet::new())
+    }
+    fn use_view_once(
+        &mut self,
+        name: &str,
+        at: usize,
+        visited: &mut BTreeSet<String>,
+    ) -> Parsed<()> {
+        if let Some(view) = self.views.get_mut(name)
+            && visited.insert(name.to_owned())
+        {
+            view.last_use = at;
             view.check_use(name, false, self.branch)?;
-            let depth = derivations.len();
-            derivations.extend(view.origins.iter().map(|o| o.borrow));
             let owners: BTreeSet<_> = view.origins.iter().map(|o| o.owner.clone()).collect();
             for owner in owners {
-                self.use_view_once(&owner, at, visited, derivations)?;
+                self.use_view_once(&owner, at, visited)?;
             }
-            derivations.truncate(depth);
         }
         Ok(())
     }

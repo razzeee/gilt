@@ -67,8 +67,9 @@ reassignment are outside the `--verify` subset.
 If one arm borrows from a slice and the other borrows from its buffer,
 reading the result alone does not keep the earlier slice live on the
 buffer arm. Reading the earlier slice again can still cause an overlap.
-Runtime range errors show the original buffer, the range and the numeric
-arguments read so far by the current thread at positions 1 through 63.
+Runtime range errors show the original buffer and the range. They list
+numeric arguments read directly by the selection and bounds expressions
+for the affected slices and their parents.
 
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.

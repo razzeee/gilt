@@ -812,6 +812,66 @@ fn selected_slice_overlap_reports_the_buffer_branch_and_numeric_inputs() {
 }
 
 #[test]
+fn selected_slice_invalid_derived_range_names_the_original_buffers() {
+    let source = "program { bytes a[2]; bytes b[2];
+        slice p=if arg(1) { a[0,2] } else { b[0,2] } {
+            slice s=p[0,1] { slice t=s[1,1] {} }
+        }
+    }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(&source[error.start..error.end], "s[1,1]");
+    for owner in ["buffer `a`", "buffer `b`"] {
+        assert!(error.message.contains(owner), "{error:?}");
+    }
+}
+
+#[test]
+fn selected_slice_replay_omits_unrelated_reads_and_keeps_high_positions() {
+    let tmp = compile(
+        "bytes a[2]; bytes b[2]; let unrelated=arg(1);
+        slice s=b[arg(4),1] {
+            s=if arg(64) { a[arg(2),1] } else { b[arg(1),1] };
+            slice t=a[arg(arg(3)),1] { print(s[0]); }
+        }",
+    );
+    let mut args = vec!["0"; 65];
+    args[0] = "987654";
+    args[2] = "65";
+    args[63] = "1";
+    let output = Command::new(tmp.path().join("out/program"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    for input in ["arg(2)=0", "arg(3)=65", "arg(64)=1", "arg(65)=0"] {
+        assert!(error.contains(input), "{error}");
+    }
+    assert!(!error.contains("987654"), "{error}");
+    assert!(!error.contains("arg(4)="), "{error}");
+}
+
+#[test]
+fn selected_slice_overlap_follows_only_derivations_on_the_conflicting_path() {
+    let source = "program { bytes a[1]; bytes b[1]; slice s=a[0,1] {
+        slice t=s[0,1] {
+            if arg(1) { t=b[0,1]; slice u=a[0,1] { print(u[0]); } }
+            print(t[0]);
+        }
+    } }";
+    gilt::runtime::emit(source).unwrap();
+    let siblings = source
+        .replace("slice t=", "slice shared sibling=s[0,1] { slice shared t=")
+        .replace("print(t[0]);", "print(t[0]); print(sibling[0]); }");
+    let error = gilt::runtime::emit(&siblings).unwrap_err();
+    assert_eq!(error.start, siblings.find("u=a").unwrap() + 2);
+    assert!(error.message.contains(&format!(
+        "used again at byte {}",
+        siblings.find("sibling[0]").unwrap()
+    )));
+}
+
+#[test]
 fn selected_slice_reassignment_keeps_each_derivation_separate() {
     let tmp = compile(
         "bytes a[1]; slice s=a[0,1] {

@@ -85,8 +85,13 @@ static void bound_failure_output(void) {
        setitimer(ITIMER_REAL,&limit,NULL)) _Exit(2);
 }
 #endif
-static _Thread_local U numeric_args;
-static _Noreturn void report_failure(int replay,const char *format,...) {
+typedef struct RangeInputs {
+    const struct RangeInputs *parent;
+    U *positions;
+    size_t count, capacity;
+} RangeInputs;
+static RangeInputs *const recording=NULL;
+static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
 #ifdef GILT_TASKS
     if(active_task && active_task->state==RUNNING) active_task->state=FAILED;
     for(size_t i=0;i<task_count;i++) cancel_task(i);
@@ -97,10 +102,18 @@ static _Noreturn void report_failure(int replay,const char *format,...) {
     fputs("gilt: ",stderr);
     vfprintf(stderr,format,values);
     va_end(values);
-    if(replay) {
-        for(U i=1;i<64 && i<nargs;i++)
-            if(numeric_args & (1ULL<<i))
-                fprintf(stderr," arg(%llu)=%s",(unsigned long long)i,args[i]);
+    const RangeInputs *ranges[]={first,second};
+    for(U last=0;;) {
+        U next=nargs;
+        for(size_t r=0;r<2;r++)
+            for(const RangeInputs *p=ranges[r];p;p=p->parent)
+                for(size_t j=0;j<p->count;j++) {
+                    U index=p->positions[j];
+                    if(index>last && index<next) next=index;
+                }
+        if(next==nargs) break;
+        fprintf(stderr," arg(%llu)=%s",(unsigned long long)next,args[next]);
+        last=next;
     }
     fputc('\n',stderr);
 #ifdef GILT_TASKS
@@ -121,7 +134,7 @@ static _Noreturn void report_failure(int replay,const char *format,...) {
 #endif
     exit(2);
 }
-static _Noreturn void fail(const char *msg) { report_failure(0,"%s",msg); }
+static _Noreturn void fail(const char *msg) { report_failure(NULL,NULL,"%s",msg); }
 #ifdef GILT_TASKS
 static U join_task(size_t slot) {
     if(tasks[slot].state!=PENDING) check_deadline();
@@ -228,12 +241,15 @@ static void check_deadline(void) {
 }
 #endif
 static U arg_is(U i,const char *s) { return !strcmp(args[checked(i,nargs)],s); }
-static U arg(U i) {
+static U arg(U i,RangeInputs *inputs) {
     char *s=args[checked(i,nargs)], *end;
     errno=0;
     U n=strtoull(s,&end,10);
     if(errno || *s<'0' || *s>'9' || *end) fail("expected unsigned argument");
-    if(i<64) numeric_args|=1ULL<<i;
+    if(inputs) {
+        if(inputs->count>=inputs->capacity) fail("too many range inputs");
+        inputs->positions[inputs->count++]=i;
+    }
     return n;
 }
 #ifdef GILT_FILES
