@@ -11,6 +11,28 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BootstrapCycle(unittest.TestCase):
+    def test_seed_reports_each_missing_tool_before_staging(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            tools = root / "bin"
+            tools.mkdir()
+            previous = root / "previous"
+            previous.write_text("keep")
+            for name in "cat cmp cp dirname mkdir mktemp mv rm sed gcc as ld z3".split():
+                (tools / name).symlink_to(shutil.which("false" if name in ("gcc", "z3") else name))
+            for tool in list(tools.iterdir()):
+                with self.subTest(tool=tool.name):
+                    tool.rename(root / "hidden")
+                    result = subprocess.run(
+                        [ROOT / "bootstrap/gilt", "bootstrap", "stage"], cwd=root,
+                        env={"PATH": str(tools)}, capture_output=True, text=True,
+                    )
+                    (root / "hidden").rename(tool)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stderr, f"gilt: C bootstrap: missing {tool.name}\n")
+                    self.assertEqual(set(root.iterdir()), {tools, previous})
+                    self.assertEqual(previous.read_text(), "keep")
+
     def test_seed_only_accepts_bootstrap(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

@@ -47,7 +47,7 @@ with_cc() {
 }
 
 bootstrap() {
-    env -i PATH="$work/bin:$work/cc:$work/seed" TMPDIR="$work" "$1/bootstrap/gilt" bootstrap stage1
+    env -i PATH="$work/bin:$work/cc:$work/seed" TMPDIR="$work" "$1/bootstrap/gilt" bootstrap "$2"
 }
 
 check_stage() {
@@ -77,18 +77,33 @@ compare() {
 }
 
 check_missing() {
-    local input=$1 expected=$2
+    local input=$1 expected=$2 status=0
     mv "$input" missing
-    if bootstrap "$archive" 2>error; then
+    bootstrap "$archive" rejected 2>error || status=$?
+    if [[ $status == 0 ]]; then
         echo "Bootstrap succeeded without $input" >&2
         exit 1
     fi
-    grep -F "$expected" error || { cat error >&2; exit 1; }
-    test ! -e stage1
+    if [[ $input == */response.gilt ]]; then
+        grep -F "$expected" error || { cat error >&2; exit 1; }
+    elif [[ $status != 2 || $(<error) != "$expected" ]]; then
+        cat error >&2
+        exit 1
+    fi
+    [[ ! -e rejected && ! -L rejected ]]
+    compare previous stage1
     mv missing "$input"
 }
-check_missing "$archive/bootstrap/response.gilt" response.gilt
-check_missing cc/sed 'gilt: C bootstrap: missing sed'
+
+check_seed_tools() {
+    local tool
+    cp -a stage1 previous
+    check_missing "$archive/bootstrap/response.gilt" response.gilt
+    for tool in bin/* cc/* seed/*; do
+        check_missing "$tool" "gilt: C bootstrap: missing ${tool##*/}"
+    done
+    rm -rf previous
+}
 
 for origin in "${origins[@]}"; do
     source=$archive
@@ -100,7 +115,8 @@ for origin in "${origins[@]}"; do
         mv "$source/examples/"transfer.* "$work/"
     fi
     echo "Comparing C and direct stages from $origin"
-    bootstrap "$source"
+    bootstrap "$source" stage1
+    if [[ $origin == archive ]]; then check_seed_tools; fi
     rm -rf "$work/$origin"
     check_stage stage1
     with_cc stage1/gilt-driver rebuild stage2 --backend c
