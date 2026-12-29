@@ -2060,6 +2060,170 @@ process.on('beforeExit', () => {
         self.assertEqual(blocked.returncode, 2)
         self.assertIn("no gilt.json found", json.loads(blocked.stdout)["results"][0]["detail"])
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_offline_boolean_replay(self):
+        source = "fn flip(x: bool) -> bool requires x; ensures result == !x; { !x }\n"
+        self.source.write_text(source)
+        baseline = self.work / "trusted.json"
+        baseline.write_text(json.dumps({
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {"flip": {"parameters": [["x", "bool"]], "returns": "bool",
+                                   "requires": ["x"], "ensures": ["(result == !(x))"]}},
+        }))
+        prefix = ("; proof-pure-unsigned-v2: flip\n(set-logic ALL)\n(set-option :timeout 5000)\n"
+                  "(declare-const p0 Bool)\n(define-fun v0 () Bool p0)\n"
+                  "(define-fun v1 () Bool true)\n(define-fun v2 () Bool (and true (=> true v1)))\n"
+                  "(define-fun v3 () Bool (and true v0))\n(assert true)\n")
+        terms = ["p0", "true", "(not v4)", "v5", "v6", "true", "p0", "true", "(not v10)",
+                 "v11", "(= v8 v12)", "v14", "(and v9 v13)", "(and true (=> true v16))",
+                 "(and true v15)"]
+        producer = "ab" * 32
+        obligation = {
+            "schema_version": 1, "fragment": "boolean", "semantics": "proof-pure-unsigned-v2",
+            "proof_mode": "inline", "producer_sha256": producer,
+            "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+            "baseline_sha256": hashlib.sha256(baseline.read_bytes()).hexdigest(),
+            "function": "flip", "admission": prefix + "(assert (and v2 v3))\n(check-sat)\n",
+            "violation": prefix + "".join(f"(define-fun v{i} () Bool {term})\n"
+                                          for i, term in enumerate(terms, 4))
+            + "(assert (or (not v2) (and v3 (not (and v7 v17 v18)))))\n(check-sat)\n",
+        }
+        proof = {"format": "boolean-split-v1", "obligation": obligation,
+                 "witness": [True], "steps": ["0", "1", ""]}
+        certificate = self.work / "proof.json"
+        tools = self.work / "tools"
+        tools.mkdir()
+        for name in ("dirname", "sha256sum"):
+            (tools / name).symlink_to(shutil.which(name))
+        env = {"PATH": str(tools), "GILT_REPLAY_PRODUCER_SHA256": producer}
+        direct = self.work / "direct"
+        run(self.tool, "rebuild", direct, "--backend", "direct", cwd=self.work, check=True)
+        for stage in (self.tool.parent, direct.rename(self.work / "relocated")):
+            for name in ("gilt", "gilt-driver"):
+                args = (stage / name, "obligation", self.source, "--function", "flip",
+                        "--baseline", baseline, "--replay", certificate)
+
+                def replay(text, status):
+                    certificate.write_text(text)
+                    result = run(*args, "--json", cwd=self.work, env=env)
+                    self.assertEqual((result.returncode, result.stderr), (status, ""), result)
+                    report = json.loads(result.stdout)
+                    for field in ("proof", "execution", "translation_validation"):
+                        self.assertEqual(report[field], "not_run")
+                    self.assertEqual(report["certificate_replay"], "failed" if status else "passed")
+                    return report
+
+                report = replay(json.dumps(proof), 0)
+                self.assertEqual(report["status"], "replayed")
+                self.assertEqual(report["compiler_sha256"], producer)
+                self.assertEqual(report["limits"], {"parameters": 12,
+                                                    "violation_bytes_times_cases": 8388608,
+                                                    "certificate_bytes": 4194304})
+                for key in ("function", "source_sha256", "baseline_sha256"):
+                    self.assertEqual(report[key], obligation[key])
+                self.assertEqual(report["certificate_sha256"],
+                                 hashlib.sha256(certificate.read_bytes()).hexdigest())
+                self.assertEqual(run(*args, cwd=self.work, env=env, check=True).stdout,
+                                 "flip: Boolean certificate replayed (boolean-split-v1)\n")
+                replay(json.dumps(proof, sort_keys=True), 0)
+                samples = stage / "samples"
+                original = samples.rename(stage / "samples.real")
+                try:
+                    for field, term, fault, witness, reason in (
+                        ("violation", "(= v8 v12)", "(= v8 v10)", True, "obligation failed"),
+                        ("violation", "(not v2)", "(not v3)", True, "obligation failed"),
+                        ("admission", "(and v2 v3)", "(and v2 false)", True, "witness"),
+                        ("admission", "(and v2 v3)", "(and v2 true)", False, "witness"),
+                    ):
+                        samples.write_text(
+                            f'#!/bin/sh\n"{original}" "$@" | {shutil.which("sed")} '
+                            f"'s/{term}/{fault}/g'\n")
+                        samples.chmod(0o755)
+                        faulty = obligation | {field: obligation[field].replace(term, fault)}
+                        changed = proof | {"obligation": faulty, "witness": [witness]}
+                        self.assertIn(reason, replay(json.dumps(changed), 1)["error"])
+                finally:
+                    original.replace(samples)
+                for change, reason in (
+                    ({"steps": ["1", "1", ""]}, "proof steps"),
+                    ({"steps": ["0", "1"]}, "proof steps"),
+                    ({"steps": ["0", "1", "", ""]}, "proof steps"),
+                    ({"witness": [False]}, "witness"),
+                    ({"obligation": dict(obligation, admission="false")}, "admission"),
+                    ({"obligation": dict(obligation, violation="false")}, "violation"),
+                    ({"obligation": dict(obligation, producer_sha256="00" * 32)}, "producer"),
+                ):
+                    self.assertIn(reason, replay(json.dumps(proof | change), 1)["error"])
+                self.assertIn("incomplete", replay(json.dumps(proof)[:-1], 1)["error"])
+                self.assertIn("byte limit", replay(json.dumps(proof).ljust(4194305), 1)["error"])
+                self.assertIn("invalid", replay(json.dumps(proof).replace("true]", "tr\nue]"), 1)["error"])
+                env.pop("GILT_REPLAY_PRODUCER_SHA256")
+                self.assertIn("GILT_REPLAY_PRODUCER_SHA256", replay(json.dumps(proof), 1)["error"])
+                env["GILT_REPLAY_PRODUCER_SHA256"] = producer
+                self.source.write_text(source + "\n")
+                self.assertIn("source_sha256", replay(json.dumps(proof), 1)["error"])
+                self.source.write_text(source.replace("{ !x }", "{ x }"))
+                self.assertIn("source_sha256", replay(json.dumps(proof), 1)["error"])
+                self.source.write_text(source.replace("{ !x }", "{ 1 == 2 }"))
+                self.assertIn("unsupported", replay(json.dumps(proof), 1)["error"])
+                self.source.write_text(source)
+                reviewed = baseline.read_text()
+                baseline.write_text(reviewed + "\n")
+                self.assertIn("baseline_sha256", replay(json.dumps(proof), 1)["error"])
+                baseline.write_text(reviewed.replace("!(x)", "x"))
+                self.assertIn("contract changed", replay(json.dumps(proof), 1)["error"])
+                baseline.write_text(reviewed)
+                replay(json.dumps(proof, indent=2), 0)
+                contracts = json.loads(reviewed)
+                contracts["functions"]["flip"]["parameters"].append(["y", "bool"])
+                baseline.write_text(json.dumps(contracts))
+                self.source.write_text(source.replace("x: bool", "x: bool, y: bool"))
+                pair = obligation | {
+                    "source_sha256": hashlib.sha256(self.source.read_bytes()).hexdigest(),
+                    "baseline_sha256": hashlib.sha256(baseline.read_bytes()).hexdigest(),
+                }
+                for query in ("admission", "violation"):
+                    pair[query] = obligation[query].replace(
+                        "(define-fun v0", "(declare-const p1 Bool)\n(define-fun v0"
+                    ).replace("(assert true)", "(assert (and true true))")
+                split = proof | {"obligation": pair, "witness": [True, False],
+                                 "steps": ["00", "01", "0", "10", "11", "1", ""]}
+                replay(json.dumps(split), 0)
+                self.assertIn("witness", replay(json.dumps(split | {"witness": [False, True]}), 1)["error"])
+                for condition in ("true", "false"):
+                    self.source.write_text(source.replace("requires x", f"requires {condition}"))
+                    baseline.write_text(reviewed.replace('["x"]', f'["{condition}"]'))
+                    bound = obligation | {
+                        "source_sha256": hashlib.sha256(self.source.read_bytes()).hexdigest(),
+                        "baseline_sha256": hashlib.sha256(baseline.read_bytes()).hexdigest(),
+                    }
+                    for query in ("admission", "violation"):
+                        bound[query] = obligation[query].replace("Bool p0)", f"Bool {condition})", 1)
+                    for witness in ([True], [False]):
+                        alternate = proof | {"obligation": bound, "witness": witness}
+                        result = replay(json.dumps(alternate, sort_keys=True), int(condition == "false"))
+                        if condition == "false":
+                            self.assertIn("witness", result["error"])
+                contracts = json.loads(reviewed)
+                contracts["functions"]["invert"] = {
+                    "parameters": [["x", "bool"]], "returns": "bool", "requires": [], "ensures": []}
+                baseline.write_text(json.dumps(contracts))
+                self.source.write_text("fn invert(x: bool) -> bool { !x }\n"
+                                       + source.replace("{ !x }", "{ invert(x) }"))
+                self.assertIn("unsupported", replay(json.dumps(proof), 1)["error"])
+                for count, reason in ((13, "unsupported"), (12, "query work limit")):
+                    contracts = json.loads(reviewed)
+                    params = contracts["functions"]["flip"]["parameters"]
+                    params.extend([f"y{i}", "bool"] for i in range(count-1))
+                    signature = ", ".join(f"{key}: {ty}" for key, ty in params)
+                    baseline.write_text(json.dumps(contracts))
+                    self.source.write_text(source.replace("x: bool", signature)
+                                           .replace("{ !x }", "{ " + "!" * 51 + "x }"))
+                    self.assertIn(reason, replay(json.dumps(proof), 1)["error"])
+                baseline.write_text(reviewed)
+                self.source.write_text(source)
+
     def test_exhaustive_file_boundary(self):
         source = ("fn identity(x:u8)->u8 ensures result == x; { BODY }\n"
                   "test typical { identity(7) == 7 }\n")

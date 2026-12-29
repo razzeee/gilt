@@ -13,6 +13,7 @@ mod tasks;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
 
 enum Expr {
+    Transfer(String, String),
     Number(u64),
     Var(String),
     Index(String, Box<Expr>, usize),
@@ -29,6 +30,7 @@ enum Expr {
 impl Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Transfer(name, field) => write!(f, "v_{name}.t_{field}"),
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, _) | Self::BufferIndex(n, i) => match &**i {
@@ -65,7 +67,8 @@ impl Display for Expr {
 }
 
 struct Block {
-    imports: &'static [&'static str],
+    imports: Vec<&'static str>,
+    streams: BTreeMap<&'static str, usize>,
     helpers: Vec<Block>,
     output_call: Option<usize>,
     clock_call: Option<usize>,
@@ -81,6 +84,7 @@ struct Invariant {
 }
 
 enum Step {
+    Stream,
     Call(usize),
     Return,
     Init(String, Expr),
@@ -149,6 +153,7 @@ enum Access {
     Write,
     Move,
     Resize,
+    Suspend(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -195,11 +200,13 @@ impl View {
             branch: access_branch,
         } = access;
         let kind = if self.shared { "shared" } else { "exclusive" };
-        let action = match action {
-            Access::Read => "read from",
-            Access::Write => "write to",
-            Access::Move => "move",
-            Access::Resize => "resize",
+        let owner_end = at + origin.owner.len();
+        let (action, end) = match action {
+            Access::Read => ("read from", owner_end),
+            Access::Write => ("write to", owner_end),
+            Access::Move => ("move", owner_end),
+            Access::Resize => ("resize", owner_end),
+            Access::Suspend(end) => ("suspend while borrowing", end),
         };
         let mut context = String::new();
         if repeated {
@@ -220,13 +227,15 @@ impl View {
                 origin.owner, origin.borrow, self.last_use
             ),
             at,
-            at + origin.owner.len(),
+            end,
         ))
     }
 }
 
 struct Parser<'a> {
-    imports: &'static [&'static str],
+    imports: Vec<&'static str>,
+    streams: BTreeMap<&'static str, usize>,
+    transfers: BTreeSet<String>,
     helper_ids: BTreeMap<String, usize>,
     helpers: Vec<Block>,
     in_helper: bool,
@@ -273,21 +282,31 @@ pub fn emit(source: &str) -> Parsed<String> {
 
 pub struct Compilation {
     pub code: String,
-    pub imports: &'static [&'static str],
-    pub required_services: &'static [&'static str],
+    pub imports: Vec<&'static str>,
+    pub required_services: Vec<&'static str>,
     pub proof: Option<serde_json::Value>,
 }
 
 impl Block {
-    fn required_services(&self) -> &'static [&'static str] {
-        match (self.clock_call.is_some(), self.output_call.is_some()) {
-            (true, true) => &["clock", "stdout"],
-            (true, false) => &["clock"],
-            (false, true) => &["stdout"],
-            (false, false) => &[],
+    fn required_services(&self) -> Vec<&'static str> {
+        let mut services = self.streams.keys().copied().collect::<BTreeSet<_>>();
+        if self.clock_call.is_some() {
+            services.insert("clock");
         }
+        if self.output_call.is_some() {
+            services.insert("stdout");
+        }
+        services.into_iter().collect()
     }
     fn check_service_target(&self, target: &str) -> Parsed<()> {
+        if let Some(&at) = self.streams.values().min() {
+            return Err(Diagnostic::new(
+                "runtime-target",
+                format!("`{target}` cannot use std.v1.stream; use the native C backend"),
+                at,
+                at + "stream".len(),
+            ));
+        }
         if let Some((start, end)) = self.list_io {
             return Err(Diagnostic::new(
                 "runtime-target",
@@ -332,7 +351,10 @@ impl Block {
 
 pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
     if target == "c"
-        || !(source.contains("output") || source.contains("clock") || source.contains("_lists"))
+        || !(source.contains("output")
+            || source.contains("clock")
+            || source.contains("stream")
+            || source.contains("_lists"))
     {
         return None;
     }
@@ -462,7 +484,9 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
 
 fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
     Parser {
-        imports: &[],
+        imports: Vec::new(),
+        streams: BTreeMap::new(),
+        transfers: BTreeSet::new(),
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
         in_helper: false,
@@ -523,6 +547,12 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
         runtime = runtime.replace("int main(", &format!("{definitions}\nint main("));
     }
     body.helpers = p.helpers;
+    for service in body.streams.keys() {
+        runtime.insert_str(
+            0,
+            &format!("#define GILT_STREAM_{}\n", service.to_ascii_uppercase()),
+        );
+    }
     if p.wall_clock {
         runtime.insert_str(0, "#define GILT_WALL_CLOCK\n");
     }
@@ -658,21 +688,23 @@ impl Parser<'_> {
         self.enter()?;
         self.expect("{")?;
         while self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
-            let expected = "expected `import std.v1.output;` or `import std.v1.clock;`";
+            let expected = "expected `import std.v1.output;`, `import std.v1.clock;` or `import std.v1.stream;`";
             for token in ["import", "std", ".", "v1", "."] {
                 if !self.eat(token) {
                     return Err(self.error(expected));
                 }
             }
-            self.imports = match (self.imports, self.peek()) {
-                ([], "output") => &["std.v1.output"],
-                ([], "clock") => &["std.v1.clock"],
-                (["std.v1.clock"], "output") | (["std.v1.output"], "clock") => {
-                    &["std.v1.clock", "std.v1.output"]
-                }
-                (_, "clock" | "output") => return Err(self.error("duplicate service import")),
+            let service = match self.peek() {
+                "output" => "std.v1.output",
+                "clock" => "std.v1.clock",
+                "stream" => "std.v1.stream",
                 _ => return Err(self.error(expected)),
             };
+            if self.imports.contains(&service) {
+                return Err(self.error("duplicate service import"));
+            }
+            self.imports.push(service);
+            self.imports.sort_unstable();
             self.i += 1;
             self.expect(";")?;
         }
@@ -718,11 +750,13 @@ impl Parser<'_> {
             code += &format!("free(v_{name}); remaining+=cap_{name};\n");
         }
         self.vars = outer;
+        self.transfers.retain(|name| self.vars.contains_key(name));
         self.deadlines.retain(|name| self.vars.contains_key(name));
         self.bytes = outer_bytes;
         self.depth -= 1;
         Ok(Block {
-            imports: self.imports,
+            imports: self.imports.clone(),
+            streams: self.streams.clone(),
             helpers: Vec::new(),
             output_call: self.output_call,
             clock_call: self.clock_call,
@@ -1413,6 +1447,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 )
             } else {
                 self.expect("=")?;
+                if self.peek() == "stream"
+                    && !self.vars.contains_key("stream")
+                    && self.tokens[self.i + 1].text == "."
+                {
+                    return self.stream_binding(name);
+                }
                 if self.peek() == "join" && self.tokens[self.i + 1].text == "(" {
                     return self.join_task(name);
                 }
@@ -1598,6 +1638,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if !shared && self.views.get(&owner).is_some_and(|view| view.shared) {
             return Err(self.error("cannot borrow a shared slice exclusively"));
         }
+        if !shared {
+            self.check_task_write(&owner, owner_at)?;
+        }
         self.i += 1;
         self.expect("[")?;
         let start = self.expr(1)?;
@@ -1646,7 +1689,25 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             for origin in active.origins.iter().filter(|o| o.owner == owner) {
                 if let (Some((a, b)), Some((c, d))) = (bounds, origin.bounds) {
                     if a < d && c < b {
-                        return Err(self.error(&format!("slice overlaps active slice `{view}`")));
+                        let mut message = format!(
+                            "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {}",
+                            origin.borrow
+                        );
+                        if parent.is_some() {
+                            let roots = origin
+                                .roots
+                                .iter()
+                                .map(|root| format!("`{root}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            message += &format!("; `{owner}` borrows from {roots}");
+                        }
+                        return Err(Diagnostic::new(
+                            "runtime",
+                            message,
+                            owner_at,
+                            owner_at + owner.len(),
+                        ));
                     }
                 } else {
                     guard = true;
@@ -1714,6 +1775,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(());
         }
         self.use_view(name, at)?;
+        if !matches!(action, Access::Read) {
+            self.check_task_write(name, at)?;
+        }
         for view in self.views.values_mut() {
             if matches!(action, Access::Read) && view.shared {
                 continue;
@@ -1730,6 +1794,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.transfers.contains(&name) {
+            return Err(self.error("stream outcomes are read-only"));
+        }
         if self.deadlines.contains(&name) {
             return Err(self.error("use `clock.remaining_ns` to read a deadline"));
         }
@@ -1842,7 +1909,94 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.vars.insert(name, 0);
         Ok((code, Step::Clock))
     }
+    fn stream_binding(&mut self, name: String) -> Parsed<(String, Step)> {
+        if !self.imports.contains(&"std.v1.stream") {
+            return Err(self.error("declare `import std.v1.stream;` at the start of the program"));
+        }
+        if self.in_scope() || self.walking || self.lines || self.document || self.json {
+            return Err(self.error(
+                "stream transfers require serial execution outside input readers and task scopes",
+            ));
+        }
+        let at = self.tokens[self.i].start;
+        self.i += 2;
+        let op = self.peek().to_owned();
+        let service = match op.as_str() {
+            "read" | "close_input" => "stdin",
+            "write" | "flush" | "close" => "stdout",
+            "write_error" | "flush_error" | "close_error" => "stderr",
+            _ => return Err(self.error("expected a stream read, write, flush or close operation")),
+        };
+        self.i += 1;
+        self.streams.entry(service).or_insert(at);
+        self.expect("(")?;
+        let call = if op.starts_with("close") {
+            format!("stream_close({service})")
+        } else if matches!(op.as_str(), "flush" | "flush_error") {
+            format!("stream_flush({service})")
+        } else {
+            let data = self.peek().to_owned();
+            if !self.bytes.contains(&data) {
+                return Err(self.error("expected a fixed bytes array"));
+            }
+            let access = if op == "read" {
+                Access::Write
+            } else {
+                Access::Read
+            };
+            self.access(&data, self.tokens[self.i].start, access)?;
+            self.i += 1;
+            self.expect(",")?;
+            let start = self.expr(1)?;
+            self.expect(",")?;
+            let size = self.expr(1)?;
+            format!("stream_transfer({service},v_{data},sizeof v_{data},{start},{size})")
+        };
+        self.expect(")")?;
+        self.expect(";")?;
+        self.vars.insert(name.clone(), 0);
+        self.transfers.insert(name.clone());
+        Ok((format!("Transfer v_{name}={call};"), Step::Stream))
+    }
     fn atom(&mut self) -> Parsed<Expr> {
+        if self.transfers.contains(self.peek()) && self.vars.contains_key(self.peek()) {
+            let name = self.peek().to_owned();
+            self.i += 1;
+            self.expect(".")?;
+            let field = self.peek().to_owned();
+            if !matches!(
+                field.as_str(),
+                "ok" | "count"
+                    | "offset"
+                    | "read"
+                    | "write"
+                    | "flush"
+                    | "close"
+                    | "closed"
+                    | "stdin"
+                    | "stdout"
+                    | "stderr"
+                    | "permission_denied"
+                    | "timeout"
+                    | "eof"
+                    | "interrupted"
+                    | "host_error"
+                    | "size_limit"
+                    | "zero_progress"
+            ) {
+                return Err(self.error("expected a stream outcome field"));
+            }
+            self.i += 1;
+            return Ok(Expr::Transfer(name, field));
+        }
+        if self.peek() == "stream"
+            && !self.vars.contains_key("stream")
+            && self.tokens[self.i + 1].text == "."
+        {
+            return Err(
+                self.error("bind a stream outcome with `let` before using it in a pure expression")
+            );
+        }
         if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
             return Err(
                 self.error("bind a clock reading with `let` before using it in a pure expression")

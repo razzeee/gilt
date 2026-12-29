@@ -185,8 +185,23 @@ fits `i8`. Run `gilt prove adjust.gilt` to prove that the guard admits
 inputs and that every admitted sum fits `i8`. Remove the lower bound and
 run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
 -128. The contract can compute -256, but the body overflows on that pair.
-`int8` names the same type
-as `i8`. Compiled targets reject signed bytes and unary minus.
+`int8` names the same type as `i8`. Compiled targets reject signed integers
+and unary minus.
+
+One `i16` input also fits the exhaustive limit. For `i32` or `i64` inputs,
+use `gilt prove`. Save this example as `flip.gilt`:
+
+```gilt
+fn flip(x: int64) -> i64
+    ensures result == (if x == -9223372036854775808 { x } else { -x });
+{
+    if x == -9223372036854775808 { x } else { -x }
+}
+```
+
+`gilt prove flip.gilt` checks that the function preserves the minimum and
+negates every other input safely. Replace the body with `{ -x }` and run
+the proof again to see the overflow at -9223372036854775808.
 
 ## Run Unicode examples
 
@@ -586,6 +601,31 @@ checks that `true` satisfies the precondition and that neither Boolean
 input satisfies the translated violation query. It trusts the compiler's
 source translation. Look for `certificate_replay: "passed"`. The command
 accepts up to 12 Boolean parameters and reports its size limits in JSON.
+
+The standalone compiler can replay the original `boolean-split-v1`
+certificate offline. Record the SHA-256 digest of the reviewed production
+compiler when you generate the certificate. Obtain this digest independently
+of the certificate. For example, with the reviewed binary at `./gilt`:
+
+```sh
+sha256sum ./gilt > producer.sha256
+```
+
+On the review machine, put `sha256sum` and the standalone compiler on
+`PATH`. Use the trusted digest file and the original source and baseline:
+
+```sh
+read -r GILT_REPLAY_PRODUCER_SHA256 file < producer.sha256
+export GILT_REPLAY_PRODUCER_SHA256
+gilt obligation flag.gilt --function flag --baseline review.json --replay flag.cert --json
+```
+
+Standalone replay checks that both recorded queries match the source translation.
+The witness must satisfy the source preconditions and the admission query.
+The checker verifies every split and evaluates the violation query at each
+leaf. JSON field order does not matter.
+`certificate_replay: "passed"` covers the named function. Solver proof,
+executable execution and translation validation remain `not_run`.
 
 To require the same check before publishing a web module, run:
 
@@ -1499,6 +1539,63 @@ The check does not sandbox the process or prove that a write succeeds. Legacy `p
 and `write` still work without imports. Use those forms with the standalone
 compiler.
 
+### Read a bounded byte record
+
+Save this as `record.gilt` and use the Cargo compiler with the native C
+backend. The program accepts a record of up to four bytes. A shorter
+record ends at EOF.
+
+```gilt
+program {
+    import std.v1.stream;
+    bytes data[4];
+    let part = stream.read(data,0,4);
+    assert(part.ok || part.eof);
+    let sent = stream.write(data,0,part.count);
+    assert(sent.ok);
+    let flushed = stream.flush();
+    assert(flushed.ok);
+    let done = stream.close();
+    assert(done.ok);
+}
+```
+
+```sh
+gilt runtime record.gilt --out record
+printf abc | ./record/program
+```
+
+The program writes `abc`. The read reports `eof` with `count == 3`.
+An empty pipe returns EOF with zero bytes. A request for zero bytes
+succeeds without reading. The runtime treats the bytes as raw data.
+
+The arguments are a fixed byte array, a starting offset and a byte count.
+An invalid range returns `size_limit`. Each call continues after a short
+transfer until it fills the request or reports `eof`, `interrupted`,
+`zero_progress` for a stalled write, `permission_denied` for `EACCES` or
+`EPERM`, `timeout` for `ETIMEDOUT`, or `host_error` for other failures,
+including a broken pipe. The byte limit does not set a deadline.
+
+Check `count` before retrying. It includes all bytes transferred by this
+call. `offset` is the starting offset plus `count`. The flags `stdin`,
+`stdout` and `stderr` identify the stream. `read`, `write`, `flush` and
+`close` identify the operation. For example, if a write fails to flush
+earlier buffered output, `flush` is true and `count` is zero. To write to
+stderr, use `stream.write_error` and `stream.flush_error`.
+
+The service owns one duplicate descriptor per required stream. Use
+`stream.close_input()` for stdin, `stream.close()` for stdout and
+`stream.close_error()` for stderr. Closing an output flushes it first.
+The service attempts one close even if the flush fails and reports the
+first failure. A failed close consumes the handle. Later calls return
+`closed` without touching the host. Legacy output and diagnostics keep
+their original descriptors. Process exit releases any remaining handles.
+
+The build report lists the standard streams the program uses. The runtime
+checks access before the first statement. Stream calls require `let` and
+cannot run in helpers, input readers or task scopes. Source verification
+and task tracing reject these calls.
+
 ### Use one monotonic deadline
 
 Use the Cargo compiler and the native C backend. This program gives two
@@ -1707,6 +1804,45 @@ in a variable or join it twice. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes require
 runtime checks and do not support `--verify`.
 
+### Pass a buffer to a child
+
+```sh
+cat > transfer.gilt <<'EOF'
+program {
+    budget(2);
+    buffer packet[1,2] {
+        packet[0] = 40;
+        scope {
+            spawn reader(x = share(packet)) { return x[0]; }
+            let before = join(reader);
+            spawn writer(y = move(packet)) {
+                y[0] = y[0] + 2;
+                return y[0];
+            }
+            let after = join(writer);
+            print(before);
+            print(after);
+        }
+    } else { assert(0); }
+}
+EOF
+gilt runtime transfer.gilt --out transfer
+./transfer/program
+```
+
+The program prints `40` and `42`. `share` lets children read the same
+bytes. It accepts a byte buffer, a `bytes` array or a shared byte slice.
+Join or cancel all readers before writing, resizing or moving the owner.
+Scope exit also ends sharing. For a selected slice, this rule covers
+every possible owner. Finish using exclusive slices before a join or
+scope exit that can run a child.
+
+`move` gives the child the byte buffer without copying it. The child
+can read and write initialized bytes. The parent needs a new value for
+`packet` before using it again, even after joining the writer. Completion,
+cancellation and failure release the transferred allocation and restore
+its budget.
+
 ### Set a deadline for child tasks
 
 ```sh
@@ -1770,9 +1906,10 @@ clock without writing to stdout. Diagnostics still go to stderr. Supply
 the same arguments. The trace omits output bytes, so it cannot detect a
 change in the value printed by the same operation.
 
-Tracing requires a task scope. Before running any statements, recording and
-replay reject programs that read files or documents or use `read_lists`
-or `write_lists`, even outside a task scope.
+Tracing requires a task scope. Recording and replay reject programs that
+read files or documents, call `std.v1.stream` operations, or use `read_lists`
+or `write_lists`, even outside a task scope. The runtime checks for these
+operations before it opens a trace or runs any statements.
 Replay checks each scheduling decision and reports the first
 mismatch by event number, starting at one. Trace errors exit with status 3.
 On a timed failure, the runtime saves the trace before printing diagnostics.

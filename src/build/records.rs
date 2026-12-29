@@ -47,7 +47,7 @@ impl Emitter<'_> {
                 }
                 1
             }
-            Type::I8 | Type::U16 | Type::U32 => {
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U16 | Type::U32 => {
                 return Err(format!("unsupported native v2 type `{ty}`"));
             }
             Type::Int => return Err("unsupported native v2 specification integer".into()),
