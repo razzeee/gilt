@@ -11,7 +11,7 @@
 - [x] Account for project grants, shipped source, linked dependencies and runtime notices separately from external prerequisites.
 - [ ] Removing a required notice or leaving a grant unresolved blocks distribution. Record the human review decision.
 
-The local inventory found no project grants. The project must supply
-`LICENSE-MIT` and `LICENSE-APACHE`. A trusted human reviewer must then
-resolve any remaining obligations and record a decision for the exact
-archive digest before upload.
+At `3f42fd5e`, the check requires the project to commit `LICENSE-MIT`
+and `LICENSE-APACHE`. The local inventory found neither grant. A trusted
+human reviewer must resolve any remaining obligations and approve each
+archive digest separately. No reviewer has authorized distribution.
