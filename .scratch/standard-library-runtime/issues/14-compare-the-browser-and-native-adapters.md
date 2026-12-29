@@ -6,7 +6,7 @@
 
 **Blocked by:** 13: Run the native reading application
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare browser and native decisions and decoded values for the same valid and malformed fixtures without public networking.
-- [ ] Reject unavailable file access on the web. Check setup instructions, help and editor errors against actual compiler capabilities.
+- [x] Compare browser and native decisions and decoded values for the same valid and malformed fixtures without public networking.
+- [x] Reject unavailable file access on the web. Check setup instructions, help and editor errors against actual compiler capabilities.

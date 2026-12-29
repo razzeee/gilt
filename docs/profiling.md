@@ -311,7 +311,7 @@ stage inherits the new launcher.
 make. A failed test reports its name and the byte range of its expression.
 `second/gilt check examples/transfer.proof --json` reports `inconclusive`
 for the transfer functions. Their `u64` parameters exceed the limit of
-65,536 inputs per function. For `bool`, `u8` and `u16` parameters within that
+65,536 inputs per function. For `bool`, `u8`, `i8`, `u16` and `i16` parameters within that
 limit, `check` enumerates inputs before applying preconditions. It skips
 named examples. `second/gilt test examples/transfer.proof --json` runs
 the seven named examples too. Their success leaves the exhaustive result

@@ -2,6 +2,26 @@ typedef unsigned long long U;
 typedef struct { unsigned tag, payload; } Pair;
 typedef struct { unsigned tag; U payload; } WidePair;
 
+#ifndef __wasm__
+static inline __int128 convert_checked(__int128 min, __int128 max, __int128 value) {
+    if (value < min || value > max) __builtin_trap();
+    return value;
+}
+
+static inline long long signed_calc(unsigned op, long long max, __int128 a, __int128 b) {
+    __int128 value;
+    switch (op) {
+        case 43: value = a + b; break;
+        case 45: value = a - b; break;
+        case 42: value = a * b; break;
+        case 47: if (!b) __builtin_trap(); value = a / b; break;
+        case 37: if (!b) __builtin_trap(); value = a % b; break;
+        default: __builtin_trap();
+    }
+    return convert_checked(-max - 1, max, value);
+}
+#endif
+
 static inline U calc(unsigned op, U max, U a, U b) {
     U value;
     switch (op) {
