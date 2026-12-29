@@ -596,7 +596,7 @@ pub(crate) fn execute(
     let source = crate::read_source(Path::new(file))?.and_then(|source| {
         if targets.contains(&"web")
             && source.contains("program")
-            && let Some(diagnostic) = gilt::runtime::unsupported_output(&source, "web")
+            && let Some(diagnostic) = gilt::runtime::unsupported_services(&source, "web")
         {
             return Err(Box::new(gilt::InvalidSource {
                 sha256: baseline::hash(&source),

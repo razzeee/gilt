@@ -703,7 +703,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             return Ok(false);
         };
         if let Some(target) = emit.or((backend == Some(true)).then_some("direct"))
-            && let Some(d) = gilt::runtime::unsupported_output(&source, target)
+            && let Some(d) = gilt::runtime::unsupported_services(&source, target)
         {
             show_diagnostic(file, &source, &d, "error");
             return Ok(false);

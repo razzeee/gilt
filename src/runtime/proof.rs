@@ -149,8 +149,8 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
     let mut report = serde_json::json!({"status":"passed","loops":p.loops,"obligations":p.goals.len(),
         "u64_arguments":p.args.keys().collect::<Vec<_>>(),"query_sha256":baseline::hash(&p.query),
         "properties":["array-bounds","u64-arithmetic","assertions","loop-termination"]});
-    if !program.imports.is_empty() {
-        report["imports"] = program.imports.as_slice().into();
+    if !program.services.imports.is_empty() {
+        report["imports"] = program.services.imports.as_slice().into();
         report["required_services"] = program.required_services().into();
     }
     Ok(report)

@@ -41,6 +41,18 @@ fn host_review_pins_effects_and_limits_without_claiming_a_proof() {
     }
     let proof = build(&edited, source, &["--verify", flags[0], flags[1]], "new");
     assert!(String::from_utf8_lossy(&proof.stdout).contains("runtime-proof"));
+    let restricted = edited.path().join("restricted.json");
+    let mut budget: serde_json::Value =
+        serde_json::from_slice(&fs::read(&review).unwrap()).unwrap();
+    budget["io_limits"]["pending_bytes"] = 3.into();
+    fs::write(&restricted, serde_json::to_vec(&budget).unwrap()).unwrap();
+    let flags = ["--review", restricted.to_str().unwrap()];
+    let mismatch = build(&edited, source, &flags, "new");
+    assert_eq!(mismatch, build(&clean, source, &flags, "new"));
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("io_limits"));
+    assert!(!edited.path().join("new").exists());
+    assert!(!clean.path().join("new").exists());
 }
 
 #[test]

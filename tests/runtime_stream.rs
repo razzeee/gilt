@@ -560,7 +560,7 @@ ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
 #[test]
 #[cfg(target_os = "linux")]
 fn failures_identify_the_operation_stream_and_first_untransferred_byte() {
-    let output=run(
+    let output = run(
         "let part=stream.read(data,1,3);
          assert(part.read && part.stdin && part.host_error && part.count==1 && part.offset==2);
          let denied=stream.read(data,0,1);
@@ -614,7 +614,7 @@ ssize_t __wrap_write(int fd, const void *p, size_t n) {
 #[test]
 #[cfg(target_os = "linux")]
 fn output_stops_at_zero_progress_and_reports_flush_failure() {
-    let output=run(
+    let output = run(
         "data[1]=65; data[2]=255;
          let invalid = stream.write(data,3,2);
          assert(invalid.size_limit && invalid.count == 0);
