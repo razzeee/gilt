@@ -619,15 +619,17 @@ pub(crate) fn visit_calls<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a str, &'
     });
 }
 
-pub fn float_conversion(program: &Program) -> Option<&Expr> {
+pub fn unsupported_float_conversion(program: &Program) -> Option<&Expr> {
     program.first_conversion.as_ref()?;
     program.first_f32.as_ref().or(program.first_f64.as_ref())?;
     for f in &program.functions {
-        for expr in f.requires.iter().chain([&f.body]).chain(&f.ensures) {
+        let contracts = f.requires.iter().chain(&f.ensures).map(|e| (e, false));
+        for (expr, body) in contracts.chain([(&f.body, true)]) {
             let mut conversion = None;
             visit_expr(expr, &mut |e| {
                 if let Kind::Convert(to, _, input) = &e.kind
                     && (to.is_float() || input.ty.is_some_and(Type::is_float))
+                    && !(body && matches!(to, Type::I8 | Type::U8))
                 {
                     conversion = Some(e);
                 }

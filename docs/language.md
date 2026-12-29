@@ -419,8 +419,12 @@ Conversion to an integer truncates toward zero before checking the range.
 For example, `-128.75` as an `f64` converts to `-128` as an `i8`. NaN,
 infinity and truncated values outside the destination range fail with
 `conversion-range`. A bare decimal needs a precision, so write
-`convert<i8>(convert<f64>(-128.75))`. Symbolic proofs and exports do not
-support floating-point conversions.
+`convert<i8>(convert<f64>(-128.75))`. Symbolic proofs, native C, JavaScript
+and Wasm support `f32` and `f64` conversions to `i8` and `u8` in function
+bodies. Guard `i8` with `x > -129.0 && x < 128.0` and `u8` with
+`x > -1.0 && x < 256.0`. Both guards exclude NaN and infinities.
+Other floating-point conversions, including conversions in contracts,
+remain unsupported for proof and export.
 
 `1.0 / x` yields positive infinity for positive zero and negative infinity
 for negative zero. Zero divided by zero yields NaN. Both signs of zero

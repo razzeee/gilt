@@ -9,3 +9,7 @@ if (9007199254740992 + 1 !== 9007199254740992 ||
     1 / -0 !== -Infinity || !Number.isNaN(0 / 0)) {
   throw new Error('unsupported binary64 arithmetic');
 }
+function readingByte(x, min, max) {
+  if (!(x > min - 1 && x < max + 1)) throw new RangeError('reading outside byte range');
+  return BigInt(Math.trunc(x));
+}
