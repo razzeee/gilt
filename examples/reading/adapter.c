@@ -5,7 +5,7 @@ int decode_limit(const uint8_t *data, size_t size, uint64_t *limit) {
     gilt_json_record_config config = {0};
     if (gilt_json_decode_config((gilt_utf8){data, size}, &config).reason) return 0;
     *limit = config.field_limit.number;
-    gilt_utf8_release(&config.storage);
+    gilt_json_release_config(&config);
     return 1;
 }
 
@@ -27,6 +27,6 @@ size_t make_report(const uint8_t *data, size_t size, uint64_t limit,
         written = encoded.len;
     }
     gilt_utf8_release(&encoded);
-    gilt_utf8_release(&reading.storage);
+    gilt_json_release_reading(&reading);
     return written;
 }

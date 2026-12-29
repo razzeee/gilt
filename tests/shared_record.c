@@ -6,6 +6,20 @@
 #define TEXT(s) ((gilt_utf8){(const uint8_t *)(s), sizeof(s)-1})
 
 int main(void) {
+    gilt_json_record_wide wide = {0};
+    char *input = malloc(300012);
+    assert(input);
+    memcpy(input, "{\"rows\":[", 9);
+    for (size_t i = 0; i < 100000; i++) memcpy(input+9+3*i, "{},", 3);
+    memcpy(input+300008, "]}", 2);
+    gilt_json_error limit = gilt_json_decode_wide((gilt_utf8){(uint8_t *)input,300010}, &wide);
+    assert(limit.reason && !strcmp(limit.reason,"allocation limit"));
+    assert(!strcmp(limit.path,"$.rows[65536]") && !wide.allocations);
+    memcpy(input+8+3*65536, "]}", 2);
+    assert(!gilt_json_decode_wide((gilt_utf8){(uint8_t *)input,10+3*65536}, &wide).reason);
+    assert(wide.field_rows.len == 65536);
+    gilt_json_release_wide(&wide);
+    free(input);
     gilt_json_record_page page = {0};
     const gilt_utf8 full = TEXT("{\"rows\":[{},{\"title\":null},"
         "{\"id\":\"18446744073709551615\",\"title\":\"東🦊\"}]}");
@@ -121,9 +135,9 @@ int main(void) {
     error = gilt_json_encode_hit(&hit, &encoded);
     assert(error.reason && !strcmp(error.path, "$.rank") && encoded.data == kept);
     gilt_utf8_release(&encoded);
-    gilt_utf8_release(&hit.storage);
+    gilt_json_release_hit(&hit);
+    assert(!hit.storage.data && !hit.allocations && hit.field_id.state == GILT_MISSING);
     const gilt_utf8 sparse = TEXT("{\"active\":false,\"id\":\"0\",\"title\":null}");
-    hit = (gilt_json_record_hit){0};
     assert(!gilt_json_decode_hit(sparse, &hit).reason);
     assert(hit.field_rank.state == GILT_MISSING && hit.field_title.state == GILT_NULL);
     assert(!gilt_json_encode_hit(&hit, &encoded).reason);
@@ -136,6 +150,7 @@ int main(void) {
     hit.field_title.state = GILT_MISSING;
     error = gilt_json_encode_hit(&hit, &encoded);
     assert(error.reason && !strcmp(error.path, "$.title") && !encoded.data);
-    gilt_utf8_release(&hit.storage);
+    gilt_json_release_hit(&hit);
+    assert(!hit.storage.data && !hit.allocations && hit.field_active.state == GILT_MISSING);
     return 0;
 }
