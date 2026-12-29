@@ -1648,6 +1648,21 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
 
+To publish the native executable and JavaScript module together, put `node`
+on `PATH` and repeat `--target`:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target native --target web --out release --json
+```
+
+The driver checks both outputs before it creates `release`. If either check
+fails, it leaves any existing directory untouched. `release/build.json`
+records each artifact's hash, backend, startup, replay, execution and
+translation validation results. Use `--target all` to include Wasm or
+`--target all --emit module` for just the two modules. Omit `--backend`
+for groups. Required translation validation rejects the whole group because
+the checker accepts only a native direct executable.
+
 To publish a JavaScript module with the installed driver, put `node` on
 `PATH` and choose a new output directory:
 

@@ -54,6 +54,13 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+Repeat `--target` to publish a group with `gilt-driver build`. For example,
+`--target native --target web` builds a C executable and a JavaScript module.
+Use `--target all` to include Wasm, or `--target all --emit module` for
+JavaScript and Wasm alone. Omit `--backend` for groups. The driver publishes
+one directory after every target passes its checks. Read each artifact's
+hash and startup status in `build.json`. Required translation validation
+accepts only a single native direct executable.
 For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate
