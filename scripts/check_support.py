@@ -138,7 +138,7 @@ def type_rejection(compiler, status, scalar, error):
     if (error["start"], error["end"]) != (start, start + len(scalar)):
         return False
     if compiler == "production":
-        return (scalar in ("string", "f64") and status == 1 and error.get("code") == "unsupported"
+        return (scalar == "string" and status == 1 and error.get("code") == "unsupported"
                 and error["message"] == f"symbolic verification does not support `{scalar}`")
     return (status == 2 and "code" not in error and error["message"] == "invalid parameter type"
             and error["expression"] == scalar)
@@ -152,10 +152,11 @@ def source_cases(compiler, tool):
     for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
                    "f32", "f64", "string"):
         supported = scalar in ("bool", "u8", "u64") or (
-            compiler == "production" and scalar in ("u16", "u32", "i8", "i16", "i32", "i64", "f32"))
+            compiler == "production" and scalar in ("u16", "u32", "i8", "i16", "i32", "i64", "f32", "f64"))
         source = IDENTITY.replace("u8", scalar)
-        if supported and scalar == "f32":
-            source = (Path(__file__).resolve().parents[1] / "tests/fixtures/threshold.gilt").read_text()
+        if supported and scalar in ("f32", "f64"):
+            fixture = "threshold.gilt" if scalar == "f32" else "threshold64.gilt"
+            source = (Path(__file__).resolve().parents[1] / "tests/fixtures" / fixture).read_text()
         with tempfile.TemporaryDirectory() as work:
             Path(work, "probe.gilt").write_text(source)
             result = run(work, tool, "prove", "probe.gilt", "--json")
