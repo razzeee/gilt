@@ -28,6 +28,11 @@ def run(*args, **kwargs):
     return result
 
 
+def write_exit_tool(path, status):
+    path.write_text(f"#!/bin/sh\nexit {status}\n")
+    path.chmod(0o700)
+
+
 def check_stage(stage):
     if os.path.lexists(stage / "gilt"):
         raise AssertionError(f"unexpected installed shell: {stage / 'gilt'}")
@@ -1208,7 +1213,7 @@ sys.stdout.buffer.write(image.replace(instruction, bytes.fromhex("b8 d4 00 00 00
         env = self.direct_env()
         shadow = self.work / "sha256sum"
         shadow.unlink()
-        shadow.symlink_to(shutil.which("false"))
+        write_exit_tool(shadow, 1)
         command = [self.tool, "build", self.source, "--baseline", self.trusted,
                    "--backend", "direct", "--out", self.out]
         inputs = "".join(f"0 {x}\n" for x in range(256))
@@ -4178,7 +4183,7 @@ else printf 'sat\\nsat\\n'; fi
             missing = run(driver, "samples", source, env={"PATH": ""})
             self.assertEqual(missing.returncode, 2)
             self.assertIn(str(stage / "samples"), missing.stderr)
-            (stage / "samples").symlink_to(shutil.which("false"))
+            write_exit_tool(stage / "samples", 1)
             failed = run(driver, "samples", source, env={"PATH": ""})
             self.assertEqual(failed.returncode, 2)
             self.assertEqual(failed.stderr, f"gilt: {source}: example execution failed or timed out\n")
@@ -4483,7 +4488,8 @@ else printf 'sat\\nsat\\n'; fi
         self.assertIn("missing C compiler", json.loads(missing.stdout)["error"])
         self.assertFalse(self.out.exists())
         compiler = self.work / "compiler"
-        compiler.write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\ncat /bin/false > "$2"\n')
+        compiler.write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\n'
+                            'echo "int main(void) { return 1; }" | gcc -x c - -o "$2"\n')
         compiler.chmod(0o700)
         startup = run(*args, env=dict(os.environ, CC=str(compiler)))
         self.assertEqual(startup.returncode, 2)
@@ -4725,12 +4731,12 @@ test one {previous(1)==0}
             self.assertFalse(self.out.exists())
         env = dict(os.environ, PATH=str(self.work), GILT_Z3=shutil.which("z3"))
         for tool in ("clang", "wasm-ld"):
-            for executable, message in ((None, f"missing {tool}"), ("false", f"{tool} failed"),
-                                        ("true", f"{tool} failed")):
-                with self.subTest(tool=tool, executable=executable):
+            for status, message in ((None, f"missing {tool}"), (1, f"{tool} failed"),
+                                    (0, f"{tool} failed")):
+                with self.subTest(tool=tool, status=status):
                     path = self.work / tool
-                    if executable:
-                        path.symlink_to(shutil.which(executable))
+                    if status is not None:
+                        write_exit_tool(path, status)
                     failed = run(*args, cwd=self.work, env=env)
                     self.assertEqual(failed.returncode, 2, failed)
                     report = json.loads(failed.stdout)
@@ -4799,7 +4805,7 @@ test one {previous(1)==0}
         (previous / "build.json").write_bytes(b"previous report")
         before = {p.name: p.read_bytes() for p in previous.iterdir()}
         node = self.work / "node"
-        node.symlink_to(shutil.which("false"))
+        write_exit_tool(node, 1)
         env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}",
                    GILT_TRANSLATION_CHECKER=str(self.work / "missing"))
         for out in (self.out, previous):
@@ -4837,7 +4843,7 @@ test one {previous(1)==0}
         node.write_text('#!/bin/sh\n"$REAL_NODE" "$@" && touch "$LOADED"\n')
         node.chmod(0o700)
         loaded = self.work / "loaded"
-        (self.work / "clang").symlink_to(shutil.which("false"))
+        write_exit_tool(self.work / "clang", 1)
         env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}",
                    REAL_NODE=shutil.which("node"), LOADED=str(loaded), CC="missing-cc")
         failed = run(*args, cwd=entry.parent, env=env)
@@ -4980,7 +4986,7 @@ test maximum {echo(65535)==65535}
             if state == "non-executable":
                 node.touch()
             if state == "failing":
-                node.symlink_to(shutil.which("false"))
+                write_exit_tool(node, 1)
             failed = run(*args, "--emit", "module", cwd=self.work, env=env)
             self.assertEqual(failed.returncode, 2, failed)
             report = json.loads(failed.stdout)
