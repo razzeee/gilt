@@ -80,6 +80,7 @@ pub enum Type {
     Bool,
     String,
     F32,
+    F64,
     Decimal,
     Option(Scalar),
     Result(Scalar, Scalar),
@@ -103,6 +104,7 @@ impl Display for Type {
             Self::Bool => "bool",
             Self::String => "string",
             Self::F32 => "f32",
+            Self::F64 => "f64",
             Self::Decimal => "decimal",
             Self::Record(id) => return write!(f, "record#{id}"),
             Self::Enum(id) => return write!(f, "enum#{id}"),
@@ -116,6 +118,10 @@ impl Display for Type {
 }
 
 impl Type {
+    pub(crate) fn is_float(self) -> bool {
+        matches!(self, Self::F32 | Self::F64)
+    }
+
     pub(crate) fn name_with(
         self,
         records: &[Record],
@@ -126,6 +132,7 @@ impl Type {
         match self {
             Self::Record(id) => records[id].name.clone(),
             Self::F32 if shadowed("f32") => "float32".into(),
+            Self::F64 if shadowed("f64") => "float64".into(),
             Self::I8 if shadowed("i8") => "int8".into(),
             Self::I16 if shadowed("i16") => "int16".into(),
             Self::I32 if shadowed("i32") => "int32".into(),
@@ -209,7 +216,7 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum Kind {
     Number(BigInt),
-    Decimal(String, u32),
+    Decimal(String, u64),
     Bool(bool),
     String(String),
     Slice(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -259,6 +266,7 @@ pub struct Test {
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub first_f32: Option<std::ops::Range<usize>>,
+    pub first_f64: Option<std::ops::Range<usize>>,
     pub first_string: Option<std::ops::Range<usize>>,
     pub integer_sites: Vec<(Type, std::ops::Range<usize>)>,
     pub first_conversion: Option<std::ops::Range<usize>>,
@@ -271,6 +279,23 @@ pub struct Program {
 }
 
 impl Program {
+    pub fn reject_f64(&self, operation: &str) -> Result<(), Diagnostic> {
+        if let Some(span) = &self.first_f64 {
+            return Err(Diagnostic::new(
+                "unsupported",
+                format!("{operation} does not support `f64`"),
+                span.start,
+                span.end,
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn reject_floats(&self, operation: &str) -> Result<(), Diagnostic> {
+        self.reject_f64(operation)?;
+        self.reject_f32(operation)
+    }
+
     pub fn reject_f32(&self, operation: &str) -> Result<(), Diagnostic> {
         if let Some(span) = &self.first_f32 {
             return Err(Diagnostic::new(
@@ -315,7 +340,7 @@ impl Program {
         supported: &[Type],
         conversions: bool,
     ) -> Result<(), Diagnostic> {
-        self.reject_f32(operation)?;
+        self.reject_floats(operation)?;
         if let Some((ty, span)) = self
             .integer_sites
             .iter()
@@ -527,6 +552,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
         integer_sites: Vec::new(),
         first_string: None,
         first_f32: None,
+        first_f64: None,
         first_conversion: None,
         scalars: None,
         records: Vec::new(),
@@ -728,6 +754,7 @@ struct Parser<'a> {
     integer_sites: Vec<(Type, std::ops::Range<usize>)>,
     first_string: Option<std::ops::Range<usize>>,
     first_f32: Option<std::ops::Range<usize>>,
+    first_f64: Option<std::ops::Range<usize>>,
     first_conversion: Option<std::ops::Range<usize>>,
     integer_alias: Option<std::ops::Range<usize>>,
     float_alias: Option<std::ops::Range<usize>>,
@@ -780,16 +807,21 @@ impl<'a> Parser<'a> {
         Ok(self.take().text.into())
     }
     fn signature_type(&mut self) -> Result<Type, Diagnostic> {
-        if self.float_type() {
+        if let Some(ty) = self.float_type() {
             let token = self.take();
-            self.first_f32.get_or_insert(token.start..token.end());
+            let first = if ty == Type::F32 {
+                &mut self.first_f32
+            } else {
+                &mut self.first_f64
+            };
+            first.get_or_insert(token.start..token.end());
             if let Some(scalars) = &mut self.scalars {
-                scalars.insert(token.start, (Type::F32, token.text.len()));
+                scalars.insert(token.start, (ty, token.text.len()));
             }
-            if self.source_name(Type::F32) != token.text {
+            if self.source_name(ty) != token.text {
                 self.float_alias.get_or_insert(token.start..token.end());
             }
-            return Ok(Type::F32);
+            return Ok(ty);
         }
         if !self.web
             && self.at("string")
@@ -802,19 +834,23 @@ impl<'a> Parser<'a> {
         }
         self.ty()
     }
-    fn float_type(&self) -> bool {
+    fn float_type(&self) -> Option<Type> {
         let name = self.token().text;
-        !self.web
-            && matches!(name, "f32" | "float32")
-            && !self.declared.contains(name)
-            && !self.generics.bindings.contains_key(name)
+        if self.web || self.declared.contains(name) || self.generics.bindings.contains_key(name) {
+            return None;
+        }
+        match name {
+            "f32" | "float32" => Some(Type::F32),
+            "f64" | "float64" => Some(Type::F64),
+            _ => None,
+        }
     }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
-        if self.float_type() {
+        if let Some(ty) = self.float_type() {
             let token = self.token();
             return Err(Diagnostic::new(
                 "unsupported",
-                "`f32` is supported only in pure function signatures",
+                format!("`{ty}` is supported only in pure function signatures"),
                 token.start,
                 token.end(),
             ));
@@ -1019,6 +1055,7 @@ impl<'a> Parser<'a> {
         program.integer_sites = self.integer_sites;
         program.first_string = self.first_string;
         program.first_f32 = self.first_f32;
+        program.first_f64 = self.first_f64;
         program.first_conversion = self.first_conversion;
         program.enums = self.enums;
         program.check_layouts()?;
@@ -1188,7 +1225,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        let value = text.parse::<f32>().map_err(|_| {
+        let value = text.parse::<f64>().map_err(|_| {
             Diagnostic::new(
                 "syntax",
                 "invalid decimal literal",
@@ -1216,7 +1253,7 @@ impl<'a> Parser<'a> {
                 }
                 match inner.kind {
                     Kind::Decimal(text, bits) if decimal => {
-                        Kind::Decimal(format!("-{text}"), bits ^ (1 << 31))
+                        Kind::Decimal(format!("-{text}"), bits ^ (1 << 63))
                     }
                     Kind::Number(n) if decimal && n != BigInt::ZERO => Kind::Number(-n),
                     _ => Kind::Neg(Box::new(inner)),
@@ -1562,7 +1599,7 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let integers = "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, \
                     `u32` for `uint32`, `u64` for `uint64`, `i8` for `int8`, \
                     `i16` for `int16`, `i32` for `int32`, and `i64` for `int64`";
-    let float = "`f32` for `float32`";
+    let float = "`f32` for `float32` and `f64` for `float64`";
     let hint = match (info.integer_alias, info.float_alias) {
         (Some(a), Some(b)) => {
             let first = if a.start < b.start { a } else { b };
