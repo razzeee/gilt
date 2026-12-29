@@ -248,7 +248,7 @@ python3 check_linux_offline.py "$HOME/gilt versions/gilt-$version-x86_64-unknown
 ```
 
 The script uses temporary homes and tool directories. It runs the packaged
-union sample with both extensions and checks an identity function against
+`unions.gilt` sample and checks an identity function against
 a fixed contract. A broken implementation must fail at 255. It checks the
 requested backends and executable results, then repeats without each of
 `z3`, `gcc`, `as`, `ld`, `clang` and `node` on the private path. Missing
