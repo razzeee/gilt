@@ -1292,6 +1292,30 @@ To run just the seven named examples without a shell or Z3, use
 `examples passed: 7`. A failed example exits with status 1 and reports
 the test name and byte range.
 
+To prove the file without a shell, put `z3` on `PATH` or set `GILT_Z3`
+to its executable, then run:
+
+```sh
+second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json --json
+second/gilt-driver prove examples/broken.proof --json
+```
+
+The first command checks the reviewed contracts and reports 15 solver
+checks. The second exits with status 1 after replaying `x=255` and
+identifies `(x + 1)` as the failing expression. The driver checks the Z3
+version in both output modes and replays each reported counterexample.
+A solver error, timeout or `unknown` answer also fails the proof with
+exit status 1. An `inconclusive` function has no confirmed counterexample.
+A malformed reply or failed replay leaves the proof `incomplete` with
+exit status 2. The kernel must allow `pidfd_open` so the driver can
+enforce timeouts for Z3 and hashing.
+
+JSON reports use `/usr/bin/sha256sum` to hash the source, the optional
+baseline and each SMT batch sent to Z3. `solver_queries` counts function
+proof queries and model requests. `solver_checks` on success also counts
+named examples. The first command checks four functions and seven examples.
+Use `second/gilt prove` for `--modular`.
+
 To format a single `.gilt` or `.proof` file without a shell, run:
 
 ```sh
@@ -1915,6 +1939,18 @@ Replacement prints the previous count `7` for key 2. Removal prints `8`,
 then lookup takes `else` and prints `missing`. Maps use the same byte
 budget and C build as lists.
 
+To report inventory in Unicode scalar order, run:
+
+```sh
+gilt runtime examples/inventory-labels.gilt --backend c --out labels
+./labels/program
+```
+
+The map uses `label: string` and `by label`. The report prints six entries.
+The second label contains a zero between `e` and `z`. The next two labels
+look alike, but `e` followed by a combining accent has count 3 and the
+single scalar `é` has count 4. The map preserves both spellings.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:
@@ -2016,6 +2052,50 @@ can read and write initialized bytes. The parent needs a new value for
 `packet` before using it again, even after joining the writer. Completion,
 cancellation and failure release the transferred allocation and restore
 its budget.
+
+### Pass a record inside a variant
+
+```sh
+cat > payload.gilt <<'EOF'
+program {
+    record Item { data: buffer, add: shared }
+    enum Job { Send(Item), Retry(Item) }
+    budget(2);
+    buffer packet[1,1] {
+        buffer delta[1,1] {
+            packet[0] = 40;
+            delta[0] = 2;
+            let item = Item { add: share(delta), data: move(packet) };
+            let job = Send(move(item));
+            scope {
+                spawn writer(Send(Item { data: x, add: y }) = move(job)) {
+                    x[0] = x[0] + y[0];
+                    return x[0];
+                }
+                let result = join(writer);
+                print(result);
+                print(delta[0]);
+            }
+        } else { assert(0); }
+    } else { assert(0); }
+}
+EOF
+gilt runtime payload.gilt --out payload
+./payload/program
+```
+
+The child writes `42` to the transferred buffer. The parent prints `42`
+and can still read `2` from `delta`. Constructing `item` moves `packet`
+and keeps `delta` read-only until the child finishes. Moving `item` into
+`job` transfers both obligations. Each move consumes its source.
+
+Declare records and single-payload enum variants at program scope before
+constructing a named value. Use `buffer` for a moved byte buffer, `shared`
+for a read-only capture, and `u8` or `u64` for a copied number. A field
+can also hold a previously declared record or enum. The spawn pattern must
+match the actual variant and bind every field once. Field order can differ.
+You can still construct a value inline at spawn. Wrapping a slice in a
+record or variant never lets you move it.
 
 ### Send a byte buffer through a bounded channel
 

@@ -30,7 +30,7 @@ program {
                         } else {
                             if c == 34 && (runtime || web == 0) {
                                 if runtime {
-                                    while i < length && byte(i) != 34 && byte(i) >= 32 && byte(i) <= 126 {
+                                    while i < length && byte(i) != 34 && byte(i) >= 32 && byte(i) != 127 {
                                         i = i + 1;
                                     }
                                 } else {

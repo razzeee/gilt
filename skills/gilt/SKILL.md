@@ -27,7 +27,15 @@ and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
-shell. `second/gilt-driver fmt examples/transfer.proof --check` checks the
+shell. Use `second/gilt-driver prove examples/transfer.proof --baseline
+examples/transfer.contracts.json --json` for an inline proof with Z3.
+The driver replays each counterexample before reporting it. A failed
+proof exits 1, including solver errors and `unknown` answers. Treat
+`inconclusive` functions as unproved. An `incomplete` result exits 2.
+Z3 and hashing require `pidfd_open` for timeouts.
+JSON reports need `/usr/bin/sha256sum` and include the input
+hashes and per-function results. Use `second/gilt` for `--modular`.
+`second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver init demo` creates an edition 1 project.
 `second/gilt-driver check demo --jsonl` checks its source types. For a single
@@ -728,6 +736,14 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
 
+For named task inputs, declare `record Item { data: buffer, add: u64 }`
+and `enum Job { Send(Item) }` at program scope. Construct
+`let job = Send(Item { data: move(packet), add: 2 });` before spawning
+`spawn h(Send(Item { data: x, add: n }) = move(job)) { return x[0] + n; }`.
+Use `shared` fields for `share` and `buffer` fields for `move`. Construction
+copies scalar values and starts each borrow or move. Match every constructor
+and field by name with fresh bindings. Inline constructors also work at spawn.
+
 Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
 Capacity is a literal from 1 to 64. Each send uses a child slot. A full
 channel suspends the sender. `let s = poll(h);` reports pending `0`,
@@ -957,6 +973,13 @@ new key. `lookup(stock, key) as item`, `replace(stock, Item { ... }) as old`
 and `remove(stock, key) as old` bind a read-only copy of the previous record
 on success. Handle failure with `else` on every operation. A stored zero
 succeeds on lookup. Traverse `stock[i]` by position in ascending key order.
+
+For text keys, run `gilt runtime examples/inventory-labels.gilt --backend c
+--out labels` and `./labels/program`. Declare `label: string` and use
+`by label`. Budget eight bytes per key. Pass a literal or a string key
+field to `lookup` and `remove`. `write(stock[i].label)` preserves embedded
+zeroes. Iteration compares Unicode scalars lexicographically without
+normalization, so `"e\u{301}"` and `"é"` remain distinct.
 
 In a runtime program, `bytes buf[256];` creates zeroed byte storage.
 `slice part = buf[8,16] { part[0] = 255; }` borrows 16 bytes exclusively

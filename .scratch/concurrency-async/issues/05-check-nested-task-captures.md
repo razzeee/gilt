@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run independent transfers of records and enum payloads through child tasks.
-- [ ] Reject hidden aliases and a nested short-lived borrow with a diagnostic linking the capture to its original owner.
+- [x] Run independent transfers of records and enum payloads through child tasks.
+- [x] Reject hidden aliases and a nested short-lived borrow with a diagnostic linking the capture to its original owner.
