@@ -1886,7 +1886,7 @@ program {
                 if is_test[i] { write("if(!f"); write(i); print("())return 3;"); }
                 i = i+1;
             }
-            print("uint64_t id;while(number(&id)){switch(id){");
+            print("__int128 id;while(number(&id,0,UINT64_MAX)){switch(id){");
             i = 0;
             while i < total {
                 let f = entry[i];
@@ -1895,17 +1895,14 @@ program {
                 while k < arity[f] {
                     let t = params[offset[f]+k];
                     if t < 16 {
-                        print("{uint64_t tag,value;");
-                        write("if(!number(&tag)||tag>1||!number(&value)||value>(tag?");
+                        print("{__int128 tag,value;");
+                        write("if(!number(&tag,0,1)||!number(&value,0,tag?");
                         write(second[offset[f]+k]); write("ULL:"); write(limits[offset[f]+k]); print("ULL))return 4;");
                         if t/4 == 3 || t%4 == 3 { write("WidePair "); } else { write("Pair "); }
                         write("x"); write(k); print("={tag,value};");
                     } else {
-                        write("uint64_t x"); write(k); write(";if(!number(&x"); write(k); write(")");
-                        if limits[offset[f]+k] != maximum {
-                            write("||x"); write(k); write(">"); write(limits[offset[f]+k]);
-                        }
-                        print(")return 4;");
+                        write("__int128 x"); write(k); write(";if(!number(&x"); write(k);
+                        write(",0,"); write(limits[offset[f]+k]); print("ULL))return 4;");
                     }
                     k = k+1;
                 }
