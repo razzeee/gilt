@@ -106,15 +106,23 @@ fn infer(
             end,
         )
     };
+    let type_name = |ty: Type| {
+        ty.name_with(program.records, program.enums, |name| {
+            program.records.iter().any(|r| r.name == name)
+                || program.enums.iter().any(|e| e.name == name)
+        })
+    };
     let width_error = |expected: Type, actual: Type, value: &Expr| {
         (expected != actual && expected.is_integer() && actual.is_integer()).then(|| {
             let min = expected.minimum();
             let max = expected.maximum().unwrap();
+            let expected = type_name(expected);
+            let actual = type_name(actual);
             error(
                 value,
                 "type",
                 format!(
-                    "expected `{expected}`, found `{actual}`; use `{expected}` values in {min}..={max} (no implicit integer-width conversions)"
+                    "expected `{expected}`, found `{actual}`; use `convert<{expected}>(value)` for values in {min}..={max}"
                 ),
             )
         })
@@ -199,13 +207,15 @@ fn infer(
             result.ok_or_else(mismatch)?
         }
         Kind::Number(_) => Type::Int,
-        Kind::Convert(destination, _, inner) => {
+        Kind::Convert(destination, name, inner) => {
             let source = infer(inner, env, program, spec, None)?;
             if !destination.is_integer() || !(source.is_integer() || source == Type::Int) {
-                return Err(error(
-                    expr,
+                let source = type_name(source);
+                return Err(Diagnostic::new(
                     "type",
-                    "conversion requires an integer operand and destination",
+                    format!("cannot convert `{source}` to `{name}`: both types must be integers"),
+                    start,
+                    end,
                 ));
             }
             if spec { Type::Int } else { *destination }
@@ -763,6 +773,26 @@ fn boolean(value: Value, expr: &Expr) -> Result<bool, Diagnostic> {
     }
 }
 
+fn check_payload(expr: &Expr, ty: Type, value: &Value) -> Result<(), Diagnostic> {
+    match (ty, value) {
+        (Type::Bool, Value::Bool(_)) => Ok(()),
+        (_, Value::Number(n)) if ty.is_integer() => {
+            if n < &ty.minimum() || n > &ty.maximum().unwrap() {
+                return Err(error(
+                    expr,
+                    "argument-range",
+                    format!("payload outside {ty}"),
+                ));
+            }
+            Ok(())
+        }
+        (_, _) if ty.scalar().is_some() => {
+            Err(error(expr, "type", format!("expected {ty} payload")))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn eval_example(
     expr: &Expr,
     program: &Program,
@@ -811,7 +841,7 @@ impl Budget {
                     .ok_or_else(|| field.error("unknown field"))
             }
             Kind::Number(n) => Ok(Value::Number(n.clone())),
-            Kind::Convert(destination, _, inner) => {
+            Kind::Convert(destination, name, inner) => {
                 let Value::Number(n) = self.eval(inner, env, program, spec)? else {
                     return Err(error(inner, "type", "expected an integer"));
                 };
@@ -821,7 +851,9 @@ impl Budget {
                     return Err(error(
                         expr,
                         "conversion-range",
-                        format!("cannot convert {n} to `{destination}`: expected {min}..={max}"),
+                        format!(
+                            "cannot convert {n} to `{name}`: expected {min}..={max}; check the range before converting"
+                        ),
                     ));
                 }
                 Ok(Value::Number(n))
@@ -838,15 +870,7 @@ impl Budget {
                 let value = if let Some(inner) = payload {
                     let v = self.eval(inner, env, program, spec)?;
                     let ty = case.payload(expr.ty.unwrap()).unwrap();
-                    if let Value::Number(n) = &v
-                        && (n < &ty.minimum() || n > &ty.maximum().unwrap())
-                    {
-                        return Err(error(
-                            inner,
-                            "argument-range",
-                            format!("payload outside {ty}"),
-                        ));
-                    }
+                    check_payload(inner, ty, &v)?;
                     Some(Box::new(v))
                 } else {
                     None
@@ -857,9 +881,20 @@ impl Budget {
                 let Value::Tagged(case, payload) = self.eval(input, env, program, spec)? else {
                     return Err(error(input, "type", "expected tagged value"));
                 };
+                let ty = input.ty.unwrap();
+                if ty.variants(&program.enums).nth(case.tag()).as_ref() != Some(&case)
+                    || case.payload(ty).is_some() != payload.is_some()
+                {
+                    return Err(error(
+                        input,
+                        "type",
+                        format!("invalid match input `{case}`"),
+                    ));
+                }
                 let arm = &arms[case.tag()];
                 let mut local = env.clone();
                 if let (Some(name), Some(v)) = (&arm.binding, payload) {
+                    check_payload(input, arm.payload.unwrap(), &v)?;
                     local.insert(name.clone(), *v);
                 }
                 self.eval(&arm.body, &local, program, spec)
