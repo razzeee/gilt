@@ -416,8 +416,10 @@ same input agree on the byte offset at each scalar boundary. A join must
 fit in `u64` bytes. These checks do not guarantee that the host can allocate
 the result or that evaluation stays within its budget. If the input strings
 for a counterexample exceed 1 MiB in total, replay remains inconclusive.
-Use examples for string equality and inequality. Compiled targets, tagged
-payloads and recursive signatures do not support strings.
+Use examples for string equality and inequality. The [native C shared
+library](native-validation.md#owned-utf-8-results) accepts borrowed UTF-8
+and returns owned strings. Tagged payloads and recursive signatures do
+not support strings.
 
 Expressions include decimal integer literals, booleans, variables, parentheses,
 `!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,
