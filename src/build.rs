@@ -154,6 +154,7 @@ fn list_targets() {
         println!("native staticlib direct available linux-x86_64");
         println!("native sharedlib direct available linux-x86_64");
         println!("native sharedlib c {} gcc", status("gcc"));
+        println!("native sharedlib llvm {} clang", status("clang"));
     } else {
         let platform = host(std::env::consts::OS, std::env::consts::ARCH);
         if platform != "unknown" {
@@ -385,10 +386,10 @@ pub(crate) fn plan<'a>(
         .collect();
     let uses_llvm = targets.iter().any(|target| llvm_shared(target));
     let llvm_library = targets.iter().all(|target| llvm_shared(target));
-    let c_library = shared && targets == ["native"] && backend == Some("c");
+    let native_library = shared && targets == ["native"] && matches!(backend, Some("c" | "llvm"));
     if let Some(kind) = library
         && !uses_llvm
-        && !c_library
+        && !native_library
         && backend.is_some_and(|name| name != "direct")
     {
         return Err(format!(
@@ -399,7 +400,7 @@ pub(crate) fn plan<'a>(
     if let Some(name) = backend
         && !targets.iter().all(|target| match *target {
             "web" | "wasm" => false,
-            "native" if c_library => true,
+            "native" if native_library => true,
             "native" if library.is_none() => {
                 matches!(name, "c" | "llvm") || (local_x86 && name == "direct")
             }
@@ -524,7 +525,8 @@ pub(crate) fn execute(
                 }
             }
         }
-    } else if backend == "llvm" && !available("clang") {
+    }
+    if backend == "llvm" && targets == ["native"] && !available("clang") {
         return Err("native llvm: missing clang".into());
     }
     if backend == "c" && targets.contains(&"native") && !available("gcc") {
@@ -609,7 +611,7 @@ pub(crate) fn execute(
         (["web"], _, _) => symbolic::BuildTarget::JavaScript,
         (["native"], "c", Some("sharedlib")) => symbolic::BuildTarget::NativeCLibrary,
         (["native"], "c", _) => symbolic::BuildTarget::NativeC,
-        (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
+        (["native"], "llvm", _) => symbolic::BuildTarget::NativeLlvm,
         (["native"], "direct", None) => symbolic::BuildTarget::NativeDirect,
         (["native"], "direct", Some(_)) => symbolic::BuildTarget::NativeLibrary,
         (["wasm"] | ["web", "wasm"], _, None) => symbolic::BuildTarget::Wasm,
@@ -694,6 +696,8 @@ pub(crate) fn execute(
                 "x86_64-linux-sysv-gilt-c-v1",
             )?);
         }
+    } else if library == Some("sharedlib") && targets == ["native"] && backend == "llvm" {
+        artifacts.extend(llvm::sharedlib(&program, &dir)?);
     } else if library == Some("sharedlib") && targets.contains(&"native") {
         artifacts.extend(object::sharedlib(&program, &dir)?);
     } else if library == Some("staticlib") {

@@ -1394,6 +1394,10 @@ Runtime checks remain.
   0 or 1 for `bool`. For the selected 8, 16, 32 or 64-bit integer type,
   sign-extend signed values and zero-extend unsigned values to 64 bits.
   Invalid values return 1 without a write.
+- On Linux x86-64, `--backend llvm --emit sharedlib` uses the same tagged
+  ABI with Clang 15 or newer. Return the single `Option` or `Result`
+  argument unchanged or match it and return a constructor in each arm.
+  Use the bound payload, a literal or `None`. Omit `requires` and `decreases`.
 - Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
   production compiler for the same byte and boolean functions on Linux
   ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that
