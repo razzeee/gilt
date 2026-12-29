@@ -12,10 +12,18 @@
 - [x] Inject a timestamp or content difference and identify the first mismatched entry. Separate external attestations from payload comparisons.
 
 At `6d217210`, two builds on the same host produced byte-identical unsigned
-archives and identical manifests. No independent hosted comparison is available.
+archives and identical manifests. The timestamp test identified
+`bootstrap/compiler.gilt` as the first mismatch.
 
-The timestamp test identified `bootstrap/compiler.gilt` as the first
-mismatch. A reproducibility claim still requires a successful comparison
-of the unsigned archives and manifests from separate clean hosted runners.
-The workflow requires the grants and trusted review in ticket 03 before
-it can transfer those archives.
+In the [hosted run](https://github.com/razzeee/gilt/actions/runs/52542965181)
+at `4f5800e14b3d8a39b50da584ee17f653c3ee073a`, two GNU/Linux x86-64 builders
+used Rust 1.101.0. The [digest check](https://github.com/razzeee/gilt/actions/runs/52542965181/job/162567182629)
+passed with matching SHA-256 values:
+
+- Archive: `3821e56a07a48505ba88f874efd5d6988d62c83879d085a3eff78824542f87ae`
+- Manifest: `8d1160aeacd47146e6d4331aad5f1d8f3746f617a6f1aa62af55e7c894631846`
+
+The package check failed because the missing-linker diagnostic differed
+from the expected message. No files transferred. Reproducibility still
+requires [redistribution review](03-check-redistribution-notices.md) before
+transfer and a byte comparison of both hosts' unsigned archives and manifests.

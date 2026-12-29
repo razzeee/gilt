@@ -23,7 +23,10 @@ cover only that revision.
 
 At `f1fd2b2d`, the release inventory matched after saving and reloading
 all 758 rows. Of those, 579 were unchanged, 162 were new, 15 were revised
-and 2 were superseded.
+and 2 were superseded. At `d21c6a53`, the inventory recorded the source
+digest after the GPL-3.0-only change. The release expectations and historical
+comparison stayed the same. Reconcile the inventory with the exact release
+revision before promotion.
 
 The compiler sources at `f1fd2b2d` matched `6f6d379d`. On both relocated
 `6f6d379d` stages, C and direct, the independent native and JavaScript
@@ -40,8 +43,9 @@ leave the promotion counts unchanged at 71 incompatible and 400 untested
 cases per route.
 
 [The distribution trial](33-trial-the-distribution.md) remains open. It needs
-a clean host, separate Rust-free and independent comparison jobs, and a
-published package with guidance. Both stages still need independent passing
+a clean host, separate Rust-free and [independent comparison](../../../docs/trial-comparison.md)
+jobs at the same trial revision, and a published package with guidance.
+Both stages still need independent passing
 results for every applicable release check and follow-up. Maintainers must
 review performance, external dependencies and rollback and record their
 approval before any switch.
