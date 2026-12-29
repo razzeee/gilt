@@ -66,6 +66,7 @@ pub struct Module {
 pub fn parse(bytes: &[u8]) -> Result<Vec<Module>, Box<dyn std::error::Error>> {
     let modules: Vec<Module> = serde_json::from_slice(bytes)?;
     for (i, module) in modules.iter().enumerate() {
+        crate::validate_source_path(module.file.as_ref())?;
         if module.imports.iter().any(|&dep| dep >= i) {
             return Err("imports must refer to earlier modules".into());
         }

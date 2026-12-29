@@ -37,6 +37,7 @@ pub fn benchmark(path: &Path, rounds: usize, solver: &str) -> Result<Value, Stri
     }
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let workload: Workload = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    crate::validate_source_path(Path::new(&workload.base))?;
     if workload.schema_version != 1 || workload.cases.is_empty() {
         return Err("unsupported or empty workload".into());
     }

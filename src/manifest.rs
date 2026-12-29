@@ -32,6 +32,15 @@ pub struct Manifest {
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let m: Self = serde_json::from_str(text)?;
+        for path in m.sources.iter().chain(&m.benchmarks) {
+            crate::validate_source_path(path)?;
+        }
+        if let Some(examples) = &m.verify.examples {
+            for (file, example) in examples {
+                crate::validate_source_path(file.as_ref())?;
+                crate::validate_source_path(example)?;
+            }
+        }
         if m.edition != 1 || m.verify.proof != "required" || m.sources.is_empty() {
             return Err("expected edition 1, nonempty sources and required proof".into());
         }

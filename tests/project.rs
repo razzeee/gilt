@@ -59,6 +59,173 @@ fn project() -> tempfile::TempDir {
     d
 }
 
+fn assert_rename(text: &str) {
+    for expected in ["bad.proof", "rename", ".gilt"] {
+        assert!(text.contains(expected), "{text}");
+    }
+}
+
+#[test]
+fn legacy_sources_are_rejected_before_reading_or_formatting() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    let path = dir.join("bad.proof");
+    for contents in [None, Some("fn bad()->bool ensures result; {false}")] {
+        if let Some(text) = contents {
+            fs::write(&path, text).unwrap();
+        }
+        for cmd in ["check", "test", "lint", "prove", "fmt"] {
+            assert_rename(&run(dir, &format!("{cmd} bad.proof"), 1));
+            if cmd != "fmt" {
+                let report: Value =
+                    serde_json::from_str(&run(dir, &format!("{cmd} bad.proof --json"), 1)).unwrap();
+                assert_eq!(report["status"], "failed");
+                assert_rename(report["diagnostics"][0]["message"].as_str().unwrap());
+            }
+        }
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), contents);
+    }
+}
+
+#[test]
+fn legacy_source_stops_discovery_before_any_file_is_processed() {
+    let d = project();
+    let dir = d.path();
+    let good = dir.join("src/main.gilt");
+    let unformatted = "fn good()->bool{true}";
+    fs::write(&good, unformatted).unwrap();
+    fs::write(
+        dir.join("src/bad.proof"),
+        "fn bad()->bool ensures result; {false}",
+    )
+    .unwrap();
+    for mixed in [true, false] {
+        if !mixed {
+            fs::remove_file(&good).unwrap();
+        }
+        for cmd in [
+            "check",
+            "fmt",
+            "verify",
+            "--cli-version 2 test",
+            "check missing/bad.proof --edition 1",
+            "induction bad.proof",
+            "--cli-version 2 verify bad.proof --trusted-ref HEAD",
+            "prove bad.proof --cli-version 2",
+        ] {
+            assert_rename(&run(dir, cmd, 2));
+            let report = json(dir, cmd, 2);
+            assert_stream(dir, cmd, 2, &report);
+            let rows = report["results"].as_array().unwrap();
+            assert_eq!(rows.len(), 1, "{report}");
+            assert_rename(rows[0]["detail"].as_str().unwrap());
+        }
+        if mixed {
+            assert_eq!(fs::read_to_string(&good).unwrap(), unformatted);
+        }
+    }
+}
+
+#[test]
+fn manifest_rejects_legacy_paths_before_resolving_files() {
+    let d = project();
+    let dir = d.path();
+    let path = dir.join("gilt.json");
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for key in ["sources", "benchmarks", "key", "value"] {
+        let mut m = original.clone();
+        match key {
+            "key" => m["verify"]["examples"] = serde_json::json!({"bad.proof":"expected.gilt"}),
+            "value" => m["verify"]["examples"]["src/main.gilt"] = "bad.proof".into(),
+            _ => m[key] = serde_json::json!(["bad.proof"]),
+        }
+        fs::write(&path, m.to_string()).unwrap();
+        assert_rename(&run(dir, "check", 2));
+    }
+    fs::write(path, original.to_string()).unwrap();
+    json(dir, "check", 0);
+    let cmd = "--cli-version 2 test src/main.gilt --examples bad.proof";
+    let report = json(dir, cmd, 2);
+    assert_rename(report["results"][0]["detail"].as_str().unwrap());
+    assert_stream(dir, cmd, 2, &report);
+}
+
+#[test]
+fn legacy_suffix_is_allowed_for_contract_json_and_test_names() {
+    let d = project();
+    let dir = d.path();
+    let path = dir.join("gilt.json");
+    let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    m["verify"]["contracts"] = "review.proof".into();
+    fs::rename(dir.join("contracts.json"), dir.join("review.proof")).unwrap();
+    fs::write(&path, m.to_string()).unwrap();
+    let report = json(dir, "verify", 0);
+    assert_eq!(report["status"], "passed");
+    let text = run(dir, "test --filter bad.proof --json", 1);
+    assert!(!text.contains("rename"), "{text}");
+}
+
+#[test]
+fn secondary_sources_are_checked_before_other_inputs_and_outputs() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    fs::write(
+        dir.join("work.json"),
+        r#"{"schema_version":1,"base":"bad.proof","baseline":"missing.json","cases":[]}"#,
+    )
+    .unwrap();
+    for cmd in [
+        "baseline missing.gilt --view bad.proof --out result",
+        "contract-compare missing.gilt bad.proof --function f",
+        "contract-alternatives missing.gilt --examples bad.proof",
+        "chunk missing.gilt bad.proof --baseline missing.json --out result",
+        "merge missing.gilt artifact.json --baseline missing.json --out bad.proof",
+        "lint --deny-comments missing.gilt bad.proof",
+    ] {
+        assert_rename(&run(dir, cmd, 1));
+        let report: Value = serde_json::from_str(&run(dir, &format!("{cmd} --json"), 1)).unwrap();
+        assert_rename(&report.to_string());
+        assert!(!dir.join("result").exists());
+        assert!(!dir.join("bad.proof").exists());
+    }
+    let report: Value =
+        serde_json::from_str(&run(dir, "bench-workflow work.json --out result --json", 1)).unwrap();
+    assert_rename(report["error"].as_str().unwrap());
+    for cmd in [
+        "bench-workflow work.json --out result",
+        "runtime missing.gilt --verify --baseline bad.proof",
+        "runtime bad.proof --out result",
+        "build missing.gilt --target web --view bad.proof --baseline missing.json --out result",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(cmd.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_rename(&format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+        assert!(!dir.join("result").exists());
+    }
+}
+
+#[test]
+fn workspace_and_web_reject_legacy_modules() {
+    let err = gilt::workspace_manifest::parse(br#"[{"file":"missing.gilt"},{"file":"bad.proof"}]"#)
+        .err()
+        .unwrap();
+    assert_rename(&err.to_string());
+    let output = Command::new(env!("CARGO_BIN_EXE_gilt-web"))
+        .args(["baseline", "bad.proof"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_rename(&String::from_utf8_lossy(&output.stderr));
+}
+
 #[test]
 fn versioned_build_identifies_the_exact_module_and_skipped_checks() {
     use sha2::{Digest, Sha256};
@@ -1351,50 +1518,48 @@ fn packet_length_literals_obey_their_executable_context() {
 }
 
 #[test]
-fn integer_aliases_are_contextual_in_both_source_extensions() {
+fn integer_aliases_are_contextual() {
     let d = tempfile::tempdir().unwrap();
     let source = "/// Reads a byte from uint8.\nfn byte(uint8:byte)->uint8{uint8}
 fn boolean(boolean:bool)->bool{boolean}
 fn convert(uint64:Option<uint8>)->byte{match uint64 { Some(byte) => byte, None => 0 }}
 fn wide()->Result<uint64,byte>{Ok(1)}
 test uint64 {boolean(convert(Some(byte(2)))<3)}";
-    for extension in ["gilt", "proof"] {
-        let name = format!("aliases.{extension}");
-        let path = d.path().join(&name);
-        fs::write(&path, source).unwrap();
-        run(d.path(), &format!("test {name}"), 0);
-        let gate = run(d.path(), &format!("fmt {name} --check"), 1);
-        assert!(gate.contains("`u64` for `uint64`"), "{gate}");
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        run(d.path(), &format!("fmt {name}"), 0);
-        let formatted = fs::read_to_string(&path).unwrap();
-        for expected in [
-            "/// Reads a byte from uint8.\nfn byte(uint8: u8) -> u8",
-            "fn boolean(boolean: bool) -> bool",
-            "fn convert(uint64: Option<u8>) -> u8",
-            "Some(byte) => byte",
-            "fn wide() -> Result<u64, u8>",
-            "test uint64",
-        ] {
-            assert!(formatted.contains(expected), "{formatted}");
-        }
-        run(d.path(), &format!("fmt {name} --check"), 0);
-        for ty in [
-            "boolean",
-            "Option<boolean>",
-            "Result<byte, boolean>",
-            "Byte",
-        ] {
-            let bad = format!("fn bad(x: {ty}) -> bool {{ true }}");
-            fs::write(&path, &bad).unwrap();
-            let report: Value =
-                serde_json::from_str(&run(d.path(), &format!("check {name} --json"), 1)).unwrap();
-            let error = &report["diagnostics"][0];
-            assert_eq!(error["code"], "syntax");
-            let start = error["start"].as_u64().unwrap() as usize;
-            let end = error["end"].as_u64().unwrap() as usize;
-            assert_eq!(&bad[start..end], if ty == "Byte" { ty } else { "boolean" });
-        }
+    let name = "aliases.gilt";
+    let path = d.path().join(name);
+    fs::write(&path, source).unwrap();
+    run(d.path(), &format!("test {name}"), 0);
+    let gate = run(d.path(), &format!("fmt {name} --check"), 1);
+    assert!(gate.contains("`u64` for `uint64`"), "{gate}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    run(d.path(), &format!("fmt {name}"), 0);
+    let formatted = fs::read_to_string(&path).unwrap();
+    for expected in [
+        "/// Reads a byte from uint8.\nfn byte(uint8: u8) -> u8",
+        "fn boolean(boolean: bool) -> bool",
+        "fn convert(uint64: Option<u8>) -> u8",
+        "Some(byte) => byte",
+        "fn wide() -> Result<u64, u8>",
+        "test uint64",
+    ] {
+        assert!(formatted.contains(expected), "{formatted}");
+    }
+    run(d.path(), &format!("fmt {name} --check"), 0);
+    for ty in [
+        "boolean",
+        "Option<boolean>",
+        "Result<byte, boolean>",
+        "Byte",
+    ] {
+        let bad = format!("fn bad(x: {ty}) -> bool {{ true }}");
+        fs::write(&path, &bad).unwrap();
+        let report: Value =
+            serde_json::from_str(&run(d.path(), &format!("check {name} --json"), 1)).unwrap();
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "syntax");
+        let start = error["start"].as_u64().unwrap() as usize;
+        let end = error["end"].as_u64().unwrap() as usize;
+        assert_eq!(&bad[start..end], if ty == "Byte" { ty } else { "boolean" });
     }
 }
 

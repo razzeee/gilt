@@ -23,6 +23,15 @@ fn review_input(path: &str) -> io::Result<(String, Option<gilt::Diagnostic>)> {
     })
 }
 
+fn review_pair(a: &str, b: &str) -> io::Result<[(String, Option<gilt::Diagnostic>); 2]> {
+    let paths = [a, b];
+    let errors = paths.map(|p| gilt::InvalidSource::path_error(Path::new(p)));
+    if errors.iter().any(Option::is_some) {
+        return Ok(errors.map(|error| (String::new(), error.map(|e| e.diagnostic))));
+    }
+    Ok([review_input(a)?, review_input(b)?])
+}
+
 fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let file = args.get(1).ok_or("expected a source file")?;
     let mut baseline_file = None;
@@ -60,7 +69,14 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if args[0] == "baseline" && output.is_none() {
         return Err("baseline requires --out <new-file>".into());
     }
-    let source = match read_source(Path::new(file))? {
+    let (input_path, input) = if let Some(path) = view
+        && let Some(error) = gilt::InvalidSource::path_error(Path::new(path))
+    {
+        (path, Err(error))
+    } else {
+        (file.as_str(), read_source(Path::new(file))?)
+    };
+    let source = match input {
         Ok(source) => source,
         Err(error) => {
             if json {
@@ -73,7 +89,7 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
                     symbolic::ProofReport::source_error(error.sha256, mode, error.diagnostic);
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                show_diagnostic(file, &error.prefix, &error.diagnostic, "error");
+                show_diagnostic(input_path, &error.prefix, &error.diagnostic, "error");
             }
             return Ok(false);
         }
@@ -277,7 +293,15 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             .map(|n| n.parse())
             .transpose()?
             .unwrap_or(3);
-        let result = workflow::benchmark(Path::new(&inputs[0]), rounds, &symbolic::solver_path())?;
+        let result =
+            match workflow::benchmark(Path::new(&inputs[0]), rounds, &symbolic::solver_path()) {
+                Ok(value) => value,
+                Err(message) if json => {
+                    println!("{}", serde_json::json!({"status":"failed","error":message}));
+                    return Ok(false);
+                }
+                Err(message) => return Err(message.into()),
+            };
         chunks::publish(Path::new(output), &serde_json::to_vec_pretty(&result)?)?;
         if json {
             println!("{}", serde_json::to_string_pretty(&result)?);
@@ -294,6 +318,22 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             "chunk expects base and candidate; merge expects base and one or more chunk files"
                 .into(),
         );
+    }
+    let second = if command == "chunk" {
+        &inputs[1]
+    } else {
+        output
+    };
+    for path in [&inputs[0], second] {
+        if let Some(error) = gilt::InvalidSource::path_error(Path::new(path)) {
+            if json {
+                let report = chunks::ChangeReport::path_error(error.diagnostic);
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                show_diagnostic(path, "", &error.diagnostic, "error");
+            }
+            return Ok(false);
+        }
     }
     let protected = fs::read_to_string(
         options
@@ -376,8 +416,7 @@ fn run_compare(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if flag != "--function" || !(flags.is_empty() || flags == ["--json"]) {
         return Err(usage.into());
     }
-    let (old_source, old_error) = review_input(old)?;
-    let (new_source, new_error) = review_input(new)?;
+    let [(old_source, old_error), (new_source, new_error)] = review_pair(old, new)?;
     let outcome = match (old_error, new_error) {
         (Some(d), _) => Comparison::invalid("old", d),
         (_, Some(d)) => Comparison::invalid("new", d),
@@ -690,6 +729,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         }
         if out.is_none() && (!verify || backend.is_some()) {
             return Err("expected runtime --out DIRECTORY".into());
+        }
+        if let Some(path) = baseline {
+            gilt::validate_source_path(Path::new(path))?;
         }
         let runtime_source = |path: &str| -> io::Result<Option<String>> {
             let (source, error) = review_input(path)?;
