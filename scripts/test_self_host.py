@@ -4568,6 +4568,29 @@ test uint64 {boolean(byte(2)<3)}"""
         error, = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(error["counterexample"], {"x": -128})
 
+    def test_check_preserves_conversion_operand_after_call(self):
+        self.source.write_text("fn f(x:i8)->u8 {convert<u8>(x)}\nfn g()->u8 {f(0)}\n")
+        failed = run(self.tool, "check", self.source, "--json")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": -128})
+        self.assertEqual(error["message"], "cannot convert -128 to `u8`: expected 0 to 255")
+
+    def test_check_preserves_dividend_after_calls(self):
+        for op in ("/", "%"):
+            with self.subTest(op=op):
+                self.source.write_text(f"fn f(x:i8)->i8 {{x {op} 0}}\n"
+                                       "fn g(y:i8)->i8 {f(y + 1)}\nfn h()->i8 {g(0)}\n"
+                                       "fn last()->i8 {f(0)}\n")
+                failed = run(self.tool, "check", self.source, "--json")
+                self.assertEqual(failed.returncode, 1, failed.stderr)
+                errors = json.loads(failed.stdout)["diagnostics"]
+                self.assertEqual([e["counterexample"] for e in errors],
+                                 [{"x": -128}, {"y": -128}, {}, {}])
+                self.assertEqual([e["message"] for e in errors],
+                                 [f"the divisor in `{x} {op} 0` is zero"
+                                  for x in (-128, -127, 1, 0)])
+
     def test_check_u32_overflow(self):
         self.source.write_text("fn f()->u32 {4294967295 + 1}\n")
         failed = run(self.tool, "check", self.source, "--json")
