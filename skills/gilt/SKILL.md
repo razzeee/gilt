@@ -42,6 +42,13 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
+REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
+The direct backend accepts `u8` or `bool` identities and literals of the
+same type. Only `u8` accepts `requires x > N;` with a byte literal below 255.
+An `Option` or `Result` identity can carry `bool`, `u8` or `u64` without
+`requires`. Test the ABI with a separate caller. The build proves the
+source and records both file hashes without running the object.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
