@@ -1959,16 +1959,25 @@ printf '0 0\n0 7\n' | guarded-app/program
 The runner prints `0` then `1`. Reversing the operands of `&&` makes
 the proof fail for `x = 0`.
 
-The same single-function backend supports tail recursion with `decreases`.
-Run this example from the repository root:
+The direct backend supports tail recursion in a single scalar function
+without `requires` or conversions. The measure must be unsigned. Other
+parameters and the result can be signed.
 
 ```sh
-gilt baseline examples/tail.gilt --out swap.json
-gilt build examples/tail.gilt --baseline swap.json --backend direct --out swap-app
-printf '0 1000000 10 20\n0 1000001 10 20\n' | (ulimit -s 256 && exec swap-app/program)
+cat > swap.gilt <<'EOF'
+fn swap(n: u32, a: i64, b: i64) -> i64
+    ensures result == if n % 2 == 0 { a } else { b };
+    decreases n;
+{
+    if n == 0 { a } else { swap(n - 1, b, a) }
+}
+EOF
+gilt baseline swap.gilt --out swap.json
+gilt build swap.gilt --baseline swap.json --backend direct --out swap-app
+printf '0 1000000 -10 20\n0 1000001 -10 20\n' | (ulimit -s 256 && exec swap-app/program)
 ```
 
-The runner prints `10` then `20`. Each call evaluates both sides of the
+The runner prints `-10` then `20`. Each call evaluates both sides of the
 swap before updating either parameter. The stack stays within 256 KiB for
 both inputs. If you replace `n - 1` with `n`, the build fails the
 `decreases` check against the same baseline.

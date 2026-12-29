@@ -376,6 +376,33 @@ pub fn emit_runtime(p: &Program) -> Result<Vec<u8>, String> {
 }
 
 #[test]
+fn web_modules_trap_even_when_a_stalled_signed_step_would_return() {
+    let mut program =
+        gilt::syntax::parse(include_str!("../tests/fixtures/stalled_signed_step.gilt")).unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::write(dir.join("step.wasm"), emit(&program).unwrap()).unwrap();
+    std::fs::write(dir.join("step.mjs"), gilt::web::emit(&program).unwrap()).unwrap();
+    let host = r#"
+        import assert from 'node:assert/strict';
+        import {readFileSync} from 'node:fs';
+        import {step} from './step.mjs';
+        const {instance} = await WebAssembly.instantiate(readFileSync('step.wasm'));
+        assert.equal(step(false, 65535, -42n), -42n);
+        assert.throws(() => step(true, 65535, -42n), {name: 'RangeError', message: 'decreases'});
+        assert.equal(instance.exports.step(0, 65535, -42n), -42n);
+        assert.throws(() => instance.exports.step(1, 65535, -42n), WebAssembly.RuntimeError);
+    "#;
+    let run = std::process::Command::new("node")
+        .current_dir(dir)
+        .args(["--input-type=module", "-e", host])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+}
+
+#[test]
 fn checked_integer_operations_trap_before_a_result_can_wrap() {
     let mut program = gilt::syntax::parse(
         "fn product(a:u32,b:u32)->u32 { a * b }
