@@ -262,7 +262,7 @@ declared later. Proofs follow dependency order. Entry indices and reviewed
 source comparisons follow declaration order. It supports scalar
 types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses
 files with comments. `second/gilt-driver check` type-checks each source in the
-nearest edition 1 project. Use `second/gilt-driver check examples/transfer.proof
+nearest edition 1 project. Use `second/gilt-driver check examples/transfer.gilt
 --edition 1` for one file. Run `second/gilt-driver test --list` in the project
 to find test IDs, then pass an ID to `test --exact`. The installed stage
 also checks separate `verify.examples` files during project tests.
@@ -275,7 +275,7 @@ Use the exact project-relative source ID. Check the `source` and `scope`
 rows in `app/build.json` under `verification.results`.
 `project_inputs` lists the paths and SHA-256 digests of the manifest,
 contract map, trusted examples and all selected sources.
-Run `second/gilt-driver prove examples/transfer.proof --modular` to prove callers
+Run `second/gilt-driver prove examples/transfer.gilt --modular` to prove callers
 against callee contracts. Add `--recheck edited.gilt` for a second revision.
 Only those two revisions share cached queries. Human output reports both
 cache counts. `--json` reports the edited revision.
@@ -299,7 +299,7 @@ between commands. Only source edits can exercise reuse within a command.
 Run the named examples without Node, Z3 or a native toolchain:
 
 ```sh
-second/gilt-driver samples examples/transfer.proof
+second/gilt-driver samples examples/transfer.gilt
 ```
 
 On GNU/Linux x86-64, compare the default and direct rebuild routes:
@@ -307,7 +307,7 @@ On GNU/Linux x86-64, compare the default and direct rebuild routes:
 ```sh
 first/gilt-driver rebuild next
 next/gilt-driver rebuild direct --backend direct
-direct/gilt-driver samples examples/transfer.proof
+direct/gilt-driver samples examples/transfer.gilt
 ```
 
 Both routes check the compiler seed and scanner tables and prove the
@@ -351,7 +351,7 @@ second/gilt-driver bootstrap old/compiler from-previous
 edition 1 project. `second/gilt-driver check demo --jsonl` checks its source
 types. `second/gilt-driver test demo --exact src/main.gilt::seven` runs
 one candidate example and the project's trusted examples.
-`second/gilt-driver fmt examples/transfer.proof --check` exits with
+`second/gilt-driver fmt examples/transfer.gilt --check` exits with
 status 1 if the file needs formatting. Omit `--check` to rewrite it.
 Run `second/gilt-driver build --list-targets` to check tool availability.
 Native C builds use `CC` or GCC, an assembler and a linker. Web builds need Node. Wasm builds need
@@ -364,7 +364,7 @@ to ELF. Keep the stage
 together when moving it. The launcher uses `/proc/self/exe` to find sibling
 tools and `/proc/self/fd` for anonymous files.
 
-Run `second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json`
+Run `second/gilt-driver prove examples/transfer.gilt --baseline examples/transfer.contracts.json`
 to check the reviewed contracts and prove the file with Z3. Set `GILT_Z3`
 to the solver executable if `z3` is absent from `PATH`. The launcher needs
 glibc 2.36 or later and a kernel that allows `pidfd_open` to enforce
@@ -373,9 +373,9 @@ snapshots and the SMT batches sent to Z3.
 For a modular proof, compare two copies against the same reviewed file:
 
 ```sh
-cp examples/transfer.proof edited.proof
-second/gilt-driver prove examples/transfer.proof --modular \
-  --baseline examples/transfer.contracts.json --recheck edited.proof --json
+cp examples/transfer.gilt edited.gilt
+second/gilt-driver prove examples/transfer.gilt --modular \
+  --baseline examples/transfer.contracts.json --recheck edited.gilt --json
 ```
 
 `cache_hits` counts obligations whose solver input matched a successful
@@ -387,18 +387,18 @@ stage inherits the new launcher.
 
 `samples` executes the seven tests and checks contracts on the calls they
 make. A failed test reports its name and the byte range of its expression.
-`second/gilt-driver check examples/transfer.proof --json` reports `inconclusive`
+`second/gilt-driver check examples/transfer.gilt --json` reports `inconclusive`
 for the transfer functions. Their `u64` parameters exceed the limit of
 65,536 inputs per function. For `bool`, `u8`, `i8`, `u16` and `i16` parameters within that
 limit, `check` enumerates inputs before applying preconditions. It skips
-named examples. `second/gilt-driver test examples/transfer.proof --json` runs
+named examples. `second/gilt-driver test examples/transfer.gilt --json` runs
 the seven named examples too. Their success leaves the exhaustive result
 inconclusive and the command exits with status 1.
 
 With Node, Clang with Wasm multivalue support and `wasm-ld` installed:
 
 ```sh
-second/gilt-driver build examples/recovery.proof --baseline examples/recovery.contracts.json --target all --out app
+second/gilt-driver build examples/recovery.gilt --baseline examples/recovery.contracts.json --target all --out app
 ```
 
 `build` checks the reviewed contracts

@@ -26,7 +26,7 @@ fn transfer_release_builds_preserve_balances_and_reject_a_faulty_debit() {
     let dir = temp.path();
     let baseline = "examples/transfer.contracts.json";
     let digest = format!("{:x}", Sha256::digest(fs::read(baseline).unwrap()));
-    let source = include_str!("../examples/transfer.proof").replace(
+    let source = include_str!("../examples/transfer.gilt").replace(
         "    ((authorized && (amount <= sender)) && (amount <= (18446744073709551615 - recipient)))\n}",
         "    authorized && amount <= sender && amount <= 18446744073709551615 - recipient && (amount == 0 || sender / amount > 0) && recipient + amount >= recipient\n}",
     );

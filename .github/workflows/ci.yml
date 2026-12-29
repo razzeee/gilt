@@ -51,18 +51,18 @@ jobs:
       - run: cargo test --locked --features editor --test navigation
       - run: python scripts/branch_repair.py target/debug/gilt
       - run: python bootstrap/generate.py target/debug/gilt --check
-      - run: cargo run --locked -- test examples/counter.proof --json
-      - run: cargo run --locked -- fmt examples/counter.proof --check
-      - run: cargo run --locked -- fmt examples/transfer.proof --check
+      - run: cargo run --locked -- test examples/counter.gilt --json
+      - run: cargo run --locked -- fmt examples/counter.gilt --check
+      - run: cargo run --locked -- fmt examples/transfer.gilt --check
       - run: python scripts/prove_demo.py --out target/transfer-demo
       - run: python scripts/chunk_demo.py --out target/chunk-demo
-      - run: cargo run --locked -- prove examples/recovery.proof --baseline examples/recovery.contracts.json --emit target/recovery-proof --json
-      - run: cargo run --locked -- fmt examples/recovery.proof --check
-      - run: cargo run --locked -- prove examples/transfer.proof --modular --baseline examples/transfer.contracts.json --emit target/modular-transfer --json
-      - run: cargo run --locked -- prove examples/recovery.proof --modular --baseline examples/recovery.contracts.json --json
-      - run: cargo run --locked --release -- bench-workflow benchmarks/changes.json --rounds 3 --out target/workflow-benchmark.json
+      - run: cargo run --locked -- prove examples/recovery.gilt --baseline examples/recovery.contracts.json --emit target/recovery-proof --json
+      - run: cargo run --locked -- fmt examples/recovery.gilt --check
+      - run: cargo run --locked -- prove examples/transfer.gilt --modular --baseline examples/transfer.contracts.json --emit target/modular-transfer --json
+      - run: cargo run --locked -- prove examples/recovery.gilt --modular --baseline examples/recovery.contracts.json --json
+      - run: cargo run --locked --release -- bench-workflow benchmarks/changes.gilt.json --rounds 3 --out target/workflow-benchmark.json
       - run: python scripts/modular_benchmark.py --out target/modular-benchmark --rounds 3
-      - run: cargo run --locked --release -- native-check examples/native.proof --out target/native-validation
+      - run: cargo run --locked --release -- native-check examples/native.gilt --out target/native-validation
       - run: python scripts/storage_demo.py --out target/storage-demo
       - uses: actions/upload-artifact@v4
         if: always()

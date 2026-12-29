@@ -501,7 +501,7 @@ timing or parallel workers.
 With `playwright-core` available to Node and its Chromium installed, run:
 
 ```sh
-gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --target web --view tests/form-events.gilt --out app
 node tests/form-events.cjs app/program.mjs
 ```

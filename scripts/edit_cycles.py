@@ -72,7 +72,7 @@ def cycles(args, work, output):
     proof = args.bin / "gilt"
     lexer = ROOT / "bootstrap/lexer.proof"
     commands = {
-        "transfer_proof": [proof, "prove", ROOT / "examples/transfer.proof", "--baseline",
+        "transfer_proof": [proof, "prove", ROOT / "examples/transfer.gilt", "--baseline",
                            ROOT / "examples/transfer.contracts.json"],
         "lexer_test": [proof, "test", lexer],
         "lexer_native": [proof, "native-check", lexer, "--out", native],

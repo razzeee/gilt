@@ -53,7 +53,7 @@ fn host_executable_is_the_default() {
         let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .args([
                 "build",
-                "examples/transfer.proof",
+                "examples/transfer.gilt",
                 "--baseline",
                 "examples/transfer.contracts.json",
             ])
@@ -667,7 +667,7 @@ fn repeated_targets_publish_one_artifact_each_with_web_views() {
         let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .args([
                 "build",
-                "examples/transfer.proof",
+                "examples/transfer.gilt",
                 "--baseline",
                 "examples/transfer.contracts.json",
             ])
@@ -1021,12 +1021,12 @@ fn equivalent_edits_and_shared_emitter_errors() {
     }
     let out = temp.path().join("transfer");
     let run = build(
-        "examples/transfer.proof",
+        "examples/transfer.gilt",
         "examples/transfer.contracts.json",
         &out,
     );
     assert!(run.status.success(), "{run:?}");
-    let mut p = syntax::parse(include_str!("../examples/transfer.proof")).unwrap();
+    let mut p = syntax::parse(include_str!("../examples/transfer.gilt")).unwrap();
     engine::validate(&mut p).unwrap();
     compare_targets(&out, &p, &transfers);
 }
@@ -1038,7 +1038,7 @@ fn shared_source_builds_and_runs_both_targets() {
     for (name, source, baseline, inputs, js, expected) in [
         (
             "transfer",
-            "examples/transfer.proof",
+            "examples/transfer.gilt",
             "examples/transfer.contracts.json",
             "1 18446744073709551615 0 7 1\n2 8 18446744073709551615 1 1\n",
             "import {debit, credit} from './program.mjs'; console.log(String(debit(18446744073709551615n,0n,7n,true))); console.log(String(credit(8n,18446744073709551615n,1n,true)));",
@@ -1101,10 +1101,10 @@ fn shared_source_builds_and_runs_both_targets() {
         assert_eq!(node.stdout, native.stdout);
         assert!(!build(source, baseline, &out).status.success());
     }
-    let bad = temp.path().join("bad.proof");
+    let bad = temp.path().join("bad.gilt");
     fs::write(
         &bad,
-        include_str!("../examples/transfer.proof").replace(
+        include_str!("../examples/transfer.gilt").replace(
             "if can_transfer(sender, recipient, amount, authorized) { (sender - amount) }",
             "if false { (sender - amount) }",
         ),

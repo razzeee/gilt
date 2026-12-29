@@ -445,7 +445,7 @@ fn generated_scanner_matches_tokens_comments_and_diagnostics() {
         include_str!("../bootstrap/compiler.gilt"),
         include_str!("../bootstrap/scan.gilt"),
         include_str!("../examples/unions.gilt"),
-        include_str!("../examples/transfer.proof"),
+        include_str!("../examples/transfer.gilt"),
         include_str!("../examples/browser-search/transitions.vts"),
     ] {
         compare(source);
@@ -478,10 +478,10 @@ fn bootstrap_scanner_matches_source_spans() {
         &boundary,
         r#""λ\"//😀" // text"#,
         "a.b",
-        include_str!("../examples/broken.proof"),
-        include_str!("../examples/counter.proof"),
-        include_str!("../examples/recovery.proof"),
-        include_str!("../examples/transfer.proof"),
+        include_str!("../examples/broken.gilt"),
+        include_str!("../examples/counter.gilt"),
+        include_str!("../examples/recovery.gilt"),
+        include_str!("../examples/transfer.gilt"),
         include_str!("../examples/unions.gilt"),
         include_str!("../examples/inventory_item.gilt"),
         include_str!("../tests/fixtures/tagged.gilt"),

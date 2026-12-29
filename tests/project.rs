@@ -99,14 +99,14 @@ fn versioned_build_identifies_the_exact_module_and_skipped_checks() {
 fn versioned_build_publishes_all_reviewed_project_sources_together() {
     let d = project();
     let dir = d.path();
-    fs::copy(dir.join("src/main.gilt"), dir.join("src/other.proof")).unwrap();
+    fs::copy(dir.join("src/main.gilt"), dir.join("src/other.gilt")).unwrap();
     let mut trusted: Value =
         serde_json::from_slice(&fs::read(dir.join("contracts.json")).unwrap()).unwrap();
-    trusted["src/other.proof"] = trusted["src/main.gilt"].clone();
+    trusted["src/other.gilt"] = trusted["src/main.gilt"].clone();
     fs::write(dir.join("contracts.json"), trusted.to_string()).unwrap();
     let args = "--cli-version 2 build --target wasm --out app";
     fs::write(
-        dir.join("src/other.proof"),
+        dir.join("src/other.gilt"),
         "fn matches_byte(x:u8)->bool ensures result == (x == 7); {false}",
     )
     .unwrap();
@@ -116,17 +116,17 @@ fn versioned_build_publishes_all_reviewed_project_sources_together() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["phase"] == "diagnostic" && r["id"] == "src/other.proof")
+            .any(|r| r["phase"] == "diagnostic" && r["id"] == "src/other.gilt")
     );
     assert!(!dir.join("app").exists());
-    fs::copy(dir.join("src/main.gilt"), dir.join("src/other.proof")).unwrap();
+    fs::copy(dir.join("src/main.gilt"), dir.join("src/other.gilt")).unwrap();
     let report = json(dir, args, 0);
     let rows = report["results"].as_array().unwrap();
     assert!(
         rows.iter()
             .any(|r| r["phase"] == "scope" && r["id"] == "project")
     );
-    for file in ["src/main.gilt", "src/other.proof"] {
+    for file in ["src/main.gilt", "src/other.gilt"] {
         let path = format!("app/{file}/program.wasm");
         assert!(dir.join(&path).is_file());
         assert!(
@@ -342,10 +342,10 @@ fn versioned_build_reports_required_certificate_replay() {
 fn versioned_check_reports_the_same_type_error_at_both_scopes() {
     let d = project();
     let dir = d.path();
-    fs::write(dir.join("src/bad.proof"), "fn bad()->bool { 7 }").unwrap();
+    fs::write(dir.join("src/bad.gilt"), "fn bad()->bool { 7 }").unwrap();
     let mut diagnostics = Vec::new();
     for (args, scope) in [
-        ("check src/bad.proof --cli-version 2", "file"),
+        ("check src/bad.gilt --cli-version 2", "file"),
         ("--cli-version 2 check", "project"),
     ] {
         let report = json(dir, args, 1);
@@ -355,7 +355,7 @@ fn versioned_check_reports_the_same_type_error_at_both_scopes() {
         for (phase, id) in [
             ("scope", scope),
             ("policy", "types"),
-            ("source", "src/bad.proof"),
+            ("source", "src/bad.gilt"),
         ] {
             assert!(rows.iter().any(|r| r["phase"] == phase && r["id"] == id));
             assert!(human.contains(&format!("{phase}  {id}")));
@@ -372,34 +372,34 @@ fn versioned_check_reports_the_same_type_error_at_both_scopes() {
 fn exhaustive_preserves_legacy_contract_checks_without_running_examples() {
     let d = project();
     let dir = d.path();
-    let path = dir.join("src/id.proof");
+    let path = dir.join("src/id.gilt");
     let baseline = fs::read(dir.join("contracts.json")).unwrap();
     fs::write(
         &path,
         "fn id(x:u8)->u8 ensures result == x; { x } test wrong { id(0)==1 }",
     )
     .unwrap();
-    let legacy: Value = serde_json::from_str(&run(dir, "check src/id.proof --json", 0)).unwrap();
+    let legacy: Value = serde_json::from_str(&run(dir, "check src/id.gilt --json", 0)).unwrap();
     assert_eq!(legacy["schema_version"], 1);
     assert_eq!(legacy["functions"][0]["total_inputs"], 256);
-    let report = json(dir, "exhaustive src/id.proof --cli-version 2", 0);
+    let report = json(dir, "exhaustive src/id.gilt --cli-version 2", 0);
     assert!(
         report["results"]
             .as_array()
             .unwrap()
             .iter()
             .any(|r| r["phase"] == "exhaustive"
-                && r["id"] == "src/id.proof::id"
+                && r["id"] == "src/id.gilt::id"
                 && r["total_inputs"] == 256
                 && r["limit"] == 65536)
     );
     fs::write(&path, "fn id(x:u8)->u8 ensures result == x; { 0 }").unwrap();
-    json(dir, "check src/id.proof --cli-version 2", 0);
-    run(dir, "check src/id.proof", 1);
+    json(dir, "check src/id.gilt --cli-version 2", 0);
+    run(dir, "check src/id.gilt", 1);
     assert!(run(dir, "exhaustive", 1).contains("counterexample: {\"x\":1}"));
     fs::write(&path, "fn id(x:u64)->u64 ensures result == x; { x }").unwrap();
     json(dir, "--cli-version 2 check", 0);
-    assert!(run(dir, "exhaustive src/id.proof --jsonl", 3).contains("verification-limit"));
+    assert!(run(dir, "exhaustive src/id.gilt --jsonl", 3).contains("verification-limit"));
     assert_eq!(fs::read(dir.join("contracts.json")).unwrap(), baseline);
 }
 
@@ -604,9 +604,9 @@ fn unknown_solver_answer_cannot_pass() {
 fn named_examples_and_stale_failures() {
     let d = project();
     let dir = d.path();
-    let file = dir.join("tests/bad.proof");
+    let file = dir.join("tests/bad.gilt");
     fs::write(&file, "test bad { false }").unwrap();
-    assert!(run(dir, "test --list", 0).contains("tests/bad.proof::bad"));
+    assert!(run(dir, "test --list", 0).contains("tests/bad.gilt::bad"));
     json(dir, "test --filter absent", 1);
     let lines = run(dir, "test --jsonl", 1)
         .lines()
@@ -620,7 +620,7 @@ fn named_examples_and_stale_failures() {
     fs::write(&file, "test bad { true }").unwrap();
     assert!(run(dir, "test --failed --show-output", 0).contains("true"));
     fs::write(&file, "test bad { false }").unwrap();
-    json(dir, "test --exact tests/bad.proof::bad", 1);
+    json(dir, "test --exact tests/bad.gilt::bad", 1);
     fs::remove_file(file).unwrap();
     assert!(run(dir, "test --failed", 1).contains("removed"));
 }
@@ -1333,9 +1333,9 @@ fn packet_length_literals_obey_their_executable_context() {
         ),
         ("test default { 256 == 256 }", "256", "u8", "255"),
     ] {
-        fs::write(d.path().join("size.proof"), source).unwrap();
+        fs::write(d.path().join("size.gilt"), source).unwrap();
         let report: Value =
-            serde_json::from_str(&run(d.path(), "check size.proof --json", 1)).unwrap();
+            serde_json::from_str(&run(d.path(), "check size.gilt --json", 1)).unwrap();
         let error = &report["diagnostics"][0];
         assert_eq!(error["code"], "type");
         let start = error["start"].as_u64().unwrap() as usize;

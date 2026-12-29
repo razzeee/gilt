@@ -44,4 +44,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("proof", type=Path)
     with tempfile.TemporaryDirectory() as work:
-        measure(parser.parse_args().proof.resolve(), Path(work) / "policy.proof")
+        measure(parser.parse_args().gilt.resolve(), Path(work) / "policy.gilt")

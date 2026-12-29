@@ -186,11 +186,11 @@ fn workspace_rename_previews_one_transaction_for_the_open_revisions() {
     let manifest = root.join("modules.json");
     fs::write(
         &manifest,
-        r#"[{"file":"a.gilt"},{"file":"b.proof","imports":[0]}]"#,
+        r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
     )
     .unwrap();
     let a = format!("file://{}/a.gilt", root.display());
-    let b = format!("file://{}/b.proof", root.display());
+    let b = format!("file://{}/b.gilt", root.display());
     let provider = "fn f()->bool{true}";
     let caller = "fn g()->bool ensures f(); {f()}";
     let updated = "fn g()->bool{ f()}";
@@ -250,7 +250,7 @@ fn workspace_rename_previews_one_transaction_for_the_open_revisions() {
     assert_eq!(buffers[0].1, "fn ready()->bool{true}");
     assert_eq!(buffers[1].1, "fn g()->bool{ ready()}");
     fs::write(root.join("a.gilt"), &buffers[0].1).unwrap();
-    fs::write(root.join("b.proof"), &buffers[1].1).unwrap();
+    fs::write(root.join("b.gilt"), &buffers[1].1).unwrap();
     let check = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
         .arg("workspace")
         .arg(manifest)
@@ -326,12 +326,12 @@ fn definition_tracks_the_open_provider_then_returns_to_disk() {
     let root = dir.path();
     fs::write(
         root.join("modules.json"),
-        r#"[{"file":"a file.proof"},{"file":"b.gilt","imports":[0]}]"#,
+        r#"[{"file":"a file.gilt"},{"file":"b.gilt","imports":[0]}]"#,
     )
     .unwrap();
     let saved = "fn id(x:bool)->bool{x}";
-    fs::write(root.join("a file.proof"), saved).unwrap();
-    let provider = format!("file://{}/a%20file.proof", root.display());
+    fs::write(root.join("a file.gilt"), saved).unwrap();
+    let provider = format!("file://{}/a%20file.gilt", root.display());
     let caller = format!("file://{}/b.gilt", root.display());
     let definition = |id: i32| json!({"method":"textDocument/definition","id":id,"params":{"textDocument":{"uri":caller},"position":{"line":0,"character":16}}});
     let results = request([

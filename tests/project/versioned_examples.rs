@@ -5,20 +5,20 @@ fn standalone_examples_keep_legacy_enumeration_opt_in_for_v2() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
     fs::write(
-        dir.join("id.proof"),
+        dir.join("id.gilt"),
         "fn id(x:u8)->u8 ensures result == x; { 0 } test zero { id(0)==0 }",
     )
     .unwrap();
     fs::write(dir.join("cases.gilt"), "test one { id(1)==1 }").unwrap();
-    run(dir, "test id.proof", 1);
-    run(dir, "exhaustive id.proof", 1);
-    json(dir, "--cli-version 2 test id.proof", 0);
-    let args = "--cli-version 2 test id.proof --examples cases.gilt";
+    run(dir, "test id.gilt", 1);
+    run(dir, "exhaustive id.gilt", 1);
+    json(dir, "--cli-version 2 test id.gilt", 0);
+    let args = "--cli-version 2 test id.gilt --examples cases.gilt";
     let text = run(dir, args, 1);
     assert!(text.contains("failed  test  cases.gilt::one"));
     assert!(text.contains("postcondition of `id` does not hold"));
     assert!(text.contains("id(1)==1"));
-    json(dir, "--cli-version 2 test id.proof --examples id.proof", 2);
+    json(dir, "--cli-version 2 test id.gilt --examples id.gilt", 2);
     let project = project();
     let invalid = json(
         project.path(),
@@ -57,7 +57,7 @@ fn selected_examples_run_without_enumeration_or_baselines() {
 fn examples_report_both_failures_and_counts_at_either_scope() {
     let d = project();
     let dir = d.path();
-    fs::write(dir.join("src/other.proof"), "test other { true }").unwrap();
+    fs::write(dir.join("src/other.gilt"), "test other { true }").unwrap();
     fs::write(
         dir.join("src/main.gilt"),
         "fn matches_byte(x:u8)->bool { x == 6 } test seven { matches_byte(7) }",
@@ -73,7 +73,7 @@ fn examples_report_both_failures_and_counts_at_either_scope() {
         assert_stream(dir, args, 1, &report);
         assert!(human.contains(&format!("scope  {scope}")));
         assert!(human.contains("policy  examples"));
-        assert_eq!(human.contains("src/other.proof"), scope == "project");
+        assert_eq!(human.contains("src/other.gilt"), scope == "project");
         for (kind, selected, failed) in [("source", total, 1), ("independent", 3, 2)] {
             let summary = rows
                 .iter()

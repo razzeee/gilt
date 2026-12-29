@@ -149,7 +149,7 @@ describe checks on files. The [workflow benchmark](../src/workflow.rs#L49-L70)
 already replaces named function bodies in memory. An agent could use that
 operation to inspect a proposed edit while keeping a working file intact.
 
-**First change.** Try a preview command for one `.proof` body. Take the
+**First change.** Try a preview command for one `.gilt` body. Take the
 function name, replacement expression and expected source hash. Reject stale
 input. Parse and type-check the whole candidate and compare it with the
 trusted baseline. Return the proposed diff and diagnostics with ranges

@@ -1,6 +1,6 @@
 ---
 name: gilt
-description: Use when writing or repairing gilt .gilt, .proof or .vts files, previewing edits, interpreting counterexamples, or checking protected contracts and compiled outputs with gilt or gilt-web.
+description: Use when writing or repairing gilt .gilt or .vts files, previewing edits, interpreting counterexamples, or checking protected contracts and compiled outputs with gilt or gilt-web.
 ---
 
 # Change a verified program
@@ -40,15 +40,15 @@ In the compiler checkout, run `bootstrap/gilt bootstrap first` and
 `first/gilt-driver rebuild second` with GCC and Z3 on GNU/Linux. Use new output
 directories. The seed script only accepts `bootstrap`. Every stage uses
 `gilt-driver` and contains no `gilt` script. Run
-`second/gilt-driver prove examples/transfer.proof --baseline
+`second/gilt-driver prove examples/transfer.gilt --baseline
 examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
-needs Node. `second/gilt-driver samples examples/transfer.proof` runs the seven
+needs Node. `second/gilt-driver samples examples/transfer.gilt` runs the seven
 named examples without Node, Z3 or external compilers.
 `second/gilt-driver baseline SOURCE --out NEW.json` proves the source
 with Z3 before creating the file. Review the contracts independently
 before trusting them. Keep that file fixed while editing the candidate.
-Use `second/gilt-driver prove examples/transfer.proof --baseline
+Use `second/gilt-driver prove examples/transfer.gilt --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
 The driver replays each counterexample before reporting it. A failed
 proof exits 1, including solver errors and `unknown` answers. Treat
@@ -69,7 +69,7 @@ Compile `app/program.c` with `-DGILT_LIBRARY` to link a C caller. Pass a
 borrowed `gilt_utf8`, a `uint64_t` start and count in scalars, and an empty
 `gilt_utf8 *` output to `gilt_c_v1_label`. Release the owned result with
 `gilt_utf8_release`. Only the C backend supports installed label builds.
-For a native C executable, run `second/gilt-driver build examples/transfer.proof
+For a native C executable, run `second/gilt-driver build examples/transfer.gilt
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 `app/build.json` together after proof and startup. Use a new directory.
@@ -121,7 +121,7 @@ production gilt binary. Use `--backend direct --require-translation-validation`
 to check all 256 inputs of a total single-argument `u8` function returning
 `u8` or `bool`. Read `protocol` and `translation_trust` in the artifact.
 `execution` stays `not-run`. The checker simulates one request per process.
-`second/gilt-driver fmt examples/transfer.proof --check` checks the
+`second/gilt-driver fmt examples/transfer.gilt --check` checks the
 file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver init demo` creates an edition 1 project.
 `second/gilt-driver check demo --jsonl` checks its source types. For a single
@@ -142,7 +142,7 @@ Selectors and `--jsonl` run project examples only.
 The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt-driver check --json`
 to check each source separately. With `--jsonl`, require a final summary
-with exit 0. Use `second/gilt-driver check examples/transfer.proof --edition 1`
+with exit 0. Use `second/gilt-driver check examples/transfer.gilt --edition 1`
 to check one file. These checks cover types only. Use `gilt test --list`
 to find `path::name` IDs. Select candidate tests with `--exact ID` or
 `--filter TEXT`. The installed stage also runs separate `verify.examples`
@@ -168,7 +168,7 @@ trusted examples and all verified sources.
 Project builds also accept `--trusted-ref REF`.
 Use the Cargo build for other project commands and loop proofs.
 
-Use `second/gilt-driver prove examples/broken.proof --json` to inspect a failure.
+Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read
 `counterexample` values as decimal strings keyed by parameter name. Check
@@ -187,7 +187,7 @@ there. Both `build` and `runtime` find `sha256sum` via `_CS_PATH`. Standalone
 With that stage and Z3, build into a new directory and check a debit:
 
 ```sh
-second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json \
+second/gilt-driver build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --backend direct --out direct-transfer
 printf '1 100 20 30 1\n' | direct-transfer/program
 ```
@@ -202,7 +202,7 @@ Check the installed compiler with `gilt --version`. Start a project with
 `gilt init DIRECTORY`. Run commands inside that directory.
 `gilt help --json` lists project options. The nearest `gilt.json` up to
 the Git root defines edition 1. Its `sources` and `benchmarks` list
-relative paths. Each `.gilt` or `.proof` file is a separate pure program.
+relative paths. Each `.gilt` file is a separate pure program.
 Use `gilt workspace` for modules with imports.
 
 - `gilt check` checks types. `gilt test` runs examples. Neither proves
@@ -305,7 +305,7 @@ describe implementation steps, justify a workaround or suppress a diagnostic.
 Express requirements as contracts and examples as executable `test` cases.
 
 Run `gilt lint FILE... --deny-implementation-comments --changed-since HEAD`
-before committing `.gilt` or `.proof` changes. Use the original base revision
+before committing `.gilt` changes. Use the original base revision
 after committing. Omit the revision to check entire files. The check compares
 comment text and counts per file. It cannot infer authorship or judge prose.
 Review new documentation for public relevance. This mode checks comments
@@ -348,7 +348,7 @@ precondition admits 49,152 of 65,536 pairs. Adding 1 to -128 gives -127.
 The guard excludes -128 plus -1. The contract can compute -129, but
 the body must stay within the signed byte range.
 
-In `.gilt` and `.proof` files, `gilt fmt` shortens `uint16`, `int8`,
+In `.gilt` files, `gilt fmt` shortens `uint16`, `int8`,
 `float32` and `float64` to `u16`, `i8`, `f32` and `f64` when those
 names are free in the type scope. It keeps identifiers and `string`
 unchanged. Hover over the type to see its range, precision or text
@@ -719,7 +719,7 @@ string part = slice;
 ```
 
 ```sh
-gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --target web --view bindings.gilt --out app
 node --input-type=module -e 'import {join,same} from "./app/program.mjs";
   console.log(same(join("e", "\u0301\0🦊"), "e\u0301\0🦊"))'
@@ -892,7 +892,7 @@ parameters. Send the full text with an increasing version on each edit.
 Formatting uses the same subset as `second/gilt-driver fmt`. Use the Cargo
 compiler for the other editor commands below.
 
-Start `gilt lsp` over stdio for `.gilt` and `.proof`. Send full documents
+Start `gilt lsp` over stdio for `.gilt`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
 is UTF-16. Use definition and references for parameters, match bindings,
 runtime locals and direct imports in `modules.json`. Edition 1 sources
@@ -1313,9 +1313,8 @@ other implementations untested.
 
 ## Preview a body change
 
-Use `.gilt` for new scalar programs. Existing `.proof` files use the same
-syntax. Hash the exact revision you read. Supply one
-expression per `--body`. For example, if `le` must return `x <= y`, run:
+Hash the exact revision you read. Supply one expression per `--body`.
+For example, if `le` must return `x <= y`, run:
 
 ```sh
 sha=$(sha256sum policy.gilt | cut -d' ' -f1)
@@ -1377,7 +1376,7 @@ in those expressions. The installed standalone runtime accepts fixed `u64` array
 on both backends. It rejects `bytes`, `slice` and `budget`. Its `--verify`
 mode excludes growing tables, unannotated loops, quantified invariants,
 file input and string arguments.
-These limits apply to both `.gilt` and `.proof`.
+These limits apply to `.gilt` files.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
 --backend c --out inventory` with the Cargo compiler. Declare a record
@@ -1478,7 +1477,7 @@ Runtime checks remain.
   also proves the reverse. Review any other outcome. Check protected
   dependencies, the implementation and callers separately. This command
   leaves exact baseline checks unchanged.
-- For `.gilt` or `.proof`, run `gilt prove FILE --baseline TRUSTED.json --json` with
+- For `.gilt`, run `gilt prove FILE --baseline TRUSTED.json --json` with
   Z3. Without a trusted baseline, omit `--baseline` and report that the
   proof covers only the current contracts.
 - To protect helpers called by contracts, run `gilt baseline FILE

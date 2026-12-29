@@ -46,7 +46,7 @@ fn atomic_publication_preserves_existing_files() {
 #[test]
 #[ignore = "requires Z3; CI runs with --include-ignored"]
 fn independent_chunks_merge_and_conflicting_or_stale_chunks_do_not() {
-    let base = include_str!("../examples/transfer.proof");
+    let base = include_str!("../examples/transfer.gilt");
     let protected = include_str!("../examples/transfer.contracts.json");
     let debit = replace(
         base,
@@ -197,7 +197,7 @@ fn admission_depends_on_concrete_precondition_helpers() {
 #[test]
 #[ignore = "requires Z3; CI runs with --include-ignored"]
 fn recovery_model_proves_idempotence_and_rejects_double_apply() {
-    let source = include_str!("../examples/recovery.proof");
+    let source = include_str!("../examples/recovery.gilt");
     let mut verifier = Verifier::new(&symbolic::solver_path());
     let protected = Some(include_str!("../examples/recovery.contracts.json"));
     let good = verifier.prove(source, protected);
@@ -233,7 +233,7 @@ fn recovery_model_proves_idempotence_and_rejects_double_apply() {
 #[ignore = "requires Z3; CI runs with --include-ignored"]
 fn workflow_benchmark_reproduces_detection_and_cache_savings() {
     let report = gilt::workflow::benchmark(
-        std::path::Path::new("benchmarks/changes.json"),
+        std::path::Path::new("benchmarks/changes.gilt.json"),
         1,
         &symbolic::solver_path(),
     )

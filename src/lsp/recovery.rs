@@ -162,7 +162,7 @@ fn union_signatures_and_matches_preserve_symbols() {
 #[test]
 fn incomplete_contract_preserves_neighbors_across_edits() {
     let mut index = Index::new().unwrap();
-    let source = include_str!("../../examples/transfer.proof");
+    let source = include_str!("../../examples/transfer.gilt");
     let broken = source.replacen("else { sender });", "else { sender })", 1);
     assert!(crate::syntax::parse(&broken).is_err());
     index.update("file", None, source);

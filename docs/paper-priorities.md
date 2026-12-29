@@ -32,7 +32,7 @@ gave median proof times of 449.32 and 443.62 ms. The saved queries matched
 byte for byte across the memory change. Transfer showed little difference
 at 5,306 and 5,294 KiB. These figures exclude solver memory.
 
-Run `python3 scripts/compare_solvers.py examples/transfer.proof --rounds 4`
+Run `python3 scripts/compare_solvers.py examples/transfer.gilt --rounds 4`
 with gilt, Z3 and cvc5 on `PATH`. The [script](../scripts/compare_solvers.py)
 checks query hashes, removes the Z3 timeout option from both copies and
 sets five-second limits on the command line. Each query starts a new process.
