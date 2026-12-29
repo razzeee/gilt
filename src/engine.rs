@@ -108,6 +108,12 @@ fn infer(
         (expected != actual && expected.is_integer() && actual.is_integer()).then(|| {
             let min = expected.minimum();
             let max = expected.maximum().unwrap();
+            let shadowed = |name: &str| {
+                program.records.iter().any(|r| r.name == name)
+                    || program.enums.iter().any(|e| e.name == name)
+            };
+            let expected = expected.name_with(program.records, program.enums, shadowed);
+            let actual = actual.name_with(program.records, program.enums, shadowed);
             error(
                 value,
                 "type",

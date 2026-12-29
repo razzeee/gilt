@@ -12,6 +12,19 @@ fn widening_before_addition_preserves_every_mixed_byte_sum() {
     let report = gilt::check(source, false);
     assert_eq!(report.status, "passed", "{report:?}");
     assert_eq!(report.functions[0].admitted_inputs, 65536);
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    for a in i8::MIN..=i8::MAX {
+        for b in u8::MIN..=u8::MAX {
+            let mut env = engine::Env::from([
+                ("a".into(), engine::Value::Number(a.into())),
+                ("b".into(), engine::Value::Number(b.into())),
+            ]);
+            let sum = engine::execute(&program.functions[0], &mut env, &program).unwrap();
+            let expected = i16::from(a) + i16::from(b);
+            assert_eq!(sum, engine::Value::Number(expected.into()), "{a} + {b}");
+        }
+    }
 
     let faulty = source.replace("convert<i16>(b)", "convert<i16>(convert<i8>(b))");
     let report = gilt::check(&faulty, false);
@@ -36,10 +49,10 @@ fn widening_preserves_values_and_nested_failures_replay_in_evaluation_order() {
     ] {
         let report = verifier.prove(wide, None).report;
         assert_eq!(report.status, "passed", "{report:?}");
-        for (x, failing) in [
-            (-9223372036854775808_i64, "convert<u8>(x)"),
-            (128, "convert<i8>(byte_value(convert<u8>(x)))"),
-            (256, "convert<u8>(x)"),
+        for (x, failing, range) in [
+            (i64::MIN, "convert<u8>(x)", "0..=255"),
+            (128, "convert<i8>(byte_value(convert<u8>(x)))", "-128..=127"),
+            (256, "convert<u8>(x)", "0..=255"),
         ] {
             let source = format!("fn read(x: i64) -> i8
                 requires (x >= 0 && x <= 127) || x == {x};
@@ -69,6 +82,11 @@ fn widening_preserves_values_and_nested_failures_replay_in_evaluation_order() {
                 assert_eq!(d.code, "conversion-range");
                 assert_eq!(&faulty[d.start..d.end], failing);
                 assert!(d.message.contains(&x.to_string()));
+                assert!(d.message.contains(range), "{d:?}");
+                assert!(
+                    d.message.contains("check the range before converting"),
+                    "{d:?}"
+                );
             }
         }
     }
@@ -145,6 +163,23 @@ fn boolean_conversions_name_the_operand_and_destination() {
             error.message.contains(&format!("`{from}` to `{to}`")),
             "{error:?}"
         );
+    }
+}
+
+#[test]
+fn suggested_conversion_still_targets_the_integer_when_u16_is_shadowed() {
+    for declaration in ["record u16 { v: bool }", "enum u16 { Small, Large }"] {
+        let mut source = format!("{declaration} fn f(x: u8) -> uint16 {{ x }}");
+        let report = gilt::examples(&source);
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "type");
+        assert_eq!(&source[error.start..error.end], "x");
+        let repair = "convert<uint16>(value)";
+        assert!(error.message.contains(repair), "{error:?}");
+        source.replace_range(error.start..error.end, &repair.replace("value", "x"));
+        let report = gilt::check(&source, false);
+        assert_eq!(report.status, "passed", "{report:?}");
+        assert_eq!(report.functions[0].admitted_inputs, 256);
     }
 }
 
