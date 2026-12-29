@@ -952,21 +952,25 @@ fn signed_native_c_builds() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let source = "fn widen(x: i8) -> i64 ensures result == x; { convert<i64>(x) }";
-    fs::write(dir.join("read.gilt"), source).unwrap();
     fs::write(
         dir.join("reviewed.gilt"),
-        "fn widen(x: i8) -> i64 ensures result == x; { 0 }",
+        "fn widen(x: i8) -> i64 ensures result == x; { convert<i64>(convert<i16>(x)) }",
     )
     .unwrap();
+    run(dir, "baseline reviewed.gilt --out trusted.json", 0);
+    let faulty = source.replace("convert<i64>(x)", "0");
     for (kind, path) in [("exe", "program"), ("sharedlib", "libprogram.so")] {
-        let report: Value = serde_json::from_str(&run(
-            dir,
-            &format!(
-                "build read.gilt --baseline reviewed.gilt --backend c --emit {kind} --out {kind}"
-            ),
-            0,
-        ))
-        .unwrap();
+        let args = format!(
+            "build read.gilt --baseline trusted.json --backend c --emit {kind} --out {kind}"
+        );
+        fs::write(dir.join("read.gilt"), &faulty).unwrap();
+        let failure: Value = serde_json::from_str(&run(dir, &args, 1)).unwrap();
+        assert_eq!(failure["diagnostics"][0]["code"], "postcondition");
+        assert_eq!(failure["functions"][0]["counterexample_replayed"], true);
+        assert!(!dir.join(kind).exists());
+
+        fs::write(dir.join("read.gilt"), source).unwrap();
+        let report: Value = serde_json::from_str(&run(dir, &args, 0)).unwrap();
         assert_eq!(report["source_proof"]["status"], "passed");
         assert_eq!(report["artifacts"][0]["backend"], "c");
         assert!(dir.join(kind).join(path).is_file());

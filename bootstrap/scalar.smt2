@@ -1,6 +1,11 @@
 (set-logic ALL)
 (set-option :timeout 5000)
-(declare-datatypes () ((R (mk (val Int) (safe Bool) (defined Bool) (admitted Bool) (given Bool)))))
+(declare-datatypes () ((R (make (val Int) (safe Bool) (defined Bool) (admitted Bool) (given Bool)
+                                (octets Int) (origin Int) (text (Seq Int))))))
+(define-fun emptyText () (Seq Int) (as seq.empty (Seq Int)))
+(define-fun mk ((v Int) (s Bool) (d Bool) (a Bool) (g Bool)) R (make v s d a g 0 0 emptyText))
+(define-fun keep ((r R) (s Bool) (d Bool) (a Bool) (g Bool)) R
+  (make (val r) s d a g (octets r) (origin r) (text r)))
 (define-fun num ((v Int)) R (mk v true true true true))
 (define-fun invalid () R (mk 0 false false false true))
 (define-fun truth ((x R)) Bool (= 1 (val x)))
@@ -9,13 +14,13 @@
 (define-fun unpack ((x R)) R (num (div (val x) 2)))
 (define-fun first ((x R)) Bool (= (mod (val x) 2) 0))
 (define-fun within ((x R) (a Int) (b Int)) Bool
-  (ite (= b 0) (inside x a) (and (safe x) (inside (unpack x) (ite (first x) a b)))))
+  (ite (= b 0) (inside x a) (ite (= b 4) (safe x) (and (safe x) (inside (unpack x) (ite (first x) a b))))))
 (define-fun pack ((tag Int) (m Int) (x R)) R
   (mk (+ (* (val x) 2) tag) (inside x m) true true (given x)))
 (define-fun inspect ((input R) (a R) (b R)) R
-  (let ((r (ite (first input) a b))) (mk (val r) (and (safe input) (safe r)) true true (and (given input) (given r)))))
+  (let ((r (ite (first input) a b))) (keep r (and (safe input) (safe r)) true true (and (given input) (given r)))))
 (define-fun finish ((domain Bool) (p R) (body R) (post R)) R
-  (mk (val body) (and domain (holds p) (safe body) (holds post))
+  (keep body (and domain (holds p) (safe body) (holds post))
       (and domain (safe p)) (and domain (holds p))
       (and (given p) (=> (and domain (holds p)) (and (given body) (given post))))))
 (define-fun assume ((a Int) (b Int) (domain Bool) (args Bool) (p R) (r R) (post R)) R
@@ -33,7 +38,40 @@
 (define-fun b9766 ((x R) (y R)) R (pred (and (truth x) (truth y)) (and (safe x) (=> (truth x) (safe y))) (facts x y)))
 (define-fun b31868 ((x R) (y R)) R (pred (or (truth x) (truth y)) (and (safe x) (=> (not (truth x)) (safe y))) (facts x y)))
 (define-fun b26982 ((p R) (x R) (y R)) R
-  (let ((r (ite (truth p) x y))) (mk (val r) (and (safe p) (safe r)) true true (facts p r))))
+  (let ((r (ite (truth p) x y))) (keep r (and (safe p) (safe r)) true true (facts p r))))
+(define-fun radix () Int 100000000000000000000)
+(define-fun scalars ((x Int)) Int (div (div x radix) 10))
+(define-fun firstWidth ((x Int)) Int (mod (div x radix) 10))
+(define-fun validText ((x Int)) Bool
+  (let ((n (scalars x)) (b (mod x radix)) (w (firstWidth x)))
+    (or (= x 0)
+        (and (> n 0) (<= 1 w) (<= w 4) (<= b 18446744073709551615)
+             (<= (- n 1) (- b w)) (<= (- b w) (* 4 (- n 1)))))))
+(define-fun label ((x Int) (id Int)) R
+  (make (scalars x) true true true true (mod x radix) (+ (* 10 id) (firstWidth x)) emptyText))
+(define-fun-rec utf8 ((s (Seq Int))) Int
+  (ite (= (seq.len s) 0) 0
+    (let ((c (seq.nth s 0)))
+      (+ (ite (< c 128) 1 (ite (< c 2048) 2 (ite (< c 65536) 3 4)))
+         (utf8 (seq.extract s 1 (- (seq.len s) 1)))))))
+(define-fun literal ((s (Seq Int))) R (make (seq.len s) true true true true (utf8 s) 0 s))
+(define-fun b258 ((x R)) R (mk (val x) (safe x) true true (given x)))
+(define-fun b259 ((x R)) R (mk (octets x) (safe x) true true (given x)))
+(declare-fun sliceBytes (Int Int Int) Int)
+(declare-fun sliceId (Int Int Int) Int)
+(define-fun b260 ((x R) (a R) (k R)) R
+  (let ((i (val a)) (n (val k)) (id (origin x)) (rest (- (val x) (val k))))
+    (let ((b (sliceBytes id i n)) (s (seq.extract (text x) i n))
+          (ok (and (safe x) (both a k) (<= 0 i) (<= 0 n) (<= (+ i n) (val x))))
+          (lo (- (octets x) (* 4 rest))) (hi (- (octets x) rest)))
+      (make n ok true true (and (given x) (facts a k))
+        (ite (= id 0) (utf8 s)
+          (ite (and (> id 0) (= i 0) (= n 1)) (mod id 10)
+            (ite (and (<= n b) (<= b (* 4 n)) (<= lo b) (<= b hi)) b (ite (> lo n) lo n))))
+        (ite (= id 0) 0 (- (- 1) (abs (sliceId id i n)))) s))))
+(define-fun b261 ((x R) (y R)) R (pred (= (text x) (text y)) (both x y) (facts x y)))
+(define-fun b262 ((x R) (y R)) R (b33 (b261 x y)))
+(define-fun b263 ((x R) (y R)) R (literal (seq.++ (text x) (text y))))
 (define-fun b15677 ((x R) (y R)) R (pred (= (val x) (val y)) (both x y) (facts x y)))
 (define-fun b8509 ((x R) (y R)) R (pred (distinct (val x) (val y)) (both x y) (facts x y)))
 (define-fun b60 ((x R) (y R)) R (pred (< (val x) (val y)) (both x y) (facts x y)))
