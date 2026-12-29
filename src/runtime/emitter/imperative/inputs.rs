@@ -50,7 +50,7 @@ impl Inputs {
             Expr::Call(_, i, _)
             | Expr::Index(_, i, _)
             | Expr::BufferIndex(_, i)
-            | Expr::Offset(i, _) => self.arguments(source, i),
+            | Expr::Offset(i, ..) => self.arguments(source, i),
             Expr::Binary(_, a, b) => {
                 let mut args = self.arguments(source, a)?;
                 args.extend(self.arguments(source, b)?);

@@ -4,7 +4,7 @@ use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 pub(super) fn validate(p: &Program) -> Result<(), String> {
-    p.reject_f32("Wasm export").map_err(|d| d.message)?;
+    p.reject_floats("Wasm export").map_err(|d| d.message)?;
     if p.first_string.is_some() {
         for f in &p.functions {
             if matches!(f.name.as_str(), "memory" | "gilt_release") {

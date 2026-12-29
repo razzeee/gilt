@@ -6,7 +6,7 @@
 
 **Blocked by:** 29: Execute IEEE single-precision arithmetic
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Adding one to 2²⁴ changes the binary64 value while adding one to 2⁵³ rounds back under ties to even.
-- [ ] Both f64 spellings agree. Reject implicit mixed precision and preserve negative zero and subnormals.
+- [x] Adding one to 2²⁴ changes the binary64 value while adding one to 2⁵³ rounds back under ties to even.
+- [x] Both f64 spellings agree. Reject implicit mixed precision and preserve negative zero and subnormals.

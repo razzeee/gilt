@@ -37,6 +37,22 @@ fn runtime_modules_reject_contracts_without_publication() {
 }
 
 #[test]
+fn wasm_counts_both_parameter_slots_of_each_option() {
+    let params = (0..500)
+        .map(|i| format!("x{i}:Option<u8>,"))
+        .collect::<String>();
+    let source = format!("fn wide({params}y:bool)->bool {{y}}");
+    let temp = tempfile::tempdir().unwrap();
+    let failed = build(temp.path(), &source, "modules");
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("exceeds 1000 parameter slots"),
+        "{failed:?}"
+    );
+    assert!(!temp.path().join("modules").exists());
+}
+
+#[test]
 fn oversized_record_exports_fail_before_module_creation() {
     let mut source = String::from("record Row0 { n: u64 }\n");
     for i in 1..=10 {

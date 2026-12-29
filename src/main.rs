@@ -587,6 +587,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "  gilt runtime <source> --emit module --out <new-directory>  JavaScript and Wasm, runtime checks only"
         );
         println!(
+            "  std.v1.file requires the native C runtime. Use build --target web --view FILE for a pure policy with JSON bindings."
+        );
+        println!(
             "  gilt contract-quality <file> [--strict] [--json]  Check result existence, uniqueness and input influence with Z3"
         );
         println!(
@@ -712,7 +715,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             let program = match syntax::parse(&source).and_then(|mut p| {
                 engine::typecheck(&mut p)?;
                 if kind == "module" {
-                    p.reject_f32(kind)?;
+                    p.reject_floats(kind)?;
                     p.reject_strings(kind)?;
                 } else {
                     p.reject_uncompiled_integers(kind)?;

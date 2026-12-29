@@ -171,7 +171,7 @@ fn expression(e: &Expr, checked: bool, budget: &str) -> String {
                 negated
             }
         }
-        Kind::Decimal(..) => unreachable!("f32 cannot be exported"),
+        Kind::Decimal(..) => unreachable!("floats cannot be exported"),
         Kind::String(s) => serde_json::to_string(s).unwrap(),
         Kind::Slice(input, start, count) => {
             format!(
@@ -244,7 +244,7 @@ pub fn emit(program: &Program) -> Result<String, Diagnostic> {
 }
 
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
-    program.reject_f32("JavaScript export")?;
+    program.reject_floats("JavaScript export")?;
     let _emit = crate::profile::span("web.emit");
     let mut out = String::new();
     values::helpers(program, &mut out);

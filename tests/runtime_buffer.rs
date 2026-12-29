@@ -19,12 +19,8 @@ fn build_program(source: &str) -> tempfile::TempDir {
 const PACKET_READER: &str = include_str!("../examples/packet_reuse.gilt");
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-#[test]
-fn fixed_byte_stores_report_invalid_values_on_both_backends() {
-    let dir = build(
-        "bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
-        slice shared s=a[0,1] { emit(s[0]); }",
-    );
+fn build_both(source: &str) -> tempfile::TempDir {
+    let dir = build_program(source);
     let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir.path())
         .args([
@@ -38,6 +34,15 @@ fn fixed_byte_stores_report_invalid_values_on_both_backends() {
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
+    dir
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn fixed_byte_stores_report_invalid_values_on_both_backends() {
+    let source = "// café\nprogram { bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
+        slice shared s=a[0,1] { emit(s[0]); } }";
+    let dir = build_both(source);
     for backend in ["out", "direct"] {
         let run = |value| {
             Command::new(dir.path().join(backend).join("program"))
@@ -52,7 +57,39 @@ fn fixed_byte_stores_report_invalid_values_on_both_backends() {
         let invalid = run("256");
         assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
         assert!(invalid.stdout.is_empty());
-        assert_eq!(invalid.stderr, b"gilt: index out of range\n");
+        let at = source.find("a[0]=value").unwrap();
+        assert_eq!(
+            invalid.stderr,
+            format!("gilt: invalid byte 256 at offset {at}\n").as_bytes()
+        );
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn slice_writes_and_append_report_the_evaluated_byte_before_growth() {
+    let source = "program { budget(1); buffer b[1,1] {
+        slice s=b[0,1] { s[0]=arg(1)+1; }
+        append(b,arg(2)) {} else { print(0); }
+    } else { return; } }";
+    let dir = build_both(source);
+    for (args, site, value) in [
+        (["255", "0"], "s[0]=", 256),
+        (["0", "18446744073709551615"], "append(", u64::MAX),
+    ] {
+        let at = source.find(site).unwrap();
+        for backend in ["out", "direct"] {
+            let run = Command::new(dir.path().join(backend).join("program"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(2), "{run:?}");
+            assert!(run.stdout.is_empty());
+            assert_eq!(
+                run.stderr,
+                format!("gilt: invalid byte {value} at offset {at}\n").as_bytes()
+            );
+        }
     }
 }
 
@@ -118,7 +155,11 @@ fn packet_growth_matches_on_both_routes_and_failed_proofs_keep_output() {
         });
         assert_eq!(c.status.code(), Some(2));
         assert!(c.stdout.is_empty());
-        assert_eq!(c.stderr, b"gilt: index out of range\n");
+        let at = if first { 57 } else { 141 };
+        assert_eq!(
+            c.stderr,
+            format!("gilt: invalid byte 256 at offset {at}\n").as_bytes()
+        );
         assert_eq!(direct, c);
         let reply = copying_reply(first, [255, 1], [91, 8]);
         for padding in [0, 1, 2, 3, 5, 9, u64::MAX] {
@@ -846,17 +887,30 @@ int __wrap_clock_gettime(clockid_t id, struct timespec *out) {
 void *__real_calloc(size_t,size_t);
 void __real_free(void *);
 static unsigned attempts, allocations, releases;
+static void *live[8];
+static size_t used;
 void *__wrap_calloc(size_t n,size_t size) {
     if (++attempts == atoi(getenv("REFUSE"))) return NULL;
     void *p = __real_calloc(n,size);
-    if (p) allocations++;
+    if (p) {
+        if (used == sizeof live / sizeof *live) abort();
+        live[used++] = p;
+        allocations++;
+    }
     return p;
 }
 void __wrap_free(void *p) {
-    if (p) releases++;
+    if (p) {
+        size_t i = 0;
+        while (i < used && live[i] != p) i++;
+        if (i == used) abort();
+        live[i] = live[--used];
+        releases++;
+    }
     __real_free(p);
 }
 __attribute__((destructor)) static void report(void) {
+    if (used) abort();
     fprintf(stderr,"%u %u %u\n",attempts,allocations,releases);
 }
 #ifdef GILT_TASK_TRACE

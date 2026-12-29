@@ -246,6 +246,21 @@ fn flip(x: int64) -> i64
 negates every other input safely. Replace the body with `{ -x }` and run
 the proof again to see the overflow at -9223372036854775808.
 
+## Check double-precision rounding
+
+Save this as `double.gilt` and run `gilt samples double.gilt`:
+
+```gilt
+fn increment(x: float64) -> f64 { x + 1.0 }
+test exact { increment(16777216.0) == 16777217.0 }
+test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
+```
+
+Binary64 represents the first sum exactly. The second sum lies halfway
+between two representable values and rounds down to the even neighbor.
+`gilt fmt` shortens `float64` to `f64`. Mixing `f32` and `f64` in a sum
+is a type error. `gilt prove` does not support `f64`.
+
 ## Check single-precision rounding
 
 Save this as `reading.gilt` and run `gilt samples reading.gilt`:
@@ -867,13 +882,45 @@ copy you edit:
 cp tests/fixtures/label-slice.gilt candidate.gilt
 second/gilt prove candidate.gilt --baseline tests/fixtures/label-slice.gilt --json
 second/gilt samples candidate.gilt
+second/gilt build candidate.gilt --baseline tests/fixtures/label-slice.gilt --target native --out labels
 ```
 
 The proof checks that every admitted slice has the requested scalar count
 and fits in 32 UTF-8 bytes. It assumes enough memory for the result.
 The examples check concrete values, including an empty label and a slice
-containing an emoji. The standalone stage supports these strings in inline
-proofs and examples. It cannot build an executable for this policy.
+containing an emoji. The installed C backend runs the examples when it
+starts `labels/program`. To call the policy from C, compile the published
+source with `GILT_LIBRARY` to omit the example runner:
+
+```sh
+cat > caller.c <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+typedef struct { const uint8_t *data; uint64_t len; } gilt_utf8;
+int32_t gilt_c_v1_label(gilt_utf8, uint64_t, uint64_t, gilt_utf8 *);
+void gilt_utf8_release(gilt_utf8 *);
+
+int main(void) {
+    const uint8_t bytes[] = "a😀é";
+    gilt_utf8 input = {bytes, sizeof bytes - 1}, out = {0};
+    int status = gilt_c_v1_label(input, 1, 2, &out);
+    if (status) return status;
+    fwrite(out.data, 1, out.len, stdout);
+    gilt_utf8_release(&out);
+}
+EOF
+cc -std=c11 -DGILT_LIBRARY labels/program.c caller.c -o caller
+./caller
+```
+
+The caller prints `😀é`. Keep the input bytes readable until the call
+returns. Start and count use Unicode scalars. The returned bytes remain
+valid after you free the input. Release each successful result once.
+The output stays unchanged on failure. Status 1 means invalid arguments
+or malformed UTF-8, 2 means allocation failed or exceeded the 1 MiB call
+budget, and 3 means a precondition or slice bounds check failed.
+The installed stage exports string results with `string` and `u64`
+parameters. Use addition for arithmetic in label preconditions.
 
 To try an edition 1 project, use a new directory:
 
@@ -1623,6 +1670,29 @@ before publishing `program.mjs` and `build.json` together. The report
 records startup separately. The caller above runs after publication, so
 `execution` and `translation_validation` remain `not-run`.
 
+For Wasm, put `clang` with Wasm multivalue support, `wasm-ld` and Node.js
+on `PATH`. Both compilers reject functions with `requires` and exports
+with more than 1000 parameter slots. The installed driver also rejects
+`string` signatures that `gilt build --target wasm` accepts. It proves
+the source and uses Node's `WebAssembly.validate` to check the linked
+module before publishing `program.wasm` and `build.json`. Validation
+does not run the module. Check the exports in a separate host:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target wasm --out wasm-app --json
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const {instance} = await WebAssembly.instantiate(readFileSync('wasm-app/program.wasm'));
+assert.equal(instance.exports.can_transfer(10n, 0n, 10n, 1), 1);
+assert.equal(instance.exports.can_transfer(10n, 0n, 11n, 1), 0);
+JS
+```
+
+These calls check the balance limit and one amount above it. The build
+report records `startup`, `execution` and `translation_validation` as
+`not-run`. The host calls leave that report unchanged.
+
 On Linux x86-64, use `--backend direct` to build without a C compiler or
 linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
 
@@ -2112,6 +2182,17 @@ the four-byte limit. An empty file succeeds even with a limit of zero.
 The argument index must be a positive integer literal. A missing argument
 or path returns `missing`. A limit larger than the fixed byte array returns
 `size_limit` before the runtime opens the file.
+
+Run `gilt runtime config.gilt --emit module --out web-config` to check
+the target restriction. Expect `runtime-target` at `file.read` and no
+output directory. `gilt build --target web` also rejects native file
+calls. The editor checks imports without selecting a target. Removing
+`import std.v1.file;` makes `gilt lsp` flag the first file call.
+
+The `examples/reading` application shares a policy and JSON schemas
+between a browser and a native host. The browser supplies bytes to the
+policy adapter. Use the Cargo compiler for both builds because the
+installed self-hosted compiler lacks `--view`.
 
 The `file_read` service opens one regular file read-only, fills at most
 the requested number of bytes and checks for one extra byte at the limit.
@@ -2977,7 +3058,8 @@ pair/program 255 | od -An -tu1
 
 The output shows `0 255`. An index outside the array, a byte assignment
 above 255 or an `emit` argument above 255 causes exit status 2. Passing
-`256` here fails before the program writes either byte.
+`256` here fails before the program writes either byte. The error reports
+the value and the byte offset where the assignment starts.
 
 ### Read a file without GCC
 

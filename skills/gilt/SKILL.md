@@ -40,7 +40,13 @@ and `second/gilt samples tests/fixtures/label-slice.gilt`. The installed
 stage checks scalar bounds and UTF-8 byte lengths in inline proofs with a
 reviewed source. It supports content comparisons in named examples only.
 Slice preconditions can inspect the first scalar of an input. Calls in
-preconditions, modular proofs and builds are unsupported for string programs.
+preconditions and modular proofs are unsupported for string programs.
+Build a copy of the label policy with `second/gilt build candidate.gilt
+--baseline tests/fixtures/label-slice.gilt --target native --out app`.
+Compile `app/program.c` with `-DGILT_LIBRARY` to link a C caller. Pass a
+borrowed `gilt_utf8`, a `uint64_t` start and count in scalars, and an empty
+`gilt_utf8 *` output to `gilt_c_v1_label`. Release the owned result with
+`gilt_utf8_release`. Only the C backend supports installed label builds.
 For a native C executable, run `second/gilt-driver build examples/transfer.proof
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
@@ -54,6 +60,13 @@ examples before publication. Import `web-app/program.mjs` in a separate
 caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
 and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
 with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
+For total functions without `requires`, use `second/gilt-driver build
+FILE --baseline REVIEWED --target wasm --out wasm-app`. Put `clang`,
+`wasm-ld` and Node.js on `PATH`. The installed driver rejects `string`
+signatures. It uses `WebAssembly.validate` before publication.
+Instantiate `wasm-app/program.wasm` separately.
+Pass `bool`, `u8` and `u16` as `i32` and `u64` as `i64`. Pass tagged
+values as two arguments. The driver reports startup as `not-run`.
 For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
 REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
 The direct backend accepts `u8` or `bool` identities and literals of the
@@ -262,6 +275,19 @@ Use `gilt verify --reviewed-comments REF` or `gilt lint --reviewed-comments REF`
 to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
+
+## Check a double-precision reading
+
+Use `f64` or `float64` in pure signatures. Run `gilt samples reading.gilt`:
+
+```gilt
+fn increment(x: f64) -> f64 { x + 1.0 }
+test exact { increment(16777216.0) == 16777217.0 }
+test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
+```
+
+Each operation rounds to binary64 with ties to even. Keep both operands
+at the same precision. `gilt prove` and exports do not support `f64`.
 
 ## Check a single-precision reading
 
@@ -820,6 +846,13 @@ selects the path. The call closes the file before returning. Use the first
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
 
+`std.v1.file` needs the native C runtime. The Cargo compiler reports
+`runtime-target` at the file call for `build --target web` and
+`runtime --emit module`. `gilt lsp` checks the import without choosing a
+target. For a browser, build the pure policy with `--target web --view`
+and pass the input bytes from JavaScript. See `examples/reading` for an
+offline comparison. The installed self-hosted compiler lacks `--view`.
+
 When compiling generated C, set `GILT_IO_HANDLES`, `GILT_IO_ALLOCATIONS`,
 `GILT_IO_PENDING_BYTES` or `GILT_IO_TRANSFERS` to cap file and HTTP requests.
 Each call reserves its resources until cleanup. HTTP reserves the sum of
@@ -1161,6 +1194,8 @@ owner releases storage on block exit or return. For an independent copy
 use `buffer other = copy(b) { other[0] = 1; } else { print("refused"); }`.
 After the last slice use, `reserve(b,3) {} else { return; }` makes room
 for three more bytes. `append(b,42) {} else { return; }` adds one byte.
+If an append or indexed write traps on a value above 255, use the reported
+byte offset to find the statement and check the reported value.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.

@@ -16,6 +16,7 @@ operator.gilt precedence.gilt punctuation.gilt lexer.proof identifier.proof
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
 driver.c driver.gilt projects.gilt imperative.gilt scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
+native_strings.h native_strings.c
 """.split()
 PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)

@@ -83,7 +83,7 @@ for origin in "${origins[@]}"; do
     if [[ $origin == checkout ]]; then
         source=$work/checkout
         mkdir "$source"
-        git -C "$repo" archive HEAD bootstrap src/runtime.c src/native_io.c examples/transfer.{proof,contracts.json} |
+        git -C "$repo" archive HEAD bootstrap src/runtime.c src/native_io.c src/native_strings.{h,c} examples/transfer.{proof,contracts.json} |
             tar -xf - -C "$source"
         mv "$source/examples/"transfer.* "$work/"
     fi
