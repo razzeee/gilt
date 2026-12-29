@@ -16,12 +16,15 @@ program {
     let number = 256;
     let string = 257;
     let identifier = 258;
+    let kw_inv = 259;
+    let kw_dec = 260;
     let size = 0;
     let review = arg_is(3,"review");
+    let expand = arg_is(3,"expand");
     let witness = arg_is(3,"witness");
     let prove = arg_is(3,"prove") || witness;
     let budget = 0;
-    if review == 0 && prove == 0 { budget = arg(3); }
+    if review == 0 && prove == 0 && expand == 0 { budget = arg(3); }
     let original[];
     let begin[];
     let end[];
@@ -69,10 +72,15 @@ program {
     let location[];
     let stack[];
     let current[];
+    let arrays[];
     let parent[];
     let test[];
     let alternative[];
     let inputs[];
+    let clause[];
+    let measure[];
+    let saved[];
+    let annotated = 0;
     let loaded = 0;
     tokens = 0;
     lines(1) {
@@ -173,7 +181,14 @@ program {
                     declared = pos;
                     binding[pos] = pos;
                 }
-                if binding[pos] == 0 {
+                if binding[pos] == 0 && width == 9 {
+                    let prefix = 0;
+                    k = begin[pos];
+                    while k < end[pos]-1 { prefix = prefix*256+byte(k); k = k+1; }
+                    if prefix == 7597139782324019566 && byte(k) == 116 { kind[pos] = kw_inv; }
+                    if prefix == 7234297719418876773 && byte(k) == 115 { kind[pos] = kw_dec; }
+                }
+                if binding[pos] == 0 && kind[pos] == identifier {
                     write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+width); write(": ");
                     k = begin[pos];
                     while k < end[pos] { emit(byte(k)); k = k+1; }
@@ -208,6 +223,13 @@ program {
         let argument_is = 218;
         let static_array = 219;
         let table = 220;
+        let entry = 221;
+        let assume = 222;
+        let preserved = 223;
+        let decrease = 224;
+        let havoc = 225;
+        let exit_loop = 226;
+        let clauses = 227;
         let repeat_until = 0;
         let count = 4;
         let slots = 0;
@@ -221,9 +243,25 @@ program {
             let op = kind[pos];
             let init = 0;
             let top = 0;
+            let label_offset = 0;
             if op == 125 {
                 let start = block[pos];
                 let loop = kind[start] == kw_while || kind[start] == kw_lines;
+                if measure[start] {
+                    let m = measure[start];
+                    label_offset = tokens*2;
+                    if prove { action[top] = exit_loop; left[top] = start*2+1; top = top+1; }
+                    else {
+                        action[top] = label; left[top] = start*2+1; top = top+1;
+                        action[top] = jump; left[top] = start*2; top = top+1;
+                    }
+                    action[top] = decrease; left[top] = m; top = top+1;
+                    action[top] = compare; left[top] = 2; top = top+1;
+                    action[top] = load; left[top] = saved[start]; top = top+1;
+                    action[top] = expression; left[top] = m+1; right[top] = clause[m]-1; top = top+1;
+                    if prove { action[top] = clauses; left[top] = clause[start]; right[top] = preserved; top = top+1; }
+                    loop = 0;
+                }
                 if loop {
                     words[count] = jump; words[count+1] = start*2;
                     count = count+2;
@@ -235,8 +273,10 @@ program {
                     block[close[pos+2]] = pos+1;
                     pos = pos+2;
                 }
-                words[count] = label; words[count+1] = start*2+1;
-                count = count+2;
+                if measure[start] == 0 {
+                    words[count] = label; words[count+1] = start*2+1;
+                    count = count+2;
+                }
                 if kind[start] == kw_lines {
                     words[count] = close_file;
                     count = count+2;
@@ -257,20 +297,52 @@ program {
                     pos = pos+5;
                 } else {
                     if op == kw_if || op == kw_while {
-                        if op == kw_while {
-                            assert(prove == 0);
-                            words[count] = label; words[count+1] = pos*2;
-                            count = count+2;
-                        }
-                        action[0] = if_false; left[0] = pos*2+1;
-                        action[1] = expression; left[1] = pos+1;
                         let start = pos;
-                        while pos < tokens && kind[pos] != 123 { pos = pos+1; }
+                        while pos < tokens && kind[pos] != 123 && kind[pos] != kw_inv { pos = pos+1; }
                         assert(pos < tokens);
+                        let guard_end = pos;
+                        if kind[pos] == kw_inv {
+                            assert(op == kw_while);
+                            annotated = 1;
+                            clause[start] = pos;
+                            while kind[pos] == kw_inv || kind[pos] == kw_dec {
+                                assert(measure[start] == 0);
+                                if kind[pos] == kw_dec { measure[start] = pos; }
+                                let first = pos;
+                                while pos < tokens && kind[pos] != 59 { pos = pos+1; }
+                                assert(pos < tokens);
+                                pos = pos+1;
+                                clause[first] = pos;
+                            }
+                            let m = measure[start];
+                            assert(m && kind[pos] == 123);
+                            saved[start] = slots;
+                            slots = slots+1;
+                            action[top] = store; left[top] = saved[start]; top = top+1;
+                            action[top] = expression; left[top] = m+1; right[top] = pos-1; top = top+1;
+                        }
+                        action[top] = if_false; left[top] = start*2+1; top = top+1;
+                        action[top] = expression; left[top] = start+1; right[top] = guard_end; top = top+1;
+                        if op == kw_while {
+                            if prove {
+                                assert(measure[start]);
+                                action[top] = clauses; left[top] = guard_end; right[top] = assume; top = top+1;
+                                let j = pos+1;
+                                while j < close[pos] {
+                                    if kind[j] == identifier && binding[j] < start &&
+                                       (kind[j+1] == 61 || (kind[j+1] == 91 && kind[close[j+1]+1] == 61)) {
+                                        action[top] = havoc; left[top] = binding[j]; top = top+1;
+                                    }
+                                    j = j+1;
+                                }
+                            } else {
+                                words[count] = label; words[count+1] = start*2;
+                                count = count+2;
+                            }
+                            if measure[start] { action[top] = clauses; left[top] = guard_end; right[top] = entry; top = top+1; }
+                        }
                         if op == kw_while && pos > repeat_until { repeat_until = close[pos]; }
                         block[close[pos]] = start;
-                        right[1] = pos;
-                        top = 2;
                         pos = pos+1;
                     } else {
                         if op == kw_print || op == kw_write || op == kw_emit || op == kw_assert {
@@ -420,7 +492,7 @@ program {
                                 left[top] = 0;
                                 if atom == identifier {
                                     assert(address[binding[a]] && kind[a+1] == 91);
-                                    action[top] = read_element; left[top] = address[binding[a]];
+                                    action[top] = read_element; left[top] = address[binding[a]]; right[top] = a;
                                 } else {
                                     assert(kind[a+1] == 40);
                                     assert(atom == kw_byte || atom == kw_arg || atom == kw_arg_is);
@@ -450,16 +522,16 @@ program {
                             words[count+2] = compare; words[count+3] = 4;
                             count = count+4;
                         }
-                        words[count] = if_false; words[count+1] = a*2;
+                        words[count] = if_false; words[count+1] = a*2+label_offset;
                         count = count+2;
                     }
                     if task == short_result {
                         words[count] = constant;
                         words[count+2] = compare; words[count+3] = 5;
-                        words[count+4] = jump; words[count+5] = a*2+1;
-                        words[count+6] = label; words[count+7] = a*2;
+                        words[count+4] = jump; words[count+5] = a*2+1+label_offset;
+                        words[count+6] = label; words[count+7] = a*2+label_offset;
                         words[count+8] = constant; words[count+9] = rank[a] == 1;
-                        words[count+10] = label; words[count+11] = a*2+1;
+                        words[count+10] = label; words[count+11] = a*2+1+label_offset;
                         count = count+12;
                     }
                     if task == text || task == argument_is {
@@ -475,11 +547,20 @@ program {
                         if task == text && b { words[count] = 10; }
                         count = count+b+n%2;
                     } else {
-                        if task > short_result {
+                        if task == clauses {
+                            if kind[clause[a]] == kw_inv {
+                                left[top] = clause[a]; top = top+1;
+                            }
+                            action[top] = b; left[top] = a; top = top+1;
+                            action[top] = expression; left[top] = a+1; right[top] = clause[a]-1; top = top+1;
+                        }
+                        if task > short_result && task != clauses {
                             if prove {
                                 location[count] = original[statement];
-                                if task >= 13 && task <= 17 { location[count] = original[b]; }
+                                if (task >= 13 && task <= 17) || task == read_element { location[count] = original[b]; }
+                                if task >= entry && task <= decrease { location[count] = original[a]; }
                             }
+                            if prove == 0 && (task == entry || task == decrease) { task = check; a = 0; }
                             words[count] = task; words[count+1] = a;
                             count = count+2;
                         }
@@ -488,6 +569,59 @@ program {
             }
         }
         assert(pos == tokens-1);
+        if expand && annotated {
+            pos = 0;
+            while pos < tokens {
+                let start = pos;
+                let tail = kind[pos] == 125;
+                if tail { start = block[pos]; }
+                if measure[start] {
+                    let m = measure[start];
+                    let first = clause[start];
+                    let last = clause[m]-1;
+                    if tail { first = m; }
+                    while first < last {
+                        if kind[first] == kw_inv { write("assert("); }
+                        if kind[first] == kw_dec {
+                            if tail { write("assert(("); }
+                            else {
+                                write("while ");
+                                let j = start+1;
+                                while j < clause[start] {
+                                    if kind[j] == identifier { write("v"); }
+                                    let k = begin[j];
+                                    while k < end[j] { emit(byte(k)); k = k+1; }
+                                    j = j+1;
+                                }
+                                write("{let rank"); write(start); write("=");
+                            }
+                        }
+                        let j = first+1;
+                        while j < clause[first]-1 {
+                            if kind[j] == identifier { write("v"); }
+                            let k = begin[j];
+                            while k < end[j] { emit(byte(k)); k = k+1; }
+                            j = j+1;
+                        }
+                        if kind[first] == kw_inv { write(")"); }
+                        if tail { write(")<rank"); write(start); write(")"); }
+                        write(";");
+                        if tail && first == m {
+                            first = clause[start];
+                            last = m;
+                            tail = 0;
+                        } else { first = clause[first]; }
+                    }
+                    if pos == start { pos = clause[m]; } else { write("}"); }
+                } else {
+                    if kind[pos] == identifier { write("v"); }
+                    let j = begin[pos];
+                    while j < end[pos] { emit(byte(j)); j = j+1; }
+                    write(" ");
+                }
+                pos = pos+1;
+            }
+        }
         if review {
             pos = 0;
             while pos < tokens {
@@ -514,11 +648,47 @@ program {
                 let lhs = 0;
                 let rhs = 0;
                 let binary = (code >= 13 && code <= 17) || code == compare;
-                if binary || code == store || code == argument || code == check || code == if_false || code == decimal || code == println || code == emit_byte {
+                let access = code == read_element || code == write_element;
+                let contract = code >= entry && code <= decrease;
+                if binary || access || contract || code == store || code == argument || code == check || code == if_false || code == decimal || code == println || code == emit_byte {
                     depth = depth-1;
                     rhs = stack[depth];
                 }
-                if binary { depth = depth-1; lhs = stack[depth]; }
+                if binary || code == write_element { depth = depth-1; lhs = stack[depth]; }
+                if code == read_element { lhs = rhs; }
+                if code == assume {
+                    write("(assert (=> p"); write(path); write(" (distinct v"); write(rhs); print(" 0)))");
+                }
+                if code == exit_loop {
+                    path = parent[operand];
+                    write("(assert (=> p"); write(path); write(" (= v"); write(test[operand]); print(" 0)))");
+                }
+                if code == havoc {
+                    let id = address[operand];
+                    if id {
+                        write("(declare-const h"); write(pc); print(" (Array Int Int))");
+                        write("(define-fun a"); write(pc); write(" () (Array Int Int) (ite p"); write(path);
+                        write(" h"); write(pc); write(" a"); write(arrays[id]); print("))");
+                        arrays[id] = pc;
+                    } else {
+                        let s = slot[operand];
+                        write("(declare-const h"); write(pc); print(" Int)");
+                        write("(assert (<= 0 h"); write(pc); print(" 18446744073709551615))");
+                        write("(define-fun v"); write(pc); write(" () Int (ite p"); write(path);
+                        write(" h"); write(pc); write(" v"); write(current[s]); print("))");
+                        current[s] = pc;
+                    }
+                }
+                if code == static_array || code == array {
+                    write("(define-fun a"); write(pc); print(" () (Array Int Int) ((as const (Array Int Int)) 0))");
+                    arrays[pc] = pc;
+                }
+                if code == write_element {
+                    write("(define-fun a"); write(pc); write(" () (Array Int Int) (ite p"); write(path);
+                    write(" (store a"); write(arrays[operand]); write(" v"); write(lhs); write(" v"); write(rhs);
+                    write(") a"); write(arrays[operand]); print("))");
+                    arrays[operand] = pc;
+                }
                 let merge = 0;
                 if code == if_false {
                     parent[operand] = path;
@@ -551,12 +721,15 @@ program {
                         rhs = stack[depth];
                     }
                 }
-                if binary || code == constant || code == load || code == argument || code == store || merge {
+                if binary || code == constant || code == load || code == argument || code == store || code == read_element || merge {
                     write("(declare-const v"); write(pc); print(" Int)");
                     write("(assert (= v"); write(pc); write(" ");
                     if code == constant { write(operand); }
                     if code == load { write("v"); write(current[operand]); }
                     if code == argument { write("(input v"); write(rhs); write(")"); }
+                    if code == read_element {
+                        write("(select a"); write(arrays[operand]); write(" v"); write(lhs); write(")");
+                    }
                     if code == store {
                         write("(ite p"); write(path); write(" v"); write(rhs); write(" v"); write(current[operand]); write(")");
                         current[operand] = pc;
@@ -584,17 +757,24 @@ program {
                         if code == compare { write(" 1 0)"); }
                     }
                     print("))");
-                    if code == argument {
+                    if code == argument || code == read_element {
                         write("(assert (<= 0 v"); write(pc); print(" 18446744073709551615))");
+                    }
+                    if code == argument {
                         inputs[arguments] = words[rhs+1];
                         arguments = arguments+1;
                     }
                 } else {
                     if code == text { pc = pc+operand+operand%2; }
-                    else { assert(code == if_false || code == jump || code == label || code == check || code == decimal || code == println || code == emit_byte); }
+                    else { assert(code == if_false || code == jump || code == label || code == check || code == decimal || code == println || code == emit_byte ||
+                                  contract || code == havoc || code == exit_loop || code == array || code == static_array || code == write_element); }
                 }
-                if (binary && code != compare) || code == check || code == emit_byte {
+                if (binary && code != compare) || code == check || code == emit_byte || access || (contract && code != assume) {
                     write(";");
+                    if code == entry { write("loop invariant on entry"); }
+                    if code == preserved { write("loop invariant after an iteration"); }
+                    if code == decrease { write("strict decrease of the loop measure"); }
+                    if access { write("array bounds"); }
                     if code == check { write("assertion"); }
                     if code == emit_byte { write("byte range"); }
                     if code == 13 || code == 15 { write("absence of u64 overflow"); }
@@ -603,12 +783,14 @@ program {
                     write(" at byte "); print(location[pc]);
                     print("(push)");
                     write("(assert (and p"); write(path);
+                    if access {
+                        write(" (not (and (<= 0 v"); write(lhs); write(") (< v"); write(lhs); write(" "); write(words[operand+1]); write(")))");
+                    }
                     if code >= 13 && code <= 15 {
                         write(" (not (<= 0 v"); write(pc); write(" 18446744073709551615))");
-                    } else {
-                        if code == emit_byte { write(" (> v"); write(rhs); write(" 255)"); }
-                        else { write(" (= v"); write(rhs); write(" 0)"); }
                     }
+                    if code == emit_byte { write(" (> v"); write(rhs); write(" 255)"); }
+                    if code == check || contract || code == 16 || code == 17 { write(" (= v"); write(rhs); write(" 0)"); }
                     print("))");
                     if witness && remaining == 1 {
                         print("(check-sat)");
@@ -627,7 +809,7 @@ program {
             }
             assert(witness || (depth == 0 && path == 0));
         }
-        if prove == 0 && review == 0 {
+        if prove == 0 && review == 0 && expand == 0 {
             words[2] = slots;
             words[3] = (count-4)/2;
             words[1] = 200;
@@ -640,4 +822,10 @@ program {
         }
     }
     assert(loaded);
+    if expand && annotated == 0 {
+        lines(4) {
+            let i = 0;
+            while i < length { emit(byte(i)); i = i+1; }
+        }
+    }
 }

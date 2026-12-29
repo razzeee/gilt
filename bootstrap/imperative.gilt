@@ -127,9 +127,10 @@ program {
         }
         if (arg_is(1,"lowered") && verify == 0) || arg_is(1,"checked") {
             if direct { print("run compiled 18 0 elf 0 $3"); }
-            else { print("run compact 2 0 project compact $0"); }
+            else { print("run compact 10 0 project compact $0"); }
         }
-        if arg_is(1,"compact") { print("run emitted 3 0 compiler $2 c"); }
+        if arg_is(1,"compact") { print("run expanded 11 0 lower $2 $1 expand $10"); }
+        if arg_is(1,"expanded") { print("run emitted 3 0 compiler $11 c"); }
         if arg_is(1,"emitted") { print("resource header 8 runtime.c"); }
         if arg_is(1,"header") { print("assign prelude 4 8"); }
         if arg_is(1,"prelude") { print("extend compile 4 3"); }

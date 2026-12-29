@@ -1158,7 +1158,11 @@ For the bootstrap language, run `second/gilt-driver runtime bootstrap/compiler.g
 Run `compiler/program bootstrap/compiler.gilt c` to print the C translation.
 Both backends support fixed u64 arrays, file input and raw byte output.
 With Z3, run `second/gilt-driver runtime main.gilt --verify --baseline reviewed.gilt`
-to check scalar assignments, arithmetic and assertions through `if` and `else`.
+to check assignments, arithmetic, assertions and fixed array bounds.
+For a `while` loop, give at least one `invariant` and a `decreases` expression.
+The verifier checks the invariants on entry and after an arbitrary iteration.
+It proves that the u64 measure strictly decreases on every iteration.
+Try `second/gilt-driver runtime examples/array_fill.gilt --verify`.
 Use literal positive argument positions. The proof assumes valid u64 arguments.
 Append `--out app` to build after verification. Both backends keep runtime
 checks. In `app/build.json`, look for `source_proof.status` set to `passed`
@@ -1312,7 +1316,8 @@ conditional slices of fixed and growable buffers. Use fixed `bytes` for
 bounds and conditions, including through `let` bindings. Use C for `arg(i)`
 in those expressions. The installed standalone runtime accepts fixed `u64` arrays
 on both backends. It rejects `bytes`, `slice` and `budget`. Its `--verify`
-mode excludes arrays, loops, file input and string arguments.
+mode excludes growing tables, unannotated loops, quantified invariants,
+file input and string arguments.
 These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
