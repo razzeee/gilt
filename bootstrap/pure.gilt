@@ -1,6 +1,7 @@
 program {
     let smt = 0;
     let module = arg_is(3,"module");
+    let web = module || arg_is(3,"diagnose-js");
     let js = arg_is(3,"js") || module;
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
@@ -192,6 +193,7 @@ program {
     let is_test[];
     let header_at[];
     let body_at[];
+    let parameter_return[];
     let pre_at[];
     let post_at[];
     let requires_count[];
@@ -577,7 +579,8 @@ program {
                     p = p+2;
                 }
             }
-            if (js || wasm || direct || object || diagnose_target) && word[scan] >= 16 && word[scan] <= f64 {
+            if (js || wasm || direct || object || diagnose_target) && word[scan] >= 16 && word[scan] <= f64 &&
+               (web == 0 || word[scan] >= f32) {
                 write(first[scan]); write(" "); write(last[scan]);
                 if word[scan] >= f32 { print(" use the native C backend for f32 or f64"); }
                 else { print(" use the native C backend for signed integers and u32"); }
@@ -643,6 +646,7 @@ program {
                     if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
                     assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t <= f64));
                     params[param_count] = t;
+                    if web && t >= 16 && t <= 20 { parameter_return[id] = 1; }
                     if wasm {
                         wasm_slots = wasm_slots + 1 + (t < 16);
                         if wasm_slots > 1000 { print("!Wasm export exceeds 1000 parameter slots"); assert(0); }
@@ -663,12 +667,18 @@ program {
                 }
                 assert(word[pos+1] == 11582);
                 result_type = declared[pos+2];
+                if web && result_type >= 16 && result_type <= 20 { parameter_return[id] = 1; }
                 if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid return type"); }
                 assert(result_type == string_type || result_type == boolean || result_type == small ||
                        result_type == short || result_type == wide || (result_type > 0 && result_type <= f64));
                 pos = pos + 2 + width[pos+2];
             }
             let count = param_count - begin;
+            if parameter_return[id] {
+                assert(result_type >= 16);
+                j = 0;
+                while j < count { assert(params[begin+j] >= 16); j = j+1; }
+            }
             arity[id] = count;
             offset[id] = begin;
             ret[id] = result_type;
@@ -1376,6 +1386,24 @@ program {
                         }
                     }
                     degree[n] = nodes-base;
+                    if web {
+                        let op = operator[n];
+                        let allowed = (op != 2 || parameter_return[index[n]] == 0) &&
+                                      (op != narrow || ty[n] > 20);
+                        if parameter_return[id] {
+                            allowed = body && op == 1;
+                            if spec {
+                                allowed = (n == 0 && op == 15677) ||
+                                          (n && (op == 1 || op == result_kw));
+                            }
+                        }
+                        if allowed == 0 {
+                            print("");
+                            write(first[lo]); write(" "); write(last[hi-1]);
+                            print(" web supports signed integers and u32 only in scalar parameter returns with optional equality contracts on parameters and result");
+                            assert(0);
+                        }
+                    }
                     j = base;
                     while j < nodes {
                         parent[j] = n;
@@ -2294,6 +2322,7 @@ program {
                             if result_type == short { write(65535); }
                             if result_type == wide { write(maximum); }
                             if result_type == boolean { write(1); }
+                            if result_type >= 16 && result_type <= 20 { write(cap[result_type]); }
                             write("n,0n");
                         }
                         print(");");
