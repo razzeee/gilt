@@ -157,6 +157,8 @@ program {
     let ensures_count[];
     let measures[];
     let calls[];
+    let rows[];
+    let dependencies[];
     let order[];
     let state[];
     let height[];
@@ -1769,8 +1771,6 @@ program {
                 }
                 resolved = 1;
                 if summary {
-                    let rows[];
-                    let dependencies[];
                     let row = 0;
                     let k = 0;
                     while k < seq {
