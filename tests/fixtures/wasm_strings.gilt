@@ -1,0 +1,8 @@
+fn label(s: string) -> string { s }
+fn scalars(s: string) -> u64 { s.scalar_count }
+fn size(s: string) -> u64 { s.utf8_bytes }
+fn last(s: string) -> string {
+    if s.scalar_count > 0 { label(s.slice(s.scalar_count - 1, 1)) } else { "" }
+}
+fn terminal(s: string) -> string { s.slice(s.scalar_count, 0) }
+fn greeting() -> string { "λ" + "😀" }

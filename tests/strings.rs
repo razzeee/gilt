@@ -287,7 +287,7 @@ fn numeric_results_do_not_hide_strings_from_export() {
                 .contains("`string`")
         );
         for emit in [gilt::web::emit, gilt::web::emit_runtime] {
-            assert_eq!(emit(&program).unwrap_err().code, "unsupported");
+            emit(&program).unwrap();
         }
     }
 }
@@ -742,7 +742,7 @@ fn unrestricted_strings_leave_exhaustive_verification_incomplete() {
     assert!(error["message"].as_str().unwrap().contains("unbounded"));
     let mut program = syntax::parse(source).unwrap();
     engine::typecheck(&mut program).unwrap();
-    assert_eq!(gilt::web::emit(&program).unwrap_err().code, "unsupported");
+    gilt::web::emit_runtime(&program).unwrap();
     let proof = gilt::symbolic::prove(source, None, "unused");
     assert_eq!(proof.report.diagnostics[0].code, "unsupported");
     let error = &proof.report.diagnostics[0];
