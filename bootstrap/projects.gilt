@@ -169,7 +169,7 @@ program {
         let referenced = arg_is(1,"referenced");
         let contracts_checked = arg_is(1,"contractsChecked");
         let discovered = arg_is(1,"sourcesChecked");
-        if explicit || referenced || contracts_checked || discovered {
+        if explicit || referenced || contracts_checked {
             if ok == 0 { problem = 8; }
             else { lines(7) { problem = 27; } }
         }
@@ -422,7 +422,29 @@ program {
             if arg_is(1,"collected") {
                 if ok { print("run sourcesChecked 4 0 project discovered $3 $25 $13"); } else { problem = 6; }
             }
-            if discovered { print("run selected 4 0 project select $3 $8"); }
+            if discovered {
+                let map = 0;
+                if ok == 0 { problem = 8; }
+                lines(7) {
+                    if byte(0) == 47 { problem = 27; } else { map = 1; }
+                }
+                if problem == 0 {
+                    if map && verify == 0 { print("relative discoveredMap 4"); }
+                    else { print("run selected 4 0 project select $3 $8"); }
+                }
+            }
+            if arg_is(1,"discoveredMap") {
+                if ok { print("run mapText 1 0 project utf8 $0"); } else { problem = 27; }
+            }
+            if arg_is(1,"mapText") {
+                if ok { print("run mapDecoded 1 0 baseline $0 decode map"); } else { problem = 27; }
+            }
+            if arg_is(1,"mapDecoded") {
+                if ok { print("run mapChecked 2 0 baseline $1 map"); } else { problem = 27; }
+            }
+            if arg_is(1,"mapChecked") {
+                if ok { print("run selected 4 0 project select $3 $8"); } else { problem = 27; }
+            }
             if arg_is(1,"selected") && test {
                 if ok {
                     if listing && selector != 3 { print("store ready 10"); }

@@ -560,11 +560,14 @@ program {
         let found = 0;
         let contracts[];
         let size = 0;
+        let relative = 0;
+        let matched = 0;
         if arg_is(1,"discovered") {
             lines(3) {
                 while size < length { contracts[size] = byte(size); size = size+1; }
                 if size > 1 { contracts[size] = 47; size = size+1; }
             }
+            relative = size;
             let row = 0;
             lines(4) {
                 if row {
@@ -581,6 +584,7 @@ program {
                 while i < length { suffix = suffix*256+byte(i); i = i+1; }
                 i = 0;
                 while i < size && i < length && contracts[i] == byte(i) { i = i+1; }
+                if suffix == 482956242790 && i == length && i == size { matched = 1; }
                 if suffix == 482956242790 && (i != length || i != size) {
                     found = 1;
                     i = 0;
@@ -588,6 +592,10 @@ program {
                     emit(10);
                 }
             }
+        }
+        if matched && found == 0 {
+            while relative < size { emit(contracts[relative]); relative = relative+1; }
+            emit(10);
         }
     }
     if arg_is(1,"select") {
