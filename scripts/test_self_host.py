@@ -2906,6 +2906,86 @@ test uint64 {boolean(byte(2)<3)}"""
         run(self.tool, "runtime", self.source, "--backend", "direct", "--out", self.out, check=True)
         self.assertEqual(run(self.out / "program", check=True).stdout, "73\n")
 
+    def test_single_file_proof(self):
+        reviewed = "fn keep(x:u8)->u8 requires x>=254; ensures result==x; {x}"
+        self.trusted.write_text(reviewed)
+        env = self.direct_env()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool):
+            context = dict(cwd=self.work, env=dict(env, PATH="" if tool != self.tool else env["PATH"]))
+            args = (tool, "prove", self.source, "--baseline", self.trusted, "--json")
+            for body, expression in [("x", None), ("x+1-1", "x+1"),
+                                     ("if x==255 {0} else {x}", "result==x"), ("x+0", None)]:
+                candidate = reviewed.replace("{x}", "{" + body + "}")
+                self.source.write_text(candidate)
+                result = run(*args, **context)
+                self.assertEqual(result.returncode, 2 if expression else 0, result)
+                report = json.loads(result.stdout)
+                if expression:
+                    error, = report["diagnostics"]
+                    self.assertEqual(error["counterexample"], {"x": "255"})
+                    self.assertEqual(error["expression"], expression)
+                    self.assertEqual(error["start"], candidate.index(expression))
+                else:
+                    self.assertEqual(report, {"status": "passed", "diagnostics": [], "solver_checks": 2})
+            self.source.write_text(reviewed.replace("result==x", "true").replace("{x}", "{0}"))
+            changed = run(*args, **context)
+            self.assertEqual(changed.returncode, 2)
+            self.assertIn("contract or test changed", json.loads(changed.stdout)["diagnostics"][0]["message"])
+            self.assertEqual(self.trusted.read_text(), reviewed)
+            self.assertEqual(run(tool, "prove", self.source, "--baseline", self.source,
+                                 **context).returncode, 2)
+            self.source.write_text("fn empty(x:u8)->u8 requires x!=x; {x}")
+            rejected = run(tool, "prove", self.source, "--json", **context)
+            self.assertEqual(rejected.returncode, 2)
+            error, = json.loads(rejected.stdout)["diagnostics"]
+            self.assertIn("admission", error["message"])
+            self.assertNotIn("counterexample", error)
+            failed = run(tool, "prove", ROOT / "examples/broken.proof", **context)
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn("bytes 58..65: (x + 1)", failed.stderr)
+            self.assertIn("x=255", failed.stderr)
+
+    def test_single_file_incomplete_proof(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}")
+        solver = self.work / "solver"
+        solver.write_text(
+            "#!/bin/sh\n"
+            "while read -r line; do\n"
+            "  case $line in '(get-value (x0))') printf '%s' \"$MODEL\"; exit 0;; esac\n"
+            "done\n"
+            "printf '%s' \"$REPLY\"\nexit \"$STATUS\"\n")
+        solver.chmod(0o700)
+        env = self.direct_env()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool):
+            context = dict(env, PATH="" if tool != self.tool else env["PATH"],
+                           GILT_Z3=str(solver), REPLY="sat\nsat\n", STATUS="0",
+                           MODEL="sat\nsat\n((x0 255))\n")
+            confirmed = run(tool, "prove", self.source, "--json", cwd=self.work, env=context)
+            self.assertEqual(confirmed.returncode, 2)
+            self.assertEqual(json.loads(confirmed.stdout)["diagnostics"][0]["counterexample"],
+                             {"x": "255"})
+            for reason, reply, model, status in [
+                ("missing", "", "", 0),
+                ("timeout", "sat\nunsat\n", "", 124),
+                ("unknown", "sat\nunknown\n", "", 0),
+                ("unexpected", "sat\nunsat", "", 0),
+                ("unexpected", "sat\nsat\ngarbage\n", "", 0),
+                ("unknown", "sat\nsat\n", "sat\nunknown\n", 0),
+                ("confirm", "sat\nsat\n", "unsat\nsat\n((x0 255))\n", 0),
+                ("confirm", "sat\nsat\n", "sat\nsat\n((x0 254))\n", 0),
+                ("confirm", "sat\nsat\n", "sat\nsat\n((x0 255))\nextra\n", 0),
+            ]:
+                with self.subTest(tool=tool, reason=reason, model=model):
+                    broken = dict(context, GILT_Z3="/missing" if reason == "missing" else str(solver),
+                                  REPLY=reply, MODEL=model, STATUS=str(status))
+                    result = run(tool, "prove", self.source, "--json", cwd=self.work, env=broken)
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], "incomplete")
+                    error, = report["diagnostics"]
+                    self.assertIn(reason, error["message"])
+                    self.assertNotIn("counterexample", error)
+
     def test_installed_counterexample(self):
         reviewed = (f"fn balance(n:u64)->u64 requires n=={MAX}; "
                     "ensures result<=n; ensures result==n; {n}")

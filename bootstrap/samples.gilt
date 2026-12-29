@@ -529,6 +529,7 @@ program {
                     }
                 }
             }
+            if confirm && targets_count && ok == 0 && code != 6 { failure = n; }
             if exhaustive && ok == 0 && issues[test] == 0 {
                 issues[test] = 5;
                 if degree[n] == 2 {
