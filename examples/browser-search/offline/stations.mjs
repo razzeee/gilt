@@ -60,10 +60,12 @@ export function mount(root, request = localSource()) {
       app.start(query);
     },
     stop() {
+      if (!latest?.active) return;
       canceled = true;
       app.cancel();
     },
     retry(signal) {
+      if (!latest?.error && !canceled) return;
       const {query} = latest;
       field(nodes, {query});
       submitState(nodes, {submit: disabled(query)});

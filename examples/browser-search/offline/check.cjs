@@ -220,23 +220,48 @@ async function check(browser, out, {width, keyboard}, evidence) {
   await page.evaluate(() => requests.get('Current').success('{"results":[{"title":"Late","id":"5"}]}'));
   await expect('Search canceled.', []);
   assert.ok(await cancel.isDisabled() && await retry.isEnabled());
-  await page.evaluate(async () => {
+  async function remountOnAbort(action) {
     const {bind} = await import('./app/program.mjs');
     const nodes = Object.fromEntries(
       ['query', 'search', 'retry', 'stop'].map(id => [id, document.getElementById(id)])
     );
     bind(nodes, {
       query(value, signal) {
-        signal.addEventListener('abort', () => nodes.search.requestSubmit());
+        signal.addEventListener('abort', () => {
+          if (action === 'search') nodes.search.requestSubmit();
+          else nodes[action].click();
+        });
       },
       search() {}, retry() {}, stop() {}
     });
-    nodes.query.value = 'Replacement';
+    if (action === 'search') nodes.query.value = 'Replacement';
     nodes.query.dispatchEvent(new Event('input'));
     remount();
-  });
+  }
+  await page.evaluate(remountOnAbort, 'search');
   await expect('Searching for Replacement...', []);
   assert.ok(await cancel.isEnabled());
+  const expected = ['Old', 'New', 'First', 'Next', 'Pending', 'Previous', 'Current', 'Replacement'];
+  for (const id of ['stop', 'retry']) {
+    const control = id === 'stop' ? cancel : retry;
+    assert.ok(await control.isEnabled());
+    await page.evaluate(remountOnAbort, id);
+    await ownership(expected);
+    await expect('Enter a station name.', []);
+    assert.ok(await cancel.isDisabled() && await retry.isDisabled());
+    await submit(id);
+    expected.push(id);
+    await ownership(expected);
+    await expect(`Searching for ${id}...`, []);
+    await activate(cancel, 2);
+    await page.evaluate(id => {
+      requests.get(id).success('{"results":[{"title":"Late","id":"6"}]}');
+      requests.get(id).failure(Error('late'));
+    }, id);
+    await expect('Search canceled.', []);
+    assert.ok(await cancel.isDisabled() && await retry.isEnabled());
+    await ownership(expected);
+  }
   await page.close();
   return states;
 }
