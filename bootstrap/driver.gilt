@@ -48,6 +48,7 @@ program {
     let direct = 0;
     let object = 0;
     let web = 0;
+    let wasm = 0;
     let module = 0;
     let prove = arg_is(4,"prove") || build;
     let destination = 0;
@@ -97,6 +98,7 @@ program {
                         if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; accepted = 1; }
                         if index == target_arg && arg_is(option,"native") { accepted = 1; }
                         if index == target_arg && arg_is(option,"web") { accepted = 1; web = 1; }
+                        if index == target_arg && arg_is(option,"wasm") { accepted = 1; wasm = 1; }
                         if index == backend_arg && arg_is(option,"c") { accepted = 1; }
                         if index == backend_arg && arg_is(option,"direct") { direct = 1; accepted = 1; }
                         if index == emit_arg && arg_is(option,"exe") { accepted = 1; }
@@ -116,7 +118,7 @@ program {
                      entry >= index || revision >= index || destination == 0 || destination >= index ||
                      target_arg >= index || backend_arg >= index || emit_arg >= index) { problem = 1; }
         if build {
-            if problem == 0 && ((web && (backend_arg || (emit_arg && module == 0))) || (module && web == 0)) { problem = 10; }
+            if problem == 0 && (((web || wasm) && (backend_arg || (emit_arg && module == 0))) || (module && web == 0 && wasm == 0)) { problem = 10; }
             if object && problem == 0 {
                 if backend_arg && direct == 0 { problem = 10; }
                 direct = 1;
@@ -607,7 +609,7 @@ program {
                 emit(58); emit(34); write("incomplete"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             } else { print("exit 2"); write("gilt: "); }
             if problem == 1 {
-                if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web] [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
+                if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm] [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
                 else { write("expected prove SOURCE [--baseline FILE] [--json]"); }
             }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
@@ -617,7 +619,7 @@ program {
             if problem == 6 { write("incomplete proof: cannot confirm witness"); }
             if problem == 8 { write("incomplete induction"); }
             if problem == 10 {
-                if web || module { write("use --target web with --emit module and no native backend"); }
+                if web || wasm || module { write("use --target web or --target wasm with --emit module and no native backend"); }
                 else { write("--emit object requires --backend direct"); }
             }
             if problem == 9 {
@@ -662,7 +664,15 @@ program {
             if arg_is(1,"exports") { print("extend loadModule 18 4"); }
             if arg_is(1,"loadModule") { print("external startup 18 9 10 - node --input-type=module"); }
         }
-        if arg_is(1,"native") && direct == 0 && web == 0 {
+        if wasm && ok {
+            if arg_is(1,"native") { print("resource wasmHeader 3 scalar.h"); }
+            if arg_is(1,"wasmHeader") { write("run wasmSource 4 0 pure $2 $1 wasm 0 "); print(budgets[0]); }
+            if arg_is(1,"wasmSource") { print("extend wasmCompile 3 4"); }
+            if arg_is(1,"wasmCompile") { print("produce wasmObject 3 9 30 - clang --target=wasm32 -mmultivalue -Xclang -target-abi -Xclang experimental-mv -std=c11 -x c -c - -o -"); }
+            if arg_is(1,"wasmObject") { print("produce wasmLinked 9 18 30 - wasm-ld --no-entry /proc/self/fd/0 -o -"); }
+            if arg_is(1,"wasmLinked") { print("digests artifacts 11 0 8 18"); }
+        }
+        if arg_is(1,"native") && direct == 0 && web == 0 && wasm == 0 {
             print("store prelude 3");
             print("#define _POSIX_C_SOURCE 200809L");
             print("#include <stdint.h>");
@@ -729,14 +739,18 @@ program {
                         emit(34); write("path"); emit(34); emit(58); emit(34); write("program");
                         if object { if k == 2 { write(".o"); } else { write(".h"); } }
                         if web { write(".mjs"); }
+                        if wasm { write(".wasm"); }
                         emit(34); emit(44);
                         emit(34); write("target"); emit(34); emit(58); emit(34);
-                        if web { write("web"); } else { write("native"); }
+                        if web { write("web"); } else { if wasm { write("wasm"); } else { write("native"); } }
                         emit(34); emit(44);
                         emit(34); write("backend"); emit(34); emit(58); emit(34);
-                        if web {
-                            write("javascript"); emit(34); emit(44);
-                            emit(34); write("abi"); emit(34); emit(58); emit(34); write("gilt-js-v2"); emit(34); emit(44);
+                        if web || wasm {
+                            if web { write("javascript"); } else { write("c"); }
+                            emit(34); emit(44);
+                            emit(34); write("abi"); emit(34); emit(58); emit(34);
+                            if web { write("gilt-js-v2"); } else { write("gilt-wasm-v1"); }
+                            emit(34); emit(44);
                             emit(34); write("emit"); emit(34); emit(58); emit(34); write("module");
                         } else { if direct {
                             write("direct"); emit(34); emit(44);
@@ -745,7 +759,10 @@ program {
                         } else { write("c"); } }
                         emit(34); emit(44);
                         if object { emit(34); write("emit"); emit(34); write(":"); emit(34); write("object"); }
-                        else { emit(34); write("startup"); emit(34); emit(58); emit(34); write("passed"); }
+                        else {
+                            emit(34); write("startup"); emit(34); emit(58); emit(34);
+                            if wasm { write("not-run"); } else { write("passed"); }
+                        }
                         emit(34); emit(44); emit(34);
                     }
                     write("sha256"); emit(34); emit(58); emit(34);
@@ -779,7 +796,8 @@ program {
             write("publish published "); write(destination); write(" 18 program");
             if object { write(".o 10 program.h"); }
             if web { write(".mjs"); }
-            else { if direct == 0 { write(" 3 program.c"); } }
+            if wasm { write(".wasm"); }
+            if direct == 0 && web == 0 && wasm == 0 { write(" 3 program.c"); }
             print(" 4 build.json");
         }
         if arg_is(1,"published") && ok {
@@ -793,9 +811,11 @@ program {
             } else {
                 if direct { print("backend: direct"); }
                 if web { print("backend: javascript"); }
+                if wasm { print("target: wasm; backend: c"); }
                 write("source proof: passed; certificate replay: ");
                 if required { write("passed"); } else { write("not-run"); }
-                if object == 0 { write("; startup: passed"); }
+                if wasm { write("; startup: not-run"); }
+                else { if object == 0 { write("; startup: passed"); } }
                 print("; execution and translation validation: not-run");
             }
         }
@@ -803,10 +823,10 @@ program {
             let spawn_failed = arg_is(2,"127") || arg_is(2,"126");
             if mode {
                 emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
-                if web {
+                if web || wasm {
                     emit(34); write("startup"); emit(34); emit(58); emit(34);
                     if arg_is(1,"startup") && spawn_failed == 0 { write("failed"); }
-                    else { if arg_is(1,"published") || arg_is(1,"artifacts") { write("passed"); }
+                    else { if web && (arg_is(1,"published") || arg_is(1,"artifacts")) { write("passed"); }
                         else { write("not-run"); } }
                     emit(34); emit(44);
                 }
@@ -816,7 +836,24 @@ program {
                 if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
                 else { write("C compiler failed"); }
             } else { if arg_is(1,"published") { write("cannot publish build to a new directory"); }
-            else { if web {
+            else { if wasm {
+                if arg_is(1,"wasmObject") || arg_is(1,"wasmLinked") {
+                    if arg_is(2,"127") { write("missing "); }
+                    else { if spawn_failed { write("cannot start "); } }
+                    if arg_is(1,"wasmObject") { write("clang"); } else { write("wasm-ld"); }
+                    if spawn_failed == 0 { write(" failed"); }
+                } else { if arg_is(1,"wasmSource") {
+                    let reason = 0;
+                    lines(7) {
+                        if length && byte(0) == 33 {
+                            let i = 1;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            reason = 1;
+                        }
+                    }
+                    if reason == 0 { write("unsupported wasm interface or body"); }
+                } else { write("wasm build failed"); } }
+            } else { if web {
                 if arg_is(1,"startup") {
                     if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
                     else { if spawn_failed { write("cannot start Node.js"); }
@@ -840,7 +877,7 @@ program {
                         while i < length { emit(byte(i)); i = i+1; }
                     }
                 }
-            } else { write("native build failed"); } } } } }
+            } else { write("native build failed"); } } } } } }
             if mode { emit(34); write("}"); }
             emit(10);
         }
@@ -1227,7 +1264,7 @@ program {
                     write(":"); emit(34); write("passed"); emit(34); write("},");
                     emit(34); write("executables_validated"); emit(34); write(":false,");
                     emit(34); write("certificate_replay"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
-                    if web { emit(34); write("startup"); emit(34); emit(58); emit(34); write("not-run"); emit(34); emit(44); }
+                    if web || wasm { emit(34); write("startup"); emit(34); emit(58); emit(34); write("not-run"); emit(34); emit(44); }
                     emit(34); write("execution"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
                     emit(34); write("translation_validation"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
                     emit(34); write("replay"); emit(34); write(":");

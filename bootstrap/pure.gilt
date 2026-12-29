@@ -560,6 +560,7 @@ program {
             let id = seq;
             seq = seq + 1;
             let begin = param_count;
+            let wasm_slots = 0;
             let result_type = boolean;
             let j = 0;
             if test {
@@ -584,6 +585,10 @@ program {
                     if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
                     assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t < 16));
                     params[param_count] = t;
+                    if wasm {
+                        wasm_slots = wasm_slots + 1 + (t < 16);
+                        if wasm_slots > 1000 { print("!Wasm export exceeds 1000 parameter slots"); assert(0); }
+                    }
                     limits[param_count] = maximum;
                     if t == string_type { second[param_count] = 4; }
                     if t == boolean { limits[param_count] = 1; }
@@ -615,6 +620,13 @@ program {
             while word[pos] == requires_kw || word[pos] == ensures_kw {
                 if diagnose { write(first[pos]); write(" "); write(last[pos]); print(" invalid contract"); }
                 let req = word[pos] == requires_kw;
+                if req && wasm {
+                    write("!wasm requires total functions: ");
+                    j = text[label];
+                    while j < text[label+1] { emit(byte(j)); j = j+1; }
+                    print(" has preconditions");
+                    assert(0);
+                }
                 if req && arg_is(3,"diagnose-wasm") {
                     j = pos+1;
                     while j < tokens && word[j] != 59 { j = j+1; }
@@ -622,7 +634,7 @@ program {
                     write(first[pos+1]); write(" "); write(last[j-1]); print(" wasm: unsupported precondition");
                     assert(0);
                 }
-                if req { assert(after == 0 && test == 0 && wasm == 0); before = before + 1; }
+                if req { assert(after == 0 && test == 0); before = before + 1; }
                 if req == 0 { assert(test == 0); after = after + 1; }
                 while pos < tokens && word[pos] != 59 { pos = pos + 1; }
                 assert(pos < tokens);
