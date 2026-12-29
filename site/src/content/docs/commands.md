@@ -1598,6 +1598,50 @@ checks access before the first statement. Stream calls require `let` and
 cannot run in helpers, input readers or task scopes. Source verification
 and task tracing reject these calls.
 
+### Read a bounded configuration file
+
+Save this as `config.gilt`. Use the Cargo compiler with the native C
+backend. The first command-line argument selects the file.
+
+```gilt
+program {
+    import std.v1.file;
+    bytes data[4];
+    let r = file.read(1,data,4);
+    if r.ok { print(r.count); return; }
+    if r.missing { print(10); return; }
+    if r.permission_denied { print(11); return; }
+    if r.size_limit { print(12); return; }
+    print(13);
+}
+```
+
+```sh
+gilt runtime config.gilt --out config
+printf abcd > config/settings
+./config/program config/settings
+printf e >> config/settings
+./config/program config/settings
+```
+
+The first run prints `4`. The second prints `12` because the file exceeds
+the four-byte limit. An empty file succeeds even with a limit of zero.
+The argument index must be a positive integer literal. A missing argument
+or path returns `missing`. A limit larger than the fixed byte array returns
+`size_limit` before the runtime opens the file.
+
+The `file_read` service opens one regular file read-only, fills at most
+the requested number of bytes and checks for one extra byte at the limit.
+It closes the descriptor before returning. The host resolves paths and
+symbolic links with the process's permissions. The call provides no
+sandbox or snapshot of concurrent writes.
+
+Use the first `count` bytes only after checking `ok`. On failure, `count`
+and `offset` give the number of bytes copied. The flags `open`, `read`
+and `close` identify the first operation that failed. Other errors include
+`interrupted`, `timeout` and `host_error`. File reads follow the same
+execution and verification restrictions as standard stream calls.
+
 ### Use one monotonic deadline
 
 Use the Cargo compiler and the native C backend. This program gives two
