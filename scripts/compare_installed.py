@@ -125,6 +125,7 @@ REJECTIONS = (
     "--changed-since with --reviewed-comments", "lint --changed-since without policy",
 )
 STANDALONE = {
+    "preview FILE --workspace MODULES.json": ("--json",),
     "-h": (), "workspace --help": (), "build --help": (),
     "bootstrap OUTPUT": (), "bootstrap STAGE OUTPUT": (),
     "rebuild OUTPUT": ("--backend c", "--backend direct"),
@@ -293,6 +294,7 @@ def audit(cases, workflows=None, producer=""):
             scope["production"][entry] = "passing" if passed else "failing"
             tests[entry] = {"case": command, "ticket": ticket}
     reviewed = installed_workflows.reviewed(producer)
+    promotion = {group: dict(rows) for group, rows in scope.items() if group != "standalone"}
     if workflows and workflows.keys() - reviewed.keys():
         raise ValueError("review comparison workflows")
     for entry, (group, steps) in reviewed.items():
@@ -306,29 +308,37 @@ def audit(cases, workflows=None, producer=""):
         scope[group][entry] = "passing" if passed else "failing"
         tests[entry] = {"commands": [step.command for step in steps], "ticket": "32"}
         if group != "standalone":
+            promotion[group][entry] = scope[group][entry]
             reference = [installed_workflows.command_for(step, "production") for step in steps]
             if reference != tests[entry]["commands"]:
                 tests[entry]["production_commands"] = reference
+            if passed:
+                differences = installed_workflows.differences(observations, steps)
+                if differences:
+                    tests[entry]["differences"] = differences
+                    promotion[group][entry] = "incompatible"
     checks = {}
     for group, rows in tasks.items():
         for entry, task in rows.items():
             name = f"{group}: {entry}"
             checks[name] = installed_coverage.check_for(group, entry, task)
             rows[entry] = name
-    return {"inventory": scope, "reviewed_tests": tests, "blocking": blockers(scope),
+    return {"inventory": scope, "promotion": promotion, "reviewed_tests": tests, "blocking": blockers(scope, promotion),
             "follow_up": tasks, "checks": checks}
 
 
-def blockers(scope):
+def blockers(scope, promotion=None):
     blocking = {"shell_retirement": {}, "default_promotion": {}}
     for group, rows in scope.items():
         gaps = {name: status for name, status in rows.items() if status != "passing"}
-        if gaps and group != "standalone":
-            blocking["default_promotion"][group] = gaps
         shared = {name: status for name, status in gaps.items()
                   if group == "standalone" or name in SHARED}
         if shared:
             blocking["shell_retirement"][group] = shared
+    for group, rows in (scope if promotion is None else promotion).items():
+        gaps = {name: status for name, status in rows.items() if status != "passing"}
+        if gaps and group != "standalone":
+            blocking["default_promotion"][group] = gaps
     return blocking
 
 

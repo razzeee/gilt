@@ -274,14 +274,24 @@ program {
             }
             if detail == 0 { write("unexpected solver output"); detail = 1; }
             if arg_is(1,"values") && ok {
+                let labeled = 0;
                 lines(38) {
-                    if length >= 15 && byte(0) == 40 && byte(9) >= 48 && byte(9) <= 57 {
-                        let j = 9;
-                        write(" arg(");
-                        while j < length && byte(j) >= 48 && byte(j) <= 57 { emit(byte(j)); j = j+1; }
-                        write(")=");
-                        j = j+2;
-                        while j < length && byte(j) >= 48 && byte(j) <= 57 { emit(byte(j)); j = j+1; }
+                    if length >= 15 && byte(0) == 40 && byte(1) == 40 && byte(2) == 40 &&
+                       byte(3) == 105 && byte(4) == 110 && byte(5) == 112 && byte(6) == 117 && byte(7) == 116 && byte(8) == 32 {
+                        let end = 9;
+                        while end < length && byte(end) >= 48 && byte(end) <= 57 { end = end+1; }
+                        let j = end+2;
+                        while j < length && byte(j) >= 48 && byte(j) <= 57 { j = j+1; }
+                        if end > 9 && j > end+2 && j+2 == length && byte(end) == 41 && byte(end+1) == 32 &&
+                            byte(j) == 41 && byte(j+1) == 41 {
+                            if labeled == 0 { write("; abstract model (not replayed):"); labeled = 1; }
+                            write(" arg(");
+                            let i = 9;
+                            while i < end { emit(byte(i)); i = i+1; }
+                            write(")=");
+                            i = end+2;
+                            while i < j { emit(byte(i)); i = i+1; }
+                        }
                     }
                 }
             }

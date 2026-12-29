@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 import hashlib
 from itertools import product
 import json
@@ -27,18 +29,25 @@ test typical { identity(7) == 7 }
 """
 
 
+class Retry(Enum):
+    UNCHECKED = "unchecked"
+
+
+Output = str | dict | list | Callable[[str], bool]
+
+
 @dataclass(frozen=True)
 class Step:
     command: str
     files: dict
     code: int = 0
-    stdout: object = ""
+    stdout: Output = ""
     stderr: str = ""
     env: dict = field(default_factory=dict)
-    retry: object = False
+    retry: Retry | list[str] | None = Retry.UNCHECKED
     unchanged: bool = False
     written: dict = field(default_factory=dict)
-    reference: tuple = None
+    reference: tuple[int, Output, str] | None = None
     edits: tuple = ()
     reference_command: str = ""
     reference_env: dict = field(default_factory=dict)
@@ -395,6 +404,28 @@ wasm exe unsupported
     bad = good | {"errors": {"1": "unknown function `f`"}, "typechecked": False}
     yield "workspace MANIFEST (JSONL)", ("production", [Step(
         "workspace modules.json", modules, stdout=[good, bad, good], edits=(original.replace("f(", "other("), original))])
+    source = "fn value(x:u8)->u8 { x }\n"
+    baseline = json.dumps({"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": {
+        "value": {"parameters": [["x", "u8"]], "returns": "u8", "requires": [], "ensures": []}}})
+    files = {"modules.json": modules["modules.json"], "b.gilt": source, "trusted.json": baseline}
+    digest = hashlib.sha256(source.encode()).hexdigest()
+    command = (f"preview b.gilt --function value --baseline trusted.json --expect {digest}"
+               " --workspace modules.json --body step(x)")
+    summary = {"function": "value", "start": 21, "end": 22, "affected": ["value"],
+               "affected_modules": ["b.gilt"], "proof_attempts": 0, "retained_examples": 0,
+               "source_sha256": digest, "baseline_sha256": hashlib.sha256(baseline.encode()).hexdigest()}
+    candidate = "fn value(x:u8)->u8 { step(x) }\n"
+    attempt = {"index": 0, "candidate_sha256": hashlib.sha256(candidate.encode()).hexdigest()}
+    message = "expected `u8`, found `bool`"
+    invalid = attempt | {"status": "invalid", "workspace": bad | {"errors": {"1": message}},
+                         "diagnostics": [{"module": 1, "code": "type", "start": 21, "end": 28, "message": message}]}
+    pending = attempt | {"status": "proof-pending", "workspace": good}
+    for suffix in ("", " --json"):
+        yield "preview FILE --workspace MODULES.json" + suffix, ("standalone", [
+            Step(command + suffix, files | {"a.gilt": "fn step(x:u8)->bool { true }"}, 1,
+                 summary | {"status": "invalid", "attempts": [invalid]}, unchanged=True),
+            Step(command + suffix, files | {"a.gilt": "fn step(x:u8)->u8 { x }"}, 0,
+                 summary | {"status": "checked", "attempts": [pending]}, unchanged=True)])
 
 
 def build_steps(build):
@@ -575,7 +606,7 @@ def matches(rows, steps, tool="installed"):
                 or row.get("written", {}) != step.written
                 or (step.unchanged and row.get("unchanged") is not True)
                 or (step.code == -signal.SIGTERM and row.get("web_started") is not True)
-                or row.get("retry", False) != step.retry):
+                or row.get("retry", Retry.UNCHECKED) != step.retry):
             return False
         stdout = row.get("stdout")
         if not isinstance(stdout, str):
@@ -595,6 +626,41 @@ def matches(rows, steps, tool="installed"):
             if json.dumps(parsed, sort_keys=True) != json.dumps(expected, sort_keys=True):
                 return False
     return True
+
+
+def comparable_output(step, text):
+    if isinstance(step, Step) and (step.edits or step.command.endswith(" --jsonl")):
+        return json.dumps([json.loads(line) for line in text.splitlines()], sort_keys=True)
+    if isinstance(step, Step) and (isinstance(step.stdout, (dict, list)) or step.command.endswith(" --json")):
+        try:
+            return json.dumps(json.loads(text), sort_keys=True)
+        except ValueError:
+            pass
+    return text
+
+
+def differences(observations, steps):
+    changes = []
+    for index, (reference, installed, step) in enumerate(zip(
+            observations["production"], observations["installed"], steps, strict=True)):
+        fields = []
+        if reference["argv"][1:] != installed["argv"][1:]:
+            fields.append("argv")
+        if isinstance(step, Step) and step.reference_env and step.reference_env != step.env:
+            fields.append("env")
+        if reference["exit"] != installed["exit"]:
+            fields.append("exit")
+        if comparable_output(step, reference["stdout"]) != comparable_output(step, installed["stdout"]):
+            fields.append("stdout")
+        if reference["stderr"] != installed["stderr"]:
+            fields.append("stderr")
+        if isinstance(step, installed_builds.Build) and step.pinned_web and not installed_builds.pinned_matches(installed):
+            fields.append("pinned_consumer")
+        if not fields and not matches([installed], [step], "production"):
+            fields.append("production contract")
+        if fields:
+            changes.append({"step": index, "fields": fields})
+    return changes
 
 
 def snapshot(root):
@@ -626,7 +692,7 @@ def prepare(root, step, env):
         commit(root, env)
 
 
-def workspace(argv, root, env, edits, timeout=10):
+def workspace(argv, root, env, edits, timeout=10, *, recorded=None):
     with subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as process:
         lines = bytearray()
@@ -647,7 +713,15 @@ def workspace(argv, root, env, edits, timeout=10):
                 (root / "a.gilt").write_text(text)
                 process.stdin.write(b"[0]\n")
                 process.stdin.flush()
+                if recorded is not None:
+                    recorded.append({"files": {"a.gilt": text}, "stdin": "[0]\n"})
             out, err = process.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError, ValueError) as error:
+            process.kill()
+            out, err = process.communicate()
+            error.stdout = bytes(lines) + out
+            error.stderr = err
+            raise
         finally:
             if process.poll() is None:
                 process.kill()
@@ -676,8 +750,21 @@ def rebuilt(row, step):
             "identity: verified (256 admitted inputs / 256 total)\npassed; 0 tests passed\n")
 
 
+def record_error(row, error):
+    row["error"] = str(error)
+    if hasattr(error, "cmd"):
+        row["failed_argv"] = list(map(str, error.cmd))
+    for key in ("stdout", "stderr"):
+        stream = getattr(error, key, None)
+        if stream is not None:
+            if isinstance(stream, bytes):
+                stream = stream.decode(errors="backslashreplace")
+            row["partial_" + key if key in row else key] = stream
+
+
 def rebuild(tool, step, root, env):
-    row = {"argv": [str(tool), *step.command.split()], "generations": []}
+    row = {"argv": [str(tool), *step.command.split()], "generations": [],
+           "input": {"files": {"identity.gilt": installed_builds.IDENTITY}, "env": env}}
 
     def run(argv):
         result = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
@@ -690,6 +777,7 @@ def rebuild(tool, step, root, env):
             if not previous:
                 raise ValueError("bootstrap STAGE requires GILT_PREVIOUS_COMPILER")
             shutil.copy(previous, root / "previous")
+            row["input"]["previous_sha256"] = hashlib.sha256((root / "previous").read_bytes()).hexdigest()
         if step.command.endswith("--backend direct"):
             env["CC"] = str(root / "absent-cc")
         for name in ("first", "second"):
@@ -708,7 +796,7 @@ def rebuild(tool, step, root, env):
         (root / "identity.gilt").write_text(installed_builds.IDENTITY)
         row["relocated"] = run([str(root / "moved/gilt-driver"), "check", "identity.gilt"])
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        row["error"] = str(error)
+        record_error(row, error)
     return row
 
 
@@ -726,17 +814,23 @@ def observe(tool, steps, role="installed", production=None):
             if isinstance(step, Rebuild):
                 return [rebuild(tool, step, root, env)]
             argv = [str(tool), *command_for(step, role).split()]
-            row = {"argv": argv}
-            rows.append(row)
             build = isinstance(step, installed_builds.Build)
             gate = isinstance(step, installed_gates.Required)
+            overrides = step.reference_env if not build and role == "production" and step.reference_env else step.env
+            inputs = {"files": dict(step.files), "env": env | overrides, "edits": []}
+            row = {"argv": argv, "input": inputs}
+            rows.append(row)
             try:
+                if "--trusted-ref HEAD^" in step.command and not (root / ".git").exists():
+                    inputs["parent"] = installed_builds.PROJECT
                 prepare(root, step, env)
                 if build and not gate and role == "installed" and step.command.startswith("build "):
                     row["stage_sha256"] = installed_builds.stage_digest(Path(tool).parent)
                 if gate:
                     env["GILT_TRANSLATION_CHECKER"] = str(production)
                     env["GILT_REPLAY_PRODUCER_SHA256"] = step.producer
+                    inputs["env"] = env | overrides
+                    inputs["outcome"] = step.outcome
                     if step.outcome == "fault":
                         if role == "production":
                             installed_gates.fault_control(tool, root, env)
@@ -751,16 +845,18 @@ if "identity" in sys.stdin.read():
     os.kill(os.getppid(), signal.SIGTERM)
 """)
                     node.chmod(0o700)
+                    inputs["files"]["node"] = node.read_text()
                     env["PATH"] = work + os.pathsep + env["PATH"]
+                    inputs["env"] = env | overrides
                 if gate or (not build and step.unchanged):
                     before = snapshot(root)
                 if not build and step.edits:
-                    result = workspace(argv, root, env, step.edits)
+                    result = workspace(argv, root, inputs["env"], step.edits, recorded=inputs["edits"])
                 else:
-                    overrides = step.reference_env if not build and role == "production" and step.reference_env else step.env
-                    result = subprocess.run(argv, cwd=root, env=env | overrides,
+                    result = subprocess.run(argv, cwd=root, env=inputs["env"],
                                             stdin=subprocess.DEVNULL, capture_output=True, timeout=60 if build else 30)
-                row.update(exit=result.returncode, stdout=result.stdout.decode(), stderr=result.stderr.decode())
+                row.update(exit=result.returncode, stdout=result.stdout.decode(errors="backslashreplace"),
+                           stderr=result.stderr.decode(errors="backslashreplace"))
                 if build:
                     if not result.returncode:
                         boolean = installed_gates.run_boolean if gate and step.outcome == "replay" else None
@@ -778,10 +874,15 @@ if "identity" in sys.stdin.read():
                     row["written"] = {name: (root / name).read_bytes().decode() if isinstance(expected, str)
                                       else json.loads((root / name).read_bytes())
                                       for name, expected in step.written.items()}
-                if step.retry is not False:
+                if step.retry is not Retry.UNCHECKED:
                     state = root / ".gilt/failed.json"
-                    row["retry"] = json.loads(state.read_bytes()) if state.exists() else None
+                    if state.exists():
+                        row["retry"] = json.loads(state.read_bytes())
+                        if not isinstance(row["retry"], list):
+                            raise ValueError("expected a list of failed test IDs")
+                    else:
+                        row["retry"] = None
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                row["error"] = str(error)
+                record_error(row, error)
                 break
     return rows

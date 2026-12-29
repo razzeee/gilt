@@ -72,7 +72,6 @@ program {
             }
             print("wasm exe unsupported");
         }
-        invalid = 1;
     }
     if invalid == 0 && help {
         print("exit 0");
@@ -99,12 +98,12 @@ program {
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
-        invalid = 1;
     }
+    let dispatch = invalid == 0 && help == 0 && listing == 0;
     let exhaustive = project && arg_is(1,"start") == 0;
     let mode = 0;
     let problem = 0;
-    if project && invalid == 0 {
+    if project && dispatch {
         if exhaustive {
             mode = arg(14);
             if arg_is(1,"cleared") { print("copy copied"); }
@@ -119,14 +118,15 @@ program {
     let web = 0;
     let wasm = 0;
     let module = 0;
-    let prove = arg_is(4,"prove") || build;
+    let prove = arg_is(4,"prove") || build || snapshot;
     let destination = 0;
     let required = 0;
     let replay_ms = 10000;
     let validate = 0;
     let validation_ms = 10000;
     let proof_report = 0;
-    if prove && invalid == 0 {
+    if prove && dispatch {
+        let positional = size && path[0] != 45;
         let reviewed = 0;
         let modular = 0;
         let recheck = 0;
@@ -144,7 +144,7 @@ program {
                 if (index == 2 && (build == 0 || byte(0) != 45)) || reviewed == index || destination == index || recheck == index ||
                    required == index || timeout_arg == index || validation_arg == index || entry == index || revision == index {
                     if byte(0) == 45 { problem = 1; }
-                    if edited && index == recheck {
+                    if (edited && index == recheck) || index == entry {
                         size = 0;
                         while size < length { path[size] = byte(size); size = size+1; }
                     }
@@ -166,6 +166,9 @@ program {
                         json = byte(length-5) == 46 && byte(length-4) == 106 && byte(length-3) == 115 &&
                             byte(length-2) == 111 && byte(length-1) == 110;
                     }
+                } else { if snapshot {
+                    if index == 3 && arg_is(8,"--out") { destination = 4; }
+                    else { problem = 1; }
                 } else {
                     let option = index+39;
                     let accepted = 0;
@@ -196,11 +199,12 @@ program {
                     if arg_is(option,"--json") && mode == 0 { mode = 1; accepted = 1; }
                     if arg_is(option,"--baseline") && reviewed == 0 { reviewed = index+1; accepted = 1; }
                     if accepted == 0 { problem = 1; }
-                }
+                } }
             }
             index = index+1;
         }
         if index != arg(3) || index < 3 || reviewed >= index { problem = 1; }
+        if snapshot && (index != 5 || destination != 4) { problem = 1; }
         if recheck >= index || (recheck && modular == 0) { problem = 1; }
         if build && (required >= index || timeout_arg >= index || (timeout_arg && required == 0) ||
                      validation_arg >= index || (validation_arg && validate == 0) ||
@@ -216,7 +220,6 @@ program {
                 if backend_arg && direct == 0 { problem = 10; }
                 direct = 1;
             }
-            let positional = size && path[0] != 45;
             if entry {
                 if positional || reviewed { problem = 1; }
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
@@ -636,6 +639,11 @@ program {
                 print("0 0 $24 $0 proof 0");
             }
             let completed = arg_is(1,"proofPassed") || arg_is(1,"proofFailed");
+            if snapshot && arg_is(1,"proofPassed") {
+                completed = 0;
+                if ok { write("run translated 3 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
+                else { problem = 3; }
+            }
             if build && arg_is(1,"proofPassed") {
                 completed = 0;
                 if ok {
@@ -740,7 +748,8 @@ program {
             } else { print("exit 2"); write("gilt: "); }
             if problem == 1 {
                 if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
-                else { write("expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]"); }
+                else { if snapshot { write("expected SOURCE --out FILE"); }
+                    else { write("expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]"); } }
             }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
             if problem == 3 { write("incomplete proof"); }
@@ -779,7 +788,7 @@ program {
         }
         if proof_report && build { print("}"); }
     }
-    if build && invalid == 0 && arg(14) == 1 && problem == 0 {
+    if build && dispatch && arg(14) == 1 && problem == 0 {
         if ok == 0 { problem = 1; }
         if object && ok {
             if arg_is(1,"native") { write("run interface 3 0 pure $2 $1 object 0 "); print(budgets[0]); }
@@ -1114,8 +1123,48 @@ program {
                 }
             }
             let located = hi > lo && detail < length_saved && failure[detail] == 32;
+            let excerpt[];
+            let used = 0;
+            if located {
+                let pos = 0;
+                lines(6) {
+                    let i = 0;
+                    if pos < lo { i = lo-pos; }
+                    while i <= length && pos+i < hi {
+                        if i == length { excerpt[used] = 10; } else { excerpt[used] = byte(i); }
+                        used = used+1; i = i+1;
+                    }
+                    pos = pos+length+1;
+                }
+            }
             if mode {
                 emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                let finished = arg_is(1,"components") || arg_is(1,"artifacts") || arg_is(1,"published") || rejected;
+                let in_wasm = arg_is(1,"wasmHeader") || arg_is(1,"wasmSource") || arg_is(1,"wasmObject") ||
+                    arg_is(1,"wasmLinked") || arg_is(1,"wasmValidated");
+                let in_web = arg_is(1,"script") || arg_is(1,"exports") || arg_is(1,"webStartup");
+                emit(34); write("attempts"); emit(34); write(":[");
+                let target = 0;
+                let comma = 0;
+                while target < 3 {
+                    if (target == 0 && native) || (target == 1 && web && (in_web || in_wasm || finished)) ||
+                        (target == 2 && wasm && (in_wasm || finished)) {
+                        if comma { emit(44); }
+                        comma = 1;
+                        emit(123); emit(34); write("target"); emit(34); emit(58); emit(34);
+                        if target == 0 { write("native"); }
+                        if target == 1 { write("web"); }
+                        if target == 2 { write("wasm"); }
+                        emit(34); emit(44); emit(34); write("startup"); emit(34); emit(58); emit(34);
+                        if target < 2 && object == 0 && (finished || in_wasm || (target == 0 && in_web)) { write("passed"); }
+                        else { if (target == 0 && arg_is(1,"startup")) ||
+                            (target == 1 && arg_is(1,"webStartup") && unavailable == 0) { write("failed"); }
+                            else { write("not-run"); } }
+                        emit(34); write("}");
+                    }
+                    target = target+1;
+                }
+                write("],");
                 if located {
                     emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
                     emit(58); emit(34); write("unsupported"); emit(34); emit(44);
@@ -1124,19 +1173,24 @@ program {
                     emit(34); write("message"); emit(34); emit(58); emit(34);
                     let j = detail+1;
                     while j < length_saved { emit(failure[j]); j = j+1; }
-                    emit(34); emit(44); emit(34); write("expression"); emit(34); emit(58); emit(34);
-                    let pos = 0;
-                    lines(6) {
+                    let part = 0;
+                    while part < 2 {
+                        emit(34); emit(44); emit(34);
+                        if part { write("expression"); } else { write("source"); }
+                        emit(34); emit(58); emit(34);
                         let i = 0;
-                        if pos < lo { i = lo-pos; }
-                        while i < length && pos+i < hi {
-                            if byte(i) == 34 || byte(i) == 92 { emit(92); }
-                            if byte(i) == 9 { emit(92); write("t"); }
-                            if byte(i) >= 32 { emit(byte(i)); }
+                        while (part == 0 && i < size) || (part && i < used) {
+                            let c = 0;
+                            if part { c = excerpt[i]; } else { c = path[i]; }
+                            if c == 34 || c == 92 { emit(92); }
+                            if c < 32 {
+                                emit(92); write("u00"); write(c/16); c = c%16;
+                                if c < 10 { c = c+48; } else { c = c+87; }
+                            }
+                            emit(c);
                             i = i+1;
                         }
-                        if pos+length >= lo && pos+length < hi { emit(92); write("n"); }
-                        pos = pos+length+1;
+                        part = part+1;
                     }
                     emit(34); write("}],");
                 }
@@ -1157,12 +1211,19 @@ program {
                 if web || wasm {
                     emit(34); write("startup"); emit(34); emit(58); emit(34);
                     if (arg_is(1,"webStartup") || arg_is(1,"startup")) && unavailable == 0 { write("failed"); }
-                    else { if web && (arg_is(1,"published") || arg_is(1,"artifacts")) { write("passed"); }
+                    else { if web && (finished || in_wasm) { write("passed"); }
                         else { write("not-run"); } }
                     emit(34); emit(44);
                 }
                 emit(34); write("error"); emit(34); write(":"); emit(34);
-            } else { print("exit 2"); write("gilt: "); }
+            } else {
+                print("exit 2"); write("gilt: ");
+                if located {
+                    let i = 0;
+                    while i < size { emit(path[i]); i = i+1; }
+                    write(": ");
+                }
+            }
             if rejected {
                 write("translation validation ");
                 if unavailable { write("unavailable: set GILT_TRANSLATION_CHECKER to an absolute executable path"); }
@@ -1234,7 +1295,11 @@ program {
                 write(": ");
                 let i = detail+1;
                 while i < length_saved { emit(failure[i]); i = i+1; }
-                if mode == 0 { write(" at bytes "); write(lo); write(".."); write(hi); }
+                if mode == 0 {
+                    write(" at bytes "); write(lo); write(".."); write(hi); write(": ");
+                    i = 0;
+                    while i < used { emit(excerpt[i]); i = i+1; }
+                }
             }
             if mode { emit(34); write("}"); }
             emit(10);
@@ -1242,7 +1307,7 @@ program {
     }
     let fresh = build && arg(14) == 2;
     let obligation = arg_is(4,"obligation") || fresh;
-    if obligation && invalid == 0 {
+    if obligation && dispatch {
         let index = 2;
         let pending = 0;
         let baseline = 0;
@@ -1715,25 +1780,16 @@ program {
         }
     }
     let imperative = arg_is(4,"runtime");
-    if imperative && invalid == 0 {
+    if imperative && dispatch {
         if arg_is(1,"launch") { print("dispatch imperative start"); }
         else { print("store launch 10"); print(budgets[0]); }
     }
     let editor = arg_is(4,"lsp") && arg(3) == 2;
-    if invalid == 0 && arg_is(1,"start") && editor { print("dispatch editor start"); }
-    if invalid == 0 && arg_is(1,"start") && project == 0 && obligation == 0 && prove == 0 && imperative == 0 && editor == 0 {
+    if dispatch && arg_is(1,"start") && editor { print("dispatch editor start"); }
+    if dispatch && arg_is(1,"start") && project == 0 && obligation == 0 && prove == 0 && imperative == 0 && editor == 0 {
         if arg_is(4,"rebuild") || arg_is(4,"bootstrap") { print("dispatch rebuild start"); }
         else { if arg_is(4,"preview") || arg_is(4,"workspace") {
             print("dispatch preview start");
-        } else { if snapshot {
-            let valid = arg(3) == 5 && arg_is(8,"--out");
-            let index = 2;
-            lines(11) {
-                if length == 0 || (index != 3 && byte(0) == 45) { valid = 0; }
-                index = index+1;
-            }
-            if valid && index == 5 { print("copy copied"); }
-            else { print("exit 2"); print("gilt: expected SOURCE --out FILE"); }
         } else { if format == 0 && arg_is(4,"samples") == 0 {
             print("exit 2");
             print("gilt: expected a command. Run gilt --help for usage.");
@@ -1751,7 +1807,7 @@ program {
                     else { print("copy copied"); }
                 }
             }
-        } } } }
+        } } }
     }
     if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }
@@ -1780,7 +1836,6 @@ program {
     if arg_is(1,"tokens") && obligation == 0 {
         if ok && prove == 0 {
             write("run translated 3 0 pure $2 $1 ");
-            if snapshot { write("contracts 0 "); }
             if format { write("fmt 0 "); }
             if exhaustive { write("exhaustive 0 "); }
             if arg_is(4,"samples") { write("samples 0 "); }

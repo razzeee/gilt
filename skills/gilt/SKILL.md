@@ -45,6 +45,9 @@ examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt-driver samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers.
+`second/gilt-driver baseline SOURCE --out NEW.json` proves the source
+with Z3 before creating the file. Review the contracts independently
+before trusting them. Keep that file fixed while editing the candidate.
 Use `second/gilt-driver prove examples/transfer.proof --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
 The driver replays each counterexample before reporting it. A failed
@@ -80,6 +83,9 @@ JavaScript and Wasm alone. Omit `--backend` for groups. The driver publishes
 one directory after every target passes its checks. Read each artifact's
 hash and startup status in `build.json`. Required translation validation
 accepts only a single native direct executable.
+If a target fails after proof, `--json` lists the targets attempted so
+far and their startup results in `attempts`. The driver publishes no
+artifacts for that group.
 For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate
@@ -1206,6 +1212,9 @@ For a `while` loop, give at least one `invariant` and a `decreases` expression.
 The verifier checks the invariants on entry and after an arbitrary iteration.
 It proves that the u64 measure strictly decreases on every iteration.
 Try `second/gilt-driver runtime examples/array_fill.gilt --verify`.
+Runtime verification labels solver arguments as abstract model values.
+The driver does not run them. A loop invariant can admit states that
+the program never reaches.
 Use literal positive argument positions. The proof assumes valid u64 arguments.
 Append `--out app` to build after verification. Both backends keep runtime
 checks. In `app/build.json`, look for `source_proof.status` set to `passed`

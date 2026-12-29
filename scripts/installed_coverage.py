@@ -36,7 +36,8 @@ FIXTURES = {
     "proof": "Break and repair a callee under fixed contracts. Check proof scope and replay the witness.",
     "modular": "Give an identity callee only a tautological guarantee. Require contract-insufficient in the caller, then prove it with result == x.",
     "verify": "Edit a protected contract and matching example together. Require refusal against the trusted revision and pass after restoration.",
-    "baseline": "Record byte identity and its helper. Check both signatures and clauses and reject a changed guarantee on reuse.",
+    "baseline": "Reject a false guarantee, a failing example and a missing solver without creating a file. Record verified contracts and reject a changed guarantee on reuse.",
+    "workspace-preview": "Change an imported byte identity to return bool, then restore it. Preview the same call twice. Check the type error, pending proof and unchanged files.",
     "alternatives": "Give byte identity a single example at zero. Check that each alternative admits the example and differs on another input.",
     "compare": "Weaken byte identity to result >= x. Check the changed clause and validate a distinguishing input and result.",
     "quality": "Compare a tautological guarantee with byte identity. Require a weakness diagnostic only for the tautology.",
@@ -376,6 +377,8 @@ def follow_up():
         rejected[f"{host} {emit}"] = f"Build byte identity with --target {host} --emit {emit}."
     standalone = {
         "-h": "usage", "workspace --help": "usage", "build --help": "usage",
+        "preview FILE --workspace MODULES.json": "workspace-preview",
+        "preview FILE --workspace MODULES.json --json": "workspace-preview",
         "bootstrap OUTPUT": "seed", "bootstrap STAGE OUTPUT": "seed", "rebuild OUTPUT": "seed",
         "rebuild OUTPUT --backend c": "seed", "rebuild OUTPUT --backend direct": "seed",
         "prove SOURCE --modular --recheck SOURCE": "cache",

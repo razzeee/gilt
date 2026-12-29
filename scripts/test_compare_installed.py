@@ -13,6 +13,57 @@ import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_retirement_does_not_clear_a_different_proof_contract(self):
+        workflows = comparison.installed_workflows
+        entry = "prove FILE --modular --json"
+        weak, passed = workflows.reviewed()[entry][1]
+        rows = {"production": [], "installed": []}
+        for step in (weak, passed):
+            source = step.files["edit.gilt"]
+            failed = source == proofs.WEAK
+            functions = [{"name": name, "dependencies": ["pick"] if name == "caller" else [],
+                          "non_vacuity": "sat", "counterexample_replayed": False,
+                          "status": "verified", "counterexample_query": "unsat"} for name in proofs.NAMES]
+            diagnostics = []
+            if failed:
+                functions[0].update(status="inconclusive", counterexample_query="sat")
+                diagnostics.append({"code": "contract-insufficient", "start": 40, "end": 47,
+                    "message": "`caller` is correct under concrete expansion, but cannot be proved using only its "
+                               "callees' published guarantees; strengthen those contracts explicitly"})
+            proof = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "tests_passed": 0,
+                     "proof_mode": "modular", "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+                     "baseline_sha256": None, "status": "failed" if failed else "passed",
+                     "functions": functions, "diagnostics": diagnostics}
+            row = {"argv": ["gilt", *step.command.split()], "stderr": ""}
+            rows["production"].append(row | {"exit": int(failed), "stdout": json.dumps(proof)})
+            rows["installed"].append(row | {"exit": step.code, "stdout": json.dumps(step.stdout)})
+        report = comparison.audit({}, {entry: rows})
+        self.assertEqual(report["inventory"]["production"][entry], "passing")
+        self.assertNotIn(entry, report["blocking"]["shell_retirement"]["production"])
+        self.assertEqual(report["blocking"]["default_promotion"]["production"][entry], "incompatible")
+        self.assertEqual(report["reviewed_tests"][entry]["differences"],
+                         [{"step": 0, "fields": ["exit", "stdout"]}, {"step": 1, "fields": ["stdout"]}])
+
+    def test_workspace_preview_requires_dependency_failure_and_repair(self):
+        workflows = comparison.installed_workflows
+        for suffix in ("", " --json"):
+            entry = "preview FILE --workspace MODULES.json" + suffix
+            self.assertIn(entry, comparison.audit({})["blocking"]["shell_retirement"]["standalone"])
+            group, steps = workflows.reviewed()[entry]
+            self.assertEqual(group, "standalone")
+            broken, fixed = steps
+            self.assertEqual(broken.command, fixed.command)
+            self.assertIn("--workspace modules.json", broken.command)
+            self.assertEqual(broken.files["trusted.json"], fixed.files["trusted.json"])
+            self.assertNotEqual(broken.files["a.gilt"], fixed.files["a.gilt"])
+            self.assertEqual(broken.stdout["attempts"][0]["workspace"]["errors"],
+                             {"1": "expected `u8`, found `bool`"})
+            self.assertEqual(fixed.stdout["attempts"][0]["status"], "proof-pending")
+            rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stdout": json.dumps(s.stdout),
+                     "stderr": "", "unchanged": True} for s in steps]
+            self.assertTrue(workflows.matches(rows, steps))
+            self.assertFalse(workflows.matches([rows[1], rows[1]], steps))
+
     def test_installed_help_limits_replay_to_one_source(self):
         workflows = comparison.installed_workflows
         steps = workflows.reviewed()["--help"][1]
@@ -168,6 +219,39 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
                 with self.assertRaises(ValueError):
                     comparison.installed_builds.execute(root, "web", None, role)
 
+    def test_promotion_uses_the_same_bigint_caller_for_both_modules(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("requires Node")
+        workflows = comparison.installed_workflows
+        for entry in ("web module javascript", "build FILE --target TARGET", "build FILE --target TARGET ..."):
+            case = workflows.reviewed()[entry][1][-1]
+            with tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                out = root / "app"
+                out.mkdir()
+                (out / "build.json").write_text("{}")
+                for name, value in case.files.items():
+                    (root / name).write_text(value)
+                if "native" in case.targets:
+                    program = out / "program"
+                    program.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin: print(line.split()[1])\n")
+                    program.chmod(0o700)
+                rows = {}
+                for role, kind in (("production", "bigint"), ("installed", "number")):
+                    (out / "program.mjs").write_text(
+                        f"export function identity(x) {{if(typeof x !== '{kind}') throw Error();return x}}")
+                    row = comparison.installed_builds.observe(root, case, None, role)
+                    self.assertEqual(row["results"]["web"], "".join(f"{i}\n" for i in range(256)))
+                    rows[role] = [row | {"argv": ["gilt", *case.command.split()], "exit": 0,
+                                         "stdout": "", "stderr": ""}]
+                pinned = rows["production"][0]["pinned_consumer"]
+                installed = rows["installed"][0]["pinned_consumer"]
+                self.assertEqual(pinned["argv"], installed["argv"])
+                self.assertEqual(pinned["exit"], 0)
+                self.assertNotEqual(installed["exit"], 0)
+                self.assertIn("pinned_consumer", workflows.differences(rows, [case])[0]["fields"])
+
     def test_human_diagnostics_are_specific_to_the_compiler(self):
         for entry in ("check FILE", "test FILE", "samples FILE"):
             steps = comparison.installed_workflows.reviewed()[entry][1]
@@ -177,8 +261,35 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
 
     def test_workspace_deadline_includes_partial_lines(self):
         argv = [sys.executable, "-c", "import time; print('{', end='', flush=True); time.sleep(1)"]
-        with tempfile.TemporaryDirectory() as work, self.assertRaises(subprocess.TimeoutExpired):
+        with tempfile.TemporaryDirectory() as work, self.assertRaises(subprocess.TimeoutExpired) as caught:
             comparison.installed_workflows.workspace(argv, Path(work), None, ("edit",), timeout=0.2)
+        self.assertEqual(caught.exception.stdout, b"{")
+
+    def test_workspace_mismatch_keeps_the_dependency_edits(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["workspace MANIFEST (JSONL)"][1]
+        with tempfile.TemporaryDirectory() as work:
+            tool = Path(work) / "wrong"
+            tool.write_text(f"""#!{sys.executable}
+import sys
+good = '{{"checked":2,"errors":{{}},"typechecked":true,"proved":false}}'
+print(good, flush=True)
+for edit in sys.stdin:
+    print(good, flush=True)
+""")
+            tool.chmod(0o700)
+            rows = workflows.observe(tool, steps)
+        self.assertFalse(workflows.matches(rows, steps))
+        row, = json.loads(json.dumps(rows))
+        self.assertFalse(Path(row["input"]["env"]["HOME"]).exists())
+        self.assertEqual((row["exit"], row["stderr"]), (0, ""))
+        results = [json.loads(line) for line in row["stdout"].splitlines()]
+        self.assertEqual([i for i, pair in enumerate(zip(results, steps[0].stdout, strict=True))
+                          if pair[0] != pair[1]], [1])
+        self.assertEqual(row["input"]["files"]["b.gilt"], "fn g(x:u8)->u8 { f(x) }")
+        self.assertEqual(row["input"]["edits"], [
+            {"files": {"a.gilt": "fn other(x:u8)->u8 { x }"}, "stdin": "[0]\n"},
+            {"files": {"a.gilt": "fn f(x:u8)->u8 { x }"}, "stdin": "[0]\n"}])
 
     def test_workspace_must_report_the_import_error_before_repair(self):
         steps = comparison.installed_workflows.reviewed()["workspace MANIFEST (JSONL)"][1]
@@ -511,6 +622,21 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
             for gaps in report["blocking"].values():
                 self.assertEqual(entry in gaps["production"], installed != [row])
                 self.assertEqual(gaps["production"][entry.removesuffix(" --jsonl")], "untested")
+
+    def test_listing_rejects_a_null_retry_file(self):
+        workflows = comparison.installed_workflows
+        step, = workflows.reviewed()["test [PATH] --list"][1]
+        with tempfile.TemporaryDirectory() as work:
+            tool = Path(work) / "list"
+            tool.write_text(f"""#!{sys.executable}
+from pathlib import Path
+Path(".gilt").mkdir()
+Path(".gilt/failed.json").write_text("null")
+print({step.stdout!r}, end="")
+""")
+            tool.chmod(0o700)
+            rows = workflows.observe(tool, [step])
+        self.assertFalse(workflows.matches(rows, [step]))
 
     def test_driver_workflows_require_separate_evidence(self):
         report = comparison.audit({})

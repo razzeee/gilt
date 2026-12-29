@@ -247,16 +247,21 @@ program {
     if arg_is(1,"proof") {
         let failed[];
         let count = 0;
+        let unknown = 0;
         lines(3) {
             let sat = length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
-            assert(sat || (length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116));
+            let unresolved = length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
+                byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110;
+            assert(sat || unresolved || (length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116));
+            if unresolved && unknown == 0 { unknown = count+1; }
             failed[count] = sat == count%2;
             count = count+1;
         }
         let row = 0;
         lines(2) {
             assert(row < count);
-            if row%2 {
+            if unknown && row+1 == unknown { write("unknown "); print(unknown); }
+            if unknown == 0 && row%2 {
                 if failed[row-1] || failed[row] { write("failed "); } else { write("verified "); }
                 let i = 0;
                 let spaces = 0;
@@ -645,7 +650,6 @@ program {
             }
             assert(row == 2);
             if arg_is(5,"solver") { print("Z3 failed or timed out"); }
-            if arg_is(5,"proof-inconclusive") { print("Z3 returned incomplete or unexpected results"); }
             if arg_is(5,"trivial-postcondition") { print("`ensures true` imposes no functional guarantee"); }
             if arg_is(5,"implementation-comment") { print("implementation notes are forbidden; express the requirement in a contract or test"); }
             if arg_is(5,"misplaced-documentation") { print("put nonempty `///` lines directly above a function or `//!` lines at the start of the module"); }
@@ -656,10 +660,11 @@ program {
             if arg_is(5,"postcondition") { write("postcondition of "); }
             lines(7) {
                 if length {
-                    if arg_is(5,"type") == 0 { emit(96); }
+                    let plain = arg_is(5,"type") || arg_is(5,"proof-inconclusive");
+                    if plain == 0 { emit(96); }
                     i = 0;
                     while i < length { emit(byte(i)); i = i+1; }
-                    if arg_is(5,"type") { emit(10); } else {
+                    if plain { emit(10); } else {
                         emit(96);
                         if arg_is(5,"missing-postcondition") { print(" specifies no functional guarantee; verification checks runtime safety only"); }
                         if arg_is(5,"vacuous-contract") { print(" admits no inputs"); }

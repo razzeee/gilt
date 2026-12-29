@@ -1464,11 +1464,23 @@ fn check(x:u64)->u64
 
     def test_driver_baseline(self):
         source = self.source.with_suffix(".proof")
-        source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
         driver = self.tool
         out = self.work / "trusted.json"
         args = (driver, "baseline", source, "--out", out)
-        run(*args, env={"PATH": ""}, check=True)
+        solver = self.work / "inconclusive"
+        solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
+                          "else cat >/dev/null; printf 'sat\\nunknown\\n'; fi\n")
+        solver.chmod(0o700)
+        for code, env in [
+            ("fn keep(x:u8)->u8 ensures result==x; {0}", os.environ),
+            ("fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }", os.environ),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", {"PATH": ""}),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", dict(os.environ, GILT_Z3=str(solver))),
+        ]:
+            source.write_text(code)
+            self.assertEqual(run(*args, env=env).returncode, 1)
+            self.assertFalse(out.exists())
+        run(*args, env=self.direct_env(), check=True)
         original = out.read_bytes()
         self.assertIn(b"keep", original)
         run(driver, "prove", source, "--baseline", out, check=True)
@@ -1490,7 +1502,7 @@ fn check(x:u64)->u64
         self.assertIn("wasm module", rows)
         self.assertIn("missing-z3", rows)
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
-        self.trusted.write_bytes(self.source.read_bytes())
+        self.trusted.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         env = dict(os.environ, CC="missing-cc")
         for target, diagnostic in [
             ("native", "missing C compiler: set CC or install gcc"),
@@ -1529,7 +1541,7 @@ fn check(x:u64)->u64
         previous.mkdir()
         (previous / "program").write_bytes(b"previous")
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}\n")
-        self.trusted.write_bytes(self.source.read_bytes())
+        self.trusted.write_text("fn identity(x:u8)->u8 ensures result==x; {x}\n")
         node = self.work / "node"
         node.write_text(f"""#!{sys.executable}
 import os, signal, sys
@@ -2111,13 +2123,15 @@ process.on('beforeExit', () => {
                     start = source.encode().index(ty.encode())
                     human = self.build(flags)
                     self.assertEqual(human.returncode, 2, human)
-                    self.assertIn(f"at bytes {start}..{start + len(ty)}", human.stderr)
+                    self.assertIn(f"{self.source}: ", human.stderr)
+                    self.assertIn(f"at bytes {start}..{start + len(ty)}: {ty}", human.stderr)
                     self.assertFalse(self.out.exists())
                     result = self.build((*flags, "--json"))
                     self.assertEqual(result.returncode, 2, result)
                     report = json.loads(result.stdout)
                     self.assertIn("diagnostics", report, result)
                     error, = report["diagnostics"]
+                    self.assertEqual(error["source"], str(self.source))
                     self.assertEqual((error["start"], error["end"], error["expression"]),
                                      (start, start + len(ty), ty))
                     self.assertFalse(self.out.exists())
@@ -2672,6 +2686,21 @@ process.on('beforeExit', () => {
             self.assertEqual(run(self.out / "program", "4", check=True).stdout, "9\n")
             self.assertEqual(self.trusted.read_text(), reviewed)
             shutil.rmtree(self.out)
+
+    def test_runtime_models_are_unconfirmed(self):
+        for program, reason in [
+            ("""program {
+                let x = arg(1);
+                let i = 0;
+                while i < 4 invariant i <= 4; decreases 4 - i; { i = i + 2; }
+            }""", "loop invariant after an iteration"),
+            ("program { let a[2]; let x = arg(1); print(a[x]); }", "array bounds"),
+        ]:
+            self.source.write_text(program)
+            failed = run(self.tool, "runtime", self.source, "--verify")
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn(reason, failed.stderr)
+            self.assertIn("abstract model (not replayed): arg(1)=", failed.stderr)
 
     def test_loop_entry_and_read_bounds(self):
         source = """program {
@@ -3521,12 +3550,35 @@ process.on('beforeExit', () => {
             for path, data in protected.items():
                 self.assertEqual(path.read_bytes(), data)
 
+    def test_project_model_unknown_preserves_the_obligation(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        solver = self.work / "solver"
+        solver.write_text("""#!/bin/sh
+if [ "$1" = -version ]; then echo 'Z3 version fixture'
+elif grep -q get-value; then printf 'sat\\nunknown\\n'
+else printf 'sat\\nsat\\n'; fi
+""")
+        solver.chmod(0o700)
+        result = run(self.tool, "verify", "--jsonl", env=dict(os.environ, GILT_Z3=str(solver)), cwd=self.work)
+        self.assertEqual(result.returncode, 3, result)
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(events[-1]["exit"], 3)
+        issue, = [e["result"]["diagnostic"] for e in events if e["event"] == "diagnostic"]
+        self.assertEqual(issue["code"], "proof-inconclusive")
+        self.assertIn("solver returned unknown", issue["message"])
+        self.assertIn("matches_byte", issue["message"])
+        self.assertTrue(issue["expression"])
+        self.assertIsNone(issue["counterexample"])
+
     def test_project_verify_incomplete(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         solver = self.work / "solver"
-        for answer in ("unknown", "", "unexpected", "unsat\\nunsat"):
+        for answer, reason in (("unknown", "solver returned unknown"), ("", "unexpected"),
+                               ("unexpected", "unexpected"), ("unsat\\nunsat", "unexpected"),
+                               (124, "solver timeout"), (1, "solver failed")):
+            response = f"exit {answer}" if isinstance(answer, int) else f"printf 'sat\\n{answer}\\n'"
             solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
-                              f"else cat >/dev/null; printf 'sat\\n{answer}\\n'; fi\n")
+                              f"else cat >/dev/null; {response}; fi\n")
             solver.chmod(0o700)
             for tool in (self.reference(), self.tool) if answer == "unknown" else (self.tool,):
                 result = run(tool, "verify", "--json", env=dict(os.environ, GILT_Z3=str(solver)),
@@ -3537,6 +3589,20 @@ process.on('beforeExit', () => {
                 self.assertEqual(report["results"][-1]["status"], "unknown")
                 if answer == "unknown":
                     self.assertIn("proof-inconclusive", result.stdout)
+                if tool == self.tool:
+                    self.assertIn(reason, result.stdout)
+                    if answer == "unknown":
+                        issue = next(r["diagnostic"] for r in report["results"]
+                                     if r.get("diagnostic", {}).get("code") == "proof-inconclusive")
+                        self.assertIn("matches_byte", issue["message"])
+                        self.assertGreater(issue["end"], issue["start"])
+                        source = (self.work / "src/main.gilt").read_bytes()
+                        self.assertEqual(issue["expression"], source[issue["start"]:issue["end"]].decode())
+                    built = run(tool, "build", "--source", "src/main.gilt", "--out", self.out,
+                                "--json", cwd=self.work, env=dict(os.environ, GILT_Z3=str(solver)))
+                    self.assertEqual(built.returncode, 3, built)
+                    self.assertIn(reason, built.stdout)
+                    self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -4717,6 +4783,9 @@ test one {previous(1)==0}
             report = json.loads(failed.stdout)
             self.assertEqual(report["source_proof"]["status"], "passed")
             self.assertEqual(report["error"], "web startup failed")
+            self.assertEqual(report["attempts"], [
+                {"target": "native", "startup": "passed"},
+                {"target": "web", "startup": "failed"}])
             self.assertEqual(report["startup"], "failed")
             self.assertNotIn("artifacts", report)
             blocked = run(*args, "--require-translation-validation", cwd=self.work, env=env)
@@ -4748,6 +4817,13 @@ test one {previous(1)==0}
         self.assertEqual(failed.returncode, 2, failed)
         self.assertIn("clang failed", failed.stderr)
         self.assertTrue(loaded.exists())
+        failed = run(*args, "--json", cwd=entry.parent, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["attempts"], [
+            {"target": "web", "startup": "passed"},
+            {"target": "wasm", "startup": "not-run"}])
+        self.assertNotIn("artifacts", report)
         self.assertFalse(self.out.exists())
         self.assertFalse(list(self.work.glob(".gilt.*")))
         if not MISSING:
