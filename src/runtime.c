@@ -89,6 +89,9 @@ static void start_trace(void) {
 #if defined(GILT_FILES) || defined(GILT_DOCUMENT)
     if(path || script) trace_error("task tracing does not support file input");
 #endif
+#ifdef GILT_LIST_IO
+    if(path || script) trace_error("task tracing does not support list exchange");
+#endif
     if(script) {
         if(path) trace_error("choose task recording or replay");
         FILE *input=fopen(script,"r");

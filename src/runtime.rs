@@ -508,6 +508,7 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     if p.uses_json || !p.helpers.is_empty() || p.tasks.used || p.list_io.is_some() {
         let mut definitions = String::new();
         if p.list_io.is_some() {
+            runtime.insert_str(0, "#define GILT_LIST_IO\n");
             definitions.push_str(include_str!("runtime/lists.c"));
         }
         if p.uses_json {

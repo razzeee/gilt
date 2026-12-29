@@ -666,7 +666,8 @@ For cooperative task tests, compile the generated C with
 `GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
-Replay checks runtime failure reasons. Tracing rejects file and document input.
+Replay checks runtime failure reasons. Recording and replay reject file
+and document input, `read_lists` and `write_lists` before execution.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 

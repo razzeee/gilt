@@ -1751,8 +1751,9 @@ clock without writing to stdout. Diagnostics still go to stderr. Supply
 the same arguments. The trace omits output bytes, so it cannot detect a
 change in the value printed by the same operation.
 
-Tracing requires a task scope. Recording and replay reject programs that
-read files or documents before running any program statements.
+Tracing requires a task scope. Before running any statements, recording and
+replay reject programs that read files or documents or use `read_lists`
+or `write_lists`, even outside a task scope.
 Replay checks each scheduling decision and reports the first
 mismatch by event number, starting at one. Trace errors exit with status 3.
 On a timed failure, the runtime saves the trace before printing diagnostics.
