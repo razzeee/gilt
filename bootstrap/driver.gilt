@@ -582,30 +582,67 @@ program {
             }
         }
     }
-    let prove = arg_is(4,"prove");
+    let build = arg_is(4,"build");
+    let prove = arg_is(4,"prove") || build;
+    let destination = 0;
+    let required = 0;
+    let replay_ms = 10000;
+    let proof_report = 0;
     if prove && invalid == 0 {
         let reviewed = 0;
         let json = 0;
         let index = 2;
+        let target_arg = 0;
+        let backend_arg = 0;
+        let emit_arg = 0;
+        let timeout_arg = 0;
         lines(11) {
             if index >= arg(3) || length == 0 { problem = 1; } else {
-                if index == 2 || reviewed == index {
+                if index == 2 || reviewed == index || destination == index || required == index || timeout_arg == index {
                     if byte(0) == 45 { problem = 1; }
+                    if timeout_arg == index {
+                        replay_ms = 0;
+                        let j = 0;
+                        while j < length && problem == 0 {
+                            if byte(j) < 48 || byte(j) > 57 { problem = 1; }
+                            else {
+                                replay_ms = replay_ms*10+byte(j)-48;
+                                if replay_ms > 60000 { problem = 1; }
+                            }
+                            j = j+1;
+                        }
+                    }
                     if reviewed == index && length >= 5 {
                         json = byte(length-5) == 46 && byte(length-4) == 106 && byte(length-3) == 115 &&
                             byte(length-2) == 111 && byte(length-1) == 110;
                     }
                 } else {
-                    if arg_is(index+29,"--json") && mode == 0 { mode = 1; } else {
-                        if arg_is(index+29,"--baseline") && reviewed == 0 { reviewed = index+1; }
-                        else { problem = 1; }
+                    let option = index+29;
+                    let accepted = 0;
+                    if build {
+                        if arg_is(option,"--require-replay") && required == 0 { required = index+1; accepted = 1; }
+                        if arg_is(option,"--replay-timeout-ms") && timeout_arg == 0 { timeout_arg = index+1; accepted = 1; }
+                        if arg_is(option,"--out") && destination == 0 { destination = index+1; accepted = 1; }
+                        if arg_is(option,"--target") && target_arg == 0 { target_arg = index+1; accepted = 1; }
+                        if arg_is(option,"--backend") && backend_arg == 0 { backend_arg = index+1; accepted = 1; }
+                        if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; accepted = 1; }
+                        if index == target_arg && arg_is(option,"native") { accepted = 1; }
+                        if index == backend_arg && arg_is(option,"c") { accepted = 1; }
+                        if index == emit_arg && arg_is(option,"exe") { accepted = 1; }
+                        if (index == target_arg || index == backend_arg || index == emit_arg) && byte(0) == 45 { problem = 1; }
                     }
+                    if arg_is(option,"--json") && mode == 0 { mode = 1; accepted = 1; }
+                    if arg_is(option,"--baseline") && reviewed == 0 { reviewed = index+1; accepted = 1; }
+                    if accepted == 0 { problem = 1; }
                 }
             }
             index = index+1;
         }
         if index != arg(3) || index < 3 || reviewed >= index { problem = 1; }
-        if problem == 0 {
+        if build && (required >= index || timeout_arg >= index || (timeout_arg && required == 0) ||
+                     reviewed == 0 || destination == 0 || destination >= index ||
+                     target_arg >= index || backend_arg >= index || emit_arg >= index) { problem = 1; }
+        if problem == 0 && arg(14) == 0 {
             if arg_is(1,"start") {
                 if reviewed { write("review inputs "); write(reviewed); print(" 8"); }
                 else { print("regular copied"); }
@@ -978,6 +1015,13 @@ program {
                 print("0 0 $24 $0 proof 0");
             }
             let completed = arg_is(1,"proofPassed") || arg_is(1,"proofFailed");
+            if build && arg_is(1,"proofPassed") {
+                completed = 0;
+                if ok {
+                    if required { write("phase fresh 2 "); print(replay_ms); }
+                    else { print("phase native 1"); }
+                } else { problem = 3; }
+            }
             let solved = 0;
             let failed = 0;
             if mode && (completed || arg_is(1,"summary") ||
@@ -1013,20 +1057,19 @@ program {
                 }
                 if arg_is(1,"proofReport") {
                     if ok {
+                        proof_report = 1;
                         write("report "); print(failed);
-                        lines(23) {
-                            let i = 0;
-                            while i < length { emit(byte(i)); i = i+1; }
-                            emit(10);
-                        }
                     } else { problem = 3; }
                 }
             }
-            if (completed && mode == 0) || arg_is(1,"proofInvalid") {
+            if mode && arg_is(1,"proofInvalid") {
+                if ok { print("report 2"); proof_report = 2; } else { problem = 3; }
+            }
+            if mode == 0 && (completed || arg_is(1,"proofInvalid")) {
                 if ok {
                     if arg_is(1,"proofPassed") { print("report 0"); }
                     else {
-                        if mode { write("report "); } else { write("exit "); }
+                        write("exit ");
                         if arg_is(1,"proofFailed") { print(1); } else { print(2); }
                     }
                     lines(7) {
@@ -1037,14 +1080,45 @@ program {
                 } else { problem = 3; }
             }
         }
+        if mode && problem >= 3 { print("report 2"); proof_report = 3; }
+        if proof_report && build {
+            write("{"); emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+            emit(34); write("executables_validated"); emit(34); write(":false,");
+            let k = 0;
+            while k < 3 {
+                emit(34);
+                if k == 0 { write("certificate_replay"); }
+                if k == 1 { write("execution"); }
+                if k == 2 { write("translation_validation"); }
+                emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
+                k = k+1;
+            }
+            emit(34); write("source_proof"); emit(34); write(":");
+        }
+        if proof_report == 1 {
+            lines(23) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                emit(10);
+            }
+        }
+        if proof_report == 2 {
+            lines(7) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                emit(10);
+            }
+        }
         if problem {
-            if mode && problem >= 3 {
-                print("report 2");
+            if proof_report {
                 emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("incomplete"); emit(34);
                 emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
                 emit(58); emit(34); write("incomplete"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             } else { print("exit 2"); write("gilt: "); }
-            if problem == 1 { write("expected prove SOURCE [--baseline FILE] [--json]"); }
+            if problem == 1 {
+                if build { write("expected build SOURCE --baseline FILE --out DIR [--target native] [--backend c] [--emit exe] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
+                else { write("expected prove SOURCE [--baseline FILE] [--json]"); }
+            }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
             if problem == 3 { write("incomplete proof"); }
             if problem == 4 { write("pidfd_open unavailable: cannot monitor solver on this kernel"); }
@@ -1055,11 +1129,112 @@ program {
                 if arg_is(2,"125") { write("pidfd_open unavailable: cannot monitor hashing on this kernel"); }
                 else { write("cannot hash proof inputs with /usr/bin/sha256sum"); }
             }
-            if mode && problem >= 3 { emit(34); write("}]}"); }
+            if proof_report { emit(34); write("}]}"); }
+            emit(10);
+        }
+        if proof_report && build { print("}"); }
+    }
+    if build && invalid == 0 && arg(14) == 1 && problem == 0 {
+        if ok == 0 { problem = 1; }
+        if arg_is(1,"native") {
+            print("store prelude 3");
+            print("#define _POSIX_C_SOURCE 200809L");
+            print("#include <stdint.h>");
+            print("#include <stdio.h>");
+            print("#include <stdlib.h>");
+        }
+        if arg_is(1,"prelude") { print("resource header 4 scalar.h"); }
+        if arg_is(1,"header") && ok { print("extend included 3 4"); }
+        if arg_is(1,"included") { print("resource io 4 native_io.c"); }
+        if arg_is(1,"io") && ok { print("extend runtime 3 4"); }
+        if arg_is(1,"runtime") { write("run emitted 4 0 pure $2 $1 c 0 "); print(budgets[0]); }
+        if arg_is(1,"emitted") && ok { print("extend compile 3 4"); }
+        if arg_is(1,"compile") { print("execute compiled 3 9 30 18 CC gcc -std=c11 -O2 -x c - -o /proc/self/fd/3"); }
+        if arg_is(1,"compiled") && ok { print("execute startup 6 9 10 18 - /proc/self/fd/3"); }
+        if arg_is(1,"startup") && ok { print("digests artifacts 11 0 8 18"); }
+        if (arg_is(1,"artifacts") && ok) || (problem && mode) {
+            if problem { print("report 2"); } else { print("store publish 4"); }
+            write("{"); emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
+            write(":"); emit(34); write("passed"); emit(34); write("},");
+            emit(34); write("executables_validated"); emit(34); write(":false,");
+            let k = 0;
+            while k < 3 {
+                emit(34);
+                if k == 0 { write("certificate_replay"); }
+                if k == 1 { write("execution"); }
+                if k == 2 { write("translation_validation"); }
+                emit(34); write(":"); emit(34);
+                if k == 0 && required { write("passed"); } else { write("not-run"); }
+                emit(34); write(","); k = k+1;
+            }
+            if required {
+                emit(34); write("replay"); emit(34); write(":");
+                lines(30) {
+                    let i = 0;
+                    while i < length { emit(byte(i)); i = i+1; }
+                }
+                write(",");
+            }
+        }
+        if arg_is(1,"artifacts") && ok {
+            let k = 0;
+            lines(17) {
+                if k == 0 { emit(34); write("source_"); }
+                if k == 1 { emit(34); write("baseline_"); }
+                if k == 2 {
+                    emit(34); write("artifacts"); emit(34); write(":[{");
+                    emit(34); write("path"); emit(34); write(":"); emit(34); write("program"); emit(34); write(",");
+                    emit(34); write("target"); emit(34); write(":"); emit(34); write("native"); emit(34); write(",");
+                    emit(34); write("backend"); emit(34); write(":"); emit(34); write("c"); emit(34); write(",");
+                    emit(34); write("execution"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
+                    emit(34); write("translation_validation"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
+                    emit(34); write("certificate_replay"); emit(34); write(":"); emit(34);
+                    if required { write("passed"); } else { write("not-run"); }
+                    emit(34); write(",");
+                    emit(34); write("startup"); emit(34); write(":"); emit(34); write("passed"); emit(34); write(","); emit(34);
+                }
+                write("sha256"); emit(34); write(":"); emit(34);
+                let i = 0;
+                while i < 64 { emit(byte(i)); i = i+1; }
+                emit(34);
+                if k < 2 { write(","); }
+                k = k+1;
+            }
+            assert(k == 3);
+            print("}]}");
+        }
+        if arg_is(1,"publish") { write("publish published "); write(destination); print(" 18 program 3 program.c 4 build.json"); }
+        if arg_is(1,"published") && ok {
+            print("report 0");
+            if mode {
+                lines(7) {
+                    let i = 0;
+                    while i < length { emit(byte(i)); i = i+1; }
+                    emit(10);
+                }
+            } else {
+                write("source proof: passed; certificate replay: ");
+                if required { write("passed"); } else { write("not-run"); }
+                print("; startup: passed; execution and translation validation: not-run");
+            }
+        }
+        if problem {
+            if mode {
+                emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                emit(34); write("error"); emit(34); write(":"); emit(34);
+            } else { print("exit 2"); write("gilt: "); }
+            if arg_is(1,"compiled") {
+                if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
+                else { write("C compiler failed"); }
+            } else { if arg_is(1,"published") { write("cannot publish build to a new directory"); }
+            else { if arg_is(1,"startup") { write("native startup failed"); }
+            else { write("native build failed"); } } }
+            if mode { emit(34); write("}"); }
             emit(10);
         }
     }
-    let obligation = arg_is(4,"obligation");
+    let fresh = build && arg(14) == 2;
+    let obligation = arg_is(4,"obligation") || fresh;
     if obligation && invalid == 0 {
         let index = 2;
         let pending = 0;
@@ -1067,36 +1242,59 @@ program {
         let certificate = 0;
         let name[];
         let n = 0;
-        lines(11) {
-            if index >= arg(3) { problem = 1; } else { if index > 2 {
-                let option = index+29;
-                if pending {
-                    if length == 0 || byte(0) == 45 { problem = 1; }
-                    if pending == 1 {
-                        while n < length {
-                            let c = byte(n);
-                            if (c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (n && c >= 48 && c <= 57)) == 0 { problem = 1; }
-                            name[n] = c; n = n+1;
-                        }
-                    }
-                    if pending == 2 { baseline = index; }
-                    if pending == 3 { certificate = index; }
-                    pending = 0;
-                } else {
-                    if arg_is(option,"--function") && n == 0 { pending = 1; }
-                    if arg_is(option,"--baseline") && baseline == 0 { pending = 2; }
-                    if arg_is(option,"--replay") && certificate == 0 { pending = 3; }
-                    if pending == 0 {
-                        if arg_is(option,"--json") && mode == 0 { mode = 1; } else { problem = 1; }
+        if fresh {
+            certificate = required;
+            if arg_is(1,"expired") { problem = 19; }
+            if arg_is(1,"fresh") { print("sameExecutable checker GILT_REPLAY_CHECKER"); }
+            if arg_is(1,"checker") {
+                if ok { write("run functions 15 0 pure $2 $1 proof-summary 0 "); print(budgets[0]); }
+                else { problem = 20; }
+            }
+            if arg_is(1,"functions") && ok {
+                lines(21) {
+                    let j = 0;
+                    while j < length && byte(j) != 32 { j = j+1; }
+                    if j < length {
+                        if n { problem = 4; }
+                        j = j+1;
+                        while j < length && byte(j) != 32 { name[n] = byte(j); n = n+1; j = j+1; }
                     }
                 }
-            } }
-            index = index+1;
+                if n == 0 { problem = 4; }
+            }
+            if arg_is(1,"replayReport") && ok { print("phase native 1"); }
+        } else {
+            lines(11) {
+                if index >= arg(3) { problem = 1; } else { if index > 2 {
+                    let option = index+29;
+                    if pending {
+                        if length == 0 || byte(0) == 45 { problem = 1; }
+                        if pending == 1 {
+                            while n < length {
+                                let c = byte(n);
+                                if (c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (n && c >= 48 && c <= 57)) == 0 { problem = 1; }
+                                name[n] = c; n = n+1;
+                            }
+                        }
+                        if pending == 2 { baseline = index; }
+                        if pending == 3 { certificate = index; }
+                        pending = 0;
+                    } else {
+                        if arg_is(option,"--function") && n == 0 { pending = 1; }
+                        if arg_is(option,"--baseline") && baseline == 0 { pending = 2; }
+                        if arg_is(option,"--replay") && certificate == 0 { pending = 3; }
+                        if pending == 0 {
+                            if arg_is(option,"--json") && mode == 0 { mode = 1; } else { problem = 1; }
+                        }
+                    }
+                } }
+                index = index+1;
+            }
+            if pending || n == 0 || baseline == 0 || certificate == 0 || index != arg(3) { problem = 1; }
         }
-        if pending || n == 0 || baseline == 0 || certificate == 0 || index != arg(3) { problem = 1; }
         if problem == 0 {
             if ok == 0 { problem = 2; }
-            if arg_is(1,"start") {
+            if arg_is(1,"start") || (arg_is(1,"functions") && ok) {
                 print("store named 13");
                 let j = 0;
                 while j < n { emit(name[j]); j = j+1; }
@@ -1115,8 +1313,12 @@ program {
                 print("true"); print("false"); print("p"); print("v");
                 print("(and "); print("(or "); print("(not "); print("(= "); print("(=> "); print("(ite ");
             }
-            if arg_is(1,"vocabulary") { print("environment pinned 14 GILT_REPLAY_PRODUCER_SHA256"); }
-            if arg_is(1,"pinned") { print("regular copied"); }
+            if arg_is(1,"vocabulary") { print("store clearedPin 14"); }
+            if arg_is(1,"clearedPin") { print("environment pinned 14 GILT_REPLAY_PRODUCER_SHA256"); }
+            if arg_is(1,"pinned") {
+                if fresh { write("load evidence "); write(certificate); print(" 11 4194305"); }
+                else { print("regular copied"); }
+            }
             if arg_is(1,"tokens") && ok { write("run contracts 4 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
             if arg_is(1,"contracts") && ok { write("load reviewed "); write(baseline); print(" 10 0"); }
             if arg_is(1,"reviewed") && ok { print("run decoded 15 0 baseline $10 decode contracts"); }
@@ -1129,7 +1331,10 @@ program {
             }
             if arg_is(1,"evidence") && ok {
                 if arg(10) > 4194304 { problem = 17; }
-                else { print("run hashed 12 10 sha256sum $0 $10 $11"); }
+                else {
+                    if fresh { print("digests hashed 12 0 8 11"); }
+                    else { print("run hashed 12 10 sha256sum $0 $10 $11"); }
+                }
             }
             if arg_is(1,"hashed") && ok { write("run tree 3 0 pure $2 $1 exhaustive 0 "); print(budgets[0]); }
             if arg_is(1,"tree") && ok { print("run generated 4 10 samples $0 $3 certificate 0 $13 $12 $14"); }
@@ -1401,8 +1606,19 @@ program {
             if valid == 0 { problem = 14; }
         }
         if problem || arg_is(1,"replayed") {
-            if mode {
-                write("report "); print(problem != 0);
+            if mode || (fresh && problem == 0) {
+                if fresh && problem == 0 { print("store replayReport 24"); }
+                else { write("report "); print(problem != 0); }
+                if fresh && problem {
+                    write("{"); emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                    emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
+                    write(":"); emit(34); write("passed"); emit(34); write("},");
+                    emit(34); write("executables_validated"); emit(34); write(":false,");
+                    emit(34); write("certificate_replay"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                    emit(34); write("execution"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
+                    emit(34); write("translation_validation"); emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
+                    emit(34); write("replay"); emit(34); write(":");
+                }
                 write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
                 emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("boolean-certificate"); emit(34);
                 write(","); emit(34); write("checker"); emit(34); write(":"); emit(34); write("boolean-split-v1"); emit(34);
@@ -1410,14 +1626,18 @@ program {
                 write(","); emit(34); write("limits"); emit(34); write(":{");
                 emit(34); write("parameters"); emit(34); write(":12,");
                 emit(34); write("violation_bytes_times_cases"); emit(34); write(":8388608,");
-                emit(34); write("certificate_bytes"); emit(34); write(":4194304}");
+                emit(34); write("certificate_bytes"); emit(34); write(":4194304");
+                if fresh { write(","); emit(34); write("timeout_ms"); emit(34); write(":"); write(replay_ms); }
+                write("}");
                 let k = 0;
                 while k < 3 {
                     write(","); emit(34);
                     if k == 0 { write("proof"); }
                     if k == 1 { write("execution"); }
                     if k == 2 { write("translation_validation"); }
-                    emit(34); write(":"); emit(34); write("not_run"); emit(34); k = k+1;
+                    emit(34); write(":"); emit(34);
+                    write("not_run");
+                    emit(34); k = k+1;
                 }
                 write(","); emit(34); write("certificate_replay"); emit(34); write(":"); emit(34);
                 if problem { write("failed"); } else { write("passed"); }
@@ -1450,29 +1670,39 @@ program {
                 if problem { write("gilt obligation: "); }
             }
             if problem == 0 {
-                let j = 0;
-                while j < n { emit(name[j]); j = j+1; }
-                if mode == 0 { write(": Boolean certificate replayed (boolean-split-v1)"); }
+                lines(19) {
+                    let j = 0;
+                    while j < length { emit(byte(j)); j = j+1; }
+                }
+                if mode == 0 && fresh == 0 { write(": Boolean certificate replayed (boolean-split-v1)"); }
             }
-            if problem == 1 { write("expected SOURCE --function NAME --baseline FILE --replay FILE"); }
-            if problem == 2 { write("cannot read or check replay inputs"); }
-            if problem == 3 { write("contract changed"); }
-            if problem == 4 { write("unsupported function: expected call-free Boolean expressions within replay limits"); }
-            if problem == 5 { write("invalid GILT_REPLAY_PRODUCER_SHA256"); }
-            if problem == 6 { write("Boolean obligation failed"); }
-            if problem == 7 { write("invalid certificate"); }
-            if problem == 8 { write("unsupported certificate format or obligation"); }
-            if problem == 9 { write("obligation mismatch: producer_sha256"); }
-            if problem == 10 { write("obligation mismatch: source_sha256"); }
-            if problem == 11 { write("obligation mismatch: baseline_sha256"); }
-            if problem == 12 { write("obligation mismatch: function or admission"); }
-            if problem == 13 { write("obligation mismatch: violation"); }
-            if problem == 14 { write("invalid admission witness"); }
-            if problem == 15 { write("invalid proof steps"); }
-            if problem == 16 { write("invalid or incomplete certificate"); }
-            if problem == 17 { write("certificate exceeds byte limit"); }
-            if problem == 18 { write("Boolean certificate exceeds query work limit"); }
-            if mode { emit(34); write("}"); }
+            let errors = problem != 0;
+            if fresh && mode && problem { errors = 2; }
+            while errors {
+                if problem == 1 { write("expected SOURCE --function NAME --baseline FILE --replay FILE"); }
+                if problem == 2 { write("cannot read or check replay inputs"); }
+                if problem == 3 { write("contract changed"); }
+                if problem == 4 { write("unsupported function: expected call-free Boolean expressions within replay limits"); }
+                if problem == 5 { write("invalid GILT_REPLAY_PRODUCER_SHA256"); }
+                if problem == 6 { write("Boolean obligation failed"); }
+                if problem == 7 { write("invalid certificate"); }
+                if problem == 8 { write("unsupported certificate format or obligation"); }
+                if problem == 9 { write("obligation mismatch: producer_sha256"); }
+                if problem == 10 { write("obligation mismatch: source_sha256"); }
+                if problem == 11 { write("obligation mismatch: baseline_sha256"); }
+                if problem == 12 { write("obligation mismatch: function or admission"); }
+                if problem == 13 { write("obligation mismatch: violation"); }
+                if problem == 14 { write("invalid admission witness"); }
+                if problem == 15 { write("invalid proof steps"); }
+                if problem == 16 { write("invalid or incomplete certificate"); }
+                if problem == 17 { write("certificate exceeds byte limit"); }
+                if problem == 18 { write("Boolean certificate exceeds query work limit"); }
+                if problem == 19 { write("certificate replay timed out"); }
+                if problem == 20 { write("missing or mismatched replay checker: expected an absolute path to the same gilt-driver binary"); }
+                errors = errors-1;
+                if errors { emit(34); write("},"); emit(34); write("error"); emit(34); write(":"); emit(34); }
+            }
+            if mode || (fresh && problem == 0) { emit(34); write("}"); }
             emit(10);
         }
     }
