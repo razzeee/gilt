@@ -6,7 +6,7 @@
 
 **Blocked by:** 05: Prove the packet reader's ranges; 09: Reuse packet storage safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare emitted bytes, diagnostics and exit status on both routes for valid and invalid splits.
-- [ ] Required unsupported allocation proofs fail before publication. Compare the output directory with its previous contents.
+- [x] Compare emitted bytes, diagnostics and exit status on both routes for valid and invalid splits.
+- [x] Required unsupported allocation proofs fail before publication. Compare the output directory with its previous contents.
