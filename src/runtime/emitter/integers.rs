@@ -1,3 +1,4 @@
+use super::tagged::slots;
 use crate::{
     ir::{self, Arithmetic, Comparison},
     syntax::{Expr, Function, Kind, Program, Type},
@@ -15,10 +16,11 @@ pub(super) fn emit(program: &Program) -> Result<Vec<u8>, String> {
     let mut code = Code::new();
     let entries: Vec<_> = program.functions.iter().map(|_| code.label()).collect();
     for (index, function) in program.functions.iter().enumerate() {
+        let words: u64 = function.params.iter().map(|(_, ty)| slots(*ty)).sum();
         if function.decreases.is_some()
-            || function.params.len() > 8191
-            || function.returns.scalar().is_none()
-            || function.params.iter().any(|(_, ty)| ty.scalar().is_none())
+            || words > 8191
+            || !supported(function.returns)
+            || function.params.iter().any(|(_, ty)| !supported(*ty))
         {
             return Err(format!(
                 "direct: unsupported signature in {}",
@@ -29,11 +31,10 @@ pub(super) fn emit(program: &Program) -> Result<Vec<u8>, String> {
         code.compare(index as u64);
         code.branch(UNEQUAL, next);
         for (_, ty) in &function.params {
-            code.read(minimum(*ty), maximum(*ty));
-            code.emit(&[0x50]);
+            code.argument(*ty);
         }
         code.call(entries[index]);
-        code.print(function.returns.is_signed());
+        code.print(function.returns);
         code.jump(NEXT);
         code.mark(entries[index]);
         code.emit(&[0x55, 0x48, 0x89, 0xe5]);
@@ -42,13 +43,19 @@ pub(super) fn emit(program: &Program) -> Result<Vec<u8>, String> {
             function,
             program,
             entries: &entries,
+            depth: 0,
+            bindings: Vec::new(),
         };
         body.lower()?;
         code.emit(&[0xc9, 0xc2]);
-        code.emit(&((function.params.len() * 8) as u16).to_le_bytes());
+        code.emit(&((words * 8) as u16).to_le_bytes());
         code.mark(next);
     }
     code.finish()
+}
+
+fn supported(ty: Type) -> bool {
+    ty.scalar().is_some() || ty.cases().is_some()
 }
 
 fn minimum(ty: Type) -> i64 {
@@ -64,11 +71,23 @@ struct Body<'a> {
     function: &'a Function,
     program: &'a Program,
     entries: &'a [Label],
+    depth: i32,
+    bindings: Vec<(String, Type, i32)>,
 }
 
 impl Body<'_> {
-    fn slot(&self, index: usize) -> [u8; 4] {
-        (8 * (self.function.params.len() + 1 - index) as u32).to_le_bytes()
+    fn lookup(&self, name: &str) -> Option<(Type, i32)> {
+        if let Some((_, ty, offset)) = self.bindings.iter().find(|(n, _, _)| n == name) {
+            return Some((*ty, *offset));
+        }
+        let mut offset = 16;
+        for (n, ty) in self.function.params.iter().rev() {
+            if n == name {
+                return Some((*ty, offset));
+            }
+            offset += 8 * slots(*ty) as i32;
+        }
+        None
     }
 
     fn lower(&mut self) -> Result<(), String> {
@@ -84,11 +103,8 @@ impl Body<'_> {
         match expr.ty {
             Some(Type::Int) => match &expr.kind {
                 Kind::Name(name) => self
-                    .function
-                    .params
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, ty)| *ty)
+                    .lookup(name)
+                    .map(|(ty, _)| ty)
                     .ok_or_else(|| self.unsupported(expr)),
                 Kind::Number(n) => Ok(if n.to_i64().is_some() {
                     Type::I64
@@ -97,7 +113,7 @@ impl Body<'_> {
                 }),
                 _ => Err(self.unsupported(expr)),
             },
-            Some(ty) if ty.scalar().is_some() => Ok(ty),
+            Some(ty) if supported(ty) => Ok(ty),
             _ => Err(self.unsupported(expr)),
         }
     }
@@ -121,27 +137,71 @@ impl Body<'_> {
                 self.code.emit(&bits.to_le_bytes());
             }
             Kind::Bool(value) => self.code.emit(&[0xb8, u8::from(*value), 0, 0, 0]),
+            Kind::Construct(case, payload) => {
+                if let Some(value) = payload {
+                    self.expression(value)?;
+                    if value.ty == Some(Type::Int) {
+                        let target = case.payload(ty).ok_or_else(|| self.unsupported(expr))?;
+                        self.check_range(self.operand_type(value)?.is_signed(), target);
+                    }
+                } else {
+                    self.code.emit(&[0x31, 0xc0]);
+                }
+                self.code.emit(&[0x41, 0xb8, case.tag() as u8, 0, 0, 0]);
+            }
             Kind::Name(name) => {
-                let index = self
-                    .function
-                    .params
-                    .iter()
-                    .position(|(n, _)| n == name)
-                    .ok_or_else(|| self.unsupported(expr))?;
+                let (_, offset) = self.lookup(name).ok_or_else(|| self.unsupported(expr))?;
+                if ty.cases().is_some() {
+                    self.code.emit(&[0x4c, 0x8b, 0x85]);
+                    self.code.emit(&(offset + 8).to_le_bytes());
+                }
                 self.code.emit(&[0x48, 0x8b, 0x85]);
-                self.code.emit(&self.slot(index));
+                self.code.emit(&offset.to_le_bytes());
+            }
+            Kind::Match(input, arms) => {
+                self.expression(input)?;
+                let second = self.code.label();
+                let end = self.code.label();
+                self.code.emit(&[0x4d, 0x85, 0xc0]);
+                self.code.branch(UNEQUAL, second);
+                for (tag, arm) in arms.iter().enumerate() {
+                    if tag == 1 {
+                        self.code.mark(second);
+                    }
+                    if let (Some(name), Some(payload)) = (&arm.binding, arm.payload) {
+                        self.code.emit(&[0x50]);
+                        self.depth += 1;
+                        self.bindings.push((name.clone(), payload, -8 * self.depth));
+                        self.expression(&arm.body)?;
+                        self.bindings.pop();
+                        self.depth -= 1;
+                        self.code.emit(&[0x59]);
+                    } else {
+                        self.expression(&arm.body)?;
+                    }
+                    if tag == 0 {
+                        self.code.jump(end);
+                    }
+                }
+                self.code.mark(end);
             }
             Kind::Call(name, args) => {
                 let index = ir::entry(self.program, name).ok_or_else(|| self.unsupported(expr))?;
                 let parameters = &self.program.functions[index].params;
+                let depth = self.depth;
                 for (arg, (_, parameter)) in args.iter().zip(parameters) {
                     self.expression(arg)?;
                     if arg.ty == Some(Type::Int) {
                         self.check_range(self.operand_type(arg)?.is_signed(), *parameter);
                     }
+                    if parameter.cases().is_some() {
+                        self.code.emit(&[0x41, 0x50]);
+                    }
                     self.code.emit(&[0x50]);
+                    self.depth += slots(*parameter) as i32;
                 }
                 self.code.call(self.entries[index]);
+                self.depth = depth;
             }
             Kind::Convert(to, _, value) => {
                 self.expression(value)?;
@@ -179,7 +239,9 @@ impl Body<'_> {
             Kind::Binary(op, left, right) => {
                 self.expression(left)?;
                 self.code.emit(&[0x50]);
+                self.depth += 1;
                 self.expression(right)?;
+                self.depth -= 1;
                 self.code.emit(&[0x48, 0x89, 0xc1, 0x58]);
                 if let Some(cmp) = Comparison::parse(op) {
                     self.compare(
