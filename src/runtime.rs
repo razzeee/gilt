@@ -224,7 +224,7 @@ struct Origin {
 
 enum BorrowFlow {
     Bind(usize),
-    Branch(Vec<Self>, Vec<Self>),
+    Branch(usize, Vec<Self>, Vec<Self>),
     LoopCarry(String),
 }
 
@@ -233,63 +233,134 @@ struct BorrowSite<'a> {
     nonconflicting_parents: Vec<Option<&'a str>>,
 }
 
+#[derive(Clone, PartialEq)]
+enum Overlap {
+    Disjoint,
+    Conflict(BTreeSet<usize>),
+    DependsOn(usize),
+}
+
+enum BranchChoice {
+    Then,
+    Else { then_conflict: BTreeSet<usize> },
+}
+
+impl Overlap {
+    fn join(&mut self, yes: Self, at: usize, choice: Option<&BranchChoice>) {
+        if *self == yes {
+            return;
+        }
+        if let (Self::Conflict(no), Self::Conflict(other)) = (&mut *self, &yes) {
+            no.extend(other);
+        } else {
+            match choice {
+                None => *self = Self::DependsOn(at),
+                Some(BranchChoice::Then) => *self = yes,
+                Some(BranchChoice::Else { .. }) => {}
+            }
+            if let Self::Conflict(causes) = self {
+                causes.insert(at);
+            }
+        }
+    }
+}
+
+impl BorrowSite<'_> {
+    fn overlap(&self, views: &BTreeMap<&str, Overlap>) -> Overlap {
+        let mut causes = BTreeSet::new();
+        let mut branch = None;
+        for parent in &self.nonconflicting_parents {
+            match parent.map(|name| &views[name]) {
+                None | Some(Overlap::Disjoint) => return Overlap::Disjoint,
+                Some(Overlap::Conflict(other)) => causes.extend(other),
+                Some(Overlap::DependsOn(at)) => branch = Some(*at),
+            }
+        }
+        branch.map_or(Overlap::Conflict(causes), Overlap::DependsOn)
+    }
+}
+
 impl BorrowFlow {
-    fn unresolved_readers<'a>(
+    fn evaluate<'a>(
         steps: &[Self],
         sites: &BTreeMap<usize, BorrowSite<'a>>,
-        mut alternatives: Vec<BTreeSet<&'a str>>,
-    ) -> Vec<BTreeSet<&'a str>> {
-        for step in steps.iter().rev() {
-            if alternatives.is_empty() || alternatives.iter().any(BTreeSet::is_empty) {
-                break;
-            }
-            let other = match step {
+        choices: &BTreeMap<usize, BranchChoice>,
+        views: &mut BTreeMap<&'a str, Overlap>,
+    ) {
+        for step in steps {
+            match step {
                 Self::Bind(at) => {
-                    let Some(site) = sites.get(at) else {
-                        continue;
-                    };
-                    let mut other = Vec::new();
-                    alternatives.retain_mut(|live| {
-                        if !live.remove(site.view) {
-                            return true;
-                        }
-                        for parent in &site.nonconflicting_parents {
-                            let mut incoming = live.clone();
-                            incoming.extend(parent);
-                            other.push(incoming);
-                        }
-                        false
-                    });
-                    other
+                    if let Some(site) = sites.get(at) {
+                        views.insert(site.view, site.overlap(views));
+                    }
                 }
                 Self::LoopCarry(view) => {
-                    for live in &mut alternatives {
-                        live.remove(view.as_str());
+                    if let Some(overlap) = views.get_mut(view.as_str()) {
+                        *overlap = Overlap::Disjoint;
                     }
-                    continue;
                 }
-                Self::Branch(yes, no) => {
-                    let other = Self::unresolved_readers(yes, sites, alternatives.clone());
-                    alternatives = Self::unresolved_readers(no, sites, alternatives);
-                    other
-                }
-            };
-            for incoming in other {
-                if alternatives.iter().any(|set| set.is_subset(&incoming)) {
-                    continue;
-                }
-                alternatives.retain(|set| !incoming.is_subset(set));
-                alternatives.push(incoming);
-            }
-            const MAX_ALTERNATIVES: usize = 64;
-            if alternatives.len() > MAX_ALTERNATIVES {
-                let excess = alternatives.split_off(MAX_ALTERNATIVES);
-                for (common, set) in alternatives.iter_mut().zip(excess) {
-                    common.retain(|view| set.contains(view));
+                Self::Branch(at, yes, no) => {
+                    let mut other = views.clone();
+                    Self::evaluate(yes, sites, choices, &mut other);
+                    Self::evaluate(no, sites, choices, views);
+                    for (name, overlap) in other {
+                        views
+                            .get_mut(name)
+                            .unwrap()
+                            .join(overlap, *at, choices.get(at));
+                    }
                 }
             }
         }
-        alternatives
+    }
+
+    fn unavoidable(
+        steps: &[Self],
+        sites: &BTreeMap<usize, BorrowSite<'_>>,
+        live: &BTreeSet<&str>,
+    ) -> bool {
+        let mut choices = BTreeMap::new();
+        let mut pending = Vec::new();
+        'search: loop {
+            let mut views = sites
+                .values()
+                .map(|s| (s.view, Overlap::Disjoint))
+                .collect();
+            Self::evaluate(steps, sites, &choices, &mut views);
+            if let Some(mut causes) = live.iter().find_map(|name| match &views[name] {
+                Overlap::Conflict(causes) => Some(causes.clone()),
+                _ => None,
+            }) {
+                while let Some(at) = pending.pop() {
+                    let choice = choices.remove(&at).unwrap();
+                    if !causes.remove(&at) {
+                        continue;
+                    }
+                    match choice {
+                        BranchChoice::Then => {
+                            choices.insert(
+                                at,
+                                BranchChoice::Else {
+                                    then_conflict: causes,
+                                },
+                            );
+                            pending.push(at);
+                            continue 'search;
+                        }
+                        BranchChoice::Else { then_conflict } => causes.extend(then_conflict),
+                    }
+                }
+                return true;
+            }
+            let Some(at) = live.iter().find_map(|name| match views[name] {
+                Overlap::DependsOn(at) => Some(at),
+                _ => None,
+            }) else {
+                return false;
+            };
+            pending.push(at);
+            choices.insert(at, BranchChoice::Then);
+        }
     }
 }
 
@@ -1107,7 +1178,7 @@ impl Parser<'_> {
                 }
             }
             self.borrow_flow
-                .push(BorrowFlow::Branch(then_flow, else_flow));
+                .push(BorrowFlow::Branch(at, then_flow, else_flow));
         }
         if then_reachable {
             self.moved.extend(then_moved);
@@ -2211,7 +2282,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     }
                 }
             }
-            if BorrowFlow::unresolved_readers(&self.borrow_flow, &sites, vec![live]).is_empty() {
+            if BorrowFlow::unavoidable(&self.borrow_flow, &sites, &live) {
                 conflict = witness;
             }
         }

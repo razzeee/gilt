@@ -1128,6 +1128,86 @@ fn selected_slice_tracks_multiple_origins_when_either_reader_is_reassigned() {
     assert!(error.message.contains("overlaps active slice"), "{error:?}");
 }
 
+fn check_reader_overlap(
+    program: &std::path::Path,
+    args: &[&str],
+    conflict: Option<&str>,
+    readers: usize,
+) {
+    let output = Command::new(program).args(args).output().unwrap();
+    if let Some(view) = conflict {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains(&format!("conflicts with `{view}`")),
+            "{error}"
+        );
+    } else {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"0\n".repeat(readers));
+    }
+}
+
+#[test]
+fn selected_slice_keeps_the_conflicting_parent_pair_live() {
+    let mut body = String::from("bytes a[2];");
+    for i in 1..=7 {
+        body += &format!("slice shared p{i}=a[1,1] {{ slice shared q{i}=a[1,1] {{");
+    }
+    for i in 1..7 {
+        body += &format!("if arg({i}) {{ p{i}=a[0,1]; q{i}=a[0,1]; }} else {{");
+    }
+    body += "p7=a[0,1]; q7=a[0,1];";
+    body += &"}".repeat(6);
+    for i in 1..=7 {
+        body += &format!(
+            "slice shared r{i}=if arg({}) {{ p{i}[0,1] }} else {{ q{i}[0,1] }} {{",
+            i + 6
+        );
+    }
+    body += "slice u=a[0,1] {";
+    for i in 1..=7 {
+        body += &format!("print(r{i}[0]);");
+    }
+    body += &"}".repeat(22);
+    let source = format!("program {{ {body} }}");
+    let error = gilt::runtime::emit(&source).unwrap_err();
+    assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
+    assert!(error.message.contains("overlaps active slice"), "{error:?}");
+    let disjoint = body.replace("=a[0,1];", "=a[1,1];");
+    gilt::runtime::emit(&format!("program {{ {disjoint} }}")).unwrap();
+    let tmp = compile(&body.replace("q1=a[0,1]", "q1=a[1,1]"));
+    let program = tmp.path().join("out/program");
+    let mut args = ["0"; 13];
+    check_reader_overlap(&program, &args, Some("q7"), 7);
+    args[0] = "1";
+    check_reader_overlap(&program, &args, None, 7);
+    args[6] = "1";
+    check_reader_overlap(&program, &args, Some("p1"), 7);
+}
+
+#[test]
+fn selected_slice_rejects_a_conflict_independent_of_earlier_choices() {
+    let mut source = String::from("program { bytes a[2];");
+    for i in 1..=12 {
+        source += &format!(
+            "slice shared r{i}=a[0,1] {{
+                if arg({i}) {{ r{i}=a[1,1]; }}
+                if arg({}) {{ r{i}=a[1,1]; }}",
+            i + 12
+        );
+    }
+    source += "slice shared x=a[1,1] { slice shared y=a[1,1] {
+        if arg(25) { x=a[0,1]; } else { y=a[0,1]; }
+        slice u=a[0,1] { print(x[0]); print(y[0]);";
+    for i in 1..=12 {
+        source += &format!("print(r{i}[0]);");
+    }
+    source += &"}".repeat(16);
+    let error = gilt::runtime::emit(&source).unwrap_err();
+    assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
+}
+
 #[test]
 fn selected_slice_rejects_overlap_across_independent_reader_pairs() {
     let mut pairs = String::from("program { bytes a[3];");
@@ -1210,8 +1290,8 @@ fn selected_slice_overlap_depends_on_the_byte_each_branch_keeps_live() {
     for first in 0..2 {
         for nested in 0..2 {
             for direct in 0..2 {
-                let source = format!(
-                    "program {{ bytes a[2]; bytes b[1];
+                let body = format!(
+                    "bytes a[2]; bytes b[1];
                         slice shared p=b[0,1] {{
                         slice shared q=a[{nested},1] {{
                         slice shared r=q[0,1] {{
@@ -1222,15 +1302,29 @@ fn selected_slice_overlap_depends_on_the_byte_each_branch_keeps_live() {
                                 y=if arg(2) {{ r[0,1] }} else {{ a[{direct},1] }};
                             }}
                             slice u=a[0,1] {{ print(x[0]); print(y[0]); }}
-                        }} }} }} }} }}
-                    }}"
+                        }} }} }} }} }}"
                 );
+                let source = format!("program {{ {body} }}");
                 let result = gilt::runtime::emit(&source);
                 if [first, nested, direct] == [0, 0, 0] {
                     let error = result.unwrap_err();
                     assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
                 } else {
                     result.unwrap();
+                    let tmp = compile(&body);
+                    let program = tmp.path().join("out/program");
+                    for (branch, select, byte, view) in [
+                        ("1", "0", first, "p"),
+                        ("0", "1", nested, "q"),
+                        ("0", "0", direct, "y"),
+                    ] {
+                        check_reader_overlap(
+                            &program,
+                            &[branch, select],
+                            (byte == 0).then_some(view),
+                            2,
+                        );
+                    }
                 }
             }
         }
