@@ -1380,6 +1380,11 @@ fn selected_slice_rejects_overlap_on_every_loop_exit() {
     assert_eq!(&source[error.start..error.end], "a[0,1]");
     assert!(error.message.contains("overlaps active slice"), "{error:?}");
 
+    let unchanged = source.replace("x=a[1,1]; y=a[0,1];", "if arg(2) { x=a[1,1]; y=a[0,1]; }");
+    let error = gilt::runtime::emit(&unchanged).unwrap_err();
+    assert_eq!(error.start, unchanged.rfind("a[0,1]").unwrap());
+    assert!(error.message.contains("overlaps active slice"), "{error:?}");
+
     let disjoint = source
         .replace("bytes a[2]", "bytes a[3]")
         .replace("slice u=a[0,1]", "slice u=a[2,1]");
@@ -1410,6 +1415,63 @@ fn selected_slice_rejects_overlap_on_every_loop_exit() {
             );
         } else {
             assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
+fn selected_slice_loop_exits_agree_with_reachable_reader_bytes() {
+    let choices = [None, Some(0), Some(1)];
+    for x in choices {
+        for y in choices {
+            for z in choices {
+                let mut update = String::new();
+                for (reader, byte) in [("x", x), ("y", y), ("z", z)] {
+                    if let Some(byte) = byte {
+                        update += &format!("{reader}=a[{byte},1];");
+                    }
+                }
+                let mut exits = vec![[0, 1, 1]];
+                let mut next = 0;
+                while next < exits.len() {
+                    let [a, b, c] = exits[next];
+                    next += 1;
+                    for bytes in [
+                        [1, 0, c],
+                        [a, 1, 0],
+                        [x.unwrap_or(a), y.unwrap_or(b), z.unwrap_or(c)],
+                    ] {
+                        if !exits.contains(&bytes) {
+                            exits.push(bytes);
+                        }
+                    }
+                }
+                let access = "slice u=a[0,1] { print(x[0]); print(y[0]); print(z[0]); }";
+                for (header, exit) in [(access, ""), ("", access)] {
+                    let source = format!(
+                        "program {{ bytes a[2];
+                        slice shared x=a[0,1] {{ slice shared y=a[1,1] {{ slice shared z=a[1,1] {{
+                            let i=arg(1);
+                            while i {{
+                                {header}
+                                if arg(i+1)==1 {{ x=a[1,1]; y=a[0,1]; }}
+                                else {{ if arg(i+1)==2 {{ y=a[1,1]; z=a[0,1]; }}
+                                       else {{ {update} }} }}
+                                i=i-1;
+                            }}
+                            {exit}
+                        }} }} }} }}"
+                    );
+                    let result = gilt::runtime::emit(&source);
+                    if exits.contains(&[1, 1, 1]) {
+                        result.unwrap();
+                    } else {
+                        let error = result.unwrap_err();
+                        assert_eq!(error.start, source.find(access).unwrap() + "slice u=".len());
+                        assert!(error.message.contains("overlaps active slice"), "{error:?}");
+                    }
+                }
+            }
         }
     }
 }

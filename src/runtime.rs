@@ -225,8 +225,8 @@ struct Origin {
 
 enum BorrowFlow {
     Bind(usize),
-    Branch(usize, Vec<Self>, Vec<Self>),
-    LoopCarry(String),
+    Branch(Vec<Self>, Vec<Self>),
+    Loop(Rc<[Self]>),
 }
 
 struct BorrowSite<'a> {
@@ -234,85 +234,95 @@ struct BorrowSite<'a> {
     nonconflicting_parents: Vec<Option<&'a str>>,
 }
 
-#[derive(Clone, PartialEq)]
-enum Overlap {
-    Disjoint,
-    Conflict(BTreeSet<usize>),
-    DependsOn(usize),
-}
+type DisjointRequirements<'a> = BTreeSet<BTreeSet<&'a str>>;
 
-enum BranchChoice {
-    Then,
-    Else { then_conflict: BTreeSet<usize> },
-}
+#[derive(Clone)]
+struct SafePaths<'a>(Vec<DisjointRequirements<'a>>);
 
-impl Overlap {
-    fn join(&mut self, yes: Self, at: usize, choice: Option<&BranchChoice>) {
-        if *self == yes {
-            return;
+impl<'a> SafePaths<'a> {
+    fn join(&mut self, other: Self) {
+        if let ([left], [right]) = (self.0.as_mut_slice(), other.0.as_slice()) {
+            let mut a = left.difference(right);
+            let mut b = right.difference(left);
+            if let (Some(x), Some(y), None, None) = (a.next(), b.next(), a.next(), b.next()) {
+                let alternatives = x.union(y).copied().collect();
+                left.retain(|group| right.contains(group));
+                left.insert(alternatives);
+                return;
+            }
         }
-        if let (Self::Conflict(no), Self::Conflict(other)) = (&mut *self, &yes) {
-            no.extend(other);
-        } else {
-            match choice {
-                None => *self = Self::DependsOn(at),
-                Some(BranchChoice::Then) => *self = yes,
-                Some(BranchChoice::Else { .. }) => {}
-            }
-            if let Self::Conflict(causes) = self {
-                causes.insert(at);
-            }
+        for path in other.0 {
+            self.insert(path);
         }
     }
-}
 
-impl BorrowSite<'_> {
-    fn overlap(&self, views: &BTreeMap<&str, Overlap>) -> Overlap {
-        let mut causes = BTreeSet::new();
-        let mut branch = None;
-        for parent in &self.nonconflicting_parents {
-            match parent.map(|name| &views[name]) {
-                None | Some(Overlap::Disjoint) => return Overlap::Disjoint,
-                Some(Overlap::Conflict(other)) => causes.extend(other),
-                Some(Overlap::DependsOn(at)) => branch = Some(*at),
-            }
+    fn insert(&mut self, path: DisjointRequirements<'a>) -> bool {
+        if self.0.iter().any(|known| known.is_subset(&path)) {
+            return false;
         }
-        branch.map_or(Overlap::Conflict(causes), Overlap::DependsOn)
+        self.0.retain(|known| !path.is_subset(known));
+        self.0.push(path);
+        true
+    }
+
+    fn before_binding(self, site: &BorrowSite<'a>) -> Self {
+        let mut paths = Self(Vec::new());
+        'path: for path in self.0 {
+            let mut required = BTreeSet::new();
+            for mut alternatives in path {
+                if alternatives.remove(site.view) {
+                    if site.nonconflicting_parents.contains(&None) {
+                        continue;
+                    }
+                    alternatives.extend(site.nonconflicting_parents.iter().flatten().copied());
+                    if alternatives.is_empty() {
+                        continue 'path;
+                    }
+                }
+                required.insert(alternatives);
+            }
+            paths.insert(required);
+        }
+        paths
     }
 }
 
 impl BorrowFlow {
-    fn evaluate<'a>(
+    fn before<'a>(
         steps: &[Self],
         sites: &BTreeMap<usize, BorrowSite<'a>>,
-        choices: &BTreeMap<usize, BranchChoice>,
-        views: &mut BTreeMap<&'a str, Overlap>,
-    ) {
-        for step in steps {
+        mut paths: SafePaths<'a>,
+    ) -> SafePaths<'a> {
+        for step in steps.iter().rev() {
+            if paths.0.is_empty() || paths.0[0].is_empty() {
+                break;
+            }
             match step {
                 Self::Bind(at) => {
                     if let Some(site) = sites.get(at) {
-                        views.insert(site.view, site.overlap(views));
+                        paths = paths.before_binding(site);
                     }
                 }
-                Self::LoopCarry(view) => {
-                    if let Some(overlap) = views.get_mut(view.as_str()) {
-                        *overlap = Overlap::Disjoint;
-                    }
+                Self::Branch(yes, no) => {
+                    let other = Self::before(yes, sites, paths.clone());
+                    paths = Self::before(no, sites, paths);
+                    paths.join(other);
                 }
-                Self::Branch(at, yes, no) => {
-                    let mut other = views.clone();
-                    Self::evaluate(yes, sites, choices, &mut other);
-                    Self::evaluate(no, sites, choices, views);
-                    for (name, overlap) in other {
-                        views
-                            .get_mut(name)
-                            .unwrap()
-                            .join(overlap, *at, choices.get(at));
+                Self::Loop(body) => {
+                    let mut pending = paths.clone();
+                    while !pending.0.is_empty() {
+                        let previous = Self::before(body, sites, pending);
+                        pending = SafePaths(Vec::new());
+                        for path in previous.0 {
+                            if paths.insert(path.clone()) {
+                                pending.0.push(path);
+                            }
+                        }
                     }
                 }
             }
         }
+        paths
     }
 
     fn unavoidable(
@@ -320,48 +330,9 @@ impl BorrowFlow {
         sites: &BTreeMap<usize, BorrowSite<'_>>,
         live: &BTreeSet<&str>,
     ) -> bool {
-        let mut choices = BTreeMap::new();
-        let mut pending = Vec::new();
-        'search: loop {
-            let mut views = sites
-                .values()
-                .map(|s| (s.view, Overlap::Disjoint))
-                .collect();
-            Self::evaluate(steps, sites, &choices, &mut views);
-            if let Some(mut causes) = live.iter().find_map(|name| match &views[name] {
-                Overlap::Conflict(causes) => Some(causes.clone()),
-                _ => None,
-            }) {
-                while let Some(at) = pending.pop() {
-                    let choice = choices.remove(&at).unwrap();
-                    if !causes.remove(&at) {
-                        continue;
-                    }
-                    match choice {
-                        BranchChoice::Then => {
-                            choices.insert(
-                                at,
-                                BranchChoice::Else {
-                                    then_conflict: causes,
-                                },
-                            );
-                            pending.push(at);
-                            continue 'search;
-                        }
-                        BranchChoice::Else { then_conflict } => causes.extend(then_conflict),
-                    }
-                }
-                return true;
-            }
-            let Some(at) = live.iter().find_map(|name| match views[name] {
-                Overlap::DependsOn(at) => Some(at),
-                _ => None,
-            }) else {
-                return false;
-            };
-            pending.push(at);
-            choices.insert(at, BranchChoice::Then);
-        }
+        let required = live.iter().map(|&name| BTreeSet::from([name])).collect();
+        let paths = Self::before(steps, sites, SafePaths(vec![required]));
+        paths.0.is_empty()
     }
 }
 
@@ -491,6 +462,7 @@ struct Parser<'a> {
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
     borrow_flow: Vec<BorrowFlow>,
+    loop_bodies: BTreeMap<usize, Rc<[BorrowFlow]>>,
     range_inputs: BTreeMap<String, usize>,
     scalar_inputs: BTreeMap<String, usize>,
     argument_sites: usize,
@@ -718,10 +690,12 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
     let mut tokens = tokenize(source, false, true)?;
     let mut loop_origins = BTreeMap::new();
     let mut range_ids = BTreeMap::new();
+    let mut loop_bodies = BTreeMap::new();
     let mut range_uses = Vec::new();
     loop {
         let mut p = parser(tokens, emitter);
         p.loop_origins = loop_origins;
+        p.loop_bodies = loop_bodies;
         p.range_ids = range_ids;
         p.range_uses = range_uses;
         p.expect("program")?;
@@ -735,6 +709,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
         }
         tokens = p.tokens;
         loop_origins = p.loop_origins;
+        loop_bodies = p.loop_bodies;
         range_ids = p.range_ids;
         range_uses = p.range_uses;
     }
@@ -774,6 +749,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         moved: BTreeMap::new(),
         views: BTreeMap::new(),
         borrow_flow: Vec::new(),
+        loop_bodies: BTreeMap::new(),
         range_inputs: BTreeMap::new(),
         scalar_inputs: BTreeMap::new(),
         argument_sites,
@@ -1072,26 +1048,22 @@ impl Parser<'_> {
     }
     fn loop_body(&mut self, at: usize) -> Parsed<Block> {
         self.enter_loop(at);
-        let flow_start = self.borrow_flow.len();
-        if let Some(back_edge) = self.loop_origins.get(&at) {
-            for (name, view) in back_edge {
-                if view.origins.iter().any(|o| o.borrow >= at) {
-                    self.borrow_flow.push(BorrowFlow::LoopCarry(name.clone()));
-                }
-            }
+        let header = self.borrow_flow.len();
+        if let Some(previous) = self.loop_bodies.remove(&at) {
+            self.borrow_flow.push(BorrowFlow::Loop(previous));
         }
-        let carried = self.borrow_flow.len() != flow_start;
+        let flow_start = self.borrow_flow.len();
         let entry = self.views.clone();
         let moved = self.moved.clone();
         let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
         let body = self.block()?;
-        if carried && self.reachable {
-            let last_iteration = self.borrow_flow.split_off(flow_start);
-            self.borrow_flow
-                .push(BorrowFlow::Branch(at, last_iteration, Vec::new()));
-        } else {
-            self.borrow_flow.truncate(flow_start);
+        let iteration = self.borrow_flow.split_off(flow_start);
+        self.borrow_flow.truncate(header);
+        if !iteration.is_empty() && self.reachable {
+            let flow = Rc::from(iteration);
+            self.loop_bodies.insert(at, Rc::clone(&flow));
+            self.borrow_flow.push(BorrowFlow::Loop(flow));
         }
         if self.reachable
             && let Some((name, site)) = self.moved.iter().find(|(n, _)| !moved.contains_key(*n))
@@ -1149,7 +1121,7 @@ impl Parser<'_> {
         }
         let flow_start = self.borrow_flow.len();
         let yes = self.block()?;
-        let mut then_flow = self.borrow_flow.split_off(flow_start);
+        let then_flow = self.borrow_flow.split_off(flow_start);
         if let Some(Binding::Buffer(name)) = binding {
             self.buffers.pop();
             self.moved.remove(name);
@@ -1174,23 +1146,9 @@ impl Parser<'_> {
             self.borrow_flow.extend(then_flow);
         } else if then_reachable && (self.borrow_flow.len() != flow_start || !then_flow.is_empty())
         {
-            let mut else_flow = self.borrow_flow.split_off(flow_start);
-            for (name, view) in &self.views {
-                let other = &then_views[name];
-                for (arm, opposite, flow) in
-                    [(view, other, &mut else_flow), (other, view, &mut then_flow)]
-                {
-                    let borrow = arm.origins[0].borrow;
-                    if borrow < at
-                        && arm.origins.iter().all(|o| o.borrow == borrow)
-                        && opposite.origins.iter().any(|o| o.borrow >= at)
-                    {
-                        flow.push(BorrowFlow::Bind(borrow));
-                    }
-                }
-            }
+            let else_flow = self.borrow_flow.split_off(flow_start);
             self.borrow_flow
-                .push(BorrowFlow::Branch(at, then_flow, else_flow));
+                .push(BorrowFlow::Branch(then_flow, else_flow));
         }
         if then_reachable {
             self.moved.extend(then_moved);
