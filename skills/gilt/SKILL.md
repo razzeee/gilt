@@ -40,7 +40,13 @@ and `second/gilt samples tests/fixtures/label-slice.gilt`. The installed
 stage checks scalar bounds and UTF-8 byte lengths in inline proofs with a
 reviewed source. It supports content comparisons in named examples only.
 Slice preconditions can inspect the first scalar of an input. Calls in
-preconditions, modular proofs and builds are unsupported for string programs.
+preconditions and modular proofs are unsupported for string programs.
+Build a copy of the label policy with `second/gilt build candidate.gilt
+--baseline tests/fixtures/label-slice.gilt --target native --out app`.
+Compile `app/program.c` with `-DGILT_LIBRARY` to link a C caller. Pass a
+borrowed `gilt_utf8`, a `uint64_t` start and count in scalars, and an empty
+`gilt_utf8 *` output to `gilt_c_v1_label`. Release the owned result with
+`gilt_utf8_release`. Only the C backend supports installed label builds.
 For a native C executable, run `second/gilt-driver build examples/transfer.proof
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
@@ -66,8 +72,12 @@ below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
 with the same bytes as `gilt-driver`. Check `source_proof.diagnostics`
 and `replay.error` in failed JSON build reports.
-C startup runs the examples with empty input. Check `execution` and
-`translation_validation` separately. Both remain `not-run`.
+C startup runs the examples with empty input. For one Linux x86-64 direct
+executable, set `GILT_TRANSLATION_CHECKER` to the absolute path of a reviewed
+production gilt binary. Use `--backend direct --require-translation-validation`
+to check all 256 inputs of a total single-argument `u8` function returning
+`u8` or `bool`. Read `protocol` and `translation_trust` in the artifact.
+`execution` stays `not-run`. The checker simulates one request per process.
 `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver init demo` creates an edition 1 project.
@@ -326,9 +336,9 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Both compilers accept `bool`, `u8`, `u16` and `u64` in scalar signatures.
-Use `byte` or `uint8` for `u8`, `uint16` for `u16` and `uint64` for `u64`.
-The production compiler also accepts `u32` and `uint32`. Run
+Both compilers accept `bool`, `u8`, `u16`, `u32` and `u64` in scalar signatures.
+Use `byte` or `uint8` for `u8`, `uint16` for `u16`, `uint32` for `u32`
+and `uint64` for `u64`. Run
 `gilt fmt` to restore the short names. It keeps the alias when a record or
 enum has the short name. Contract snapshots keep the alias when a layout
 in the same review would otherwise have the same name. `boolean` is an identifier.
@@ -354,8 +364,12 @@ C builds support conversions among `u8`, `u16`, `u64` and signed integers. Run
 `gilt native-check examples/packet_length.gilt --out packet-check` to compare
 the compiled replies with the interpreter for all 65,536 lengths.
 
-The production compiler accepts `i8`, `i16`, `i32` and `i64`, also spelled
-`int8`, `int16`, `int32` and `int64`. `gilt exhaustive` visits one `i16`
+Both compilers accept `i8`, `i16`, `i32` and `i64`, also spelled
+`int8`, `int16`, `int32` and `int64`. For standalone builds with signed
+integers or `u32`, use `--target native --backend c` and nonrecursive
+scalar functions. Use `convert<T>(x)` in the body to check a typed integer
+against the destination range. `second/gilt check tests/fixtures/adjust.gilt`
+checks every pair of signed bytes. `gilt exhaustive` visits one `i16`
 input in order from -32768 through 32767. Use `gilt prove` for functions
 with `i32` or `i64` inputs. Each exceeds the exhaustive limit.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
@@ -814,6 +828,13 @@ selects the path. The call closes the file before returning. Use the first
 `.permission_denied`, `.size_limit`, `.interrupted`, `.timeout` or
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
+
+`std.v1.file` needs the native C runtime. The Cargo compiler reports
+`runtime-target` at the file call for `build --target web` and
+`runtime --emit module`. `gilt lsp` checks the import without choosing a
+target. For a browser, build the pure policy with `--target web --view`
+and pass the input bytes from JavaScript. See `examples/reading` for an
+offline comparison. The installed self-hosted compiler lacks `--view`.
 
 When compiling generated C, set `GILT_IO_HANDLES`, `GILT_IO_ALLOCATIONS`,
 `GILT_IO_PENDING_BYTES` or `GILT_IO_TRANSFERS` to cap file and HTTP requests.
@@ -1525,12 +1546,14 @@ Runtime checks remain.
   Each entry names the target, backend and ABI. A null `baseline_sha256`
   means the build used no reviewed baseline. By default, `execution` and
   `translation_validation` stay at `not-run` even when `source_proof` passes.
-  For standalone builds, `compiler_sha256` covers the stage component
+  When present, standalone `compiler_sha256` covers the stage component
   checksums. `startup: passed` records a native launch with empty input
-  or a module load. `execution` and `translation_validation` stay at
-  `not-run`. Reject an artifact if its digest differs from the trusted
-  report, even if it starts and returns the expected answers. Standalone
-  builds reject `--require-translation-validation` before publication.
+  or a module load. Reject an artifact if its digest differs from the
+  trusted report, even if it starts and returns the expected answers.
+  Standalone builds with required validation accept only a matching
+  `linux-x86-64-u8-v1` report. The default timeout is 10000 ms.
+  `--translation-timeout-ms N` accepts 0 through 60000. Zero expires
+  immediately. A missing checker or unsupported target blocks publication.
 - Add `--require-translation-validation` to a production `build` with
   `--backend direct` to check the staged Linux x86-64 executable before
   publication. All artifacts must pass. `--translation-timeout-ms N` limits

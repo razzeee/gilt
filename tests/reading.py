@@ -57,7 +57,47 @@ class Reading(unittest.TestCase):
             self.reject_build(old)
             path.write_text(source)
 
-    def test_native(self):
+    def test_web_review(self):
+        for file, old, new in [
+            ("records.gilt", "string(32)", "string(33)"),
+            ("browser.mjs", "512", "513"),
+            ("policy.gilt", "{ value <= limit }", "{ value < limit }"),
+        ]:
+            path = self.app / file
+            source = path.read_text()
+            self.assertIn(old, source)
+            path.write_text(source.replace(old, new))
+            out = self.root / file
+            run = subprocess.run(["sh", self.app / "build-web.sh", out], capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertFalse(out.exists())
+            path.write_text(source)
+
+    def test_file_requires_native(self):
+        gilt = os.environ["GILT"]
+        io = self.app / "io.gilt"
+        out = self.root / "unsupported"
+        for args in [
+            ["runtime", io, "--emit", "module"],
+            ["build", io, "--target", "web", "--view", self.app / "records.gilt",
+             "--baseline", self.app / "policy.contracts.json"],
+        ]:
+            with self.subTest(command=args[0]):
+                run = subprocess.run([gilt, *args, "--out", out], capture_output=True)
+                self.assertEqual(run.returncode, 1, run)
+                self.assertFalse(out.exists())
+                self.assertIn(b"runtime-target", run.stdout)
+                self.assertIn(b"cannot use std.v1.file", run.stdout)
+                self.assertIn(b"native C backend", run.stdout)
+                if args[0] == "build":
+                    error, = json.loads(run.stdout)["diagnostics"]
+                    self.assertEqual(error["start"], io.read_bytes().index(b"file.read"))
+                    self.assertEqual(error["end"], error["start"] + len("file"))
+        help_text = subprocess.check_output([gilt, "--help"])
+        self.assertIn(b"--view FILE", help_text)
+        self.assertIn(b"std.v1.file", help_text)
+
+    def test_adapters(self):
         requests = []
 
         class Service(BaseHTTPRequestHandler):
@@ -83,6 +123,8 @@ class Reading(unittest.TestCase):
     def exercise(self, server, requests):
         build = self.root / "build"
         subprocess.run(["sh", self.app / "build.sh", build], check=True, stdout=subprocess.PIPE)
+        web = self.root / "web"
+        subprocess.run(["sh", self.app / "build-web.sh", web], check=True, stdout=subprocess.PIPE)
         host = json.loads((build / "io/build.json").read_bytes())
         self.assertEqual(host["evidence_kind"], "runtime-checks-only")
         self.assertEqual(host["required_services"], [
@@ -95,11 +137,36 @@ class Reading(unittest.TestCase):
         report.parent.mkdir()
         report.write_bytes(b"old" * 100)
         command = [sys.executable, build / "run.py", config, str(server.server_port), report]
+
+        def browser(body, reason=None):
+            run = subprocess.run(
+                ["node", "--input-type=module", "-e", """
+                    import {readFileSync} from "node:fs";
+                    import {makeReport} from "./browser.mjs";
+                    try {
+                        process.stdout.write(makeReport(readFileSync(process.argv[1]), readFileSync(0)));
+                    } catch (error) {
+                        if (!(error instanceof TypeError)) throw error;
+                        console.error(error.message);
+                        process.exitCode = 2;
+                    }
+                """, config],
+                cwd=web, input=body, capture_output=True, timeout=10,
+            )
+            if reason:
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn(reason, run.stderr)
+                self.assertEqual(run.stdout, b"")
+            else:
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, report.read_bytes())
+
         server.body = b'{"value":"9007199254740993","label":"\\u6771"}'.ljust(512)
         subprocess.run(command, check=True, timeout=10)
         self.assertEqual(requests, ["/reading"])
         accepted = '{"accepted":true,"label":"東","value":"9007199254740993"}'.encode()
         self.assertEqual(report.read_bytes(), accepted)
+        browser(server.body)
         self.assertEqual(json.loads(report.read_bytes()), {
             "accepted": True, "label": "東", "value": "9007199254740993"
         })
@@ -113,27 +180,49 @@ class Reading(unittest.TestCase):
 
         config.write_bytes(b'{"limit":1}')
         retained(b"Invalid configuration")
+        browser(server.body, b"Invalid configuration")
         config.write_bytes(valid.ljust(65))
         retained(b"config failed")
+        browser(server.body, b"Invalid configuration")
         self.assertEqual(requests, ["/reading"])
         config.write_bytes(valid)
         other = b'{"value":"9007199254740994","label":"outside"}'
-        server.body = other[:-1] + b',"value":"0"}'
-        retained(b"Invalid reading")
+        malformed = [
+            other[:-1] + b',"value":"0"}',
+            b'{"value":"18446744073709551616","label":"east"}',
+            b'{"value":null,"label":"east"}',
+            b'{"value":"0","label":""}',
+            b'{"value":"0","label":"\\ud800"}',
+            b'{"value":"0","label":"\xff"}',
+            b'{"value":"0","label":"' + b"x" * 33 + b'"}',
+        ]
+        for server.body in malformed:
+            with self.subTest(body=server.body):
+                retained(b"Invalid reading")
+                browser(server.body, b"Invalid reading")
         server.body = other.ljust(513)
         retained(b"response too large")
+        browser(server.body, b"Invalid reading")
         server.body = None
         retained(b"timeout")
         server.body = other
         retained(b"write failed", "prlimit", "--fsize=8", "--")
         subprocess.run(command, check=True, timeout=10)
-        self.assertEqual(requests, ["/reading"] * 6)
+        self.assertEqual(requests, ["/reading"] * (5 + len(malformed)))
         self.assertEqual(json.loads(report.read_bytes()), {
             "accepted": False, "label": "outside", "value": "9007199254740994"
         })
+        browser(server.body)
         config.write_bytes(b'{"limit":"18446744073709551615"}')
         subprocess.run(command, check=True, timeout=10)
         self.assertIs(json.loads(report.read_bytes())["accepted"], True)
+        browser(server.body)
+        server.body = b'{"value":"18446744073709551615","label":"west"}'
+        subprocess.run(command, check=True, timeout=10)
+        self.assertEqual(json.loads(report.read_bytes()), {
+            "accepted": True, "label": "west", "value": "18446744073709551615"
+        })
+        browser(server.body)
 
 
 if __name__ == "__main__":

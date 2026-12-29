@@ -129,7 +129,7 @@ class Support(unittest.TestCase):
 
     def test_installed_listing_requires_review_of_new_and_missing_routes(self):
         listing = """verification available z3
-translation validation unsupported
+translation validation native exe direct linux-x86-64-u8-v1
 JSON baseline available
 native exe c available gcc
 native exe direct available x86_64-linux
