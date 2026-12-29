@@ -107,6 +107,21 @@ fn range(value: &str, ty: Type) -> String {
 }
 
 impl Encoder<'_> {
+    fn guard_assumptions<'a>(
+        &mut self,
+        start: usize,
+        conditions: impl IntoIterator<Item = &'a String>,
+    ) {
+        if start < self.assumptions.len() {
+            let guard = and(conditions.into_iter().filter(|s| *s != "true").cloned());
+            if guard == "true" {
+                return;
+            }
+            let facts = and(self.assumptions.drain(start..));
+            self.assumptions.push(format!("(=> {guard} {facts})"));
+        }
+    }
+
     fn bind(&mut self, value: String, boolean: bool) -> String {
         let name = format!("v{}", self.definitions.len());
         if let Some(sort) = self.result_sort {
@@ -275,12 +290,15 @@ impl Encoder<'_> {
                     safety.extend([arg.safe, self.bounds(&arg.value, *ty)?]);
                     arguments.insert(name.clone(), arg.value);
                 }
+                let pre_start = self.assumptions.len();
                 let pre = self.contracts(&function.requires, &arguments)?;
+                self.guard_assumptions(pre_start, &safety);
                 safety.extend([pre.safe, pre.value]);
                 if self.induction == Some(name.as_str()) {
                     let rank = function.decreases.as_ref().unwrap();
                     safety.push(format!("(< {} {})", arguments[rank], env[rank]));
                 }
+                let call_start = self.assumptions.len();
                 if self.mode == ProofMode::Modular || function.decreases.is_some() {
                     self.callees.insert(name.clone());
                     // A deterministic abstract function, constrained only by its verified contract.
@@ -306,19 +324,20 @@ impl Encoder<'_> {
                     let guard = self.bind(and(safety), true);
                     arguments.insert("result".into(), value.clone());
                     let post = self.contracts(&function.ensures, &arguments)?;
-                    self.assumptions.push(format!(
-                        "(=> {guard} {})",
-                        and([
-                            self.bounds(&value, function.returns)?,
-                            post.safe,
-                            post.value
-                        ])
-                    ));
+                    self.assumptions.push(and([
+                        self.bounds(&value, function.returns)?,
+                        post.safe,
+                        post.value,
+                    ]));
+                    self.guard_assumptions(call_start, [&guard]);
                     Term { value, safe: guard }
                 } else {
                     let body = self.term(&function.body, &arguments, false)?;
                     arguments.insert("result".into(), body.value.clone());
+                    let post_start = self.assumptions.len();
                     let post = self.contracts(&function.ensures, &arguments)?;
+                    self.guard_assumptions(post_start, [&body.safe]);
+                    self.guard_assumptions(call_start, &safety);
                     safety.extend([body.safe, post.safe, post.value]);
                     Term {
                         value: body.value,
@@ -347,7 +366,9 @@ impl Encoder<'_> {
             safe: "true".into(),
         };
         for clause in clauses {
+            let start = self.assumptions.len();
             let next = self.term(clause, env, true)?;
+            self.guard_assumptions(start, [&result.safe, &result.value]);
             result.safe = self.bind(
                 and([result.safe, format!("(=> {} {})", result.value, next.safe)]),
                 true,
@@ -761,9 +782,13 @@ fn encode_queries(
         encoder.induction = Some(&function.name);
     }
     let admission_end = encoder.definitions.len();
+    let body_start = encoder.assumptions.len();
     let body = encoder.term(&function.body, &env, false)?;
     env.insert("result".into(), body.value);
+    let post_start = encoder.assumptions.len();
     let post = encoder.contracts(&function.ensures, &env)?;
+    encoder.guard_assumptions(post_start, [&body.safe]);
+    encoder.guard_assumptions(body_start, [&pre.safe, &pre.value]);
     if function.params.iter().any(|(_, ty)| *ty == Type::String) {
         *points = (0..function.params.len())
             .map(|i| encoder.strings.point_count(i))

@@ -5,6 +5,55 @@ use gilt::{
 };
 
 #[test]
+fn result_contract_calls_cannot_hide_a_failed_slice() {
+    check_failed_slice(r#"fn bad() -> string ensures valid(result); { "a".slice(1, 1) }"#);
+}
+
+#[test]
+fn nested_contract_calls_cannot_hide_a_failed_argument() {
+    for contract in ["requires valid(s);", "ensures valid(s);"] {
+        for caller in [
+            r#"fn bad() -> bool ensures result; { take("a".slice(1, 1)) }"#,
+            r#"fn bad() -> bool requires take("a".slice(1, 1)); ensures result; { true }"#,
+            r#"fn bad() -> bool ensures result; ensures take("a".slice(1, 1)); { true }"#,
+        ] {
+            check_failed_slice(&format!(
+                "fn take(s: string) -> bool {contract} ensures result; {{ true }} {caller}"
+            ));
+        }
+    }
+}
+
+fn check_failed_slice(functions: &str) {
+    let source = &format!(
+        "fn valid(s: string) -> bool ensures result && s.scalar_count <= s.utf8_bytes; {{ true }}
+        {functions}"
+    );
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let bad = program.functions.last().unwrap();
+    let error = engine::execute_if_admitted(bad, &Env::new(), &program).unwrap_err();
+    assert_eq!(error.code, "slice-bounds");
+    assert_eq!(&source[error.start..error.end], r#""a".slice(1, 1)"#);
+    for mut verifier in [
+        Verifier::new(&solver_path()),
+        Verifier::modular(&solver_path()),
+    ] {
+        let failure = verifier.prove(source, None).report;
+        assert_eq!(failure.status, "failed", "{source}: {failure:?}");
+        let proof = failure.functions.last().unwrap();
+        assert_eq!(proof.counterexample_query, "sat", "{failure:?}");
+        assert!(proof.counterexample_replayed, "{failure:?}");
+        let diagnostic = &failure.diagnostics[0];
+        assert_eq!(diagnostic.code, error.code);
+        assert_eq!((diagnostic.start, diagnostic.end), (error.start, error.end));
+        let safe = source.replace("slice(1, 1)", "slice(0, 1)");
+        let run = verifier.prove(&safe, None);
+        assert_eq!(run.report.status, "passed", "{:?}", run.report);
+    }
+}
+
+#[test]
 fn match_selects_the_byte_length_and_prefix_of_the_same_arm() {
     let source = r#"
         enum Side { Left, Right }
