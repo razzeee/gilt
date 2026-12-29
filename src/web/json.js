@@ -139,10 +139,17 @@ function jsonDecoder(name, fields) {
     decode.encode = function encode(record) {
       if (arguments.length !== 1 || !record || typeof record !== 'object' || Array.isArray(record))
         fail('$', 'record', 'expected record');
-      for (const key of Reflect.ownKeys(record))
-        if (!schema.has(key))
-          fail(typeof key === 'string' && key.length <= 64 ? `$[${JSON.stringify(key)}]` : '$',
-            'declared field', 'unknown field');
+      for (const [index, key] of Reflect.ownKeys(record).entries()) {
+        if (schema.has(key)) continue;
+        if (typeof key !== 'string') fail('$', 'declared field', 'unknown field');
+        if (key.length <= 64)
+          fail(`$[${JSON.stringify(key)}]`, 'declared field', 'unknown field');
+        let hash = 0x811c9dc5;
+        for (let i = 0; i < key.length; i++)
+          hash = Math.imul(hash ^ key.charCodeAt(i), 0x01000193);
+        const tag = (hash >>> 0).toString(16).padStart(8, '0');
+        fail(`$[@${index}#${tag}]`, 'declared field', 'unknown field');
+      }
       let text = '{';
       for (const [key, {type, optional, nullable}] of schema) {
         const path = `$.${key}`;

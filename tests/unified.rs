@@ -127,7 +127,8 @@ fn shared_json_uses_one_review_on_native_and_web() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let run = gilt_in(dir);
-    let schema = "json hit = { title: string(4), rank: u8, active: bool, id: u64 };";
+    let schema =
+        "json hit = { title: nullable string(4), rank: optional u8, active: bool, id: u64 };";
     fs::write(dir.join("record.gilt"), schema).unwrap();
     fs::write(
         dir.join("policy.gilt"),
@@ -201,12 +202,29 @@ fn shared_json_uses_one_review_on_native_and_web() {
         const record = hit(String.raw`{"title":"東🦊\u0000\n","active":true,"rank":255,"id":"18446744073709551615"}`);
         assert.equal(record.id, 18446744073709551615n);
         assert.equal(hit.encode(record), String.raw`{"active":true,"id":"18446744073709551615","rank":255,"title":"東🦊\u0000\n"}`);
+        const prefix = 'private'.repeat(100);
+        const paths = new Set();
+        for (const key of [prefix + 'A', prefix + 'B']) {
+          assert.throws(() => hit.encode({...record, [key]: 'secret'}), e => {
+            assert.equal(e.reason, 'unknown field');
+            assert.equal(e.expected, 'declared field');
+            assert.match(e.path, /^\$\[@4#[0-9a-f]{8}\]$/);
+            assert.ok(String(e).length < 100 && !/private|secret/.test(String(e)));
+            paths.add(e.path);
+            return true;
+          });
+        }
+        assert.equal(paths.size, 2);
+        const sparse = '{"active":false,"id":"0","title":null}';
+        assert.equal(hit.encode(hit(sparse)), sparse);
         for (const [text, path] of [
           [String.raw`{"id":"1","\u0069d":"secret"}`, '$.id'],
           [String.raw`{"title":"\ud800"}`, '$.title'],
           ['{"title":"\ud83e\\udd8a"}', '$.title'],
           ['{"title":"secret"}', '$.title'],
           ['{"rank":256}', '$.rank'],
+          ['{"rank":null}', '$.rank'],
+          ['{"active":false,"id":"0"}', '$.title'],
           ['{"other":"secret"}', '$["other"]'],
           ['{"active":false}', '$.id']
         ]) assert.throws(() => hit(text), e => e.path === path && !String(e).includes('secret'));

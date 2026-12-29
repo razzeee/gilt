@@ -23,6 +23,8 @@ int main(void) {
         {TEXT("{\"id\":\"18446744073709551616\"}"), "$.id"},
         {TEXT("{\"id\":\"01\"}"), "$.id"},
         {TEXT("{\"rank\":256}"), "$.rank"},
+        {TEXT("{\"rank\":null}"), "$.rank"},
+        {TEXT("{\"active\":false,\"id\":\"0\"}"), "$.title"},
         {TEXT("{\"rank\":1e0}"), "$.rank"},
         {TEXT("{\"active\":1}"), "$.active"},
         {TEXT("{\"title\":\"secret\"}"), "$.title"},
@@ -46,6 +48,21 @@ int main(void) {
     error = gilt_json_encode_hit(&hit, &encoded);
     assert(error.reason && !strcmp(error.path, "$.rank") && encoded.data == kept);
     gilt_utf8_release(&encoded);
+    gilt_utf8_release(&hit.storage);
+    const gilt_utf8 sparse = TEXT("{\"active\":false,\"id\":\"0\",\"title\":null}");
+    hit = (gilt_json_record_hit){0};
+    assert(!gilt_json_decode_hit(sparse, &hit).reason);
+    assert(hit.field_rank.state == GILT_MISSING && hit.field_title.state == GILT_NULL);
+    assert(!gilt_json_encode_hit(&hit, &encoded).reason);
+    assert(encoded.len == sparse.len && !memcmp(encoded.data, sparse.data, sparse.len));
+    gilt_utf8_release(&encoded);
+    hit.field_rank.state = GILT_NULL;
+    error = gilt_json_encode_hit(&hit, &encoded);
+    assert(error.reason && !strcmp(error.path, "$.rank") && !encoded.data);
+    hit.field_rank.state = GILT_MISSING;
+    hit.field_title.state = GILT_MISSING;
+    error = gilt_json_encode_hit(&hit, &encoded);
+    assert(error.reason && !strcmp(error.path, "$.title") && !encoded.data);
     gilt_utf8_release(&hit.storage);
     return 0;
 }

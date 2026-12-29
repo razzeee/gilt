@@ -614,6 +614,11 @@ Both encoders write compact JSON in sorted field order. The example prints
 `{"active":true,"id":"9007199254740993","rank":2,"title":"東"}`.
 Input and output each have a 1048576-byte UTF-8 limit.
 
+When the web encoder rejects an unknown key longer than 64 UTF-16 code
+units, its error path has the form `$[@index#tag]`. Use
+`Reflect.ownKeys(record)[index]` to find the key. The eight hex digits
+help distinguish keys at the same index across records. Tags can collide.
+
 Include `native-hit/program.h` and link `native-hit/libprogram.so`. Pass a
 `gilt_utf8` and a pointer to an empty `gilt_json_record_decodeHit` to
 `gilt_json_decode_decodeHit`. Check the returned `gilt_json_error.reason`
