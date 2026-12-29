@@ -1486,6 +1486,21 @@ Expect one selected candidate and three trusted examples. `--exact` and
 `second/gilt-driver test demo --failed` to retry the failures after a fix.
 The driver distinguishes trusted and candidate examples with the same name.
 Listing examples or interrupting a run preserves the previous failure list.
+
+With Z3 installed, verify the project or a single manifest source:
+
+```sh
+second/gilt-driver verify demo --jsonl
+second/gilt-driver verify demo/src/main.gilt --jsonl
+```
+
+The first command reports `project` scope. The second reports `selection`.
+Check the file IDs and require a final summary with exit 0. Both commands
+check formatting, types, lint, examples and proofs. If Git tracks the
+reviewed project, add `--trusted-ref` with the reviewed commit ID. Check
+the reported tree ID before accepting the result. The driver rejects
+changes to the manifest, contract map or selected trusted examples.
+
 Use `second/gilt` for other commands.
 
 `prove` checks signatures and contracts against the JSON snapshot and asks
