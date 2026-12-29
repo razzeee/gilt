@@ -81,9 +81,10 @@ examples and function proofs against the project's reviewed contract map.
 Require project scope and a final summary with exit 0. A file or
 subdirectory covers only a selection. With Git installed, add `--trusted-ref REF`
 to check the manifest, contract map and trusted examples against a reviewed
-commit. From a project created with `gilt init`, run
-`gilt build --source src/main.gilt --backend direct --out app --json`
-on Linux x86-64. Use one project-relative file ID and omit `--baseline`.
+commit. On Linux x86-64, run
+`(cd demo && ../second/gilt-driver build --source src/main.gilt --backend direct --out app --json)`.
+Use an exact project-relative file ID. Omit `--baseline` and `--require-replay`.
+Add `--trusted-ref REF` to pin the reviewed inputs.
 The installed stage verifies the whole project first. Check the `source`
 and `scope` IDs in `verification.results` for `src/main.gilt` and `project`.
 Use `project_inputs` to check the digests of the manifest, contract map,
@@ -756,7 +757,10 @@ undo a GET the server received. `let r = join(h,out);` waits for cleanup
 and replaces the byte buffer `out` only on success `1`. Other results
 are `3` through `6`. Scope exit waits for unjoined requests. Each request
 holds a `GILT_IO_TRANSFERS` slot until cleanup. The default is one.
-Use a thread-safe libcurl with asynchronous DNS.
+Scoped GETs share a separate host pool with up to `GILT_TASK_WORKERS`
+workers and `GILT_TASK_QUEUE` waiting requests. To overlap two GETs, set
+workers, transfers, handles and allocations to at least two and reserve
+space for both requests. Use a thread-safe libcurl with asynchronous DNS.
 
 Declare up to 64 parameterless helpers after the imports and before the
 first statement: `fn ready() { output.print("ready"); } ready();`.
@@ -1234,6 +1238,8 @@ Runtime checks remain.
   with signed or unsigned 8, 16, 32 and 64-bit integers and `bool`.
   Combine nested calls with `convert<T>`, checked arithmetic, comparisons,
   `if`, `!`, `&&` and `||`. Use simple comparisons in `requires`.
+  In scalar programs with only `bool`, `u8` and `u64` and no conversions,
+  mix `u8` and `u64` only in a single function without `requires`.
   Pass decimal values in the declared range. Only signed inputs accept
   a minus sign. A malformed or incomplete call exits with status 4.
   Arithmetic and conversion failures exit with status 3.
@@ -1345,8 +1351,10 @@ Runtime checks remain.
   single `Option` or `Result` argument unchanged without `requires`. Pass
   `gilt_tagged_v1` by value and a writable `gilt_tagged_v1 *` for output.
   Set the tag to 0 for `None` or `Ok`, 1 for `Some` or `Err`. Zero all
-  seven padding bytes. The `uint64_t` payload must fit the selected type
-  and must be zero for `None`. Invalid values return 1 without a write.
+  seven padding bytes. Set the `uint64_t` payload to zero for `None` and
+  0 or 1 for `bool`. For the selected 8, 16, 32 or 64-bit integer type,
+  sign-extend signed values and zero-extend unsigned values to 64 bits.
+  Invalid values return 1 without a write.
 - Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
   production compiler for the same byte and boolean functions on Linux
   ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that

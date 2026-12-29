@@ -829,6 +829,7 @@ pub enum BuildTarget {
     NativeC,
     NativeLlvm,
     NativeDirect,
+    NativeLibrary,
     Other,
 }
 
@@ -964,7 +965,7 @@ fn prove_cached(
         return run;
     }
     if let Some(options) = &build {
-        let scalar_integers = |operation| {
+        let integers = |operation, conversions| {
             program.check_integer_support(
                 operation,
                 &[
@@ -975,14 +976,26 @@ fn prove_cached(
                     Type::I32,
                     Type::I64,
                 ],
-                true,
+                conversions,
             )
         };
         let support = match options.target {
             BuildTarget::JavaScript => scalar_integers("JavaScript code generation"),
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
-            BuildTarget::NativeLlvm => scalar_integers("LLVM code generation"),
-            BuildTarget::NativeDirect => scalar_integers("direct code generation"),
+            BuildTarget::NativeLlvm => integers("LLVM code generation", true),
+            BuildTarget::NativeDirect => integers("direct code generation", true),
+            BuildTarget::NativeLibrary => {
+                let abi = |t: Type| matches!(t, Type::Bool | Type::U8) || t.cases().is_some();
+                if program
+                    .functions
+                    .iter()
+                    .all(|f| abi(f.returns) && f.params.iter().all(|(_, ty)| abi(*ty)))
+                {
+                    integers("library code generation", false)
+                } else {
+                    program.reject_uncompiled_integers("code generation")
+                }
+            }
             BuildTarget::Other => program.reject_uncompiled_integers("code generation"),
         };
         if let Err(e) = support {

@@ -843,6 +843,9 @@ static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
 static RangeInputs *const range_recording=NULL;
 static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
 #ifdef GILT_TASKS
+#if (GILT_TASK_WORKERS)>1 || defined(GILT_TASK_TRACE)
+    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
+#endif
 #if (GILT_TASK_WORKERS)>1
     if(pool) stop_worker(msg,NULL);
 #endif
@@ -862,7 +865,6 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
     }
 #endif
 #ifdef GILT_TASK_TRACE
-    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
     char failure[sizeof events[0]];
     if(snprintf(failure,sizeof failure,"failure %s",msg)>=(int)sizeof failure)
         trace_error("task failure description too long");

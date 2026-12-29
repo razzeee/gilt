@@ -610,6 +610,7 @@ pub(crate) fn execute(
         (["native"], "c", _) => symbolic::BuildTarget::NativeC,
         (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
         (["native"], "direct", None) => symbolic::BuildTarget::NativeDirect,
+        (["native"], "direct", Some(_)) => symbolic::BuildTarget::NativeLibrary,
         _ => symbolic::BuildTarget::Other,
     };
     let proof = symbolic::prove_build_for(

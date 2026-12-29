@@ -113,7 +113,6 @@ typedef struct HostGet {
     CURL *curl;
     IoCost cost;
     U end;
-    pthread_t thread;
     atomic_int cancelled,done;
     CURLcode code;
 } HostGet;
@@ -124,8 +123,7 @@ static int get_progress(void *user,curl_off_t total,curl_off_t now,curl_off_t up
     HostGet *get=user;
     return atomic_load(&get->cancelled);
 }
-static void *perform_get(void *user) {
-    HostGet *get=user;
+static void perform_get(HostGet *get) {
     struct timespec t;
     get->code=CURLE_FAILED_INIT;
     if(!clock_gettime(CLOCK_MONOTONIC,&t) && t.tv_sec>=0 &&
@@ -136,17 +134,95 @@ static void *perform_get(void *user) {
         else if(ms<=LONG_MAX && !curl_easy_setopt(get->curl,CURLOPT_TIMEOUT_MS,(long)ms) &&
                 !atomic_load(&get->cancelled)) get->code=curl_easy_perform(get->curl);
     }
-    atomic_store(&get->done,1);
+}
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t ready,finished;
+    pthread_t workers[GILT_TASK_WORKERS];
+    HostGet *queue[GILT_TASK_QUEUE];
+    size_t started,queued,live;
+} get_pool={.lock=PTHREAD_MUTEX_INITIALIZER,.ready=PTHREAD_COND_INITIALIZER,
+            .finished=PTHREAD_COND_INITIALIZER};
+
+static HostGet *dequeue_get(size_t index) {
+    HostGet *get=get_pool.queue[index];
+    get_pool.queued--;
+    memmove(get_pool.queue+index,get_pool.queue+index+1,(get_pool.queued-index)*sizeof get);
+    return get;
+}
+static void withdraw_get(HostGet *get,CURLcode code) {
+    for(size_t i=0;i<get_pool.queued;i++) {
+        if(get_pool.queue[i]!=get) continue;
+        dequeue_get(i);
+        get->code=code;
+        atomic_store(&get->done,1);
+        break;
+    }
+}
+static void *get_worker(void *unused) {
+    pthread_mutex_lock(&get_pool.lock);
+    for(;;) {
+        while(!get_pool.queued && get_pool.live)
+            pthread_cond_wait(&get_pool.ready,&get_pool.lock);
+        if(!get_pool.live) break;
+        HostGet *get=dequeue_get(0);
+        pthread_mutex_unlock(&get_pool.lock);
+        perform_get(get);
+        pthread_mutex_lock(&get_pool.lock);
+        atomic_store(&get->done,1);
+        pthread_cond_signal(&get_pool.finished);
+    }
+    pthread_mutex_unlock(&get_pool.lock);
     return NULL;
+}
+static int dispatch_get(HostGet *get) {
+    pthread_mutex_lock(&get_pool.lock);
+    if(get_pool.queued==GILT_TASK_QUEUE) {
+        pthread_mutex_unlock(&get_pool.lock);
+        return GET_LIMIT;
+    }
+    if(get_pool.started<GILT_TASK_WORKERS && get_pool.started<=get_pool.live) {
+        if(pthread_create(&get_pool.workers[get_pool.started],NULL,get_worker,NULL)) {
+            pthread_mutex_unlock(&get_pool.lock);
+            return GET_FAILED;
+        }
+        get_pool.started++;
+    }
+    get_pool.live++;
+    get_pool.queue[get_pool.queued++]=get;
+    pthread_cond_signal(&get_pool.ready);
+    pthread_mutex_unlock(&get_pool.lock);
+    return GET_PENDING;
 }
 static void cancel_get(Task *task) {
     atomic_store(&task->host->cancelled,1);
+    pthread_mutex_lock(&get_pool.lock);
+    withdraw_get(task->host,CURLE_ABORTED_BY_CALLBACK);
+    pthread_mutex_unlock(&get_pool.lock);
     task->result=GET_CANCELLED;
     if(task->state==RUNNING) task->state=CANCELLED;
 }
 static void finish_get(Task *task) {
     HostGet *get=task->host;
-    if(pthread_join(get->thread,NULL)) _Exit(2);
+    struct timespec end={get->end/1000000000,get->end%1000000000};
+    pthread_mutex_lock(&get_pool.lock);
+    while(!atomic_load(&get->done) && !atomic_load(&get->cancelled)) {
+        int error=pthread_cond_clockwait(&get_pool.finished,&get_pool.lock,CLOCK_MONOTONIC,&end);
+        if(error==ETIMEDOUT) {
+            withdraw_get(get,CURLE_OPERATION_TIMEDOUT);
+            break;
+        }
+        if(error) _Exit(2);
+    }
+    while(!atomic_load(&get->done))
+        pthread_cond_wait(&get_pool.finished,&get_pool.lock);
+    int last=--get_pool.live==0;
+    if(last) pthread_cond_broadcast(&get_pool.ready);
+    pthread_mutex_unlock(&get_pool.lock);
+    if(last) {
+        while(get_pool.started)
+            if(pthread_join(get_pool.workers[--get_pool.started],NULL)) _Exit(2);
+    }
     long status=0;
     curl_easy_getinfo(get->curl,CURLINFO_RESPONSE_CODE,&status);
     curl_easy_cleanup(get->curl);
@@ -169,6 +245,11 @@ static U poll_get(size_t slot) {
     check_deadline();
     Task *task=&tasks[slot];
     if(task->result) return task->result;
+    if(!remaining_ns(task->host->end)) {
+        pthread_mutex_lock(&get_pool.lock);
+        withdraw_get(task->host,CURLE_OPERATION_TIMEDOUT);
+        pthread_mutex_unlock(&get_pool.lock);
+    }
     return atomic_load(&task->host->done)?GET_READY:GET_PENDING;
 }
 static U join_get(size_t slot,uint8_t **data,U *len,U *cap) {
@@ -216,10 +297,9 @@ static void start_get(TaskInput *input,U index,U body,U headers,U connect_ms,U e
            !curl_easy_setopt(get->curl,CURLOPT_NOPROGRESS,0L) &&
            !curl_easy_setopt(get->curl,CURLOPT_XFERINFOFUNCTION,get_progress) &&
            !curl_easy_setopt(get->curl,CURLOPT_XFERINFODATA,get) &&
-           !pthread_create(&get->thread,NULL,perform_get,get)) {
+           (task->result=dispatch_get(get))==GET_PENDING) {
             task->host=get;
             task->state=RUNNING;
-            task->result=GET_PENDING;
             return;
         }
         if(get->curl) curl_easy_cleanup(get->curl);
