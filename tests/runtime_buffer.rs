@@ -18,6 +18,44 @@ fn build_program(source: &str) -> tempfile::TempDir {
 
 const PACKET_READER: &str = include_str!("../examples/packet_reuse.gilt");
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn fixed_byte_stores_report_invalid_values_on_both_backends() {
+    let dir = build(
+        "bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
+        slice shared s=a[0,1] { emit(s[0]); }",
+    );
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir.path())
+        .args([
+            "runtime",
+            "app.gilt",
+            "--backend",
+            "direct",
+            "--out",
+            "direct",
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    for backend in ["out", "direct"] {
+        let run = |value| {
+            Command::new(dir.path().join(backend).join("program"))
+                .args(["2", value])
+                .output()
+                .unwrap()
+        };
+        let valid = run("255");
+        assert!(valid.status.success(), "{valid:?}");
+        assert_eq!(valid.stdout, [255]);
+        assert!(valid.stderr.is_empty());
+        let invalid = run("256");
+        assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
+        assert!(invalid.stdout.is_empty());
+        assert_eq!(invalid.stderr, b"gilt: index out of range\n");
+    }
+}
+
 #[test]
 fn unsupported_packet_proof_marks_the_budget_keyword() {
     let source = format!("// café 📦\n{PACKET_READER}");

@@ -22,6 +22,7 @@ enum Expr {
     ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
     Offset(Box<Expr>, String),
+    Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
@@ -81,7 +82,7 @@ impl Expr {
             Self::Offset(i, name) => {
                 write!(f, "(start_{name}+checked({},count_{name}))", nested(i))
             }
-            Self::Call(op, a, None) if op == "arg" => {
+            Self::Arg(a, _) => {
                 write!(f, "arg({},range_recording)", nested(a))
             }
             Self::Call(op, a, None) => write!(f, "{op}({})", nested(a)),
@@ -2779,7 +2780,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect(")")?;
             return Ok(Expr::Call(op, Box::new(Expr::Number(n)), None));
         }
-        if self.eat("arg") || self.eat("byte") || self.eat("arg_is") || self.eat("find") {
+        if self.eat("arg") {
+            let start = self.tokens[self.i - 1].start;
+            self.expect("(")?;
+            let index = self.expr(1)?;
+            self.expect(")")?;
+            let end = self.tokens[self.i - 1].start + 1;
+            return Ok(Expr::Arg(Box::new(index), start..end));
+        }
+        if self.eat("byte") || self.eat("arg_is") || self.eat("find") {
             self.expect("(")?;
             let a = self.expr(1)?;
             let extra = if matches!(op.as_str(), "arg_is" | "find") {

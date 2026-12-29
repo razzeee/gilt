@@ -733,8 +733,54 @@ fn direct_rejects_the_nested_owner_in_a_selected_slice() {
     let at = source.find("parent[").unwrap();
     assert_eq!(
         gilt::runtime::direct_runtime(source).unwrap_err(),
-        format!("direct: unsupported nested slice at bytes {at}..{}: parent", at + 6)
+        format!(
+            "direct: unsupported nested slice at bytes {at}..{}: parent",
+            at + 6
+        )
     );
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn direct_rejects_computed_slice_inputs_before_publication() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let build = |out| {
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir)
+            .args(["runtime", "app.gilt", "--backend", "direct", "--out", out])
+            .output()
+            .unwrap()
+    };
+    let path = dir.join("app.gilt");
+    fs::write(&path, "program { print(7); }").unwrap();
+    let prior = build("prior");
+    assert!(prior.status.success(), "{prior:?}");
+    let program = dir.join("prior/program");
+    let before = fs::read(&program).unwrap();
+    for body in [
+        "slice s=a[0,arg(i)] { emit(s[0]); }",
+        "let n=arg(i); let count=n; slice s=a[0,count] { emit(s[0]); }",
+        "slice s=if arg(i) { a[0,1] } else { a[1,1] } { emit(s[0]); }",
+    ] {
+        let source = format!("program {{ bytes a[2]; let i=arg(1); // café 📦\n {body} }}");
+        let at = source.find("arg(i)").unwrap();
+        let message = format!(
+            "direct: unsupported computed argument in slice at bytes {at}..{}: arg(i)",
+            at + 6
+        );
+        assert_eq!(gilt::runtime::direct_runtime(&source).unwrap_err(), message);
+        fs::write(&path, source).unwrap();
+        let failure = build("new");
+        assert_eq!(failure.status.code(), Some(2), "{failure:?}");
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains(&message),
+            "{failure:?}"
+        );
+        assert!(!dir.join("new").exists());
+        assert!(!build("prior").status.success());
+        assert_eq!(fs::read(&program).unwrap(), before);
+    }
 }
 
 #[test]

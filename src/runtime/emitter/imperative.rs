@@ -61,7 +61,7 @@ struct Program<'a> {
     words: Vec<u64>,
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
-    inputs: BTreeMap<String, BTreeSet<u64>>,
+    inputs: BTreeMap<String, Result<BTreeSet<u64>, String>>,
     views: BTreeMap<String, BTreeSet<u64>>,
     recording: Option<String>,
     track_inputs: bool,
@@ -125,18 +125,23 @@ impl Program<'_> {
                     self.checked_byte();
                     self.words.extend([storage::STORE_BYTE, 0]);
                 }
-                Step::Assign(Expr::Index(name, index, _), value, _) => {
+                Step::Assign(Expr::Index(name, index, _), value, byte) => {
                     self.expr(index, *at)?;
                     self.expr(value, *at)?;
+                    if *byte {
+                        self.checked_byte();
+                    }
                     self.words.extend([WRITE_ELEMENT, self.arrays[name]]);
                 }
                 Step::Init(name, value) | Step::Assign(Expr::Var(name), value, false) => {
                     if self.track_inputs && matches!(step, Step::Init(..)) {
                         let args = self.arguments(value);
-                        self.reset_inputs(name, &args);
+                        if let Ok(positions) = &args {
+                            self.reset_inputs(name, positions);
+                            self.recording = Some(name.clone());
+                        }
                         self.inputs.insert(name.clone(), args);
-                        self.recording = Some(name.clone());
-                    } else if let Some(args) = self.inputs.get(name).cloned() {
+                    } else if let Some(Ok(args)) = self.inputs.get(name).cloned() {
                         self.reset_inputs(name, &args);
                     }
                     self.expr(value, *at)?;
@@ -220,7 +225,7 @@ impl Program<'_> {
                 self.expr(index, at)?;
                 self.words.extend([READ_ELEMENT, self.arrays[name]]);
             }
-            Expr::Call(op, index, _) if op == "arg" => {
+            Expr::Arg(index, _) => {
                 self.expr(index, at)?;
                 if let Expr::Number(i) = **index {
                     self.record_argument(i);

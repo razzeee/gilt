@@ -48,22 +48,32 @@ impl Program<'_> {
         label
     }
 
-    pub(super) fn arguments(&self, expr: &Expr) -> BTreeSet<u64> {
+    pub(super) fn arguments(&self, expr: &Expr) -> Result<BTreeSet<u64>, String> {
         match expr {
-            Expr::Var(name) => self.inputs.get(name).cloned().unwrap_or_default(),
-            Expr::Call(op, i, _) => match **i {
-                Expr::Number(n) if op == "arg" => BTreeSet::from([n]),
-                _ => self.arguments(i),
+            Expr::Var(name) => self
+                .inputs
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| Ok(BTreeSet::new())),
+            Expr::Arg(i, span) => match **i {
+                Expr::Number(n) => Ok(BTreeSet::from([n])),
+                _ => Err(format!(
+                    "direct: unsupported computed argument in slice at bytes {}..{}: {}",
+                    span.start,
+                    span.end,
+                    &self.source[span.clone()]
+                )),
             },
-            Expr::Index(_, i, _) | Expr::BufferIndex(_, i) | Expr::Offset(i, _) => {
-                self.arguments(i)
-            }
+            Expr::Call(_, i, _)
+            | Expr::Index(_, i, _)
+            | Expr::BufferIndex(_, i)
+            | Expr::Offset(i, _) => self.arguments(i),
             Expr::Binary(_, a, b) => {
-                let mut args = self.arguments(a);
-                args.extend(self.arguments(b));
-                args
+                let mut args = self.arguments(a)?;
+                args.extend(self.arguments(b)?);
+                Ok(args)
             }
-            _ => BTreeSet::new(),
+            _ => Ok(BTreeSet::new()),
         }
     }
 
@@ -83,7 +93,7 @@ impl Program<'_> {
 
     pub(super) fn record_scalar(&mut self, name: &str) {
         if self.recording.is_some()
-            && let Some(args) = self.inputs.get(name).cloned()
+            && let Some(Ok(args)) = self.inputs.get(name).cloned()
         {
             for i in args {
                 self.load(name, &format!("arg{i}"));
@@ -146,12 +156,12 @@ impl Program<'_> {
     }
 
     pub(super) fn slice(&mut self, slice: &Slice, body: &Block) -> Result<(), String> {
-        let mut args = self.arguments(&slice.start);
-        args.extend(self.arguments(&slice.count));
+        let mut args = self.arguments(&slice.start)?;
+        args.extend(self.arguments(&slice.count)?);
         if let Some((condition, other)) = &slice.choice {
-            args.extend(self.arguments(condition));
-            args.extend(self.arguments(&other.start));
-            args.extend(self.arguments(&other.count));
+            args.extend(self.arguments(condition)?);
+            args.extend(self.arguments(&other.start)?);
+            args.extend(self.arguments(&other.count)?);
         }
         self.reset_inputs(&slice.name, &args);
         self.recording = Some(slice.name.clone());

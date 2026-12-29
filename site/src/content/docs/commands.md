@@ -2215,6 +2215,9 @@ gilt runtime examples/packet_reuse.gilt --backend direct --out reader
 The split prints `B`. The reader selects the first input. Nine padding
 bytes exceed its budget, so it retries with one. The result is `42 17 59 0`.
 Use C for slices of slices, slice reassignment, `copy` and `truncate`.
+Direct builds accept `arg(2)` in slice bounds and conditions. Use C if
+the position is computed, as in `arg(i)` or `let n = arg(i);` followed
+by `slice header = a[0,n] { emit(header[0]); }`.
 
 To retry a smaller request, run this example:
 

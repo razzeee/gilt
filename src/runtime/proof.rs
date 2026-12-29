@@ -281,7 +281,7 @@ impl Proof {
                 let i = self.index(s, i, *len)?;
                 Ok(format!("(select {} {i})", s.values[n]))
             }
-            Expr::Call(op, index, _) if op == "arg" => {
+            Expr::Arg(index, _) => {
                 let Expr::Number(i) = **index else {
                     return Err(diagnostic(
                         self.at,

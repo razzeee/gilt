@@ -1040,7 +1040,9 @@ The reader retries with one padding byte after the budget refuses nine.
 On Linux x86-64, `--backend direct` also runs this reader. It supports
 conditional slices of fixed and growable buffers. Use fixed `bytes` for
 `--verify`. Use C for nested views, slice reassignment, `copy` and
-`truncate`. The installed standalone runtime accepts fixed `u64` arrays
+`truncate`. Direct builds require literal argument positions in slice
+bounds and conditions, including through `let` bindings. Use C for `arg(i)`
+in those expressions. The installed standalone runtime accepts fixed `u64` arrays
 on both backends. It rejects `bytes`, `slice`, `budget` and `--verify`.
 These limits apply to both `.gilt` and `.proof`.
 

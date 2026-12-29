@@ -3,6 +3,20 @@ use super::{Value, json, request};
 const URI: &str = "file:///loop.gilt";
 
 #[test]
+fn runtime_diagnostic_after_a_non_bmp_character_uses_utf16_columns() {
+    let source = "program { print(\"📦\"); ☃ }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(&source[error.start..error.end], "☃");
+    let messages = super::responses([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":URI,"version":1,"text":source}}}),
+    ]);
+    let diagnostic = &messages.last().unwrap()["params"]["diagnostics"][0];
+    assert_eq!(diagnostic["data"], json!(error));
+    assert_eq!(diagnostic["range"], location(0, 23, 1)["range"]);
+}
+
+#[test]
 fn live_borrow_marks_the_same_owner_in_the_compiler_and_editor() {
     let source = "program { bytes data[2]; slice shared h = data[0,1] { // café 📦\n  data[0] = 2; print(h[0]); } }";
     let start = source.find("data[0] =").unwrap();

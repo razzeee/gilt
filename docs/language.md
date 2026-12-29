@@ -147,8 +147,9 @@ On Linux x86-64, `--backend direct` supports slices of byte arrays and
 buffers, including a choice between two owners. It supports `budget`,
 creation by length and capacity, `move`, `len`, `capacity`, `append` and
 `reserve`. Use C for slices of slices, slice reassignment, `copy` and
-`truncate`. Direct range diagnostics track literal argument positions such
-as `arg(2)`. Use C to report computed positions such as `arg(i)`.
+`truncate`. Direct builds require literal argument positions such as
+`arg(2)` in slice bounds and conditions. This includes arguments read
+through scalar bindings. Use C for computed positions such as `arg(i)`.
 The installed standalone compiler lacks these byte buffer
 operations and runtime proofs.
 
