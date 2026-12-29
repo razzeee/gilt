@@ -6549,15 +6549,16 @@ test minimum { remainder(-128, -1) == 0 }
 
     def test_installed_comparison_retains_boundary_failure(self):
         reference = self.reference()
+        driver = self.tool.with_name("gilt-driver")
         with reference.open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
         rejected = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                       self.tool, "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
+                       driver, "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("SHA-256 mismatch", rejected.stderr)
         self.assertFalse(self.out.exists())
         result = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                     self.tool, "--sha256", digest, "--out", self.out, cwd=self.work)
+                     driver, "--sha256", digest, "--out", self.out, cwd=self.work)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(self.out.read_text())
         self.assertEqual(report["production_sha256"], digest)

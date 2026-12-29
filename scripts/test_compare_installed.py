@@ -12,6 +12,19 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_project_types_are_not_exhaustive_evidence(self):
+        types = {"event": "summary", "schema_version": 2, "command": "check", "status": "passed",
+                 "exit": 0, "rerun": ["gilt", "check", "--json", "src/main.gilt"],
+                 "results": [{"id": "src/main.gilt", "phase": "types", "status": "passed"}]}
+        row = {"argv": types["rerun"], "exit": 0, "stdout": json.dumps(types), "stderr": ""}
+        wrong = row | {"argv": ["gilt", "check", "src/main.gilt", "--json"]}
+        report = comparison.audit({}, {
+            "check --json FILE": {"production": [row], "installed": [row]},
+            "check FILE --json (project)": {"production": [wrong], "installed": [wrong]},
+        })
+        self.assertEqual(report["inventory"]["production"]["check --json FILE"], "passing")
+        self.assertEqual(report["inventory"]["production"]["check FILE --json (project)"], "failing")
+
     def test_build_evidence_requires_the_requested_backend_and_every_byte(self):
         entry = "build SOURCE --baseline JSON --target native --backend direct --json"
         case = comparison.installed_workflows.reviewed()[entry][1][0]
@@ -304,7 +317,7 @@ class Coverage(unittest.TestCase):
                 self.assertEqual(result.returncode, int(bool(gate)), result.stderr)
                 report = json.loads(output.read_text())
                 self.assertEqual(report["inventory"]["production"]["check FILE --json"], "passing")
-                self.assertEqual(report["inventory"]["production"]["check FILE"], "untested")
+                self.assertEqual(report["inventory"]["production"]["check FILE"], "failing" if gate else "untested")
                 if gate:
                     self.assertEqual(report["inventory"]["production"]["test [PATH] --jsonl"], "failing")
 

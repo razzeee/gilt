@@ -216,8 +216,8 @@ python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt-driver" \
   --sha256 "$PRODUCTION_SHA256" --out comparison.json
 ```
 
-Each command runs with its own temporary working directory, home and input
-copy. Both inherit the tool search path. The file type-checks, but its
+Each comparison runs with its own temporary working directory, home and input
+copy. Both inherit the tool search path. The boundary file type-checks, but its
 identity function returns zero for 255. Exhaustive checking should exit 1
 with that witness. The report keeps the input, arguments, exit codes and
 original streams. Each compiler must match the reviewed result. Comparison

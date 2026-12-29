@@ -195,14 +195,7 @@ def inventory():
             "rejections": dict.fromkeys(REJECTIONS, "untested"), "standalone": standalone}
 
 
-SOURCE = """fn identity(x: u8) -> u8
-    ensures result == x;
-{
-    if x == 255 { 0 } else { x }
-}
-
-test typical { identity(7) == 7 }
-"""
+SOURCE = installed_workflows.BOUNDARY
 CHECKS = {
     "check boundary.gilt --edition 1 --json": (0, {
         "command": "check", "event": "summary", "exit": 0, "schema_version": 2,
@@ -300,10 +293,14 @@ def audit(cases, workflows=None):
             scope["production"][entry] = "passing" if passed else "failing"
             tests[entry] = {"case": command, "ticket": ticket}
     reviewed = installed_workflows.reviewed()
-    for entry, observations in (workflows or {}).items():
-        group, steps = reviewed[entry]
+    if workflows and workflows.keys() - reviewed.keys():
+        raise ValueError("review comparison workflows")
+    for entry, (group, steps) in reviewed.items():
         if entry not in scope[group] or entry in tests:
             raise ValueError(f"review workflow: {entry}")
+        if not workflows or entry not in workflows:
+            continue
+        observations = workflows[entry]
         passed = all(installed_workflows.matches(observations.get(tool, []), steps)
                      for tool in installed_workflows.tools(group))
         scope[group][entry] = "passing" if passed else "failing"

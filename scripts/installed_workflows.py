@@ -11,6 +11,16 @@ import tempfile
 import installed_builds
 
 
+BOUNDARY = """fn identity(x: u8) -> u8
+    ensures result == x;
+{
+    if x == 255 { 0 } else { x }
+}
+
+test typical { identity(7) == 7 }
+"""
+
+
 @dataclass(frozen=True)
 class Step:
     command: str
@@ -37,6 +47,43 @@ def project_output(command, rows, failed=False):
         return [{"schema_version": 2, "event": "result", "result": row} for row in rows] + [summary]
     return "".join(f"{r['status']}  {r['phase']}  {r['id']}\n" +
                    (r["detail"] + "\n" if "detail" in r else "") for r in rows) + f"{summary['command']}: {status}\n"
+
+
+def file_cases():
+    boundary = {"boundary.gilt": BOUNDARY}
+    repaired = {"repaired.gilt": BOUNDARY.replace("if x == 255 { 0 } else { x }", "x")}
+    example = {"example.gilt": "test typical { true }\n"}
+    project = {
+        "gilt.json": json.dumps({"edition": 1, "sources": ["src", "tests"],
+                                 "verify": {"proof": "required", "contracts": "contracts.json"}}),
+        "src/main.gilt": installed_builds.IDENTITY,
+        "tests/broken.gilt": "fn bad(x:u8)->bool { x }\n",
+    }
+    checked = {"schema_version": 1, "evidence_kind": "exhaustive-verification", "status": "passed",
+               "tests_passed": 0, "diagnostics": [], "functions": [
+                   {"name": "identity", "status": "verified", "admitted_inputs": 256, "total_inputs": 256}]}
+    types = {"event": "summary", "command": "check", "status": "passed", "schema_version": 2,
+             "exit": 0, "rerun": ["gilt", "check", "--json", "src/main.gilt"],
+             "results": [{"phase": "types", "id": "src/main.gilt", "status": "passed"}]}
+    failure = """identity: failed (256 admitted inputs / 256 total)
+error[postcondition]: postcondition of `identity` does not hold
+  counterexample: {"x":255}
+ --> boundary.gilt:2:13
+2 |     ensures result == x;
+  |             ^^^^^^^^^^^
+  guard 59..67 was true; branch 70..71 returned 0
+"""
+    yield "check FILE", Step("check boundary.gilt", boundary, 1, failure + "failed; 0 tests passed\n")
+    yield "test FILE", Step("test boundary.gilt", boundary, 1, failure + "failed; 1 tests passed\n")
+    yield "samples FILE", Step("samples boundary.gilt", boundary, stdout="examples passed: 1\n")
+    yield "check --json FILE", Step("check --json src/main.gilt", project, stdout=types)
+    yield "check FILE --json (project)", Step("check src/main.gilt --json", project, stdout=checked)
+    yield "check FILE (repaired identity)", Step(
+        "check repaired.gilt", repaired, stdout="identity: verified (256 admitted inputs / 256 total)\npassed; 0 tests passed\n")
+    yield "test FILE --json (repaired identity)", Step(
+        "test repaired.gilt --json", repaired, stdout=checked | {"tests_passed": 1})
+    yield "test FILE --json (passing example)", Step(
+        "test example.gilt --json", example, stdout=checked | {"functions": [], "tests_passed": 1})
 
 
 def project_cases():
@@ -75,6 +122,7 @@ def project_cases():
 
 def reviewed():
     cases = {entry: ("production", steps) for entry, steps in project_cases()}
+    cases.update({entry: ("production", [step]) for entry, step in file_cases()})
     cases.update({entry: ("standalone", [build]) for entry, build in installed_builds.cases()})
     identity = "fn identity(x:u8)->u8 ensures result==x; {x}\n"
     inputs = {"identity.gilt": identity, "trusted.gilt": identity, "previous/program": "previous"}
@@ -152,7 +200,7 @@ def observe(tool, steps):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         env = {"HOME": work, "TMPDIR": work, "PATH": os.environ["PATH"], "LC_ALL": "C"}
-        for key in ("CC", "GILT_Z3"):
+        for key in ("CC", "GILT_Z3", "LD_LIBRARY_PATH"):
             if key in os.environ:
                 env[key] = os.environ[key]
         for step in steps:
