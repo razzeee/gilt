@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 git diff --quiet HEAD -- || { echo "Package a clean revision" >&2; exit 1; }
 revision=$(git rev-parse HEAD)
 source_dir=$PWD
+version=$(python3 scripts/compiler_version.py)
 host=$(rustc -vV | awk '/^host:/ {print $2}')
 case "$host" in
     *-linux-gnu) ;;
@@ -24,8 +25,7 @@ export CARGO_TARGET_DIR="$work/target"
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"$'\x1f'"--remap-path-prefix=$PWD=/gilt"$'\x1f'"--remap-path-prefix=$work=/build"
 cargo build --locked --release --bin gilt --target "$host"
 binary="$CARGO_TARGET_DIR/$host/release/gilt"
-version=$("$binary" --version)
-name="gilt-${version#gilt }-$host"
+name="gilt-$version-$host"
 mkdir "$work/$name"
 install -m755 "$binary" "$work/$name/gilt"
 install -m644 examples/unions.gilt "$work/$name/"

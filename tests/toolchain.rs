@@ -208,6 +208,10 @@ fn lsp_uses_cli_diagnostics_and_ignores_stale_versions() {
     assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "gilt");
     assert_eq!(
+        replies[0]["result"]["serverInfo"]["version"],
+        include_str!("../VERSION").trim_end()
+    );
+    assert_eq!(
         replies[0]["result"]["capabilities"]["documentSymbolProvider"],
         true
     );
@@ -251,7 +255,7 @@ fn cli_explains_the_failing_value_and_ships_agent_guidance() {
         assert!(version.status.success());
         assert_eq!(
             version.stdout,
-            concat!("gilt ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+            format!("gilt {}\n", include_str!("../VERSION").trim_end()).as_bytes()
         );
     }
     assert!(
