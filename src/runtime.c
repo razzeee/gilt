@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <stdint.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -309,7 +310,6 @@ static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
 static void bound_failure_output(int status);
 #endif
 #ifdef GILT_TASKS
-#include <inttypes.h>
 #ifndef GILT_TASK_LIMIT
 #define GILT_TASK_LIMIT 64
 #endif
@@ -541,14 +541,14 @@ typedef struct {
     Task *slots;
     Channel *receiving;
     size_t next, end;
-    const char *failure;
+    char failure[96];
 } TaskPool;
 static _Thread_local TaskPool *pool;
 static _Thread_local jmp_buf worker_exit;
 static _Noreturn void stop_worker(const char *message,TaskScope *expired) {
     pthread_mutex_lock(&pool->lock);
-    if(!pool->failure) {
-        pool->failure=message;
+    if(!pool->failure[0]) {
+        snprintf(pool->failure,sizeof pool->failure,"%s",message);
         pool->expired=expired;
         if(!expired && active_task) active_task->state=FAILED;
 #ifdef GILT_STREAM_HTTP
@@ -561,7 +561,7 @@ static _Noreturn void stop_worker(const char *message,TaskScope *expired) {
 }
 static void lock_worker(void) {
     pthread_mutex_lock(&pool->lock);
-    if(pool->failure) {
+    if(pool->failure[0]) {
         pthread_mutex_unlock(&pool->lock);
         longjmp(worker_exit,1);
     }
@@ -620,7 +620,7 @@ static void run_pool(Channel *receiving) {
     pthread_mutex_lock(&batch.lock);
     while(started+1<pending && started+1<(GILT_TASK_WORKERS)) {
         if(pthread_create(&workers[started],NULL,work,&batch)) {
-            batch.failure="task worker creation failed";
+            strcpy(batch.failure,"task worker creation failed");
             break;
         }
         started++;
@@ -632,7 +632,7 @@ static void run_pool(Channel *receiving) {
     if(batch.expired)
         for(size_t i=batch.expired->base;i<task_count;i++)
             if(tasks[i].state==PENDING || tasks[i].state==RUNNING) tasks[i].state=EXPIRED;
-    if(batch.failure) fail(batch.failure);
+    if(batch.failure[0]) fail(batch.failure);
     if(receiving) return;
     for(size_t i=task_scope->base;i<task_count;i++)
         if(!tasks[i].channel) release_input(&tasks[i]);
@@ -1017,6 +1017,14 @@ static U join_task(size_t slot) {
 }
 #endif
 static U checked(U i,U n) { if(i>=n) fail("index out of range"); return i; }
+static U checked_byte(U value,U at) {
+    if(value>255) {
+        char message[96];
+        snprintf(message,sizeof message,"invalid byte %" PRIu64 " at offset %" PRIu64,value,at);
+        fail(message);
+    }
+    return value;
+}
 static U list_field(const uint8_t *data,U offset,U width) {
     if(width==1) return data[offset];
     U value;

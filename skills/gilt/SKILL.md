@@ -1150,6 +1150,8 @@ owner releases storage on block exit or return. For an independent copy
 use `buffer other = copy(b) { other[0] = 1; } else { print("refused"); }`.
 After the last slice use, `reserve(b,3) {} else { return; }` makes room
 for three more bytes. `append(b,42) {} else { return; }` adds one byte.
+If an append or indexed write traps on a value above 255, use the reported
+byte offset to find the statement and check the reported value.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.

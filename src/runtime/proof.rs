@@ -53,7 +53,7 @@ struct Proof {
 }
 
 struct Goal {
-    at: usize,
+    span: std::ops::Range<usize>,
     label: &'static str,
     replay: Option<usize>,
 }
@@ -122,19 +122,25 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
     let output = symbolic::process(&symbolic::solver_path(), &["-in", "-smt2"], &p.query)
         .map_err(|e| diagnostic(0, &e))?;
     let mut answers = output.lines();
-    for Goal { at, label, replay } in &p.goals {
+    for Goal {
+        span,
+        label,
+        replay,
+    } in &p.goals
+    {
+        let failure = |msg: &str| Diagnostic::new("runtime-proof", msg, span.start, span.end);
         match answers.next() {
             Some("unsat") => (),
             Some("sat") => {
                 let detail = replay
                     .and_then(|end| p.witness(end))
                     .unwrap_or_else(|| "check the code and loop invariants".into());
-                return Err(diagnostic(*at, &format!("cannot prove {label}; {detail}")));
+                return Err(failure(&format!("cannot prove {label}; {detail}")));
             }
             Some("unknown") => {
-                return Err(diagnostic(*at, &format!("solver inconclusive for {label}")));
+                return Err(failure(&format!("solver inconclusive for {label}")));
             }
-            _ => return Err(diagnostic(*at, "invalid or incomplete solver response")),
+            _ => return Err(failure("invalid or incomplete solver response")),
         }
     }
     if answers.next().is_some() {
@@ -236,17 +242,30 @@ impl Proof {
         }
     }
     fn check(&mut self, s: &State, condition: &str, label: &'static str) {
-        self.goal(s, condition, label, false);
+        self.goal(s, condition, label, false, self.at..self.at + 1);
     }
-    fn check_slice(&mut self, s: &State, condition: &str, label: &'static str) {
+    fn check_slice(
+        &mut self,
+        s: &State,
+        condition: &str,
+        label: &'static str,
+        span: std::ops::Range<usize>,
+    ) {
         let replay = !self.in_helper && self.loops == 0 && !self.args.is_empty();
-        self.goal(s, condition, label, replay);
+        self.goal(s, condition, label, replay, span);
     }
-    fn goal(&mut self, s: &State, condition: &str, label: &'static str, replay: bool) {
+    fn goal(
+        &mut self,
+        s: &State,
+        condition: &str,
+        label: &'static str,
+        replay: bool,
+        span: std::ops::Range<usize>,
+    ) {
         let claim = self.scoped(format!("(=> {} {condition})", s.path));
         self.query += &format!("(push)\n(assert (not {claim}))\n");
         self.goals.push(Goal {
-            at: self.at,
+            span,
             label,
             replay: replay.then_some(self.query.len()),
         });
@@ -265,7 +284,7 @@ impl Proof {
         match e {
             Expr::Number(n) => Ok(n.to_string()),
             Expr::Var(n) => Ok(s.values[n].clone()),
-            Expr::Offset(i, name) => {
+            Expr::Offset(i, name, span) => {
                 let View {
                     start, count: len, ..
                 } = &s.slices[name];
@@ -274,6 +293,7 @@ impl Proof {
                     s,
                     &format!("(and (<= 0 {i}) (< {i} {len}))"),
                     "slice index in bounds",
+                    span.clone(),
                 );
                 Ok(format!("(+ {start} {i})"))
             }
@@ -471,6 +491,7 @@ impl Proof {
                 s,
                 &format!("(and (<= 0 {start}) (> {count} 0) (<= (+ {start} {count}) {limit}))"),
                 "nonempty slice inside buffer",
+                slice.at..slice.at + 1,
             );
         }
         let start = match parent {
@@ -493,6 +514,7 @@ impl Proof {
                 s,
                 &format!("(=> (and {same} {live}) {apart})"),
                 "disjoint slices",
+                slice.at..slice.at + 1,
             );
         }
         let owners = BTreeMap::from([(slice.owner.clone(), "true".into())]);

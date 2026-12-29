@@ -21,7 +21,7 @@ enum Expr {
     BufferIndex(String, Box<Expr>),
     ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
-    Offset(Box<Expr>, String),
+    Offset(Box<Expr>, String, std::ops::Range<usize>),
     Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
@@ -64,7 +64,7 @@ impl Expr {
             }
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, _) | Self::BufferIndex(n, i) => match &**i {
-                Self::Offset(_, name) => write!(f, "v_{name}[{}]", nested(i)),
+                Self::Offset(_, name, _) => write!(f, "v_{name}[{}]", nested(i)),
                 _ => match self {
                     Self::Index(_, _, len) => write!(f, "v_{n}[checked({},{len})]", nested(i)),
                     _ => write!(f, "v_{n}[checked({},len_{n})]", nested(i)),
@@ -79,7 +79,7 @@ impl Expr {
                 write!(f, "*{stride}+{offset},{})", kind.width())
             }
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
-            Self::Offset(i, name) => {
+            Self::Offset(i, name, _) => {
                 write!(f, "(start_{name}+checked({},count_{name}))", nested(i))
             }
             Self::Arg(a, _) => {
@@ -1286,7 +1286,7 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         let no = no.ok_or_else(|| self.error("expected `else` for buffer growth failure"))?;
         let (prepare, extra, append) = if op == lists::Operation::Append {
             (
-                format!("U item=checked({value},256);"),
+                format!("U item=checked_byte({value},{at});"),
                 "1".to_owned(),
                 format!("v_{name}[len_{name}++]=item;"),
             )
@@ -1951,7 +1951,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let byte = matches!(&dst, Expr::BufferIndex(..))
                 || matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
             let code = if byte {
-                format!("{dst}=checked({e},256);")
+                format!("{dst}=checked_byte({e},{at});")
             } else if self.scalar_inputs.contains(&op) {
                 let value = Recorded(&e, Some(&self.scalar_inputs));
                 format!("{{RangeInputs next_inputs={{0}}; RangeInputs *const range_recording=&next_inputs;
@@ -2371,6 +2371,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok(())
     }
     fn variable(&mut self) -> Parsed<Expr> {
+        let start = self.tokens[self.i].start;
         let name = self.peek().to_owned();
         if self.is_payload(&name) {
             return Err(self.error("transfer a task value with move"));
@@ -2405,6 +2406,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect("]")?;
             index
         };
+        let span = start..self.tokens[self.i - 1].start + 1;
         if let Some(element) = self
             .snapshots
             .get(&name)
@@ -2421,7 +2423,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let index = if buffer || snapshot {
                 index
             } else {
-                Expr::Offset(Box::new(index), name.clone())
+                Expr::Offset(Box::new(index), name.clone(), span)
             };
             return Ok(Expr::ListField(
                 name,
@@ -2435,7 +2437,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(Expr::BufferIndex(name, Box::new(index)));
         }
         if let Some(view) = self.views.get(&name) {
-            let offset = Box::new(Expr::Offset(Box::new(index), name.clone()));
+            let offset = Box::new(Expr::Offset(Box::new(index), name.clone(), span));
             let mut roots = view.roots();
             if let Some(root) = roots.next()
                 && roots.next().is_none()

@@ -166,7 +166,8 @@ Finish using slices before any of these operations, even when capacity suffices:
 - `reserve(b,n) { ... } else { ... }` makes room for `n` additional bytes
   without changing the length.
 - `append(b,value) { ... } else { ... }` adds one byte. As with indexed
-  writes, a value above 255 traps.
+  writes, a value above 255 traps. The diagnostic reports the value and
+  the zero-based byte offset of the statement in the source.
 - `truncate(b,n);` keeps the first `n` bytes and retains capacity. A larger
   `n` has no effect. Each later append writes its byte before the program
   can read it.
