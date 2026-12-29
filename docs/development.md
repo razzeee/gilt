@@ -32,13 +32,17 @@ zero when preparing a release for a new month.
 The optional suffix is `-label.N`. Use lowercase ASCII letters for the
 label and a positive integer without leading zeroes for `N`. Copy the
 version into the `gilt` package entries in `Cargo.toml` and `Cargo.lock`.
-Check all three files before committing them together:
+Check all three files and regenerate the standalone guidance before committing:
 
 ```sh
 python3 scripts/compiler_version.py
+python3 scripts/check_trial_capabilities.py --write-guide
+python3 scripts/check_trial_capabilities.py
 ```
 
-The check prints the compiler version if the files agree. The reference
+The first check prints the compiler version if the files agree. The other
+commands embed the version and [standalone skill](../skills/gilt-standalone/SKILL.md)
+in the driver and check them against the trial inventory. The reference
 build rejects a mismatch with `Cargo.toml`. Rebuilds use the committed
 version regardless of the build date. A release leaves the language
 edition, CLI compatibility version and artifact ABI unchanged.
@@ -193,7 +197,9 @@ python3 scripts/verify_linux.py "${ARCHIVE:?set the signed archive path}" \
   --allowed-signers ./allowed_signers --revision "${EXPECTED_REVISION:?}" \
   --host x86_64-unknown-linux-gnu --prefix "$prefix" --trial
 trial="$prefix/trial-$(basename "$ARCHIVE" .tar.gz)"
-"$trial/gilt" skills
+"$trial/stage/gilt-driver" --version
+"$trial/stage/gilt-driver" --help
+"$trial/stage/gilt-driver" skills
 "$trial/stage/gilt-driver" build --list-targets
 "$trial/stage/gilt-driver" samples "$trial/unions.gilt"
 "$previous" samples "$trial/unions.gilt"
@@ -207,8 +213,8 @@ compiler. Each runs one example. Use `prove` with Z3 for a universal check.
 
 Only the explicit `stage/gilt-driver` path selects the trial. Its sibling
 tools must stay together. The top-level `gilt` provides the production
-commands and bundled guidance. The stage lacks `skills`, static and shared
-library builds and full production command coverage. Web and Wasm execution
+commands and their guidance. The stage prints its own [offline example](trial-capabilities.md#try-the-selected-compiler-offline).
+It cannot build static or shared libraries. Web and Wasm execution
 need Node.js. Wasm builds also need Clang with wasm32 and multivalue support
 and `wasm-ld`. See [how to compare an installed stage](#compare-an-installed-stage).
 

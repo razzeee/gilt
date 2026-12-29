@@ -7,11 +7,14 @@ import check_support
 import compare_installed
 import installed_coverage
 import installed_workflows
+from compiler_version import read_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ROOT / "bootstrap/capabilities.json"
 GUIDE = ROOT / "docs/trial-capabilities.md"
+RESPONSE = ROOT / "bootstrap/response.gilt"
+SKILL = ROOT / "skills/gilt-standalone/SKILL.md"
 HEADING = "## Operations"
 INTRO = """# Standalone gilt trial
 
@@ -22,7 +25,18 @@ extra tools. It makes no claim about a particular installation. Run
 siblings together. See [the standalone workflow](profiling.md#standalone-compiler)
 for build and relocation instructions.
 
+## Try the selected compiler offline
+
+Use the full path to the standalone executable for `gilt` in these examples.
+Run `gilt --version` to identify it, `gilt --help` for the synopsis and
+`gilt skills` for the [standalone skill](../skills/gilt-standalone/SKILL.md).
+Save its example as `keep.gilt`. Run `gilt samples keep.gilt` for one
+example and `gilt check keep.gilt --json` for all 256 inputs. These commands
+need no checkout, solver or development tools.
+
 ## Choosing a check
+
+With the repository examples available, run:
 
 ```sh
 gilt check examples/transfer.gilt --edition 1 --json
@@ -108,6 +122,33 @@ def exact(label, actual, expected):
         raise ValueError(f"{label}: different or duplicate entries: {sorted(difference)}")
 
 
+def render_guidance(response):
+    start = response.index('    if arg_is(1,"guidance") {')
+    end = response.index("\n    }\n", start)
+    skill = SKILL.read_bytes().decode()
+    if not skill.endswith("\n") or any(c in skill for c in ('"', "\\", "\r")):
+        raise ValueError("standalone skill: use LF-terminated lines without double quotes or backslashes")
+    block = "\n".join([
+        '    if arg_is(1,"guidance") {',
+        '        print("exit 0");',
+        '        if arg_is(4,"skills") {',
+        *(f'            print("{line}");' for line in skill.splitlines()),
+        '        } else {',
+        f'            print("gilt {read_version(ROOT)}");',
+        '        }',
+    ])
+    return response[:start] + block + response[end:]
+
+
+def check_guidance(data, response):
+    if response != render_guidance(response):
+        raise ValueError("stale standalone version or skill: review and run with --write-guide")
+    commands = {request.split()[0] for request in data["operations"]}
+    for command in re.findall(r"(?:^|`)gilt ([^\s`]+)", SKILL.read_text(), re.M):
+        if command not in commands:
+            raise ValueError(f"unavailable standalone skill command: {command}")
+
+
 def check_operations(data):
     operations = data["operations"]
     driver = (ROOT / "bootstrap/driver.gilt").read_text()
@@ -137,6 +178,9 @@ def check_operations(data):
         exact(f"{name} formats", row["formats"], formats)
     scopes = {
         "--help": "none",
+        "--version": "none",
+        "-V": "none",
+        "skills": "none",
         "init [PATH]": "none",
         "test [PATH]": "examples only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
@@ -176,6 +220,9 @@ def check_operations(data):
 def check_limits(data):
     limits = {
         "--help": "Also -h. Use --help after init, check, test, verify, workspace or build for the same synopsis.",
+        "--version": "Print the compiler version.",
+        "-V": "Same as --version.",
+        "skills": "Print the standalone guide and offline example.",
         "init [PATH]": "Create an edition 1 project with sample contracts and trusted examples.",
         "check FILE": "Put the file first. Skip named examples.",
         "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
@@ -363,7 +410,7 @@ def check_constraints(data):
                 raise ValueError(f"{section}.{key}: expected {expected}")
 
 
-def check(data):
+def check(data, response=None):
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:
         raise ValueError("unknown capability schema")
     check_constraints(data)
@@ -377,6 +424,7 @@ def check(data):
         if f"{name} {row['timeout']} N" not in compare_installed.REQUIRED:
             raise ValueError(f"{name}: unexpected timeout flag {row['timeout']}")
     check_operations(data)
+    check_guidance(data, RESPONSE.read_text() if response is None else response)
     exact("build routes", data["routes"], check_support.INSTALLED)
     check_requirements(data)
     check_limits(data)
@@ -525,9 +573,13 @@ def main():
     args = parser.parse_args()
     try:
         data = json.loads(INVENTORY.read_text())
-        check(data)
+        response = RESPONSE.read_text()
+        if args.write_guide:
+            response = render_guidance(response)
+        check(data, response)
         guide = GUIDE.read_text()
         if args.write_guide:
+            RESPONSE.write_text(response)
             GUIDE.write_text(render_guide(data))
         else:
             check_guide(data, guide)

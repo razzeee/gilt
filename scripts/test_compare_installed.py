@@ -200,7 +200,10 @@ class Coverage(unittest.TestCase):
     def test_installed_help_limits_replay_to_one_source(self):
         workflows = comparison.installed_workflows
         steps = workflows.reviewed()["--help"][1]
-        usage = """gilt bootstrap [STAGE] OUTPUT
+        usage = """gilt --version
+gilt -V
+gilt skills
+gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt init [PATH]
 gilt samples SOURCE

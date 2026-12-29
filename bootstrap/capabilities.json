@@ -61,6 +61,24 @@
       "proof": "none",
       "limits": "Also -h. Use --help after init, check, test, verify, workspace or build for the same synopsis."
     },
+    "--version": {
+      "formats": ["human"],
+      "requires": [],
+      "proof": "none",
+      "limits": "Print the compiler version."
+    },
+    "-V": {
+      "formats": ["human"],
+      "requires": [],
+      "proof": "none",
+      "limits": "Same as --version."
+    },
+    "skills": {
+      "formats": ["human"],
+      "requires": [],
+      "proof": "none",
+      "limits": "Print the standalone guide and offline example."
+    },
     "init [PATH]": {
       "formats": ["human", "json", "jsonl"],
       "requires": [],
@@ -231,7 +249,7 @@
     "all --emit object": ["native object direct"]
   },
   "unsupported": {
-    "unsupported-command": ["help", "--version", "-V", "skills", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history", "--cli-version 2 check", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify"],
+    "unsupported-command": ["help", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history", "--cli-version 2 check", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify"],
     "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "runtime --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
     "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c"],

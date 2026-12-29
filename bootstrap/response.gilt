@@ -1,4 +1,65 @@
 program {
+    if arg_is(1,"guidance") {
+        print("exit 0");
+        if arg_is(4,"skills") {
+            print("---");
+            print("name: gilt-standalone");
+            print("description: Use when checking a .gilt edit, proving contracts or choosing a build target with the standalone gilt trial.");
+            print("---");
+            print("");
+            print("# Check a change with standalone gilt");
+            print("");
+            print("Use the selected trial executable for `gilt` below. Keep its siblings together.");
+            print("Run `gilt --version` to identify it and `gilt --help` for supported requests.");
+            print("These commands and this guide need no solver or development tools.");
+            print("");
+            print("## Try a file offline");
+            print("");
+            print("Save this as `keep.gilt` in an empty directory:");
+            print("");
+            print("```gilt");
+            print("fn keep(n: u8) -> u8");
+            print("    ensures result == n;");
+            print("{");
+            print("    n");
+            print("}");
+            print("");
+            print("test upper_bound {");
+            print("    keep(255) == 255");
+            print("}");
+            print("```");
+            print("");
+            print("```sh");
+            print("gilt samples keep.gilt");
+            print("gilt check keep.gilt --json");
+            print("```");
+            print("");
+            print("The first command runs one example. The second checks the contract for");
+            print("all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and");
+            print("repeat both commands. Both should fail at 255.");
+            print("");
+            print("## Choose the evidence");
+            print("");
+            print("Keep reviewed contracts and expected results separate from the edit.");
+            print("Use `.gilt` for sources. Preserve comments when editing by hand.");
+            print("The standalone formatter refuses files with comments.");
+            print("");
+            print("- `gilt check FILE` enumerates up to 65,536 inputs before preconditions");
+            print("  for bool, u8, i8, u16 and i16. `gilt test FILE` also runs examples.");
+            print("- `gilt check FILE --edition 1` checks types only. For an edition 1");
+            print("  project, `gilt test PATH` runs examples. Run `gilt verify` at the");
+            print("  project root with Z3 and require whole-project scope.");
+            print("- `gilt prove FILE --baseline TRUSTED.json` uses Z3 for source proof.");
+            print("  Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need");
+            print("  sha256sum. A timeout, unknown answer or inconclusive check leaves");
+            print("  verification incomplete. Report the failing expression and input.");
+            print("- `gilt build --list-targets` checks local tools. Verified builds need");
+            print("  Z3 and sha256sum. Check generated code separately against independent");
+            print("  expected results. A source proof covers the source contract only.");
+        } else {
+            print("gilt 2026.12.0-alpha.1");
+        }
+    }
     let usage = arg_is(1,"usage");
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
