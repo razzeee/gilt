@@ -639,6 +639,15 @@ Later calls return `.closed`. Legacy output stays open. Stream calls require a `
 outside helpers, input readers and task scopes. Verification and task
 tracing reject stream effects.
 
+For UTF-8 stdin, declare `let points[64];` and bind
+`let r = stream.read_utf8(points,64);` with `std.v1.stream`. Each call
+reads up to the byte limit once. On `.ok`, process the first `.scalars`
+Unicode scalar values, then read again until `.eof`. A split sequence can
+yield zero scalars. `.count` counts bytes read this call. On `.invalid_data`,
+`.offset` points to the sequence's first byte in stdin, starting at zero.
+`.truncated` means EOF cut the sequence short. Do not mix UTF-8 reads with
+`stream.read` or `read_lists`.
+
 For a bounded native C file read, declare `import std.v1.file;`. With
 `bytes data[64];`, bind `let r = file.read(1,data,64);`. Argument 1
 selects the path. The call closes the file before returning. Use the first
