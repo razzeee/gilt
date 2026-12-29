@@ -212,7 +212,9 @@ impl Emitter<'_> {
                     "==" => Some(u64::from(a == b)),
                     "!=" => Some(u64::from(a != b)),
                     "<" => Some(u64::from(a < b)),
+                    "<=" => Some(u64::from(a <= b)),
                     ">" => Some(u64::from(a > b)),
+                    ">=" => Some(u64::from(a >= b)),
                     _ => None,
                 }
             }

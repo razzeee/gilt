@@ -319,6 +319,20 @@ static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
     return file_input(index,data,capacity,0,limit,1);
 }
 #endif
+typedef struct RangeInputs {
+    const struct RangeInputs *parent;
+    U local[2], *positions;
+    size_t count, capacity;
+} RangeInputs;
+static void release_inputs(RangeInputs *inputs) {
+    free(inputs->positions);
+}
+typedef struct {
+    const char *name, *root;
+    U start, end, borrow, index, length;
+    RangeInputs inputs;
+} AccessFailure;
+static _Noreturn void report_access(AccessFailure *access,const RangeInputs *view);
 #if defined(GILT_TASKS) || defined(GILT_TASK_TRACE)
 #include <signal.h>
 #include <sys/time.h>
@@ -557,14 +571,28 @@ typedef struct {
     Channel *receiving;
     size_t next, end;
     char failure[96];
+    AccessFailure access;
 } TaskPool;
 static _Thread_local TaskPool *pool;
 static _Thread_local jmp_buf worker_exit;
-static _Noreturn void stop_worker(const char *message,TaskScope *expired) {
+typedef struct WorkerIndex {
+    RangeInputs inputs;
+    struct WorkerIndex *previous;
+} WorkerIndex;
+static _Thread_local WorkerIndex *worker_index;
+static void release_index(WorkerIndex *index) {
+    worker_index=index->previous;
+    release_inputs(&index->inputs);
+}
+static _Noreturn void stop_worker(const char *message,TaskScope *expired,AccessFailure *access) {
     pthread_mutex_lock(&pool->lock);
     if(!pool->failure[0]) {
         snprintf(pool->failure,sizeof pool->failure,"%s",message);
         pool->expired=expired;
+        if(access) {
+            pool->access=*access;
+            worker_index->inputs.positions=NULL;
+        }
         if(!expired && active_task) active_task->state=FAILED;
 #ifdef GILT_STREAM_HTTP
         for(size_t i=0;i<pool->end;i++)
@@ -572,6 +600,7 @@ static _Noreturn void stop_worker(const char *message,TaskScope *expired) {
 #endif
     }
     pthread_mutex_unlock(&pool->lock);
+    while(worker_index) release_index(worker_index);
     longjmp(worker_exit,1);
 }
 static void lock_worker(void) {
@@ -647,6 +676,7 @@ static void run_pool(Channel *receiving) {
     if(batch.expired)
         for(size_t i=batch.expired->base;i<task_count;i++)
             if(tasks[i].state==PENDING || tasks[i].state==RUNNING) tasks[i].state=EXPIRED;
+    if(batch.access.name) report_access(&batch.access,NULL);
     if(batch.failure[0]) fail(batch.failure);
     if(receiving) return;
     for(size_t i=task_scope->base;i<task_count;i++)
@@ -910,14 +940,6 @@ static void bound_failure_output(int status) {
 #ifndef host_failed
 #define host_failed(kind,expr) (expr)
 #endif
-typedef struct RangeInputs {
-    const struct RangeInputs *parent;
-    U local[2], *positions;
-    size_t count, capacity;
-} RangeInputs;
-static void release_inputs(RangeInputs *inputs) {
-    free(inputs->positions);
-}
 static const U *input_positions(const RangeInputs *inputs) {
     return inputs->positions ? inputs->positions : inputs->local;
 }
@@ -927,12 +949,9 @@ static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
     return 0;
 }
 static RangeInputs *const range_recording=NULL;
-static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
-#if defined(GILT_TASKS) && ((GILT_TASK_WORKERS)>1 || defined(GILT_TASK_TRACE))
-    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
-#if (GILT_TASK_WORKERS)>1
-    if(pool) stop_worker(msg,NULL);
-#endif
+static void begin_failure(const char *msg) {
+#if defined(GILT_TASKS) && (GILT_TASK_WORKERS)>1
+    if(pool) stop_worker(msg,NULL,NULL);
 #endif
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
     release_streams();
@@ -962,12 +981,9 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
     if(task_scope && task_scope->timed) bound_failure_output(2);
     finish_trace();
 #endif
-    va_list values;
-    va_start(values,format);
     fputs("gilt: ",stderr);
-    if(first) vfprintf(stderr,format,values);
-    else fputs(format,stderr);
-    va_end(values);
+}
+static _Noreturn void finish_failure(const RangeInputs *first,const RangeInputs *second,RangeInputs *owned) {
 #ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
         if(tasks[i].state!=FAILED || !tasks[i].assertion) continue;
@@ -989,6 +1005,7 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
         fprintf(stderr," arg(%llu)=%s",(unsigned long long)next,args[next]);
         last=next;
     }
+    if(owned) release_inputs(owned);
     fputc('\n',stderr);
 #ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
@@ -1008,7 +1025,16 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
 #endif
     exit(2);
 }
-static _Noreturn void fail(const char *msg) { report_failure(NULL,NULL,msg); }
+static _Noreturn void report_failure(const char *msg,const RangeInputs *first,const RangeInputs *second,const char *format,...) {
+    begin_failure(msg);
+    va_list values;
+    va_start(values,format);
+    if(format) vfprintf(stderr,format,values);
+    else fputs(msg,stderr);
+    va_end(values);
+    finish_failure(first,second,NULL);
+}
+static _Noreturn void fail(const char *msg) { report_failure(msg,NULL,NULL,NULL); }
 static void output_number(FILE *sink,U value,int hex) {
     if(host_failed(hex?"hex":"number",fprintf(sink,hex?"%016llx":"%llu",(unsigned long long)value)<0))
         fail("write failed");
@@ -1065,19 +1091,21 @@ static void remove_item(uint8_t *data,U index,U new_len,U width) {
     uint8_t *dest=data+index*width;
     memmove(dest,dest+width,(new_len-index)*width);
 }
-static int reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
-    if(extra>UINT64_MAX-len) return 0;
+typedef enum { STORAGE_OK, STORAGE_RANGE, STORAGE_BUDGET, STORAGE_ALLOCATOR } StorageResult;
+static StorageResult reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
+    if(extra>UINT64_MAX-len) return STORAGE_RANGE;
     U need=len+extra;
-    if(need<=*cap) return 1;
-    if(need>*remaining || need>SIZE_MAX) return 0;
+    if(need<=*cap) return STORAGE_OK;
+    if(need>SIZE_MAX) return STORAGE_RANGE;
+    if(need>*remaining) return STORAGE_BUDGET;
     uint8_t *next=calloc(need,1);
-    if(!next) return 0;
+    if(!next) return STORAGE_ALLOCATOR;
     if(len) memcpy(next,*data,len);
     free(*data);
     *remaining=*remaining-need+*cap;
     *data=next;
     *cap=need;
-    return 1;
+    return STORAGE_OK;
 }
 #ifdef GILT_TABLES
 typedef struct { U **pages; size_t count; } Table;
@@ -1167,7 +1195,7 @@ static void check_deadline(void) {
     while(expired->parent && expired->parent->timed && now>=expired->parent->deadline)
         expired=expired->parent;
 #if (GILT_TASK_WORKERS)>1
-    if(pool) stop_worker("deadline expired",expired);
+    if(pool) stop_worker("deadline expired",expired,NULL);
 #endif
     for(size_t i=expired->base;i<task_count;i++)
         if(tasks[i].state==PENDING || tasks[i].state==RUNNING) {
@@ -1198,9 +1226,45 @@ static void record_input(RangeInputs *inputs,U index) {
     inputs->positions[inputs->count++]=index;
 }
 static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
-    for(size_t j=0;j<source->count;j++) record_input(inputs,input_positions(source)[j]);
+    if(inputs)
+        for(const RangeInputs *p=source;p;p=p->parent)
+            for(size_t j=0;j<p->count;j++) record_input(inputs,input_positions(p)[j]);
     return value;
 }
+static _Noreturn void report_access(AccessFailure *access,const RangeInputs *view) {
+#if defined(GILT_TASKS) && (GILT_TASK_WORKERS)>1
+    if(pool) {
+        scalar_input(&worker_index->inputs,view,0);
+        access->inputs=worker_index->inputs;
+        stop_worker("index out of range",NULL,access);
+    }
+#endif
+    begin_failure("index out of range");
+    fprintf(stderr,"index out of range at bytes %" PRIu64 "..%" PRIu64 ": `%s`",
+            access->start,access->end,access->name);
+    if(access->root) fprintf(stderr," (buffer `%s` borrowed at byte %" PRIu64 ")",access->root,access->borrow);
+    fprintf(stderr," index=%" PRIu64 " length=%" PRIu64,access->index,access->length);
+    finish_failure(&access->inputs,view,&access->inputs);
+}
+#if defined(GILT_TASKS) && (GILT_TASK_WORKERS)>1
+#define INDEX_INPUTS \
+    WorkerIndex frame __attribute__((cleanup(release_index)))={.previous=worker_index}; \
+    worker_index=&frame; \
+    RangeInputs *const range_recording=&frame.inputs
+#else
+#define INDEX_INPUTS \
+    RangeInputs index_inputs __attribute__((cleanup(release_inputs)))={0}; \
+    RangeInputs *const range_recording=&index_inputs
+#endif
+#define checked_index(value,limit,name,start,end,root,borrow,view) __extension__ ({ \
+    RangeInputs *outer_inputs=range_recording; \
+    INDEX_INPUTS; \
+    U position=(value); \
+    U length=(limit); \
+    if(position>=length) report_access(&(AccessFailure){name,root,start,end,borrow,position,length,*range_recording},view); \
+    range_recording->parent=(view); \
+    scalar_input(outer_inputs,range_recording,position); \
+})
 static U arg(U i,RangeInputs *inputs) {
     char *s=args[checked(i,nargs)], *end;
     errno=0;

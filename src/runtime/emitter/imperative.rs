@@ -43,11 +43,17 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
         arrays: BTreeMap::new(),
         replay: inputs::Replay::analyze(source, &block),
         views: BTreeMap::new(),
+        origins: BTreeMap::new(),
         recording: None,
+        input_sets: BTreeMap::new(),
         owners: Vec::new(),
         returns: false,
     };
+    let count = program.reserve_inputs();
     program.block(&block)?;
+    if let Some(count) = count {
+        program.words[count] = program.input_sets.len() as u64;
+    }
     if program.returns {
         program.words.extend([LABEL, 0]);
     }
@@ -62,8 +68,10 @@ struct Program<'a> {
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
     replay: inputs::Replay,
-    views: BTreeMap<String, BTreeSet<u64>>,
+    views: BTreeMap<String, inputs::Arguments>,
+    origins: BTreeMap<String, Vec<(usize, String)>>,
     recording: Option<String>,
+    input_sets: BTreeMap<String, u64>,
     owners: Vec<String>,
     returns: bool,
 }
@@ -208,17 +216,15 @@ impl Program<'_> {
                 self.words.extend([LOAD, self.slots[name]]);
             }
             Expr::BufferSize(name, field) => self.load(name, field),
+            Expr::Refusal(site) => self.load("", &format!("refusal{site}")),
             _ if self.address(expr, at)? => self.words.extend([storage::READ_BYTE, 0]),
             Expr::Index(name, index, _) => {
                 self.expr(index, at)?;
                 self.words.extend([READ_ELEMENT, self.arrays[name]]);
             }
-            Expr::Arg(index, _) => {
+            Expr::Arg(index, span) => {
                 self.expr(index, at)?;
-                if let Expr::Number(i) = **index {
-                    self.record_argument(i);
-                }
-                self.words.extend([ARG, 0]);
+                self.argument(index, span);
             }
             Expr::Binary(op, lhs, rhs, _) => {
                 self.expr(lhs, at)?;

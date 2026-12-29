@@ -307,6 +307,95 @@ fn native_workers_release_every_transfer_before_reporting_one_failure() {
 }
 
 #[test]
+fn native_workers_report_only_the_failed_access_and_its_inputs() {
+    check_worker_access(
+        ("x[arg(3)+arg(1)]", "5 length=1 arg(1)=2 arg(3)=3"),
+        ("y[arg(2)]", "7 length=1 arg(2)=7"),
+        None,
+        &["2", "7", "3"],
+    );
+}
+
+#[test]
+fn native_workers_release_nested_inputs_and_transfer_only_the_failed_index() {
+    check_worker_access(
+        (
+            "x[arg(3)+arg(1)+arg(4)]",
+            "9 length=1 arg(1)=2 arg(3)=3 arg(4)=4",
+        ),
+        (
+            "y[arg(5)+arg(2)+arg(6)]",
+            "18 length=1 arg(2)=7 arg(5)=5 arg(6)=6",
+        ),
+        Some("arg(7)+arg(8)+arg(9)"),
+        &["2", "7", "3", "4", "5", "6", "1", "1", "1"],
+    );
+}
+
+fn check_worker_access(
+    left: (&str, &str),
+    right: (&str, &str),
+    outer: Option<&str>,
+    args: &[&str],
+) {
+    let mut flags = vec![
+        "-pthread",
+        "-DGILT_TASK_WORKERS=2",
+        "-DGILT_TEST_INDEX_FAILURE",
+        "tests/fixtures/worker_failures.c",
+        "-Wl,--wrap=fprintf,--wrap=free",
+    ];
+    let (x, y) = if let Some(outer) = outer {
+        flags.extend(["-DGILT_TEST_NESTED_INPUTS", "-Wl,--wrap=realloc"]);
+        (
+            format!("x[{outer} && {}]", left.0),
+            format!("y[{outer} && {}]", right.0),
+        )
+    } else {
+        (left.0.to_owned(), right.0.to_owned())
+    };
+    let source = format!(
+        "program {{
+        budget(4);
+        buffer a[1,1] {{ buffer b[1,1] {{ buffer c[1,1] {{ buffer d[1,1] {{
+            a[0]=17; b[0]=93; c[0]=51; d[0]=74;
+            scope {{
+                channel q[1]; send first(q,move(a)); send second(q,move(b));
+                spawn left(x=move(c)) {{ write(x[0]); return {x}; }}
+                spawn right(y=move(d)) {{ write(y[0]); return {y}; }}
+            }}
+        }} else {{}} }} else {{}} }} else {{}} }} else {{}}
+    }}"
+    );
+    let dir = compile(&source, &flags);
+    let output = Command::new("timeout")
+        .arg("3")
+        .arg(dir.path().join("channel"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let (access, details, left, right) = if stderr.ends_with("task 2: failed\ntask 3: cancelled\n")
+    {
+        (left.0, left.1, "failed", "cancelled")
+    } else {
+        (right.0, right.1, "cancelled", "failed")
+    };
+    let start = source.find(access).unwrap();
+    let end = start + access.len();
+    let name = &access[..1];
+    assert_eq!(
+        stderr,
+        format!(
+            "gilt: index out of range at bytes {start}..{end}: `{name}` index={details}\n\
+             task 0: succeeded\ntask 1: cancelled\ntask 2: {left}\ntask 3: {right}\n"
+        )
+    );
+}
+
+#[test]
 fn native_workers_expire_both_children_at_the_earliest_nested_deadline() {
     for (outer, inner, outcome) in [(20, 10, "cancelled"), (10, 20, "expired")] {
         let dir = compile(
