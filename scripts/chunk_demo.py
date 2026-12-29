@@ -36,7 +36,7 @@ def main():
     credit_body = original.split("fn credit(", 1)[1].split("\n{\n", 1)[1].split("\n}", 1)[0].strip()
     left_text = base_text.replace(debit_body, "if !can_transfer(sender, recipient, amount, authorized) { sender } else { sender - amount }", 1)
     right_text = base_text.replace(credit_body, "if !can_transfer(sender, recipient, amount, authorized) { recipient } else { recipient + amount }", 1)
-    paths = {name: output / f"{name}.proof" for name in ("base", "left", "right")}
+    paths = {name: output / f"{name}.gilt" for name in ("base", "left", "right")}
     for name, text in [("base",base_text),("left",left_text),("right",right_text)]:
         paths[name].write_text(text)
     baseline = root / "examples/transfer.contracts.json"
@@ -46,32 +46,32 @@ def main():
     text_merge = subprocess.run(["git", "merge-file", "-p", str(paths["left"]), str(paths["base"]), str(paths["right"])], text=True, capture_output=True)
     assert text_merge.returncode == 1, text_merge
     (output / "textual-conflict.txt").write_text(text_merge.stdout)
-    merged = output / "merged.proof"
+    merged = output / "merged.gilt"
     run("structural-merge", ["merge", paths["base"], a, b, "--baseline", baseline, "--out", merged])
-    reversed_output = output / "reversed.proof"
+    reversed_output = output / "reversed.gilt"
     run("reverse-order", ["merge", paths["base"], b, a, "--baseline", baseline, "--out", reversed_output])
     assert merged.read_bytes() == reversed_output.read_bytes()
-    stale = output / "stale.proof"
+    stale = output / "stale.gilt"
     stale.write_text(base_text + "\n")
-    rejected = output / "stale-merged.proof"
+    rejected = output / "stale-merged.gilt"
     run("stale", ["merge", stale, a, "--baseline", baseline, "--out", rejected], False, "chunk-stale")
     assert not rejected.exists()
 
     # Both edits satisfy weak local contracts and the global invariant separately.
     # Together they violate that invariant; full merge verification must catch it.
-    global_base = output / "global-base.proof"
+    global_base = output / "global-base.gilt"
     global_text = "fn left() -> u8 ensures result <= 1; { 0 } fn right() -> u8 ensures result <= 1; { 0 } fn invariant() -> bool ensures result; { left() + right() <= 1 }\n"
     global_base.write_text(global_text)
     global_baseline = output / "global.contracts.json"
     run("global-baseline", ["baseline", global_base, "--out", global_baseline])
     artifacts = []
     for name in ("left", "right"):
-        candidate = output / f"global-{name}.proof"
+        candidate = output / f"global-{name}.gilt"
         candidate.write_text(global_text.replace(f"fn {name}() -> u8 ensures result <= 1; {{ 0 }}", f"fn {name}() -> u8 ensures result <= 1; {{ 1 }}"))
         artifact = output / f"global-{name}.chunk.json"
         run(f"global-{name}", ["chunk", global_base, candidate, "--baseline", global_baseline, "--out", artifact])
         artifacts.append(artifact)
-    failed_output = output / "invalid-merge.proof"
+    failed_output = output / "invalid-merge.gilt"
     report = run("semantic-interference", ["merge", global_base, *artifacts, "--baseline", global_baseline, "--out", failed_output], False)
     assert not failed_output.exists()
     assert any(d["code"] == "postcondition" for d in report["proofs"][-1]["diagnostics"])

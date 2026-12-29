@@ -669,7 +669,7 @@ pub fn validate(source: &str, out: &Path, candidate: Option<&str>) -> Result<Nat
     fs::create_dir(out).map_err(|e| e.to_string())?;
     let out = out.canonicalize().map_err(|e| e.to_string())?;
     let c_path = out.join("program.c");
-    fs::write(out.join("source.proof"), source).map_err(|e| e.to_string())?;
+    fs::write(out.join("source.gilt"), source).map_err(|e| e.to_string())?;
     let binary = out.join("program");
     fs::write(&c_path, c).map_err(|e| e.to_string())?;
     fs::write(out.join("inputs.txt"), &inputs).map_err(|e| e.to_string())?;

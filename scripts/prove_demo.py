@@ -42,7 +42,7 @@ def main():
     ]
     summaries = []
     for name, text, protected, expected, code in scenarios:
-        path = output / f"{name}.proof"
+        path = output / f"{name}.gilt"
         path.write_text(text)
         evidence = output / name
         command = [str(executable), "prove", str(path), "--json", "--emit", str(evidence)]
@@ -60,7 +60,7 @@ def main():
         if name == "authorization-bypass":
             counterexample = next(d["counterexample"] for d in report["diagnostics"] if "counterexample" in d)
             assert counterexample["authorized"] is False and counterexample["amount"] > 0
-        assert report["source_sha256"] == hashlib.sha256((evidence / "source.proof").read_bytes()).hexdigest()
+        assert report["source_sha256"] == hashlib.sha256((evidence / "source.gilt").read_bytes()).hexdigest()
         if protected:
             assert report["baseline_sha256"] == hashlib.sha256((evidence / "baseline.json").read_bytes()).hexdigest()
         query_results = {}
