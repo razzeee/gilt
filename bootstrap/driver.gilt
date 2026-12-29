@@ -46,6 +46,7 @@ program {
             print("- node");
             print("- clang");
             print("- wasm-ld");
+            print("- node");
         } else {
             print("exit 0");
             let tool = 0;
@@ -66,7 +67,7 @@ program {
                 if byte(0) == 49 { write("available "); } else { write("missing "); }
                 let i = 1;
                 while i < length { emit(byte(i)); i = i+1; }
-                if tool == 3 { write(", "); } else { emit(10); }
+                if tool == 3 || tool == 4 { write(", "); } else { emit(10); }
                 tool = tool+1;
             }
             print("wasm exe unsupported");

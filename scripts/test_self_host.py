@@ -1327,14 +1327,17 @@ fn check(x:u64)->u64
         listing = run(driver, "build", "--list-targets", env=env, check=True).stdout
         for row in ("verification missing absent-z3", "native exe c missing absent cc",
                     "native exe direct available x86_64-linux", "web exe unsupported",
-                    "web module javascript missing node", "wasm module c missing clang, missing wasm-ld"):
+                    "web module javascript missing node", "wasm module c missing clang, missing wasm-ld, missing node"):
             self.assertIn(row, listing.splitlines())
         compiler = self.work / "cc"
         compiler.write_text("#!/bin/sh\nexit 1\n")
         compiler.chmod(0o700)
+        for name in ("clang", "wasm-ld"):
+            (self.work / name).symlink_to(compiler)
         listing = run(driver, "build", "--list-targets", env={"PATH": str(self.work), "CC": "cc"},
                       check=True).stdout
         self.assertIn("native exe c available cc", listing.splitlines())
+        self.assertIn("wasm module c available clang, available wasm-ld, missing node", listing.splitlines())
 
     def test_driver_baseline(self):
         source = self.source.with_suffix(".proof")
