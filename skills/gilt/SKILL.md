@@ -45,6 +45,9 @@ examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt-driver samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers.
+`second/gilt-driver baseline SOURCE --out NEW.json` proves the source
+with Z3 before creating the file. Review the contracts independently
+before trusting them. Keep that file fixed while editing the candidate.
 Use `second/gilt-driver prove examples/transfer.proof --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
 The driver replays each counterexample before reporting it. A failed

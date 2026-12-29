@@ -1464,11 +1464,18 @@ fn check(x:u64)->u64
 
     def test_driver_baseline(self):
         source = self.source.with_suffix(".proof")
-        source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
         driver = self.tool
         out = self.work / "trusted.json"
         args = (driver, "baseline", source, "--out", out)
-        run(*args, env={"PATH": ""}, check=True)
+        for code, env in [
+            ("fn keep(x:u8)->u8 ensures result==x; {0}", os.environ),
+            ("fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }", os.environ),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", {"PATH": ""}),
+        ]:
+            source.write_text(code)
+            self.assertEqual(run(*args, env=env).returncode, 1)
+            self.assertFalse(out.exists())
+        run(*args, env=self.direct_env(), check=True)
         original = out.read_bytes()
         self.assertIn(b"keep", original)
         run(driver, "prove", source, "--baseline", out, check=True)
