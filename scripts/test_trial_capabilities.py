@@ -32,13 +32,25 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "check FILE"):
             trial.check(self.inventory)
 
+    def test_regeneration_cannot_hide_a_stronger_claim_in_limits(self):
+        for section, request, claim in (
+            ("operations", "verify [PATH]", "Includes modular verification."),
+            ("routes", "wasm module c", "Proves the generated module correct."),
+            ("build_checks", "--require-replay FILE", "Verifies the executable."),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][request]["limits"] += " " + claim
+                with self.assertRaisesRegex(ValueError, "limits"):
+                    trial.check(data)
+
     def test_reference_wasm_backend_is_not_an_installed_route(self):
         self.inventory["routes"]["wasm module wasm"] = self.inventory["routes"]["wasm module c"]
         with self.assertRaisesRegex(ValueError, "wasm module wasm"):
             trial.check(self.inventory)
 
     def test_versioned_check_needs_its_own_rejection(self):
-        self.inventory["unsupported"]["unsupported-option"].remove("--cli-version 2 check")
+        self.inventory["unsupported"]["unsupported-command"].remove("--cli-version 2 check")
         with self.assertRaisesRegex(ValueError, "--cli-version 2 check"):
             trial.check(self.inventory)
 
@@ -58,12 +70,24 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "replay timeout"):
             trial.check(self.inventory)
 
+    def test_version_timeout_precedes_inline_solver_checks(self):
+        timeout = self.inventory["outcomes"]["prove Z3 version timeout"]
+        self.assertEqual(timeout, {"status": "incomplete", "exit": 2, "code": "proof-incomplete"})
+        timeout["code"] = "proof-inconclusive"
+        with self.assertRaisesRegex(ValueError, "version timeout"):
+            trial.check(self.inventory)
+
     def test_outcomes_distinguish_refusal_from_incomplete_and_failed_checks(self):
         for request, field, wrong in (
             ("exhaustive domain above 65536", "status", "invalid"),
             ("unsupported exhaustive domain", "function_status", "failed"),
             ("unsupported exhaustive domain", "exit", 2),
             ("Boolean translation input", "exit", 1),
+            ("Boolean translation input", "status", "failed"),
+            ("translation timeout", "status", "failed"),
+            ("build missing C compiler or Node.js", "status", "failed"),
+            ("unsupported replay function", "status", "failed"),
+            ("replay timeout", "status", "failed"),
             ("string content reasoning", "status", "incomplete"),
             ("prove modular timeout or unknown", "code", "proof-inconclusive"),
             ("prove missing Z3", "status", "invalid"),
@@ -76,6 +100,10 @@ class TrialCapabilities(unittest.TestCase):
 
     def test_refusals_cannot_change_diagnostic_categories(self):
         for code, request in (
+            ("unsupported-proof", "baseline --pin-dependencies"),
+            ("unsupported-proof", "obligation --generate"),
+            ("unsupported-proof", "obligation --check"),
+            ("unsupported-emit", "prove --emit"),
             ("unsupported-proof", "verify --modular"),
             ("unsupported-proof", "Boolean translation input"),
             ("unsupported-backend", "native object c"),
@@ -111,3 +139,18 @@ class TrialCapabilities(unittest.TestCase):
         stale = trial.GUIDE.read_text().replace("--edition 1 --json", "--json", 1)
         with self.assertRaisesRegex(ValueError, "stale"):
             trial.check_guide(self.inventory, stale)
+
+    def test_intro_cannot_overstate_verification_with_unchanged_commands(self):
+        guide = trial.GUIDE.read_text()
+        for stale in (
+            guide.replace("checks types", "proves every contract"),
+            guide.replace("does not verify generated code", "verifies generated code"),
+            guide.replace(trial.HEADING, "All builds prove executable correctness.\n\n" + trial.HEADING),
+        ):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                trial.check_guide(self.inventory, stale)
+
+    def test_guide_distinguishes_project_documents_from_stream_events(self):
+        guide = trial.GUIDE.read_text()
+        self.assertIn("`results[].diagnostic.code`", guide)
+        self.assertIn("`result.diagnostic.code`", guide)

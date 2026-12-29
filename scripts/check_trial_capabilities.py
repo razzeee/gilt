@@ -13,6 +13,71 @@ ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ROOT / "bootstrap/capabilities.json"
 GUIDE = ROOT / "docs/trial-capabilities.md"
 HEADING = "## Operations"
+INTRO = """# Standalone gilt trial
+
+The [capability inventory](../bootstrap/capabilities.json) describes the
+standalone driver. It records supported requests, including ones that need
+extra tools. It makes no claim about a particular installation. Run
+`gilt build --list-targets` to check local tools. Keep the driver and its
+siblings together. See [the standalone workflow](profiling.md#standalone-compiler)
+for build and relocation instructions.
+
+## Choosing a check
+
+```sh
+gilt check examples/transfer.gilt --edition 1 --json
+gilt samples examples/transfer.gilt
+gilt prove examples/transfer.gilt --baseline examples/transfer.contracts.json --json
+```
+
+The first command checks types. The second runs the named examples. The
+third uses Z3 to prove the source against reviewed contracts. Put `z3` on
+`PATH` or set `GILT_Z3`. Inline JSON reports and witness hashes need
+`sha256sum`. A successful modular JSON proof does not need it.
+Without `--edition 1`, the first command attempts exhaustive verification.
+The transfer functions take `u64` inputs, so that check stays inconclusive.
+
+Use `--json` for a single document and `--jsonl` for project events.
+Require a final summary with exit 0 and check the reported scope. A schema
+version in a report does not imply support for `--cli-version 2`.
+
+An unsupported request normally reports `invalid` and exits 2. Unsupported
+replay functions exit 1. An exhaustive check exits 1 with status `failed`
+if a function exceeds the input limit or has an unsupported input type.
+The function's status is `inconclusive` in both cases.
+
+Human diagnostics show codes in brackets. Read the JSON `status` for the
+overall result. Missing tools and timeouts leave the check `incomplete`.
+For `prove`, a Z3 version timeout gives `proof-incomplete`. An inline solver
+timeout or `unknown` gives `proof-inconclusive`. Both exit 2.
+Never treat missing output as proof.
+
+Where to find a JSON diagnostic code:
+
+- Read `diagnostics[].code` for argument errors and file checks or proofs.
+- Read the top-level `code` for missing build tools, translation validation
+  failures and standalone `obligation` replay failures.
+- For a build, read `source_proof.diagnostics[].code` for source proof
+  errors and `replay.code` for replay errors. An unsupported replay function
+  sets `status` and `replay.status` to `invalid`. A replay timeout sets both
+  to `incomplete`. Both exit 1. The separate `certificate_replay` field
+  reports `failed` in either case.
+- For projects, read `results[].code` next to `detail` or
+  `results[].diagnostic.code` for a nested diagnostic. In a JSONL diagnostic
+  event, read `result.diagnostic.code`.
+
+## Building
+
+Repeat `--target` to select several targets. Omit `--backend` for web,
+Wasm and mixed groups. The driver publishes the group only after every
+target passes its checks. Source proof does not verify generated code.
+Request replay or translation validation explicitly and inspect each
+result separately. Each timeout option requires its corresponding check.
+
+Run `python3 scripts/check_trial_capabilities.py` to check this guide.
+Use `--write-guide` to update the guide after reviewing the inventory.
+
+"""
 
 
 def exact(label, actual, expected):
@@ -85,6 +150,83 @@ def check_operations(data):
             raise ValueError(f"{name}: expected scope {scopes[name]}")
 
 
+def check_limits(data):
+    limits = {
+        "--help": "Also -h. Use --help after init, check, test, verify, workspace or build for the same synopsis.",
+        "init [PATH]": "Create an edition 1 project with sample contracts and trusted examples.",
+        "check FILE": "Put the file first. Skip named examples.",
+        "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
+        "check [PATH]": "Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE.",
+        "test [PATH]": (
+            "Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. "
+            "Trusted examples still run for selected files. --list skips execution. --show-output adds details."
+        ),
+        "verify [PATH]": (
+            "Edition 1 only. A file or subdirectory verifies a selection. "
+            "Require project scope for the whole project. No modular verification."
+        ),
+        "samples SOURCE": "Check contracts only on calls the examples make.",
+        "fmt SOURCE": "Refuse comments. Use --check to avoid rewriting the file.",
+        "baseline SOURCE --out FILE": "Write new JSON contracts after proof. Review independently before use.",
+        "prove SOURCE": (
+            "Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. "
+            "--recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in "
+            "preconditions. Use string lengths or bounds. Only examples can compare content."
+        ),
+        "obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json": (
+            "Replay boolean-split-v1 for call-free Boolean expressions. At most 12 parameters, "
+            "4194304 certificate bytes and 8388608 violation bytes times cases. No generation or executable check."
+        ),
+        "preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR": (
+            "Use a JSON baseline. Repeat --body for more attempts. Add --workspace MODULES.json for imports. "
+            "--no-replay is optional. No --prove."
+        ),
+        "workspace MODULES.json": "One response per notification. No project summary.",
+        "lsp": "Open documents only. Run prove separately.",
+        "build --list-targets": "Reports tool availability. Does not build a program.",
+        "build SOURCE --baseline FILE --out DIR":
+            "Use a fresh directory. Source baselines also pin examples. No --trusted-ref.",
+        "build --source FILE --out DIR": (
+            "Run at the project root with an exact project-relative source ID and a fresh directory. "
+            "The project supplies the baseline."
+        ),
+        "runtime SOURCE --out OUTPUT": (
+            "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, "
+            "budget and task scopes. No module or library output."
+        ),
+        "runtime SOURCE --verify": (
+            "Optional --baseline FILE must be a separate source. Supply at least one obligation. "
+            "Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. "
+            "Add --out OUTPUT for a checked runtime build with the usual backend requirements and human output."
+        ),
+        "bootstrap [STAGE] OUTPUT": "Use a fresh directory and the bundled C seed or a previous compiler executable.",
+        "rebuild OUTPUT":
+            "Use a fresh directory. --backend c compiles the launcher. --backend direct copies the installed launcher.",
+        "--require-replay FILE": (
+            "One source with one call-free Boolean function. Use the obligation replay limits. "
+            "If set, GILT_REPLAY_CHECKER must be an absolute path to identical driver bytes."
+        ),
+        "--require-translation-validation":
+            "One native direct executable only. This check does not execute the program.",
+        "native exe c":
+            "Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions.",
+        "native exe direct": "Up to 256 functions. Check startup with empty input. Run examples separately.",
+        "native object direct": (
+            "One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. "
+            "Only u8 accepts requires x > N with N below 255. No execution."
+        ),
+        "web module javascript": (
+            "Load and run examples. Use scalar parameter returns for signed integers and u32. "
+            "Tagged payloads support bool, u8 or u64."
+        ),
+        "wasm module c": "No preconditions or string signatures. Validate the module without running it.",
+    }
+    for section in ("operations", "build_checks", "routes"):
+        for name, row in data[section].items():
+            if row["limits"] != limits[name]:
+                raise ValueError(f"{name}: expected limits: {limits[name]}")
+
+
 def check_requirements(data):
     git = "Git for --trusted-ref REF"
     build = ["Z3", "sha256sum", "selected build tools"]
@@ -119,22 +261,22 @@ def check_unsupported(data):
     commands.update(entry.split()[0] for entry in compare_installed.STANDALONE
                     if entry.startswith(("bootstrap ", "rebuild ")))
     supported = {entry.split()[0] for entry in data["operations"]}
+    commands.update(f"--cli-version 2 {name}" for name in compare_installed.VERSIONED)
     exact("installed commands", [*supported, *data["unsupported"]["unsupported-command"]], commands)
     expected = {
         "unsupported-option": {
-            *(f"--cli-version 2 {name}" for name in compare_installed.VERSIONED),
             "fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json",
-            "baseline --pin-dependencies", "obligation --generate", "obligation --check",
             "obligation --out", "verify --changed-since", "verify --reviewed-comments",
         },
         "unsupported-target": {"both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64",
                                "windows-arm64", "windows-x86_64"},
         "unsupported-backend": {"llvm", "web with explicit backend", "wasm with explicit backend", "native object c"},
         "unsupported-emit": check_support.UNSUPPORTED | {
-            "web object", "wasm object", "sharedlib", "staticlib", "runtime module",
+            "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit",
         },
         "unsupported-proof": {
-            "preview --prove", "verify --modular", "prove --emit", "baseline --modular", "build --modular",
+            "preview --prove", "verify --modular", "baseline --modular", "build --modular",
+            "baseline --pin-dependencies", "obligation --generate", "obligation --check",
             "translation outside native exe direct", "Boolean translation input",
             "replay outside the Boolean fragment", "string content reasoning",
         },
@@ -157,6 +299,7 @@ def check(data):
     check_operations(data)
     exact("build routes", data["routes"], check_support.INSTALLED)
     check_requirements(data)
+    check_limits(data)
     options = data["build_options"]
     targets = {route.split()[0] for route in check_support.INSTALLED}
     exact("targets", options["--target"], targets | {"all"})
@@ -184,6 +327,7 @@ def check_outcomes(outcomes):
         expected[request] = {"status": "invalid", "exit": 1 if request == "unsupported replay function" else 2,
                              "code": "unsupported-proof"}
     for request, code, exit_status in (
+        ("prove Z3 version timeout", "proof-incomplete", 2),
         ("prove inline timeout or unknown", "proof-inconclusive", 2),
         ("prove modular timeout or unknown", "incomplete", 2),
         ("replay timeout", "proof-incomplete", 1),
@@ -253,16 +397,12 @@ def tables(data):
         yield f"- `{code}`: {detail}"
 
 
+def render_guide(data):
+    return INTRO + "\n".join(tables(data)) + "\n"
+
+
 def check_guide(data, guide):
-    examples = re.findall(r"^gilt .+$", guide, re.MULTILINE)
-    if examples != [
-        "gilt check examples/transfer.gilt --edition 1 --json",
-        "gilt samples examples/transfer.gilt",
-        "gilt prove examples/transfer.gilt --baseline examples/transfer.contracts.json --json",
-    ]:
-        raise ValueError("stale trial guide: check the type, example and proof commands")
-    _, heading, content = guide.partition(HEADING)
-    if heading + content != "\n".join(tables(data)) + "\n":
+    if guide != render_guide(data):
         raise ValueError("stale trial guide: review the inventory and run with --write-guide")
 
 
@@ -275,8 +415,7 @@ def main():
         check(data)
         guide = GUIDE.read_text()
         if args.write_guide:
-            intro = guide.partition(HEADING)[0].rstrip()
-            GUIDE.write_text(intro + "\n\n" + "\n".join(tables(data)) + "\n")
+            GUIDE.write_text(render_guide(data))
         else:
             check_guide(data, guide)
     except (OSError, KeyError, TypeError, ValueError) as error:

@@ -19,6 +19,7 @@
     "unsupported request by default": {"status": "invalid", "exit": 2},
     "exhaustive domain above 65536": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "verification-limit"},
     "unsupported exhaustive domain": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"},
+    "prove Z3 version timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
     "prove inline timeout or unknown": {"status": "incomplete", "exit": 2, "code": "proof-inconclusive"},
     "prove modular timeout or unknown": {"status": "incomplete", "exit": 2, "code": "incomplete"},
     "prove missing Z3": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
@@ -209,17 +210,17 @@
     "all --emit object": ["native object direct"]
   },
   "unsupported": {
-    "unsupported-command": ["help", "--version", "-V", "skills", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history"],
-    "unsupported-option": ["--cli-version 2 check", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify", "fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
+    "unsupported-command": ["help", "--version", "-V", "skills", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history", "--cli-version 2 check", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify"],
+    "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
     "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c"],
-    "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "staticlib", "runtime module"],
-    "unsupported-proof": ["preview --prove", "verify --modular", "prove --emit", "baseline --modular", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
+    "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit"],
+    "unsupported-proof": ["preview --prove", "verify --modular", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
     "unsupported-limit": ["arithmetic budget exhausted"]
   },
   "diagnostics": {
     "missing-dependency": "Install the required tool or configure its path before retrying.",
-    "proof-incomplete": "Replay or translation validation ran out of time.",
+    "proof-incomplete": "The Z3 version check, replay or translation validation timed out.",
     "proof-inconclusive": "An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.",
     "incomplete": "A modular timeout or unknown answer leaves the proof incomplete.",
     "contract-insufficient": "The caller needs a stronger callee guarantee.",

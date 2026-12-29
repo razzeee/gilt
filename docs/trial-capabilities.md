@@ -31,11 +31,25 @@ replay functions exit 1. An exhaustive check exits 1 with status `failed`
 if a function exceeds the input limit or has an unsupported input type.
 The function's status is `inconclusive` in both cases.
 
-A human diagnostic includes the code in brackets. For JSON, read
-`diagnostics[].code` or the project result's
-`code` next to `detail`. A file proof that times out or gets `unknown`
-also exits 2, with status `incomplete` instead of `invalid`. Missing Z3
-leaves verification incomplete. Never treat missing output as proof.
+Human diagnostics show codes in brackets. Read the JSON `status` for the
+overall result. Missing tools and timeouts leave the check `incomplete`.
+For `prove`, a Z3 version timeout gives `proof-incomplete`. An inline solver
+timeout or `unknown` gives `proof-inconclusive`. Both exit 2.
+Never treat missing output as proof.
+
+Where to find a JSON diagnostic code:
+
+- Read `diagnostics[].code` for argument errors and file checks or proofs.
+- Read the top-level `code` for missing build tools, translation validation
+  failures and standalone `obligation` replay failures.
+- For a build, read `source_proof.diagnostics[].code` for source proof
+  errors and `replay.code` for replay errors. An unsupported replay function
+  sets `status` and `replay.status` to `invalid`. A replay timeout sets both
+  to `incomplete`. Both exit 1. The separate `certificate_replay` field
+  reports `failed` in either case.
+- For projects, read `results[].code` next to `detail` or
+  `results[].diagnostic.code` for a nested diagnostic. In a JSONL diagnostic
+  event, read `result.diagnostic.code`.
 
 ## Building
 
@@ -46,7 +60,7 @@ Request replay or translation validation explicitly and inspect each
 result separately. Each timeout option requires its corresponding check.
 
 Run `python3 scripts/check_trial_capabilities.py` to check this guide.
-Use `--write-guide` to update the tables after reviewing the inventory.
+Use `--write-guide` to update the guide after reviewing the inventory.
 
 ## Operations
 
@@ -112,12 +126,12 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 
 | Code | Unsupported requests |
 | --- | --- |
-| `unsupported-command` | `help`, `--version`, `-V`, `skills`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history` |
-| `unsupported-option` | `--cli-version 2 check`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify`, `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
+| `unsupported-command` | `help`, `--version`, `-V`, `skills`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history`, `--cli-version 2 check`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify` |
+| `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
 | `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c` |
-| `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `staticlib`, `runtime module` |
-| `unsupported-proof` | `preview --prove`, `verify --modular`, `prove --emit`, `baseline --modular`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
+| `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `staticlib`, `runtime module`, `prove --emit` |
+| `unsupported-proof` | `preview --prove`, `verify --modular`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `arithmetic budget exhausted` |
 
 | Request or result | Status | Function status | Exit | Code |
@@ -125,6 +139,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | unsupported request by default | invalid |  | 2 | see above |
 | exhaustive domain above 65536 | failed | inconclusive | 1 | verification-limit |
 | unsupported exhaustive domain | failed | inconclusive | 1 | unsupported-domain |
+| prove Z3 version timeout | incomplete |  | 2 | proof-incomplete |
 | prove inline timeout or unknown | incomplete |  | 2 | proof-inconclusive |
 | prove modular timeout or unknown | incomplete |  | 2 | incomplete |
 | prove missing Z3 | incomplete |  | 2 | missing-dependency |
@@ -139,7 +154,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | translation timeout | incomplete |  | 2 | proof-incomplete |
 
 - `missing-dependency`: Install the required tool or configure its path before retrying.
-- `proof-incomplete`: Replay or translation validation ran out of time.
+- `proof-incomplete`: The Z3 version check, replay or translation validation timed out.
 - `proof-inconclusive`: An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.
 - `incomplete`: A modular timeout or unknown answer leaves the proof incomplete.
 - `contract-insufficient`: The caller needs a stronger callee guarantee.
