@@ -774,6 +774,41 @@ fn cleanup_drains_unjoined_children_in_creation_order_before_parent_continues() 
 }
 
 #[test]
+fn unsupported_task_builds_leave_no_output_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("child.gilt"),
+        "program { scope { spawn h(x = 1) { return x; } } }",
+    )
+    .unwrap();
+    let mut cases = vec![(vec!["--verify"], 1, "task scopes")];
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        cases.push((
+            vec!["--backend", "direct"],
+            2,
+            "unsupported runtime statement",
+        ));
+    }
+    for (options, code, reason) in cases {
+        let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(["runtime", "child.gilt"])
+            .args(options)
+            .args(["--out", "out"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        let diagnostic = if code == 1 {
+            result.stdout
+        } else {
+            result.stderr
+        };
+        assert!(String::from_utf8_lossy(&diagnostic).contains(reason));
+        assert!(!dir.path().join("out").exists());
+    }
+}
+
+#[test]
 fn task_scopes_require_runtime_checks_and_limit_admission() {
     let child = "spawn h(x = 1) { return x; }";
     let source = format!("program {{ scope {{ {child} }} }}");
