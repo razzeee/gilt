@@ -30,7 +30,7 @@ fn shared_library_rounds_products_before_subtraction() {
         assert!(
             Command::new("gcc")
                 .current_dir(dir)
-                .arg("caller.c")
+                .args(["-std=c11", "caller.c"])
                 .args(args)
                 .args(["-o", "caller"])
                 .status()
