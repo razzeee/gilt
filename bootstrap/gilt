@@ -217,11 +217,11 @@ bootstrap_c() {
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     "${CC:-gcc}" -std=c11 -O2 -s "$dir/driver.c" -o "$dir/gilt-driver"
-    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative preview editor rebuild driver; do
+    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative preview editor rebuild modular driver; do
         code=$dir/$tool.gilt
         tables=
         case "$tool" in
-            pure|lower|samples|project|elf|response|report|projects|imperative|preview|editor|driver)
+            pure|lower|samples|project|elf|response|report|projects|imperative|preview|editor|modular|driver)
                 sed -E 's/^([[:space:]]*let [a-z_]+)\[\];/\1[65535];/' "$code" > "$tmp/sized"
                 code=$tmp/sized
                 tables=tables ;;
@@ -248,7 +248,7 @@ bootstrap() {
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
        "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$root/preview.gilt" "$root/editor.gilt" \
-       "$root/rebuild.gilt" "$runtime" "$io" "$dir/"
+       "$root/rebuild.gilt" "$root/modular.gilt" "$runtime" "$io" "$dir/"
     if [ -f "${runtime%/*}/native_strings.h" ]; then
         {
             echo '#include <setjmp.h>
@@ -260,7 +260,7 @@ static _Noreturn void trap(void) { longjmp(failure, 1); }'
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         cp "$root/gilt-driver" "$dir/"
-        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative preview editor rebuild driver; do
+        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative preview editor rebuild modular driver; do
             code=$dir/$tool.gilt
             compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
@@ -347,103 +347,7 @@ model() {
     "$root/response" "$1" "$tmp/params" "$tmp/values" "$2" > "$3" 2>/dev/null
 }
 solver_reply() {
-    if timeout "$1" "$solver" -in < "$2" > "$3" 2> "$tmp/errors"; then
-        if [ -s "$tmp/errors" ]; then solver_issue=failed; return 1; fi
-        if [ -n "$modular" ] && cmp -s "$tmp/unknown" "$3"; then solver_issue=unknown; return 1; fi
-        solver_issue=malformed
-    else
-        case $? in
-            124) solver_issue=timeout ;;
-            127) solver_issue=missing ;;
-            *) solver_issue=failed ;;
-        esac
-        return 1
-    fi
-}
-solve_modular() {
-    solver_reply 30 "$tmp/query.smt2" "$tmp/result" || return 1
-    if cmp -s "$tmp/sat" "$tmp/result"; then solver_answer=sat
-    elif cmp -s "$tmp/unsat" "$tmp/result"; then solver_answer=unsat
-    else return 1
-    fi
-}
-classify_failure() {
-    cp "$root/scalar.smt2" "$tmp/query.smt2"
-    pure "$tmp/input" "$tmp/events" concrete "$id" >> "$tmp/query.smt2" ||
-        die "cannot translate concrete query for $fn"
-    solve_modular || return 0
-    if [ "$solver_answer" = unsat ]; then
-        diagnostic "$source" "$tmp/input" "$start" "$end" "$fn" "$fn" "" contract-insufficient
-    fi
-    inputs=
-    : > "$tmp/args"
-    if [ -n "$params" ]; then
-        "$root/response" concrete "$tmp/query.smt2" > "$tmp/model" || return 0
-        model arguments 1 "$tmp/args" || return 0
-    else
-        : > "$tmp/params"
-    fi
-    solver_issue=replay
-    translate samples > "$tmp/examples"
-    timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" replay "$id" "$tmp/args" "$arithmetic_words" \
-        > "$tmp/span" || return 0
-    "$root/response" replay "$tmp/params" "$tmp/span" 0 > "$tmp/witness" || return 0
-    read -r lo hi inputs < "$tmp/witness" || return 0
-    diagnostic "$source" "$tmp/input" "$lo" "$hi" "$fn" "$fn" "$inputs" counterexample
-}
-modular_proof() {
-    translate locations > "$tmp/locations"
-    echo sat > "$tmp/sat"
-    echo unsat > "$tmp/unsat"
-    echo unknown > "$tmp/unknown"
-    checks=0 hits=0 tests=0
-    while read -r id start end kind fn params; do
-        mode=modular answer=unsat
-        case "$kind" in
-            admission) mode=admission answer=sat ;;
-            test) tests=$((tests+1)); continue ;;
-            safety|induction) ;;
-            *) die "unknown proof obligation" ;;
-        esac
-        cp "$root/scalar.smt2" "$tmp/query.smt2"
-        pure "$tmp/input" "$tmp/events" "$mode" "$id" >> "$tmp/query.smt2" ||
-            diagnostic "$source" "$tmp/input" "$start" "$end" "$kind" "$fn" "" incomplete translate
-        cached=$tmp/$kind.$id
-        if [ -n "$recheck" ] && cmp -s "$tmp/query.smt2" "$cached"; then
-            hits=$((hits+1))
-        else
-            solved=
-            if solve_modular; then
-                if [ "$solver_answer" = "$answer" ]; then
-                    solved=1
-                elif [ "$answer" = unsat ]; then
-                    classify_failure
-                else
-                    solver_issue=admission
-                fi
-            fi
-            [ -n "$solved" ] || diagnostic "$source" "$tmp/input" "$start" "$end" "$kind" "$fn" "" incomplete "$solver_issue"
-            if [ -n "$recheck" ]; then cp "$tmp/query.smt2" "$cached"; fi
-        fi
-        checks=$((checks+1))
-    done < "$tmp/locations"
-    [ "$((checks+tests))" -eq "$(wc -l < "$tmp/expected")" ] || die "incomplete proof"
-    translate samples > "$tmp/examples"
-    printf 'examples passed: %s\n' "$tests" > "$tmp/count"
-    if ! timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" samples "$arithmetic_words" > "$tmp/tests" ||
-        ! cmp -s "$tmp/count" "$tmp/tests"; then
-        while read -r id start end kind fn params; do
-            if [ "$kind" = test ]; then
-                printf '%s\n' "$fn" > "$tmp/name"
-                "$root/response" test "$tmp/name" "$start" "$end" > "$tmp/failure"
-                if cmp -s "$tmp/failure" "$tmp/tests"; then
-                    diagnostic "$source" "$tmp/input" "$start" "$end" "$fn" "" "" test-failed
-                fi
-            fi
-        done < "$tmp/locations"
-        die "$source: examples failed or incomplete"
-    fi
-    if [ -z "$json" ]; then "$root/response" passed "$checks" 1 "$hits" ""; fi
+    timeout "$1" "$solver" -in < "$2" > "$3" 2> "$tmp/errors" && [ ! -s "$tmp/errors" ]
 }
 read_json() {
     "$root/baseline" "$1" decode "$2" > "$tmp/decoded" || return 2
@@ -480,10 +384,6 @@ verify() {
     translate expected > "$tmp/expected"
     [ -s "$tmp/expected" ] || die "empty proof"
     solver=${GILT_Z3:-z3}
-    if [ -n "$modular" ]; then
-        modular_proof
-        return
-    fi
     cp "$root/scalar.smt2" "$tmp/query.smt2"
     translate smt >> "$tmp/query.smt2"
     timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" || {
@@ -1123,7 +1023,7 @@ project_check() {
     if [ "$incomplete" = 1 ]; then status=3; fi
     check_finish "$status"
 }
-tmp= json= build_source= modular=
+tmp= json= build_source=
 check_budget GILT_TOKEN_BYTES "${GILT_TOKEN_BYTES:-}"
 check_budget GILT_ARITHMETIC_WORDS "${GILT_ARITHMETIC_WORDS:-}"
 token_bytes=${GILT_TOKEN_BYTES:-0}
@@ -1132,7 +1032,7 @@ exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
 case ${1:-} in
-    obligation|preview|baseline) exec "$root/gilt-driver" "$@" ;;
+    obligation|preview|baseline|prove) exec "$root/gilt-driver" "$@" ;;
     bootstrap)
         backend=c
         case "$#" in
@@ -1211,34 +1111,6 @@ case ${1:-} in
             chmod --reference="$source" "$tmp/formatted"
             cmp -s "$tmp/input" "$source" || die "source changed during formatting"
             mv -T -- "$tmp/formatted" "$source"
-        fi
-        ;;
-    prove)
-        for opt do
-            if [ "$opt" = --modular ]; then modular=1; fi
-        done
-        [ -n "$modular" ] || exec "$root/gilt-driver" "$@"
-        modular=
-        reviewed= recheck=
-        value SOURCE "${2:-}"
-        source=$2
-        shift 2
-        while [ "$#" -gt 0 ]; do
-            case "$1" in
-                --json) [ -z "$json" ] || die "repeated $1"; json=1 ;;
-                --modular) [ -z "$modular" ] || die "repeated $1"; modular=1 ;;
-                --recheck) [ -z "$recheck" ] || die "repeated $1"; value "$1" "${2:-}"; recheck=$2; shift ;;
-                --baseline) [ -z "$reviewed" ] || die "repeated $1"; value "$1" "${2:-}"; reviewed=$2; shift ;;
-                *) die "unknown prove option $1" ;;
-            esac
-            shift
-        done
-        [ -z "$recheck" ] || [ -n "$modular" ] || die "--recheck requires --modular"
-        tmp=$(mktemp -d)
-        verify
-        if [ -n "$recheck" ]; then source=$recheck; verify; fi
-        if [ -n "$json" ]; then
-            "$root/response" passed "$checks" "$modular" "${hits:-0}" "$json"
         fi
         ;;
     build)

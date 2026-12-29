@@ -29,6 +29,7 @@ program {
             print("imperative");
             print("preview");
             print("editor");
+            print("modular");
             print("driver");
         }
     }

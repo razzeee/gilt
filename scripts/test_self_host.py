@@ -212,7 +212,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor rebuild driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor rebuild modular driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -6553,6 +6553,38 @@ test minimum { remainder(-128, -1) == 0 }
         reference = run(self.reference(), "prove", edit, "--modular", "--json")
         self.assertNotEqual(reference.returncode, 0)
         self.assertEqual(json.loads(reference.stdout)["diagnostics"][0]["counterexample"], {"x": MAX})
+
+    def test_driver_modular_recheck(self):
+        source = ("fn caller(x:u8)->u8 ensures result==x; {pick(x)} "
+                  "fn pick(x:u8)->u8 ensures result==x; {x}")
+        self.source.write_text(source)
+        edit = self.work / "edit.proof"
+        driver = self.tool.with_name("gilt-driver")
+        flags = ("--modular", "--json")
+        args = (driver, "prove", self.source, *flags, "--recheck", edit)
+        edit.write_text(source)
+        passed = json.loads(run(*args, check=True).stdout)
+        self.assertEqual(passed["proof_mode"], "modular")
+        self.assertEqual(passed["cache_hits"], 4)
+        snapshot = self.work / "trusted.json"
+        run(driver, "baseline", self.source, "--out", snapshot, check=True)
+        self.trusted.write_text(source)
+        for baseline in (snapshot, self.trusted):
+            self.assertEqual(json.loads(run(*args, "--baseline", baseline, check=True).stdout), passed)
+            edit.write_text(source.replace("ensures result==x;", "ensures true;"))
+            rejected = run(*args, "--baseline", baseline)
+            self.assertEqual(rejected.returncode, 2, rejected)
+            self.assertIn("contract", json.loads(rejected.stdout)["diagnostics"][0]["message"])
+            edit.write_text(source)
+        for replacement, code in (("ensures true; {x}", "contract-insufficient"),
+                                  ("ensures result==x; {0}", "counterexample")):
+            edit.write_text(source.replace("ensures result==x; {x}", replacement))
+            failed = run(*args)
+            self.assertEqual(failed.returncode, 2, failed)
+            self.assertEqual(failed.stdout, run(driver, "prove", edit, *flags).stdout)
+            problem, = json.loads(failed.stdout)["diagnostics"]
+            self.assertEqual(problem["code"], code)
+            self.assertEqual(problem["source"], str(edit))
 
     def test_modular_false_example(self):
         self.source.write_text("fn one()->u8 {1} test passes { true } test wrong { 1 == 2 }")

@@ -87,7 +87,7 @@ program {
         print("gilt fmt SOURCE [--check]");
         print("gilt baseline SOURCE --out FILE");
         print("gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]");
-        print("gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]");
+        print("gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]");
         print("gilt build --list-targets");
         print("gilt build SOURCE --baseline FILE --out DIR [OPTIONS]");
         print("gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]");
@@ -126,6 +126,10 @@ program {
     let proof_report = 0;
     if prove && invalid == 0 {
         let reviewed = 0;
+        let modular = 0;
+        let recheck = 0;
+        let edited = 0;
+        if build == 0 { lines(38) { edited = 1; } }
         let json = 0;
         let index = 2;
         let target_arg = 0;
@@ -135,9 +139,13 @@ program {
         let validation_arg = 0;
         lines(11) {
             if index >= arg(3) || length == 0 { problem = 1; } else {
-                if (index == 2 && (build == 0 || byte(0) != 45)) || reviewed == index || destination == index ||
+                if (index == 2 && (build == 0 || byte(0) != 45)) || reviewed == index || destination == index || recheck == index ||
                    required == index || timeout_arg == index || validation_arg == index || entry == index || revision == index {
                     if byte(0) == 45 { problem = 1; }
+                    if edited && index == recheck {
+                        size = 0;
+                        while size < length { path[size] = byte(size); size = size+1; }
+                    }
                     if timeout_arg == index || validation_arg == index {
                         let milliseconds = 0;
                         let j = 0;
@@ -159,6 +167,8 @@ program {
                 } else {
                     let option = index+39;
                     let accepted = 0;
+                    if build == 0 && arg_is(option,"--modular") && modular == 0 { modular = 1; accepted = 1; }
+                    if build == 0 && arg_is(option,"--recheck") && recheck == 0 { recheck = index+1; accepted = 1; }
                     if build {
                         if arg_is(option,"--source") && entry == 0 { entry = index+1; accepted = 1; }
                         if arg_is(option,"--trusted-ref") && revision == 0 { revision = index+1; accepted = 1; }
@@ -189,6 +199,7 @@ program {
             index = index+1;
         }
         if index != arg(3) || index < 3 || reviewed >= index { problem = 1; }
+        if recheck >= index || (recheck && modular == 0) { problem = 1; }
         if build && (required >= index || timeout_arg >= index || (timeout_arg && required == 0) ||
                      validation_arg >= index || (validation_arg && validate == 0) ||
                      entry >= index || revision >= index || destination == 0 || destination >= index ||
@@ -209,6 +220,13 @@ program {
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
         }
         if problem == 0 && arg(14) == 0 {
+            if arg_is(1,"edited") && reviewed {
+                write("distinct reload "); write(recheck); write(" "); print(reviewed);
+            }
+            if (arg_is(1,"edited") && reviewed == 0) || arg_is(1,"reload") {
+                if ok { write("load inputs "); write(recheck); print(" 0 0"); }
+                else { problem = 2; }
+            }
             if arg_is(1,"start") {
                 if entry { print("dispatch projects start"); }
                 else {
@@ -271,9 +289,19 @@ program {
                 } else { problem = 3; }
             }
             if arg_is(1,"scalar") {
-                if ok { write("run query 3 0 pure $2 $1 smt 0 "); print(budgets[0]); }
+                if ok {
+                    if modular {
+                        print("store modular 31");
+                        print(mode);
+                        print(recheck);
+                        let i = 0;
+                        while i < size { emit(path[i]); i = i+1; }
+                        emit(10);
+                    } else { write("run query 3 0 pure $2 $1 smt 0 "); print(budgets[0]); }
+                }
                 else { problem = 3; }
             }
+            if arg_is(1,"modular") { print("dispatch modular start"); }
             if arg_is(1,"query") {
                 if ok { print("extend solve 13 3"); } else { problem = 3; }
             }
@@ -587,7 +615,7 @@ program {
             }
             if arg_is(1,"progress") { print("extend advance 3 18"); }
             if arg_is(1,"diagnostic") || arg_is(1,"invalidDiagnostic") {
-                if arg_is(1,"invalidDiagnostic") { write("run proofInvalid "); }
+                if arg_is(1,"invalidDiagnostic") || modular { write("run proofInvalid "); }
                 else { write("run proofFailed "); }
                 write("4 0 response diagnostic ");
                 if mode { write("json "); } else { write("human "); }
@@ -697,7 +725,7 @@ program {
             } else { print("exit 2"); write("gilt: "); }
             if problem == 1 {
                 if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
-                else { write("expected prove SOURCE [--baseline FILE] [--json]"); }
+                else { write("expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]"); }
             }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
             if problem == 3 { write("incomplete proof"); }

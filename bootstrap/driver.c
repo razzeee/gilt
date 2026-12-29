@@ -666,6 +666,12 @@ int main(int argc, char **argv) {
     FILE *selected = NULL;
     long long deadline = 0;
     char phase[16];
+    struct record {
+        struct record *next;
+        char key[64];
+        size_t size;
+        char data[];
+    } *records = NULL;
     for (;;) {
         int rc = run(root, driver, request, 0, deadline);
         if (deadline && milliseconds() >= deadline) {
@@ -984,6 +990,32 @@ int main(int argc, char **argv) {
                    copy(fd, files[0]) ? 2 : 0;
             if (fd >= 0) close(fd);
             if (!code) code = source_size(files[0], bytes, sizeof bytes);
+        } else if (sscanf(line, "remember %31s %d %63s", state, &index, name) == 3 ||
+                   sscanf(line, "matches %31s %d %63s", state, &index, name) == 3) {
+            if (index < 0 || index >= buffers) fail("invalid record buffer");
+            off_t size = lseek(files[index], 0, SEEK_END);
+            if (size < 0) fail("cannot measure record");
+            code = 0;
+            if (line[0] == 'r') {
+                struct record *item = malloc(sizeof *item + size);
+                if (!item || pread(files[index], item->data, size, 0) != size)
+                    fail("cannot save record");
+                strcpy(item->key, name);
+                item->size = size;
+                item->next = records;
+                records = item;
+            } else {
+                struct record *item = records;
+                while (item && strcmp(item->key, name)) item = item->next;
+                code = !item || item->size != (size_t)size;
+                for (off_t pos = 0; !code && pos < size;) {
+                    char chunk[16384];
+                    ssize_t n = pread(files[index], chunk, sizeof chunk, pos);
+                    if (n <= 0) fail("cannot read record");
+                    code = memcmp(chunk, item->data + pos, n) != 0;
+                    pos += n;
+                }
+            }
         } else if (sscanf(line, "compare %31s %d %d", state, &index, &other) == 3) {
             if (index < 0 || index >= buffers || other < 0 || other >= buffers)
                 fail("invalid comparison");
