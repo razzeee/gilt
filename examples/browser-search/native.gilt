@@ -1,6 +1,12 @@
 program {
     import std.v1.clock;
     import std.v1.http;
+    import std.v1.stream;
+    bytes current[1];
+    let group = 49;
+    let visibleLeft = arg(4);
+    let visibleRight = arg(5);
+    let published = 0;
     budget(4);
     buffer left[1,1] { buffer right[1,1] {
         buffer a[1,1] { buffer b[1,1] {
@@ -40,15 +46,25 @@ program {
                     status = l;
                 }
             }
+            let control = stream.read(current,0,1);
+            assert(control.count == 1);
             print(1);
             print(status);
             if status == 1 {
                 assert(a[0] >= 48);
                 assert(a[0] <= 57);
                 print(a[0] - 48);
+                if current[0] == group {
+                    visibleLeft = a[0] - 48;
+                    visibleRight = b[0] - 48;
+                    published = 1;
+                }
             } else {
                 print(a[0]);
             }
+            print(published);
+            print(visibleLeft);
+            print(visibleRight);
         } else { assert(0); } } else { assert(0); }
     } else { assert(0); } } else { assert(0); }
 }

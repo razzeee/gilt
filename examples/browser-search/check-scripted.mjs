@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createPairSearch} from './pair-controller.mjs';
 
-function run(order, left, right) {
-  const result = spawnSync(process.argv[2], [order, left, right], {encoding: 'utf8'});
+function run(order, left, right, current = 1) {
+  const result = spawnSync(process.argv[2], [order, left, right, current], {encoding: 'utf8'});
   assert.ifError(result.error);
   return result;
 }
@@ -15,14 +15,18 @@ for (const order of ['forward', 'reverse']) {
   const ticket = search.start();
   const result = run(order, 17, 29);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, order === 'forward' ? '1\n17\n2\n29\n' : '2\n29\n1\n17\n');
-  const [first, a, second, b] = result.stdout.trim().split('\n').map(BigInt);
-  assert.equal(search.reply(ticket, first, a), true);
+  const arrivals = order === 'forward' ? '1\n17\n2\n29\n' : '2\n29\n1\n17\n';
+  assert.equal(result.stdout, arrivals + '17\n29\n');
+  const stale = run(order, 17, 29, 2);
+  assert.equal(stale.status, 0, stale.stderr);
+  assert.equal(stale.stdout, arrivals);
+  const [first, firstValue, second, secondValue] = result.stdout.trim().split('\n').map(BigInt);
+  assert.equal(search.reply(ticket, first, firstValue), true);
   assert.equal(search.cancel(old), false);
   assert.equal(search.reply(ticket, first, 99n), false);
   assert.equal(search.reply(old, second, 99n), false);
   assert.deepEqual(publications, []);
-  assert.equal(search.reply(ticket, second, b), true);
+  assert.equal(search.reply(ticket, second, secondValue), true);
   assert.equal(search.reply(ticket, first, 99n), false);
   assert.deepEqual(publications, [[17n, 29n]]);
 

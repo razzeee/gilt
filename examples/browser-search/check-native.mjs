@@ -3,14 +3,11 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
-import {createPairSearch} from './pair-controller.mjs';
 
 const serial = process.argv[3] === '1';
-const publications = [];
-const search = createPairSearch(pair => publications.push(pair));
+let prior = ['8', '9'];
 
 async function run(mode, right) {
-  const ticket = search.start();
   const pending = new Map();
   const server = createServer((request, response) => {
     assert.equal(request.method, 'GET');
@@ -23,7 +20,7 @@ async function run(mode, right) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
-  const child = spawn(process.argv[2], [`${base}/left`, `${base}/right`, mode], {timeout: 10000});
+  const child = spawn(process.argv[2], [`${base}/left`, `${base}/right`, mode, ...prior], {timeout: 10000});
   const closed = once(child, 'close');
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
@@ -34,9 +31,7 @@ async function run(mode, right) {
       if (lines.length === 3) {
         assert.deepEqual(lines, ['2', '1', right]);
         assert.equal(pending.size, 2);
-        assert.equal(search.reply(ticket, BigInt(lines[0]), BigInt(line)), true);
-        assert.deepEqual(publications, mode === 'success' ? [] : [[7n, 3n]]);
-        if (mode === 'stale') search.start();
+        child.stdin.end(mode === 'stale' ? '2' : '1');
         if (!serial && (mode === 'success' || mode === 'stale')) {
           assert.equal(child.exitCode, null);
           pending.get('/left').end('7');
@@ -45,16 +40,14 @@ async function run(mode, right) {
       if (lines.length === 6) {
         const expected = {success: ['1', '7'], stale: ['1', '7'], timeout: ['6', '42'], cancel: ['3', '42']};
         assert.deepEqual(lines.slice(3), ['1', ...expected[mode]]);
-        const [first, status, value] = lines.slice(3).map(BigInt);
-        if (status === 3n) assert.equal(search.cancel(ticket), true);
-        else assert.equal(search.reply(ticket, first, status === 1n ? value : null), mode !== 'stale');
-        assert.equal(search.reply(ticket, first, 9n), false);
-        assert.deepEqual(publications, [[7n, 3n]]);
       }
     }
     assert.deepEqual(await closed, [0, null], stderr);
     assert.equal(stderr, '');
-    assert.equal(lines.length, 6);
+    const [published, ...visible] = lines.slice(6);
+    assert.equal(published, mode === 'success' ? '1' : '0');
+    assert.deepEqual(visible, ['7', '3']);
+    prior = visible;
   } finally {
     child.kill();
     server.close();

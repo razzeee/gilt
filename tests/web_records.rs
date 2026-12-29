@@ -234,6 +234,14 @@ fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
         .unwrap();
     assert!(scripted.status.success(), "{scripted:?}");
 
+    check_channel_schedules(dir.path(), example);
+}
+
+#[test]
+#[ignore = "requires Node, GCC, GNU ld wrappers and libcurl; run with --include-ignored"]
+fn pair_native_search_publishes_only_current_successful_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new("examples/browser-search");
     let native =
         gilt::runtime::emit(include_str!("../examples/browser-search/native.gilt")).unwrap();
     fs::write(
@@ -273,7 +281,9 @@ fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
             .unwrap();
         assert!(native.status.success(), "{native:?}");
     }
+}
 
+fn check_channel_schedules(path: &std::path::Path, example: &std::path::Path) {
     let receive = "let one = receive(replies,out); assert(one == 1); print(out[0]);";
     for (name, before, after) in [("early", receive, ""), ("late", "", receive)] {
         let source = format!(
@@ -293,24 +303,24 @@ fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
                 }} else {{ assert(0); }} }} else {{ assert(0); }} }} else {{ assert(0); }}
             }}"
         );
-        let c = dir.path().join("channel.c");
+        let c = path.join("channel.c");
         fs::write(&c, gilt::runtime::emit(&source).unwrap()).unwrap();
         assert!(
             Command::new("gcc")
                 .arg("-DGILT_TASK_TRACE=32")
                 .arg(c)
                 .arg("-o")
-                .arg(dir.path().join(name))
+                .arg(path.join(name))
                 .status()
                 .unwrap()
                 .success()
         );
     }
     for file in ["schedules.mjs", "check-schedules.mjs"] {
-        fs::copy(example.join(file), dir.path().join(file)).unwrap();
+        fs::copy(example.join(file), path.join(file)).unwrap();
     }
     let schedules = Command::new("node")
-        .current_dir(dir.path())
+        .current_dir(path)
         .arg("check-schedules.mjs")
         .output()
         .unwrap();

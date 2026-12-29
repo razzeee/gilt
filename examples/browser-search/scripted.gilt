@@ -1,4 +1,8 @@
 program {
+    let ticket = 1;
+    let current = arg(4);
+    let leftValue = 0;
+    let rightValue = 0;
     if arg_is(1, "cancel") {
         scope {
             spawn left(x = arg(2)) { assert(x); return x; }
@@ -18,9 +22,11 @@ program {
             let b = join(right);
             print(2);
             print(b);
+            rightValue = b;
             let a = join(left);
             print(1);
             print(a);
+            leftValue = a;
         }
     } else {
         scope {
@@ -30,9 +36,15 @@ program {
             let a = join(left);
             print(1);
             print(a);
+            leftValue = a;
             let b = join(right);
             print(2);
             print(b);
+            rightValue = b;
         }
+    }
+    if current == ticket {
+        print(leftValue);
+        print(rightValue);
     }
 }
