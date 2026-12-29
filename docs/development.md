@@ -40,6 +40,16 @@ build rejects a mismatch with `Cargo.toml`. Rebuilds use the committed
 version regardless of the build date. A release leaves the language
 edition, CLI compatibility version and artifact ABI unchanged.
 
+After committing the version, run this separate reference check with Rust:
+
+```sh
+python3 scripts/check_reference_version.py
+```
+
+It builds `gilt` twice in separate temporary directories with
+`SOURCE_DATE_EPOCH` set to dates in different years. Both executables must
+print the committed version for `--version`.
+
 ### Parallel worktrees
 
 `GILT_ROOT` names the active checkout. `GILT_MAIN_ROOT` names the primary

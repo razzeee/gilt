@@ -116,7 +116,7 @@ def main():
     before = {route: snapshot(path) for route, path in paths.items()}
     report = dict(schema_version=1, decision="NO SWITCH", matches=False, stages={}, inputs=PROJECT)
     try:
-        report.update(release_inventory.source_identity())
+        report.update(release_inventory.trial_source_identity())
         for stage in before.values():
             if "error" in stage:
                 raise ValueError(stage["error"])
