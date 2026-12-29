@@ -292,8 +292,9 @@ One `u16` input uses all 65,536 exhaustive assignments before preconditions
 apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
 the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
-`gilt prove` for the full range of 0 through 4294967295. Only production
-native C builds support `u16`. Compiled targets reject `u32`.
+`gilt prove` for the full range of 0 through 4294967295. Production
+native C builds support `u16`. LLVM and direct Linux x86-64 executables
+support both `u16` and `u32` in scalar functions.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. A negative signed input also needs a
@@ -315,8 +316,8 @@ Division truncates toward zero. Guard `x / y` with
 `requires y != 0 && (x != -128 || y != -1);`. For `x % y`, only exclude
 zero divisors. `-128 % -1` yields zero.
 `gilt prove` checks that each evaluated `i8` operation stays within range.
-Contracts can compute `-x` even when `x` is -128. Use `--backend c` for
-signed native executables. On Linux x86-64, add `--emit sharedlib` for
+Contracts can compute `-x` even when `x` is -128. For a signed native
+library on Linux x86-64, use `--backend c --emit sharedlib` for
 scalar functions. Use `program.h` and pass signed arguments as `int64_t`.
 The caller must satisfy preconditions. Check for status 0 before reading
 the result.
@@ -1218,24 +1219,26 @@ Runtime checks remain.
   status 4 for invalid input and 3 for a failed runtime check.
   The build stops if Clang is missing. Compare both builds against the
   same baseline and independent expected outputs before timing them.
-- On Linux x86-64, the production compiler accepts `--backend direct` for
-  nonrecursive functions with `u8` and `bool` parameters and results.
-  Combine nested calls with checked byte arithmetic, comparisons, `if`,
-  `!`, `&&` and `||`. Use simple comparisons in `requires`.
+- On Linux x86-64, use `--backend direct` for nonrecursive scalar functions
+  with signed or unsigned 8, 16, 32 and 64-bit integers and `bool`.
+  Combine nested calls with `convert<T>`, checked arithmetic, comparisons,
+  `if`, `!`, `&&` and `||`. Use simple comparisons in `requires`.
+  Pass decimal values in the declared range. Only signed inputs accept
+  a minus sign. A malformed or incomplete call exits with status 4.
+  Arithmetic and conversion failures exit with status 3.
   Entry numbers start at zero in declaration order. The build
   needs Z3 and writes an ELF executable without native build tools.
-  For one function without `requires`, use one or more parameters and
-  a result of type `bool`, `u8` or `u64`. This supports comparisons,
-  `!`, `if`, short-circuit `&&` and `||`, and checked `+`, `-`, `*`, `/`
-  and `%` at either integer width. A single function without `requires`
-  can also make a tail call with `decreases`. Each step evaluates all
+  A single function with `bool`, `u8` or `u64` parameters and result,
+  without `requires` or conversions, can also make a tail call with
+  `decreases`. Each step evaluates all
   arguments before replacing any parameter and reuses the same stack space.
   Functions can also take and return `Option` and `Result` with `bool`,
   `u8` or `u64` payloads. Nested `match` arms can use outer bindings.
   Pass each tagged value as `tag payload`. Use `0 0` for `None`, tag 1
   for `Some`, tag 0 for `Ok` and tag 1 for `Err`. Invalid tags and
   payloads outside the selected case's range cause exit status 4.
-  Programs with tagged signatures bypass the native function cache.
+  Tagged signatures, `u16`, `u32`, signed integers and conversions
+  bypass the native function cache.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
   private directory and `GILT_PROFILE` to an existing profile directory.
   Check `native.functions_reused` and `native.functions_compiled` under
