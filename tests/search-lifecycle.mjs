@@ -9,41 +9,45 @@ const publish = state => updates.push(state);
 const owner = new AbortController();
 const app = createSearch({request, publish, decodePage, signal: owner.signal});
 app.start('old');
+const earlier = pending.at(-1);
 app.start('new');
+const newer = pending.at(-1);
 assert.deepEqual(pending.map(r => r.query), ['old', 'new']);
 assert.equal(updates.at(-1).active, true);
 const page = '{"results":[{"title":"東京","id":"18446744073709551615"}]}';
-pending[1].success(page);
+newer.success(page);
+const accepted = updates.at(-1).results;
 assert.deepEqual(updates.at(-1), {
   epoch: 2n, active: false, query: 'new', error: null,
   results: [{title: '東京', id: 18446744073709551615n}]
 });
-pending[0].success('{"results":[]}');
-pending[0].failure(Error('late'));
-pending[1].success('{"results":[]}');
-pending[1].failure(Error('duplicate'));
+earlier.success('{"results":[]}');
+earlier.failure(Error('late'));
+newer.success('{"results":[]}');
+newer.failure(Error('duplicate'));
 assert.equal(updates.length, 3);
 
 app.start('invalid');
-pending[0].failure(Error('stale while loading'));
+const invalid = pending.at(-1);
+earlier.failure(Error('stale while loading'));
 assert.equal(updates.length, 4);
-const accepted = updates[2].results;
 assert.equal(updates.at(-1).results, accepted);
-pending[2].success('{"results":[{"title":"broken","id":"01"}]}');
+invalid.success('{"results":[{"title":"broken","id":"01"}]}');
 assert.equal(updates.at(-1).active, false);
 assert.equal(updates.at(-1).error.path, '$.results[0].id');
 assert.equal(updates.at(-1).results, accepted);
-pending[2].success(page);
-pending[0].success('bad json');
+invalid.success(page);
+earlier.success('bad json');
 assert.equal(updates.length, 5);
 
 app.start('cancel');
+const canceled = pending.at(-1);
 app.cancel();
 assert.equal(updates.at(-1).active, false);
 assert.equal(updates.at(-1).error, null);
 assert.equal(updates.at(-1).results, accepted);
-pending[3].failure(Error('cancelled'));
-pending[3].success(page);
+canceled.failure(Error('cancelled'));
+canceled.success(page);
 assert.equal(updates.length, 7);
 
 const mount = () => {
@@ -53,17 +57,19 @@ const mount = () => {
 };
 const old = mount();
 old.app.start('before remount');
+const beforeRemount = pending.at(-1);
 old.dispose();
 const current = mount();
 current.app.start('after remount');
+const afterRemount = pending.at(-1);
 assert.equal(updates.at(-1).epoch, 1n);
-pending[4].failure(Error('old mount'));
-pending[4].success(page);
+beforeRemount.failure(Error('old mount'));
+beforeRemount.success(page);
 old.app.cancel();
 old.app.start('disposed');
 assert.equal(pending.length, 6);
 assert.equal(updates.length, 9);
-pending[5].success(page);
+afterRemount.success(page);
 assert.equal(updates.length, 10);
 assert.equal(updates.at(-1).query, 'after remount');
 assert.deepEqual(updates.at(-1).results, accepted);

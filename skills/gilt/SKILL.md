@@ -41,7 +41,11 @@ Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. `second/gilt-driver check demo/src/main.gilt --json`
 enumerates `bool` and `u8` inputs without running named examples. The limit
 is 65,536 combinations per function before preconditions. Treat `inconclusive`
-as incomplete. The standalone formatter refuses files with comments.
+as incomplete. `second/gilt test demo/src/main.gilt --json` and its
+`gilt-driver` equivalent also run the file's named examples. Read
+`functions` for coverage and `tests_passed` for the example count.
+Selectors and `--jsonl` run project examples only.
+The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
 to check each source separately. With `--jsonl`, require a final summary
 with exit 0. Use `second/gilt check examples/transfer.proof --edition 1`
@@ -420,8 +424,9 @@ To write, pass the original decoded array. Each `li` gets a text node.
 An empty decoded array clears the list. An invalid target or value leaves
 the previous list in place.
 
-Declare event bindings in a separate web view. Each event needs `allow`
-or `prevent` for the browser's default action.
+Declare event bindings in a separate web view. Use `input allow` because
+the browser fires `input` after the edit and cannot cancel it. Choose
+`allow` or `prevent` for each submit, click or cancel action.
 
 ```gilt
 view mount = { query: input allow, search: submit prevent, retry: click allow, stop: cancel prevent };
@@ -446,6 +451,10 @@ Call `dispose()` on unmount. Mounting the same view again on any shared
 target also removes the old listeners and aborts their signal. Check
 `signal.aborted` before publishing asynchronous results. A cancel click
 leaves the view mounted so the user can retry.
+
+To reset a form on mount, call `mount.withView(nodes, handlers, show, values)`
+with a form view and its initial values. If registration or form validation
+fails, the previous listeners and displayed values stay in place.
 
 For a web-only build, put these declarations in `bindings.gilt`:
 
