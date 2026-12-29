@@ -763,7 +763,8 @@ impl Parser<'_> {
             code.push_str(&statement);
             code.push('\n');
         }
-        self.finish_scope(&mut code);
+        self.finish_scope(&mut code)?;
+        self.finish_payloads(&outer, &mut code);
         for name in self.buffers.drain(outer_buffers..).rev() {
             self.lists.remove(&name);
             self.moved.remove(&name);
@@ -797,6 +798,7 @@ impl Parser<'_> {
         self.enter_loop(at);
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
         let body = self.block()?;
         if self.reachable
@@ -812,6 +814,7 @@ impl Parser<'_> {
             ));
         }
         self.moved = moved;
+        self.tasks.live_payloads = live_payloads;
         for (name, view) in &mut self.views {
             if !self.reachable {
                 view.clone_from(&entry[name]);
@@ -840,6 +843,7 @@ impl Parser<'_> {
     ) -> Parsed<(Block, Option<Block>)> {
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let outer_branch = self.branch.replace(at);
         let reachable = self.reachable;
         if let Some(Binding::Buffer(name)) = binding {
@@ -861,6 +865,7 @@ impl Parser<'_> {
         let then_reachable = std::mem::replace(&mut self.reachable, reachable);
         let then_views = std::mem::replace(&mut self.views, entry);
         let then_moved = std::mem::replace(&mut self.moved, moved);
+        let then_live = std::mem::replace(&mut self.tasks.live_payloads, live_payloads);
         let no = if self.eat("else") {
             Some(self.block()?)
         } else {
@@ -868,9 +873,11 @@ impl Parser<'_> {
         };
         if !self.reachable {
             self.moved.clear();
+            self.tasks.live_payloads.clear();
         }
         if then_reachable {
             self.moved.extend(then_moved);
+            self.tasks.live_payloads.extend(then_live);
         }
         for (name, view) in &mut self.views {
             let other = &then_views[name];
@@ -1028,6 +1035,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "record" && !self.vars.contains_key(&op) {
             return self.record();
         }
+        if op == "enum" && !self.vars.contains_key(&op) {
+            return self.task_enum();
+        }
         if matches!(op.as_str(), "read_lists" | "write_lists")
             && self.tokens[self.i + 1].text == "("
         {
@@ -1079,6 +1089,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.captured.is_some() {
                 return Err(self.error("cannot return from parallel files"));
             }
+            self.check_drain(0, self.i)?;
             self.i += 2;
             self.reachable = false;
             for origin in self.views.values_mut().flat_map(|v| &mut v.origins) {
@@ -1088,6 +1099,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.in_scope() {
                 code += "while(task_scope) drain_tasks();";
             }
+            self.release_payloads(&mut code);
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
             }
@@ -1349,6 +1361,9 @@ Walk tree=walk({i}ULL);
             let name = self.fresh_name()?;
             if let Some(element) = element {
                 return self.list(name, element, op == "map");
+            }
+            if op == "let" && self.payload_constructor() {
+                return self.task_payload(name);
             }
             if op == "let"
                 && self.peek() == "="
@@ -1828,6 +1843,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.is_payload(&name) {
+            return Err(self.error("transfer a task value with move"));
+        }
         if let Some(module) = self.transfers.get(&name) {
             return Err(self.error(&format!("{module} outcomes are read-only")));
         }

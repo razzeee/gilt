@@ -2026,6 +2026,50 @@ can read and write initialized bytes. The parent needs a new value for
 cancellation and failure release the transferred allocation and restore
 its budget.
 
+### Pass a record inside a variant
+
+```sh
+cat > payload.gilt <<'EOF'
+program {
+    record Item { data: buffer, add: shared }
+    enum Job { Send(Item), Retry(Item) }
+    budget(2);
+    buffer packet[1,1] {
+        buffer delta[1,1] {
+            packet[0] = 40;
+            delta[0] = 2;
+            let item = Item { add: share(delta), data: move(packet) };
+            let job = Send(move(item));
+            scope {
+                spawn writer(Send(Item { data: x, add: y }) = move(job)) {
+                    x[0] = x[0] + y[0];
+                    return x[0];
+                }
+                let result = join(writer);
+                print(result);
+                print(delta[0]);
+            }
+        } else { assert(0); }
+    } else { assert(0); }
+}
+EOF
+gilt runtime payload.gilt --out payload
+./payload/program
+```
+
+The child writes `42` to the transferred buffer. The parent prints `42`
+and can still read `2` from `delta`. Constructing `item` moves `packet`
+and keeps `delta` read-only until the child finishes. Moving `item` into
+`job` transfers both obligations. Each move consumes its source.
+
+Declare records and single-payload enum variants at program scope before
+constructing a named value. Use `buffer` for a moved byte buffer, `shared`
+for a read-only capture, and `u8` or `u64` for a copied number. A field
+can also hold a previously declared record or enum. The spawn pattern must
+match the actual variant and bind every field once. Field order can differ.
+You can still construct a value inline at spawn. Wrapping a slice in a
+record or variant never lets you move it.
+
 ### Send a byte buffer through a bounded channel
 
 ```sh

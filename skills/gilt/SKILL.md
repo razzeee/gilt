@@ -734,6 +734,14 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
 
+For named task inputs, declare `record Item { data: buffer, add: u64 }`
+and `enum Job { Send(Item) }` at program scope. Construct
+`let job = Send(Item { data: move(packet), add: 2 });` before spawning
+`spawn h(Send(Item { data: x, add: n }) = move(job)) { return x[0] + n; }`.
+Use `shared` fields for `share` and `buffer` fields for `move`. Construction
+copies scalar values and starts each borrow or move. Match every constructor
+and field by name with fresh bindings. Inline constructors also work at spawn.
+
 Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
 Capacity is a literal from 1 to 64. Each send uses a child slot. A full
 channel suspends the sender. `let s = poll(h);` reports pending `0`,
