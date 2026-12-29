@@ -387,7 +387,10 @@ not support strings.
 surrogate raises `TypeError`. Zeroes and combining marks survive unchanged.
 Pass `u64` slice arguments as `BigInt`. The second argument to `s.slice`
 is a scalar count. The browser `string part = slice;` binding takes an
-exclusive scalar end index instead.
+exclusive scalar end index instead. Each exported call has a 1 MiB budget
+for the UTF-8 bytes of concatenation and slice results. Nested calls share
+the budget. An operation that would exceed it throws `RangeError` before
+constructing its result.
 
 Expressions include decimal integer literals, booleans, variables, parentheses,
 `!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,

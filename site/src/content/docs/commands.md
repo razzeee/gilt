@@ -330,7 +330,9 @@ node --input-type=module -e 'import {clip} from "./app/program.mjs"; console.log
 
 This prints `ab`. The emoji occupies one scalar and two UTF-16 code units.
 Pass both the start and the count as `BigInt`. A lone surrogate in a
-JavaScript argument raises `TypeError`.
+JavaScript argument raises `TypeError`. Each call can produce up to 1 MiB
+of UTF-8 across all slices and concatenations, including nested calls.
+Exceeding that limit raises `RangeError` and returns no result.
 
 ## Verify against a reviewed revision
 

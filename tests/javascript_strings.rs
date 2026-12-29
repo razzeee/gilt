@@ -22,7 +22,11 @@ fn verified_label_and_browser_binding_share_scalar_boundaries() {
          { s.slice(start, n) }",
     )
     .unwrap();
-    fs::write(dir.path().join("bindings.gilt"), "string part = slice;").unwrap();
+    fs::write(
+        dir.path().join("bindings.gilt"),
+        "string part = slice;\nstring join = concat;",
+    )
+    .unwrap();
     for args in [
         "baseline label.gilt --out reviewed.json",
         "build label.gilt --baseline reviewed.json --target web --view bindings.gilt --out app",
@@ -37,11 +41,16 @@ fn verified_label_and_browser_binding_share_scalar_boundaries() {
     node(
         dir.path(),
         r#"
-        import {clip, part} from './app/program.mjs';
+        import {clip, part, join} from './app/program.mjs';
         import assert from 'node:assert/strict';
         const text = '😀<e\u0301>\0';
         assert.equal(clip(text, 1n, 5n), '<e\u0301>\0');
         assert.equal(part(text, 1n, 6n), '<e\u0301>\0');
+        const full = '😀'.repeat(262144);
+        assert.throws(() => join(full, 'a'), /string allocation limit/);
+        assert.equal(join(full.slice(2), '😀'), full);
+        assert.throws(() => part(full + 'a', 0n, 262145n), /string allocation limit/);
+        assert.equal(part('x' + full, 1n, 262145n), full);
         assert.throws(() => clip(text, 1n, 6n), /precondition/);
         assert.throws(() => clip('\ud800', 0n, 0n), TypeError);
         "#,
@@ -59,6 +68,8 @@ fn javascript_preserves_scalar_strings_and_rejects_malformed_arguments() {
         fn count(s: string) -> u64 { s.scalar_count }
         fn bytes(s: string) -> u64 { s.utf8_bytes }
         fn cut(s: string, start: u64, n: u64) -> string { s.slice(start, n) }
+        fn join(a: string, b: string) -> string { a + b }
+        fn copy(a: string, n: u64) -> string { cut(join(a, a), 0, n) }
         "#,
     )
     .unwrap();
@@ -90,6 +101,24 @@ fn javascript_preserves_scalar_strings_and_rejects_malformed_arguments() {
             assert.throws(() => p.cut(label, start, n), RangeError);
         for (const x of [1, -1n, 18446744073709551616n])
             assert.throws(() => p.cut(label, x, 0n), TypeError);
+        const half = '😀'.repeat(131072);
+        const full = half + half;
+        const over = full + 'a';
+        assert.equal(p.echo(over), over);
+        assert.equal(p.cut('x' + full, 1n, 262144n), full);
+        assert.equal(p.join(half, half), full);
+        const nested = 'abcdef' + '😀'.repeat(131070);
+        assert.equal(p.copy(nested, 4n), 'abcd');
+        for (const run of [
+            () => p.cut(over, 0n, 262145n),
+            () => p.join(full, 'a'),
+            () => p.copy(nested, 5n),
+        ]) {
+            let result;
+            assert.throws(() => { result = run(); }, /string allocation limit/);
+            assert.equal(result, undefined);
+            assert.equal(p.join(half, half), full);
+        }
         "#,
     );
 }
