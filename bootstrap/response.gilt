@@ -1,4 +1,83 @@
 program {
+    let usage = arg_is(1,"usage");
+    let exhausted = arg_is(1,"exhausted");
+    let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
+    let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend");
+    let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
+    if usage || exhausted || module || backend || proof || arg_is(1,"badCommand") ||
+       arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
+        let structured = 0;
+        if usage { print("exit 2"); write("gilt: "); } else {
+            let index = 2;
+            lines(8) {
+                if arg_is(index+39,"--json") { structured = 1; }
+                index = index+1;
+            }
+            if structured {
+                print("report 2");
+                emit(123); emit(34); write("status"); emit(34); emit(58); emit(34);
+            } else { print("exit 2"); write("gilt: "); }
+            if exhausted { write("incomplete"); } else { write("invalid"); }
+            if structured {
+                emit(34); emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
+                emit(58); emit(34);
+            } else { write(" ["); }
+            write("unsupported-");
+            if arg_is(1,"badCommand") { write("command"); }
+            if arg_is(1,"badOption") { write("option"); }
+            if arg_is(1,"badTarget") { write("target"); }
+            if backend { write("backend"); }
+            if arg_is(1,"badEmit") || arg_is(1,"moduleEmit") { write("emit"); }
+            if proof { write("proof"); }
+            if arg_is(1,"badLimit") || exhausted { write("limit"); }
+            if structured { emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34); }
+            else { write("]: "); }
+        }
+        if exhausted { write("exhaustive check incomplete; increase GILT_ARITHMETIC_WORDS"); }
+        if arg_is(1,"badCommand") { write("expected a command. Run gilt --help for usage."); }
+        if arg_is(1,"badLimit") { write("use a timeout between 0 and 60000 milliseconds"); }
+        if arg_is(1,"validationScope") { write("translation validation requires one native direct executable"); }
+        if module { write("use --target web or --target wasm with --emit module and no native backend"); }
+        if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
+        if (exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
+            arg_is(1,"validationScope") || arg_is(1,"objectBackend")) == 0 {
+            if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
+            if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }
+            if arg_is(4,"preview") { write("only static preview is supported; run gilt prove on the edited source"); }
+            if arg_is(4,"obligation") { write("expected obligation SOURCE --function NAME --baseline FILE --replay FILE"); }
+            if arg_is(4,"prove") { write("expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]"); }
+            if arg_is(4,"runtime") { write("expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]"); }
+            if arg_is(4,"rebuild") { write("expected rebuild OUTPUT [--backend c|direct]"); }
+            if arg_is(4,"fmt") { write("expected SOURCE [--check]"); }
+            if arg_is(4,"samples") { write("expected SOURCE"); }
+        }
+        if structured { emit(34); write("}]}"); }
+        emit(10);
+    }
+    if arg_is(1,"versionError") {
+        let mode = arg(2);
+        let missing = arg(3);
+        let timed = arg(4);
+        if mode {
+            emit(123); emit(34); write("status"); emit(34); emit(58); emit(34);
+            if missing || timed { write("incomplete"); } else { write("failed"); }
+            emit(34); emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
+            emit(58); emit(34);
+        } else {
+            write("gilt: ");
+            if missing || timed { write("incomplete ["); }
+        }
+        if missing { write("missing-dependency"); }
+        else { if timed { write("proof-incomplete"); } else { if mode { write("solver"); } } }
+        if mode { emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34); }
+        else { if missing || timed { write("]: "); } }
+        if arg(5) { write("unrecognized Z3 version response"); }
+        else { if missing { write("missing Z3 executable; set GILT_Z3 or install z3"); }
+        else { if timed { write("solver timeout checking Z3 version"); }
+        else { write("solver failed checking Z3 version"); } } }
+        if mode { emit(34); write("}]}"); }
+        emit(10);
+    }
     if arg_is(1,"test") {
         write("test ");
         lines(2) {
@@ -47,7 +126,9 @@ program {
     if arg_is(1,"failures") {
         let json = arg(3);
         if json {
-            emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("failed"); emit(34);
+            emit(123); emit(34); write("status"); emit(34); emit(58); emit(34);
+            if arg(4) { write("incomplete"); } else { write("failed"); }
+            emit(34);
             emit(44); emit(34); write("diagnostics"); emit(34); write(":[");
         }
         let count = 0;
@@ -603,16 +684,29 @@ program {
         let replayed = arg_is(7,"counterexample");
         let insufficient = arg_is(7,"contract-insufficient");
         let incomplete = arg_is(7,"incomplete");
+        let unsupported = arg_is(7,"proof") && start[2] >= 2 && text[0] == 33 && text[1] == 32;
+        if unsupported { start[1] = 2; }
         let test = arg_is(7,"test-failed");
         let inputs = start[4] != start[5] || replayed || confirmed;
         if expression { field = 6; } else {
             field = 5;
-            if human { write("gilt: "); } else {
+            if human {
+                write("gilt: ");
+                if unsupported { write("invalid [unsupported-proof]: "); }
+                if incomplete {
+                    if arg_is(8,"missing") { write("incomplete [missing-dependency]: "); }
+                    else { write("incomplete: "); }
+                }
+            } else {
                 if fragment == 0 {
-                    emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("failed"); emit(34);
+                    emit(123); emit(34); write("status"); emit(34); emit(58); emit(34);
+                    if incomplete { write("incomplete"); } else { if unsupported { write("invalid"); } else { write("failed"); } }
+                    emit(34);
                     emit(44); emit(34); write("diagnostics"); emit(34); write(":[");
                 }
-                emit(123); emit(34); write("source"); emit(34); emit(58);
+                emit(123);
+                if unsupported { emit(34); write("code"); emit(34); emit(58); emit(34); write("unsupported-proof"); emit(34); emit(44); }
+                emit(34); write("source"); emit(34); emit(58);
             }
         }
         while field {
@@ -629,7 +723,7 @@ program {
                     if arg_is(8,"translate") { write("incomplete: cannot translate "); }
                     if arg_is(8,"unknown") { write("solver returned unknown: "); }
                     if arg_is(8,"timeout") { write("solver timeout: "); }
-                    if arg_is(8,"missing") { write("missing Z3 executable: "); }
+                    if arg_is(8,"missing") { write("missing Z3 executable; set GILT_Z3 or install z3: "); }
                     if arg_is(8,"failed") { write("solver failed: "); }
                     if arg_is(8,"malformed") { write("unexpected solver response: "); }
                     if arg_is(8,"replay") { write("could not confirm counterexample: "); }

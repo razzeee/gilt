@@ -46,11 +46,13 @@ program {
                     manifest = index;
                 }
             } else {
-                if arg_is(option,"--json") == 0 && arg_is(option,"--no-replay") == 0 { problem = 1; }
+                if arg_is(option,"--json") == 0 && arg_is(option,"--no-replay") == 0 {
+                    if arg_is(option,"--prove") { problem = 6; } else { problem = 1; }
+                }
             }
             index = index+1;
         }
-        if count == 0 { problem = 1; }
+        if count == 0 && problem == 0 { problem = 1; }
     } else { if arg(3) != 3 { problem = 1; } }
     let attempt = 0;
     lines(25) {
@@ -574,7 +576,7 @@ program {
             print("exit 2");
             if problem == 1 { print("gilt: invalid arguments for workspace or static preview"); }
             else { print("gilt: cannot read or check workspace inputs"); }
-        } else {
+        } else { if problem == 6 { print("dispatch response badProof"); } else {
             print("report 1");
             emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("invalid"); emit(34);
             emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34); emit(58); emit(34);
@@ -587,6 +589,6 @@ program {
             if problem == 5 { write("contract changed"); }
             emit(34); emit(44); emit(34); write("start"); emit(34); write(":0,");
             emit(34); write("end"); emit(34); print(":0}]}");
-        }
+        } }
     }
 }

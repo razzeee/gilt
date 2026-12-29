@@ -358,7 +358,7 @@ class SelfHost(unittest.TestCase):
         self.assertIn("examples passed: 7", samples.stdout)
         build = (driver, "build", *args, "--backend", "direct", "--out")
         missing = run(*build, self.out, cwd=self.work, env={"PATH": ""})
-        self.assertEqual(missing.returncode, 1, missing)
+        self.assertEqual(missing.returncode, 2, missing)
         self.assertIn("missing Z3", missing.stderr)
         self.assertFalse(self.out.exists())
         self.assertFalse(any(path.is_symlink() and path.readlink().is_absolute()
@@ -1539,7 +1539,7 @@ fn check(x:u64)->u64
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
         self.assertIn("verification missing missing-z3", rows)
         failed = self.build(flags, env=env)
-        self.assertEqual(failed.returncode, 1, failed)
+        self.assertEqual(failed.returncode, 2, failed)
         self.assertIn("missing Z3 executable", failed.stderr)
         self.assertFalse(self.out.exists())
         self.assertFalse(list(self.work.glob(".gilt.*")))
@@ -3182,7 +3182,7 @@ process.on('beforeExit', () => {
         before = {p: p.read_bytes() for p in self.work.iterdir()}
         refused = preview("--body", "x", "--prove")
         self.assertEqual(refused.returncode, 2, refused)
-        self.assertIn("invalid arguments", refused.stderr)
+        self.assertEqual(json.loads(refused.stdout)["diagnostics"][0]["code"], "unsupported-proof")
         self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
         self.source.write_text("fn value(x:u8)->bool { step(x) == 0 }\n")
         before = {p: p.read_bytes() for p in self.work.iterdir()}
@@ -3837,7 +3837,7 @@ elif grep -q get-value; then
 else printf 'sat\\nsat\\n'; fi
 """)
         solver.chmod(0o700)
-        for args, code in [(("verify",), 3), (("prove", self.source), 1)]:
+        for args, code in [(("verify",), 3), (("prove", self.source), 2)]:
             for answer, status, reason in [("unknown", 1, "solver returned unknown"),
                                            ("sat", 1, "solver failed"), ("unknown", 124, "solver timeout")]:
                 with self.subTest(args=args, answer=answer, status=status):
@@ -5945,6 +5945,14 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                      env={"PATH": "", "GILT_ARITHMETIC_WORDS": "1"})
         self.assertEqual((result.returncode, result.stdout), (2, ""))
         self.assertIn("exhaustive check incomplete", result.stderr)
+        limited = run(driver, "check", self.source, "--json", cwd=self.work,
+                      env={"PATH": "", "GILT_ARITHMETIC_WORDS": "1"})
+        self.assertEqual(limited.returncode, 2, limited)
+        report = json.loads(limited.stdout)
+        self.assertEqual(report["status"], "incomplete")
+        issue, = report["diagnostics"]
+        self.assertEqual(issue["code"], "unsupported-limit")
+        self.assertIn("GILT_ARITHMETIC_WORDS", issue["message"])
         self.source.write_text("fn f(x:i7)->i7 {x}")
         result = run(driver, "check", self.source, cwd=self.work, env={"PATH": ""})
         self.assertEqual((result.returncode, result.stdout), (2, ""))
@@ -6947,15 +6955,242 @@ test uint64 {boolean(byte(2)<3)}"""
             'done\n'
             'printf "sat\\nsat\\n"\n')
         solver.chmod(0o700)
-        result = run(self.tool, "prove", self.source, "--json",
-                     env=dict(os.environ, GILT_Z3=str(solver), PID=str(pid)))
-        self.assertEqual(result.returncode, 1, result)
+        fallback = self.work / "gilt"
+        fallback.write_text('#!/bin/sh\necho called >> "$MARKER"\nexit 1\n')
+        fallback.chmod(0o700)
+        marker = self.work / "invoked"
+        env = dict(os.environ, GILT_Z3=str(solver), PID=str(pid), MARKER=str(marker),
+                   PATH=f"{self.work}:{os.environ['PATH']}")
+        result = run(self.tool, "prove", self.source, "--json", env=env)
+        self.assertEqual(result.returncode, 2, result)
         with self.assertRaises(ProcessLookupError):
             os.kill(int(pid.read_text()), 0)
-        error, = json.loads(result.stdout)["diagnostics"]
+        self.assertFalse(marker.exists())
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "incomplete")
+        error, = report["diagnostics"]
         self.assertEqual(error["code"], "proof-inconclusive")
         self.assertIn("timeout", error["message"])
         self.assertNotIn("counterexample", error)
+
+    def test_unsupported_translation_keeps_checker_evidence(self):
+        source = "fn echo(x:bool)->bool ensures result==x; {x}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        evidence = {"inputs_checked": 0, "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+                    "translation_validation": "unsupported"}
+        checker = self.work / "checker"
+        checker.write_text(f"#!/bin/sh\necho '{json.dumps(evidence, separators=(',', ':'))}'\nexit 1\n")
+        checker.chmod(0o700)
+        env = dict(os.environ, GILT_TRANSLATION_CHECKER=str(checker))
+        flags = ("--backend", "direct", "--require-translation-validation")
+        human = self.build(flags, env=env)
+        self.assertEqual(human.returncode, 2, human)
+        reason, details = human.stderr.splitlines()
+        self.assertIn("invalid [unsupported-proof]", reason)
+        self.assertIn("u8", reason)
+        self.assertEqual(json.loads(details), evidence)
+        result = self.build((*flags, "--json"), env=env)
+        self.assertEqual(result.returncode, 2, result)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["code"], "unsupported-proof")
+        self.assertEqual(report["translation_validation"], "unsupported")
+        self.assertEqual(json.loads(report["checker_output"]), evidence)
+        self.assertFalse(report["executables_validated"])
+        self.assertFalse(self.out.exists())
+
+    def test_content_proof_does_not_fall_back_to_length(self):
+        self.source.write_text("fn keep(x:string)->string ensures result==x; {x}")
+        args = (self.tool, "prove", self.source)
+        env = dict(os.environ, GILT_Z3="/missing")
+        result = run(*args, "--json", env=env)
+        self.assertEqual(result.returncode, 2, result)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "invalid")
+        issue, = report["diagnostics"]
+        self.assertEqual(issue["code"], "unsupported-proof")
+        self.assertEqual(issue["expression"], "result==x")
+        self.assertIn("string lengths or bounds", issue["message"])
+        human = run(*args, env=env)
+        self.assertIn("invalid [unsupported-proof]", human.stderr)
+        self.source.write_text("fn keep(x:string)->string ensures result.scalar_count==x.scalar_count; {x}")
+        success = run(*args, "--json", check=True)
+        self.assertEqual(json.loads(success.stdout)["status"], "passed")
+
+    def test_incomplete_build_reports_missing_dependency(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        args = (self.tool, "build", self.source, "--baseline", self.trusted, "--out", self.out)
+        for key in ("GILT_Z3", "CC"):
+            env = dict(os.environ, **{key: "/missing"})
+            with self.subTest(key=key):
+                result = run(*args, "--json", env=env)
+                self.assertEqual(result.returncode, 2, result)
+                report = json.loads(result.stdout)
+                if key == "GILT_Z3":
+                    proof = report["source_proof"]
+                    self.assertEqual(proof["status"], "incomplete")
+                    issue, = proof["diagnostics"]
+                else:
+                    self.assertEqual(report["source_proof"]["status"], "passed")
+                    issue = report
+                self.assertEqual(issue["code"], "missing-dependency")
+                self.assertIn(key, issue.get("message") or issue["error"])
+                human = run(*args, env=env)
+                self.assertEqual(human.returncode, 2, human)
+                self.assertIn("incomplete [missing-dependency]", human.stderr)
+                self.assertFalse(self.out.exists())
+
+    def test_project_solver_timeout_preserves_output(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\nexit 124\n')
+        solver.chmod(0o700)
+        env = dict(os.environ, GILT_Z3=str(solver))
+        self.out.mkdir()
+        marker = self.out / "program"
+        marker.write_text("prior")
+        for args in [("verify", "--jsonl"), ("build", "--source", "src/main.gilt", "--out", self.out, "--json")]:
+            result = run(self.tool, *args, cwd=self.work, env=env)
+            self.assertEqual(result.returncode, 3, result)
+            if "--jsonl" in args:
+                *events, summary = map(json.loads, result.stdout.splitlines())
+                rows = [event["result"] for event in events]
+            else:
+                summary = json.loads(result.stdout)
+                rows = summary["results"]
+            self.assertEqual((summary["event"], summary["status"], summary["exit"]), ("summary", "incomplete", 3))
+            issue, = [row["diagnostic"] for row in rows if "diagnostic" in row]
+            self.assertEqual(issue["code"], "proof-inconclusive")
+            self.assertIn("timeout", issue["message"])
+            self.assertIsNone(issue.get("counterexample"))
+            self.assertEqual(list(self.out.iterdir()), [marker])
+            self.assertEqual(marker.read_text(), "prior")
+
+    def test_project_proof_scope_is_exact(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        path = self.work / "gilt.json"
+        manifest = json.loads(path.read_text())
+        for policy in ("total", "stronger-required", "required-extra"):
+            manifest["verify"]["proof"] = policy
+            path.write_text(json.dumps(manifest))
+            result = run(self.tool, "verify", "--json", cwd=self.work, env=dict(os.environ, GILT_Z3="/missing"))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(result.stderr, "")
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "invalid")
+            self.assertEqual(report["results"][-1]["code"], "unsupported-proof")
+            self.assertIn("verify.proof", report["results"][-1]["detail"])
+        manifest["sources"] = ["broken.proof"]
+        path.write_text(json.dumps(manifest))
+        self.assert_legacy_rejected("broken.proof", "verify", "--json")
+
+    def test_project_capability_errors_complete_once(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        env = dict(os.environ, GILT_Z3="/missing")
+        for args, code, hint, exit_code, status in [
+                (("check", "--other"), "unsupported-option", "--help", 2, "invalid"),
+                (("check", "--edition", "2"), "unsupported-option", "--edition 1", 2, "invalid"),
+                (("verify", "--modular"), "unsupported-proof", "verify", 2, "invalid"),
+                (("verify",), "missing-dependency", "GILT_Z3", 3, "incomplete")]:
+            with self.subTest(args=args):
+                for mode in ("--json", "--jsonl"):
+                    result = run(self.tool, *args, mode, cwd=self.work, env=env)
+                    self.assertEqual(result.returncode, exit_code, result)
+                    if mode == "--jsonl":
+                        *events, summary = map(json.loads, result.stdout.splitlines())
+                        rows = [event["result"] for event in events]
+                    else:
+                        summary = json.loads(result.stdout)
+                        rows = summary["results"]
+                    self.assertEqual((summary["event"], summary["status"], summary["exit"]),
+                                     ("summary", status, exit_code))
+                    self.assertEqual(rows[-1]["code"], code)
+                    self.assertIn(hint, rows[-1]["detail"])
+                human = run(self.tool, *args, cwd=self.work, env=env)
+                self.assertEqual(human.returncode, exit_code, human)
+                self.assertIn(code, human.stdout)
+                self.assertIn(hint, human.stdout)
+                self.assertTrue(human.stdout.endswith(f"{args[0]}: {status}\n"))
+
+    def test_unsupported_requests_stop_before_proof_or_publication(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        tool = self.work / "unexpected"
+        marker = self.work / "invoked"
+        tool.write_text('#!/bin/sh\necho called >> "$MARKER"\nexit 1\n')
+        tool.chmod(0o700)
+        env = dict(os.environ, GILT_Z3=str(tool), CC=str(tool), MARKER=str(marker))
+        build = ("build", self.source, "--baseline", self.trusted, "--out", self.out)
+        for args, code, hint in [
+                (("nonexistent",), "unsupported-command", "--help"),
+                (("prove", self.source, "--other"), "unsupported-option", "prove"),
+                (("prove", self.source, "--proof", "total"), "unsupported-proof", "--modular"),
+                (("baseline", self.source, "--out", self.out, "--modular"), "unsupported-proof", "--out"),
+                (("preview", self.source, "--function", "keep", "--baseline", self.trusted,
+                  "--expect", "0" * 64, "--body", "x", "--prove"), "unsupported-proof", "static"),
+                (("obligation", self.source, "--function", "keep", "--baseline", self.trusted,
+                  "--generate", self.out), "unsupported-proof", "--replay"),
+                ((*build, "--target", "both"), "unsupported-target", "--target native"),
+                ((*build, "--backend", "llvm"), "unsupported-backend", "--backend c"),
+                ((*build, "--emit", "sharedlib"), "unsupported-emit", "--emit exe"),
+                ((*build, "--target", "web", "--backend", "direct"), "unsupported-backend", "no native backend"),
+                ((*build, "--target", "native", "--emit", "module"), "unsupported-emit", "--emit module"),
+                ((*build, "--require-translation-validation"), "unsupported-proof", "native direct"),
+                ((*build, "--require-replay", "cert", "--replay-timeout-ms", "60001"), "unsupported-limit", "60000"),
+                (("runtime", self.source, "--backend", "llvm", "--out", self.out), "unsupported-backend", "--backend c"),
+                (("build", "--source", "src/main.gilt", "--out", self.out, "--modular"), "unsupported-proof", "build")]:
+            with self.subTest(args=args):
+                result = run(self.tool, *args, "--json", env=env)
+                self.assertEqual(result.returncode, 2, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "invalid")
+                issue, = report["diagnostics"]
+                self.assertEqual(issue["code"], code)
+                self.assertIn(hint, issue["message"])
+                human = run(self.tool, *args, env=env)
+                self.assertEqual(human.returncode, 2, human)
+                self.assertIn(f"invalid [{code}]: {issue['message']}", human.stderr)
+                self.assertFalse(marker.exists())
+                self.assertFalse(self.out.exists())
+
+    def test_solver_cannot_complete_proof(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\nif [ "$STATUS" = 124 ]; then exit 124; fi\n'
+                          'printf "unknown\\n"\nif [ "$INLINE" = yes ]; then echo unsat; fi\n')
+        solver.chmod(0o700)
+        self.out.mkdir()
+        marker = self.out / "program"
+        marker.write_text("prior")
+        fallback = self.work / "gilt"
+        fallback.write_text('#!/bin/sh\necho called >> "$MARKER"\nexit 1\n')
+        fallback.chmod(0o700)
+        called = self.work / "invoked"
+        for args in [("prove", self.source), ("prove", self.source, "--modular"),
+                     ("build", self.source, "--baseline", self.trusted, "--out", self.out)]:
+            modular = "--modular" in args
+            for status, reason in [("124", "timeout"), ("0", "unknown")]:
+                env = dict(os.environ, GILT_Z3=str(solver), STATUS=status, INLINE="no" if modular else "yes",
+                           PATH=f"{self.work}:{os.environ['PATH']}", CC=str(fallback), MARKER=str(called))
+                with self.subTest(args=args, status=status):
+                    result = run(self.tool, *args, "--json", env=env)
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    proof = report.get("source_proof", report)
+                    self.assertEqual(proof["status"], "incomplete")
+                    issue, = proof["diagnostics"]
+                    self.assertEqual(issue["code"], "incomplete" if modular else "proof-inconclusive")
+                    self.assertIn(reason, issue["message"])
+                    self.assertNotIn("counterexample", issue)
+                    human = run(self.tool, *args, env=env)
+                    self.assertEqual(human.returncode, 2, human)
+                    self.assertIn(reason, human.stderr)
+                    self.assertEqual(marker.read_text(), "prior")
+                    self.assertFalse(called.exists())
 
     def test_single_file_incomplete_proof(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}")
@@ -6998,10 +7233,9 @@ test uint64 {boolean(byte(2)<3)}"""
                     broken = dict(context, GILT_Z3="/missing" if reason == "missing" else str(solver),
                                   REPLY=reply, MODEL=model, STATUS=str(status))
                     result = run(tool, "prove", self.source, "--json", cwd=self.work, env=broken)
-                    failed = reason in ("missing", "unknown", "solver failed", "timeout")
-                    self.assertEqual(result.returncode, 1 if failed else 2, result)
+                    self.assertEqual(result.returncode, 2, result)
                     report = json.loads(result.stdout)
-                    self.assertEqual(report["status"], "failed" if failed else "incomplete")
+                    self.assertEqual(report["status"], "incomplete")
                     error, = report["diagnostics"]
                     self.assertIn(reason, error["message"])
                     self.assertNotIn("counterexample", error)
@@ -7009,7 +7243,9 @@ test uint64 {boolean(byte(2)<3)}"""
                     self.assertEqual(human.returncode, result.returncode, human)
                     self.assertIn(reason, human.stderr)
                     self.assertNotIn("x=255", human.stderr)
-                    if failed:
+                    if reason in ("missing", "unknown", "solver failed", "timeout"):
+                        if reason == "missing":
+                            self.assertEqual(error["code"], "missing-dependency")
                         if reason != "missing":
                             self.assertEqual(error["code"], "proof-inconclusive")
                             function, = report["functions"]
@@ -7019,7 +7255,8 @@ test uint64 {boolean(byte(2)<3)}"""
                                 reference = run(self.reference(), "prove", self.source, "--json", env=broken)
                                 self.assertEqual(reference.returncode, 1, reference)
                                 expected = json.loads(reference.stdout)
-                                for key in ("functions", "status", "solver_queries"):
+                                self.assertEqual(expected["status"], "failed")
+                                for key in ("functions", "solver_queries"):
                                     self.assertEqual(report[key], expected[key])
 
     adjustment = (ROOT / "tests/fixtures/adjust.gilt").read_text()
