@@ -27,7 +27,15 @@ and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
-shell. `second/gilt-driver fmt examples/transfer.proof --check` checks the
+shell. Use `second/gilt-driver prove examples/transfer.proof --baseline
+examples/transfer.contracts.json --json` for an inline proof with Z3.
+The driver replays each counterexample before reporting it. A failed
+proof exits 1, including solver errors and `unknown` answers. Treat
+`inconclusive` functions as unproved. An `incomplete` result exits 2.
+Z3 and hashing require `pidfd_open` for timeouts.
+JSON reports need `/usr/bin/sha256sum` and include the input
+hashes and per-function results. Use `second/gilt` for `--modular`.
+`second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver init demo` creates an edition 1 project.
 `second/gilt-driver check demo --jsonl` checks its source types. For a single
