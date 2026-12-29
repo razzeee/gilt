@@ -762,6 +762,15 @@ restarts the count. A yield runs the oldest pending sibling in the same
 scope. The caller resumes when that sibling finishes, even if the sibling
 yields to other children first.
 
+For native parallel execution, compile with
+`gcc -pthread -DGILT_TASK_WORKERS=2 out/program.c -o children`.
+The limit includes the caller and accepts 1 through 64. The default is
+1. With multiple workers, joining a pending child or leaving a scope
+runs all pending siblings in that scope before the parent resumes.
+Child output can interleave. Waiting sends use no worker. After a
+failure, running siblings stop at yield or return before the parent
+releases inputs. Recording and replay use one worker.
+
 Use `spawn h(x = move(packet)) { x[0] = 42; return x[0]; }` to transfer
 a byte buffer without copying it. The parent loses access at spawn.
 The runtime releases the buffer when the child finishes, fails or is

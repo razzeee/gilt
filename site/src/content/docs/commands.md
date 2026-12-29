@@ -2289,6 +2289,31 @@ to another pending child. Each caller waits for the sibling it started to
 finish, so there is no bound on how soon the caller resumes. The worker
 cannot interrupt a statement or a blocking host call.
 
+### Run children on native workers
+
+Recompile the `child.gilt` example with two workers:
+
+```sh
+gcc -pthread -DGILT_TASK_WORKERS=2 child/program.c -o children
+./children
+```
+
+The program prints `40` then `42`. Joining `answer` starts both pending
+children. The parent waits for both before it prints the result.
+
+`GILT_TASK_WORKERS` accepts 1 through 64 and defaults to 1. With more
+than one worker, joining a pending child or leaving a scope runs the
+pending children in that scope as a group. The calling thread counts
+toward the limit. Each worker takes the oldest pending child when it
+finishes or yields. Output from different children can interleave.
+Recording or replaying a trace uses the single-worker schedule.
+
+Waiting sends occupy queue slots without tying up workers. The parent
+can receive or close a channel even when the queue is full. On failure,
+workers stop taking work. Running siblings stop at a yield or return.
+The parent waits for all workers before it frees their inputs and reports
+the first failure. A blocking host call can delay cleanup.
+
 ### Set a deadline for child tasks
 
 ```sh
