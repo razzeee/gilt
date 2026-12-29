@@ -13,6 +13,41 @@ import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_installed_help_limits_replay_to_one_source(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["--help"][1]
+        usage = """gilt bootstrap [STAGE] OUTPUT
+gilt rebuild OUTPUT [--backend c|direct]
+gilt init [PATH]
+gilt samples SOURCE
+gilt lsp
+gilt workspace MODULES.json
+gilt preview FILE --function NAME --baseline FILE --expect SHA256 [--workspace MODULES.json] --body EXPR [--body EXPR ...] [--json]
+gilt check [PATH] [--edition 1] [--json | --jsonl]
+gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]
+gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]
+gilt fmt SOURCE [--check]
+gilt baseline SOURCE --out FILE
+gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]
+gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]
+gilt build --list-targets
+gilt build SOURCE --baseline FILE --out DIR [OPTIONS]
+gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]
+gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE --verify [--baseline FILE]
+Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]
+Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.
+Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.
+JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
+"""
+        row = {"argv": ["gilt", "--help"], "exit": 0, "stdout": usage, "stderr": ""}
+        self.assertTrue(workflows.matches([row], steps))
+        clause = "for a file or single-source project."
+        for replacement in ("", "for file builds.", clause + " " + clause, "for a file or multi-source project."):
+            with self.subTest(replacement=replacement):
+                self.assertFalse(workflows.matches([row | {"stdout": usage.replace(clause, replacement)}], steps))
+        self.assertFalse(workflows.matches([row | {"stdout": usage.replace("--jsonl", "--json")}], steps))
+
     def test_shared_builds_require_baseline_and_backend_controls(self):
         workflows = comparison.installed_workflows.reviewed()
         for entry in ("native exe c", "native exe direct", "web module javascript", "build FILE --target TARGET ..."):

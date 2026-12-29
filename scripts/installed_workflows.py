@@ -304,7 +304,12 @@ def command_cases():
     def digest(expected):
         return lambda text: hashlib.sha256(text.encode()).hexdigest() == expected
 
-    usage = digest("35f61636d0aa302180ad31c37b251e4db25a816532df421cdcada8bbba0d9494")
+    file_only_usage = digest("35f61636d0aa302180ad31c37b251e4db25a816532df421cdcada8bbba0d9494")
+
+    def usage(text):
+        clause = "for a file or single-source project."
+        return text.count(clause) == 1 and file_only_usage(text.replace(clause, "for file builds."))
+
     reference = digest("9190c58c0165d44fc1e1e8ce96764b53ffb320573da9b389513ba3f4175ff6d5")
     yield "--help", ("production", [Step("--help", {}, stdout=usage, reference=(0, reference, ""))])
     for command in ("-h", "workspace --help", "build --help"):
