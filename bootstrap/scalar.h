@@ -4,6 +4,22 @@ typedef struct { unsigned tag; U payload; } WidePair;
 
 #ifndef __wasm__
 typedef union { float value; unsigned bits; } F32;
+typedef union { double value; U bits; } F64;
+
+static inline unsigned f64_finite(U bits) {
+    return (bits & 0x7fffffffffffffffULL) < 0x7ff0000000000000ULL;
+}
+
+static inline U f64_add(U x, U y) {
+    F64 a = {.bits = x}, b = {.bits = y};
+    F64 sum = {.value = a.value + b.value};
+    return sum.bits;
+}
+
+static inline unsigned f64_gt(U x, U y) {
+    F64 a = {.bits = x}, b = {.bits = y};
+    return a.value > b.value;
+}
 
 static inline unsigned f32_finite(unsigned bits) {
     return (bits & 0x7fffffff) < 0x7f800000;
@@ -18,6 +34,37 @@ static inline unsigned f32_add(unsigned x, unsigned y) {
 static inline unsigned f32_gt(unsigned x, unsigned y) {
     F32 a = {.bits = x}, b = {.bits = y};
     return a.value > b.value;
+}
+
+static inline U f32_to_f64(unsigned x) {
+    return (F64){.value = (F32){.bits = x}.value}.bits;
+}
+
+static inline unsigned f64_to_f32(U x) {
+    double v = (F64){.bits = x}.value;
+    if (f64_finite(x)) {
+        if (v >= 0x1.ffffffp127 || v <= -0x1.ffffffp127) __builtin_trap();
+        if (v > 0x1.fffffep127) return 0x7f7fffff;
+        if (v < -0x1.fffffep127) return 0xff7fffff;
+    }
+    return (F32){.value = (float)v}.bits;
+}
+
+static inline unsigned int_to_f32(__int128 x) {
+    return (F32){.value = (float)x}.bits;
+}
+
+static inline U int_to_f64(__int128 x) {
+    return (F64){.value = (double)x}.bits;
+}
+
+static inline __int128 reading_to_int(U max, unsigned is_signed, unsigned wide, U bits) {
+    double v = wide ? (F64){.bits = bits}.value : (F32){.bits = bits}.value;
+    double upper = (double)max + 1.0;
+    int above_min = is_signed ? (max == 0x7fffffffffffffffULL ? v >= -0x1p63 : v > -upper - 1.0)
+                              : v > -1.0;
+    if (!above_min || !(v < upper)) __builtin_trap();
+    return (__int128)v;
 }
 
 static inline __int128 convert_checked(__int128 min, __int128 max, __int128 value) {
