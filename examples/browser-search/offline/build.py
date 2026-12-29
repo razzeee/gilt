@@ -1,0 +1,42 @@
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out.resolve()
+    if out.exists():
+        parser.error(f"{out} already exists")
+    here = Path(__file__).resolve().parent
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as temp:
+        stage = Path(temp) / "site"
+        stage.mkdir()
+        subprocess.run([
+            "gilt", "build", "query.gilt", "--baseline", "query.contracts.json",
+            "--target", "web", "--view", "views.gilt", "--out", stage / "app"
+        ], cwd=here, check=True)
+        proof = subprocess.run([
+            "gilt-web", "build", "transitions.vts", "transitions.contracts.json",
+            stage / "policy.mjs"
+        ], cwd=here.parent, check=True, stdout=subprocess.PIPE)
+        (stage / "transitions.proof.json").write_bytes(proof.stdout)
+        shutil.copy(here.parent / "lifecycle.mjs", stage)
+        for name in ("index.html", "stations.mjs"):
+            shutil.copy(here / name, stage)
+        hashes = {
+            file.relative_to(stage).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+            for file in sorted(stage.rglob("*")) if file.is_file()
+        }
+        (stage / "manifest.json").write_text(json.dumps({"sha256": hashes}, indent=2) + "\n")
+        stage.rename(out)
+
+
+if __name__ == "__main__":
+    main()
