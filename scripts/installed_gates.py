@@ -44,12 +44,9 @@ def cases(producer):
     byte = builds.SHARED | {"proof.json": valid["proof.json"]}
     replay = " --require-replay FILE"
     validation = " --require-translation-validation"
-    for multi, certificate, translation in product((False, True), ("", replay, replay+" --replay-timeout-ms N"),
-                                                     ("", validation, validation+" --translation-timeout-ms N")):
-        if not (certificate or translation):
-            continue
-        prefix = "build FILE" + (" --target TARGET ..." if multi else "")
-        flags = (" --target native --target web" if multi else "") + (" --backend direct" if translation else "")
+    def controls(multi, certificate, translation, repeated=False):
+        flags = " --target native --target web" if multi else " --target native --target native" if repeated else ""
+        flags += " --backend direct" if translation else ""
         flags += certificate.replace("FILE", "proof.json").replace(" N", " 9000")
         flags += translation.replace(" N", " 8000")
         targets = ("native", "web") if multi else ("native",)
@@ -65,6 +62,9 @@ def cases(producer):
                 steps.append(case("multiple", byte))
             if "8000" in flags:
                 steps.append(case("multiple", valid if certificate else builds.SHARED, flags.replace("8000", "0")))
+            steps.extend(controls(False, certificate, translation, repeated=True))
+            if certificate:
+                steps.extend(controls(True, certificate, ""))
         else:
             if certificate:
                 steps.append(case("invalid", altered))
@@ -81,7 +81,13 @@ def cases(producer):
                             for name, text in builds.SHARED.items()}
                 steps.append(case("fault", constant))
                 steps.append(case("translation", builds.SHARED))
-        yield prefix+certificate+translation, ("production", steps)
+        return steps
+
+    for multi, certificate, translation in product((False, True), ("", replay, replay+" --replay-timeout-ms N"),
+                                                     ("", validation, validation+" --translation-timeout-ms N")):
+        if certificate or translation:
+            prefix = "build FILE" + (" --target TARGET ..." if multi else "")
+            yield prefix+certificate+translation, ("production", controls(multi, certificate, translation))
     stale = valid | {"identity.gilt": valid["identity.gilt"].replace("    x\n", "    !!x\n")}
     yield "stale or invalid replay", ("rejections", [
         Required(builds.BUILD+" --require-replay proof.json --out app", files, ("native",), "c", outcome, producer)
@@ -169,6 +175,14 @@ def failure(row, case, production):
                    "expired": "certificate replay timed out", "truncated": "invalid or incomplete certificate",
                    "integer": "unsupported function: expected call-free Boolean expressions within replay limits"}[kind]
         return row.get("exit") == 1 and error == "gilt obligation: "+message+"\n"
+    if "gilt.json" in case.files:
+        summary = json.loads(output)
+        replay, = [r for r in summary["results"] if r["phase"] == "certificate-replay"]
+        message = "missing or incorrect split premises at step 2"
+        return (kind == "invalid" and row["exit"] == summary["exit"] == 1 and summary["status"] == "failed"
+                and replay["id"] == "src/main.gilt" and replay["status"] == "failed"
+                and replay["evidence"]["certificate_sha256"] == digest(case.files["proof.json"])
+                and message in replay["evidence"]["error"] and message in error)
     if kind == "multiple":
         reason = "unsupported target native,web with --backend direct"
         if "--require-replay" in case.command:
@@ -205,6 +219,13 @@ def matches(row, case, role):
             return failure(row, case, production)
         replay = case.outcome == "replay"
         report = row["manifest"]
+        project = "gilt.json" in case.files
+        if project:
+            source = case.files["src/main.gilt"]
+            contract = json.loads(case.files["contracts.json"])["src/main.gilt"]
+            baseline = json.dumps(contract, sort_keys=True, separators=(",", ":"))
+        else:
+            source, baseline = case.files["identity.gilt"], case.files["trusted.json"]
         paths = {builds.PATHS[t] for t in case.targets}
         if replay:
             paths.add("program.c")
@@ -212,17 +233,28 @@ def matches(row, case, role):
                 paths.add("compiler.log")
         if (row["exit"] != 0 or row["unchanged"] is not True or set(row["digests"]) != paths
                 or row["results"] != dict.fromkeys(case.targets, "0\n1\n" if replay else builds.OUTPUT)
-                or report["source_sha256"] != digest(case.files["identity.gilt"])
-                or report["baseline_sha256"] != digest(case.files["trusted.json"])
+                or report["source_sha256"] != digest(source)
+                or report["baseline_sha256"] != digest(baseline)
                 or report["source_proof"]["status"] != "passed" or report["executables_validated"] != (not replay)
                 or report["certificate_replay"] != ("passed" if replay else "not-run")):
             return False
-        if production:
+        if production and project:
+            summary = json.loads(row["stdout"])
+            replayed, = [r for r in summary["results"] if r["phase"] == "certificate-replay"]
+            if (summary["status"] != "passed" or summary["exit"] != 0 or summary["command"] != "build"
+                    or replayed["id"] != "src/main.gilt" or replayed["status"] != "passed"
+                    or replayed["evidence"] != report["replay"] or "certificate replay: passed" not in row["stderr"]):
+                return False
+        elif production:
             if (json.loads(row["stdout"]) != report or report["targets"] != list(case.targets)
                     or not row["stderr"].startswith("targets: "+",".join(case.targets)+"\n")
                     or (replay and "certificate replay: passed" not in row["stderr"])):
                 return False
         else:
+            if project and (report["verification"]["status"] != "passed" or report["project_inputs"] != [
+                    {"path": name, "sha256": digest(case.files[name])}
+                    for name in ("gilt.json", "contracts.json", "src/main.gilt", "expected.gilt")]):
+                return False
             human = builds.human(case)
             if replay:
                 human = human.replace("replay: not-run", "replay: passed")

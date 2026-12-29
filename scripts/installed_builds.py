@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 from itertools import product
 import json
@@ -31,6 +31,7 @@ class Build:
     files: dict
     targets: tuple
     backend: str
+    env: dict = field(default_factory=dict, kw_only=True)
 
 
 def shared():
@@ -45,11 +46,12 @@ def shared():
     ):
         targets = tuple(name for name in ("native", "web") if "--target "+name in flags) or ("native",)
         case = Build(BUILD+flags+" --out app", SHARED, targets, "direct" if "direct" in flags else "c")
-        yield label, ("production" if label.startswith("build") else "targets", [case])
+        yield label, case
     for flag in ("", " --backend c", " --backend direct", " --out DIR"):
         command = "runtime inc.gilt" + (flag if "backend" in flag else "") + " --out app"
-        case = Build(command, {"inc.gilt": RUNTIME}, ("native",), "direct" if "direct" in flag else "c")
-        yield "runtime FILE"+flag, ("production", [case])
+        direct = "direct" in flag
+        yield "runtime FILE"+flag, Build(command, {"inc.gilt": RUNTIME}, ("native",), "direct" if direct else "c",
+                                         env={"CC": "./missing-cc", "PATH": "/missing"} if direct else {})
 
 
 def cases():
@@ -116,6 +118,8 @@ def execute(out, target, env, role="installed"):
 
 def observe(root, case, env, role="installed", boolean=None):
     out = root / "app"
+    if role == "production" and "gilt.json" in case.files:
+        out = out / "src/main.gilt"
     manifest = json.loads((out / "build.json").read_bytes())
     digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                for path in out.iterdir() if path.name != "build.json"}

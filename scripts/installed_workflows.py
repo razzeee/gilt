@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 import installed_builds
 import installed_gates
@@ -40,6 +41,7 @@ class Step:
     reference: tuple = None
     edits: tuple = ()
     reference_command: str = ""
+    reference_env: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -421,27 +423,75 @@ def build_steps(build):
     return [Step(build.command, files, 1, rejected if stream else "", stderr, unchanged=True), build]
 
 
+def shared_steps(build):
+    unavailable = {"CC": "./missing-cc", "PATH": "/missing"}
+    if build.command.startswith("runtime "):
+        if build.backend == "direct":
+            return [build]
+        return [Step(build.command, build.files, 2, env=unavailable, unchanged=True,
+                     stderr="gilt: inc.gilt: missing C compiler: set CC or install gcc\n",
+                     reference=(2, "", "gilt: No such file or directory (os error 2): \n")), build]
+    changed, _ = build_steps(build)
+    targets = ",".join(build.targets)
+    header = f"targets: {targets}\n"
+
+    def rejected(text):
+        try:
+            data = json.loads(text)
+            return (data["status"] == "failed" and data["functions"] == []
+                    and data["diagnostics"] == [installed_proofs.changed_contract("identity", 37, 50)]
+                    and data["source_sha256"] == installed_gates.digest(changed.files["identity.gilt"])
+                    and data["baseline_sha256"] == installed_gates.digest(build.files["trusted.json"]))
+        except (ValueError, KeyError, TypeError):
+            return False
+
+    refusal = Step(build.command, changed.files, 1, stderr=changed.stderr, unchanged=True,
+                   reference=(1, rejected, header))
+    solver = {"GILT_Z3": "./missing-z3"}
+    direct = build.backend == "direct"
+    web = build.targets == ("web",)
+    message = ("missing Z3 executable" if direct else "missing Node.js executable on PATH" if web
+               else "missing C compiler: set CC or install gcc")
+    reference = f"{targets}: verification missing ./missing-z3" if direct or web else "native: missing gcc"
+    missing = Step(build.command, build.files, 1 if direct else 2, stderr=f"gilt: {message}\n",
+                   env=solver if direct else unavailable, reference_env=solver if web else {},
+                   reference=(2, "", header+f"gilt: {reference}\n"), unchanged=True)
+    return [refusal, missing, build]
+
+
 def reviewed(producer=""):
     cases = {entry: ("production", steps) for entry, steps in project_cases()}
     cases.update(exhaustive_cases())
     cases.update(verification_cases())
     cases.update(invalid_builds())
     cases.update(installed_proofs.cases(Step))
-    cases.update(installed_builds.shared())
+    for label, build in installed_builds.shared():
+        group = "production" if label.startswith(("build", "runtime")) else "targets"
+        cases[label] = (group, shared_steps(build))
     cases.update(installed_gates.cases(producer))
     for entry in ("bootstrap OUTPUT", "bootstrap STAGE OUTPUT", "rebuild OUTPUT",
                   "rebuild OUTPUT --backend c", "rebuild OUTPUT --backend direct"):
         command = entry.replace("OUTPUT", "first").replace("STAGE", "previous")
         cases[entry] = ("standalone", [Rebuild(command)])
     boolean = installed_gates.boolean(producer)
-    project = installed_builds.PROJECT | {
-        "src/main.gilt": boolean["identity.gilt"], "src/second.gilt": installed_builds.IDENTITY.replace("identity", "other"),
-        "expected.gilt": "test typical { identity(true) }\n", "proof.json": boolean["proof.json"],
-        "contracts.json": json.dumps({"src/main.gilt": json.loads(boolean["trusted.json"]),
-                                     "src/second.gilt": json.loads(json.dumps(installed_builds.CONTRACT).replace("identity", "other"))})}
-    cases["multi-file replay"] = ("rejections", [Step(
-        "build --source src/main.gilt --out app --require-replay proof.json", project, 2, stderr=BUILD_USAGE,
-        unchanged=True, reference_command="--cli-version 2 build . --out app --require-replay proof.json",
+    contracts = {"src/main.gilt": json.loads(boolean["trusted.json"])}
+    proof = json.loads(boolean["proof.json"])
+    proof["obligation"]["baseline_sha256"] = installed_gates.digest(
+        json.dumps(contracts["src/main.gilt"], sort_keys=True, separators=(",", ":")))
+    single = installed_builds.PROJECT | {
+        "src/main.gilt": boolean["identity.gilt"], "expected.gilt": "test typical { identity(true) }\n",
+        "proof.json": json.dumps(proof), "contracts.json": json.dumps(contracts)}
+    contracts["src/second.gilt"] = json.loads(json.dumps(installed_builds.CONTRACT).replace("identity", "other"))
+    project = single | {"src/second.gilt": installed_builds.IDENTITY.replace("identity", "other"),
+                        "contracts.json": json.dumps(contracts)}
+    corrupt = single | {"proof.json": json.dumps(proof | {"steps": ["1", "1", ""]})}
+    command = "build --source src/main.gilt --out app --require-replay proof.json"
+    cases["multi-file replay"] = ("rejections", [
+        installed_gates.Required(command, corrupt, ("native",), "c", "invalid", producer),
+        installed_gates.Required(command, single, ("native",), "c", "replay", producer),
+        Step("build --source src/main.gilt --out refused --require-replay proof.json", project, 2,
+        "selected  scope  project\nerror  command  verify\none replay certificate requires a single source\nverify: invalid\n",
+        unchanged=True, reference_command="--cli-version 2 build . --out refused --require-replay proof.json",
         reference=(2, "error  command  build\none replay certificate requires a single source\nbuild: invalid\n", ""))])
     cases.update(command_cases())
     cases.update({entry: ("production", [step]) for entry, step in file_cases()})
@@ -487,6 +537,8 @@ def reviewed(producer=""):
 
 
 def command_for(step, role):
+    if role == "production" and isinstance(step, installed_gates.Required) and "gilt.json" in step.files:
+        return "--cli-version 2 build . --out app --require-replay proof.json --json"
     if role == "production" and isinstance(step, installed_gates.Required) and step.outcome == "fault":
         return "validate-translation identity.gilt faulty"
     if role == "production" and isinstance(step, Step) and step.reference_command:
@@ -569,23 +621,32 @@ def prepare(root, step, env):
         commit(root, env)
 
 
-def workspace(argv, root, env, edits):
+def workspace(argv, root, env, edits, timeout=10):
     with subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as process:
-        lines = []
+        lines = bytearray()
+        start = 0
         try:
             for text in edits:
-                if not select.select([process.stdout], [], [], 10)[0]:
-                    raise subprocess.TimeoutExpired(argv, 10)
-                lines.append(process.stdout.readline())
+                deadline = time.monotonic() + timeout
+                while (end := lines.find(b"\n", start)) < 0:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+                        raise subprocess.TimeoutExpired(argv, timeout)
+                    chunk = os.read(process.stdout.fileno(), 4096)
+                    if not chunk:
+                        raise ValueError("workspace closed before completing its reply")
+                    start = len(lines)
+                    lines.extend(chunk)
+                start = end + 1
                 (root / "a.gilt").write_text(text)
                 process.stdin.write(b"[0]\n")
                 process.stdin.flush()
-            out, err = process.communicate(timeout=10)
+            out, err = process.communicate(timeout=timeout)
         finally:
             if process.poll() is None:
                 process.kill()
-        return subprocess.CompletedProcess(argv, process.returncode, b"".join(lines)+out, err)
+        return subprocess.CompletedProcess(argv, process.returncode, bytes(lines)+out, err)
 
 
 def rebuilt(row, step):
@@ -652,6 +713,8 @@ def observe(tool, steps, role="installed", production=None):
         for key in ("CC", "GILT_Z3", "LD_LIBRARY_PATH"):
             if key in os.environ:
                 env[key] = os.environ[key]
+        if "GILT_Z3" not in env and shutil.which("z3"):
+            env["GILT_Z3"] = shutil.which("z3")
         for step in steps:
             if isinstance(step, Rebuild):
                 return [rebuild(tool, step, root, env)]
@@ -685,7 +748,8 @@ if "identity" in sys.stdin.read():
                 if not build and step.edits:
                     result = workspace(argv, root, env, step.edits)
                 else:
-                    result = subprocess.run(argv, cwd=root, env=env if build else env | step.env,
+                    overrides = step.reference_env if not build and role == "production" and step.reference_env else step.env
+                    result = subprocess.run(argv, cwd=root, env=env | overrides,
                                             stdin=subprocess.DEVNULL, capture_output=True, timeout=60 if build else 30)
                 row.update(exit=result.returncode, stdout=result.stdout.decode(), stderr=result.stderr.decode())
                 if build:

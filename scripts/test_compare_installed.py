@@ -9,9 +9,51 @@ import unittest
 from unittest.mock import patch
 
 import compare_installed as comparison
+import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_shared_builds_require_baseline_and_backend_controls(self):
+        workflows = comparison.installed_workflows.reviewed()
+        for entry in ("native exe c", "native exe direct", "web module javascript", "build FILE --target TARGET ..."):
+            with self.subTest(entry=entry):
+                _, steps = workflows[entry]
+                reject, missing, build = steps
+                self.assertEqual(reject.command, build.command)
+                self.assertEqual(missing.command, build.command)
+                self.assertEqual(reject.files["trusted.json"], build.files["trusted.json"])
+                self.assertNotEqual(reject.files["identity.gilt"], build.files["identity.gilt"])
+                self.assertTrue(reject.unchanged and missing.unchanged)
+                self.assertTrue(missing.env)
+                self.assertFalse(reject.reference[1]('{"status":"failed"}'))
+        self.assertIn("missing C compiler", workflows["runtime FILE --backend c"][1][0].stderr)
+        self.assertIn("CC", workflows["runtime FILE --backend direct"][1][-1].env)
+
+    def test_project_replay_requires_success_and_source_count_refusal(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["multi-file replay"][1]
+        reject = steps[-1]
+        row = {"argv": ["gilt", *reject.command.split()], "exit": 2, "stdout": "",
+               "stderr": workflows.BUILD_USAGE, "unchanged": True}
+        self.assertFalse(workflows.matches([row], [reject]))
+        self.assertIn("one replay certificate requires a single source", reject.stdout)
+        self.assertEqual([s.outcome for s in steps[:-1]], ["invalid", "replay"])
+        self.assertNotEqual(steps[0].files["proof.json"], steps[1].files["proof.json"])
+        self.assertNotIn("src/second.gilt", steps[0].files)
+
+    def test_proof_rejects_missing_spans_and_malformed_names(self):
+        step = proofs.proof(comparison.installed_workflows.Step, proofs.WEAK, False, "trusted.json",
+                            " --json", shared=True)
+        report = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "tests_passed": 0,
+                  "proof_mode": "inline", "source_sha256": hashlib.sha256(proofs.WEAK.encode()).hexdigest(),
+                  "baseline_sha256": hashlib.sha256(proofs.FILES["trusted.json"].encode()).hexdigest(),
+                  "status": "failed", "functions": [], "diagnostics": [{"code": "contract-changed"}]}
+        self.assertFalse(step.reference[1](json.dumps(report)))
+        report.update(source_sha256=hashlib.sha256(proofs.BROKEN.encode()).hexdigest(),
+                      functions=[{"name": []}, {"name": "pick"}, {"name": "caller"}])
+        broken = proofs.proof(comparison.installed_workflows.Step, proofs.BROKEN, False, "trusted.json", " --json")
+        self.assertFalse(broken.stdout(json.dumps(report)))
+
     def test_pinned_build_rejects_protected_changes_on_the_same_route(self):
         entry = "build --source FILE --trusted-ref REF --target web --target wasm --emit module --json"
         reject, build = comparison.installed_workflows.reviewed()[entry][1]
@@ -50,6 +92,14 @@ class Coverage(unittest.TestCase):
         self.assertIn("--replay-timeout-ms 9000", steps[0].command)
         self.assertIn("--translation-timeout-ms 8000", steps[0].command)
         self.assertTrue(any("--translation-timeout-ms 0" in step.command for step in steps))
+        for outcome in ("invalid", "expired"):
+            control = next(step for step in steps if step.outcome == outcome)
+            self.assertIn("--require-translation-validation", control.command)
+            self.assertTrue(any(step.outcome == outcome and step.targets == ("native", "web") for step in steps))
+            self.assertIn("--replay-timeout-ms " + ("0 " if outcome == "expired" else "9000 "), control.command)
+            self.assertFalse(comparison.installed_workflows.matches([{
+                "argv": ["gilt", *control.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+                "stderr": "gilt: translation validation requires one native direct executable\n"}], [control]))
         row = {"argv": ["gilt", *steps[0].command.split()], "exit": 2, "stdout": "",
                "stderr": "gilt: translation validation requires one native direct executable\n", "unchanged": True}
         self.assertTrue(comparison.installed_workflows.matches([row], steps[:1]))
@@ -89,6 +139,11 @@ class Coverage(unittest.TestCase):
             step, = steps
             row = {"argv": ["gilt", *step.command.split()], "exit": step.code, "stderr": "", "stdout": step.stdout}
             self.assertFalse(comparison.installed_workflows.matches([row], steps, "production"))
+
+    def test_workspace_deadline_includes_partial_lines(self):
+        argv = [sys.executable, "-c", "import time; print('{', end='', flush=True); time.sleep(1)"]
+        with tempfile.TemporaryDirectory() as work, self.assertRaises(subprocess.TimeoutExpired):
+            comparison.installed_workflows.workspace(argv, Path(work), None, ("edit",), timeout=0.2)
 
     def test_workspace_must_report_the_import_error_before_repair(self):
         steps = comparison.installed_workflows.reviewed()["workspace MANIFEST (JSONL)"][1]

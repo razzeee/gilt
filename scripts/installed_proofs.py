@@ -18,10 +18,16 @@ BASES = {"SOURCE": "trusted.gilt", "JSON": "trusted.json"}
 FILES = {"main.gilt": SOURCE, "trusted.gilt": SOURCE, "trusted.json": json.dumps(CONTRACT)}
 
 
-def report(text, source, baseline, modular):
+def changed_contract(name, start, end):
+    return {"code": "contract-changed", "start": start, "end": end,
+            "message": f"protected signature or contract for `{name}` changed or disappeared; "
+                       "implementation changes cannot authorize specification changes"}
+
+
+def report(text, source, baseline, modular, production=False):
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, TypeError):
         return False
     if not isinstance(data, dict):
         return False
@@ -33,7 +39,7 @@ def report(text, source, baseline, modular):
                 "proof_mode": "modular" if modular else "inline",
                 "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
                 "baseline_sha256": hashlib.sha256(FILES[baseline].encode()).hexdigest() if baseline else None}
-    if any(key not in data or data[key] != value for key, value in expected.items()):
+    if any(key not in data or type(data[key]) is not type(value) or data[key] != value for key, value in expected.items()):
         return False
     functions = data.get("functions")
     diagnostics = data.get("diagnostics")
@@ -42,29 +48,42 @@ def report(text, source, baseline, modular):
     if not all(isinstance(item, dict) for item in functions + diagnostics):
         return False
     if changed:
-        return not functions and len(diagnostics) == 1 and (
-            diagnostics[0].get("code") == "contract-changed" or
-            (diagnostics[0].get("expression") == "true" and diagnostics[0].get("message") in
-             ("contract changed", "contract or test changed")))
-    if len(functions) != 3 or {f.get("name") for f in functions} != set(NAMES):
+        message = "contract changed" if baseline.endswith("json") else "contract or test changed"
+        diagnostic = changed_contract("pick", 75, 79) if production else {
+            "source": "edit.gilt", "start": 75, "end": 79, "message": message, "expression": "true"}
+        return not functions and diagnostics == [diagnostic]
+    if len(functions) != 3 or not all(isinstance(f.get("name"), str) for f in functions):
+        return False
+    if {f["name"] for f in functions} != set(NAMES):
         return False
     for f in functions:
         caller = f["name"] == "caller"
         if f.get("dependencies") != (["pick"] if caller else []):
             return False
-        if passed or f["name"] == "other" or (insufficient and not caller):
-            if (f.get("status"), f.get("non_vacuity"), f.get("counterexample_query")) != ("verified", "sat", "unsat"):
-                return False
-        elif not insufficient and not (caller and modular):
-            if f.get("status") != "failed" or f.get("counterexample_replayed") is not True:
-                return False
+        state = ("verified", "sat", "unsat")
+        if insufficient and caller:
+            state = ("inconclusive", "sat", "sat")
+        elif source == BROKEN and f["name"] != "other":
+            state = ("blocked", "not-run", "not-run") if caller and modular else ("failed", "sat", "sat")
+        if ((f.get("status"), f.get("non_vacuity"), f.get("counterexample_query")) != state
+                or f.get("counterexample_replayed") is not (state[0] == "failed")):
+            return False
     if passed:
         return not diagnostics
     if insufficient:
-        return len(diagnostics) == 1 and diagnostics[0].get("code") == "contract-insufficient"
-    return len(diagnostics) == (1 if modular else 2) and all(
-        d.get("counterexample") in ({"x": "255"}, {"x": 255}) and d.get("code") in ("postcondition", "counterexample")
-        for d in diagnostics)
+        return diagnostics == [{"code": "contract-insufficient", "start": 40, "end": 47,
+            "message": "`caller` is correct under concrete expansion, but cannot be proved using only its "
+                       "callees' published guarantees; strengthen those contracts explicitly"}]
+    if production:
+        failure = {"code": "postcondition", "message": "postcondition of `pick` does not hold",
+                   "start": 75, "end": 84, "counterexample": {"x": 255},
+                   "branch": {"guard": {"start": 90, "end": 96}, "condition": True,
+                              "selected": {"start": 98, "end": 99}, "result": 0}}
+        return diagnostics == [failure, failure]
+    return diagnostics == [{"source": "edit.gilt", "message": "counterexample: "+name,
+                            "start": start, "end": end, "expression": expr, "function": name,
+                            "code": "counterexample", "counterexample": {"x": "255"}}
+                           for name, start, end, expr in (("pick", 75, 84, "result==x"), ("caller", 40, 47, "pick(x)"))]
 
 
 def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
@@ -109,7 +128,7 @@ def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
 
     def production(text):
         if stream:
-            return report(text, source, baseline, modular)
+            return report(text, source, baseline, modular, production=True)
         if passed:
             return all(f"{name}: verified (admitted input exists: sat; violation exists: unsat)" in text
                        for name in NAMES) and "passed; 0 tests passed; Z3" in text
