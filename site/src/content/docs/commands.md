@@ -1385,6 +1385,21 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
 
+On Linux x86-64, use `--backend direct` to build without a C compiler or
+linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --backend direct --out direct-app --json
+printf '0 10 0 10 1\n0 10 0 11 1\n' | direct-app/program
+```
+
+The program prints `1` and `0`. The directory contains `program` and
+`build.json`. Check the artifact's `backend` for `direct` and `abi` for
+`x86_64-linux`. Startup checks that the program accepts empty input.
+Run `second/gilt-driver samples examples/transfer.proof` separately to
+check the named examples. If direct compilation fails, the driver stops
+without trying the C compiler.
+
 The driver checks for pending `SIGINT`, `SIGTERM` and `SIGHUP` after
 closing the staged files. A pending signal cancels the build and removes
 the staging directory. If none is pending, the driver commits to the
