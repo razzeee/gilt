@@ -6,7 +6,7 @@
 
 **Blocked by:** 32: Prove and review double-precision readings
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare both precisions with independent rounding vectors for division, subnormal results and signed zero.
-- [ ] A host unable to preserve the required behavior reports unsupported execution. Nonfinite values survive boundary encoding.
+- [x] Compare both precisions with independent rounding vectors for division, subnormal results and signed zero.
+- [x] A host unable to preserve the required behavior reports unsupported execution. Nonfinite values survive boundary encoding.
