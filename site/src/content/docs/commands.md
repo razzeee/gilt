@@ -121,6 +121,8 @@ doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
 The production native C backend builds `u16` executables. LLVM and direct
 Linux x86-64 builds support both `u16` and `u32` in scalar functions.
+The production JavaScript backend supports all integer widths and checked
+conversions.
 
 To return a byte when the length fits, try this version with both
 `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
@@ -146,6 +148,22 @@ The first number selects function zero. The replies are `1 0`, `1 255`,
 `0 0` and `0 0`, one per line. A leading `1` means `Some`. A leading `0`
 means `None`. EOF between calls succeeds. A missing length, a malformed
 decimal or a length outside 0 through 65535 stops the program with status 4.
+
+To call the same policy from JavaScript, use a `Number` for signed and
+unsigned integers through 32 bits and a `BigInt` for 64-bit integers.
+The module uses `BigInt` for intermediate arithmetic.
+
+```sh
+gilt build packet.gilt --baseline reviewed.json --target web --out web
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {packet} from './web/program.mjs';
+assert.deepEqual(packet(255), [1, 255]);
+assert.deepEqual(packet(256), [0, 0n]);
+assert.throws(() => packet(1.5), TypeError);
+assert.throws(() => packet(255n), TypeError);
+JS
+```
 
 Replace the body with
 `{ Some(convert<u8>(length)) }` and run the checks again. Each reports
@@ -940,7 +958,7 @@ arguments and arithmetic at runtime. It rejects contracts, generic functions and
 and provides no source proof or translation validation.
 
 JavaScript copies records by
-their exact own field names. Use `bigint` for integers and `boolean` for
+their exact own field names. Use `number` for `u8`, `bigint` for `u64` and `boolean` for
 flags. Pass a case as `[tag, payload]`. Tags are zero-based numbers in
 declaration order. Use `0n` for an empty case. The module checks nested
 fields, integer ranges, tags and pair lengths before running the function.

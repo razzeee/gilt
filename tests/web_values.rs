@@ -109,7 +109,7 @@ fn optional_results_contain_a_record_in_the_selected_case() {
         fn wrap(x: Result<Item, Failure>) -> Reply { Reply { outcome: Some(x) } }
     "#,
         r#"
-        assert.deepEqual(js.wrap([1,[1,{count:4n}]]), {outcome:[1,[1,[1,{count:4n}]]]});
+        assert.deepEqual(js.wrap([1,[1,{count:4}]]), {outcome:[1,[1,[1,{count:4}]]]});
         assert.deepEqual(wasm.wrap(1,0,1,4),[1,1,0,1,4]);
     "#,
     );
@@ -127,9 +127,9 @@ fn runtime_checks_intermediate_arithmetic_before_returning_records() {
         fn small(x:u8) -> bool { (x + 1) > x }
     "#,
         r#"
-        for (const [name,args] of [['add',[max]],['sub',[0n]],['mul',[max,2n]],['small',[255n]]]) {
+        for (const [name,args] of [['add',[max]],['sub',[0n]],['mul',[max,2n]],['small',[255]]]) {
             assert.throws(()=>js[name](...args),RangeError);
-            assert.throws(()=>wasm[name](...(name==='small'?[255]:args)),WebAssembly.RuntimeError);
+            assert.throws(()=>wasm[name](...args),WebAssembly.RuntimeError);
         }
         assert.deepEqual(js.mul(max,0n),{n:0n});
         assert.equal(wasm.mul(max,0n),0n);
@@ -154,16 +154,16 @@ fn nested_inventory_preserves_tags_and_rejects_malformed_values() {
         fn reject(high:bool) -> Reply { wrap(Err(if high { High(7) } else { Low(7) })) }
     "#,
         r#"
-        const item = {count:7n,price:max};
+        const item = {count:7,price:max};
         const ok = js.wrap([0,item]);
         item.price = 1n;
         assert.equal(js.price(ok),max);
-        assert(js.same(ok,js.wrap([0,{price:max,count:7n}])));
+        assert(js.same(ok,js.wrap([0,{price:max,count:7}])));
         assert(!js.same(js.reject(false),js.reject(true)));
-        assert.deepEqual(js.reject(true),{outcome:[1,[2,7n]]});
+        assert.deepEqual(js.reject(true),{outcome:[1,[2,7]]});
         assert.equal(js.price(js.reject(false)),2n);
         assert.equal(js.price(js.reject(true)),3n);
-        for (const bad of [[1,[3,7n]],[1,[0,1n]],[1,[2,7n,0n]],[0,{count:256n,price:max}],[0,{count:1n,price:max+1n}]])
+        for (const bad of [[1,[3,7]],[1,[0,1n]],[1,[2,7,0n]],[0,{count:256,price:max}],[0,{count:1,price:max+1n}]])
             assert.throws(()=>js.wrap(bad),TypeError);
         assert.equal(js.price(ok),max);
         const good = wasm.wrap(0,7,max,0,0,0);

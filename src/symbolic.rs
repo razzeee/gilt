@@ -825,6 +825,7 @@ pub struct BuildOptions<'a> {
 }
 
 pub enum BuildTarget {
+    JavaScript,
     NativeC,
     NativeLlvm,
     NativeDirect,
@@ -978,6 +979,7 @@ fn prove_cached(
             )
         };
         let support = match options.target {
+            BuildTarget::JavaScript => scalar_integers("JavaScript code generation"),
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
             BuildTarget::NativeLlvm => scalar_integers("LLVM code generation"),
             BuildTarget::NativeDirect => scalar_integers("direct code generation"),

@@ -298,6 +298,9 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Production
 native C builds support `u16`. LLVM and direct Linux x86-64 executables
 support both `u16` and `u32` in scalar functions.
+Production `--target web` builds support all integer widths and checked
+conversions. Use JavaScript `Number` through 32 bits and `BigInt` for 64
+bits. Fractional and out-of-range arguments throw `TypeError`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. A negative signed input also needs a
@@ -368,8 +371,8 @@ limit. Use `gilt prove` for that domain. Counterexamples report `case` and
 `payload`, with `null` for `None`.
 
 Native arguments and results use two decimal fields, tag then payload.
-JavaScript uses `[tag, payload]` with a numeric tag and a boolean or BigInt
-payload. Wasm uses an `i32` tag and an `i64` payload if either case holds a
+JavaScript uses `[tag, payload]` with a numeric tag and the selected case's
+payload type. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 `u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
 

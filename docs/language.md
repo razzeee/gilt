@@ -24,7 +24,10 @@ values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
 arguments must fit their parameters. Production native C builds support
-`u16`. Other compiled targets reject it. All compiled targets reject `u32`.
+`u16`. Production `--target web` builds support all signed and unsigned
+widths. JavaScript callers use `Number` through 32 bits and `BigInt` for
+64 bits. The module checks the argument type and range and uses `BigInt`
+for intermediate arithmetic.
 
 Use `convert<T>(value)` to change integer width or signedness. The interpreter
 evaluates `value` once and reports `conversion-range` at the conversion if
@@ -33,7 +36,8 @@ integers and the conversion checks the destination range. Neither type
 can be `bool`. An existing generic function named `convert` takes precedence.
 The [packet example](../examples/packet_length.gilt) checks the range before
 it converts. Production native C builds support checked conversions among
-`u8`, `u16`, `u64` and all signed widths. Other compiled targets reject conversions.
+`u8`, `u16`, `u64` and all signed widths. JavaScript also supports `u32`
+conversions.
 
 A bounded checked-C backend supports exhaustive native validation for
 finite entry domains. See
@@ -508,8 +512,8 @@ and arithmetic require individual numeric fields or payloads.
 Run `gilt runtime reply.gilt --emit module --out modules` with the production
 compiler. The [web value ABI](../site/src/content/docs/commands.md#web-value-abi-v1)
 uses `gilt-js-v1` and `gilt-wasm-v1` in `build.json`. For the example above,
-JavaScript `wrap([1, [1, {count: 4n}]])` returns
-`{outcome: [1, [1, [1, {count: 4n}]]]}`. Wasm `wrap(1, 0, 1, 4)` returns
+JavaScript `wrap([1, [1, {count: 4}]])` returns
+`{outcome: [1, [1, [1, {count: 4}]]]}`. Wasm `wrap(1, 0, 1, 4)` returns
 `[1, 1, 0, 1, 4]`. The zero fills the unused `Ok` payload. Both modules
 check arguments and arithmetic at runtime. This mode rejects contracts
 and recursion and provides no source proof.

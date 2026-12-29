@@ -984,7 +984,7 @@ fn shared_division_truncates_toward_zero() {
     let run = build(source.to_str().unwrap(), baseline.to_str().unwrap(), &out);
     assert!(run.status.success(), "{run:?}");
     let run = Command::new("node").current_dir(out).args(["--input-type=module", "-e",
-        "import {half} from './program.mjs'; for(let x=0n;x<256n;x++) if(half(x)!==x/2n) throw Error(x);"
+        "import {half} from './program.mjs'; for(let x=0;x<256;x++) if(half(x)!==Math.floor(x/2)) throw Error(x);"
     ]).output().unwrap();
     assert!(run.status.success(), "{run:?}");
 }

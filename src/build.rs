@@ -606,6 +606,7 @@ pub(crate) fn execute(
         reviewed_schemas = Some(review.json_schemas);
     }
     let target = match (targets.as_slice(), backend, library) {
+        (["web"], _, _) => symbolic::BuildTarget::JavaScript,
         (["native"], "c", _) => symbolic::BuildTarget::NativeC,
         (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
         (["native"], "direct", None) => symbolic::BuildTarget::NativeDirect,
