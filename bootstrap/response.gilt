@@ -358,7 +358,7 @@ program {
                             end = length-2;
                             assert(byte(end) == 41 && byte(end+1) == 41);
                         }
-                        assert(i < end && (replay || i+1 == end || byte(i) != 48));
+                        assert(replay || (i < end && (i+1 == end || byte(i) != 48)));
                         if arguments == 0 {
                             data[used] = 32; used = used+1;
                             while name < size && names[name] != 32 {
@@ -369,7 +369,7 @@ program {
                         }
                         while i < end {
                             let c = byte(i);
-                            assert((c >= 48 && c <= 57) || (replay && c == 58));
+                            assert((c >= 48 && c <= 57) || (replay && (c == 58 || c == 97 || c >= 128)));
                             if arguments { emit(c); } else { data[used] = c; used = used+1; }
                             i = i+1;
                         }

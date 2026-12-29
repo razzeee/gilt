@@ -713,6 +713,21 @@ The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+To check a Unicode label policy, keep the reviewed file separate from the
+copy you edit:
+
+```sh
+cp tests/fixtures/label-slice.gilt candidate.gilt
+second/gilt prove candidate.gilt --baseline tests/fixtures/label-slice.gilt --json
+second/gilt samples candidate.gilt
+```
+
+The proof checks that every admitted slice has the requested scalar count
+and fits in 32 UTF-8 bytes. It assumes enough memory for the result.
+The examples check concrete values, including an empty label and a slice
+containing an emoji. The standalone stage supports these strings in inline
+proofs and examples. It cannot build an executable for this policy.
+
 To try an edition 1 project, use a new directory:
 
 ```sh

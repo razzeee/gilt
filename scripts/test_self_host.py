@@ -1144,6 +1144,63 @@ process.on('beforeExit', () => {
             self.assertTrue((self.out / "program.wasm").is_file())
         return result
 
+    def test_installed_label_slice(self):
+        reviewed = (ROOT / "tests/fixtures/label-slice.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        report = json.loads(run(*prove, check=True).stdout)
+        self.assertEqual(report["status"], "passed")
+        self.assertIn("examples passed: 4", run(self.tool, "samples", self.source, check=True).stdout)
+        self.source.write_text(reviewed.replace('== "😀é"', '== "é😀"'))
+        self.assertIn("test middle failed", run(self.tool, "samples", self.source).stderr)
+        self.assertEqual(run(self.tool, "prove", self.source).returncode, 1)
+        broken = reviewed.replace(" && start + n <= s.scalar_count", "")
+        self.source.write_text(broken)
+        changed = run(*prove)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn("contract or test changed", changed.stdout)
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 1, result)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error = report["diagnostics"][0]
+        self.assertEqual(error["expression"], "s.slice(start, n)")
+        inputs = error["counterexample"]
+        self.assertLessEqual(len(inputs["s"].encode()), 32)
+        self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
+
+    def test_installed_label_guard_replay(self):
+        reviewed = (ROOT / "tests/fixtures/label-guard.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        run(*prove, check=True)
+        broken = reviewed.replace('if s.scalar_count >= 3 { s.slice(1, 2) } else { "" }',
+                                  's.slice(1, 2)')
+        self.source.write_text(broken)
+        result = run(*prove)
+        self.assertEqual(result.returncode, 1, result)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error = report["diagnostics"][0]
+        self.assertEqual(error["code"], "slice-bounds")
+        self.assertEqual(broken[error["start"]:error["end"]], "s.slice(1, 2)")
+        label = error["counterexample"]["s"]
+        self.assertEqual((len(label), len(label.encode()), len(label[0].encode())), (2, 5, 4))
+        self.source.write_text(broken + f'\ntest replay {{ label("{label}") == "" }}')
+        self.assertIn("test replay failed", run(self.tool, "samples", self.source).stderr)
+
+    def test_installed_label_escape(self):
+        for escape in (r"\q", r"\λ", r"\u{}", r"\u{d800}", r"\u{110000}"):
+            source = f'fn label() -> string {{ "😀{escape}" }}'
+            self.source.write_text(source)
+            result = run(self.tool, "prove", self.source, "--json")
+            self.assertNotEqual(result.returncode, 0)
+            error = json.loads(result.stdout)["diagnostics"][0]
+            self.assertEqual(source.encode()[error["start"]:error["end"]], escape.encode())
+            self.assertIn("escape", error["message"])
+
     def test_installed_collection_examples_are_rejected_before_publication(self):
         backends = ["c"]
         if platform.system() == "Linux" and platform.machine() == "x86_64":

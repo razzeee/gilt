@@ -1,0 +1,6 @@
+fn label(s: string) -> string
+    requires s.scalar_count == 2 && s.utf8_bytes == 5;
+    requires s.slice(0, 1).utf8_bytes == 4;
+{
+    if s.scalar_count >= 3 { s.slice(1, 2) } else { "" }
+}

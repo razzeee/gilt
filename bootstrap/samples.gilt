@@ -34,6 +34,11 @@ program {
     let f = 0;
     let root = 0;
     let nodes = 0;
+    let points[];
+    let point_count = 0;
+    let begin_text[];
+    let text_length[];
+    let strings = 0;
     let row[5];
     lines(2) {
         let i = 0;
@@ -47,6 +52,10 @@ program {
             j = j+1;
         }
         let code = row[0];
+        if code == 13 {
+            points[point_count] = row[1];
+            point_count = point_count+1;
+        }
         if code == 11 {
             targets[targets_count] = f;
             targets_count = targets_count+1;
@@ -86,10 +95,16 @@ program {
                         next[root] = root+row[1];
                         lo[root] = row[2];
                         hi[root] = row[3];
-                    } else { if code != 11 && code != 12 {
+                    } else { if code != 11 && code != 12 && code != 13 {
                         op[nodes] = code;
                         owner[nodes] = f;
                         operand[nodes] = row[1];
+                        if code == 257 {
+                            begin_text[strings] = point_count-row[1];
+                            text_length[strings] = row[1];
+                            operand[nodes] = strings;
+                            strings = strings+1;
+                        }
                         if code == 5 { operand[nodes] = root+row[1]; }
                         child[nodes] = root+row[2];
                         degree[nodes] = row[3];
@@ -173,17 +188,53 @@ program {
             let x = 0;
             let bit = 0;
             let i = 0;
-            while i < length {
-                assert(byte(i) >= 48 && byte(i) <= 57);
-                let digit = bit*10+byte(i)-48;
-                assert(x <= (maximum-digit/divisor)/10);
-                x = x*10+digit/divisor;
-                bit = digit%divisor;
-                i = i+1;
+            if second[p] == 4 {
+                let scalars = 0;
+                let bytes = 0;
+                let first_width = 0;
+                while i < length {
+                    assert(byte(i) >= 48 && byte(i) <= 57);
+                    if length-i > 21 { scalars = scalars*10+(byte(i)-48); }
+                    if length-i == 21 { first_width = byte(i)-48; }
+                    if length-i <= 20 { bytes = bytes*10+(byte(i)-48); }
+                    i = i+1;
+                }
+                assert(scalars <= 65536 && scalars <= bytes && bytes <= 4*scalars);
+                x = strings;
+                strings = strings+1;
+                begin_text[x] = point_count;
+                text_length[x] = scalars;
+                let extra = bytes-scalars;
+                while scalars {
+                    let cp = 97;
+                    let width = 1+extra;
+                    if width > 4 { width = 4; }
+                    if scalars == text_length[x] { width = first_width; }
+                    assert(width >= 1 && width <= 4);
+                    extra = extra-(width-1);
+                    if width == 4 { cp = 128512; emit(240); emit(159); emit(152); emit(128); }
+                    if width == 3 { cp = 8364; emit(226); emit(130); emit(172); }
+                    if width == 2 { cp = 233; emit(195); emit(169); }
+                    if width == 1 { emit(97); }
+                    points[point_count] = cp;
+                    point_count = point_count+1;
+                    scalars = scalars-1;
+                }
+                assert(extra == 0);
+                emit(10);
+            } else {
+                while i < length {
+                    assert(byte(i) >= 48 && byte(i) <= 57);
+                    let digit = bit*10+byte(i)-48;
+                    assert(x <= (maximum-digit/divisor)/10);
+                    x = x*10+digit/divisor;
+                    bit = digit%divisor;
+                    i = i+1;
+                }
+                if bit { assert(x <= second[p]); } else { assert(x <= bound[p]); }
+                if divisor == 2 { write(bit); write(":"); }
+                print(x);
             }
-            if bit { assert(x <= second[p]); } else { assert(x <= bound[p]); }
-            if divisor == 2 { write(bit); write(":"); }
-            print(x);
             arg_value[p] = x;
             arg_tag[p] = bit;
             value[child[nodes]+p-operand[tests[0]]] = x;
@@ -262,7 +313,11 @@ program {
     let failures = 0;
     let tests_passed = 0;
     let frame = confirm || exhaustive;
+    let literals = strings;
+    let literal_points = point_count;
     while passed < count {
+        strings = literals;
+        point_count = literal_points;
         let test = tests[passed];
         let selected = 1;
         let enumerate = exhaustive && passed < targets_count;
@@ -398,7 +453,59 @@ program {
                     big[n] = 0;
                     tag[n] = 0;
                     let copy = 0;
-                    if code == 256 { value[n] = id; }
+                    if code == 256 || code == 257 { value[n] = id; }
+                    if code == 258 { value[n] = text_length[value[a]]; }
+                    if code == 259 {
+                        let s = value[a];
+                        let i = 0;
+                        let bytes = 0;
+                        while i < text_length[s] {
+                            let cp = points[begin_text[s]+i];
+                            bytes = bytes+1+(cp >= 128)+(cp >= 2048)+(cp >= 65536);
+                            i = i+1;
+                        }
+                        value[n] = bytes;
+                    }
+                    if code == 260 {
+                        let s = value[a];
+                        let offset = value[b];
+                        let size = value[b+1];
+                        ok = big[b] == 0 && big[b+1] == 0 && offset <= text_length[s] && size <= text_length[s]-offset;
+                        if ok {
+                            begin_text[strings] = begin_text[s]+offset;
+                            text_length[strings] = size;
+                            value[n] = strings;
+                            strings = strings+1;
+                        }
+                    }
+                    if code == 261 || code == 262 {
+                        let x = value[a];
+                        let y = value[b];
+                        let same = text_length[x] == text_length[y];
+                        let i = 0;
+                        while same && i < text_length[x] {
+                            same = points[begin_text[x]+i] == points[begin_text[y]+i];
+                            i = i+1;
+                        }
+                        value[n] = same == (code == 261);
+                    }
+                    if code == 263 {
+                        begin_text[strings] = point_count;
+                        let j = a;
+                        while j <= b {
+                            let s = value[j];
+                            let i = 0;
+                            while i < text_length[s] {
+                                points[point_count] = points[begin_text[s]+i];
+                                point_count = point_count+1;
+                                i = i+1;
+                            }
+                            j = j+1;
+                        }
+                        text_length[strings] = point_count-begin_text[strings];
+                        value[n] = strings;
+                        strings = strings+1;
+                    }
                     if code == 1 { value[n] = arg_value[id]; tag[n] = arg_tag[id]; }
                     if code == 10 { copy = owner[n]+1; }
                     if code == 5 { value[n] = value[child[id]]; }
@@ -442,7 +549,7 @@ program {
                         value[n] = value[copy-1]; tag[n] = tag[copy-1]; big[n] = big[copy-1];
                     }
                     if code == 33 { value[n] = value[a] == 0; }
-                    if degree[n] == 2 && code != 2 && code != 9766 && code != 31868 {
+                    if degree[n] == 2 && code != 2 && code != 9766 && code != 31868 && (code < 261 || code > 263) {
                         let x = value[a];
                         let y = value[b];
                         let arithmetic = code == 43 || code == 45 || code == 42 || code == 47 || code == 37;
@@ -627,7 +734,9 @@ program {
         if project { included[test] = selected; }
         if confirm {
             assert(ok == 0 && failure);
-            write(lo[failure]); write(" "); print(hi[failure]);
+            write(lo[failure]); write(" "); write(hi[failure]);
+            if op[failure] == 260 { write(" !"); }
+            emit(10);
         }
         if project == 0 && frame == 0 && (ok == 0 || value[test] == 0) {
             write("test ");

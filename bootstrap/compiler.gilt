@@ -410,6 +410,7 @@ program {
                                         } else {
                                             if atom == kw_arg {
                                                 write("arg(");
+                                                if rust == 0 { action[top] = 7; }
                                             } else {
                                                 assert(rust == 0);
                                                 assert(atom == kw_arg_is && kind[stop - 1] == string && kind[stop - 2] == 44);
@@ -432,6 +433,7 @@ program {
                     }
                 } else {
                     if task == 1 { write(")"); }
+                    if task == 7 { write(",range_recording)"); }
                     if task == 2 { write("))"); }
                     if task == 3 {
                         let symbol = source[begin[a]];
