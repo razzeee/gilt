@@ -18,13 +18,19 @@ enum Expr {
     Var(String),
     Index(String, Box<Expr>, usize),
     BufferIndex(String, Box<Expr>),
-    ListField(String, Box<Expr>, usize, usize, usize),
+    ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
     Offset(Box<Expr>, String),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
     Json(String),
+}
+
+impl Expr {
+    fn is_string_key(&self) -> bool {
+        matches!(self, Self::ListField(.., lists::Field::String))
+    }
 }
 
 impl Display for Expr {
@@ -40,13 +46,13 @@ impl Display for Expr {
                     _ => write!(f, "v_{n}[checked({i},len_{n})]"),
                 },
             },
-            Self::ListField(n, i, stride, offset, width) => {
+            Self::ListField(n, i, stride, offset, kind) => {
                 write!(f, "list_field(v_{n},")?;
                 match &**i {
                     Self::Offset(..) => write!(f, "{i}")?,
                     _ => write!(f, "checked({i},len_{n})")?,
                 }
-                write!(f, "*{stride}+{offset},{width})")
+                write!(f, "*{stride}+{offset},{})", kind.width())
             }
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
@@ -253,6 +259,7 @@ struct Parser<'a> {
     budget: bool,
     buffers: Vec<String>,
     records: BTreeMap<String, lists::Record>,
+    string_keys: BTreeMap<String, usize>,
     lists: BTreeMap<String, lists::Collection>,
     snapshots: BTreeMap<String, String>,
     moved: BTreeMap<String, usize>,
@@ -510,6 +517,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         budget: false,
         buffers: Vec::new(),
         records: BTreeMap::new(),
+        string_keys: BTreeMap::new(),
         lists: BTreeMap::new(),
         snapshots: BTreeMap::new(),
         moved: BTreeMap::new(),
@@ -535,8 +543,16 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
 fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
-    if p.uses_json || !p.helpers.is_empty() || p.tasks.used || p.list_io.is_some() {
+    if p.uses_json
+        || !p.helpers.is_empty()
+        || p.tasks.used
+        || p.list_io.is_some()
+        || !p.string_keys.is_empty()
+    {
         let mut definitions = String::new();
+        if !p.string_keys.is_empty() {
+            definitions += &lists::string_key_table(&p.string_keys);
+        }
         if p.list_io.is_some() {
             runtime.insert_str(0, "#define GILT_LIST_IO\n");
             definitions.push_str(include_str!("runtime/lists.c"));
@@ -679,6 +695,9 @@ impl Parser<'_> {
     fn string(&mut self) -> Parsed<String> {
         if !self.peek().starts_with('"') {
             return Err(self.error("expected a string"));
+        }
+        if !self.peek().is_ascii() {
+            return Err(self.error("expected a quoted ASCII string"));
         }
         let s = self.peek().trim_matches('"').to_owned();
         self.i += 1;
@@ -1544,11 +1563,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     Step::Text(text, output),
                 )
             } else {
-                let e = self.expr(1)?;
-                (
-                    format!("output_number(sink,{e},0);"),
-                    Step::Output(e, output),
-                )
+                let e = self.expression(1, true)?;
+                if e.is_string_key() {
+                    (format!("output_key(sink,{e});"), Step::Buffer)
+                } else {
+                    (
+                        format!("output_number(sink,{e},0);"),
+                        Step::Output(e, output),
+                    )
+                }
             };
             self.expect(")")?;
             if op == "print" {
@@ -1851,7 +1874,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         {
             self.expect(".")?;
             let record = &self.records[&element];
-            let &(offset, width) = record
+            let &(offset, kind) = record
                 .fields
                 .get(self.peek())
                 .ok_or_else(|| self.error(&format!("unknown field of `{element}`")))?;
@@ -1866,7 +1889,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 Box::new(index),
                 record.size,
                 offset,
-                width,
+                kind,
             ));
         }
         if buffer {
@@ -2131,9 +2154,21 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok(value)
     }
     fn expr(&mut self, min: u8) -> Parsed<Expr> {
+        self.expression(min, false)
+    }
+    fn expression(&mut self, min: u8, output: bool) -> Parsed<Expr> {
         self.enter()?;
         let start = self.i;
         let mut lhs = self.atom()?;
+        if lhs.is_string_key() && (!output || self.peek() != ")") {
+            let field = self.tokens[self.i - 1];
+            return Err(Diagnostic::new(
+                "runtime",
+                "expected an integer, found a string key",
+                field.start,
+                field.start + field.text.len(),
+            ));
+        }
         let mut count = 0;
         loop {
             let op = self.peek();
