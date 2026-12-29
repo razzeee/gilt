@@ -15,13 +15,107 @@ fn rounding_changes_the_result_of_a_concrete_contract() {
 #[test]
 fn floats_do_not_inherit_integer_operations_or_payloads() {
     for source in [
-        "fn bad(x: f32) -> f32 { x + 1.0 }",
-        "fn bad(x: f32) -> f32 { -x }",
+        "fn bad(x: f32) -> f32 { x % 1.0 }",
         "fn bad(x: f32) -> Option<float32> { Some(x) }",
         "fn bad(x: u8) -> f32 { convert<f32>(x) }",
     ] {
         let report = gilt::examples(source);
         assert_eq!(report.diagnostics[0].code, "unsupported", "{source}");
+    }
+}
+
+#[test]
+fn each_operation_rounds_to_binary32_before_the_next() {
+    for (expression, bits) in [
+        ("16777216.0 + 1.0", 0x4b800000),
+        ("16777220.0 - 1.0", 0x4b800002),
+        ("4097.0 * 4097.0", 0x4b801000),
+        ("1.0 / 3.0", 0x3eaaaaab),
+        ("16777216.0 + 1.0 - 16777216.0", 0),
+        ("16777220.0 - 1.0 - 16777220.0", 0),
+        ("4097.0 * 4097.0 - 16785408.0", 0),
+        ("1.0 / 3.0 - 0.33333334", 0),
+        ("1e-45 + 1e-45", 2),
+        ("1.17549435e-38 - 1e-45", 0x007fffff),
+        ("1.17549435e-38 * 0.5", 0x00400000),
+        ("4.2038954e-45 / 2.0", 2),
+        ("-0.0 + -0.0", 0x80000000),
+        ("-0.0 - 0.0", 0x80000000),
+        ("0.0 * -1.0", 0x80000000),
+        ("-1e-45 / 2.0", 0x80000000),
+        ("-(1.0 - 1.0)", 0x80000000),
+        ("1.0 / 0.0", 0x7f800000),
+        ("1.0 / -0.0", 0xff800000),
+        ("3.4e38 * 2.0", 0x7f800000),
+    ] {
+        let source = format!("fn sample() -> f32 {{ {expression} }}");
+        let mut program = syntax::parse(&source).unwrap();
+        engine::typecheck(&mut program).unwrap();
+        let actual =
+            engine::execute(&program.functions[0], &mut engine::Env::new(), &program).unwrap();
+        assert_eq!(actual, engine::Value::F32(bits), "{expression}");
+    }
+}
+
+#[test]
+fn a_contract_detects_reassociation_across_a_rounded_sum() {
+    let source = "fn delta(x: f32) -> f32
+        ensures result == (x + 1.0) - x;
+        { (x + 1.0) - x }
+        test halfway { delta(16777216.0) == 0.0 }";
+    assert_eq!(gilt::examples(source).status, "passed");
+    let faulty = source.replace("{ (x + 1.0) - x }", "{ (x - x) + 1.0 }");
+    let report = gilt::examples(&faulty);
+    assert_eq!(report.status, "failed");
+    assert_eq!(report.diagnostics[0].code, "postcondition");
+}
+
+#[test]
+fn classify_readings_and_compare_unordered_values() {
+    let source = "fn read(x: f32) -> f32 { x }
+        fn ratio(x: f32, y: f32) -> f32
+            ensures result.is_nan == (x / y).is_nan;
+        { x / y }
+        fn unordered(x: f32, y: f32) -> bool {
+            x != y && !(x == y || x < y || x <= y || x > y || x >= y)
+        }
+        test nan {
+            ratio(0.0, -0.0).is_nan && !ratio(0.0, 0.0).is_finite &&
+            !ratio(0.0, 0.0).is_infinite &&
+            unordered(ratio(0.0, 0.0), ratio(0.0, 0.0)) &&
+            unordered(1.0, ratio(0.0, 0.0)) && unordered(ratio(0.0, 0.0), 1.0)
+        }
+        test infinity {
+            ratio(1.0, 0.0).is_infinite && ratio(1.0, -0.0).is_infinite &&
+            !ratio(1.0, -0.0).is_finite && !ratio(1.0, 0.0).is_nan &&
+            ratio(1.0, -0.0) < -3.4e38 && ratio(1.0, 0.0) > 3.4e38 &&
+            (ratio(1.0, 0.0) + ratio(1.0, -0.0)).is_nan
+        }
+        test finite {
+            read(1e-45).is_finite && !read(0.0).is_infinite && !read(-0.0).is_nan &&
+            read(-0.0) == 0.0 && read(-0.0) <= 0.0 && read(-0.0) >= 0.0 &&
+            -read(1.0) < 0.0
+        }";
+    for text in [source, &syntax::format(source).unwrap()] {
+        let report = gilt::examples(text);
+        assert_eq!(report.status, "passed", "{report:?}");
+        assert_eq!(report.tests_passed, 3);
+    }
+}
+
+#[test]
+fn float_errors_name_the_operands_or_available_tests() {
+    for (expression, span, expected) in [
+        ("x + 1", "x + 1", ["f32", "int"]),
+        ("x.is_inf", "is_inf", ["f32", "is_infinite"]),
+        ("(1.0 / 0.0).is_nan", "(1.0 / 0.0)", ["precision", "f32"]),
+    ] {
+        let source = format!("fn bad(x: f32) -> bool {{ {expression} }}");
+        let report = gilt::examples(&source);
+        let d = &report.diagnostics[0];
+        assert_eq!(d.code, "type");
+        assert_eq!(&source[d.start..d.end], span);
+        assert!(expected.iter().all(|s| d.message.contains(s)), "{d:?}");
     }
 }
 
@@ -58,8 +152,8 @@ fn decimal_and_boolean_comparisons_flag_both_operands() {
 
 #[test]
 fn samples_cannot_certify_the_full_f32_domain() {
-    let source = "fn read(x: f32) -> f32 requires x == 1.0; { x }
-        test sample { read(1e0) == 1.0 }";
+    let source = "fn read(x: f32) -> f32 requires x.is_finite && x == 1.0; { x + 1.0 }
+        test sample { read(1e0) == 2.0 }";
     let report = gilt::check(source, true);
     assert_eq!(report.status, "failed");
     assert_eq!(report.tests_passed, 1);

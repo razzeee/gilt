@@ -254,11 +254,15 @@ Save this as `reading.gilt` and run `gilt samples reading.gilt`:
 fn read(x: f32) -> f32 { x }
 test halfway { read(16777217.0) == 16777216.0 }
 test next { read(1.6777218e7) == 16777218.0 }
+test rounded_sum { read(16777216.0) + 1.0 - 16777216.0 == 0.0 }
+test missing { (read(0.0) / 0.0).is_nan }
 ```
 
 The first input lies halfway between two binary32 values and rounds to
-the even neighbor. The second input is exactly representable. `read`
-supplies the precision for both comparisons. `gilt fmt` shortens `float32`
+the even neighbor. The second input is exactly representable. The sum
+rounds back to `16777216.0` before subtraction. The last test checks that
+zero divided by zero produces NaN. Use `x.is_finite` to reject both NaN
+and infinity before comparing a reading. `gilt fmt` shortens `float32`
 to `f32`. `gilt check` cannot enumerate every `f32` input.
 
 ## Run Unicode examples

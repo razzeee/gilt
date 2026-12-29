@@ -266,14 +266,16 @@ Use `f32` in pure signatures. `float32` is an alias. Run this with
 
 ```gilt
 fn read(x: f32) -> f32 { x }
-test halfway { read(16777217.0) == 16777216.0 }
+test halfway { read(16777216.0) + 1.0 == 16777216.0 }
+test missing { (read(0.0) / 0.0).is_nan }
 ```
 
-The call supplies the precision. The decimal rounds directly to the even
-binary32 neighbor. Use a decimal point or exponent for `f32` literals.
-The example checks one input. Full-domain enumeration, symbolic proofs,
-floating-point arithmetic, exports and the standalone compiler do not
-support `f32`.
+The call supplies the precision. Use a decimal point or exponent for `f32`
+literals. Each `+`, `-`, `*` and `/` rounds to binary32 with ties to even.
+Division by zero can produce infinity or NaN. Guard comparisons with
+`x.is_finite` or check `x.is_infinite` and `x.is_nan` separately.
+Full-domain enumeration, symbolic proofs, exports and the standalone
+compiler do not support `f32`.
 
 ## Run a named record example
 
