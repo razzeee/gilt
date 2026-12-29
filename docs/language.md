@@ -22,6 +22,15 @@ values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
 arguments must fit their parameters. Compiled targets reject `u16` and `u32`.
+
+Use `convert<T>(value)` to change integer width or signedness. The interpreter
+evaluates `value` once and reports `conversion-range` at the conversion if
+the value falls outside `T`. In contracts, the operand uses mathematical
+integers and the conversion checks the destination range. Neither type
+can be `bool`. An existing generic function named `convert` takes precedence.
+The [packet example](../examples/packet_length.gilt) checks the range before
+it converts. Compiled targets reject integer conversions.
+
 A bounded checked-C backend supports exhaustive native validation for
 finite entry domains. See
 `native-validation.md`. Pure functions have no I/O or mutable ownership.

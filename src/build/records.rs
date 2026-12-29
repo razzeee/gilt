@@ -177,6 +177,7 @@ impl Emitter<'_> {
                 ));
             }
             Kind::Neg(_) => return Err("unsupported signed negation".into()),
+            Kind::Convert(..) => return Err("unsupported integer conversion".into()),
             Kind::Not(a) => {
                 let a = self.expr(a, names)?;
                 self.code.push_str(&format!("*{v} = !*{a};\n"));

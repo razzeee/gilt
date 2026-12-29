@@ -270,6 +270,13 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Compiled targets
 reject `u16` and `u32`.
 
+Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
+`length <= 255` for a `u16` input. A negative signed input also needs a
+lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
+`gilt prove examples/packet_length.gilt` to check the optional byte.
+Conversions check the destination range in contracts too. Compiled targets
+do not support them.
+
 For signed bytes, use `i8` or `int8` with the production compiler.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
