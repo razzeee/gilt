@@ -27,7 +27,7 @@ fn host_review_pins_effects_and_limits_without_claiming_a_proof() {
     assert_eq!(report["io_limits"]["handles"], 2);
     assert_eq!(
         report["review_sha256"],
-        gilt::baseline::hash(&fs::read_to_string(&review).unwrap())
+        gilt::baseline::hash(fs::read_to_string(&review).unwrap())
     );
     for candidate in [
         source.replace("read", "replace"),
