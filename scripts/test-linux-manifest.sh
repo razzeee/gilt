@@ -38,7 +38,7 @@ for target in ("linux_x86_64_direct", "web", "wasm"):
 assert prerequisites["run_web_and_wasm_examples"] == ["node"]
 with tarfile.open(archive) as tar:
     files = manifest["entries"].copy()
-    for driver in ("bootstrap/driver.c", "bootstrap/driver.gilt"):
+    for driver in ("bootstrap/driver.c", "bootstrap/driver.gilt", "bootstrap/projects.gilt"):
         member = f"{archive.name.removesuffix('.tar.gz')}/{driver}"
         assert tar.extractfile(member).read() == pathlib.Path(driver).read_bytes(), driver
     for member in tar:
@@ -64,7 +64,7 @@ chmod 644 "$root/bootstrap/report.gilt"
 mv "$root/bootstrap/response.gilt" "$work/"
 reject "bootstrap/response.gilt: missing"
 mv "$work/response.gilt" "$root/bootstrap/"
-for driver in driver.c driver.gilt; do
+for driver in driver.c driver.gilt projects.gilt; do
     mv "$root/bootstrap/$driver" "$work/"
     reject "bootstrap/$driver: missing"
     mv "$work/$driver" "$root/bootstrap/"
@@ -91,7 +91,7 @@ reject "bootstrap/private-trial.json: unexpected"
 reject_write "bootstrap/private-trial.json: unexpected"
 rm "$root/bootstrap/private-trial.json"
 reject_write "bootstrap/private-trial.json: unexpected"
-for driver in driver.c driver.gilt; do
+for driver in driver.c driver.gilt projects.gilt; do
     cp "$root/bootstrap/$driver" "$work/"
     printf '\n"/proc/self/fd/runner42/gilt"\n' >> "$root/bootstrap/$driver"
     (cd "$work" && tar -czf "$candidate" "$(basename "$root")"/*)
