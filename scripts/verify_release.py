@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tempfile
 
 from linux_manifest import digest
@@ -51,7 +52,7 @@ def verify(args, work):
     for key, value in expected.items():
         if metadata[key] != value:
             raise ValueError(f"{manifest.name}: expected {key} {value}")
-    return digests
+    return digests, metadata
 
 
 def main():
@@ -59,16 +60,31 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("source", type=Path)
     parser.add_argument("--asset", action="append", type=Path, default=[])
+    parser.add_argument("--prefix", type=Path, help="extract under an existing private directory")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--activate", action="store_true", help="select an installed trial")
+    actions.add_argument("--remove", action="store_true", help="remove an inactive trial")
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--root-sha256", required=True)
     for key in ("publisher", "repository", "workflow", "revision", "version", "target"):
         parser.add_argument("--" + key, required=True)
     args = parser.parse_args()
+    if (args.activate or args.remove) and args.prefix is None:
+        parser.error("--activate and --remove require --prefix")
     try:
         with tempfile.TemporaryDirectory() as work:
-            print(json.dumps(verify(args, Path(work)), sort_keys=True))
-    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
+            digests, metadata = verify(args, Path(work))
+        if args.prefix is None:
+            print(json.dumps(digests, sort_keys=True))
+        else:
+            from verify_linux import install
+
+            args.host = args.target
+            args.trial = False
+            install(args, metadata, standalone=True)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError,
+            tarfile.TarError) as error:
         raise SystemExit(f"Release verification failed: {error}")
 
 

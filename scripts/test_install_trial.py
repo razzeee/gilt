@@ -1,0 +1,201 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+import package_trial
+
+
+HERE = Path(__file__).resolve().parent
+HOST = "x86_64-unknown-linux-gnu"
+FIRST = "2026.12.0-alpha.1"
+SECOND = "2026.12.0-alpha.2"
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class TrialInstall(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.home = Path(work.name)
+        self.prefix = self.home / "private prefix"
+        self.prefix.mkdir(mode=0o700)
+        self.active = self.prefix / "gilt"
+        gh = self.home / "gh"
+        gh.write_text('#!/bin/sh\ntest "$4" = --bundle && cat "$5"\n')
+        gh.chmod(0o700)
+        self.env = dict(HOME=str(self.home), PATH=f"{self.home}:{os.defpath}",
+                        TMPDIR=str(self.home))
+        self.source = self.home / "source.tar.gz"
+        self.source.write_bytes(b"fixture")
+
+    def package(self, version, *, minimum="2.17", extra=None, size=None, passed=7):
+        root = self.home / f"gilt-{version}-{HOST}"
+        (root / "examples").mkdir(parents=True)
+        for name in package_trial.FILES:
+            (root / name).write_bytes(b"fixture")
+        for name in ("LICENSE", "examples/transfer.gilt"):
+            (root / name).write_bytes((HERE.parent / name).read_bytes())
+        (root / "gilt").write_text(f"""#!/bin/sh
+case "$1" in
+    --version) echo gilt {version} ;;
+    samples) test -f "$2" && test "$PWD" = "$HOME" && echo 'examples passed: {passed}' ;;
+    caches) echo "$GILT_NATIVE_CACHE"; echo "$GILT_PROOF_CACHE" ;;
+    *) exit 1 ;;
+esac
+""")
+        archive = self.home / (root.name + ".tar.gz")
+        entries = {}
+        with tarfile.open(archive, "w:gz") as tar:
+            for path in root.rglob("*"):
+                name = str(path.relative_to(root))
+                if path.is_dir():
+                    entries[name] = dict(type="directory", mode=0o755, size=0)
+                else:
+                    mode = 0o755 if name in package_trial.TOOLS else 0o644
+                    entries[name] = dict(type="file", mode=mode, size=path.stat().st_size,
+                                         sha256=sha(path))
+                path.chmod(entries[name]["mode"])
+                tar.add(path, f"{root.name}/{name}", recursive=False)
+            if extra:
+                extra.name = f"{root.name}/{extra.name}"
+                tar.addfile(extra)
+        if size:
+            entries["gilt"]["size"] = size
+        manifest = Path(f"{archive}.json")
+        manifest.write_text(json.dumps(dict(
+            name="gilt", route="c", version=version, revision="a" * 40, host=HOST,
+            archive_sha256=sha(archive), entries=entries, runtime=dict(glibc_min=minimum))))
+        subjects = [dict(name=p.name, digest=dict(sha256=sha(p)))
+                    for p in (manifest, archive, self.source)]
+        bundle = self.home / version
+        bundle.write_text(json.dumps([dict(verificationResult=dict(
+            signature=dict(certificate=dict(sourceRepositoryOwnerURI="https://github.com/test")),
+            statement=dict(subject=subjects)))]))
+        return [sys.executable, HERE / "verify_release.py", archive, self.source,
+                "--bundle", bundle, "--root", self.source, "--root-sha256", sha(self.source),
+                "--publisher", "test", "--repository", "test/gilt",
+                "--workflow", ".github/workflows/test.yml", "--revision", "a" * 40,
+                "--version", version, "--target", HOST, "--prefix", self.prefix]
+
+    def invoke(self, command, *args, error=None):
+        result = subprocess.run([*command, *args], env=self.env, capture_output=True, text=True)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_extract_without_selecting(self):
+        command = self.package(FIRST)
+        executable = Path(self.invoke(command))
+        self.assertEqual(executable, self.prefix / f"gilt-{FIRST}-{HOST}/gilt")
+        self.assertEqual(self.invoke([executable], "--version"), f"gilt {FIRST}")
+        self.assertFalse(os.path.lexists(self.active))
+        self.invoke(command, error="already exists")
+
+    def test_select_switch_rollback_and_remove(self):
+        protected = [self.prefix / name for name in ("project.gilt", "contracts.json", "other/gilt")]
+        for path in protected:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(path.name)
+        before = list(map(sha, protected))
+        first, second = self.package(FIRST), self.package(SECOND)
+        self.invoke(first)
+        self.invoke(first, "--activate")
+        installed = Path(self.invoke(second))
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
+        for key in ("GILT_NATIVE_CACHE", "GILT_PROOF_CACHE"):
+            (self.home / key).mkdir()
+            self.env[key] = str(self.home / key)
+        caches = self.invoke([self.active], "caches").splitlines()
+        self.invoke(second, "--activate")
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {SECOND}")
+        other = self.invoke([self.active], "caches").splitlines()
+        self.assertEqual(len(set(caches + other)), 4)
+        for path in caches + other:
+            self.assertTrue(Path(path).is_dir())
+        self.invoke(second, "--remove", error="active version")
+        self.invoke(first, "--activate")
+        self.invoke(second, "--remove")
+        self.assertFalse(installed.parent.exists())
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
+        self.assertEqual(list(map(sha, protected)), before)
+
+    def test_bad_upgrade_keeps_previous_selection(self):
+        first = self.package(FIRST)
+        self.invoke(first)
+        self.invoke(first, "--activate")
+        for i, (options, error) in enumerate([
+            (dict(minimum="999.0"), "requires glibc"),
+            (dict(size=2**62), "insufficient space"),
+            (dict(extra=tarfile.TarInfo("../escape")), "unexpected entry"),
+        ]):
+            self.invoke(self.package(f"2026.12.{i+1}", **options), error=error)
+            self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
+        second = self.package(SECOND, passed=6)
+        installed = Path(self.invoke(second))
+        self.invoke(second, "--activate", error="samples failed")
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
+        external = self.home / "external"
+        external.hardlink_to(installed)
+        self.invoke(second, "--remove", error="installed entry changed")
+        self.assertTrue(installed.exists())
+
+    def test_competing_switch_waits_for_interrupted_activation(self):
+        first, second = self.package(FIRST), self.package(SECOND)
+        self.invoke(first)
+        self.invoke(first, "--activate")
+        self.invoke(second)
+        hook = HERE / "test_install_linux.py"
+
+        def pause(command):
+            process = subprocess.Popen(
+                [sys.executable, "-u", hook, "switch", "pause", *command[1:], "--activate"],
+                env=self.env, stdin=subprocess.PIPE, stderr=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.addCleanup(process.communicate)
+            self.addCleanup(process.kill)
+            return process
+
+        def paused(process):
+            self.assertTrue(select.select([process.stderr], [], [], 10)[0])
+            self.assertEqual(process.stderr.readline(), b"paused\n")
+
+        upgrade = pause(second)
+        paused(upgrade)
+        rollback = pause(first)
+        self.assertFalse(select.select([rollback.stderr], [], [], 0.5)[0])
+        upgrade.kill()
+        upgrade.wait(timeout=10)
+        paused(rollback)
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
+        rollback.communicate(timeout=10)
+        self.assertEqual(rollback.returncode, 0)
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
+        self.invoke(second, "--activate")
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {SECOND}")
+
+    def test_substitution_and_links_never_reach_activation(self):
+        command = self.package(FIRST)
+        archive = command[2]
+        original = archive.read_bytes()
+        archive.write_bytes(original + b"changed")
+        self.invoke(command, error="mismatched attested SHA-256")
+        self.assertEqual(list(self.prefix.iterdir()), [])
+        archive.write_bytes(original)
+        installed = Path(self.invoke(command))
+        examples = installed.parent / "examples"
+        examples.rename(self.home / "outside")
+        examples.symlink_to(self.home / "outside")
+        self.invoke(command, "--activate", error="installed entry changed")
+        self.assertFalse(os.path.lexists(self.active))

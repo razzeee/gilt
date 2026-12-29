@@ -24,6 +24,7 @@ response report projects imperative preview editor rebuild modular driver
 EXTRAS = {"LICENSE", "examples/transfer.gilt", "examples/transfer.contracts.json",
           "examples/eligibility.gilt"}
 RUNTIME = {"runtime.c", "native_io.c", "native_strings.c", "native_strings.h"}
+FILES = TOOLS | EXTRAS | (set(BOOTSTRAP_FILES) - {"native_strings.c", "native_strings.h"})
 INPUTS = (EXTRAS | {"VERSION", "bootstrap/capabilities.json", "skills/gilt-standalone/SKILL.md"}
           | {f"src/{name}" for name in RUNTIME}
           | {f"bootstrap/{name}" for name in BOOTSTRAP_FILES if name not in RUNTIME})
@@ -84,11 +85,10 @@ def check_paths(path):
 
 
 def pack(root, archive):
-    files = TOOLS | EXTRAS | (set(BOOTSTRAP_FILES) - {"native_strings.c", "native_strings.h"})
     entries = {}
     with archive.open("xb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-            for name in sorted(files | {"examples"}):
+            for name in sorted(FILES | {"examples"}):
                 path = root / name
                 member = tarfile.TarInfo(f"{root.name}/{name}")
                 member.mode = 0o755 if name in TOOLS or name == "examples" else 0o644

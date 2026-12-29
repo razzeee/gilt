@@ -68,12 +68,15 @@ the fixture root for a release.
 Keep the files in a private directory. Before extraction or execution, run:
 
 ```sh
-python3 scripts/verify_release.py "$archive" "$source" \
-  --bundle "$bundle" --root "$root" --root-sha256 "$root_sha256" \
-  --publisher "$owner" --repository "$owner/$repo" \
-  --workflow .github/workflows/release.yml --revision "$commit" \
-  --version "$version" --target x86_64-unknown-linux-gnu \
-  --asset inventory.json --asset SHA256SUMS --asset release-notes.md
+trial() {
+  python3 scripts/verify_release.py "$archive" "$source" \
+    --bundle "$bundle" --root "$root" --root-sha256 "$root_sha256" \
+    --publisher "$owner" --repository "$owner/$repo" \
+    --workflow .github/workflows/release.yml --revision "$commit" \
+    --version "$version" --target x86_64-unknown-linux-gnu \
+    --asset inventory.json --asset SHA256SUMS --asset release-notes.md "$@"
+}
+trial
 ```
 
 Use the approved workflow path and list each additional subject with
@@ -95,6 +98,38 @@ The fixture uses a local certificate authority and an OpenSSL timestamp
 over a test signature. The archives contain opaque test bytes. This
 exercise checks the offline decision. Real GitHub signing and verification
 remain pending.
+
+## Install and select a trial
+
+On GNU/Linux x86-64, use the function above with a private directory you
+own. Keep each download and its independent verification inputs for later
+switches. Every operation repeats offline verification.
+
+```sh
+prefix=$(mktemp -d "$HOME/gilt-trials.XXXXXXXX") || exit 1
+compiler=$(trial --prefix "$prefix") || exit 1
+"$compiler" --version
+```
+
+This extracts one version without running it or changing `PATH`. Use the
+printed executable path to try it directly. Leave cache variables unset
+for direct runs. To select it for calls through `"$prefix/gilt"`, run:
+
+```sh
+trial --prefix "$prefix" --activate && "$prefix/gilt" --version
+```
+
+The installer checks installed files and runs the version check and seven
+transfer examples in a temporary directory before replacing the link.
+These examples do not prove the contracts. The launcher separates existing
+`GILT_NATIVE_CACHE` and `GILT_PROOF_CACHE` directories by archive digest.
+
+For a second version, set the download and verification variables for that
+version and reuse the same prefix. Extract it first, then activate it.
+To roll back, restore the previous version's inputs and repeat `--activate`.
+To remove an inactive version, select its inputs and run
+`trial --prefix "$prefix" --remove`. The installer refuses to remove the
+active version or a directory with changed or extra files.
 
 ## Reference checks
 

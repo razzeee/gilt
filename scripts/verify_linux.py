@@ -56,21 +56,24 @@ def check_installed(destination, entries, runner, script):
         raise ValueError(f"{destination}: expected installed directory")
     for name, entry in sorted(entries.items()):
         path = destination / name
-        mode = path.lstat().st_mode
-        kind = stat.S_ISDIR if name == "bootstrap" else stat.S_ISREG
+        info = path.lstat()
+        mode = info.st_mode
+        kind = stat.S_ISDIR if entry["type"] == "directory" else stat.S_ISREG
         if (not kind(mode) or stat.S_IMODE(mode) != entry["mode"]
-                or (name != "bootstrap" and digest(path) != entry["sha256"])):
+                or (stat.S_ISREG(mode) and (info.st_nlink != 1 or digest(path) != entry["sha256"]))):
             raise ValueError(f"{path}: installed entry changed")
-    for directory in (destination, destination / "bootstrap"):
+    directories = [destination / name for name, entry in entries.items()
+                   if entry["type"] == "directory"]
+    for directory in [destination, *directories]:
         for path in directory.iterdir():
             if path == runner and path.lstat().st_mode == (stat.S_IFREG | 0o700):
-                if path.read_bytes() == script:
+                if path.lstat().st_nlink == 1 and path.read_bytes() == script:
                     continue
             if path.relative_to(destination).as_posix() not in entries:
                 raise ValueError(f"{path}: unexpected installed entry")
 
 
-def manage(args, manifest, destination):
+def manage(args, manifest, destination, standalone):
     import fcntl
 
     active = args.prefix / "gilt"
@@ -96,12 +99,15 @@ def manage(args, manifest, destination):
             staged = Path(work).resolve() / runner.name
             staged.write_bytes(script)
             staged.chmod(0o700)
-            shutil.copyfile(destination / "unions.gilt", staged.parent / "unions.gilt")
+            sample = Path("examples/transfer.gilt" if standalone else "unions.gilt")
+            shutil.copyfile(destination / sample, staged.parent / sample.name)
             env = {"HOME": staged.parent, "TMPDIR": staged.parent, "PATH": os.defpath, "LC_ALL": "C"}
             check_version(staged, manifest["version"], cwd=work, env=env)
-            result = subprocess.run([staged, "samples", "unions.gilt"], cwd=work, env=env,
+            result = subprocess.run([staged, "samples", sample.name], cwd=work, env=env,
                                     capture_output=True, text=True)
-            if result.returncode or not re.search(r"\b1 tests passed\b", result.stdout):
+            passed = (result.stdout.strip() == "examples passed: 7" if standalone
+                      else re.search(r"\b1 tests passed\b", result.stdout))
+            if result.returncode or not passed:
                 raise ValueError(f"gilt samples failed: {result.stderr or result.stdout}")
             if not os.path.lexists(runner):
                 rename_new(staged, runner)
@@ -132,7 +138,7 @@ def build_trial(root):
     return driver
 
 
-def install(args, manifest):
+def install(args, manifest, *, standalone=False):
     from linux_manifest import PACKAGE_FILES, check_archive, digest
 
     if (args.host != "x86_64-unknown-linux-gnu" or platform.system() != "Linux"
@@ -155,20 +161,26 @@ def install(args, manifest):
     if not (args.activate or args.remove) and os.path.lexists(destination):
         raise ValueError(f"{destination}: already exists")
     entries = manifest["entries"]
-    expected = PACKAGE_FILES | {"bootstrap"}
+    if standalone:
+        from package_trial import FILES, TOOLS
+
+        directory, files, tools = "examples", FILES, TOOLS
+    else:
+        directory, files, tools = "bootstrap", PACKAGE_FILES, {"bootstrap/gilt", "gilt"}
+    expected = files | {directory}
     for path in entries.keys() - expected:
         raise ValueError(f"{path}: unexpected entry")
     for path in expected - entries.keys():
         raise ValueError(f"{path}: missing entry")
     required = args.archive.stat().st_size
     for path, entry in entries.items():
-        mode = 0o755 if path in {"bootstrap", "bootstrap/gilt", "gilt"} else 0o644
-        kind = "directory" if path == "bootstrap" else "file"
+        mode = 0o755 if path in tools or path == directory else 0o644
+        kind = "directory" if path == directory else "file"
         if entry["type"] != kind or entry["mode"] != mode or entry["size"] < 0:
             raise ValueError(f"{path}: invalid type, permissions or size")
         required += entry["size"]
     if args.activate or args.remove:
-        return manage(args, manifest, destination)
+        return manage(args, manifest, destination, standalone)
     if shutil.disk_usage(args.prefix).free < required:
         raise ValueError(f"{args.prefix}: insufficient space, need at least {required} bytes")
     with tempfile.TemporaryDirectory(dir=args.prefix) as work:
@@ -178,8 +190,8 @@ def install(args, manifest):
             raise ValueError(f"{archive.name}: archive_sha256 mismatch")
         root = Path(work).resolve() / name
         check_archive(archive, root, entries)
-        (root / "bootstrap").mkdir(parents=True)
-        (root / "bootstrap").chmod(0o755)
+        (root / directory).mkdir(parents=True)
+        (root / directory).chmod(0o755)
         with tarfile.open(archive, "r:gz") as package:
             for member in package:
                 if member.isdir():
@@ -189,7 +201,8 @@ def install(args, manifest):
                 with package.extractfile(member) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output)
                 target.chmod(entries[path]["mode"])
-        check_version(root / "gilt", manifest["version"])
+        if not standalone:
+            check_version(root / "gilt", manifest["version"])
         executable = build_trial(root) if args.trial else "gilt"
         rename_new(root, destination)
     print(destination / executable)
