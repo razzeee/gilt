@@ -6994,40 +6994,101 @@ test uint64 {boolean(byte(2)<3)}"""
             env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}")
         return dict(env, MARKER=str(marker))
 
-    def test_hash_dependency_refusals(self):
-        _, baseline, producer, _, proof = self.boolean_certificate()
-        certificate = self.work / "proof.json"
-        certificate.write_text(json.dumps(proof))
+    def hash_refusal_env(self):
         shim = self.work / "path.so"
         run(os.getenv("CC", "gcc"), "-shared", "-fPIC", "-x", "c", "-", "-o", shim,
             input='#include <stdio.h>\n#include <stdlib.h>\n'
                   'size_t confstr(int key, char *buf, size_t n) { return snprintf(buf, n, "%s", getenv("PATH")) + 1; }',
             check=True)
-        env = dict(self.refusal_env(), GILT_REPLAY_PRODUCER_SHA256=producer,
-                   PATH=str(self.work), LD_PRELOAD=str(shim), GILT_Z3=shutil.which(os.getenv("GILT_Z3", "z3")))
+        return dict(self.refusal_env(), PATH=str(self.work), LD_PRELOAD=str(shim),
+                    GILT_Z3=shutil.which(os.getenv("GILT_Z3", "z3")))
+
+    def test_build_source_proof_hash_failures(self):
+        source, baseline, _, _, _ = self.boolean_certificate()
+        self.source.write_text(source.replace("{ !x }", "{ x }"))
+        env = self.hash_refusal_env()
+        unknown = self.work / "unknown"
+        unknown.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                           '/bin/cat >/dev/null\nprintf "sat\\nunknown\\n"\n')
+        unknown.chmod(0o700)
+        for exit_code, code in [(None, "missing-dependency"), (124, "proof-incomplete"), (1, "incomplete")]:
+            if exit_code:
+                write_exit_tool(self.work / "sha256sum", exit_code)
+            for solver in (env["GILT_Z3"], str(unknown)):
+                with self.subTest(solver=solver, code=code):
+                    result = run(self.tool, "build", self.source, "--baseline", baseline, "--backend", "direct",
+                                 "--out", self.out, "--json", env=dict(env, GILT_Z3=solver))
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], "incomplete", report)
+                    self.assertEqual(report["source_proof"]["status"], "incomplete")
+                    self.assertEqual(report["certificate_replay"], "not-run")
+                    issue, = report["source_proof"]["diagnostics"]
+                    self.assertEqual(issue["code"], code)
+                    self.assertIn("sha256sum", issue["message"])
+                    self.assertFalse(self.out.exists())
+
+    def test_replay_hash_failures(self):
+        _, baseline, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        certificate.write_text(json.dumps(proof))
+        env = dict(self.hash_refusal_env(), GILT_REPLAY_PRODUCER_SHA256=producer)
         replay = ("obligation", self.source, "--function", "flip", "--baseline", baseline, "--replay", certificate)
-        for code in ("missing-dependency", "proof-incomplete"):
-            if code == "proof-incomplete":
-                write_exit_tool(self.work / "sha256sum", 124)
-            for args, status in [(replay, 1), (("prove", self.source), 2),
-                                 (("build", self.source, "--baseline", baseline, "--backend", "direct", "--out", self.out), 2)]:
+        build = ("build", self.source, "--baseline", baseline, "--require-replay", certificate, "--out", self.out)
+        for exit_code, status, code in [(None, "incomplete", "missing-dependency"),
+                                        (124, "incomplete", "proof-incomplete"), (1, "failed", None)]:
+            if exit_code:
+                write_exit_tool(self.work / "sha256sum", exit_code)
+            for args in (replay, build):
                 with self.subTest(args=args, code=code):
                     result = run(self.tool, *args, "--json", env=env)
-                    self.assertEqual(result.returncode, status, result)
+                    self.assertEqual(result.returncode, 1, result)
                     report = json.loads(result.stdout)
-                    self.assertEqual(report["status"], "incomplete")
-                    if args == replay:
-                        self.assertEqual(report["certificate_replay"], "failed")
-                        self.assertEqual(report["code"], code)
-                        self.assertIn("sha256sum", report["error"])
-                        human = run(self.tool, *args, env=env)
-                        self.assertEqual(human.returncode, 1, human)
-                        self.assertIn(f"incomplete [{code}]", human.stderr)
-                    elif args[0] == "build":
+                    if args == build:
+                        self.assertEqual(report["status"], status)
                         self.assertEqual(report["source_proof"]["status"], "passed")
+                        self.assertEqual(report["certificate_replay"], "failed")
+                        self.assertNotIn("code", report)
+                        report = report["replay"]
+                    self.assertEqual(report["status"], status)
+                    self.assertEqual(report["certificate_replay"], "failed")
+                    if code:
                         self.assertEqual(report["code"], code)
                         self.assertIn("sha256sum", report["error"])
                     else:
+                        self.assertNotIn("code", report)
+                        self.assertIn("cannot read or check replay inputs", report["error"])
+                    if args == replay and code:
+                        human = run(self.tool, *args, env=env)
+                        self.assertEqual(human.returncode, 1, human)
+                        self.assertIn(f"incomplete [{code}]", human.stderr)
+                    self.assertFalse(self.out.exists())
+
+    def test_hash_dependency_refusals(self):
+        _, baseline, _, _, _ = self.boolean_certificate()
+        env = self.hash_refusal_env()
+        build = ("build", self.source, "--baseline", baseline, "--backend", "direct", "--out", self.out)
+        for exit_code, code in [(None, "missing-dependency"), (124, "proof-incomplete"), (1, "incomplete")]:
+            if exit_code:
+                write_exit_tool(self.work / "sha256sum", exit_code)
+            for args in (("prove", self.source), build):
+                with self.subTest(args=args, code=code):
+                    result = run(self.tool, *args, "--json", env=env)
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    if args == build:
+                        self.assertEqual(report["source_proof"]["status"], "passed")
+                        self.assertEqual(report["certificate_replay"], "not-run")
+                        if exit_code == 1:
+                            self.assertEqual(report["status"], "failed")
+                            self.assertNotIn("code", report)
+                            self.assertIn("cannot hash build artifacts", report["error"])
+                        else:
+                            self.assertEqual(report["status"], "incomplete")
+                            self.assertEqual(report["code"], code)
+                            self.assertIn("sha256sum", report["error"])
+                    else:
+                        self.assertEqual(report["status"], "incomplete")
                         issue, = report["diagnostics"]
                         self.assertEqual(issue["code"], code)
                         self.assertIn("sha256sum", issue["message"])
