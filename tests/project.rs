@@ -776,24 +776,100 @@ fn signed_temperature_preserves_negative_fields_and_payloads() {
 }
 
 #[test]
+fn signed_ranges_require_proof_for_wide_inputs_and_replay_both_endpoints() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    for (bits, min, max, total) in [
+        (
+            32,
+            i64::from(i32::MIN),
+            i64::from(i32::MAX),
+            serde_json::json!(usize::try_from(4294967296_u64).ok()),
+        ),
+        (64, i64::MIN, i64::MAX, Value::Null),
+    ] {
+        let source = format!(
+            "fn flip(x: int{bits}) -> i{bits}
+            ensures result == (if x == {min} {{ x }} else {{ -x }});
+            {{ if x == {min} {{ x }} else {{ -x }} }}
+            test limits {{ flip({min}) == {min} && flip({max}) == -{max} }}"
+        );
+        fs::write(&file, &source).unwrap();
+        run(dir, "samples src/main.gilt", 0);
+        let report = json(dir, "exhaustive", 3);
+        assert_stream(dir, "exhaustive", 3, &report);
+        assert_eq!(report["status"], "incomplete");
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["phase"] == "exhaustive"
+                    && r.get("total_inputs") == Some(&total)
+                    && r["admitted_inputs"] == 0),
+            "{report}"
+        );
+        for mode in ["", "--modular"] {
+            run(dir, &format!("prove src/main.gilt {mode} --json"), 0);
+        }
+        for (endpoint, expr) in [(min, "-x"), (max, "x + 1")] {
+            let faulty = format!("fn fail(x: i{bits}) -> int{bits} {{ {expr} }}");
+            fs::write(&file, &faulty).unwrap();
+            let report: Value =
+                serde_json::from_str(&run(dir, "prove src/main.gilt --json", 1)).unwrap();
+            let error = &report["diagnostics"][0];
+            assert_eq!(error["code"], "arithmetic", "{report}");
+            assert_eq!(error["counterexample"]["x"].as_i64(), Some(endpoint));
+            assert_eq!(report["functions"][0]["counterexample_replayed"], true);
+            assert_eq!(error["start"], faulty.find(expr).unwrap());
+            assert_eq!(error["end"], faulty.find(expr).unwrap() + expr.len());
+            let project_report = json(dir, "--cli-version 2 prove", 1);
+            assert_stream(dir, "--cli-version 2 prove", 1, &project_report);
+            let rows = project_report["results"].as_array().unwrap();
+            let diagnostic =
+                &rows.iter().find(|r| r["phase"] == "diagnostic").unwrap()["diagnostic"];
+            assert_eq!(diagnostic["counterexample"]["x"], endpoint.to_string());
+            assert!(run(dir, "--cli-version 2 prove", 1).contains(&endpoint.to_string()));
+        }
+    }
+}
+
+#[test]
 fn signed_temperature_rejects_unsupported_targets() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
-    let source = "fn read(x: int8) -> i8 { x } test cold { read(-128) == -128 }";
-    fs::write(dir.join("read.gilt"), source).unwrap();
-    run(dir, "test read.gilt", 0);
-    fs::write(dir.join("reviewed.gilt"), "fn read(x: i8) -> i8 { x }").unwrap();
-    for args in [
-        "build read.gilt --baseline reviewed.gilt --target native --out app",
-        "build read.gilt --baseline reviewed.gilt --target web --out app",
-        "build read.gilt --baseline reviewed.gilt --target wasm --out app",
-    ] {
-        let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
-        let error = &report["diagnostics"][0];
-        assert_eq!(error["code"], "unsupported", "{report}");
-        assert_eq!(error["start"], source.find("int8").unwrap());
-        assert_eq!(error["end"], source.find("int8").unwrap() + 4);
-        assert!(!dir.join("app").exists());
+    for bits in [8, 16, 32, 64] {
+        let ty = format!("int{bits}");
+        let source =
+            format!("fn read(x: {ty}) -> i{bits} {{ x }} test cold {{ read(-128) == -128 }}");
+        fs::write(dir.join("read.gilt"), &source).unwrap();
+        run(
+            dir,
+            if bits <= 16 {
+                "test read.gilt"
+            } else {
+                "samples read.gilt"
+            },
+            0,
+        );
+        fs::write(
+            dir.join("reviewed.gilt"),
+            format!("fn read(x: i{bits}) -> i{bits} {{ x }}"),
+        )
+        .unwrap();
+        for args in [
+            "build read.gilt --baseline reviewed.gilt --target native --out app",
+            "build read.gilt --baseline reviewed.gilt --target web --out app",
+            "build read.gilt --baseline reviewed.gilt --target wasm --out app",
+        ] {
+            let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
+            let error = &report["diagnostics"][0];
+            assert_eq!(error["code"], "unsupported", "{report}");
+            assert_eq!(error["start"], source.find(&ty).unwrap());
+            assert_eq!(error["end"], source.find(&ty).unwrap() + ty.len());
+            assert!(!dir.join("app").exists());
+        }
     }
 }
 
