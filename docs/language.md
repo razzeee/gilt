@@ -523,8 +523,12 @@ addition valid.
 Contract numbers are arbitrary-precision signed integers. Parameters and returned
 values are lifted into that mathematical domain. For example, two `u64` balances
 may sum to more than `u64::MAX` in a conservation specification. This does not
-permit executable arithmetic to overflow. Division truncates toward zero and
-remainder has the dividend's sign, in both interpreter and SMT translation.
+permit executable arithmetic to overflow.
+
+Division truncates toward zero. A nonzero remainder has the dividend's sign.
+For example, `-7 / 3` yields `-2` and `-7 % 3` yields `-1`. In an `i8`
+body, `-128 / -1` overflows, but `-128 % -1` yields zero. In a contract,
+`-128 / -1` yields `128`.
 
 Calls inside specifications execute the callee's checked body and enforce its
 parameter ranges and contracts. Specification arithmetic in call arguments is
