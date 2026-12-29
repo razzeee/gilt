@@ -1030,7 +1030,9 @@ project_check() {
             fi
         else
             [ "$?" = 2 ] || check_finish 3 "cannot check $id"
-            pure "$tmp/input" "$tmp/events" diagnose > "$tmp/trace" 2>/dev/null || :
+            diagnostic=diagnose
+            if [ "$cmd" = test ]; then diagnostic=diagnose-file; fi
+            pure "$tmp/input" "$tmp/events" "$diagnostic" > "$tmp/trace" 2>/dev/null || :
             if [ "$token_bytes" != 0 ]; then
                 "$root/response" last "$tmp/trace" > "$tmp/location"
                 if read -r start end reason < "$tmp/location" && [ "$reason" = "token storage exhausted" ]; then

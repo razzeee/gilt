@@ -129,6 +129,8 @@ SOURCE = """fn identity(x: u8) -> u8
 {
     if x == 255 { 0 } else { x }
 }
+
+test typical { identity(7) == 7 }
 """
 CHECKS = {
     "check boundary.gilt --edition 1 --json": (0, {
@@ -151,6 +153,7 @@ CHECKS = {
         }],
     }),
 }
+CHECKS["test boundary.gilt --json"] = (1, dict(CHECKS["check boundary.gilt --json"][1], tests_passed=1))
 
 
 def observe(tool, command, expected_exit, expected_json):

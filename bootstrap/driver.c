@@ -460,7 +460,7 @@ int main(int argc, char **argv) {
             code = fd < 0 || (regular && (fstat(fd, &st) || !S_ISREG(st.st_mode))) ||
                    copy(fd, files[0]) ? 2 : 0;
             if (fd >= 0) close(fd);
-            if (!code && regular) {
+            if (!code) {
                 if (fstat(files[0], &st)) code = 2;
                 else snprintf(bytes, sizeof bytes, "%lld", (long long)st.st_size);
             }

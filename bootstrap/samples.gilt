@@ -115,14 +115,16 @@ program {
         if arg_is(3,"project") { budget = arg(8); } else { budget = arg(4); }
     }
     let data[];
-    if exhaustive {
+    let project = arg_is(3,"project");
+    if exhaustive || project {
         let size = 0;
         lines(1) {
             let i = 0;
             while i < length { data[size] = byte(i); size = size+1; i = i+1; }
             data[size] = 10; size = size+1;
         }
-        if file_tests {
+        if project { targets_count = 0; }
+        if project || file_tests {
             let j = 0;
             while j < count { targets[targets_count+j] = tests[j]; j = j+1; }
             count = targets_count+count;
@@ -130,7 +132,7 @@ program {
         stack[0] = nodes;
         child[nodes] = nodes+1;
     }
-    if confirm == 0 && exhaustive == 0 && count {
+    if confirm == 0 && exhaustive == 0 && project == 0 && count {
         let index = 0;
         let size = 0;
         let base = 0;
@@ -183,7 +185,7 @@ program {
         }
         assert(p == stop_at);
     }
-    let project = arg_is(3,"project");
+    let included[];
     let name[];
     let prefix = 0;
     if project {
@@ -215,7 +217,7 @@ program {
         let test = tests[passed];
         let selected = 1;
         let enumerate = exhaustive && passed < targets_count;
-        let named = file_tests && passed >= targets_count;
+        let named = (project || file_tests) && passed >= targets_count;
         if exhaustive { test = targets[passed]; }
         if enumerate {
             degree[nodes] = degree[test];
@@ -293,7 +295,7 @@ program {
                         value[n] = value[r]; tag[n] = tag[r];
                     } else {
                         ok = value[r] || excluded;
-                        if exhaustive && ok == 0 {
+                        if (exhaustive || project) && ok == 0 {
                             issues[test] = 3+(k <= body[n]);
                             location[test] = r;
                             if named && k <= body[n] && stepped[n] == 0 {
@@ -542,7 +544,7 @@ program {
                     }
                 }
             }
-            if exhaustive && ok == 0 && issues[test] == 0 {
+            if (exhaustive || project) && ok == 0 && issues[test] == 0 {
                 issues[test] = 5;
                 if degree[n] == 2 {
                     lhs[test] = value[a];
@@ -558,54 +560,7 @@ program {
                 depth = depth+1;
             } else { if done { depth = depth-1; } }
         }
-        if project {
-            if selected == 0 { print("filtered"); } else {
-                if arg_is(7,"list") { print("listed"); } else {
-                    if ok && value[test] {
-                        if arg_is(7,"show") { print("shown"); } else { print("success"); }
-                    } else { print("failure"); }
-                }
-            }
-            let i = 0;
-            while i < length_id { emit(name[i]); i = i+1; }
-            emit(10);
-            if selected && arg_is(7,"show") && ok && value[test] {
-                let rows = 1;
-                let base = 0;
-                lines(1) {
-                    if base+length >= lo[test] && base+length < hi[test] { rows = rows+1; }
-                    base = base+length+1;
-                }
-                print(rows);
-                base = 0;
-                lines(1) {
-                    i = base;
-                    if i < lo[test] { i = lo[test]; }
-                    while i < hi[test] && i < base+length { emit(byte(i-base)); i = i+1; }
-                    if i == base+length && i < hi[test] { emit(10); }
-                    base = base+length+1;
-                }
-                emit(10);
-            }
-            if selected && arg_is(7,"list") == 0 && (ok == 0 || value[test] == 0) {
-                let line = 1;
-                let column = 1;
-                let base = 0;
-                lines(1) {
-                    if base+length < lo[test] { line = line+1; }
-                    else {
-                        i = 0;
-                        while base+i < lo[test] {
-                            if byte(i) < 128 || byte(i) >= 192 { column = column+1; }
-                            i = i+1;
-                        }
-                    }
-                    base = base+length+1;
-                }
-                write(lo[test]); write(" "); write(hi[test]); write(" ");
-                write(line); write(" "); write(column); write(" "); print(ok);
-            }
-        }
+        if project { included[test] = selected; }
         if confirm {
             assert(ok == 0 && failure);
             write(lo[failure]); write(" "); print(hi[failure]);
@@ -618,7 +573,7 @@ program {
             assert(0);
         }
         iteration = iteration+1;
-        if named && ok {
+        if named && ok && selected && (project == 0 || arg_is(7,"list") == 0) {
             if value[test] { tests_passed = tests_passed+1; }
             else { issues[test] = 6; location[test] = test; }
         }
@@ -640,9 +595,9 @@ program {
         }
     }
     if project == 0 && frame == 0 { write("examples passed: "); print(passed); }
-    if exhaustive {
-        let json = arg(5);
-        print(failures != 0);
+    if exhaustive || project {
+        let json = 0;
+        if exhaustive { json = arg(5); print(failures != 0); }
         if json {
             write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
             emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("exhaustive-verification"); emit(34);
@@ -674,14 +629,60 @@ program {
         while j < count {
             let id = targets[j];
             let issue = issues[id];
+            if project {
+                if included[id] == 0 { print("filtered"); } else {
+                    if arg_is(7,"list") { print("listed"); } else {
+                        if issue { print("failure"); } else {
+                            if arg_is(7,"show") { print("shown"); } else { print("success"); }
+                        }
+                    }
+                }
+                let i = 0;
+                while i < prefix { emit(name[i]); i = i+1; }
+                i = start[id];
+                while i < stop[id] { emit(data[i]); i = i+1; }
+                emit(10);
+                if included[id] && arg_is(7,"show") && issue == 0 {
+                    let rows = 1;
+                    i = lo[id];
+                    while i < hi[id] { if data[i] == 10 { rows = rows+1; } i = i+1; }
+                    print(rows);
+                    i = lo[id];
+                    while i < hi[id] { emit(data[i]); i = i+1; }
+                    emit(10);
+                }
+            }
             if issue {
                 let r = location[id];
+                let line = 1;
+                let column = 1;
+                let base = 0;
+                let g = guard[id];
+                let selected = g+1+(condition[id] == 0);
+                if json == 0 {
+                    let i = 0;
+                    while i < lo[r] {
+                        if data[i] == 10 { line = line+1; column = 1; base = i+1; }
+                        else { if data[i] < 128 || data[i] >= 192 { column = column+1; } }
+                        i = i+1;
+                    }
+                }
+                if project {
+                    write(lo[r]); write(" "); write(hi[r]); write(" ");
+                    write(line); write(" "); write(column); write(" "); write(issue == 6); write(" ");
+                    write(g != 0); write(" ");
+                    if g {
+                        write(lo[g]); write(" "); write(hi[g]); write(" "); write(condition[id]); write(" ");
+                        write(lo[selected]); write(" "); write(hi[selected]); write(" ");
+                        write(boolean[owner[r]]); write(" "); write(result[id]); write(" ");
+                    }
+                }
                 if json {
                     if emitted { write(","); }
                     write("{"); emit(34); write("start"); emit(34); write(":"); write(lo[r]);
                     write(","); emit(34); write("end"); emit(34); write(":"); write(hi[r]);
                     write(","); emit(34); write("code"); emit(34); write(":"); emit(34);
-                } else { write("error["); }
+                } else { if exhaustive { write("error["); } }
                 emitted = 1;
                 if issue == 1 {
                     if unsupported[id] { write("unsupported-domain"); } else { write("verification-limit"); }
@@ -691,12 +692,14 @@ program {
                 if issue == 4 { write("precondition"); }
                 if issue == 5 { write("arithmetic"); }
                 if issue == 6 { write("test-failed"); }
-                if json { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); } else { write("]: "); }
-                if j >= targets_count {
+                if json { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); }
+                else { if project { write(" "); } else { write("]: "); } }
+                if j >= targets_count && (exhaustive || issue == 6) {
                     write("test `");
                     let i = start[id];
                     while i < stop[id] { emit(data[i]); i = i+1; }
-                    if issue == 6 { write("` failed"); } else { write("`: "); }
+                    if project { write("` expected true, got false"); }
+                    else { if issue == 6 { write("` failed"); } else { write("`: "); } }
                 }
                 if issue == 3 { write("postcondition of "); }
                 let call = failed_call[id];
@@ -733,9 +736,9 @@ program {
                     if call { write(" violates its precondition"); }
                     else { if issue > 2 { write(" does not hold"); } }
                 }
-                if json { emit(34); } else { write(" at bytes "); write(lo[r]); write(".."); write(hi[r]); }
+                if json { emit(34); } else { emit(10); }
                 if issue > 2 && j < targets_count {
-                    if json { write(","); emit(34); write("counterexample"); emit(34); write(":{"); } else { write(" for {"); }
+                    if json { write(","); emit(34); write("counterexample"); emit(34); write(":{"); } else { write("  counterexample: {"); }
                     let p = operand[id];
                     while p < operand[id]+degree[id] {
                         if p > operand[id] { write(","); }
@@ -749,9 +752,40 @@ program {
                         p = p+1;
                     }
                     write("}");
-                    if json && guard[id] {
-                        let g = guard[id];
-                        let selected = g+1+(condition[id] == 0);
+                    if json == 0 { emit(10); }
+                }
+                if json == 0 {
+                    if exhaustive {
+                        write(" --> ");
+                        let field = 0;
+                        lines(6) {
+                            if field >= 2 {
+                                let i = 0;
+                                while i < length { emit(byte(i)); i = i+1; }
+                            }
+                            field = field+1;
+                        }
+                        write(":"); write(line); write(":"); print(column);
+                    }
+                    write(line); write(" | ");
+                    let i = base;
+                    while data[i] != 10 && data[i] != 13 {
+                        if data[i] < 32 && data[i] != 9 { emit(63); } else { emit(data[i]); }
+                        i = i+1;
+                    }
+                    emit(10);
+                    while line { emit(32); line = line/10; }
+                    write(" | ");
+                    i = base;
+                    while i < lo[r] {
+                        if data[i] == 9 { emit(9); } else { if data[i] < 128 || data[i] >= 192 { emit(32); } }
+                        i = i+1;
+                    }
+                    while i < hi[r] && data[i] != 10 && data[i] != 13 { emit(94); i = i+1; }
+                    emit(10);
+                }
+                if exhaustive && g {
+                    if json {
                         write(","); emit(34); write("branch"); emit(34); write(":{");
                         emit(34); write("guard"); emit(34); write(":{");
                         emit(34); write("start"); emit(34); write(":"); write(lo[g]);
@@ -762,13 +796,17 @@ program {
                         emit(34); write("start"); emit(34); write(":"); write(lo[selected]);
                         write(","); emit(34); write("end"); emit(34); write(":"); write(hi[selected]); write("},");
                         emit(34); write("result"); emit(34); write(":");
-                        if boolean[owner[r]] {
-                            if result[id] { write("true"); } else { write("false"); }
-                        } else { write(result[id]); }
-                        write("}");
+                    } else {
+                        write("  guard "); write(lo[g]); write(".."); write(hi[g]); write(" was ");
+                        if condition[id] { write("true"); } else { write("false"); }
+                        write("; branch "); write(lo[selected]); write(".."); write(hi[selected]); write(" returned ");
                     }
+                    if boolean[owner[r]] {
+                        if result[id] { write("true"); } else { write("false"); }
+                    } else { write(result[id]); }
+                    if json { write("}"); } else { emit(10); }
                 }
-                if json { write("}"); } else { emit(10); }
+                if json { write("}"); }
             }
             j = j+1;
         }
@@ -776,7 +814,9 @@ program {
             write("],"); emit(34); write("tests_passed"); emit(34); write(":"); write(tests_passed); write(",");
             emit(34); write("status"); emit(34); write(":"); emit(34);
         }
-        if failures { write("failed"); } else { write("passed"); }
-        if json { emit(34); print("}"); } else { write("; "); write(tests_passed); print(" tests passed"); }
+        if exhaustive {
+            if failures { write("failed"); } else { write("passed"); }
+            if json { emit(34); print("}"); } else { write("; "); write(tests_passed); print(" tests passed"); }
+        }
     }
 }

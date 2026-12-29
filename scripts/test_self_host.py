@@ -2103,12 +2103,90 @@ process.on('beforeExit', () => {
                                  (start, start + len("result == x"), {"x": 255}))
                 text = run(tool, "test", path, cwd=self.work, env=env)
                 self.assertEqual(text.returncode, 1)
-                self.assertIn(f'at bytes {start}..{start + 11} for {{"x":255}}', text.stdout)
+                self.assertIn('  counterexample: {"x":255}\n', text.stdout)
+                self.assertIn(f" --> {path}:1:{start+1}\n", text.stdout)
+                self.assertIn(f"  | {' '*start}^^^^^^^^^^^\n", text.stdout)
                 self.assertTrue(text.stdout.endswith("failed; 1 tests passed\n"))
                 path.write_text(source.replace("BODY", "x"))
                 repaired = run(tool, "test", path, cwd=self.work, env=env, check=True)
                 self.assertEqual(repaired.stdout, "identity: verified (256 admitted inputs / 256 total)\n"
                                  "passed; 1 tests passed\n")
+
+    def test_exhaustive_invalid_file(self):
+        for expression, code, message in [
+                ("", "syntax", "expected expression"),
+                ("1", "type", "expression does not match its required type")]:
+            with self.subTest(expression=expression):
+                source = f"test bad {{ {expression}}}"
+                self.source.write_text(source)
+                command = (self.tool, "test", self.source.name)
+                result = run(*command, "--json", cwd=self.work)
+                self.assertEqual((result.returncode, result.stderr), (1, ""))
+                self.assertEqual(json.loads(result.stdout), {
+                    "schema_version": 1, "evidence_kind": "exhaustive-verification",
+                    "status": "failed", "functions": [], "tests_passed": 0,
+                    "diagnostics": [{"code": code, "message": message, "start": 11, "end": 12}]})
+                text = run(*command, cwd=self.work)
+                self.assertEqual((text.returncode, text.stderr), (1, ""))
+                self.assertEqual(text.stdout, f"error[{code}]: {message}\n --> {self.source.name}:1:12\n"
+                                 f"1 | {source}\n  |            ^\nfailed; 0 tests passed\n")
+                for tool in (self.tool, self.tool.with_name("gilt-driver")):
+                    stream = run(tool, "test", self.source.name, "--jsonl", cwd=self.work)
+                    self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                    events = list(map(json.loads, stream.stdout.splitlines()))
+                    self.assertEqual(events[0]["result"]["diagnostic"], {
+                        "code": code, "message": message, "start": 11, "end": 12, "counterexample": None})
+                    self.assertEqual(events[-1]["exit"], 1)
+
+    def test_exhaustive_file_error_spans(self):
+        for source, code, message, start, end in [
+                ("test bad { true", "syntax", "expected `}`", 15, 15),
+                ("test bad { @ }", "syntax", "unexpected character", 11, 12),
+                ("test bad { missing }", "name", "unknown variable `missing`", 11, 18),
+                ("test bad { true + 1 == 0 }", "type",
+                 "incompatible expression types (no implicit integer-width conversions)", 11, 19)]:
+            with self.subTest(source=source):
+                self.source.write_text(source)
+                result = run(self.tool, "test", self.source, "--json", cwd=self.work)
+                self.assertEqual((result.returncode, result.stderr), (1, ""))
+                self.assertEqual(json.loads(result.stdout)["diagnostics"], [
+                    {"code": code, "message": message, "start": start, "end": end}])
+        self.source.write_text("test valid { true }")
+        limited = run(self.tool, "test", self.source, "--json", cwd=self.work,
+                      env=dict(os.environ, GILT_TOKEN_BYTES="1"))
+        self.assertEqual((limited.returncode, limited.stdout), (2, ""))
+        self.assertIn("token storage exhausted", limited.stderr)
+
+    def test_exhaustive_runtime_evidence(self):
+        source = ("fn flip(x:bool)->bool ensures result == x; {if x {false} else {true}}\n"
+                  "test branch { flip(true) }\ntest overflow { 255 + 1 == 0 }\n")
+        self.source.write_text(source)
+        addition = source.index("255")
+        arithmetic = {"code": "arithmetic", "start": addition, "end": addition + 7,
+                      "message": "this expression evaluates to 256, but `u8` can only hold values from 0 to 255"}
+        guard = source.index("x {false")
+        branch = {"condition": True, "guard": {"start": guard, "end": guard + 1},
+                  "selected": {"start": guard + 3, "end": guard + 8}, "result": False}
+        for tool, env in [(self.tool, None), (self.tool.with_name("gilt-driver"), {"PATH": ""})]:
+            command = (tool, "test", self.source.name)
+            for args in [(), ("--filter", "overflow")]:
+                with self.subTest(tool=tool, args=args):
+                    stream = run(*command, *args, "--jsonl", cwd=self.work, env=env)
+                    self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                    events = list(map(json.loads, stream.stdout.splitlines()))
+                    errors = [e["result"] for e in events if e["event"] == "diagnostic"]
+                    self.assertEqual(errors[-1]["diagnostic"], dict(arithmetic, counterexample=None))
+                    self.assertEqual((errors[-1]["line"], errors[-1]["column"]), (3, 17))
+                    self.assertEqual(events[-1]["exit"], 1)
+                    self.assertEqual(events[-2]["result"]["selected"], 1 if args else 2)
+                    if not args:
+                        self.assertEqual(errors[0]["diagnostic"]["branch"], branch)
+            failed = run(*command, "--json", cwd=self.work, env=env)
+            self.assertEqual(json.loads(failed.stdout)["diagnostics"][1]["branch"], branch)
+            for args in [(), ("--filter", "branch")]:
+                text = run(*command, *args, cwd=self.work, env=env)
+                self.assertIn(f"1 | {source.splitlines()[0]}\n  | {' ' * source.index('result')}^^^^^^^^^^^", text.stdout)
+                self.assertIn(f"guard {guard}..{guard+1} was true; branch {guard+3}..{guard+8} returned false", text.stdout)
 
     def test_exhaustive_named_failures(self):
         source = ("fn positive(x:u8)->bool requires x>0; {true}\n"
@@ -3098,7 +3176,14 @@ test uint64 {boolean(byte(2)<3)}"""
         self.assertEqual(failed["installed"]["exit"], 1)
         self.assertEqual(failed["installed"]["stderr"], "")
         self.assertEqual(json.loads(failed["installed"]["stdout"]), evidence)
+        tested = cases["test boundary.gilt --json"]
+        self.assertEqual(tested["status"], "passing")
+        for tool in ("production", "installed"):
+            self.assertEqual(tested[tool]["exit"], 1)
+            self.assertEqual(tested[tool]["stderr"], "")
+            self.assertEqual(json.loads(tested[tool]["stdout"]), dict(evidence, tests_passed=1))
         inventory = report["inventory"]
+        self.assertEqual(inventory["production"]["test FILE --json"], "passing")
         self.assertEqual(inventory["production"]["check FILE --json"], "passing")
         self.assertEqual(inventory["production"]["check FILE --edition 1 --json"], "passing")
         self.assertEqual(inventory["production"]["check FILE"], "untested")
