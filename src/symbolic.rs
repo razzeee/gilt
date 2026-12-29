@@ -1145,7 +1145,7 @@ fn prove_cached(
             |operation, conversions| program.check_integer_support(operation, widths, conversions);
         let support = match options.target {
             BuildTarget::JavaScript => {
-                program.check_integer_sites("JavaScript code generation", widths, true)
+                program.check_integer_widths("JavaScript code generation", widths, true)
             }
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
             BuildTarget::NativeCLibrary => {
