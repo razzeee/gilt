@@ -62,8 +62,47 @@ def web_report(driver="/c/gilt-driver", stage="c" * 64):
 
 
 class LinuxDefault(unittest.TestCase):
-    def test_fault_control_cannot_redirect_ordinary_driver_observations(self):
-        entry = "build FILE --require-translation-validation"
+    def test_direct_rebuild_requires_an_absent_c_compiler(self):
+        entry = "rebuild OUTPUT --backend direct"
+        env = dict(HOME="/work", TMPDIR="/work", PATH="/bin", LC_ALL="C", CC="/work/absent-cc")
+        files = dict.fromkeys(("compiler", "gilt-driver", "driver", "lower"), "b" * 64)
+        bootstrap = Path(__file__).resolve().parents[1] / "bootstrap"
+        for name in ("compiler.in", "scan.in", "byte_classes.in", "operator_pairs.in", "precedence.in"):
+            files[name] = hashlib.sha256((bootstrap / name).read_bytes()).hexdigest()
+        generations = [
+            dict(argv=[driver, "rebuild", name, "--backend", "direct"], files=files,
+                 exit=0, stdout="passed: 16 solver checks\n", stderr="")
+            for driver, name in (("/direct/gilt-driver", "first"), ("/work/first/gilt-driver", "second"))]
+        row = dict(argv=generations[0]["argv"], generations=generations, first_removed=True,
+                   input=dict(env=env, files={"identity.gilt": compare_installed.installed_builds.IDENTITY}),
+                   relocated=dict(argv=["/work/moved/gilt-driver", "check", "identity.gilt"], exit=0,
+                                  stdout="identity: verified (256 admitted inputs / 256 total)\n"
+                                         "passed; 0 tests passed\n", stderr=""))
+        workflows = {entry: {"installed": [row]}}
+        report = dict(production_revision=compare_installed.REVISION,
+                      production_sha256="a" * 64, input=compare_installed.SOURCE,
+                      cases={}, workflows=workflows, **compare_installed.audit({}, workflows, "a" * 64))
+        gaps = linux_default.comparison_gaps(report, "a" * 64)
+        self.assertNotIn(entry, gaps["shell_retirement"]["standalone"])
+        del env["CC"]
+        for change in ({}, {"CC": "/bin/cc"}, {"CC": "/other/absent-cc"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                env.update(change)
+                linux_default.comparison_gaps(report, "a" * 64)
+
+    def test_required_builds_must_identify_the_relocated_stage(self):
+        for entry in ("build FILE --require-translation-validation", "build FILE --require-replay FILE"):
+            report = self.required_report(entry)
+            row = report["workflows"][entry]["installed"][-1]
+            row.update(exit=0, stderr="", manifest={"compiler_sha256": "c" * 64}, digests={}, results={})
+            route = dict(driver=row["argv"][0], stage_sha256="c" * 64)
+            linux_default.comparison_gaps(report, "a" * 64, route)
+            for manifest in ({}, {"compiler_sha256": "invalid"}, {"compiler_sha256": "a" * 64}):
+                row["manifest"] = manifest
+                with self.subTest(entry=entry, manifest=manifest), self.assertRaises(ValueError):
+                    linux_default.comparison_gaps(report, "a" * 64, route)
+
+    def required_report(self, entry):
         fixtures = compare_installed.installed_workflows
         steps = fixtures.reviewed("a" * 64)[entry][1]
         observations = {"production": [], "installed": []}
@@ -87,12 +126,16 @@ class LinuxDefault(unittest.TestCase):
                     rows.append(dict(input=inputs, argv=[driver, *fixtures.command_for(step, role).split()],
                                      exit=2, stdout="", stderr="failed", unchanged=True))
         workflows = {entry: observations}
-        report = dict(production_revision=compare_installed.REVISION,
-                      production_sha256="a" * 64, input=compare_installed.SOURCE,
-                      cases={}, workflows=workflows, **compare_installed.audit({}, workflows, "a" * 64))
+        return dict(production_revision=compare_installed.REVISION,
+                    production_sha256="a" * 64, input=compare_installed.SOURCE,
+                    cases={}, workflows=workflows, **compare_installed.audit({}, workflows, "a" * 64))
+
+    def test_fault_control_cannot_redirect_ordinary_driver_observations(self):
+        entry = "build FILE --require-translation-validation"
+        report = self.required_report(entry)
         gaps = linux_default.comparison_gaps(report, "a" * 64)
         self.assertEqual(gaps["shell_retirement"]["production"][entry], "failing")
-        fault, ordinary = observations["installed"]
+        fault, ordinary = report["workflows"][entry]["installed"]
         ordinary["argv"][0] = fault["argv"][0]
         with self.assertRaises(ValueError):
             linux_default.comparison_gaps(report, "a" * 64)
@@ -255,6 +298,14 @@ class LinuxDefault(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 linux_default.comparison_gaps(report, "a" * 64, route | change)
         rows = report["workflows"]["web module javascript"]["installed"]
+        manifest = rows[-1]["manifest"]
+        for change in ({}, {"compiler_sha256": "d" * 64}):
+            altered = manifest.copy()
+            del altered["compiler_sha256"]
+            rows[-1]["manifest"] = altered | change
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                linux_default.comparison_gaps(report, "a" * 64, route)
+        rows[-1]["manifest"] = manifest
         row = rows[0]
         for change in ({"argv": ["/other/gilt-driver", *row["argv"][1:]]},
                        {"input": dict(row["input"], files={})}, {"exit": True},

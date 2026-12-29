@@ -126,6 +126,8 @@ def workflow_binary(row, step, tool, stages, parent):
         raise ValueError("Invalid workflow environment")
     binary = row["argv"][0]
     if isinstance(step, workflows.Rebuild):
+        if step.command.endswith("--backend direct") and env.get("CC") != f"{root}/absent-cc":
+            raise ValueError("Direct rebuild requires CC to point to absent-cc in the workflow directory")
         if (set(row) != {"argv", "input", "generations", "first_removed", "relocated"}
                 or set(inputs) != ({"files", "env", "previous_sha256"} if "previous" in step.command
                                    else {"files", "env"})
@@ -183,6 +185,11 @@ def workflow_binary(row, step, tool, stages, parent):
             stages.add(row["stage_sha256"])
         if row.get("exit") == 0:
             extra.update(("manifest", "digests", "results"))
+            if tool == "installed" and step.command.startswith("build "):
+                compiler = row.get("manifest", {}).get("compiler_sha256")
+                if not valid_digest(compiler):
+                    raise ValueError("Build manifest does not identify the installed stage")
+                stages.add(compiler)
             if not all(map(valid_digest, row["digests"].values())):
                 raise ValueError("Invalid build digest")
         if step.pinned_web:
