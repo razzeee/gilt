@@ -1,10 +1,46 @@
+import io
 import json
 import sys
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import call, patch
 
 import type_cost as split
+import type_session
 from type_session import contention, interval, receipt, validate
+
+
+class Preflight(unittest.TestCase):
+    def snapshots(self, noisy):
+        pressure = 0
+        for i in range(19):
+            if i in noisy:
+                pressure += 280618
+            yield dict(time=i * 10, cpu=[0, 0, 0, i * 4000, 0, 0, 0, 0],
+                       tasks={}, tree_usec=0, swap=dict(pswpin=0, pswpout=0),
+                       memory=dict(MemAvailable=900, MemTotal=1000, SwapTotal=0, SwapFree=0),
+                       pressure=dict(cpu_some=0, io_some=pressure, memory_some=0))
+
+    def test_requires_six_new_idle_windows_after_io_pressure(self):
+        with patch("os.sync") as sync, patch("time.sleep") as sleep, \
+                patch("type_session.snapshot", side_effect=self.snapshots({6})), \
+                redirect_stdout(io.StringIO()) as log:
+            type_session.wait_for_idle()
+        sync.assert_called_once_with()
+        self.assertEqual(sleep.call_args_list, [call(10)] * 12)
+        rows = [json.loads(line.removeprefix("before ")) for line in log.getvalue().splitlines()]
+        self.assertEqual([r["idle_streak"] for r in rows], [1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6])
+        self.assertEqual(rows[5]["reasons"], ["io_some"])
+
+    def test_exhaustion_with_five_idle_windows_at_the_deadline(self):
+        with patch("os.sync"), patch("time.sleep") as sleep, \
+                patch("type_session.snapshot", side_effect=self.snapshots({1, 7, 13})), \
+                redirect_stdout(io.StringIO()) as log:
+            with self.assertRaisesRegex(SystemExit, "runner not idle"):
+                type_session.wait_for_idle()
+        self.assertEqual(sleep.call_args_list, [call(10)] * 18)
+        self.assertEqual(len(log.getvalue().splitlines()), 18)
 
 
 class Receipt(unittest.TestCase):

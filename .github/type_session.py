@@ -93,16 +93,24 @@ def interval(start, end, group):
     return {k: round(v, 5) if isinstance(v, float) else v for k, v in stats.items()}
 
 
-def monitor(command, output):
+def wait_for_idle():
+    os.sync()
+    idle_streak = 0
     start = snapshot()
-    for _ in range(3):
+    for window in range(1, 19):
         time.sleep(10)
         end = snapshot()
         stats = interval(start, end, None)
-        print("before", encode(stats), flush=True)
-        if stats["reasons"]:
-            raise SystemExit("runner not idle before collection")
+        idle_streak = 0 if stats["reasons"] else idle_streak + 1
+        print("before", encode(dict(stats, window=window, idle_streak=idle_streak)), flush=True)
+        if idle_streak == 6:
+            return
         start = end
+    raise SystemExit("runner not idle for six consecutive windows in 18 attempts")
+
+
+def monitor(command, output):
+    wait_for_idle()
     parent = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines()
                   if line.startswith("0::/"))
     scope = Path("/sys/fs/cgroup") / parent.lstrip("/") / f"type-{os.getpid()}"
