@@ -156,10 +156,14 @@ Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
 The comparison tests use the debug compiler in the Cargo target directory.
 Set `GILT_REFERENCE` to test a specific reference binary.
 
-Run `scripts/dev compare` for the separate Split comparison of gilt, Blood,
-Rust and C. It forwards arguments to `$SPLIT_ROOT/smoke.py`. Check which
-gilt executable Split builds before reporting results. The reference build
-requires Cargo.
+Run `scripts/dev compare --stage ./stage/gilt-driver` with the stage you
+built above, or set `GILT_STAGE` to an installed `gilt-driver` and run
+`scripts/dev compare`. The command forwards arguments to `$SPLIT_ROOT/smoke.py`.
+Split checks clean and edited outputs before timing self-hosted gilt, Blood,
+Rust and C for three rounds. For a separate run with an existing Rust
+reference compiler, use `scripts/dev compare --reference "$GILT_REFERENCE"`.
+Split builds neither compiler. Check the compiler path and hash in the
+receipt. The checkout revision alone cannot identify the compiler's source.
 
 ### Try the standalone Linux compiler
 

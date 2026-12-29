@@ -101,9 +101,10 @@ Check scanner generation with the rebuilt reference compiler:
 
 Run cross-language comparisons separately in
 [Split](https://github.com/razzeee/language-benchmarks). Check self-hosted
-gilt, Blood, Rust and C in three rounds with `scripts/dev compare`. Verify
-which gilt executable Split runs before attributing results to the
-self-hosted compiler. Report any failures.
+gilt, Blood, Rust and C in three rounds with
+`scripts/dev compare --stage ./stage/gilt-driver`. Verify the compiler path
+and hash in the receipt before attributing results to the self-hosted
+compiler. Report any failures.
 
 Run agent or token trials only when explicitly requested.
 Publish cross-language comparisons in Split.
