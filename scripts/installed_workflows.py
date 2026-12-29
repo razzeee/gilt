@@ -537,7 +537,8 @@ def reviewed(producer=""):
         installed_gates.Required(command, corrupt, ("native",), "c", "invalid", producer),
         installed_gates.Required(command, single, ("native",), "c", "replay", producer),
         Step("build --source src/main.gilt --out refused --require-replay proof.json", project, 2,
-        "selected  scope  project\nerror  command  verify\none replay certificate requires a single source\nverify: invalid\n",
+        "selected  scope  project\nerror  command  verify\n"
+        "[unsupported-limit] one replay certificate requires a single source\nverify: invalid\n",
         unchanged=True, reference_command="--cli-version 2 build . --out refused --require-replay proof.json",
         reference=(2, "error  command  build\none replay certificate requires a single source\nbuild: invalid\n", ""))])
     cases.update(command_cases())

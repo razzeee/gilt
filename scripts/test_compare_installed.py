@@ -228,7 +228,14 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
         row = {"argv": ["gilt", *reject.command.split()], "exit": 2, "stdout": "",
                "stderr": workflows.BUILD_USAGE, "unchanged": True}
         self.assertFalse(workflows.matches([row], [reject]))
-        self.assertIn("one replay certificate requires a single source", reject.stdout)
+        detail = "one replay certificate requires a single source"
+        for prefix in ("[unsupported-limit] ", "", "[unsupported-option] "):
+            output = f"selected  scope  project\nerror  command  verify\n{prefix}{detail}\nverify: invalid\n"
+            observed = row | {"stdout": output, "stderr": ""}
+            self.assertEqual(workflows.matches([observed], [reject]), prefix == "[unsupported-limit] ")
+        reference = row | {"argv": "gilt --cli-version 2 build . --out refused --require-replay proof.json".split(),
+                           "stdout": f"error  command  build\n{detail}\nbuild: invalid\n", "stderr": ""}
+        self.assertTrue(workflows.matches([reference], [reject], "production"))
         self.assertEqual([s.outcome for s in steps[:-1]], ["invalid", "replay"])
         self.assertNotEqual(steps[0].files["proof.json"], steps[1].files["proof.json"])
         self.assertNotIn("src/second.gilt", steps[0].files)
