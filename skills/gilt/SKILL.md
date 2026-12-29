@@ -89,8 +89,12 @@ artifacts for that group.
 For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate
-caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
-and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
+caller. Use `gilt-js-v2` values: booleans, Numbers for integers through
+32 bits and BigInts for 64-bit integers. For signed integers or `u32`,
+return a scalar parameter directly. Optional `requires` and `ensures`
+clauses can compare parameters for equality. An `ensures` clause can
+also compare `result` with a parameter. Call these exports from JavaScript
+only. Pass `Option` and `Result` as `[tag, payload]`
 with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
 For total functions without `requires`, use `second/gilt-driver build
 FILE --baseline REVIEWED --target wasm --out wasm-app`. Put `clang`,
@@ -500,7 +504,7 @@ C builds support conversions among all eight integer types. Run
 the compiled replies with the interpreter for all 65,536 lengths.
 
 Both compilers accept `i8`, `i16`, `i32` and `i64`, also spelled
-`int8`, `int16`, `int32` and `int64`. For standalone builds with signed
+`int8`, `int16`, `int32` and `int64`. For standalone arithmetic with signed
 integers or `u32`, use `--target native --backend c` and nonrecursive
 scalar functions. Use `convert<T>(x)` in the body to check a typed integer
 against the destination range. `second/gilt-driver check tests/fixtures/adjust.gilt`
