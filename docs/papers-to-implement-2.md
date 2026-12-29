@@ -27,7 +27,7 @@ also has to choose which predicate to apply at each offset. A digit can extend
 an identifier but cannot start one.
 
 **First change.** Before adding buffer access, try a two-byte `identifier_len`
-function beside the [byte rules](../bootstrap/lexer.proof#L13-L23). Return zero
+function beside the [byte rules](../bootstrap/lexer.gilt#L13-L23). Return zero
 if the first byte cannot start an identifier. Otherwise return two if the
 second byte can continue it, and one if it cannot. Specify the result with
 explicit ASCII ranges so the contract never calls the predicates under test.
@@ -58,7 +58,7 @@ and checks that execution leaves the binary unchanged. It never rebuilds it.
 The [planned compiler generations](profiling.md#bootstrap-checks) still depend
 on language support for the compiler itself.
 
-**First change.** Run `native-check` on `bootstrap/lexer.proof` twice in fresh
+**First change.** Run `native-check` on `bootstrap/lexer.gilt` twice in fresh
 directories with different absolute paths. Pin the `gilt` executable, GCC,
 linker, target and flags. Record their identities with each run. Compare
 `program.c`, `program`, the input corpus and both output files byte for byte.
@@ -149,7 +149,7 @@ describe checks on files. The [workflow benchmark](../src/workflow.rs#L49-L70)
 already replaces named function bodies in memory. An agent could use that
 operation to inspect a proposed edit while keeping a working file intact.
 
-**First change.** Try a preview command for one `.proof` body. Take the
+**First change.** Try a preview command for one `.gilt` body. Take the
 function name, replacement expression and expected source hash. Reject stale
 input. Parse and type-check the whole candidate and compare it with the
 trusted baseline. Return the proposed diff and diagnostics with ranges

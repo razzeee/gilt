@@ -32,7 +32,7 @@ gave median proof times of 449.32 and 443.62 ms. The saved queries matched
 byte for byte across the memory change. Transfer showed little difference
 at 5,306 and 5,294 KiB. These figures exclude solver memory.
 
-Run `python3 scripts/compare_solvers.py examples/transfer.proof --rounds 4`
+Run `python3 scripts/compare_solvers.py examples/transfer.gilt --rounds 4`
 with gilt, Z3 and cvc5 on `PATH`. The [script](../scripts/compare_solvers.py)
 checks query hashes, removes the Z3 timeout option from both copies and
 sets five-second limits on the command line. Each query starts a new process.
@@ -198,7 +198,7 @@ I evaluated the expected failures directly to make sure the proposed tests
 can distinguish a real error. These are counts for deliberately faulty
 expressions. I did not modify the compiler or run a faulty build.
 
-- [Identifier scanning](../bootstrap/lexer.proof): the [generated table](../bootstrap/byte_classes.in)
+- [Identifier scanning](../bootstrap/lexer.gilt): the [generated table](../bootstrap/byte_classes.in)
   has 53 valid first bytes and 63 valid continuation bytes. Enumerating all
   pairs found exactly 530 where using the start rule twice truncates a valid
   identifier. Every one ends in a digit. A test that only tries letters and

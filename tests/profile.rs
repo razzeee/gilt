@@ -19,7 +19,7 @@ fn profile_is_separate_and_preserves_output_and_exit_status() {
         if profile {
             cmd.env("GILT_PROFILE", dir.path());
         }
-        cmd.args(["test", "bootstrap/lexer.proof", "--json"])
+        cmd.args(["test", "bootstrap/lexer.gilt", "--json"])
             .output()
             .unwrap()
     };
@@ -69,7 +69,7 @@ fn solver_profile_matches_proof_report() {
     let run = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .env_remove("GILT_PROFILE")
         .env("PROOF_PROFILE", dir.path())
-        .args(["prove", "examples/transfer.proof", "--json"])
+        .args(["prove", "examples/transfer.gilt", "--json"])
         .output()
         .unwrap();
     assert!(run.status.success());

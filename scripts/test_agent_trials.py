@@ -6,7 +6,7 @@ from agent_trials import body_span, candidate_source
 class ProposalIsolationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = (Path(__file__).resolve().parent.parent / "examples/transfer.proof").read_text()
+        cls.source = (Path(__file__).resolve().parent.parent / "examples/transfer.gilt").read_text()
 
     def test_only_designated_body_can_change(self):
         start, end = body_span(self.source, "debit")

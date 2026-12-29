@@ -124,7 +124,7 @@ fn type_errors_select_the_original_expression_after_alias_edits() {
 
 #[test]
 fn integer_alias_edits_shift_navigation_highlights_and_diagnostics() {
-    let uri = "file:///length.proof";
+    let uri = "file:///length.gilt";
     let source = "fn size(x: u8, byte: u8) -> u8 { byte }";
     let edited = "fn size(x: uint8, byte: byte) -> u8 { byte }";
     let broken = edited.replace("{ byte }", "{ bytes }");
@@ -460,13 +460,13 @@ fn parameter_rename_only_edits_the_current_source_revision() {
     let root = dir.path();
     let source = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
     let expected = "fn f(flag:bool)->bool requires flag; ensures result == flag; { ((flag)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
-    let manifest = json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":"review cases.proof"}}});
+    let manifest = json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":"review cases.gilt"}}});
     std::fs::write(root.join("gilt.json"), manifest.to_string()).unwrap();
     std::fs::create_dir(root.join("src")).unwrap();
     let path = root.join("src/f.gilt");
     std::fs::write(&path, source).unwrap();
     std::fs::write(root.join("review.json"), "{}").unwrap();
-    std::fs::write(root.join("review cases.proof"), source).unwrap();
+    std::fs::write(root.join("review cases.gilt"), source).unwrap();
     let rename = |uri: &str| {
         request([
             json!({"method":"initialize","id":0}),
@@ -498,7 +498,7 @@ fn parameter_rename_only_edits_the_current_source_revision() {
             .unwrap()
             .success()
     );
-    for file in ["review%20cases.proof", "review.json"] {
+    for file in ["review%20cases.gilt", "review.json"] {
         let results = rename(&format!("file://{}/{file}", root.display()));
         assert!(
             results[1..].iter().all(Value::is_null),
@@ -507,7 +507,7 @@ fn parameter_rename_only_edits_the_current_source_revision() {
     }
     #[cfg(unix)]
     {
-        std::fs::hard_link(root.join("review cases.proof"), root.join("alias.gilt")).unwrap();
+        std::fs::hard_link(root.join("review cases.gilt"), root.join("alias.gilt")).unwrap();
         let results = rename(&format!("file://{}/alias.gilt", root.display()));
         assert!(results[1..].iter().all(Value::is_null));
     }
@@ -516,7 +516,7 @@ fn parameter_rename_only_edits_the_current_source_revision() {
         "{}"
     );
     assert_eq!(
-        std::fs::read_to_string(root.join("review cases.proof")).unwrap(),
+        std::fs::read_to_string(root.join("review cases.gilt")).unwrap(),
         source
     );
 }
@@ -565,7 +565,7 @@ fn integer_alias_hover_survives_a_formatting_error_in_another_declaration() {
 #[cfg(feature = "editor")]
 #[test]
 fn recovered_hover_distinguishes_a_function_and_its_parameter() {
-    let uri = "file:///example.proof";
+    let uri = "file:///example.gilt";
     let source = "fn bad(f:u8)->u8{}\r\n😀 fn f(f:bool)->bool{f}\ntest check { f(true) }";
     let results = request([
         json!({"method":"initialize","id":0}),
@@ -587,7 +587,7 @@ fn recovered_hover_distinguishes_a_function_and_its_parameter() {
 #[cfg(feature = "editor")]
 #[test]
 fn navigation_keeps_original_ranges_after_an_incomplete_declaration() {
-    let uri = "file:///example.proof";
+    let uri = "file:///example.gilt";
     let edited = "fn missing()->bool{ }\r\n// fn fake()->bool{true}\n😀 fn f()->bool{true} fn g()->bool{f()}";
     for (encoding, start, call) in [("utf-16", 6, 35), ("utf-8", 8, 37), ("utf-32", 5, 34)] {
         let results = request([

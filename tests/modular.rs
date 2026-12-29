@@ -12,8 +12,8 @@ fn modular(source: &str) -> symbolic::ProofRun {
 #[ignore = "requires Z3; CI runs with --include-ignored"]
 fn transfer_and_recovery_prove_using_published_contracts() {
     for source in [
-        include_str!("../examples/transfer.proof"),
-        include_str!("../examples/recovery.proof"),
+        include_str!("../examples/transfer.gilt"),
+        include_str!("../examples/recovery.gilt"),
     ] {
         let run = modular(source);
         assert_eq!(run.report.status, "passed", "{:?}", run.report.diagnostics);
@@ -146,7 +146,7 @@ fn identical_calls_remain_deterministic_even_with_weak_contracts() {
 #[ignore = "requires Z3"]
 fn unrelated_function_preserves_lexer_queries() {
     let mut verifier = Verifier::modular(&symbolic::solver_path());
-    let source = include_str!("../bootstrap/lexer.proof");
+    let source = include_str!("../bootstrap/lexer.gilt");
     let original = verifier.prove(source, None);
     let extended = format!("{source}fn extra(x: u8) -> u8 ensures result == x; {{ x }}");
     let next = verifier.prove(&extended, None);

@@ -42,4 +42,4 @@ which can differ from the current state after later requests.
 Tests exercise all six publication boundaries with both injected I/O errors and
 actual subprocess exits, 20 concurrent writers, persistent rejected requests,
 identity conflicts, corruption (including recomputed checksums), gaps, and
-250 boundary-policy combinations compared with `examples/recovery.proof`.
+250 boundary-policy combinations compared with `examples/recovery.gilt`.

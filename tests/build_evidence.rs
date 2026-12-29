@@ -27,7 +27,7 @@ fn build(args: &[&str], out: &Path) -> Value {
 fn proved_wasm_has_no_execution_or_translation_validation() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("out");
-    let source = "examples/transfer.proof";
+    let source = "examples/transfer.gilt";
     let baseline = "examples/transfer.contracts.json";
     let report = build(
         &["build", source, "--baseline", baseline, "--target", "wasm"],

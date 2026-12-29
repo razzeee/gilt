@@ -68,7 +68,7 @@ hole in memory. Return the [callee's parameter type](../src/engine.rs#L109-L124)
 and matching [caller parameters](../src/engine.rs#L297-L316). Keep the source
 intact and require a complete expression before checking a replacement.
 
-**Decision test.** In [debit](../examples/transfer.proof#L7-L12), selecting
+**Decision test.** In [debit](../examples/transfer.gilt#L7-L12), selecting
 the last argument of `can_transfer` should yield only `authorized`. Selecting
 the third should yield `sender`, `recipient` and `amount`. Compare the list
 with independent substitutions of every parameter followed by validation.
@@ -108,7 +108,7 @@ completion is wrong. Section 5.2 evaluates function completion.
 For a parseable draft, collect [calls in the body alone](../src/engine.rs#L206-L235).
 Return the first named helper's signature and contract from the trusted base.
 For example, a draft of `debit` that calls `can_transfer` gets
-[its authorization and balance rules](../examples/transfer.proof#L1-L5).
+[its authorization and balance rules](../examples/transfer.gilt#L1-L5).
 Omit helper bodies. An invented name gets no match.
 
 **Decision test.** Give both groups the same draft and a budget of one

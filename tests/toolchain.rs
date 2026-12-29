@@ -17,7 +17,7 @@ fn example_only_feedback_does_not_claim_universal_verification() {
 
 #[test]
 fn exhausts_the_complete_domain_including_boundaries() {
-    let report = check(include_str!("../examples/counter.proof"), true);
+    let report = check(include_str!("../examples/counter.gilt"), true);
     assert_eq!(report.status, "passed", "{:?}", report.diagnostics);
     assert_eq!(report.functions[0].total_inputs, 256);
     assert_eq!(report.functions[0].admitted_inputs, 255);
@@ -40,7 +40,7 @@ fn enumeration_carries_across_mixed_radices_and_excludes_result() {
 
 #[test]
 fn reports_a_concrete_overflow_counterexample() {
-    let report = check(include_str!("../examples/broken.proof"), false);
+    let report = check(include_str!("../examples/broken.gilt"), false);
     assert_eq!(report.status, "failed");
     assert_eq!(report.diagnostics[0].code, "arithmetic");
     assert_eq!(
@@ -166,7 +166,7 @@ fn formatter_is_idempotent_and_preserves_observed_semantics() {
 
 #[test]
 fn lsp_uses_cli_diagnostics_and_ignores_stale_versions() {
-    let source = include_str!("../examples/broken.proof");
+    let source = include_str!("../examples/broken.gilt");
     let messages = [
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
         json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///test.gilt","version":2,"text":source}}}),
@@ -259,15 +259,15 @@ fn cli_explains_the_failing_value_and_ships_agent_guidance() {
         );
     }
     assert!(
-        !run(&["--version", "examples/broken.proof"])
+        !run(&["--version", "examples/broken.gilt"])
             .status
             .success()
     );
-    let failure = run(&["check", "examples/broken.proof"]);
+    let failure = run(&["check", "examples/broken.gilt"]);
     assert_eq!(failure.status.code(), Some(1));
     let text = String::from_utf8(failure.stdout).unwrap();
     assert!(text.contains("evaluates to 256"));
-    assert!(text.contains("examples/broken.proof:4:5"));
+    assert!(text.contains("examples/broken.gilt:4:5"));
     assert!(text.contains("4 |     (x + 1)\n  |     ^^^^^^^"));
     assert!(text.contains("counterexample: {\"x\":255}"));
     let guidance = run(&["skills"]);
@@ -324,7 +324,7 @@ fn long_lines_keep_the_counterexample_and_original_location() {
 #[test]
 fn cli_is_fail_closed_and_emits_machine_readable_results() {
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args(["check", "examples/broken.proof", "--json"])
+        .args(["check", "examples/broken.gilt", "--json"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -332,7 +332,7 @@ fn cli_is_fail_closed_and_emits_machine_readable_results() {
     assert_eq!(report["schema_version"], 1);
     assert_eq!(report["diagnostics"][0]["counterexample"]["x"], 255);
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args(["check", "examples/counter.proof", "--typo"])
+        .args(["check", "examples/counter.gilt", "--typo"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));

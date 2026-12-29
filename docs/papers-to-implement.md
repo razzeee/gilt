@@ -59,7 +59,7 @@ repairing executable expressions.
 
 **Local gap.** The [interpreter](../src/engine.rs#L469-L481) reports the failed
 `ensures` span. [Concrete replay](../src/symbolic.rs#L739-L759) attaches the
-inputs. For [debit](../examples/transfer.proof#L7-L12), the agent still has to
+inputs. For [debit](../examples/transfer.gilt#L7-L12), the agent still has to
 work out which arm ran and what it returned.
 
 **First change.** For a replayed postcondition failure in a function with a
@@ -105,7 +105,7 @@ output. Keep single misses, model retrieval and [modular admission](modular-veri
 on their existing paths.
 
 **Decision test.** Compare against today's cache with the same Z3 version on
-[transfer](../examples/transfer.proof) and the [generated arithmetic cases](../tests/proofs.rs#L166-L203).
+[transfer](../examples/transfer.gilt) and the [generated arithmetic cases](../tests/proofs.rs#L166-L203).
 Include `requires 1 / x > 0` to catch a missing `pop`, plus truncated and extra
 solver replies alongside the [failure tests](../tests/proofs.rs#L107-L130).
 Require identical proof classifications, successful replay of every concrete
@@ -125,7 +125,7 @@ chapter 8, dated March 1998 in the PDF. Neither establishes how well a new
 grammar will recover on gilt files.
 
 **First change.** A single parse error makes [document symbols](../src/lsp.rs#L169-L183)
-return `null`. Try an optional `.proof` Tree-sitter grammar for symbol recovery.
+return `null`. Try an optional `.gilt` Tree-sitter grammar for symbol recovery.
 Keep [`.vts` record syntax](../src/web_records.rs#L210-L234) separate. On edits, [update the
 old tree before reparsing](https://tree-sitter.github.io/tree-sitter/using-parsers/3-advanced-parsing.html).
 Query both [`(ERROR)` and `(MISSING)`](https://tree-sitter.github.io/tree-sitter/using-parsers/queries/1-syntax.html)
@@ -135,7 +135,7 @@ verification.
 **Decision test.** Add [corpus cases](https://tree-sitter.github.io/tree-sitter/creating-parsers/5-writing-tests.html)
 for [precedence and associativity](../src/syntax.rs#L381-L405). Require matching
 expression grouping, function spans and name spans on valid examples. Delete
-the semicolon after [debit's second guarantee](../examples/transfer.proof#L9).
+the semicolon after [debit's second guarantee](../examples/transfer.gilt#L9).
 Require the correct names and updated ranges for `can_transfer` and `credit`,
 no invented symbols, and a compiler error. Restore the semicolon and require
 the same symbols and ranges as a fresh parse.

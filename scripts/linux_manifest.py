@@ -11,7 +11,7 @@ import tarfile
 
 BOOTSTRAP_FILES = """
 gilt compiler.gilt scan.gilt rules.gilt tables.gilt pure.gilt project.gilt
-operator.gilt precedence.gilt punctuation.gilt lexer.proof identifier.proof
+operator.gilt precedence.gilt punctuation.gilt lexer.gilt identifier.gilt
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
 driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt
