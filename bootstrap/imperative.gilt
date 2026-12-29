@@ -60,7 +60,9 @@ program {
     }
     let passed = 0;
     let replay = 0;
-    if ((arg_is(1,"proved") || arg_is(1,"model")) && ok == 0) || arg_is(1,"values") {
+    let unknown = 0;
+    let model_sat = 0;
+    if (arg_is(1,"proved") && ok == 0) || arg_is(1,"values") {
         let failed = 0;
         lines(34) {
             if failed == 0 {
@@ -69,7 +71,20 @@ program {
                 } else {
                     failed = 1;
                     replay = arg_is(1,"proved") && length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
+                    unknown = length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
+                              byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110;
                 }
+            }
+        }
+    }
+    if arg_is(1,"values") {
+        let first = 1;
+        lines(38) {
+            if first {
+                model_sat = ok && length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
+                unknown = length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
+                          byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110;
+                first = 0;
             }
         }
     }
@@ -269,26 +284,27 @@ program {
         }
         if arg_is(1,"matched") { print("runtime baseline permits changes only to assignment values"); detail = 1; }
         if arg_is(1,"query") { print("invalid [unsupported-proof]: unsupported runtime verification; check the runtime proof restrictions"); detail = 1; }
-        if arg_is(1,"version") || arg_is(1,"validated") || arg_is(1,"solved") {
+        if arg_is(1,"version") || arg_is(1,"validated") || arg_is(1,"solved") ||
+           arg_is(1,"proved") || arg_is(1,"model") || (arg_is(1,"values") && model_sat == 0) {
             if arg_is(2,"127") || arg_is(2,"126") { print("incomplete [missing-dependency]: set GILT_Z3 or install z3"); }
             else { if arg_is(2,"124") { print("incomplete [proof-incomplete]: Z3 solver timeout"); }
-            else { print("incomplete [proof-incomplete]: check the Z3 solver response"); } }
+            else { if unknown { print("incomplete [proof-incomplete]: Z3 solver returned unknown"); }
+            else { print("incomplete [proof-incomplete]: check the Z3 solver response"); } } }
             detail = 1;
         }
-        if arg_is(1,"proved") || arg_is(1,"model") || arg_is(1,"values") {
+        if model_sat {
             lines(32) {
                 if length && byte(0) == 59 && detail == 0 {
                     if passed { passed = passed-1; }
                     else {
-                        if arg_is(1,"proved") { write("incomplete or invalid solver response for "); }
-                        else { write("cannot prove "); }
+                        write("cannot prove ");
                         detail = 1;
                         while detail < length { emit(byte(detail)); detail = detail+1; }
                     }
                 }
             }
-            if detail == 0 { write("unexpected solver output"); detail = 1; }
-            if arg_is(1,"values") && ok {
+            if detail == 0 { write("incomplete [proof-incomplete]: unexpected solver output"); detail = 1; }
+            else {
                 let labeled = 0;
                 lines(38) {
                     if length >= 15 && byte(0) == 40 && byte(1) == 40 && byte(2) == 40 &&
@@ -334,7 +350,7 @@ program {
         if arg_is(1,"header") { print("cannot load runtime.c"); detail = 1; }
         if empty { print("compiler produced no executable"); detail = 1; }
         if (arg_is(1,"compiled") || arg_is(1,"abi")) && direct == 0 {
-            if arg_is(2,"127") { print("incomplete [missing-dependency]: missing C compiler: set CC or install gcc"); }
+            if arg_is(2,"127") || arg_is(2,"126") { print("incomplete [missing-dependency]: missing C compiler: set CC or install gcc"); }
             else { print("C compiler failed"); }
             detail = 1;
         }

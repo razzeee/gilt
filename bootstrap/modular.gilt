@@ -113,7 +113,7 @@ program {
     if arg_is(1,"solved") || arg_is(1,"classified") || arg_is(1,"values") {
         if ok == 0 {
             issue = 2;
-            if arg_is(2,"127") { issue = 3; }
+            if arg_is(2,"127") || arg_is(2,"126") { issue = 3; }
             if arg_is(2,"124") { issue = 4; }
         } else {
             if arg_is(1,"values") { print("run normalized 4 0 project results $14"); }
