@@ -570,8 +570,9 @@ pub(crate) fn execute(
             return Ok(failed_proof(report, proof.status));
         }
     };
-    if view.is_some() && (file.ends_with(".vts") || !targets.contains(&"web")) {
-        return Err("--view requires a scalar web build".into());
+    let c_library = library == Some("sharedlib") && backend == "c";
+    if view.is_some() && (file.ends_with(".vts") || (!targets.contains(&"web") && !c_library)) {
+        return Err("--view requires a scalar web build or native C shared library".into());
     }
     let view = view
         .map(|path| fs::read_to_string(path).map(|source| (path, source)))
@@ -654,33 +655,48 @@ pub(crate) fn execute(
     let temp = tempfile::tempdir_in(parent)?;
     let dir = temp.path().canonicalize()?;
     let mut artifacts = Vec::new();
+    let bindings = if let Some((path, source)) = &view {
+        let bindings = if c_library {
+            if reviewed_schemas.is_none() {
+                return Err("native JSON requires a baseline created with --view".into());
+            }
+            web::native_json_module(&program, source)
+        } else {
+            web::parse_view_module(&program, source, targets.len() == 1)
+        }
+        .map_err(|e| format!("{path}: {} at byte {}..{}", e.message, e.start, e.end))?;
+        if let Some(reviewed) = reviewed_schemas {
+            bindings
+                .check_json_schemas(&reviewed)
+                .map_err(|detail| format!("{path}: contract-changed: {detail}"))?;
+        }
+        if !bindings.string_exports.is_empty() {
+            report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);
+        }
+        if !bindings.json_exports.is_empty() {
+            report["runtime_only_json"] = serde_json::json!(bindings.json_exports);
+        }
+        Some(bindings)
+    } else {
+        None
+    };
     if targets.contains(&"web") {
         let mut js = match javascript {
             Some(js) => js,
             None => web::emit(&program).map_err(|e| e.message)?,
         };
-        if let Some((path, source)) = &view {
-            let bindings = web::view_module(&program, source, targets.len() == 1)
-                .map_err(|error| format!("{path}: {error}"))?;
-            if let Some(reviewed) = reviewed_schemas {
-                bindings
-                    .check_json_schemas(&reviewed)
-                    .map_err(|detail| format!("{path}: contract-changed: {detail}"))?;
-            }
-            if !bindings.string_exports.is_empty() {
-                report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);
-            }
-            if !bindings.json_exports.is_empty() {
-                report["runtime_only_json"] = serde_json::json!(bindings.json_exports);
-            }
+        if let Some(bindings) = &bindings {
             js.push_str(&bindings.javascript);
         }
         profile::count("web.javascript_bytes", js.len());
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if library == Some("sharedlib") && backend == "c" {
-        let (source, header) = native::emit_library(&program)?;
+    if c_library {
+        let (source, header) = match bindings {
+            Some(bindings) => bindings.emit_json_library(&program)?,
+            None => native::emit_library(&program)?,
+        };
         let path = dir.join("program.c");
         let log = dir.join("compiler.log");
         fs::write(&path, source)?;

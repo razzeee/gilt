@@ -3,6 +3,7 @@ use crate::{
     Diagnostic, engine,
     syntax::{self, Expr, Kind, Program, Type},
 };
+mod native_json;
 mod values;
 
 pub struct Compiled {
@@ -622,12 +623,42 @@ pub fn parse_view_module<'a>(
     source: &'a str,
     web_only: bool,
 ) -> Result<ViewModule<'a>, Diagnostic> {
+    parse_bindings(
+        program,
+        source,
+        if web_only {
+            BindingTarget::Web
+        } else {
+            BindingTarget::Mixed
+        },
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BindingTarget {
+    Web,
+    Mixed,
+    NativeJson,
+}
+
+pub fn native_json_module<'a>(
+    program: &Program,
+    source: &'a str,
+) -> Result<ViewModule<'a>, Diagnostic> {
+    parse_bindings(program, source, BindingTarget::NativeJson)
+}
+
+fn parse_bindings<'a>(
+    program: &Program,
+    source: &'a str,
+    target: BindingTarget,
+) -> Result<ViewModule<'a>, Diagnostic> {
     let tokens = syntax::tokenize(source, false, true)?;
     let mut it = ViewTokens {
         tokens: tokens.into_iter(),
         current: syntax::Token { text: "", start: 0 },
     };
-    declarations(program, &mut it, web_only).map_err(|message| {
+    declarations(program, &mut it, target).map_err(|message| {
         let token = it.current;
         Diagnostic::new(
             "syntax",
@@ -641,7 +672,7 @@ pub fn parse_view_module<'a>(
 fn declarations<'a>(
     program: &Program,
     it: &mut ViewTokens<'a>,
-    web_only: bool,
+    target: BindingTarget,
 ) -> Result<ViewModule<'a>, String> {
     let mut names: std::collections::BTreeSet<_> =
         program.functions.iter().map(|f| f.name.as_str()).collect();
@@ -653,6 +684,9 @@ fn declarations<'a>(
     let mut has_events = false;
     while it.peek() != Some("") {
         let declaration = it.next();
+        if target == BindingTarget::NativeJson && declaration != Some("json") {
+            return Err("native C bindings require flat json declarations".into());
+        }
         if !matches!(declaration, Some("view" | "string" | "json")) {
             return Err("expected view, string or json declaration".into());
         }
@@ -664,26 +698,32 @@ fn declarations<'a>(
             return Err("expected a unique view name and `=`".into());
         }
         if declaration == Some("json") {
-            if !web_only {
+            if target == BindingTarget::Mixed {
                 return Err("json bindings require web only".to_owned());
             }
             let schema = json_fields(it, 0)?;
             if it.next() != Some(";") {
                 return Err("expected `;` after json record".to_owned());
             }
-            if json_exports.is_empty() {
-                output.push_str(include_str!("web/json.js"));
+            if target == BindingTarget::NativeJson {
+                if schema.0.iter().any(|(_, field)| field.kind == "list") {
+                    return Err("native C bindings require flat json records".into());
+                }
+            } else {
+                if json_exports.is_empty() {
+                    output.push_str(include_str!("web/json.js"));
+                }
+                let encoded = serde_json::to_value(&schema).unwrap();
+                output.push_str(&format!(
+                    "const json_{name} = jsonDecoder('{name}', {encoded});\nexport {{ json_{name} as {name} }};\n"
+                ));
             }
             json_exports.push(name);
-            let encoded = serde_json::to_value(&schema).unwrap();
-            output.push_str(&format!(
-                "const json_{name} = jsonDecoder('{name}', {encoded});\nexport {{ json_{name} as {name} }};\n"
-            ));
             json_schemas.insert(name.to_owned(), schema);
             continue;
         }
         if declaration == Some("string") {
-            if !web_only {
+            if target != BindingTarget::Web {
                 return Err("string bindings require web only".to_owned());
             }
             string_exports.push(name);
@@ -691,7 +731,7 @@ fn declarations<'a>(
             continue;
         }
         if it.next_if_eq("{").is_some() {
-            if !web_only {
+            if target != BindingTarget::Web {
                 return Err("form views require web only".to_owned());
             }
             let (factory, schema) = form_binding(it, &json_schemas)?;
@@ -710,7 +750,7 @@ fn declarations<'a>(
         }
         output.push_str(&policy_binding(program, it, name)?);
     }
-    if output.is_empty() {
+    if output.is_empty() && json_exports.is_empty() {
         return Err("expected at least one view".into());
     }
     if program.first_string.is_none() && (has_form || !string_exports.is_empty()) {

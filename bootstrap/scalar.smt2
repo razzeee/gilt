@@ -80,6 +80,7 @@
 (define-fun b15933 ((x R) (y R)) R (pred (>= (val x) (val y)) (both x y) (facts x y)))
 (define-fun checked ((m Int) (v Int) (ok Bool) (assumptions Bool)) R
   (mk v (and ok (or (= m 0) (and (<= 0 v) (<= v m)))) true true assumptions))
+(define-fun narrow ((x R)) R (checked 255 (val x) (safe x) (given x)))
 (define-fun b43 ((m Int) (x R) (y R)) R (checked m (+ (val x) (val y)) (both x y) (facts x y)))
 (define-fun b45 ((m Int) (x R) (y R)) R (checked m (- (val x) (val y)) (both x y) (facts x y)))
 (define-fun b42 ((m Int) (x R) (y R)) R (checked m (* (val x) (val y)) (both x y) (facts x y)))
