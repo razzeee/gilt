@@ -21,6 +21,253 @@ fn run(body: &str) -> std::process::Output {
 }
 
 #[test]
+fn overlapping_writable_inputs_identify_both_slices_and_the_owner() {
+    for (range, first_capture, second_capture) in [
+        ("1", "left", "right"),
+        ("arg(1)", "left", "right"),
+        ("arg(1)", "right", "left"),
+    ] {
+        let source = format!(
+            "program {{ bytes packet[3];
+            slice left = packet[0,2] {{
+                slice right = packet[{range},2] {{
+                    scope {{
+                        spawn first(x = move({first_capture})) {{ x[0] = 1; return x[0]; }}
+                        spawn second(y = move({second_capture})) {{ y[0] = 2; return y[0]; }}
+                    }}
+                }}
+            }}
+        }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        let second = source.rfind("packet[").unwrap();
+        let capture = source.find(&format!("{first_capture})")).unwrap();
+        assert!(err.start == second || err.start == capture, "{err:?}");
+        let first = source.find("slice left").unwrap();
+        for detail in ["left", "right", "packet", &format!("byte {first}")] {
+            assert!(err.message.contains(detail), "{err:?}");
+        }
+        if err.start == capture {
+            let other = source.find("slice right").unwrap();
+            assert!(err.message.contains(&format!("byte {other}")), "{err:?}");
+        }
+    }
+    let source = "program { bytes packet[3];
+        slice left = packet[0,1] {
+            slice right = packet[1,2] {
+                scope { spawn first(x = move(left)) { return x[0]; } }
+            }
+        }
+    }";
+    let err = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(err.start, source.find("left)").unwrap());
+    assert!(!err.message.contains("right"), "{err:?}");
+}
+
+#[test]
+fn nested_writable_inputs_identify_both_borrows_and_the_root_owner() {
+    for (first, second) in [("left", "right"), ("right", "left")] {
+        let source = format!(
+            "program {{ bytes packet[3];
+                slice left = packet[0,2] {{
+                    slice right = left[0,1] {{
+                        scope {{
+                            spawn first(x = move({first})) {{ return x[0]; }}
+                            spawn second(y = move({second})) {{ return y[0]; }}
+                        }}
+                    }}
+                }}
+            }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(err.start, source.find(&format!("{first})")).unwrap());
+        assert!(err.message.contains("`packet`"), "{err:?}");
+        for name in [first, second] {
+            let borrow = source.find(&format!("slice {name}")).unwrap();
+            assert!(err.message.contains(&format!("`{name}`")), "{err:?}");
+            assert!(err.message.contains(&format!("byte {borrow}")), "{err:?}");
+        }
+    }
+}
+
+#[test]
+fn nested_transfers_exclude_disjoint_branches_of_the_same_owner() {
+    for (first, second) in [("outer", "leaf"), ("leaf", "outer")] {
+        let source = format!(
+            "program {{ bytes packet[6];
+                slice outer = packet[1,4] {{
+                    slice middle = outer[1,2] {{
+                        slice leaf = middle[0,1] {{
+                            slice sibling = packet[5,1] {{
+                                slice cousin = sibling[0,1] {{
+                                    scope {{
+                                        spawn first(x = move({first})) {{ return x[0]; }}
+                                        spawn second(y = move({second})) {{ return y[0]; }}
+                                    }}
+                                }}
+                            }}
+                        }}
+                    }}
+                }}
+            }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(err.start, source.find(&format!("{first})")).unwrap());
+        for name in ["packet", "outer", "middle", "leaf"] {
+            assert!(err.message.contains(&format!("`{name}`")), "{err:?}");
+        }
+        for name in ["sibling", "cousin"] {
+            assert!(!err.message.contains(name), "{err:?}");
+        }
+    }
+}
+
+#[test]
+fn shared_captures_reject_writes_through_either_side_of_a_selected_view() {
+    for (body, target) in [
+        ("spawn h(x = share(view)) { x[0] = 0; return x[0]; }", "x"),
+        ("spawn h(x = share(view)) { return x[0]; } a[0] = 0;", "a"),
+        ("spawn h(x = share(view)) { return x[0]; } b[0] = 0;", "b"),
+        (
+            "spawn h(x = share(view)) { return x[0]; } slice w = b[0,1] { w[0] = 0; }",
+            "b",
+        ),
+    ] {
+        let source = format!(
+            "program {{ bytes a[1]; bytes b[1];
+            slice shared view = if arg(1) {{ a[0,1] }} else {{ b[0,1] }} {{
+                scope {{ {body} }}
+            }}
+        }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(&source[err.start..err.end], target, "{err:?}");
+        let site = source.find("view)").unwrap();
+        assert!(
+            err.message.contains(&format!("`view` at byte {site}")),
+            "{err:?}"
+        );
+        if target == "x" {
+            assert!(
+                err.message.contains("`a`") && err.message.contains("`b`"),
+                "{err:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn exclusive_borrows_cannot_escape_into_a_child_or_span_a_suspension() {
+    for (body, token) in [
+        ("spawn h(x = move(window)) { return x[0]; }", "window"),
+        ("spawn h(x = share(window)) { return x[0]; }", "window"),
+        (
+            "spawn h(x = 1) { yield; return x; } let n = join(h);",
+            "join",
+        ),
+        ("spawn h(x = 1) { yield; return x; }", "}"),
+    ] {
+        let source = format!(
+            "program {{ bytes packet[1];
+            slice window = packet[0,1] {{
+                scope {{ {body} }}
+                print(window[0]);
+            }}
+        }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(&source[err.start..err.end], token, "{err:?}");
+        let borrow = source.find("slice").unwrap();
+        assert!(
+            err.message.contains("packet")
+                && err.message.contains("window")
+                && err.message.contains(&format!("byte {borrow}")),
+            "{err:?}"
+        );
+        if matches!(token, "join" | "}") {
+            let last = source.rfind("window").unwrap();
+            assert!(err.message.contains(&format!("byte {last}")), "{err:?}");
+        }
+    }
+    let source = "program { bytes packet[1]; slice window = packet[0,1] {
+        scope { spawn h(x = window[0]) { yield; return x; } let n = join(h); }
+    } }";
+    gilt::runtime::emit(source).unwrap();
+}
+
+#[test]
+fn shared_task_inputs_protect_their_owners_until_the_last_reader_finishes() {
+    let result = run("budget(2); buffer packet[2,2] {
+        packet[1] = 21;
+        slice shared tail = packet[1,1] {
+            scope {
+                spawn first(x = share(tail)) { yield; return x[0]; }
+                spawn second(y = share(packet)) { return y[1]; }
+                let a = join(first);
+                let b = join(second);
+                packet[1] = a + b;
+            }
+        }
+        print(packet[1]);
+    } else { assert(0); }");
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"42\n");
+
+    for conflict in [
+        "packet[0] = 0;",
+        "spawn writer(z = move(packet)) { return z[0]; }",
+        "let next = move(packet);",
+    ] {
+        let source = format!(
+            "program {{ budget(1); buffer packet[1,1] {{
+            slice shared view = packet[0,1] {{
+                scope {{
+                    spawn first(x = share(packet)) {{ return x[0]; }}
+                    spawn second(y = share(view)) {{ return y[0]; }}
+                    let a = join(first);
+                    {conflict}
+                }}
+            }}
+        }} else {{}} }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(err.start, source.rfind("packet").unwrap(), "{err:?}");
+        let site = source.find("view)").unwrap();
+        assert!(
+            err.message.contains("packet")
+                && err.message.contains(&format!("`view` at byte {site}")),
+            "{err:?}"
+        );
+    }
+}
+
+#[test]
+fn a_child_move_consumes_the_owner_at_spawn() {
+    for access in [
+        "print(packet[0]);",
+        "packet[0] = 1;",
+        "spawn second(y = move(packet)) { return y[0]; }",
+        "print(len(packet));",
+    ] {
+        let source = format!(
+            "program {{ budget(4); buffer packet[1,4] {{ scope {{
+                spawn first(x = move(packet)) {{ return x[0]; }}
+                {access}
+            }} }} else {{}} }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(err.start, source.rfind("packet").unwrap(), "{err:?}");
+        assert_eq!(&source[err.start..err.end], "packet");
+        let site = source.find("packet)").unwrap();
+        assert!(
+            err.message
+                .contains(&format!("`packet` moved at byte {site}")),
+            "{err:?}"
+        );
+    }
+}
+
+#[test]
 fn early_return_drains_children_before_releasing_parent_buffers() {
     let body = "import std.v1.output;
         fn ready() { output.write(1); }
