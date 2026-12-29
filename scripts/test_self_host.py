@@ -188,7 +188,7 @@ class SelfHost(unittest.TestCase):
                 self.assertEqual(path.lstat().st_mode, other.lstat().st_mode, other)
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1486,7 +1486,7 @@ process.on('beforeExit', () => {
         for cmd in ("verify", "check", "test"):
             cwd = plain if cmd == "test" else self.work / "src"
             outputs = []
-            for tool in (self.reference(), self.tool):
+            for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
                 def invoke(*args):
                     return run(tool, cmd, *args, cwd=cwd, check=True).stdout
 
@@ -1511,7 +1511,8 @@ process.on('beforeExit', () => {
                         "trusted-example", "trusted-example", "function", "proof"])
                     self.assertIn("selected  scope  selection", invoke("main.gilt"))
                 outputs.append((report, invoke()))
-            self.assertEqual(*outputs)
+            self.assertEqual(outputs[0], outputs[1])
+            self.assertEqual(outputs[0], outputs[2])
 
     def test_project_trusted_ref(self):
         project = self.work / "nested"
@@ -1567,6 +1568,86 @@ process.on('beforeExit', () => {
                 self.assertEqual(result.returncode, 2, result.stdout)
             path.unlink()
             path.write_bytes(saved)
+
+    def test_driver_reviewed_selection(self):
+        driver = self.tool.with_name("gilt-driver")
+        run(self.reference(), "init", cwd=self.work, check=True)
+        main = self.work / "src/main.gilt"
+        other = self.work / "tests/second.proof"
+        original = main.read_text()
+        other.write_text(original)
+        for name in ("contracts.json", "gilt.json"):
+            path = self.work / name
+            data = json.loads(path.read_text())
+            if name == "gilt.json":
+                data["lint"] = {"denyImplementationComments": True}
+            mapping = data if name == "contracts.json" else data["verify"]["examples"]
+            mapping["tests/second.proof"] = mapping["src/main.gilt"]
+            path.write_text(json.dumps(data))
+
+        def git(*args):
+            return run("git", *args, cwd=self.work, check=True).stdout.strip()
+
+        git("init", "-q")
+        git("add", ".")
+        tree = git("write-tree")
+        args = ("verify", "--trusted-ref", tree, "--jsonl")
+        tools = self.work / "bin"
+        tools.mkdir()
+        (tools / "git").symlink_to(shutil.which("git"))
+        (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
+
+        def verify(tool, selection, status):
+            result = run(tool, *args, *selection, cwd=self.work,
+                         env={"PATH": str(tools)} if tool == driver else None)
+            self.assertEqual(result.returncode, status, result)
+            events = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual((events[-1]["event"], events[-1]["exit"]), ("summary", status))
+            return events
+
+        for selection, scope, files in [
+                ((), "project", ["src/main.gilt", "tests/second.proof"]),
+                (("src/main.gilt",), "selection", ["src/main.gilt"])]:
+            expected = verify(self.reference(), selection, 0)
+            rows = [e["result"] for e in expected[:-1]]
+            self.assertEqual([r["id"] for r in rows[:2]], [tree, scope])
+            self.assertEqual([r["id"] for r in rows if r["phase"] == "proof"], files)
+            self.assertEqual(verify(driver, selection, 0), expected)
+            for name, before, after in [
+                    ("gilt.json", '"denyWarnings": true', '"denyWarnings": false'),
+                    ("contracts.json", "(x == 7)", "(x == 9)"),
+                    ("expected.gilt", "matches_byte(7)", "matches_byte(9)")]:
+                path = self.work / name
+                saved = path.read_text()
+                self.assertIn(before, saved)
+                path.write_text(saved.replace(before, after))
+                if name != "gilt.json":
+                    main.write_text(original.replace("7", "9"))
+                events = verify(driver, selection, 2)
+                self.assertEqual(events[-2]["result"]["detail"], f"trusted input changed: {name}")
+                path.write_text(saved)
+                main.write_text(original)
+            for source, gate in [(original.rstrip(), "fmt"), ("// Note\n" + original, "lint")]:
+                main.write_text(source)
+                for tool in (self.reference(), driver):
+                    events = verify(tool, selection, 1)
+                    self.assertEqual(events[-1], dict(expected[-1], exit=1, status="failed"))
+                    rows = [e["result"] for e in events[:-1]]
+                    self.assertEqual([r["id"] for r in rows if r["phase"] == "proof"], files)
+                    self.assertIn({"phase": gate, "id": "src/main.gilt", "status": "failed"}, rows)
+                    if gate == "lint":
+                        self.assertIn("implementation-comment",
+                                      [r.get("diagnostic", {}).get("code") for r in rows])
+            main.write_text(original.replace("{\n    (x == 7)", "{\n    ((x == 7) || (x == 255))"))
+            rows = [e["result"] for e in verify(driver, selection, 1)[:-1]]
+            self.assertEqual([r["phase"] for r in rows if r["status"] == "failed"],
+                             ["function", "proof"])
+            self.assertIn({"x": "255"}, [r.get("diagnostic", {}).get("counterexample") for r in rows])
+            main.write_text(original)
+            self.assertEqual(verify(driver, selection, 0), expected)
+        (tools / "z3").unlink()
+        events = verify(driver, (), 3)
+        self.assertIn("missing Z3", json.dumps(events))
 
     def test_project_without_git(self):
         run(self.reference(), "init", cwd=self.work, check=True)
