@@ -1691,6 +1691,94 @@ process.on('beforeExit', () => {
         self.assertLessEqual(len(inputs["s"].encode()), 32)
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
 
+    def test_installed_rounded_threshold(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        report = json.loads(run(*prove, check=True).stdout)
+        function, = report["functions"]
+        self.assertEqual((function["non_vacuity"], function["counterexample_query"]), ("sat", "unsat"))
+        run(*prove, "--modular", check=True)
+        self.build(("--target", "native"), check=True)
+        vectors = [
+            (0x4B7FFFFF, 0), (0x4B800000, 0), (0x4B800001, 1),
+            (0x7F7FFFFF, 1), (0x7F800000, 0), (0xFF800000, 0),
+            (0x7FC00001, 0), (0xFFC00001, 0), (0x80000000, 0), (1, 0),
+        ]
+        records = "".join(f"0 {bits}\n" for bits, _ in vectors)
+        result = run(self.out / "program", input=records, check=True)
+        self.assertEqual(result.stdout, "".join(f"{expected}\n" for _, expected in vectors))
+        broken = reviewed.replace("x.is_finite && x +", "x +")
+        self.source.write_text(broken)
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error, = report["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x7f800000"}})
+        clause = "result == (x.is_finite && x > 16777216.0)"
+        self.assertEqual(broken[error["start"]:error["end"]], clause)
+        human = run(*prove[:-1])
+        self.assertIn("x=f32:0x7f800000", human.stderr)
+        self.source.write_text(reviewed.replace("x + 1.0", "x + 2.0"))
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x4b800000"}})
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_installed_decreases_requires_unsigned_integer(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases x; "
+                  "{if n>0 && x>1.0 {down(n-1,1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = source.index("x;")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+1, "x"))
+        self.assertIn("decreases needs an unsigned integer parameter", error["message"])
+        native = ("--target", "native")
+        failed = self.build(native)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("decreases needs an unsigned integer parameter", failed.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_installed_unsigned_measure_with_f32_argument(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases n; "
+                  "{if n>0 {down(n-1,x+1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        self.build(("--target", "native"), check=True)
+        result = run(self.out / "program", input="0 3 0\n", check=True)
+        self.assertEqual(result.stdout, "0\n")
+
+    def test_installed_rounded_threshold_unsupported(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        candidate = "// °C\n" + reviewed.replace("x + 1.0", "x % 1.0")
+        self.source.write_text(candidate)
+        result = run(self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = candidate.encode().index(b"x % 1.0")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+7, "x % 1.0"))
+        self.assertIn("unsupported f32", error["message"])
+        self.assertNotEqual(self.build(("--target", "native")).returncode, 0)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        targets = [("--target", "web"), ("--backend", "direct")]
+        if not MISSING:
+            targets.append(("--target", "wasm"))
+        for flags in targets:
+            result = self.build(flags)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("f32", result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_installed_label_guard_replay(self):
         reviewed = (ROOT / "tests/fixtures/label-guard.gilt").read_text()
         self.trusted.write_text(reviewed)
