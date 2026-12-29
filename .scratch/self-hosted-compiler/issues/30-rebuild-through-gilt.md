@@ -6,8 +6,8 @@
 
 **Blocked by:** 03: Compare relocated stages; 05: Run samples from gilt
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Starting with the previous generation, rebuild via C and direct routes without an installed shell driver, Rust or Cargo.
-- [ ] Compare generated compiler sources, scanner tables and reproducible outputs, then run a relocated second stage.
-- [ ] Detect a changed table and preserve the prior installation after a failed rebuild.
+- [x] Starting with the previous generation, rebuild via C and direct routes without an installed shell driver, Rust or Cargo.
+- [x] Compare generated compiler sources, scanner tables and reproducible outputs, then run a relocated second stage.
+- [x] Detect a changed table and preserve the prior installation after a failed rebuild.
