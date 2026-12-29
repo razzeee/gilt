@@ -11,6 +11,20 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_protected_timeout_rejections_reach_the_pairing_diagnostic(self):
+        report = comparison.audit({})
+        for timeout, missing, supplied in (
+            ("--translation-timeout-ms", "--require-translation-validation", "--require-replay FILE"),
+            ("--replay-timeout-ms", "--require-replay", "--require-translation-validation"),
+        ):
+            for stream in ("", " --json", " --jsonl"):
+                entry = f"--cli-version 2 verify [PATH] {timeout} N{stream}"
+                check = report["checks"][report["follow_up"]["rejections"][entry]]
+                for term in ("--trusted-ref REF", "--out DIR", "--target native", "--backend direct",
+                             supplied, f"{timeout} 1 without {missing}", f"{timeout} requires {missing}",
+                             "exit 2", "no new or overwritten output"):
+                    self.assertIn(term, check)
+
     def test_project_build_rejections_preserve_output(self):
         report = comparison.audit({})
         shell = report["blocking"]["shell_retirement"]["standalone"]
@@ -176,9 +190,15 @@ class Coverage(unittest.TestCase):
             self.assertEqual(promotion["production"][entry], "untested")
         self.assertEqual(shell["standalone"]["prove SOURCE --modular --recheck SOURCE --json"],
                          "untested")
-        for entry in ("prove SOURCE --baseline SOURCE --json", "prove SOURCE --modular --baseline SOURCE --json",
-                      "prove SOURCE --modular --recheck SOURCE --baseline SOURCE --json"):
-            self.assertEqual(shell["standalone"][entry], "untested")
+        for mode in ("", " --modular", " --modular --recheck SOURCE"):
+            for baseline in ("SOURCE", "JSON"):
+                for stream in ("", " --json"):
+                    entry = f"prove SOURCE{mode} --baseline {baseline}{stream}"
+                    self.assertEqual(shell["standalone"][entry], "untested")
+                    check = report["checks"][report["follow_up"]["standalone"][entry]]
+                    self.assertIn("mismatch", check)
+                    if "--recheck" in mode:
+                        self.assertIn("clean proof", check)
         self.assertEqual(shell["production"]["verify [PATH] --edition 1 --trusted-ref REF --jsonl"],
                          "untested")
         for obsolete in ("reject exhaustive test FILE", "reject --require-translation-validation",

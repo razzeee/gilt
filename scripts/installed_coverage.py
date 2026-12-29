@@ -354,14 +354,21 @@ def follow_up():
         "--changed-since with --reviewed-comments": "Pass HEAD to both revision options on lint.",
         "lint --changed-since without policy": "Run lint --changed-since HEAD without a comment policy.",
     }
-    for flag, required_check in (("--translation-timeout-ms", "--require-translation-validation"),
-                                 ("--replay-timeout-ms", "--require-replay")):
+    for flag, required_check, other in (
+        ("--translation-timeout-ms", validation, replay),
+        ("--replay-timeout-ms", "--require-replay", validation),
+    ):
         task = f"Pass {flag} 1 without {required_check} on a native direct build with a fresh --out."
         rejected[f"build FILE {flag} N"] = task
-        for action in ("build", "verify"):
-            for stream in ("", " --json", " --jsonl"):
-                name = f"--cli-version 2 {action} [PATH] {flag} N{stream}"
-                rejected[name] = task + " Check the diagnostic in the selected format."
+        for stream in ("", " --json", " --jsonl"):
+            rejected[f"--cli-version 2 build [PATH] {flag} N{stream}"] = (
+                task + " Check the diagnostic in the selected format."
+            )
+            rejected[f"--cli-version 2 verify [PATH] {flag} N{stream}"] = (
+                "Use --trusted-ref REF for the reviewed parent and a fresh --out DIR. "
+                f"Pass --target native --backend direct {other} and {flag} 1 without {required_check}. "
+                f"Expect exit 2 and '{flag} requires {required_check}' in the selected format."
+            )
     for host in (*executables, "linux-x86_64", "web", "wasm"):
         emit = "exe" if host in ("web", "wasm") else "module"
         rejected[f"{host} {emit}"] = f"Build byte identity with --target {host} --emit {emit}."
@@ -392,11 +399,13 @@ def follow_up():
         "reject build --source FILE --baseline FILE": "Override the manifest contract map with contracts.json.",
         "reject build --source FILE --trusted-ref MISSING": "Select src/main.gilt with an unresolved Git revision.",
     }
-    for mode in ("", " --modular"):
+    standalone["prove SOURCE --modular --recheck SOURCE --json"] = "cache"
+    for baseline in ("SOURCE", "JSON"):
         for suffix in ("", " --json"):
-            standalone[f"prove SOURCE{mode} --baseline SOURCE{suffix}"] = "proof"
-    for suffix in ("--json", "--baseline SOURCE", "--baseline SOURCE --json"):
-        standalone["prove SOURCE --modular --recheck SOURCE " + suffix] = "cache"
+            options = f"--baseline {baseline}{suffix}"
+            standalone[f"prove SOURCE {options}"] = "proof"
+            standalone[f"prove SOURCE --modular {options}"] = "proof"
+            standalone[f"prove SOURCE --modular --recheck SOURCE {options}"] = "cache"
     native = ("", " --target native")
     modules = (" --target web", " --target wasm", " --target web --target wasm")
     routes = {
