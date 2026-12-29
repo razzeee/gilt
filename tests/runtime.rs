@@ -1114,6 +1114,79 @@ fn selected_slice_can_replace_a_dead_parent_on_the_direct_arm() {
 }
 
 #[test]
+fn selected_slice_tracks_multiple_origins_when_either_reader_is_reassigned() {
+    let source = "program { bytes a[2]; bytes b[1];
+        slice shared x=if arg(1) { a[0,1] } else { a[1,1] } {
+            slice shared y=if arg(2) { a[0,1] } else { a[1,1] } {
+                if arg(3) { x=b[0,1]; } else { y=b[0,1]; }
+                slice u=a[0,2] { print(x[0]); print(y[0]); }
+            }
+        }
+    }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(&source[error.start..error.end], "a[0,2]");
+    assert!(error.message.contains("overlaps active slice"), "{error:?}");
+}
+
+#[test]
+fn selected_slice_rejects_overlap_across_independent_reader_pairs() {
+    let mut pairs = String::from("program { bytes a[3];");
+    for i in 1..=14 {
+        pairs += &format!("slice shared r{i}=a[0,1] {{ if arg({i}) {{ r{i}=a[1,1]; }}");
+    }
+    for i in (1..=14).step_by(2) {
+        let j = i + 1;
+        pairs += &format!(
+            "if arg({}) {{ r{i}=a[2,1]; }} else {{ r{j}=a[2,1]; }}",
+            15 + i
+        );
+    }
+    pairs += "slice u=a[0,2] {";
+    for i in 1..=14 {
+        pairs += &format!("print(r{i}[0]);");
+    }
+    pairs += &"}".repeat(16);
+    let error = gilt::runtime::emit(&pairs).unwrap_err();
+    assert_eq!(&pairs[error.start..error.end], "a[0,2]");
+}
+
+#[test]
+fn selected_slice_join_agrees_with_the_surviving_byte() {
+    for x in 0..3 {
+        for y in 0..3 {
+            let body = format!(
+                "bytes a[3]; bytes b[1];
+                slice shared x=a[0,1] {{ slice shared y=a[1,1] {{
+                    if arg(1) {{ x=a[{x},1]; }} else {{ y=a[{y},1]; }}
+                    if arg(2) {{ x=b[0,1]; }} else {{ y=b[0,1]; }}
+                    slice u=a[0,2] {{ print(x[0]); print(y[0]); }}
+                }} }}"
+            );
+            let cases = [("0", "0", 0), ("0", "1", y), ("1", "0", x), ("1", "1", 1)];
+            let source = format!("program {{ {body} }}");
+            if cases.iter().all(|(_, _, byte)| *byte < 2) {
+                let error = gilt::runtime::emit(&source).unwrap_err();
+                assert_eq!(&source[error.start..error.end], "a[0,2]");
+                assert!(error.message.contains("overlaps active slice"), "{error:?}");
+            } else {
+                gilt::runtime::emit(&source).unwrap();
+            }
+            if x == 2 && y == 2 {
+                let tmp = compile(&body);
+                for (first, second, byte) in cases {
+                    let output = Command::new(tmp.path().join("out/program"))
+                        .args([first, second])
+                        .output()
+                        .unwrap();
+                    let status = if byte < 2 { 2 } else { 0 };
+                    assert_eq!(output.status.code(), Some(status), "{body} {output:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn selected_slice_rejects_overlap_when_branches_choose_different_live_readers() {
     let body = "bytes a[1]; bytes b[1];
         slice shared x=b[0,1] { slice shared y=b[0,1] {

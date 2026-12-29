@@ -223,41 +223,47 @@ enum BorrowFlow {
 }
 
 impl BorrowFlow {
-    fn always_overlaps<'a>(
+    fn unresolved_readers<'a>(
         steps: &[Self],
         sites: &BTreeMap<usize, (&'a str, bool)>,
-        live: &mut BTreeSet<&'a str>,
-    ) -> bool {
+        mut alternatives: Vec<BTreeSet<&'a str>>,
+    ) -> Vec<BTreeSet<&'a str>> {
         for step in steps.iter().rev() {
-            if live.is_empty() {
+            if alternatives.is_empty() || alternatives.iter().any(BTreeSet::is_empty) {
                 break;
             }
             match step {
                 Self::Bind(at) => {
-                    if let Some(&(view, overlaps)) = sites.get(at)
-                        && live.remove(view)
-                        && overlaps
-                    {
-                        return true;
+                    if let Some(&(view, overlaps)) = sites.get(at) {
+                        alternatives.retain_mut(|live| !live.remove(view) || !overlaps);
                     }
                 }
                 Self::LoopCarry(view) => {
-                    live.remove(view.as_str());
+                    for live in &mut alternatives {
+                        live.remove(view.as_str());
+                    }
                 }
                 Self::Branch(yes, no) => {
-                    let mut other = live.clone();
-                    let first = Self::always_overlaps(yes, sites, &mut other);
-                    let second = Self::always_overlaps(no, sites, live);
-                    match (first, second) {
-                        (true, true) => return true,
-                        (false, true) => *live = other,
-                        (false, false) => live.retain(|v| other.contains(v)),
-                        (true, false) => {}
+                    let other = Self::unresolved_readers(yes, sites, alternatives.clone());
+                    alternatives = Self::unresolved_readers(no, sites, alternatives);
+                    for incoming in other {
+                        if alternatives.iter().any(|set| set.is_subset(&incoming)) {
+                            continue;
+                        }
+                        alternatives.retain(|set| !incoming.is_subset(set));
+                        alternatives.push(incoming);
+                    }
+                    const MAX_ALTERNATIVES: usize = 64;
+                    if alternatives.len() > MAX_ALTERNATIVES {
+                        let excess = alternatives.split_off(MAX_ALTERNATIVES);
+                        for (common, set) in alternatives.iter_mut().zip(excess) {
+                            common.retain(|view| set.contains(view));
+                        }
                     }
                 }
             }
         }
-        false
+        alternatives
     }
 }
 
@@ -1037,11 +1043,12 @@ impl Parser<'_> {
                 for (arm, opposite, flow) in
                     [(view, other, &mut else_flow), (other, view, &mut then_flow)]
                 {
-                    if let [origin] = arm.origins.as_slice()
-                        && origin.borrow < at
+                    let borrow = arm.origins[0].borrow;
+                    if borrow < at
+                        && arm.origins.iter().all(|o| o.borrow == borrow)
                         && opposite.origins.iter().any(|o| o.borrow >= at)
                     {
-                        flow.push(BorrowFlow::Bind(origin.borrow));
+                        flow.push(BorrowFlow::Bind(borrow));
                     }
                 }
             }
@@ -2128,7 +2135,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         if conflict.is_none()
             && live.len() > 1
-            && BorrowFlow::always_overlaps(&self.borrow_flow, &sites, &mut live)
+            && BorrowFlow::unresolved_readers(&self.borrow_flow, &sites, vec![live]).is_empty()
         {
             conflict = witness;
         }
