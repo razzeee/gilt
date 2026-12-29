@@ -626,7 +626,7 @@ def prepare(root, step, env):
         commit(root, env)
 
 
-def workspace(argv, root, env, edits, timeout=10):
+def workspace(argv, root, env, edits, timeout=10, *, recorded=None):
     with subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as process:
         lines = bytearray()
@@ -647,7 +647,15 @@ def workspace(argv, root, env, edits, timeout=10):
                 (root / "a.gilt").write_text(text)
                 process.stdin.write(b"[0]\n")
                 process.stdin.flush()
+                if recorded is not None:
+                    recorded.append({"files": {"a.gilt": text}, "stdin": "[0]\n"})
             out, err = process.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError, ValueError) as error:
+            process.kill()
+            out, err = process.communicate()
+            error.stdout = bytes(lines) + out
+            error.stderr = err
+            raise
         finally:
             if process.poll() is None:
                 process.kill()
@@ -676,8 +684,21 @@ def rebuilt(row, step):
             "identity: verified (256 admitted inputs / 256 total)\npassed; 0 tests passed\n")
 
 
+def record_error(row, error):
+    row["error"] = str(error)
+    if hasattr(error, "cmd"):
+        row["failed_argv"] = list(map(str, error.cmd))
+    for key in ("stdout", "stderr"):
+        stream = getattr(error, key, None)
+        if stream is not None:
+            if isinstance(stream, bytes):
+                stream = stream.decode(errors="backslashreplace")
+            row["partial_" + key if key in row else key] = stream
+
+
 def rebuild(tool, step, root, env):
-    row = {"argv": [str(tool), *step.command.split()], "generations": []}
+    row = {"argv": [str(tool), *step.command.split()], "generations": [],
+           "input": {"files": {"identity.gilt": installed_builds.IDENTITY}, "env": env}}
 
     def run(argv):
         result = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
@@ -690,6 +711,7 @@ def rebuild(tool, step, root, env):
             if not previous:
                 raise ValueError("bootstrap STAGE requires GILT_PREVIOUS_COMPILER")
             shutil.copy(previous, root / "previous")
+            row["input"]["previous_sha256"] = hashlib.sha256((root / "previous").read_bytes()).hexdigest()
         if step.command.endswith("--backend direct"):
             env["CC"] = str(root / "absent-cc")
         for name in ("first", "second"):
@@ -708,7 +730,7 @@ def rebuild(tool, step, root, env):
         (root / "identity.gilt").write_text(installed_builds.IDENTITY)
         row["relocated"] = run([str(root / "moved/gilt-driver"), "check", "identity.gilt"])
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        row["error"] = str(error)
+        record_error(row, error)
     return row
 
 
@@ -726,17 +748,23 @@ def observe(tool, steps, role="installed", production=None):
             if isinstance(step, Rebuild):
                 return [rebuild(tool, step, root, env)]
             argv = [str(tool), *command_for(step, role).split()]
-            row = {"argv": argv}
-            rows.append(row)
             build = isinstance(step, installed_builds.Build)
             gate = isinstance(step, installed_gates.Required)
+            overrides = step.reference_env if not build and role == "production" and step.reference_env else step.env
+            inputs = {"files": dict(step.files), "env": env | overrides, "edits": []}
+            row = {"argv": argv, "input": inputs}
+            rows.append(row)
             try:
+                if "--trusted-ref HEAD^" in step.command and not (root / ".git").exists():
+                    inputs["parent"] = installed_builds.PROJECT
                 prepare(root, step, env)
                 if build and not gate and role == "installed" and step.command.startswith("build "):
                     row["stage_sha256"] = installed_builds.stage_digest(Path(tool).parent)
                 if gate:
                     env["GILT_TRANSLATION_CHECKER"] = str(production)
                     env["GILT_REPLAY_PRODUCER_SHA256"] = step.producer
+                    inputs["env"] = env | overrides
+                    inputs["outcome"] = step.outcome
                     if step.outcome == "fault":
                         if role == "production":
                             installed_gates.fault_control(tool, root, env)
@@ -751,16 +779,18 @@ if "identity" in sys.stdin.read():
     os.kill(os.getppid(), signal.SIGTERM)
 """)
                     node.chmod(0o700)
+                    inputs["files"]["node"] = node.read_text()
                     env["PATH"] = work + os.pathsep + env["PATH"]
+                    inputs["env"] = env | overrides
                 if gate or (not build and step.unchanged):
                     before = snapshot(root)
                 if not build and step.edits:
-                    result = workspace(argv, root, env, step.edits)
+                    result = workspace(argv, root, inputs["env"], step.edits, recorded=inputs["edits"])
                 else:
-                    overrides = step.reference_env if not build and role == "production" and step.reference_env else step.env
-                    result = subprocess.run(argv, cwd=root, env=env | overrides,
+                    result = subprocess.run(argv, cwd=root, env=inputs["env"],
                                             stdin=subprocess.DEVNULL, capture_output=True, timeout=60 if build else 30)
-                row.update(exit=result.returncode, stdout=result.stdout.decode(), stderr=result.stderr.decode())
+                row.update(exit=result.returncode, stdout=result.stdout.decode(errors="backslashreplace"),
+                           stderr=result.stderr.decode(errors="backslashreplace"))
                 if build:
                     if not result.returncode:
                         boolean = installed_gates.run_boolean if gate and step.outcome == "replay" else None
@@ -782,6 +812,6 @@ if "identity" in sys.stdin.read():
                     state = root / ".gilt/failed.json"
                     row["retry"] = json.loads(state.read_bytes()) if state.exists() else None
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                row["error"] = str(error)
+                record_error(row, error)
                 break
     return rows

@@ -177,8 +177,31 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
 
     def test_workspace_deadline_includes_partial_lines(self):
         argv = [sys.executable, "-c", "import time; print('{', end='', flush=True); time.sleep(1)"]
-        with tempfile.TemporaryDirectory() as work, self.assertRaises(subprocess.TimeoutExpired):
+        with tempfile.TemporaryDirectory() as work, self.assertRaises(subprocess.TimeoutExpired) as caught:
             comparison.installed_workflows.workspace(argv, Path(work), None, ("edit",), timeout=0.2)
+        self.assertEqual(caught.exception.stdout, b"{")
+
+    def test_workspace_mismatch_keeps_the_dependency_edits(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["workspace MANIFEST (JSONL)"][1]
+        with tempfile.TemporaryDirectory() as work:
+            tool = Path(work) / "wrong"
+            tool.write_text(f"""#!{sys.executable}
+import sys, os
+print(os.getcwd(), file=sys.stderr)
+print("{{}}", flush=True)
+for edit in sys.stdin:
+    print("{{}}", flush=True)
+""")
+            tool.chmod(0o700)
+            rows = workflows.observe(tool, steps)
+        self.assertFalse(workflows.matches(rows, steps))
+        row, = json.loads(json.dumps(rows))
+        self.assertFalse(Path(row["stderr"].strip()).exists())
+        self.assertEqual(row["input"]["files"]["b.gilt"], "fn g(x:u8)->u8 { f(x) }")
+        self.assertEqual(row["input"]["edits"], [
+            {"files": {"a.gilt": "fn other(x:u8)->u8 { x }"}, "stdin": "[0]\n"},
+            {"files": {"a.gilt": "fn f(x:u8)->u8 { x }"}, "stdin": "[0]\n"}])
 
     def test_workspace_must_report_the_import_error_before_repair(self):
         steps = comparison.installed_workflows.reviewed()["workspace MANIFEST (JSONL)"][1]
