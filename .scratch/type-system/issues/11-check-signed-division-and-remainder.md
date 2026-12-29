@@ -6,7 +6,7 @@
 
 **Blocked by:** 10: Prove a signed temperature adjustment
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare signed quotient and remainder against independent truncation toward zero for all sign combinations.
-- [ ] For i8, -128 divided by -1 traps and its remainder is zero. Evaluated zero divisors fail in both operations.
+- [x] Compare signed quotient and remainder against independent truncation toward zero for all sign combinations.
+- [x] For i8, -128 divided by -1 traps and its remainder is zero. Evaluated zero divisors fail in both operations.

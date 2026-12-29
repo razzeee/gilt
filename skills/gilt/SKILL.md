@@ -38,8 +38,10 @@ Use `second/gilt-driver test demo --list` to find example IDs.
 still runs the trusted examples for each selected file. Retry failures
 with `second/gilt-driver test demo --failed` after a completed run.
 Use `second/gilt` for other commands. Each sample run checks only
-the calls those examples make. Use the production compiler for exhaustive
-single-file checks. The standalone formatter refuses files with comments.
+the calls those examples make. `second/gilt-driver check demo/src/main.gilt --json`
+enumerates `bool` and `u8` inputs without running named examples. The limit
+is 65,536 combinations per function before preconditions. Treat `inconclusive`
+as incomplete. The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
 to check each source separately. With `--jsonl`, require a final summary
 with exit 0. Use `second/gilt check examples/transfer.proof --edition 1`
@@ -274,6 +276,9 @@ For signed bytes, use `i8` or `int8` with the production compiler.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
 directly. Negating that value in an executable expression overflows.
+Division truncates toward zero. Guard `x / y` with
+`requires y != 0 && (x != -128 || y != -1);`. For `x % y`, only exclude
+zero divisors. `-128 % -1` yields zero.
 `gilt prove` checks that each evaluated `i8` operation stays within range.
 Contracts can compute `-x` even when `x` is -128. Compiled targets reject
 `i8` and unary minus.
