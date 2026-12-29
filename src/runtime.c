@@ -57,6 +57,9 @@ static void finish_trace(void) {
 }
 static void start_trace(void) {
     const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
+#if defined(GILT_FILES) || defined(GILT_DOCUMENT)
+    if(path || script) trace_error("task tracing does not support file input");
+#endif
     if(script) {
         if(path) trace_error("choose task recording or replay");
         FILE *input=fopen(script,"r");
@@ -80,6 +83,10 @@ static void start_trace(void) {
     } else if(path) {
         recording=fopen(path,"wx");
         if(!recording) trace_error("task trace creation failed");
+        if(fileno(recording)==fileno(stdout) || fileno(recording)==fileno(stderr)) {
+            fclose(recording);
+            trace_error("task recording requires open stdout and stderr");
+        }
     } else return;
     if(atexit(finish_trace)) trace_error("task trace setup failed");
 }
@@ -92,6 +99,19 @@ static void trace_event(const char *kind,U value) {
         cursor++;
     } else strcpy(events[event_count++],line);
 }
+static U scripted_value(const char *kind,U limit) {
+    const char *value=cursor<event_count?strchr(events[cursor],' '):NULL;
+    errno=0;
+    U result=value?strtoull(value+1,NULL,10):0;
+    if(errno || result>limit) diverged(kind);
+    trace_event(kind,result);
+    return result;
+}
+static int record_completion(const char *kind,int failed) {
+    trace_event(kind,failed);
+    return failed;
+}
+#define host_failed(kind,expr) (replaying?scripted_value(kind,1):record_completion(kind,(expr)))
 #else
 #define trace_event(kind,value) ((void)0)
 #endif
@@ -166,6 +186,9 @@ static void bound_failure_output(void) {
        setitimer(ITIMER_REAL,&limit,NULL)) _Exit(2);
 }
 #endif
+#ifndef host_failed
+#define host_failed(kind,expr) (expr)
+#endif
 static _Noreturn void fail(const char *msg) {
 #ifdef GILT_TASKS
     if(active_task && active_task->state==RUNNING) {
@@ -193,6 +216,19 @@ static _Noreturn void fail(const char *msg) {
     }
 #endif
     exit(2);
+}
+static void output_number(FILE *sink,U value,int hex) {
+    if(host_failed(hex?"hex":"number",fprintf(sink,hex?"%016llx":"%llu",(unsigned long long)value)<0))
+        fail("write failed");
+}
+static void output_text(FILE *sink,const char *text) {
+    if(host_failed("text",fputs(text,sink)<0)) fail("write failed");
+}
+static void output_byte(FILE *sink,U value) {
+    if(host_failed("byte",fputc(value,sink)==EOF)) fail("write failed");
+}
+static int flush_output(void) {
+    return host_failed("flush",fflush(stdout)!=0);
 }
 #ifdef GILT_TASKS
 static U join_task(size_t slot) {
@@ -270,16 +306,13 @@ static U clock_ns(clockid_t id) {
     const char *kind=id==CLOCK_MONOTONIC?"tick":"wall";
     const char *error=id==CLOCK_MONOTONIC?"tick-error":"wall-error";
     if(replaying) {
-        const char *value=cursor<event_count?strchr(events[cursor],' '):NULL;
-        U now=value?strtoull(value+1,NULL,10):0;
-        if(value && !strncmp(events[cursor],error,strlen(error))) {
-            trace_event(error,now);
+        if(cursor<event_count && !strncmp(events[cursor],error,strlen(error))) {
+            U now=scripted_value(error,2);
             if(now==0) fail("clock read failed");
             if(now==1) fail("invalid clock reading");
             fail("overflow");
         }
-        trace_event(kind,now);
-        return now;
+        return scripted_value(kind,UINT64_MAX);
     }
 #endif
     struct timespec t;
@@ -736,9 +769,21 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
     return length;
 }
 #endif
+#ifdef GILT_STDOUT
+static int stdout_unavailable(void) {
+    int flags=fcntl(fileno(stdout),F_GETFL);
+    int mode=flags&O_ACCMODE;
+    return flags<0 || (mode!=O_WRONLY && mode!=O_RDWR);
+}
+#endif
 int main(int argc,char **argv) {
 #if defined(GILT_TASKS) && defined(GILT_TASK_TRACE)
     start_trace();
+#elif defined(GILT_TASK_TRACE)
+    if(getenv("GILT_TASK_RECORD") || getenv("GILT_TASK_REPLAY")) {
+        fprintf(stderr,"gilt: task tracing requires a task scope\n");
+        return 3;
+    }
 #endif
 #ifdef GILT_WALL_CLOCK
     clock_ns(CLOCK_REALTIME);
@@ -747,9 +792,7 @@ int main(int argc,char **argv) {
     clock_ns(CLOCK_MONOTONIC);
 #endif
 #ifdef GILT_STDOUT
-    int flags=fcntl(fileno(stdout),F_GETFL);
-    int mode=flags&O_ACCMODE;
-    if(flags<0 || (mode!=O_WRONLY && mode!=O_RDWR)) fail("std.v1.output requires writable stdout");
+    if(host_failed("stdout",stdout_unavailable())) fail("std.v1.output requires writable stdout");
 #endif
     FILE *sink=stdout;
     args=argv;

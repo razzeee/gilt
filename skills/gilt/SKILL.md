@@ -648,9 +648,10 @@ For cooperative task tests, compile the generated C with
 `gcc -DGILT_TASK_TRACE=256 out/program.c -o traced`. Run
 `GILT_TASK_RECORD=run.trace ./traced` with a new file, then
 `GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
-recorded clock readings and checks task decisions. It repeats effects.
-Task values stay out of the trace. Replay reports the first divergent
-event or rejects a trace that filled its buffer with status 3.
+recorded clock readings and stdout outcomes without repeating writes.
+Diagnostics still go to stderr. Tracing rejects file and document input.
+Task values and output bytes stay out of the trace. Replay reports the
+first divergent event or rejects a trace that filled its buffer with status 3.
 
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.

@@ -31,6 +31,10 @@ fn compile_with_clock(body: &str) -> tempfile::TempDir {
 int scripted_time(clockid_t id, struct timespec *out) {
     static int wall, tick;
     char missing=*getenv("UNAVAILABLE_CLOCK");
+    if(missing=='i') {
+        *out=(struct timespec){0,1000000000};
+        return 0;
+    }
     if(missing=='t' && id==CLOCK_MONOTONIC) {
         *out=(struct timespec){0,tick++};
         return 0;
@@ -140,6 +144,151 @@ fn inner_expiry_exits_with_buffered_output_and_full_stdout() {
 }
 
 #[test]
+fn replay_rejects_file_inputs_before_any_program_effect() {
+    for reader in ["lines(1) { emit; }", "document(1) { json { json_emit; } }"] {
+        let dir = tempfile::tempdir().unwrap();
+        let code = gilt::runtime::emit(&format!(
+            "program {{ print(42); {reader} scope {{ spawn h(x = 1) {{ return x; }} }} }}"
+        ))
+        .unwrap();
+        fs::write(dir.path().join("app.c"), code).unwrap();
+        assert!(
+            Command::new("gcc")
+                .current_dir(dir.path())
+                .args(["-DGILT_TASK_TRACE=64", "app.c"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
+            let result = Command::new(dir.path().join("a.out"))
+                .current_dir(dir.path())
+                .env(mode, "events")
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(3));
+            assert_eq!(
+                result.stderr,
+                b"gilt: task tracing does not support file input\n"
+            );
+            assert!(result.stdout.is_empty());
+            assert!(!dir.path().join("events").exists());
+        }
+    }
+}
+
+fn build_trace(dir: &tempfile::TempDir, capacity: usize) {
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .args([
+                "app.c",
+                "clock.c",
+                "-Dclock_gettime=scripted_time",
+                &format!("-DGILT_TASK_TRACE={capacity}"),
+                "-o",
+                "trace"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    )
+}
+
+fn traced(dir: &tempfile::TempDir, mode: &str, clock: &str) -> Command {
+    let mut command = Command::new(dir.path().join("trace"));
+    command
+        .current_dir(dir.path())
+        .env("UNAVAILABLE_CLOCK", clock)
+        .env(mode, "events");
+    command
+}
+
+#[test]
+fn replay_preserves_expiry_child_failure_and_invalid_readings() {
+    for (duration, clock, terminal, message) in [
+        (
+            2,
+            "ticks",
+            "expired 0\nexpired 1",
+            "deadline expired\ntask 0: expired\ntask 1: expired",
+        ),
+        (
+            100,
+            "ticks",
+            "failed 0\ncancelled 1",
+            "assertion failed\ntask 0: failed\ntask 1: cancelled",
+        ),
+        (100, "invalid", "tick-error 1", "invalid clock reading"),
+    ] {
+        let dir = compile_with_clock(&format!(
+            "let end = clock.deadline_ns({duration});
+             scope(end) {{
+                 spawn bad(x = 0) {{ assert(x); return x; }}
+                 spawn sibling(x = 1) {{ return x; }}
+             }}
+             output.print(42);"
+        ));
+        build_trace(&dir, 64);
+        for (mode, source) in [("GILT_TASK_RECORD", clock), ("GILT_TASK_REPLAY", "m")] {
+            let result = traced(&dir, mode, source).output().unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            assert_eq!(result.stderr, format!("gilt: {message}\n").as_bytes());
+            assert!(result.stdout.is_empty());
+            let events = fs::read_to_string(dir.path().join("events")).unwrap();
+            assert!(
+                events.ends_with(&format!("{terminal}\ncomplete\n")),
+                "{events}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recording_cannot_use_the_trace_as_closed_stdout() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 987654) { output.print(x); return x; } }",
+    );
+    build_trace(&dir, 64);
+    let result = Command::new("sh")
+        .args(["-c", "exec ./trace >&-"])
+        .current_dir(dir.path())
+        .env("UNAVAILABLE_CLOCK", "ticks")
+        .env("GILT_TASK_RECORD", "events")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(3));
+    assert!(fs::read(dir.path().join("events")).unwrap().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replay_returns_recorded_flush_failure_on_writable_stdout() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 1) { output.print(x); return x; } }",
+    );
+    build_trace(&dir, 64);
+    let recorded = traced(&dir, "GILT_TASK_RECORD", "ticks")
+        .stdout(fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(recorded.status.code(), Some(1));
+    let path = dir.path().join("events");
+    let events = fs::read_to_string(&path).unwrap();
+    assert!(events.ends_with("flush 1\ncomplete\n"));
+    let replayed = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+    assert_eq!(replayed.status.code(), Some(1));
+    assert!(replayed.stdout.is_empty());
+    fs::write(path, events.replace("number 0", "number 2")).unwrap();
+    let invalid = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+    assert_eq!(invalid.status.code(), Some(3));
+    assert!(invalid.stdout.is_empty());
+}
+
+#[test]
 fn replay_uses_recorded_ticks_and_omits_task_values() {
     let dir = compile_with_clock(
         "let end = clock.deadline_ns(100);
@@ -153,49 +302,30 @@ fn replay_uses_recorded_ticks_and_omits_task_values() {
          }
          output.print(42);",
     );
-    let build = |capacity: usize| {
-        assert!(
-            Command::new("gcc")
-                .current_dir(dir.path())
-                .args([
-                    "app.c",
-                    "clock.c",
-                    "-Dclock_gettime=scripted_time",
-                    &format!("-DGILT_TASK_TRACE={capacity}"),
-                    "-o",
-                    "trace"
-                ])
-                .status()
-                .unwrap()
-                .success()
-        )
-    };
-    build(64);
-    let run = |mode: &str, clock: &str| {
-        Command::new(dir.path().join("trace"))
-            .current_dir(dir.path())
-            .env("UNAVAILABLE_CLOCK", clock)
-            .env(mode, "events")
-            .output()
-            .unwrap()
-    };
+    build_trace(&dir, 64);
+    let run = |mode: &str, clock: &str| traced(&dir, mode, clock).output().unwrap();
     let recorded = run("GILT_TASK_RECORD", "ticks");
     assert!(recorded.status.success(), "{recorded:?}");
     let events = fs::read_to_string(dir.path().join("events")).unwrap();
     assert_eq!(
         events,
-        "tick 0\ntick 1\ndeadline 101\ntick 2\nspawn 0\nspawn 1\nspawn 2\ntick 3\ncancelled 2\ntick 4\nrun 0\ntick 5\nyield 0\ntick 6\nrun 1\ntick 7\nsucceeded 1\ntick 8\nwake 0\ntick 9\nsucceeded 0\ntick 10\ncomplete\n"
+        "tick 0\nstdout 0\ntick 1\ndeadline 101\ntick 2\nspawn 0\nspawn 1\nspawn 2\ntick 3\ncancelled 2\ntick 4\nrun 0\ntick 5\nyield 0\ntick 6\nrun 1\ntick 7\nsucceeded 1\ntick 8\nwake 0\ntick 9\nsucceeded 0\ntick 10\nnumber 0\nbyte 0\nflush 0\ncomplete\n"
     );
     let replayed = run("GILT_TASK_REPLAY", "m");
     assert!(replayed.status.success(), "{replayed:?}");
-    assert_eq!(replayed.stdout, b"42\n");
+    assert_eq!(recorded.stdout, b"42\n");
+    assert!(replayed.stdout.is_empty());
     let path = dir.path().join("events");
+    fs::write(&path, events.strip_suffix("complete\n").unwrap()).unwrap();
+    let missing = run("GILT_TASK_REPLAY", "m");
+    assert_eq!(missing.status.code(), Some(3));
+    assert_eq!(missing.stderr, b"gilt: incomplete task trace\n");
     fs::write(&path, events.replace("wake 0", "wake 1")).unwrap();
     let changed = run("GILT_TASK_REPLAY", "m");
     assert_eq!(changed.status.code(), Some(3));
     assert_eq!(
         changed.stderr,
-        b"gilt: task trace diverged at event 19: expected wake 1, got wake 0\n"
+        b"gilt: task trace diverged at event 20: expected wake 1, got wake 0\n"
     );
     assert!(changed.stdout.is_empty());
     fs::write(&path, events.replace("complete\n", "spawn 3\ncomplete\n")).unwrap();
@@ -203,10 +333,10 @@ fn replay_uses_recorded_ticks_and_omits_task_values() {
     assert_eq!(extra.status.code(), Some(3));
     assert_eq!(
         extra.stderr,
-        b"gilt: task trace diverged at event 23: expected spawn 3, got end\n"
+        b"gilt: task trace diverged at event 27: expected spawn 3, got end\n"
     );
     fs::remove_file(&path).unwrap();
-    build(22);
+    build_trace(&dir, 26);
     assert!(run("GILT_TASK_RECORD", "ticks").status.success());
     assert_eq!(
         fs::read_to_string(path).unwrap(),
