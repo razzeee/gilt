@@ -68,6 +68,39 @@ fn correct_policy_covers_six_histories_through_four_events() {
 }
 
 #[test]
+fn each_history_decision_shares_one_string_budget_with_its_precondition() {
+    let policy = |suffix: &str| {
+        format!(
+            r#"
+            fn chunk() -> string {{ "{}" }}
+            fn publish(epoch: u64, active: bool, ticket: u64) -> bool
+                requires (chunk() + chunk()).utf8_bytes == 524288;
+            {{
+                (chunk() + chunk()).utf8_bytes == 524288 &&
+                ("{suffix}" + "").utf8_bytes <= 1 && active && ticket == epoch
+            }}
+            fn keep_active(epoch: u64, active: bool, ticket: u64) -> bool {{
+                (chunk() + chunk()).utf8_bytes == 524288 && active && ticket != epoch
+            }}
+            "#,
+            "x".repeat(256 * 1024)
+        )
+    };
+    let source = policy("x");
+    let output = history(&source, &["--json"], 1);
+    let report: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(report["status"], "incomplete");
+    let error = &report["diagnostic"];
+    assert_eq!(error["code"], "execution-limit");
+    assert_eq!(error["counterexample"]["ticket"], 1);
+    assert_eq!(error["start"], source.find(r#"("x" + "")"#).unwrap());
+
+    let output = history(&policy(""), &["--jsonl"], 0);
+    let report: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(report["depth_cutoffs"], 6);
+}
+
+#[test]
 fn unsupported_policy_has_no_counterexample_and_cannot_pass() {
     let output = history(&POLICY.replace("keep_active", "other"), &["--jsonl"], 1);
     let report: serde_json::Value = serde_json::from_str(&output).unwrap();

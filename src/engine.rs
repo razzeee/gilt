@@ -798,13 +798,22 @@ pub fn execute(function: &Function, env: &mut Env, program: &Program) -> Result<
     Budget::new().execute(function, env, program)
 }
 
-pub(crate) fn replay(function: &Function, inputs: &Env, program: &Program) -> Option<Diagnostic> {
+pub fn execute_if_admitted(
+    function: &Function,
+    inputs: &Env,
+    program: &Program,
+) -> Result<Option<Value>, Diagnostic> {
     let mut budget = Budget::new();
-    match budget.admitted(function, inputs, program) {
-        Err(e) => Some(e),
-        Ok(true) => budget.execute(function, &mut inputs.clone(), program).err(),
-        Ok(false) => None,
+    if !budget.admitted(function, inputs, program)? {
+        return Ok(None);
     }
+    budget
+        .execute(function, &mut inputs.clone(), program)
+        .map(Some)
+}
+
+pub(crate) fn replay(function: &Function, inputs: &Env, program: &Program) -> Option<Diagnostic> {
+    execute_if_admitted(function, inputs, program).err()
 }
 
 fn boolean(value: Value, expr: &Expr) -> Result<bool, Diagnostic> {
