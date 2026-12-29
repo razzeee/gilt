@@ -719,6 +719,7 @@ impl Parser<'_> {
         let outer_buffers = self.buffers.len();
         self.buffers.extend(buffers.iter().cloned());
         let mut body = String::new();
+        let mut statements = 0;
         while matches!(self.peek(), "print" | "write" | "assert" | "yield")
             || (buffers.contains(self.peek()) && self.tokens[self.i + 1].text == "[")
             || (self.peek() == "output" && self.tokens[self.i + 1].text == ".")
@@ -744,8 +745,13 @@ impl Parser<'_> {
                 self.i += 1;
                 self.expect(";")?;
                 body.push_str("yield_task();");
+                statements = 0;
             } else {
+                if statements > 0 {
+                    body += &format!("if ({statements}%GILT_TASK_BATCH==0) yield_task();");
+                }
                 body.push_str(&self.statement()?.0);
+                statements += 1;
             }
         }
         self.expect("return")?;

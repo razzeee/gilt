@@ -38,6 +38,10 @@ fn channels_reject_invalid_bounds_and_duplicate_ownership() {
 }
 
 fn build(capacity: usize, schedule: &str) -> tempfile::TempDir {
+    build_with(capacity, schedule, &[])
+}
+
+fn build_with(capacity: usize, schedule: &str, limits: &[&str]) -> tempfile::TempDir {
     let source = format!(
         "program {{
             budget(5);
@@ -60,13 +64,18 @@ fn build(capacity: usize, schedule: &str) -> tempfile::TempDir {
             buffer all[5,5] {{ print(len(all)); }} else {{ assert(0); }}
         }}"
     );
+    compile(&source, limits)
+}
+
+fn compile(source: &str, limits: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let c = dir.path().join("channel.c");
     let exe = dir.path().join("channel");
-    fs::write(&c, gilt::runtime::emit(&source).unwrap()).unwrap();
+    fs::write(&c, gilt::runtime::emit(source).unwrap()).unwrap();
     assert!(
         Command::new("gcc")
             .arg("-DGILT_TASK_TRACE=128")
+            .args(limits)
             .arg(c)
             .arg("-o")
             .arg(&exe)
@@ -78,21 +87,156 @@ fn build(capacity: usize, schedule: &str) -> tempfile::TempDir {
 }
 
 fn run(capacity: usize, schedule: &str) -> Vec<u8> {
-    let dir = build(capacity, schedule);
+    replay(&build(capacity, schedule), 0).stdout
+}
+
+fn replay(dir: &tempfile::TempDir, status: i32) -> std::process::Output {
     let exe = dir.path().join("channel");
     let trace = dir.path().join("schedule");
     let result = Command::new(&exe)
         .env("GILT_TASK_RECORD", &trace)
         .output()
         .unwrap();
-    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.status.code(), Some(status), "{result:?}");
     let replay = Command::new(exe)
         .env("GILT_TASK_REPLAY", &trace)
         .output()
         .unwrap();
-    assert!(replay.status.success(), "{replay:?}");
+    assert_eq!(replay.status.code(), Some(status), "{replay:?}");
+    assert_eq!(replay.stderr, result.stderr);
     assert!(replay.stdout.is_empty());
-    result.stdout
+    result
+}
+
+#[test]
+fn saturated_scope_can_cancel_receive_and_drain_without_admitting_more_work() {
+    let dir = build_with(
+        1,
+        "send first(q,move(a)); send waiting(q,move(b));
+         spawn child(x=move(c)) { print(x[0]); return x[0]; }
+         send refused(q,move(d)); cancel(refused);
+         let failed = join(refused,out); print(failed); print(out[0]);
+         cancel(waiting);
+         let cancelled = join(waiting,out); print(cancelled); print(out[0]);
+         let value = receive(q,out); print(value); print(out[0]);",
+        &[
+            "-DGILT_TASK_LIMIT=2",
+            "-DGILT_TASK_QUEUE=2",
+            "-DGILT_TASK_BYTES=4",
+        ],
+    );
+    assert_eq!(replay(&dir, 0).stdout, b"4\n74\n3\n93\n1\n17\n51\n5\n");
+}
+
+#[test]
+fn batches_run_waiting_children_in_order_and_explicit_yield_resets_the_batch() {
+    let dir = build_with(
+        1,
+        "spawn long(x=1) { write(x); yield; write(3); write(4); write(6); return x; }
+         spawn first(y=2) { write(y); return y; }
+         spawn second(z=5) { write(z); return z; }
+         let done = join(long); print(done);",
+        &["-DGILT_TASK_BATCH=2", "-DGILT_TASK_QUEUE=3"],
+    );
+    assert_eq!(replay(&dir, 0).stdout, b"1234561\n5\n");
+}
+
+#[test]
+fn buffered_byte_limit_charges_capacity_and_reuses_space_after_receive() {
+    let dir = build_with(
+        1,
+        "send first(q,move(a)); send refused(q,move(b));
+         let decision = poll(refused); print(decision);
+         let status = join(refused,out); print(status); print(out[0]);
+         send second(q,move(c)); let pending = poll(second); print(pending);
+         let value = receive(q,out); print(out[0]);
+         send last(q,move(d)); let next = poll(last); print(next);
+         let item = receive(q,out); print(out[0]);
+         let final_item = receive(q,out); print(out[0]);",
+        &["-DGILT_TASK_BYTES=2"],
+    );
+    assert_eq!(replay(&dir, 0).stdout, b"4\n4\n93\n0\n17\n0\n51\n74\n5\n");
+}
+
+#[test]
+fn buffered_byte_limit_combines_waiters_and_owned_task_inputs() {
+    let dir = build_with(
+        1,
+        "send first(q,move(a)); send waiting(q,move(b));
+         spawn extra(Pair { left: x, right: y } = Pair { left: move(c), right: move(d) }) {
+             return x[0] + y[0];
+         }",
+        &["-DGILT_TASK_BYTES=4"],
+    );
+    assert_eq!(
+        replay(&dir, 2).stderr,
+        b"gilt: task byte limit exceeded\ntask 0: succeeded\ntask 1: cancelled\n"
+    );
+}
+
+#[test]
+fn queue_limit_includes_waiting_senders_and_still_allows_receive_and_cleanup() {
+    let dir = build_with(
+        1,
+        "send first(q,move(a)); send waiting(q,move(b));
+         send refused(q,move(c)); let decision = poll(refused); assert(decision == 4);
+         let status = join(refused,out);
+         print(status); print(out[0]);
+         let value = receive(q,out); print(out[0]);
+         let ready = poll(waiting); print(ready);
+         send last(q,move(d)); let pending = poll(last); print(pending);",
+        &["-DGILT_TASK_QUEUE=1"],
+    );
+    assert_eq!(replay(&dir, 0).stdout, b"4\n51\n17\n1\n0\n5\n");
+}
+
+#[test]
+fn queue_limit_refuses_a_child_while_a_sender_waits() {
+    let dir = build_with(
+        1,
+        "send first(q,move(a)); send waiting(q,move(b));
+         spawn extra(x=1) { print(x); return x; }",
+        &["-DGILT_TASK_QUEUE=1"],
+    );
+    let result = replay(&dir, 2);
+    assert!(result.stdout.is_empty());
+    assert_eq!(
+        result.stderr,
+        b"gilt: task queue limit exceeded\ntask 0: succeeded\ntask 1: cancelled\n"
+    );
+}
+
+#[test]
+fn depth_limit_counts_nested_scopes_and_resets_after_drain() {
+    let dir = compile(
+        "program { import std.v1.clock;
+            let end = clock.deadline_ns(10000000000);
+            scope { scope(end) {} }
+            scope { print(1); scope(end) { scope {} } }
+        }",
+        &["-DGILT_TASK_DEPTH=2"],
+    );
+    let result = replay(&dir, 2);
+    assert_eq!(result.stdout, b"1\n");
+    assert_eq!(result.stderr, b"gilt: task depth limit exceeded\n");
+}
+
+#[test]
+fn live_task_limit_releases_completed_children_and_refuses_excess_work() {
+    let dir = build_with(
+        1,
+        "spawn first(x=1) { print(x); return x; }
+         let done = join(first);
+         spawn second(y=2) { print(y); return y; }
+         spawn third(z=3) { print(z); return z; }",
+        &["-DGILT_TASK_LIMIT=1"],
+    );
+    let result = replay(&dir, 2);
+    assert_eq!(result.stdout, b"1\n");
+    assert_eq!(
+        result.stderr,
+        b"gilt: live task limit exceeded\ntask 0: succeeded\ntask 1: cancelled\n"
+    );
 }
 
 #[test]

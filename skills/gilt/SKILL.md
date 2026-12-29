@@ -718,6 +718,16 @@ program reports the error and each outcome in spawn order on stderr,
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
 
+Compile generated C with `gcc -DGILT_TASK_QUEUE=2 out/program.c -o limited`
+to allow two pending children or waiting sends in total. `GILT_TASK_LIMIT`
+counts live children and `GILT_TASK_DEPTH` counts nested scopes. Each of
+these three limits defaults to 64 and accepts 1 through 64. Use
+`GILT_TASK_BYTES` to cap the total capacity of owned child inputs, waiting
+sends and unread channel items within the program budget. Excess spawns
+and scopes fail with status 2. Receive and cleanup need no queue space.
+Children yield between batches of 64 statements. Set `GILT_TASK_BATCH`
+to a positive size to change this. Explicit `yield;` restarts the count.
+
 Use `spawn h(x = move(packet)) { x[0] = 42; return x[0]; }` to transfer
 a byte buffer without copying it. The parent loses access at spawn.
 The runtime releases the buffer when the child finishes, fails or is
@@ -737,7 +747,8 @@ and field by name with fresh bindings. Inline constructors also work at spawn.
 Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
 Capacity is a literal from 1 to 64. Each send uses a child slot. A full
 channel suspends the sender. `let s = poll(h);` reports pending `0`,
-accepted `1`, closed `2` or cancelled `3`. `let r = receive(q, out);`
+accepted `1`, closed `2`, cancelled `3` or refused by a scheduler limit `4`.
+`let r = receive(q, out);`
 replaces a live byte buffer with the oldest accepted value on `1`.
 It returns `0` when empty and open. After `close(q);`, drain accepted
 buffers until `receive` returns `2`. Use

@@ -2117,7 +2117,7 @@ or withdraws the send. Later operations cannot change that decision.
 | `1` | Accepted | The channel owns the buffer. Join leaves `out` unchanged. |
 | `2` | Closed | Join replaces `out` with the rejected buffer. |
 | `3` | Cancelled by `cancel(second);` | Join replaces `out` with the cancelled buffer. |
-| `4` | Failed because the channel was still full at join | Join returns the buffer in `out`. |
+| `4` | The scheduler refused the send or the channel was still full at join. | Join returns the buffer in `out`. |
 
 Use a live byte buffer as `out`. Replacing it releases its previous
 storage. Scope exit releases any unclaimed buffers and ends pending sends.
@@ -2126,6 +2126,39 @@ Task traces record the first `close` on each channel, even when no sender
 is waiting. The number in `close 0` identifies the first channel created.
 Replay reports a mismatch if the program skips that close or closes a
 different channel. Record a new trace if an older recording omitted a close.
+
+### Limit cooperative work
+
+Recompile the channel example with a queue that holds one waiting sender:
+
+```sh
+gcc -DGILT_TASK_QUEUE=1 -DGILT_TASK_LIMIT=1 channel/program.c -o limited
+./limited
+```
+
+The program still prints `17` then `93`. The first send has finished by
+the time the second starts. The second fills the queue. A receive can
+wake it even when the worker cannot admit another child.
+
+The limits apply across active scopes. Set them when compiling the generated C.
+
+| Option | Default | What counts |
+| --- | --- | --- |
+| `GILT_TASK_LIMIT` | 64 | Pending and running children, including waiting sends |
+| `GILT_TASK_DEPTH` | 64 | Nested scopes, starting at 1 |
+| `GILT_TASK_QUEUE` | 64 | Children awaiting execution and sends waiting for space |
+| `GILT_TASK_BYTES` | Program budget | Buffer capacity moved to live children, waiting sends and unread channel items |
+| `GILT_TASK_BATCH` | 64 | Child statements between automatic yields |
+
+Use 1 through 64 for the first three limits. The byte limit can be zero.
+Shared inputs and rejected buffers stay under the program budget alone.
+An excess spawn or scope exits with status 2 and names the limit. A refused
+send reports `4` immediately through `poll`. Join it to recover the buffer.
+Receive, cancellation and cleanup need no queue space.
+
+Use a positive batch size. Before the next batch the child yields to the
+oldest pending sibling. An explicit `yield;` starts a fresh batch.
+The worker cannot interrupt a statement or a blocking host call.
 
 ### Set a deadline for child tasks
 
