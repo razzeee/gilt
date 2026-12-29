@@ -24,7 +24,7 @@ values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
 arguments must fit their parameters. Production native C builds support
-`u16`. Other compiled targets reject it. All compiled targets reject `u32`.
+`u16`. Wasm builds support all eight integer types.
 
 Use `convert<T>(value)` to change integer width or signedness. The interpreter
 evaluates `value` once and reports `conversion-range` at the conversion if
@@ -33,7 +33,17 @@ integers and the conversion checks the destination range. Neither type
 can be `bool`. An existing generic function named `convert` takes precedence.
 The [packet example](../examples/packet_length.gilt) checks the range before
 it converts. Production native C builds support checked conversions among
-`u8`, `u16`, `u64` and all signed widths. Other compiled targets reject conversions.
+`u8`, `u16`, `u64` and all signed widths. Wasm supports conversions between
+all eight widths and signs.
+
+Wasm exports use `i32` for integers through 32 bits and `i64` for 64-bit
+integers. A JavaScript host must check arity, type and range before calling
+an export. Use `Number.isInteger` through 32 bits and require `bigint` for
+64 bits. For example, reject `-1` and `4294967296` as external `u32` values.
+After coercion the module sees the same bits as `4294967295` and `0`.
+Read a `u32` result with `value >>> 0` and a `u64` with
+`BigInt.asUintN(64, value)`. Read signed results directly. The module
+traps if a narrow argument is outside its declared range.
 
 A bounded checked-C backend supports exhaustive native validation for
 finite entry domains. See

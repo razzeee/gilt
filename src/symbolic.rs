@@ -827,6 +827,7 @@ pub struct BuildOptions<'a> {
 pub enum BuildTarget {
     NativeC,
     NativeLlvm,
+    Wasm,
     Other,
 }
 
@@ -963,6 +964,7 @@ fn prove_cached(
     }
     if let Some(options) = &build {
         let support = match options.target {
+            BuildTarget::Wasm => Ok(()),
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
             BuildTarget::NativeLlvm => program.check_integer_support(
                 "LLVM code generation",

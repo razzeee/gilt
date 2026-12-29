@@ -699,7 +699,7 @@ fn protocol_field_rejects_u32_codegen_at_first_use() {
     let source = "fn field(x: uint32) -> u32 { x }";
     fs::write(dir.join("field.gilt"), source).unwrap();
     run(dir, "baseline field.gilt --out reviewed.json", 0);
-    for target in ["native", "web", "wasm"] {
+    for target in ["native", "web"] {
         let report: Value = serde_json::from_str(&run(
             dir,
             &format!("build field.gilt --baseline reviewed.json --target {target} --out app"),
@@ -1000,7 +1000,6 @@ fn signed_temperature_rejects_unsupported_targets() {
         for args in [
             "build read.gilt --baseline reviewed.gilt --target native --backend direct --out app",
             "build read.gilt --baseline reviewed.gilt --target web --out app",
-            "build read.gilt --baseline reviewed.gilt --target wasm --out app",
         ] {
             let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
             let error = &report["diagnostics"][0];

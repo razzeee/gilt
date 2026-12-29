@@ -1,6 +1,30 @@
 use std::{fs, process::Command};
 
 #[test]
+fn wasm_integer_carriers_preserve_declared_ranges() {
+    let d = tempfile::tempdir().unwrap();
+    let source = include_str!("fixtures/wasm_integers.gilt");
+    fs::write(d.path().join("input.gilt"), source).unwrap();
+    fs::write(d.path().join("reviewed.gilt"), source).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(d.path())
+        .args(
+            "build input.gilt --baseline reviewed.gilt --target wasm --out out".split_whitespace(),
+        )
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    assert!(
+        Command::new("node")
+            .current_dir(d.path())
+            .args(["-e", include_str!("fixtures/wasm_integers.cjs")])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
 fn wasm_exports_checked_scalar_functions() {
     let d = tempfile::tempdir().unwrap();
     let src = "fn same(a:u8,b:u8)->bool { a == b }
