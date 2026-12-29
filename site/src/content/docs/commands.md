@@ -1838,6 +1838,12 @@ baseline and each SMT batch sent to Z3. `solver_queries` counts function
 proof queries and model requests. `solver_checks` on success also counts
 named examples. The first command checks four functions and seven examples.
 
+For a new contract review, run `second/gilt-driver baseline
+examples/transfer.proof --out proposed.json`. The driver proves the
+source and checks the examples before creating the file. A failed or
+incomplete proof leaves the path unused. Review the proposed contracts
+before accepting them and keep the accepted file fixed during repairs.
+
 To build and run a native C executable:
 
 ```sh
@@ -1859,8 +1865,10 @@ second/gilt-driver build examples/transfer.proof --baseline examples/transfer.co
 ```
 
 The driver checks both outputs before it creates `release`. If either check
-fails, it leaves any existing directory untouched. `release/build.json`
-records each artifact's hash, backend, startup, replay, execution and
+fails, it leaves any existing directory untouched. After source proof,
+the JSON failure report lists each attempted target and its startup
+result in `attempts`. A successful build publishes `release/build.json`.
+It records each artifact's hash, backend, startup, replay, execution and
 translation validation results. Use `--target all` to include Wasm or
 `--target all --emit module` for just the two modules. Omit `--backend`
 for groups. Required translation validation rejects the whole group because
@@ -2020,6 +2028,9 @@ check formatting, types, lint, examples and proofs. If Git tracks the
 reviewed project, add `--trusted-ref` with the reviewed commit ID. Check
 the reported tree ID before accepting the result. The driver rejects
 changes to the manifest, contract map or selected trusted examples.
+An incomplete project proof exits with status 3. Check the diagnostic
+for an unknown solver answer, a timeout or a tool failure. When the driver
+knows the obligation, it reports the function and source expression.
 
 On Linux x86-64, build one program by its exact project-relative ID:
 
@@ -3415,6 +3426,11 @@ guard, invariants and measure. Ordinary and verified builds check the
 annotations at runtime. The installed stage rejects verification of
 unannotated loops, quantified invariants, growing tables, file input
 and string arguments.
+
+If verification fails, the driver labels solver arguments as abstract
+model values. It does not execute them. For example, a loop that starts
+at zero and adds two visits only even values. The invariant `i <= 4`
+also allows the solver to start an iteration at three.
 
 The C backend uses `CC` or `gcc`. Both backends use the system `sha256sum`.
 The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,

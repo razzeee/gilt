@@ -32,6 +32,7 @@ class Build:
     targets: tuple
     backend: str
     env: dict = field(default_factory=dict, kw_only=True)
+    pinned_web: bool = field(default=False, kw_only=True)
 
 
 def shared():
@@ -45,7 +46,8 @@ def shared():
         ("web module javascript", " --target web --emit module"),
     ):
         targets = tuple(name for name in ("native", "web") if "--target "+name in flags) or ("native",)
-        case = Build(BUILD+flags+" --out app", SHARED, targets, "direct" if "direct" in flags else "c")
+        case = Build(BUILD+flags+" --out app", SHARED, targets, "direct" if "direct" in flags else "c",
+                     pinned_web="web" in targets)
         yield label, case
     for flag in ("", " --backend c", " --backend direct", " --out DIR"):
         command = "runtime inc.gilt" + (flag if "backend" in flag else "") + " --out app"
@@ -96,16 +98,33 @@ def cases():
         yield entry, Build(f"build {SOURCE} {flags} --out app", FILES, targets, "c")
 
 
+def web_caller(role):
+    kind, argument = ("bigint", "BigInt(i)") if role == "production" else ("number", "i")
+    return ["node", "--input-type=module", "-e",
+            "import {identity} from './program.mjs';"
+            f"for(let i=0;i<256;i++){{const y=identity({argument});"
+            f"if(typeof y!=='{kind}')throw Error('wrong byte ABI');console.log(String(y))}}"]
+
+
+def pinned_consumer(out, env):
+    argv = web_caller("production")
+    try:
+        result = subprocess.run(argv, cwd=out, env=env, input="", text=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"argv": argv, "exit": None, "error": str(error),
+                "stdout": (getattr(error, "stdout", None) or b"").decode(errors="backslashreplace"),
+                "stderr": (getattr(error, "stderr", None) or b"").decode(errors="backslashreplace")}
+    return {"argv": argv, "exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+
 def execute(out, target, env, role="installed"):
     if target == "native":
         args = ["./program"]
         data = "".join(f"0 {i}\n" for i in range(256))
+    elif target == "web":
+        args, data = web_caller(role), ""
     else:
-        kind, argument = ("bigint", "BigInt(i)") if role == "production" else ("number", "i")
-        script = ("import {identity} from './program.mjs';"
-                  f"for(let i=0;i<256;i++){{const y=identity({argument});"
-                  f"if(typeof y!=='{kind}')throw Error('wrong byte ABI');console.log(String(y))}}" if target == "web" else
-                  "import {readFileSync} from 'node:fs';"
+        script = ("import {readFileSync} from 'node:fs';"
                   "const {instance}=await WebAssembly.instantiate(readFileSync('program.wasm'));"
                   "for(let i=0;i<256;i++) console.log(instance.exports.identity(i))")
         args = ["node", "--input-type=module", "-e", script]
@@ -131,6 +150,9 @@ def observe(root, case, env, role="installed", boolean=None):
     manifest = json.loads((out / "build.json").read_bytes())
     digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                for path in out.iterdir() if path.name != "build.json"}
+    evidence = {}
+    if case.pinned_web:
+        evidence["pinned_consumer"] = pinned_consumer(out, env)
     if boolean:
         results = {target: boolean(out, target, env) for target in case.targets}
     elif case.command.startswith("runtime "):
@@ -140,9 +162,12 @@ def observe(root, case, env, role="installed", boolean=None):
                                     capture_output=True, text=True, timeout=5)
             results[value] = [result.returncode, result.stdout, result.stderr]
     else:
-        results = {target: execute(out, target, env, role) for target in case.targets}
+        results = {target: execute(out, target, env, role) for target in case.targets
+                   if not (case.pinned_web and role == "production" and target == "web")}
+        if case.pinned_web and role == "production":
+            results["web"] = evidence["pinned_consumer"]["stdout"]
     unchanged = all((root / name).read_bytes() == text.encode() for name, text in case.files.items())
-    return dict(manifest=manifest, digests=digests, results=results, unchanged=unchanged)
+    return dict(manifest=manifest, digests=digests, results=results, unchanged=unchanged, **evidence)
 
 
 def human(case):
@@ -214,7 +239,14 @@ def shared_manifest(row, case, role):
     return True
 
 
+def pinned_matches(row):
+    return row.get("pinned_consumer") == {
+        "argv": web_caller("production"), "exit": 0, "stdout": OUTPUT, "stderr": ""}
+
+
 def matches(row, case, role="installed"):
+    if case.pinned_web and role == "production" and not pinned_matches(row):
+        return False
     runtime = case.command.startswith("runtime ")
     stderr = "targets: "+",".join(case.targets)+"\n" if role == "production" and not runtime else ""
     if row.get("exit") != 0 or row.get("stderr") != stderr or row.get("unchanged") is not True:

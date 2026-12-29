@@ -619,6 +619,41 @@ def matches(rows, steps, tool="installed"):
     return True
 
 
+def comparable_output(step, text):
+    if isinstance(step, Step) and (step.edits or step.command.endswith(" --jsonl")):
+        return json.dumps([json.loads(line) for line in text.splitlines()], sort_keys=True)
+    if isinstance(step, Step) and (isinstance(step.stdout, (dict, list)) or step.command.endswith(" --json")):
+        try:
+            return json.dumps(json.loads(text), sort_keys=True)
+        except ValueError:
+            pass
+    return text
+
+
+def differences(observations, steps):
+    changes = []
+    for index, (reference, installed, step) in enumerate(zip(
+            observations["production"], observations["installed"], steps, strict=True)):
+        fields = []
+        if reference["argv"][1:] != installed["argv"][1:]:
+            fields.append("argv")
+        if isinstance(step, Step) and step.reference_env and step.reference_env != step.env:
+            fields.append("env")
+        if reference["exit"] != installed["exit"]:
+            fields.append("exit")
+        if comparable_output(step, reference["stdout"]) != comparable_output(step, installed["stdout"]):
+            fields.append("stdout")
+        if reference["stderr"] != installed["stderr"]:
+            fields.append("stderr")
+        if isinstance(step, installed_builds.Build) and step.pinned_web and not installed_builds.pinned_matches(installed):
+            fields.append("pinned_consumer")
+        if not fields and not matches([installed], [step], "production"):
+            fields.append("production contract")
+        if fields:
+            changes.append({"step": index, "fields": fields})
+    return changes
+
+
 def snapshot(root):
     return {path: (path.lstat().st_mode, path.read_bytes() if path.is_file() else None)
             for path in root.rglob("*")}

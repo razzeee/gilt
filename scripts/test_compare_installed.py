@@ -13,6 +13,37 @@ import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_retirement_does_not_clear_a_different_proof_contract(self):
+        workflows = comparison.installed_workflows
+        entry = "prove FILE --modular --json"
+        weak, passed = workflows.reviewed()[entry][1]
+        rows = {"production": [], "installed": []}
+        for step in (weak, passed):
+            source = step.files["edit.gilt"]
+            failed = source == proofs.WEAK
+            functions = [{"name": name, "dependencies": ["pick"] if name == "caller" else [],
+                          "non_vacuity": "sat", "counterexample_replayed": False,
+                          "status": "verified", "counterexample_query": "unsat"} for name in proofs.NAMES]
+            diagnostics = []
+            if failed:
+                functions[0].update(status="inconclusive", counterexample_query="sat")
+                diagnostics.append({"code": "contract-insufficient", "start": 40, "end": 47,
+                    "message": "`caller` is correct under concrete expansion, but cannot be proved using only its "
+                               "callees' published guarantees; strengthen those contracts explicitly"})
+            proof = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "tests_passed": 0,
+                     "proof_mode": "modular", "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+                     "baseline_sha256": None, "status": "failed" if failed else "passed",
+                     "functions": functions, "diagnostics": diagnostics}
+            row = {"argv": ["gilt", *step.command.split()], "stderr": ""}
+            rows["production"].append(row | {"exit": int(failed), "stdout": json.dumps(proof)})
+            rows["installed"].append(row | {"exit": step.code, "stdout": json.dumps(step.stdout)})
+        report = comparison.audit({}, {entry: rows})
+        self.assertEqual(report["inventory"]["production"][entry], "passing")
+        self.assertNotIn(entry, report["blocking"]["shell_retirement"]["production"])
+        self.assertEqual(report["blocking"]["default_promotion"]["production"][entry], "incompatible")
+        self.assertEqual(report["reviewed_tests"][entry]["differences"],
+                         [{"step": 0, "fields": ["exit", "stdout"]}, {"step": 1, "fields": ["stdout"]}])
+
     def test_workspace_preview_requires_dependency_failure_and_repair(self):
         workflows = comparison.installed_workflows
         for suffix in ("", " --json"):
@@ -187,6 +218,39 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
                 module.write_text(f"export function identity(x) {{return {cast}(x)}}")
                 with self.assertRaises(ValueError):
                     comparison.installed_builds.execute(root, "web", None, role)
+
+    def test_promotion_uses_the_same_bigint_caller_for_both_modules(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("requires Node")
+        workflows = comparison.installed_workflows
+        for entry in ("web module javascript", "build FILE --target TARGET", "build FILE --target TARGET ..."):
+            case = workflows.reviewed()[entry][1][-1]
+            with tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                out = root / "app"
+                out.mkdir()
+                (out / "build.json").write_text("{}")
+                for name, value in case.files.items():
+                    (root / name).write_text(value)
+                if "native" in case.targets:
+                    program = out / "program"
+                    program.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin: print(line.split()[1])\n")
+                    program.chmod(0o700)
+                rows = {}
+                for role, kind in (("production", "bigint"), ("installed", "number")):
+                    (out / "program.mjs").write_text(
+                        f"export function identity(x) {{if(typeof x !== '{kind}') throw Error();return x}}")
+                    row = comparison.installed_builds.observe(root, case, None, role)
+                    self.assertEqual(row["results"]["web"], "".join(f"{i}\n" for i in range(256)))
+                    rows[role] = [row | {"argv": ["gilt", *case.command.split()], "exit": 0,
+                                         "stdout": "", "stderr": ""}]
+                pinned = rows["production"][0]["pinned_consumer"]
+                installed = rows["installed"][0]["pinned_consumer"]
+                self.assertEqual(pinned["argv"], installed["argv"])
+                self.assertEqual(pinned["exit"], 0)
+                self.assertNotEqual(installed["exit"], 0)
+                self.assertIn("pinned_consumer", workflows.differences(rows, [case])[0]["fields"])
 
     def test_human_diagnostics_are_specific_to_the_compiler(self):
         for entry in ("check FILE", "test FILE", "samples FILE"):

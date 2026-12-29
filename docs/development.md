@@ -278,7 +278,10 @@ Each comparison runs with its own temporary working directory, home and input
 copy. Both inherit the tool search path. The boundary file type-checks, but its
 identity function returns zero for 255. Exhaustive checking should exit 1
 with that witness. The report keeps the input, arguments, exit codes and
-original streams. Each compiler must match the reviewed result. Comparison
+original streams. Each workflow step records the files it writes, environment
+and workspace edits in `input`. Replay the steps in order in one fresh
+directory, replacing the temporary `HOME` and `TMPDIR` with that directory.
+Each compiler must match the reviewed result. Comparison
 ignores JSON whitespace and object key order. It preserves array order,
 source offsets, paths, evidence fields and stderr.
 
@@ -304,6 +307,9 @@ Add `--builds` to include the build matrix. The comparison checks the
 published files against the requested targets and runs byte identity on
 all 256 inputs. The pinned revision takes JavaScript `BigInt` arguments
 for bytes. The installed `gilt-js-v2` module takes `Number` arguments.
+For shared byte builds, `pinned_consumer` records the same `BigInt`
+caller on both modules. Passing the installed `Number` check alone
+leaves promotion blocked.
 Web and Wasm require Node. Wasm also needs Clang and `wasm-ld`. Git
 provides the parent revision for protected project checks.
 
@@ -318,9 +324,14 @@ the build matrix stay untested and block shell retirement.
 To run the workflows for a decision, add `--require shell_retirement`
 or `--require default_promotion` to the comparison command. Exit 1 means
 that a required case failed or remains untested. `blocking` lists those
-cases for both decisions. Shell retirement covers the shared commands
-and standalone workflows. Default promotion covers the pinned production
-commands, targets and rejections. Neither check establishes that a stage
+cases for both decisions. Shell retirement uses `inventory`, which checks
+each compiler against its own reviewed behavior. It covers the shared
+commands and standalone workflows. `promotion` checks shared results
+against the pinned production commands, targets and rejections. A row can
+pass retirement and still be `incompatible`. Look in `reviewed_tests`
+under `differences` for the zero-based step and fields that differ.
+For example, the installed modular proof can reject a weak callee with
+exit 2 where production returns 1. Neither check establishes that a stage
 runs without Rust or the old driver. Check that separately on relocated
 C and direct installations.
 
