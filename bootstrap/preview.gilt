@@ -1,0 +1,586 @@
+program {
+    let preview = arg_is(4,"preview");
+    let ok = arg_is(2,"0");
+    let problem = 0;
+    let budget = 0;
+    let field = 0;
+    lines(5) {
+        if field == 0 {
+            let i = 0;
+            while i < length { budget = budget*10+byte(i)-48; i = i+1; }
+        }
+        field = field+1;
+    }
+    let manifest = 2;
+    let bodies[];
+    let count = 0;
+    let name[];
+    let width = 0;
+    let expected[];
+    let digits = 0;
+    if preview {
+        manifest = 0;
+        if arg(3) < 11 || arg_is(42,"--function") == 0 || arg_is(44,"--baseline") == 0 ||
+            arg_is(46,"--expect") == 0 { problem = 1; }
+        let index = 2;
+        lines(11) {
+            if index == 4 {
+                while width < length { name[width] = byte(width); width = width+1; }
+            }
+            if index == 8 {
+                while digits < length { expected[digits] = byte(digits); digits = digits+1; }
+            }
+            index = index+1;
+        }
+        index = 9;
+        while index < arg(3) && problem == 0 {
+            let option = index+39;
+            if arg_is(option,"--body") || arg_is(option,"--workspace") {
+                index = index+1;
+                if index == arg(3) { problem = 1; }
+                if arg_is(option,"--body") {
+                    bodies[count] = index;
+                    count = count+1;
+                } else {
+                    if manifest { problem = 1; }
+                    manifest = index;
+                }
+            } else {
+                if arg_is(option,"--json") == 0 && arg_is(option,"--no-replay") == 0 { problem = 1; }
+            }
+            index = index+1;
+        }
+        if count == 0 { problem = 1; }
+    } else { if arg(3) != 3 { problem = 1; } }
+    let attempt = 0;
+    lines(25) {
+        let i = 0;
+        while i < length { attempt = attempt*10+byte(i)-48; i = i+1; }
+    }
+    if arg_is(1,"start") && problem == 0 {
+        if preview { print("review inputs 6 16"); }
+        else { print("load manifest 2 0 0"); }
+    }
+    if arg_is(1,"inputs") && ok { print("assign saved 15 0"); }
+    if arg_is(1,"saved") { print("digests hashes 17 15 16"); }
+    let hashes[];
+    let size = 0;
+    lines(23) {
+        let i = 0;
+        while i < 64 && i < length { hashes[size] = byte(i); size = size+1; i = i+1; }
+    }
+    if arg_is(1,"hashes") && ok {
+        let i = 0;
+        while i < 64 && i < digits && expected[i] == hashes[i] { i = i+1; }
+        if digits != 64 || i != 64 { problem = 3; }
+        else { print("run decoded 4 0 baseline $16 decode contracts"); }
+    }
+    if arg_is(1,"decoded") && ok { print("run trusted 27 0 baseline $4 contracts"); }
+    if arg_is(1,"trusted") && ok {
+        print("resolve source 0 24");
+        let i = 0;
+        lines(11) {
+            if i == 0 { while i < length { emit(byte(i)); i = i+1; } emit(10); }
+        }
+    }
+    if arg_is(1,"source") && ok {
+        if manifest { write("load manifest "); write(manifest); print(" 0 0"); }
+        else {
+            print("store modules 10");
+            lines(30) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                emit(10); emit(10);
+            }
+        }
+    }
+    if arg_is(1,"manifest") && ok { print("run validManifest 1 0 project utf8 $0"); }
+    if arg_is(1,"validManifest") && ok { print("run decodedManifest 1 0 baseline $0 decode workspace"); }
+    if arg_is(1,"decodedManifest") && ok { print("run modules 10 0 baseline $1 workspace"); }
+    let files[];
+    let paths[];
+    let used = 0;
+    let deps[];
+    let imports[];
+    let edges = 0;
+    let modules = 0;
+    let row = 0;
+    if arg_is(1,"modules") && ok { write("resolve paths "); write(manifest); print(" 14"); }
+    lines(16) {
+        let i = 0;
+        if row%2 == 0 {
+            while i < length {
+                if arg_is(1,"modules") && ok { emit(byte(i)); }
+                files[used] = byte(i); used = used+1;
+                i = i+1;
+            }
+            if arg_is(1,"modules") && ok { emit(10); }
+            paths[modules+1] = used;
+        } else {
+            while i < length {
+                let dep = 0;
+                while i < length && byte(i) != 32 { dep = dep*10+byte(i)-48; i = i+1; }
+                deps[edges] = dep; edges = edges+1;
+                i = i+1;
+            }
+            modules = modules+1;
+            imports[modules] = edges;
+        }
+        row = row+1;
+    }
+    let source[];
+    let bytes = 0;
+    lines(30) {
+        while bytes < length { source[bytes] = byte(bytes); bytes = bytes+1; }
+    }
+    let target = modules;
+    let canonical[];
+    let offsets[];
+    used = 0;
+    row = 0;
+    lines(20) {
+        let i = 0;
+        while i < length && i < bytes && byte(i) == source[i] { i = i+1; }
+        if i == length && i == bytes { target = row; }
+        if arg_is(1,"paths") {
+            let j = 0;
+            while j < row {
+                if offsets[j+1]-offsets[j] == length {
+                    i = 0;
+                    while i < length && byte(i) == canonical[offsets[j]+i] { i = i+1; }
+                    if i == length { problem = 2; }
+                }
+                j = j+1;
+            }
+        }
+        i = 0;
+        while i < length { canonical[used] = byte(i); used = used+1; i = i+1; }
+        row = row+1;
+        offsets[row] = used;
+    }
+    if arg_is(1,"paths") && ok && problem == 0 {
+        if preview {
+            if target == modules { problem = 2; }
+            else { print("run original 1 0 scan $15 0 0"); }
+        } else { print("store advance 11"); }
+    }
+    if arg_is(1,"original") && ok { print("run packed 2 0 project tokens $15 $1"); }
+    if arg_is(1,"packed") && ok { write("run spans 18 0 pure $2 $1 bodies 0 "); print(budget); }
+    let start = 0;
+    let end = 0;
+    let names[];
+    let labels[];
+    let functions = 0;
+    let calls[];
+    let first[];
+    let impacted[];
+    let found = 0;
+    edges = 0;
+    used = 0;
+    lines(24) {
+        let i = 0;
+        while i < length && byte(i) != 32 { names[used] = byte(i); used = used+1; i = i+1; }
+        labels[functions+1] = used;
+        let j = 0;
+        while j < width && j < i && byte(j) == name[j] { j = j+1; }
+        let match = j == width && j == i;
+        if match { found = 1; impacted[functions] = 1; }
+        let part = 0;
+        while i < length {
+            i = i+1;
+            let value = 0;
+            while i < length && byte(i) != 32 { value = value*10+byte(i)-48; i = i+1; }
+            if part == 0 && match { start = value; }
+            if part == 1 && match { end = value; }
+            if part >= 2 { calls[edges] = value; edges = edges+1; }
+            part = part+1;
+        }
+        functions = functions+1;
+        first[functions] = edges;
+    }
+    if arg_is(1,"spans") && ok { print("store advance 11"); }
+    let original = preview;
+    lines(27) { original = 0; }
+    if arg_is(1,"edited") { print("digests candidate 21 20"); }
+    if arg_is(1,"candidate") && ok { print("store advance 11"); }
+    let headers[];
+    let at[];
+    let failed[];
+    let codes[];
+    let left[];
+    let right[];
+    let current = 0;
+    let errors = 0;
+    used = 0;
+    lines(17) {
+        codes[current] = byte(0);
+        failed[current] = byte(0) != 43;
+        errors = errors+failed[current];
+        let i = 1;
+        while byte(i) != 32 { left[current] = left[current]*10+byte(i)-48; i = i+1; }
+        i = i+1;
+        while byte(i) != 32 { right[current] = right[current]*10+byte(i)-48; i = i+1; }
+        i = i+1;
+        while i < length { headers[used] = byte(i); used = used+1; i = i+1; }
+        current = current+1;
+        at[current] = used;
+    }
+    let dirty[];
+    let changed[];
+    let affected[];
+    let checked = 0;
+    row = 0;
+    lines(19) { dirty[row] = byte(0) == 49; row = row+1; }
+    let initial = row == 0;
+    row = 0;
+    lines(18) {
+        if row < current {
+            if failed[row] { changed[row] = byte(0) == 43; }
+            else {
+                let i = 5;
+                let j = at[row];
+                while i < length && j < at[row+1] && byte(i) == headers[j] { i = i+1; j = j+1; }
+                changed[row] = byte(0) != 43 || i != length || j != at[row+1];
+            }
+        }
+        row = row+1;
+    }
+    let blocked = 0;
+    row = 0;
+    while row < modules {
+        affected[row] = row == target;
+        if initial { dirty[row] = 1; }
+        let i = imports[row];
+        while i < imports[row+1] {
+            let dep = deps[i];
+            if affected[dep] { affected[row] = 1; }
+            if changed[dep] { dirty[row] = 1; }
+            if row == current && failed[dep] { blocked = 1; }
+            i = i+1;
+        }
+        checked = checked+dirty[row];
+        row = row+1;
+    }
+    let editing = preview && current == target;
+    if arg_is(1,"advance") && current < modules {
+        if dirty[current] == 0 {
+            print("store recorded 9");
+            let n = 0;
+            lines(18) {
+                if n == current {
+                    let i = 0;
+                    while i < length { emit(byte(i)); i = i+1; }
+                    emit(10);
+                }
+                n = n+1;
+            }
+        } else { if blocked && (editing && original) == 0 {
+            print("store recorded 9"); print("-0 0 dependency failed");
+        } else { if editing {
+            if original { print("assign loaded 0 15"); } else { print("assign loaded 0 20"); }
+        } else {
+            write("loadPath loaded "); write(manifest); print(" 0");
+            let i = paths[current];
+            while i < paths[current+1] { emit(files[i]); i = i+1; }
+            emit(10);
+        } } }
+    }
+    if arg_is(1,"loaded") {
+        if ok { print("run valid 1 0 project utf8 $0"); }
+        else { print("store recorded 9"); print("-0 0 No such file or directory (os error 2)"); }
+    }
+    if arg_is(1,"valid") {
+        if ok {
+            print("store imports 4");
+            emit(10);
+            let i = imports[current];
+            while i < imports[current+1] {
+                let dep = deps[i];
+                let j = at[dep];
+                while failed[dep] == 0 && j < at[dep+1] { emit(headers[j]); j = j+1; }
+                emit(10);
+                i = i+1;
+            }
+        } else { print("store recorded 9"); print("-0 0 cannot read module as UTF-8"); }
+    }
+    if arg_is(1,"imports") { print("assign local 26 0"); }
+    if arg_is(1,"local") { print("extend combined 26 4"); }
+    if arg_is(1,"combined") { print("run scanned 1 0 scan $26 0 0"); }
+    if arg_is(1,"scanned") && ok { print("run tokens 2 0 project tokens $26 $1"); }
+    let compare = 0;
+    if arg_is(1,"tokens") && ok {
+        if editing && original { compare = 1; }
+        else { write("run checked 3 0 pure $2 $1 check 0 "); print(budget); }
+    }
+    let signatures = arg_is(1,"checked") && ok && editing == 0;
+    if arg_is(1,"checked") {
+        if ok {
+            if editing { write("run scope 30 0 pure $2 $1 bodies 0 "); print(budget); }
+        } else {
+            write("run trace 3 0 pure $2 $1 workspace 0 "); print(budget);
+        }
+    }
+    if arg_is(1,"scope") && ok {
+        let valid = 0;
+        lines(36) {
+            let i = 0;
+            while i < length && i < width && byte(i) == name[i] { i = i+1; }
+            if i == width && i < length && byte(i) == 32 {
+                i = i+1;
+                let a = 0;
+                let b = 0;
+                while byte(i) != 32 { a = a*10+byte(i)-48; i = i+1; }
+                i = i+1;
+                while i < length && byte(i) != 32 { b = b*10+byte(i)-48; i = i+1; }
+                valid = a == start && b == arg(10);
+            }
+        }
+        if valid { compare = 1; } else {
+            print("store recorded 9");
+            write("s"); write(start); emit(32); write(arg(10)); print(" supply one body expression");
+        }
+    }
+    if compare {
+        let limit = 0;
+        lines(6) { limit = limit+length+1; }
+        write("run contracts 3 0 pure $2 $1 ");
+        if original { write("declarations "); } else { write("contracts "); }
+        write(limit); emit(32); print(budget);
+    }
+    if arg_is(1,"contracts") && ok { print("run contractData 4 0 baseline $3 decode contracts"); }
+    if arg_is(1,"contractData") && ok { print("run normalized 3 0 baseline $4 contracts"); }
+    if arg_is(1,"normalized") && ok { print("compare compared 3 27"); }
+    if arg_is(1,"compared") {
+        if ok == 0 { problem = 5; }
+        else { if original == 0 { signatures = 1; } }
+    }
+    if ((arg_is(1,"compared") && original) || arg_is(1,"again")) && ok {
+        if found == 0 { problem = 4; }
+        else {
+            write("splice edited 15 20 "); write(start); emit(32); write(end); emit(32); print(bodies[attempt]);
+        }
+    }
+    if signatures { print("run signature 3 0 project signatures $0 $1 $2"); }
+    if arg_is(1,"signature") && ok {
+        print("store recorded 9"); write("+0 0 ");
+        lines(15) {
+            let i = 0;
+            while i < length { emit(byte(i)); i = i+1; }
+            emit(32);
+        }
+        emit(10);
+    }
+    if arg_is(1,"trace") { print("run last 22 0 response last $3"); }
+    if arg_is(1,"last") && ok {
+        print("run recorded 9 0 project workspace-diagnostic $22 $26 @");
+        lines(28) {
+            let i = 0;
+            let spaces = 0;
+            while i < length {
+                if spaces >= 2 { emit(byte(i)); }
+                if byte(i) == 32 { spaces = spaces+1; }
+                i = i+1;
+            }
+        }
+    }
+    if arg_is(1,"recorded") && ok { print("extend advance 11 9"); }
+    if arg_is(1,"advance") && current == modules {
+        if preview {
+            print("store result 9");
+            write(errors != 0);
+            emit(123); emit(34); write("index"); emit(34); emit(58); write(attempt);
+            emit(44); emit(34); write("candidate_sha256"); emit(34); emit(58); emit(34);
+            lines(27) {
+                let i = 0;
+                while i < 64 { emit(byte(i)); i = i+1; }
+            }
+            emit(34); emit(44); emit(34); write("status"); emit(34); emit(58); emit(34);
+            if errors { write("invalid"); } else { write("proof-pending"); }
+            emit(34);
+            if errors {
+                emit(44); emit(34); write("diagnostics"); emit(34); write(":[");
+                let comma = 0;
+                let i = 0;
+                while i < modules {
+                    if failed[i] {
+                        if comma { emit(44); }
+                        comma = 1;
+                        emit(123);
+                        if manifest { emit(34); write("module"); emit(34); emit(58); write(i); emit(44); }
+                        emit(34); write("start"); emit(34); emit(58); write(left[i]);
+                        emit(44); emit(34); write("end"); emit(34); emit(58); write(right[i]);
+                        emit(44); emit(34); write("code"); emit(34); emit(58); emit(34);
+                        if codes[i] == 115 { write("preview-scope"); }
+                        else { if codes[i] == 110 { write("name"); }
+                        else { if codes[i] == 120 { write("syntax"); } else { write("type"); } } }
+                        emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+                        let j = at[i];
+                        while j < at[i+1] {
+                            if headers[j] == 34 || headers[j] == 92 { emit(92); }
+                            emit(headers[j]); j = j+1;
+                        }
+                        emit(34); emit(125);
+                    }
+                    i = i+1;
+                }
+                emit(93);
+            }
+            if manifest { emit(44); emit(34); write("workspace"); emit(34); emit(58); }
+        } else { print("reply change 9"); }
+        if manifest {
+            emit(123); emit(34); write("checked"); emit(34); emit(58); write(checked);
+            emit(44); emit(34); write("errors"); emit(34); write(":{");
+            let comma = 0;
+            let i = 0;
+            while i < modules {
+                if failed[i] {
+                    if comma { emit(44); }
+                    comma = 1;
+                    emit(34); write(i); emit(34); emit(58); emit(34);
+                    let j = at[i];
+                    while j < at[i+1] {
+                        if headers[j] == 34 || headers[j] == 92 { emit(92); }
+                        emit(headers[j]); j = j+1;
+                    }
+                    emit(34);
+                }
+                i = i+1;
+            }
+            write("},"); emit(34); write("proved"); emit(34); write(":false,");
+            emit(34); write("typechecked"); emit(34); emit(58);
+            if errors { write("false"); } else { write("true"); }
+            if preview { emit(125); }
+        }
+        print("}");
+    }
+    if arg_is(1,"change") {
+        if ok { print("run indices 4 0 baseline $9 decode changes"); }
+        else { write("exit "); print(errors != 0); }
+    }
+    if arg_is(1,"indices") && ok { write("run dirty 13 0 baseline $4 changes "); print(modules); }
+    if arg_is(1,"dirty") && ok { print("assign cached 12 11"); }
+    if arg_is(1,"cached") { print("store advance 11"); }
+    if arg_is(1,"result") { print("extend added 25 9"); }
+    if arg_is(1,"added") {
+        if attempt+1 < count { print("store again 19"); print(attempt+1); }
+        else {
+            let invalid = 0;
+            lines(31) { if byte(0) == 49 { invalid = 1; } }
+            write("report "); print(invalid);
+            emit(123); emit(34); write("status"); emit(34); emit(58); emit(34);
+            if invalid { write("invalid"); } else { write("checked"); }
+            emit(34); emit(44); emit(34); write("source_sha256"); emit(34); emit(58); emit(34);
+            let i = 0;
+            while i < 64 { emit(hashes[i]); i = i+1; }
+            emit(34); emit(44); emit(34); write("baseline_sha256"); emit(34); emit(58); emit(34);
+            while i < 128 { emit(hashes[i]); i = i+1; }
+            emit(34); emit(44); emit(34); write("function"); emit(34); emit(58); emit(34);
+            i = 0;
+            while i < width { emit(name[i]); i = i+1; }
+            emit(34); emit(44); emit(34); write("start"); emit(34); emit(58); write(start);
+            emit(44); emit(34); write("end"); emit(34); emit(58); write(end);
+            emit(44); emit(34); write("proof_attempts"); emit(34); write(":0,");
+            emit(34); write("retained_examples"); emit(34); write(":0,");
+            emit(34); write("affected"); emit(34); write(":[");
+            let more = 1;
+            while more {
+                more = 0;
+                i = 0;
+                while i < functions {
+                    let j = first[i];
+                    while j < first[i+1] && impacted[i] == 0 {
+                        if impacted[calls[j]] { impacted[i] = 1; more = 1; }
+                        j = j+1;
+                    }
+                    i = i+1;
+                }
+            }
+            let sorted[];
+            let selected = 0;
+            i = 0;
+            while i < functions {
+                if impacted[i] {
+                    let slot = selected;
+                    let earlier = 1;
+                    while slot && earlier {
+                        let other = sorted[slot-1];
+                        let a = labels[i];
+                        let b = labels[other];
+                        while a < labels[i+1] && b < labels[other+1] && names[a] == names[b] {
+                            a = a+1; b = b+1;
+                        }
+                        earlier = a == labels[i+1] || (b < labels[other+1] && names[a] < names[b]);
+                        if earlier { sorted[slot] = other; slot = slot-1; }
+                    }
+                    sorted[slot] = i;
+                    selected = selected+1;
+                }
+                i = i+1;
+            }
+            i = 0;
+            while i < selected {
+                if i { emit(44); }
+                emit(34);
+                let f = sorted[i];
+                let j = labels[f];
+                while j < labels[f+1] { emit(names[j]); j = j+1; }
+                emit(34);
+                i = i+1;
+            }
+            write("],");
+            let comma = 0;
+            if manifest {
+                emit(34); write("affected_modules"); emit(34); write(":[");
+                comma = 0;
+                i = 0;
+                while i < modules {
+                    if affected[i] {
+                        if comma { emit(44); }
+                        comma = 1;
+                        emit(34);
+                        let j = paths[i];
+                        while j < paths[i+1] {
+                            if files[j] == 34 || files[j] == 92 { emit(92); }
+                            emit(files[j]); j = j+1;
+                        }
+                        emit(34);
+                    }
+                    i = i+1;
+                }
+                write("],");
+            }
+            emit(34); write("attempts"); emit(34); write(":[");
+            comma = 0;
+            lines(31) {
+                if comma { emit(44); }
+                comma = 1;
+                i = 1;
+                while i < length { emit(byte(i)); i = i+1; }
+            }
+            print("]}");
+        }
+    }
+    if ok == 0 && arg_is(1,"checked") == 0 && arg_is(1,"trace") == 0 &&
+        arg_is(1,"compared") == 0 && arg_is(1,"change") == 0 && arg_is(1,"loaded") == 0 &&
+        arg_is(1,"valid") == 0 { problem = 2; }
+    if problem {
+        if problem <= 2 {
+            print("exit 2");
+            if problem == 1 { print("gilt: invalid arguments for workspace or static preview"); }
+            else { print("gilt: cannot read or check workspace inputs"); }
+        } else {
+            print("report 1");
+            emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("invalid"); emit(34);
+            emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34); emit(58); emit(34);
+            if problem == 3 { write("stale-source"); }
+            if problem == 4 { write("unknown-function"); }
+            if problem == 5 { write("contract-changed"); }
+            emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+            if problem == 3 { write("source SHA-256 differs from --expect"); }
+            if problem == 4 { write("no such function"); }
+            if problem == 5 { write("contract changed"); }
+            emit(34); emit(44); emit(34); write("start"); emit(34); write(":0,");
+            emit(34); write("end"); emit(34); print(":0}]}");
+        }
+    }
+}
