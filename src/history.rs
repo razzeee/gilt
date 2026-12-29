@@ -69,20 +69,15 @@ fn respond(policy: &Policy, state: &State, ticket: u64) -> Result<(), Diagnostic
                 Value::Number(ticket.into()),
             ])
             .collect();
-        let result = engine::admitted(f, &inputs, policy.program).and_then(|admitted| {
-            if !admitted {
-                return Err(Diagnostic::new(
-                    "history-precondition",
-                    format!("{name} excludes a reachable response"),
-                    f.name_start,
-                    f.header_end,
-                ));
-            }
-            engine::execute(f, &mut inputs.clone(), policy.program)
-        });
-        let mut failure = match result {
-            Ok(value) if value == Value::Bool(expected) => continue,
-            Ok(_) => Diagnostic::new(
+        let mut failure = match engine::execute_if_admitted(f, &inputs, policy.program) {
+            Ok(None) => Diagnostic::new(
+                "history-precondition",
+                format!("{name} excludes a reachable response"),
+                f.name_start,
+                f.header_end,
+            ),
+            Ok(Some(value)) if value == Value::Bool(expected) => continue,
+            Ok(Some(_)) => Diagnostic::new(
                 "history-response",
                 format!("{name} returned {}, expected {expected}", !expected),
                 f.body.start,

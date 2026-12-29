@@ -146,7 +146,7 @@ impl Lookup<'_> {
                 self.visit(a, local);
                 self.visit(b, local);
             }
-            Kind::If(cond, yes, no) => {
+            Kind::If(cond, yes, no) | Kind::Slice(cond, yes, no) => {
                 for child in [cond, yes, no] {
                     self.visit(child, local);
                 }

@@ -24,7 +24,7 @@ fn mentions(expr: &Expr, name: &str) -> bool {
                 || record.fields.iter().any(|field| used(&field.value))
         }
         Kind::Binary(_, a, b) => used(a) || used(b),
-        Kind::If(c, a, b) => used(c) || used(a) || used(b),
+        Kind::If(c, a, b) | Kind::Slice(c, a, b) => used(c) || used(a) || used(b),
         Kind::Call(_, args) => args.iter().any(used),
         Kind::Match(input, arms) => {
             used(input)

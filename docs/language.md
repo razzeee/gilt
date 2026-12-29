@@ -325,6 +325,19 @@ counts UTF-8 bytes. Both return `u64` and include embedded zeroes. For
 example, `"😀"` has one scalar and four bytes. `"e\u{301}"` has two scalars
 and three bytes, even though it forms one grapheme.
 
+`a + b` joins two strings. `s.slice(start, count)` takes `count` scalars
+starting at the zero-based scalar index `start`. Both bounds use `u64`.
+For example, `("x😀" + "é").slice(1, 2)` returns `"😀é"`. An empty slice
+at `s.scalar_count` succeeds. A start or end past the last boundary or
+an overflow in `start + count` fails with `slice-bounds`.
+
+Each join or slice returns independent text. The caller can release its
+inputs immediately. Dropping the result releases its storage. For each input,
+the preconditions, body, postconditions and nested calls share a 1 MiB budget
+for UTF-8 bytes produced by joins and slices. The interpreter checks the size
+before allocating each result. Exceeding the budget reports `execution-limit`
+and leaves exhaustive verification inconclusive.
+
 Use `gilt samples` for string inputs. Exhaustive checking reports an
 incomplete result because their domain is unbounded, even with a
 precondition. Symbolic proof, compiled targets, tagged payloads and

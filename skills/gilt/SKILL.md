@@ -329,7 +329,11 @@ Use `string` for immutable Unicode text in pure signatures. The name
 to check calls, branches and contracts on concrete inputs. `"😀"` equals
 `"\u{1F600}"`. Equality does not normalize text. Use `s.scalar_count` for
 Unicode scalars and `s.utf8_bytes` for UTF-8 bytes. Both return `u64` and
-count embedded zeroes. Use `\"`, `\\`, `\n`,
+count embedded zeroes. Join strings with `a + b`. Use `s.slice(start, count)`
+with a zero-based scalar index and scalar count, both `u64`. An empty slice
+at the end succeeds. Overflow and out-of-range slices fail. Joins and slices
+share a 1 MiB result budget per evaluation, including preconditions,
+postconditions and nested calls. Use `\"`, `\\`, `\n`,
 `\r`, `\t` and `\0` inside quotes. String inputs make `gilt exhaustive`
 incomplete. Proof and compiled targets reject strings.
 
@@ -737,6 +741,17 @@ on `r.status_error`. Other failures include `transport_error`, `invalid_data`,
 `size_limit` and `timeout`. The native C backend needs libcurl with gzip
 support. The call runs serially without proxies, redirects or retries.
 
+Directly in a native task scope, use
+`http.get h(1,move(data),64,4096,250,end);` with a byte buffer.
+`let s = poll(h);` reports pending `0`, ready for join `2`, cancellation
+pending cleanup `3`, limit `4`, failure `5` or timeout `6`.
+`cancel(h);` blocks publication even if the response is ready. It cannot
+undo a GET the server received. `let r = join(h,out);` waits for cleanup
+and replaces the byte buffer `out` only on success `1`. Other results
+are `3` through `6`. Scope exit waits for unjoined requests. Each request
+holds a `GILT_IO_TRANSFERS` slot until cleanup. The default is one.
+Use a thread-safe libcurl with asynchronous DNS.
+
 Declare up to 64 parameterless helpers after the imports and before the
 first statement: `fn ready() { output.print("ready"); } ready();`.
 Helpers can use `if`, `assert`, versioned output and earlier helpers.
@@ -775,6 +790,15 @@ Children yield between batches of 64 statements before `return`. Set
 restarts the count. A yield runs the oldest pending sibling in the same
 scope. The caller resumes when that sibling finishes, even if the sibling
 yields to other children first.
+
+For native parallel execution, compile with
+`gcc -pthread -DGILT_TASK_WORKERS=2 out/program.c -o children`.
+The limit includes the caller and accepts 1 through 64. The default is
+1. With multiple workers, joining a pending child or leaving a scope
+runs all pending siblings in that scope before the parent resumes.
+Child output can interleave. Waiting sends use no worker. After a
+failure, running siblings stop at yield or return before the parent
+releases inputs. Recording and replay use one worker.
 
 Use `spawn h(x = move(packet)) { x[0] = 42; return x[0]; }` to transfer
 a byte buffer without copying it. The parent loses access at spawn.

@@ -84,7 +84,7 @@ fn expression(
             expr.ty.unwrap(),
             format!("-(__int128){}", expression(a, program, names)?),
         ),
-        Kind::String(_) => return Err("unsupported string literal".into()),
+        Kind::String(_) | Kind::Slice(..) => return Err("unsupported string expression".into()),
         Kind::Convert(ty, _, operand) => checked(*ty, expression(operand, program, names)?),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
@@ -399,7 +399,7 @@ fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Res
             .take_while(|line| line.starts_with("#define "))
             .any(|line| line == "#define GILT_STREAM_HTTP")
         {
-            compile.arg("-lcurl");
+            compile.args(["-pthread", "-lcurl"]);
         }
         let features = text.strip_prefix("#define GILT_REGEX\n");
         if features.is_some() {

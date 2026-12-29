@@ -92,6 +92,7 @@ pub(super) struct Tasks {
     building: Vec<SharedInput>,
     pub(super) channels: BTreeMap<String, usize>,
     senders: BTreeSet<usize>,
+    gets: BTreeSet<usize>,
     depth: Option<usize>,
     base: usize,
     pub(super) timed: bool,
@@ -125,6 +126,7 @@ impl Parser<'_> {
         let body = self.block()?;
         self.tasks.channels.retain(|_, d| *d <= self.depth);
         self.tasks.senders.retain(|slot| *slot < self.tasks.base);
+        self.tasks.gets.retain(|slot| *slot < self.tasks.base);
         self.tasks.depth = depth;
         self.tasks
             .handles
@@ -824,6 +826,49 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         ))
     }
 
+    pub(super) fn scoped_get(&mut self) -> Parsed<(String, Step)> {
+        if !self.imports.contains(&"std.v1.http") {
+            return Err(self.error("declare `import std.v1.http;` at the start of the program"));
+        }
+        self.streams
+            .entry("http")
+            .or_insert(self.tokens[self.i].start);
+        self.i += 2;
+        if self.peek() != "get" {
+            return Err(self.error("expected `http.get`"));
+        }
+        let (handle, slot) = self.new_task()?;
+        if self.peek().parse::<u64>() == Ok(0) {
+            return Err(self.error("expected http argument index starting at 1"));
+        }
+        let index = self.number()?;
+        self.expect(",")?;
+        self.expect("move")?;
+        self.expect("(")?;
+        let source = self.moved_input()?;
+        self.expect(")")?;
+        self.expect(",")?;
+        let body = self.expr(1)?;
+        self.expect(",")?;
+        let headers = self.expr(1)?;
+        self.expect(",")?;
+        let connect = self.expr(1)?;
+        self.expect(",")?;
+        let end = self.deadline_name()?;
+        self.expect(")")?;
+        self.expect(";")?;
+        self.tasks.handles.insert(handle, (slot, false));
+        self.tasks.gets.insert(slot);
+        self.tasks.pending.entry(slot).or_default();
+        Ok((
+            format!(
+                "start_get(&(TaskInput){{.data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining}},{index}ULL,{body},{headers},{connect},v_{end});
+v_{source}=NULL; len_{source}=cap_{source}=0;"
+            ),
+            Step::Task,
+        ))
+    }
+
     pub(super) fn close_channel(&mut self) -> Parsed<(String, Step)> {
         self.i += 2;
         let channel = self.channel_name()?;
@@ -852,10 +897,17 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
             format!("receive_buffer(&channel_{channel},{dest})")
         } else if self.peek() == "poll" {
             let slot = self.task_handle("poll")?;
-            format!("poll_send({slot})")
+            if self.tasks.gets.contains(&slot) {
+                format!("poll_get({slot})")
+            } else {
+                format!("poll_send({slot})")
+            }
         } else {
             let slot = self.task_handle("join")?;
-            if self.tasks.senders.contains(&slot) {
+            if self.tasks.gets.contains(&slot) {
+                let dest = self.destination()?;
+                format!("join_get({slot},{dest})")
+            } else if self.tasks.senders.contains(&slot) {
                 let dest = self.destination()?;
                 format!("join_send({slot},{dest})")
             } else {
@@ -888,14 +940,17 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
                 *slot
             }
         };
-        if operation == "poll" && !self.tasks.senders.contains(&slot) {
-            return Err(self.error("expected a send handle"));
+        let get = self.tasks.gets.contains(&slot);
+        if operation == "poll" && !self.tasks.senders.contains(&slot) && !get {
+            return Err(self.error("expected a send handle or HTTP request"));
         }
         self.i += 1;
         if self.tasks.pending.contains_key(&slot) && operation == "join" {
             self.suspend(token)?;
         }
-        self.tasks.pending.remove(&slot);
+        if !get || operation == "join" {
+            self.tasks.pending.remove(&slot);
+        }
         Ok(slot)
     }
 

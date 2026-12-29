@@ -241,6 +241,8 @@ fn label(string: string, show: bool) -> string
 
 test visible { label("温度\t😀", true) == "温度\t\u{1F600}" }
 test hidden { label("λ", false) == "" }
+test joined { ("x😀" + "é").slice(1, 2) == "😀é" }
+test terminal { "😀é".slice(2, 0) == "" }
 test size {
     label("😀\0", true).scalar_count == 2 && label("😀\0", true).utf8_bytes == 5
 }
@@ -248,6 +250,8 @@ test size {
 
 Each call checks the postcondition on the supplied input. The emoji takes
 one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
+The joined label starts with `x`. The slice skips it and keeps the next
+two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
 strings is unbounded. Symbolic proof and compiled targets reject strings.
 
@@ -1966,8 +1970,51 @@ HTTP statuses, `transport_error` for failed connections or incomplete
 transfers, and `invalid_data` for a rejected URL or malformed response.
 `status` is zero until a status arrives. Other failures are `missing`
 for an absent argument, `size_limit`, `timeout` and `host_error`.
-GET calls cannot run inside input readers, task scopes, task traces or
-verified programs.
+This serial form cannot run inside a task scope. Both GET forms reject
+input readers, task traces and verified programs.
+
+### Cancel a scoped GET
+
+With the same loopback server and commands, replace `fetch.gilt` with:
+
+```gilt
+program {
+    import std.v1.clock;
+    import std.v1.http;
+    budget(65);
+    buffer data[0,64] {
+        buffer out[1,1] {
+            out[0] = 42;
+            let end = clock.deadline_ns(2000000000);
+            scope(end) {
+                http.get h(1,move(data),64,4096,250,end);
+                cancel(h);
+                let result = join(h,out);
+                assert(result == 3);
+            }
+            print(out[0]);
+        } else { assert(0); }
+    } else { assert(0); }
+}
+```
+
+The program prints `42`. Remove `cancel(h);` and change the assertion to
+`assert(result == 1);` to print `79`, the first byte of `OK`.
+The request owns `data` until cleanup. Only a successful join replaces
+`out`. Cancellation wins until join accepts the response, even when
+`let state = poll(h);` reports ready `2`. Poll reports `0` while running
+and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
+`4` for a limit, `5` for a failed request and `6` for a request timeout.
+Expiry of the enclosing scope stops the program after cleanup.
+
+The native C backend uses one host thread per admitted GET and requires
+thread-safe libcurl with asynchronous DNS. The earlier request or scope
+deadline applies. Cancellation asks libcurl to stop at a progress callback.
+The server can already have received the GET. The runtime never retries it.
+Join and scope exit wait for the host thread and libcurl cleanup before
+releasing storage and the `GILT_IO_TRANSFERS` slot. The default is one
+outstanding request. Each request also needs one handle, one allocation
+and room for both byte limits in the pending I/O budget.
 
 ### Limit byte buffer storage
 
@@ -2333,6 +2380,33 @@ its scope. An explicit `yield;` starts a fresh batch. The sibling can yield
 to another pending child. Each caller waits for the sibling it started to
 finish, so there is no bound on how soon the caller resumes. The worker
 cannot interrupt a statement or a blocking host call.
+
+### Run children on native workers
+
+Recompile the `child.gilt` example with two workers:
+
+```sh
+gcc -pthread -DGILT_TASK_WORKERS=2 child/program.c -o children
+./children
+```
+
+The program prints `40` then `42`. Joining `answer` starts both pending
+children. The parent waits for both before it prints the result.
+
+`GILT_TASK_WORKERS` accepts 1 through 64 and defaults to 1. With more
+than one worker, joining a pending child or leaving a scope runs the
+pending children in that scope as a group. The calling thread counts
+toward the limit. Each worker takes the oldest pending child when it
+finishes or yields. Output from different children can interleave.
+Recording or replaying a trace uses the single-worker schedule.
+
+Waiting sends occupy queue slots without tying up workers. Other children
+can run while sends wait. The parent can receive or close a channel even
+when the queue is full. If it joins a pending child first, it must wait
+for the whole group to finish before it can receive. On failure,
+workers stop taking work. Running siblings stop at a yield or return.
+The parent waits for all workers before it frees their inputs and reports
+the first failure. A blocking host call can delay cleanup.
 
 ### Set a deadline for child tasks
 

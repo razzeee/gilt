@@ -61,6 +61,7 @@ impl<'a> Node<'a> {
             | Kind::Field(..)
             | Kind::Neg(_)
             | Kind::String(_)
+            | Kind::Slice(..)
             | Kind::Convert(..) => return None,
             Kind::Bool(v) => Op::Constant(u64::from(*v)),
             Kind::Number(n) => Op::Constant(n.to_u64()?),
