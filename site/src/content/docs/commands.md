@@ -952,8 +952,13 @@ Set your editor's language server command to `second/gilt lsp` with
 an absolute path to the executable. Open a buffer with
 `fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server
 reports the missing expression and clears the diagnostic on the next
-full-document update. It checks syntax and types for single-file pure
-functions. Use the Cargo compiler for `gilt/verify`.
+full-document update. Add `fn read()->u8{answer()}` on the next line.
+Move `answer` below `read` without saving. Go to definition on `answer()`
+to check that the editor jumps to the new line. Format the document to
+apply the same changes as `second/gilt fmt`. The standalone server supports
+single-file pure functions, document symbols, and hover, definitions and
+references for functions and parameters. Use the Cargo compiler for
+`gilt/verify`.
 
 On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
 lengths above 255. The guard keeps the conversion within the byte range.

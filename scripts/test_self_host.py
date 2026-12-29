@@ -1451,6 +1451,8 @@ process.on('beforeExit', () => {
                         "textDocument": {"uri": uri, "version": 2147483646},
                         "contentChanges": [{"text": incomplete}],
                     })
+                    if broken:
+                        self.check_editor_requests(send, receive, caps, uri, encoding or "utf-16")
                     send("shutdown", request=0)
                     self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
                     send("textDocument/didClose", {"textDocument": {"uri": uri}})
@@ -1471,6 +1473,102 @@ process.on('beforeExit', () => {
         self.assertEqual(session(True, "utf-8"), session(False, "utf-8"))
         self.assertEqual(session(True, "utf-16"), session(False, "utf-16"))
         self.assertEqual(session(True, "utf-32"), session(False, "utf-32"))
+
+    def check_editor_requests(self, send, receive, caps, uri, encoding):
+        def request(method, **params):
+            send("textDocument/" + method, dict(textDocument=dict(uri=uri), **params),
+                 method, escape_uri=True)
+            reply = receive()
+            self.assertEqual(reply["id"], method)
+            return reply
+
+        def change(version, text):
+            send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=version),
+                                               contentChanges=[dict(text=text)]))
+            params = receive()["params"]
+            self.assertEqual((params["uri"], params["version"]), (uri, version))
+            return params["diagnostics"]
+
+        def span(line, start, end):
+            return dict(start=dict(line=line, character=start), end=dict(line=line, character=end))
+
+        def formatted(text):
+            self.source.write_text(text)
+            run(self.tool, "fmt", self.source, cwd=self.work, check=True)
+            edit, = request("formatting")["result"]
+            lines = text.splitlines(keepends=True) + [""]
+
+            def offset(position):
+                line, column = position["line"], position["character"]
+                self.assertTrue(lines[line].isascii())
+                self.assertLessEqual(column, len(lines[line]))
+                return len("".join(lines[:line])) + column
+
+            start = offset(edit["range"]["start"])
+            end = offset(edit["range"]["end"])
+            self.assertEqual((start, end), (0, len(text)))
+            applied = text[:start] + edit["newText"] + text[end:]
+            self.assertEqual(applied, self.source.read_text())
+            return applied
+
+        for provider in ("documentFormatting", "documentSymbol", "hover", "definition", "references"):
+            self.assertTrue(caps[provider + "Provider"])
+        send("textDocument/didClose", {"textDocument": {"uri": uri}})
+        self.assertEqual(receive()["params"], dict(uri=uri, diagnostics=[]))
+        self.assertEqual(request("formatting")["error"]["code"], -32602)
+        original = "fn answer()->u8{42}"
+        send("textDocument/didOpen", {"textDocument": dict(uri=uri, version=1, text=original)})
+        self.assertEqual(receive()["params"]["diagnostics"], [])
+        caller = "fn read()->u8{answer()}"
+        moved = caller + "\r\n  " + original
+        self.assertEqual(change(2, moved), [])
+        send("textDocument/didOpen", {"textDocument": dict(uri=uri + ".proof", version=1, text=original)})
+        self.assertEqual(receive()["params"]["diagnostics"], [])
+        send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=1),
+                                           contentChanges=[dict(text=original)]))
+        self.assertIn("fn answer() -> u8", formatted(moved))
+        call = dict(line=0, character=15)
+        declaration = dict(uri=uri, range=span(1, 5, 11))
+        use = dict(uri=uri, range=span(0, 14, 20))
+        self.assertEqual(request("definition", position=call)["result"], declaration)
+        self.assertEqual(request("hover", position=call)["result"]["contents"],
+                         dict(kind="plaintext", value="fn answer()->u8"))
+        self.assertEqual(request("references", position=call)["result"], [use])
+        self.assertEqual(request("references", position=call, context=dict(includeDeclaration=True))["result"],
+                         [use, declaration])
+        symbols = request("documentSymbol")["result"]
+        self.assertEqual([s["name"] for s in symbols], ["read", "answer"])
+        self.assertEqual(symbols[1], dict(name="answer", kind=12, detail="()->u8",
+                                          selectionRange=declaration["range"], range=span(1, 2, 2 + len(original))))
+
+        self.assertTrue(change(3, caller + "\n  fn answer()->u8{"))
+        self.assertIsNone(request("definition", position=call)["result"])
+        self.assertIsNone(request("hover", position=call)["result"])
+        self.assertEqual(request("formatting")["error"]["code"], -32603)
+        self.assertEqual([s["name"] for s in request("documentSymbol")["result"]], ["read"])
+        self.assertEqual(change(4, original + "\n" + caller), [])
+        self.assertEqual(request("definition", position=dict(line=1, character=15))["result"],
+                         dict(uri=uri, range=span(0, 3, 9)))
+        prefix = "📦 "
+        self.assertTrue(change(5, "fn bad()->bool{}\r\n// fn fake()->bool{true}\n" +
+                               prefix + "fn f(f:bool)->bool{f} fn g()->bool{f(true)}"))
+        start = {"utf-8": 5, "utf-16": 3, "utf-32": 2}[encoding]
+        symbols = request("documentSymbol")["result"]
+        self.assertEqual([s["name"] for s in symbols], ["f", "g"])
+        self.assertEqual(symbols[0]["selectionRange"], span(2, start + 3, start + 4))
+        local = dict(line=2, character=start + 19)
+        self.assertEqual(request("definition", position=local)["result"],
+                         dict(uri=uri, range=span(2, start + 5, start + 6)))
+        self.assertEqual(request("hover", position=local)["result"]["contents"]["value"], "f: bool")
+        self.assertEqual(request("references", position=local)["result"],
+                         [dict(uri=uri, range=span(2, start + 19, start + 20))])
+        quoted = 'fn label()->string{"café📦\\n"}'
+        change(6, quoted)
+        self.source.write_text(quoted)
+        self.assertNotEqual(run(self.tool, "fmt", self.source, cwd=self.work).returncode, 0)
+        self.assertEqual(request("formatting")["error"]["code"], -32603)
+        self.assertEqual(request("documentSymbol")["result"][0]["range"],
+                         span(0, 0, len(quoted) + {"utf-8": 4, "utf-16": 1, "utf-32": 0}[encoding]))
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
