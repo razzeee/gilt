@@ -6,7 +6,7 @@
 
 **Blocked by:** 14: Convert across integer signs and widths
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Independently drive both optimization levels with signed endpoints and packet boundaries.
-- [ ] Compare narrow argument extension, return values and evaluated traps through the public native interface.
+- [x] Independently drive both optimization levels with signed endpoints and packet boundaries.
+- [x] Compare narrow argument extension, return values and evaluated traps through the public native interface.
