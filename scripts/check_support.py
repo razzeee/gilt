@@ -253,10 +253,11 @@ def build_flags(route):
     return flags, route
 
 
-def execute(out, route, runtime):
+def execute(out, route, runtime, scalar="u8"):
     if route.startswith("native exe"):
-        result = run(out, "./program", data="" if runtime else "0 0\n0 255\n")
-        expected = "73\n" if runtime else "0\n255\n"
+        maximum = 65535 if scalar == "u16" else 255
+        result = run(out, "./program", data="" if runtime else f"0 0\n0 {maximum}\n")
+        expected = "73\n" if runtime else f"0\n{maximum}\n"
     elif route == "native sharedlib c":
         result = run(out, sys.executable, "-c", """
 import ctypes as c
@@ -286,8 +287,7 @@ for value in (0, 255):
     return "passed" if result.returncode == 0 and result.stdout == expected else "failed"
 
 
-def publish(compiler, tool, route, runtime=False):
-    scalar = "u8"
+def publish(compiler, tool, route, runtime=False, scalar="u8"):
     if route in ALL:
         command = f"{BUILD} --target {route} --out release"
         outputs = INSTALLED_ALL[route] if compiler == "installed" else ALL[route]
@@ -312,7 +312,7 @@ def publish(compiler, tool, route, runtime=False):
             source = "program { print(73); }\n" if scalar == "u64" else RUNTIME_IDENTITY
             (root / "probe.gilt").write_text(source)
         else:
-            inputs(root)
+            inputs(root, scalar)
         result = run(root, tool, *command.split())
         row.update(exit=result.returncode, stderr=result.stderr)
         if result.returncode:
@@ -331,7 +331,7 @@ def publish(compiler, tool, route, runtime=False):
                                    runtime, route in ALL)
                 if not (out / checked["path"]).stat().st_size:
                     raise ValueError(f"empty artifact: {checked['path']}")
-                checked["execution"] = execute(out, resolved, runtime)
+                checked["execution"] = execute(out, resolved, runtime, scalar)
                 yield row | checked | {"matches": checked["execution"] != "failed"}
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
             yield row | {"error": str(error)}
@@ -370,8 +370,9 @@ def matrix(compiler, tool):
             yield rejected(compiler, tool, f"--emit {emit}", "expected --out OUTPUT", runtime=True)
     mixed = "--target web --target wasm"
     if compiler == "production":
-        for target in ("native", "web", "wasm"):
-            yield rejected(compiler, tool, f"--target {target}",
+        yield from publish(compiler, tool, "native exe c", scalar="u16")
+        for flags in ("--target web", "--target wasm", "--target native --target web"):
+            yield rejected(compiler, tool, flags,
                            "code generation does not support `u16`", scalar="u16")
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
         conflict = "build output must be a new directory"

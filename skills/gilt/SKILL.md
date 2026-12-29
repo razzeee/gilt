@@ -273,15 +273,17 @@ One `u16` input uses all 65,536 exhaustive assignments before preconditions
 apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
 the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
-`gilt prove` for the full range of 0 through 4294967295. Compiled targets
-reject `u16` and `u32`.
+`gilt prove` for the full range of 0 through 4294967295. Only production
+native C executables support `u16`. Compiled targets reject `u32`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
-Conversions check the destination range in contracts too. Compiled targets
-do not support them.
+Conversions check the destination range in contracts too. Production native
+C executables support conversions between `u8`, `u16` and `u64`. Run
+`gilt native-check examples/packet_length.gilt --out packet-check` to compare
+the compiled replies with the interpreter for all 65,536 lengths.
 
 The production compiler accepts `i8`, `i16`, `i32` and `i64`, also spelled
 `int8`, `int16`, `int32` and `int64`. `gilt exhaustive` visits one `i16`
