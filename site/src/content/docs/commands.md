@@ -1610,6 +1610,49 @@ checks access before the first statement. Stream calls require `let` and
 cannot run in helpers, input readers or task scopes. Source verification
 and task tracing reject these calls.
 
+### Decode UTF-8 across reads
+
+Save this as `scalars.gilt`. The one-byte limit forces every multibyte
+sequence to span several reads.
+
+```gilt
+program {
+    import std.v1.stream;
+    let points[1];
+    while 1 {
+        let part = stream.read_utf8(points,1);
+        if part.eof { return; }
+        if part.invalid_data {
+            write("Invalid UTF-8 at byte ");
+            print(part.offset);
+            return;
+        }
+        assert(part.ok);
+        if part.scalars { print(points[0]); }
+    }
+}
+```
+
+```sh
+gilt runtime scalars.gilt --out scalars
+printf 'Aé' | ./scalars/program
+```
+
+The program prints `65` and `233` on separate lines. Each call reads
+once, up to the byte limit or 4096 bytes, whichever is smaller. A zero
+limit succeeds without reading. A limit larger than the fixed numeric
+array returns `size_limit`. Use only the first `scalars` entries. The
+decoder carries an incomplete sequence across calls, even after an
+interruption. Continue until a positive request returns `eof`.
+
+`count` includes all bytes read this call. `offset` counts bytes since
+the start of stdin. On `invalid_data`, `offset` instead identifies the
+first byte of the malformed sequence, starting at zero. `truncated` means
+the input ended inside that sequence. The call reports any complete
+scalars before the error. Further reads report the same error without
+consuming input. A program that uses `stream.read_utf8` cannot also read
+stdin with `stream.read` or `read_lists`.
+
 ### Read a bounded configuration file
 
 Save this as `config.gilt`. Use the Cargo compiler with the native C

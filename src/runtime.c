@@ -16,6 +16,9 @@ typedef uint64_t U;
 #include <unistd.h>
 typedef struct {
     U t_count,t_offset;
+#ifdef GILT_STREAM_UTF8
+    U t_scalars,t_invalid_data,t_truncated;
+#endif
     U t_open,t_missing,t_read,t_write,t_flush,t_close,t_closed,t_stdin,t_stdout,t_stderr;
     U t_ok,t_eof,t_interrupted,t_permission_denied,t_timeout,t_host_error,t_size_limit,t_zero_progress;
 } Transfer;
@@ -94,6 +97,67 @@ static Transfer stream_transfer(FILE *stream,uint8_t *data,U capacity,U start,U 
     }
     return transfer_bytes(result,stream_fds[fileno(stream)],data,size);
 }
+#ifdef GILT_STREAM_UTF8
+static Transfer stream_read_utf8(U *points,U capacity,U limit) {
+    static U offset,start,scalar,remaining,invalid,truncated;
+    static uint8_t low,high;
+    Transfer result=stream_result(stdin);
+    result.t_read=1;
+    result.t_offset=offset;
+    if(result.t_closed) return result;
+    if(invalid) goto malformed;
+    if(limit>capacity || limit>UINT64_MAX-offset) {
+        result.t_size_limit=1;
+        return result;
+    }
+    if(!limit) {
+        result.t_ok=1;
+        return result;
+    }
+    uint8_t bytes[4096];
+    ssize_t n=read(stream_fds[STDIN_FILENO],bytes,limit<sizeof bytes?limit:sizeof bytes);
+    if(n<0) return stream_failure(result);
+    if(!n) {
+        if(remaining) {
+            truncated=1;
+            goto malformed;
+        }
+        result.t_eof=1;
+        return result;
+    }
+    result.t_count=n;
+    for(ssize_t i=0;i<n;i++) {
+        uint8_t b=bytes[i];
+        if(remaining) {
+            if(b<low || b>high) goto malformed;
+            low=0x80;
+            high=0xbf;
+            scalar=(scalar<<6)|(b&63);
+            remaining--;
+        } else if(b<0x80) {
+            scalar=b;
+        } else {
+            start=offset+i;
+            if(b<0xc2 || b>0xf4) goto malformed;
+            low=b==0xe0?0xa0:b==0xf0?0x90:0x80;
+            high=b==0xed?0x9f:b==0xf4?0x8f:0xbf;
+            remaining=b<0xe0?1:b<0xf0?2:3;
+            scalar=b&(63>>remaining);
+        }
+        if(!remaining) points[result.t_scalars++]=scalar;
+    }
+    offset+=n;
+    result.t_offset=offset;
+    result.t_ok=1;
+    return result;
+malformed:
+    invalid=1;
+    result.t_invalid_data=1;
+    result.t_truncated=truncated;
+    result.t_offset=start;
+    return result;
+}
+#endif
 #endif
 static char **args;
 static U nargs;
