@@ -101,6 +101,13 @@ fn browser_json_rejects_malformed_declarations_before_emission() {
         assert!(error.contains("at byte"), "{bad}: {error}");
     }
     assert!(web::view_module(&program, "json decode = { id: u64 };", false).is_err());
+    for unsupported in [
+        "json page = { hits: list(1, { id: u64 }) };",
+        "json hit = { id: u64 }; string join = concat;",
+        "view show = { title: text };",
+    ] {
+        assert!(web::native_json_module(&program, unsupported).is_err());
+    }
 }
 
 fn gilt_in(dir: &Path) -> impl Fn(&[&str]) -> std::process::Output + '_ {
@@ -111,6 +118,118 @@ fn gilt_in(dir: &Path) -> impl Fn(&[&str]) -> std::process::Output + '_ {
             .output()
             .unwrap()
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+#[ignore = "requires GCC, Z3 and Node"]
+fn shared_json_uses_one_review_on_native_and_web() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let run = gilt_in(dir);
+    let schema =
+        "json hit = { title: nullable string(4), rank: optional u8, active: bool, id: u64 };";
+    fs::write(dir.join("record.gilt"), schema).unwrap();
+    fs::write(
+        dir.join("policy.gilt"),
+        "fn keep(n: u8) -> u8 ensures result == n; { n }",
+    )
+    .unwrap();
+    let review = run(&[
+        "baseline",
+        "policy.gilt",
+        "--view",
+        "record.gilt",
+        "--out",
+        "base",
+    ]);
+    assert!(review.status.success(), "{review:?}");
+    let trusted = fs::read(dir.join("base")).unwrap();
+    for (target, options) in [
+        ("native", &["--backend", "c", "--emit", "sharedlib"][..]),
+        ("web", &[][..]),
+    ] {
+        let mut args = vec![
+            "build",
+            "policy.gilt",
+            "--baseline",
+            "base",
+            "--target",
+            target,
+            "--view",
+            "record.gilt",
+            "--out",
+            target,
+        ];
+        args.extend_from_slice(options);
+        fs::write(dir.join("record.gilt"), schema.replace("u64", "u8")).unwrap();
+        let rejected = run(&args);
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("contract-changed: hit.id.type")
+        );
+        assert!(!dir.join(target).exists());
+        fs::write(dir.join("record.gilt"), schema).unwrap();
+        let built = run(&args);
+        assert!(built.status.success(), "{built:?}");
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(dir.join(target).join("build.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["runtime_only_json"], serde_json::json!(["hit"]));
+        assert_eq!(fs::read(dir.join("base")).unwrap(), trusted);
+    }
+    fs::write(dir.join("caller.c"), include_str!("shared_record.c")).unwrap();
+    let compiled = Command::new("gcc")
+        .current_dir(dir)
+        .args([
+            "-std=c11",
+            "-Inative",
+            "caller.c",
+            "-Lnative",
+            "-lprogram",
+            "-Wl,-rpath,$ORIGIN/native",
+            "-o",
+            "caller",
+        ])
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let native = Command::new(dir.join("caller")).output().unwrap();
+    assert!(native.status.success(), "{native:?}");
+    let web = browser::node(&dir.join("web")).arg(r#"
+        import {hit} from './program.mjs';
+        import assert from 'node:assert/strict';
+        const record = hit(String.raw`{"title":"東🦊\u0000\n","active":true,"rank":255,"id":"18446744073709551615"}`);
+        assert.equal(record.id, 18446744073709551615n);
+        assert.equal(hit.encode(record), String.raw`{"active":true,"id":"18446744073709551615","rank":255,"title":"東🦊\u0000\n"}`);
+        const prefix = 'private'.repeat(100);
+        const paths = new Set();
+        for (const key of [prefix + 'A', prefix + 'B']) {
+          assert.throws(() => hit.encode({...record, [key]: 'secret'}), e => {
+            assert.equal(e.reason, 'unknown field');
+            assert.equal(e.expected, 'declared field');
+            assert.match(e.path, /^\$\[@4#[0-9a-f]{8}\]$/);
+            assert.ok(String(e).length < 100 && !/private|secret/.test(String(e)));
+            paths.add(e.path);
+            return true;
+          });
+        }
+        assert.equal(paths.size, 2);
+        const sparse = '{"active":false,"id":"0","title":null}';
+        assert.equal(hit.encode(hit(sparse)), sparse);
+        for (const [text, path] of [
+          [String.raw`{"id":"1","\u0069d":"secret"}`, '$.id'],
+          [String.raw`{"title":"\ud800"}`, '$.title'],
+          ['{"title":"\ud83e\\udd8a"}', '$.title'],
+          ['{"title":"secret"}', '$.title'],
+          ['{"rank":256}', '$.rank'],
+          ['{"rank":null}', '$.rank'],
+          ['{"active":false,"id":"0"}', '$.title'],
+          ['{"other":"secret"}', '$["other"]'],
+          ['{"active":false}', '$.id']
+        ]) assert.throws(() => hit(text), e => e.path === path && !String(e).includes('secret'));
+    "#).output().unwrap();
+    assert!(web.status.success(), "{web:?}");
 }
 
 #[test]
@@ -315,6 +434,14 @@ fn browser_json_decodes_exact_immutable_records() {
               "active":true,"title":"東京\ud83e\udd8a\u0000\""} `;
             const hit = decodeHit(text);
             assert.deepEqual(hit, {title:'東京🦊\0"', active:true, rank:255, id:18446744073709551615n});
+            assert.equal(decodeHit.encode(hit),
+              String.raw`{"active":true,"id":"18446744073709551615","rank":255,"title":"東京🦊\u0000\""}`);
+            assert.equal(decodeHit.encode({rank:0, title:'', id:9007199254740993n, active:false}),
+              '{"active":false,"id":"9007199254740993","rank":0,"title":""}');
+            for (const [field, value] of [['id', 42], ['id', 1n << 64n], ['rank', 1n],
+                                          ['rank', NaN], ['title', 'secret\ud800'], ['active', 1]])
+              assert.throws(() => decodeHit.encode({...hit, [field]:value}),
+                e => e.path === `$.${field}` && !String(e).includes('secret'));
             assert(Object.isFrozen(hit));
             assert.deepEqual(decodeHit('{"title":"","active":false,"id":"0","rank":0}'),
               {title:'', active:false, rank:0, id:0n});
