@@ -17,14 +17,22 @@ class Ticket:
     deps: dict[str, str]
     reason: str | None
 
-    def unfinished(self, tickets):
-        return sorted((d for d in self.deps if tickets[d].status != "done"), key=int)
+    def progress(self, tickets):
+        unfinished = sorted((d for d in self.deps if tickets[d].status != "done"), key=int)
+        state = self.status
+        if state == "ready-for-agent":
+            state = "waiting" if unfinished else "ready"
+        return state, unfinished
 
 
-def field(text, label):
-    values = re.findall(rf"^\*\*{label}:\*\* (.+)$", text, re.MULTILINE)
+def field(text, label, *, optional=False):
+    value = r"(.*)" if optional else r" (.+)"
+    values = re.findall(rf"^\*\*{label}:\*\*{value}$", text, re.MULTILINE)
+    if optional and not values:
+        return None
     if len(values) != 1 or not values[0].strip():
-        raise ValueError(f"expected one {label} field")
+        description = f"nonempty {label}" if optional else label
+        raise ValueError(f"expected one {description} field")
     return values[0].strip()
 
 
@@ -86,14 +94,9 @@ def load(directory, check_coverage=False):
                     if number in deps:
                         raise ValueError(f"duplicate blocker {number}")
                     deps[number] = name
-            reasons = re.findall(r"^\*\*Reason:\*\*(.*)$", text, re.MULTILINE)
-            reason = None
-            if reasons:
-                if len(reasons) != 1 or not reasons[0].strip():
-                    raise ValueError("expected one nonempty Reason field")
-                if status not in ("blocked", "in-progress"):
-                    raise ValueError("Reason requires blocked or in-progress status")
-                reason = reasons[0].strip()
+            reason = field(text, "Reason", optional=True)
+            if reason and status not in ("blocked", "in-progress"):
+                raise ValueError("Reason requires blocked or in-progress status")
             tickets[key] = Ticket(title, status, deps, reason)
         except ValueError as error:
             raise ValueError(f"{path.name}: {error}") from error
@@ -116,7 +119,8 @@ def load(directory, check_coverage=False):
 
 def ready(tickets):
     for key, ticket in tickets.items():
-        if ticket.status == "ready-for-agent" and not ticket.unfinished(tickets):
+        state, _ = ticket.progress(tickets)
+        if state == "ready":
             yield f"{key}: {ticket.title}"
 
 
@@ -125,10 +129,7 @@ def print_status(tickets):
     lines = []
     for key in sorted(tickets, key=int):
         ticket = tickets[key]
-        state = ticket.status
-        unfinished = ticket.unfinished(tickets)
-        if state == "ready-for-agent":
-            state = "waiting" if unfinished else "ready"
+        state, unfinished = ticket.progress(tickets)
         counts[state] += 1
         if state != "done":
             line = f"{key}: {ticket.title} [{state}]"
