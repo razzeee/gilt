@@ -56,6 +56,37 @@ fn host_review_pins_effects_and_limits_without_claiming_a_proof() {
 }
 
 #[test]
+fn list_exchange_names_in_assignments_need_no_streams() {
+    let body = "import std.v1.clock; let t=clock.wall_ns();
+                let read_lists=0; let write_lists=0;
+                read_lists=t; write_lists=read_lists; assert(write_lists==t);";
+    let compiled = gilt::runtime::compile(&format!("program {{ {body} }}"), false, None).unwrap();
+    assert_eq!(compiled.required_services, ["clock"]);
+    let tmp = compile(body);
+    let result = Command::new(tmp.path().join("out/program"))
+        .stdout(fs::File::open(tmp.path().join("app.gilt")).unwrap())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+fn legacy_list_input_checks_stdin_before_the_first_statement() {
+    let body = "import std.v1.clock; assert(0); let t=clock.wall_ns();
+                record Item { n: u8 } budget(1);
+                list<Item> a[1] { read_lists(a) {} else {} }";
+    let compiled = gilt::runtime::compile(&format!("program {{ {body} }}"), false, None).unwrap();
+    assert_eq!(compiled.required_services, ["clock", "stdin"]);
+    let tmp = compile(body);
+    let result = Command::new(tmp.path().join("out/program"))
+        .stdin(fs::File::create(tmp.path().join("write-only")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stderr, b"gilt: read_lists requires readable stdin\n");
+}
+
+#[test]
 fn mixed_services_include_legacy_io_at_startup() {
     let body = "import std.v1.clock; assert(0); let t=clock.wall_ns(); print(t); lines(1) {}";
     let compiled = gilt::runtime::compile(&format!("program {{ {body} }}"), false, None).unwrap();

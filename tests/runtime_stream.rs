@@ -297,6 +297,51 @@ fn broken_pipe_is_recoverable_and_unavailable_streams_fail_before_execution() {
 }
 
 #[test]
+fn failed_workers_release_the_stream_once_after_join() {
+    let c = gilt::runtime::emit(
+        "program { import std.v1.stream;
+         bytes b[1]; let r=stream.write(b,0,0);
+         scope {
+             spawn first(x=0) { assert(x); return x; }
+             spawn second(x=0) { assert(x); return x; }
+         } }",
+    )
+    .unwrap();
+    let probe = r#"#define _GNU_SOURCE
+#include <pthread.h>
+#include <unistd.h>
+static _Thread_local int joined;
+static int tracked_join(pthread_t thread,void **result) {
+    int status=pthread_join(thread,result);
+    joined=!status;
+    return status;
+}
+static int tracked_close(int fd) {
+    if(!joined) _exit(70);
+    if(close(fd)) _exit(71);
+    write(1,"closed",6);
+    return 0;
+}
+#define pthread_join tracked_join
+#define close tracked_close
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.c"), format!("{probe}{c}")).unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .args(["-pthread", "-DGILT_TASK_WORKERS=2", "app.c"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result = Command::new(dir.path().join("a.out")).output().unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert_eq!(result.stdout, b"closed");
+    assert!(result.stderr.starts_with(b"gilt: assertion failed"));
+}
+
+#[test]
 fn task_tracing_rejects_streams_before_host_effects() {
     let c = gilt::runtime::emit(
         "program { import std.v1.stream; import std.v1.clock;

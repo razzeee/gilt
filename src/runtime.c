@@ -13,7 +13,7 @@
 #if defined(GILT_STREAM_FILE_CREATE) || defined(GILT_STREAM_FILE_REPLACE)
 #define GILT_FILE_OUTPUT
 #endif
-#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT)
+#if defined(GILT_STDOUT) || defined(GILT_LIST_STDIN) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT)
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -928,16 +928,16 @@ static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
 }
 static RangeInputs *const range_recording=NULL;
 static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
+#if defined(GILT_TASKS) && ((GILT_TASK_WORKERS)>1 || defined(GILT_TASK_TRACE))
+    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
+#if (GILT_TASK_WORKERS)>1
+    if(pool) stop_worker(msg,NULL);
+#endif
+#endif
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
     release_streams();
 #endif
 #ifdef GILT_TASKS
-#if (GILT_TASK_WORKERS)>1 || defined(GILT_TASK_TRACE)
-    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
-#endif
-#if (GILT_TASK_WORKERS)>1
-    if(pool) stop_worker(msg,NULL);
-#endif
     if(active_task && active_task->state==RUNNING) {
         active_task->state=FAILED;
         trace_event("failed",task_ids[active_task-tasks]);
@@ -1602,7 +1602,7 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
     return length;
 }
 #endif
-#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+#if defined(GILT_STDOUT) || defined(GILT_LIST_STDIN) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
 static int stream_unavailable(int fd) {
     int flags=fcntl(fd,F_GETFL);
     int mode=flags&O_ACCMODE;
@@ -1647,6 +1647,8 @@ int main(int argc,char **argv) {
 #ifdef GILT_LIST_IO
     if(setvbuf(stdin,NULL,_IONBF,0)) fail("cannot disable stdin buffering");
 #endif
+#elif defined(GILT_LIST_STDIN)
+    if(stream_unavailable(STDIN_FILENO)) fail("read_lists requires readable stdin");
 #endif
 #if defined(GILT_STREAM_OUTPUT) || defined(GILT_TASKS)
     if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");

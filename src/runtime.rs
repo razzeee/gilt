@@ -821,6 +821,9 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     if p.stdin_format == Some(StdinFormat::Utf8) {
         runtime.insert_str(0, "#define GILT_STREAM_UTF8\n");
     }
+    if body.services.legacy.contains("stdin") {
+        runtime.insert_str(0, "#define GILT_LIST_STDIN\n");
+    }
     for service in body.services.transfers.keys() {
         runtime.insert_str(
             0,
@@ -1339,11 +1342,8 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
                 "files" | "lines" | "matching" | "document" => {
                     self.services.legacy.insert("file_read");
                 }
-                "print" | "write" | "hex" | "emit" | "path" | "json_emit" | "write_lists" => {
+                "print" | "write" | "hex" | "emit" | "path" | "json_emit" => {
                     self.output_call.get_or_insert((at, false));
-                }
-                "read_lists" => {
-                    self.services.legacy.insert("stdin");
                 }
                 _ => {}
             }
@@ -1360,6 +1360,11 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         {
             if op == "read_lists" {
                 self.select_stdin(StdinFormat::Bytes)?;
+                if !self.services.imports.is_empty() {
+                    self.services.legacy.insert("stdin");
+                }
+            } else if !self.services.imports.is_empty() {
+                self.output_call.get_or_insert((at, false));
             }
             self.services.list_io.get_or_insert((at, at + op.len()));
             return self.exchange_lists(&op, at);
