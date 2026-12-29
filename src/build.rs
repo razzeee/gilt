@@ -605,10 +605,13 @@ pub(crate) fn execute(
         lowered,
         contracts,
         &solver,
-        &format!(
-            "{selection}:{backend}:{library:?}:{validation:?}:{}",
-            baseline::hash(&protected)
-        ),
+        symbolic::BuildOptions {
+            native_c: targets == ["native"] && backend == "c" && library.is_none(),
+            cache_key: &format!(
+                "{selection}:{backend}:{library:?}:{validation:?}:{}",
+                baseline::hash(&protected)
+            ),
+        },
     );
     proof_result(lowered, &proof.report);
     let mut report = serde_json::json!({

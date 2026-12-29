@@ -604,7 +604,13 @@ program {
                 if insufficient { write("contract-insufficient: strengthen callee contracts for "); }
                 if incomplete {
                     if arg_is(8,"translate") { write("incomplete: cannot translate "); }
-                    else { write("modular proof failed or incomplete: "); }
+                    if arg_is(8,"unknown") { write("solver returned unknown: "); }
+                    if arg_is(8,"timeout") { write("solver timeout: "); }
+                    if arg_is(8,"missing") { write("missing Z3 executable: "); }
+                    if arg_is(8,"failed") { write("solver failed: "); }
+                    if arg_is(8,"malformed") { write("unexpected solver response: "); }
+                    if arg_is(8,"replay") { write("could not confirm counterexample: "); }
+                    if arg_is(8,"admission") { write("unsatisfiable preconditions: "); }
                 }
             }
             while i < limit {

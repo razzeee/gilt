@@ -6,8 +6,8 @@
 
 **Blocked by:** 11: Prove a single file
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove a caller against a sufficient contract and detect a weakened guarantee independently of the current callee body.
-- [ ] Distinguish an insufficient contract from a concrete violation. Block callers when a callee proof is incomplete.
-- [ ] Compare the edited result with a clean modular proof using the same baseline.
+- [x] Prove a caller against a sufficient contract and detect a weakened guarantee independently of the current callee body.
+- [x] Distinguish an insufficient contract from a concrete violation. Block callers when a callee proof is incomplete.
+- [x] Compare the edited result with a clean modular proof using the same baseline.

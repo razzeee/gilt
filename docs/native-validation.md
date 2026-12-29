@@ -3,8 +3,8 @@
 `gilt native-check examples/native.proof --out <new-directory>` emits checked C,
 compiles it with GCC `-std=c11 -O1 -pipe -s`, executes the resulting binary, and compares
 **every admitted input** against the BigInt interpreter. Source contracts must
-first pass exhaustive verification. Only `bool`/`u8` entry parameters are supported,
-with at most 65,536 input combinations per function. Larger domains, invalid
+first pass exhaustive verification. A single `u16` parameter uses all 65,536
+input combinations allowed per function. Larger domains, invalid
 source contracts, compiler/runtime errors, timeouts and output mismatches fail.
 
 The C translator handles pure calls, branching and short-circuiting, and uses
@@ -12,7 +12,12 @@ checked arithmetic helpers. The native program accepts a function index followed
 by its numeric arguments on stdin, and emits one result per line. The runner
 reads unsigned decimal tokens separated by ASCII whitespace. It accepts a
 leading plus sign and rejects negative values, malformed tokens, overflow,
-missing arguments and unknown function indices with exit status 4. Validation
+missing arguments and unknown function indices with exit status 4. EOF between
+records succeeds. The runner checks each argument before calling the function.
+It carries `u16` values as zero-extended `uint64_t` values and rejects inputs
+above 65535. `Option<u8>` replies contain two decimal words: `0 0` for `None`
+or `1` followed by the byte for `Some`. An evaluated out-of-range conversion
+or arithmetic operation exits with status 3. Validation
 covers admitted inputs; it does not promise contract rejection for other inputs.
 
 Artifacts include C, the actual executable, source, full input corpus, expected

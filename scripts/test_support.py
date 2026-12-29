@@ -11,6 +11,11 @@ class Support(unittest.TestCase):
     def test_production_publications_cover_combined_targets_and_runtime_exports(self):
         tool = Path(os.environ["GILT_SUPPORT_BUILDS"]).resolve()
         rows = list(check_support.matrix("production", tool))
+        rejected = {r["command"] for r in rows if r["type"] == "u16"
+                    and r["expected"] == "rejected" and r["matches"]}
+        for backend in ("llvm", "direct"):
+            self.assertIn("build probe.gilt --baseline base.json --target native "
+                          f"--backend {backend} --out candidate", rejected)
         for route, count in (("all", 8), ("all --emit exe", 6), ("all --emit module", 2),
                              ("all --emit object", 2), ("all --emit sharedlib", 4),
                              ("all --emit staticlib", 1)):
@@ -23,14 +28,17 @@ class Support(unittest.TestCase):
                                    ("x86_64-linux-sysv-gilt-v2", "passed")})
 
     def test_unrelated_errors_at_the_parameter_are_not_type_rejections(self):
-        for compiler, status, diagnostic in (
-            ("production", 1, {"code": "syntax", "message": "expected `u8`, `u16`, `u64`, or `bool`"}),
-            ("installed", 2, {"message": "invalid parameter type", "expression": "i32"}),
+        for compiler, status, scalar, diagnostic in (
+            ("production", 1, "f32", {"code": "syntax", "message":
+                "expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, or `bool`"}),
+            ("production", 1, "string", {"code": "unsupported", "message":
+                "symbolic verification does not support `string`"}),
+            ("installed", 2, "i32", {"message": "invalid parameter type", "expression": "i32"}),
         ):
-            error = dict(diagnostic, start=15, end=18)
-            self.assertTrue(check_support.type_rejection(compiler, status, "i32", error))
+            error = dict(diagnostic, start=15, end=15 + len(scalar))
+            self.assertTrue(check_support.type_rejection(compiler, status, scalar, error))
             for change in (dict(code="io"), dict(message="missing file"), dict(end=19)):
-                self.assertFalse(check_support.type_rejection(compiler, status, "i32", error | change))
+                self.assertFalse(check_support.type_rejection(compiler, status, scalar, error | change))
         self.assertFalse(check_support.type_rejection("installed", 2, "f32", error))
 
     @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
@@ -85,11 +93,13 @@ class Support(unittest.TestCase):
         tool = Path(os.environ["GILT_PRODUCTION"]).resolve()
         rows = list(check_support.source_cases("production", tool))
         self.assertTrue(all(row["matches"] for row in rows), rows)
-        self.assertIn(("u16", "passed"), {(r["type"], r["source_proof"]) for r in rows})
+        proofs = [r for r in rows if r["command"] == "prove probe.gilt --json"]
+        self.assertEqual({r["type"] for r in proofs if r["source_proof"] == "passed"},
+                         {"bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"})
         replay = {r["type"]: r["certificate_replay"] for r in rows if "--replay" in r["command"]}
         self.assertEqual(replay, {"bool": "passed", "u16": "failed"})
-        self.assertTrue({"string", "f32", "f64"} <= {
-            r["type"] for r in rows if r["expected"] == "unsupported"})
+        self.assertEqual({r["type"] for r in proofs if r["expected"] == "unsupported"},
+                         {"string", "f32", "f64"})
 
     def test_source_proof_does_not_establish_artifact_evidence(self):
         artifact = {"target": "web", "backend": "javascript", "abi": "es-module",
