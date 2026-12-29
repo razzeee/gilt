@@ -112,7 +112,7 @@ impl<'a> State<'a> {
                 .get(usize::try_from(self.value(i)?).map_err(|_| Error::Trap)?)
                 .copied()
                 .ok_or(Error::Trap),
-            Expr::Binary(op, a, b) if matches!(op.as_str(), "+" | "<" | "==") => {
+            Expr::Binary(op, a, b, _) if matches!(op.as_str(), "+" | "<" | "==") => {
                 let (a, b) = (self.value(a)?, self.value(b)?);
                 match op.as_str() {
                     "+" => a.checked_add(b).ok_or(Error::Trap),

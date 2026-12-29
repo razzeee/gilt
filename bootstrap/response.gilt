@@ -361,7 +361,8 @@ program {
                         let negative = arguments && i+4 < end && byte(i) == 40 && byte(i+1) == 45 && byte(i+2) == 32 && byte(end-1) == 41;
                         if negative { emit(45); i = i+3; end = end-1; }
                         assert(replay || (i < end && (i+1 == end || byte(i) != 48)));
-                        let float = arguments == 0 && names[name] == 64;
+                        let marker = names[name];
+                        let float = arguments == 0 && (marker == 64 || marker == 35);
                         if arguments == 0 {
                             data[used] = 32; used = used+1;
                             if float { name = name+1; }
@@ -373,16 +374,17 @@ program {
                         }
                         if float {
                             let bits = 0;
+                            let width = 8+8*(marker == 35);
                             while i < end {
                                 assert(byte(i) >= 48 && byte(i) <= 57);
                                 bits = bits*10+(byte(i)-48);
-                                assert(bits <= 4294967295);
+                                assert(width == 16 || bits <= 4294967295);
                                 i = i+1;
                             }
-                            data[used] = 64;
-                            used = used+9;
+                            data[used] = marker;
+                            used = used+width+1;
                             let j = 1;
-                            while j <= 8 {
+                            while j <= width {
                                 data[used-j] = 48+bits%16+39*(bits%16 >= 10);
                                 bits = bits/16; j = j+1;
                             }
@@ -636,10 +638,14 @@ program {
             }
             while i < limit {
                 let c = text[i];
-                if field == 4 && c == 61 && i+1 < limit && text[i+1] == 64 {
-                    if human { write("=f32:0x"); } else {
+                if field == 4 && c == 61 && i+1 < limit && (text[i+1] == 64 || text[i+1] == 35) {
+                    if human { emit(61); } else {
                         emit(34); write(":{"); emit(34); write("type"); emit(34); emit(58);
-                        emit(34); write("f32"); emit(34); emit(44); emit(34); write("bits"); emit(34);
+                        emit(34);
+                    }
+                    if text[i+1] == 64 { write("f32"); } else { write("f64"); }
+                    if human { write(":0x"); } else {
+                        emit(34); emit(44); emit(34); write("bits"); emit(34);
                         emit(58); emit(34); write("0x");
                         float = 1;
                     }

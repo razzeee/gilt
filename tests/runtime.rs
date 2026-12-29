@@ -4,6 +4,105 @@ use std::{
 };
 
 #[test]
+fn host_review_pins_effects_and_limits_without_claiming_a_proof() {
+    let edited = tempfile::tempdir().unwrap();
+    let clean = tempfile::tempdir().unwrap();
+    let source = "program { import std.v1.file; bytes data[8]; let r=file.read(1,data,4); }";
+    let review = edited.path().join("prior/build.json");
+    let build = |dir: &tempfile::TempDir, source: &str, flags: &[&str], out: &str| {
+        fs::write(dir.path().join("app.gilt"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(["runtime", "app.gilt", "--out", out])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    assert!(build(&edited, source, &[], "prior").status.success());
+    let flags = ["--review", review.to_str().unwrap()];
+    let ok = build(&edited, source, &flags, "accepted");
+    assert!(ok.status.success(), "{ok:?}");
+    let report: serde_json::Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(report["evidence_kind"], "runtime-checks-only");
+    assert_eq!(report["io_limits"]["handles"], 2);
+    assert_eq!(
+        report["review_sha256"],
+        gilt::baseline::hash(&fs::read_to_string(&review).unwrap())
+    );
+    for candidate in [
+        source.replace("read", "replace"),
+        source.replace(",4", ",8"),
+    ] {
+        let bad = build(&edited, &candidate, &flags, "new");
+        assert_eq!(bad, build(&clean, &candidate, &flags, "new"));
+        assert!(!bad.status.success());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("runtime review"));
+        assert!(!edited.path().join("new").exists());
+    }
+    let proof = build(&edited, source, &["--verify", flags[0], flags[1]], "new");
+    assert!(String::from_utf8_lossy(&proof.stdout).contains("runtime-proof"));
+    let restricted = edited.path().join("restricted.json");
+    let mut budget: serde_json::Value =
+        serde_json::from_slice(&fs::read(&review).unwrap()).unwrap();
+    budget["io_limits"]["pending_bytes"] = 3.into();
+    fs::write(&restricted, serde_json::to_vec(&budget).unwrap()).unwrap();
+    let flags = ["--review", restricted.to_str().unwrap()];
+    let mismatch = build(&edited, source, &flags, "new");
+    assert_eq!(mismatch, build(&clean, source, &flags, "new"));
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("io_limits"));
+    assert!(!edited.path().join("new").exists());
+    assert!(!clean.path().join("new").exists());
+}
+
+#[test]
+fn list_exchange_names_in_assignments_need_no_streams() {
+    let body = "import std.v1.clock; let t=clock.wall_ns();
+                let read_lists=0; let write_lists=0;
+                read_lists=t; write_lists=read_lists; assert(write_lists==t);";
+    let compiled = gilt::runtime::compile(&format!("program {{ {body} }}"), false, None).unwrap();
+    assert_eq!(compiled.required_services, ["clock"]);
+    let tmp = compile(body);
+    let result = Command::new(tmp.path().join("out/program"))
+        .stdout(fs::File::open(tmp.path().join("app.gilt")).unwrap())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+fn legacy_list_input_checks_stdin_before_the_first_statement() {
+    let body = "import std.v1.clock; assert(0); let t=clock.wall_ns();
+                record Item { n: u8 } budget(1);
+                list<Item> a[1] { read_lists(a) {} else {} }";
+    let compiled = gilt::runtime::compile(&format!("program {{ {body} }}"), false, None).unwrap();
+    assert_eq!(compiled.required_services, ["clock", "stdin"]);
+    let tmp = compile(body);
+    let result = Command::new(tmp.path().join("out/program"))
+        .stdin(fs::File::create(tmp.path().join("write-only")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stderr, b"gilt: read_lists requires readable stdin\n");
+}
+
+#[test]
+fn mixed_services_include_legacy_io_at_startup() {
+    let body = "import std.v1.clock; assert(0); let t=clock.wall_ns(); print(t); lines(1) {}";
+    let compiled = gilt::runtime::compile(&format!("program {{ {body} }}"), false, None).unwrap();
+    assert_eq!(compiled.required_services, ["clock", "file_read", "stdout"]);
+    let tmp = compile(body);
+    let result = Command::new(tmp.path().join("out/program"))
+        .stdout(fs::File::open(tmp.path().join("app.gilt")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(
+        result.stderr,
+        b"gilt: std.v1.output requires writable stdout\n"
+    );
+}
+
+#[test]
 fn versioned_output_cannot_enter_pure_sources() {
     let tmp = tempfile::tempdir().unwrap();
     let run = |args: &[&str], source| {
@@ -207,6 +306,9 @@ fn versioned_output_protects_helper_effects_and_verifies_the_body() {
             .unwrap()
     };
     let reviewed = &["--verify", "--baseline", "reviewed.gilt"];
+    let faulty = source.replace("40+2", "0-1");
+    let error = gilt::runtime::verify(&faulty).unwrap_err();
+    assert_eq!(&faulty[error.start..error.end], "0-1");
     let good = build(source, reviewed, "prior");
     assert!(good.status.success(), "{good:?}");
     let report: serde_json::Value = serde_json::from_slice(&good.stdout).unwrap();

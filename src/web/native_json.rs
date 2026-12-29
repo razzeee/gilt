@@ -22,7 +22,9 @@ fn emit_fields(
     let mut table = format!("static const JsonField fields_{record}[] = {{\n");
     for (key, field) in fields.0 {
         if key.len() > 253 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return Err("unsupported native JSON identifier".into());
+            return Err(format!(
+                "{name}.{key}: expected a native JSON identifier of at most 253 bytes"
+            ));
         }
         let kind = match field.kind.as_str() {
             "string" => "JSON_STRING",
@@ -69,7 +71,7 @@ impl ViewModule<'_> {
         for (name, schema) in &self.json_schemas {
             let fields = JsonFields::deserialize(schema).map_err(|e| e.to_string())?;
             if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-                return Err("unsupported native JSON identifier".into());
+                return Err(format!("unsupported native JSON decoder `{name}`"));
             }
             let record = format!("gilt_json_record_{name}");
             let decode =

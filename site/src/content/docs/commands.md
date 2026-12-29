@@ -360,6 +360,28 @@ prints `0`, `1` and `0` on separate lines. The installed stage supports
 `is_finite`, `+` and `>` with whole decimal literals through `16777216.0`
 for this policy. Use the same `reviewed.gilt` to check a changed body.
 
+For binary64, change `f32` to `f64` and both thresholds to `9007199254740992.0`.
+Adding one still rounds back to the threshold. The installed stage also
+supports checked conversions in function bodies. Save this as `reading.gilt`:
+
+```gilt
+fn sample(x: f64) -> u8 {
+    if x.is_finite && x > -1.0 && 256.0 > x { convert<u8>(x) } else { 0 }
+}
+```
+
+```sh
+cp reading.gilt reading-reviewed.gilt
+gilt build reading.gilt --baseline reading-reviewed.gilt --target native --backend c --out reading
+printf '0 4643211215818981375\n0 4643211215818981376\n' | reading/program
+```
+
+The first input is the binary64 value just below 256. It truncates to 255.
+The second is 256, so the guard returns 0. Change the upper bound to `257.0`
+and prove against the same reviewed copy to see a failing input in hex.
+Use `convert<f32>` and `convert<f64>` to change precision. Both preserve
+negative zero. Narrowing fails if a finite value would round to infinity.
+
 With the production compiler, review the contract before building:
 
 ```sh
@@ -2390,11 +2412,43 @@ between a browser and a native host. The browser supplies bytes to the
 policy adapter. Use the Cargo compiler for both builds because the
 installed self-hosted compiler lacks `--view`.
 
+After reviewing `config.gilt` and the resulting `config/build.json`, keep
+that report separate. Run `gilt runtime config.gilt --review config/build.json
+--out checked-config` to check the exact source, compiler, ABI, backend,
+proof settings, services and I/O limits before publishing another executable.
+Changing the read limit or switching to replacement requires a new review.
+The check does not prove file behavior. The reported limits apply to the
+compiler-built executable, not to a separate compilation of the C source.
+
 The `file_read` service opens one regular file read-only, fills at most
 the requested number of bytes and checks for one extra byte at the limit.
 It closes the descriptor before returning. The host resolves paths and
 symbolic links with the process's permissions. The call provides no
 sandbox or snapshot of concurrent writes.
+
+To process a stable file in chunks, save this as `chunks.gilt` and run
+`gilt runtime chunks.gilt --out chunks` followed by
+`./chunks/program config/settings`. It prints the total byte count.
+
+```gilt
+program {
+    import std.v1.file;
+    bytes data[64];
+    let pos = 0;
+    let more = 1;
+    while more {
+        let r = file.read_at(1,data,pos,64);
+        assert(r.ok);
+        pos = r.offset;
+        more = r.count == 64;
+    }
+    print(pos);
+}
+```
+
+Each call reopens the path and fills the buffer starting at index zero.
+The offset is the next absolute file position. A successful short read
+means EOF. An exact multiple of 64 needs a final zero-byte read.
 
 The native C runtime reserves resources before it starts a file or HTTP
 transfer. If the reservation fails, the call returns `size_limit` with

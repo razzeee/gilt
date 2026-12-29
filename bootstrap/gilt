@@ -48,7 +48,7 @@ Workspace replies once initially and once per JSON line of changed indices, e.g.
 Workspace and preview check types without proving or linking modules.
 Preview uses a reviewed JSON baseline. Add --workspace to check each candidate with its imports.
 check FILE enumerates bool, u8, i8, u16 and i16 inputs, up to 65536 combinations per function.
-Use --target native --backend c for signed integers, u32, f32 readings and checked width conversions.
+Use --target native --backend c for signed integers, u32, f32 and f64 readings and checked conversions.
 test FILE also runs named examples. Selection options and --jsonl run examples only.
 Project check finds gilt.json up to the nearest .git boundary. It checks types
 in each selected program separately. For a file, specify --edition 1 or --jsonl.
