@@ -40,7 +40,7 @@ __attribute__((destructor)) static void check_search_cleanup(void) {
     assert(workers==GILT_TASK_WORKERS);
     if(arg_is(3,"timeout")) {
         assert(gets_by_slot[0].code==CURLE_OPERATION_TIMEDOUT);
-        assert(tasks[0].state==SUCCEEDED && tasks[0].result==GET_TIMEOUT);
+        assert(tasks[0].state==EXPIRED && tasks[0].result==GET_TIMEOUT);
     }
     if(arg_is(3,"cancel")) assert(tasks[0].state==CANCELLED && tasks[0].result==GET_CANCELLED);
     assert(tasks[1].state==SUCCEEDED);

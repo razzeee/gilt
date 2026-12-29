@@ -98,6 +98,12 @@ fn task_patterns_check_declared_constructors_fields_and_bindings() {
         );
         let err = gilt::runtime::emit(&source).expect_err(&source);
         assert!(err.start >= source.find("spawn").unwrap(), "{err:?}");
+        if value == "move(job)" {
+            assert_eq!(&source[err.start..err.end], pattern);
+            if pattern.starts_with("Retry") {
+                assert!(err.message.contains("Send") && err.message.contains("Retry"));
+            }
+        }
     }
 }
 
@@ -271,7 +277,10 @@ fn multiple_moved_inputs_are_released_on_cancel_failure_and_drain() {
         assert_eq!(result.stdout, output);
         if action.is_empty() && child == "assert(0);" {
             assert_eq!(result.status.code(), Some(2));
-            assert_eq!(result.stderr, b"gilt: assertion failed\ntask 0: failed\n");
+            assert_eq!(
+                result.stderr,
+                b"gilt: assertion failed: assert(0)\ntask 0: failed\n"
+            );
         } else {
             assert!(result.status.success(), "{result:?}");
         }
@@ -908,7 +917,7 @@ fn resumed_child_can_fail_after_its_sibling_succeeds() {
     assert_eq!(result.stdout, b"2");
     assert_eq!(
         result.stderr,
-        b"gilt: assertion failed\ntask 0: failed\ntask 1: succeeded\ntask 2: cancelled\n"
+        b"gilt: assertion failed: assert(x)\ntask 0: failed\ntask 1: succeeded\ntask 2: cancelled\n"
     );
 }
 

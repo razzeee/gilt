@@ -54,6 +54,8 @@ program {
     let destination = 0;
     let required = 0;
     let replay_ms = 10000;
+    let validate = 0;
+    let validation_ms = 10000;
     let proof_report = 0;
     if prove && invalid == 0 {
         let reviewed = 0;
@@ -63,22 +65,25 @@ program {
         let backend_arg = 0;
         let emit_arg = 0;
         let timeout_arg = 0;
+        let validation_arg = 0;
         lines(11) {
             if index >= arg(3) || length == 0 { problem = 1; } else {
                 if (index == 2 && (build == 0 || byte(0) != 45)) || reviewed == index || destination == index ||
-                   required == index || timeout_arg == index || entry == index || revision == index {
+                   required == index || timeout_arg == index || validation_arg == index || entry == index || revision == index {
                     if byte(0) == 45 { problem = 1; }
-                    if timeout_arg == index {
-                        replay_ms = 0;
+                    if timeout_arg == index || validation_arg == index {
+                        let milliseconds = 0;
                         let j = 0;
                         while j < length && problem == 0 {
                             if byte(j) < 48 || byte(j) > 57 { problem = 1; }
                             else {
-                                replay_ms = replay_ms*10+byte(j)-48;
-                                if replay_ms > 60000 { problem = 1; }
+                                milliseconds = milliseconds*10+byte(j)-48;
+                                if milliseconds > 60000 { problem = 1; }
                             }
                             j = j+1;
                         }
+                        if timeout_arg == index { replay_ms = milliseconds; }
+                        else { validation_ms = milliseconds; }
                     }
                     if reviewed == index && length >= 5 {
                         json = byte(length-5) == 46 && byte(length-4) == 106 && byte(length-3) == 115 &&
@@ -92,6 +97,8 @@ program {
                         if arg_is(option,"--trusted-ref") && revision == 0 { revision = index+1; accepted = 1; }
                         if arg_is(option,"--require-replay") && required == 0 { required = index+1; accepted = 1; }
                         if arg_is(option,"--replay-timeout-ms") && timeout_arg == 0 { timeout_arg = index+1; accepted = 1; }
+                        if arg_is(option,"--require-translation-validation") && validate == 0 { validate = 1; accepted = 1; }
+                        if arg_is(option,"--translation-timeout-ms") && validation_arg == 0 { validation_arg = index+1; accepted = 1; }
                         if arg_is(option,"--out") && destination == 0 { destination = index+1; accepted = 1; }
                         if arg_is(option,"--target") && target_arg == 0 { target_arg = index+1; accepted = 1; }
                         if arg_is(option,"--backend") && backend_arg == 0 { backend_arg = index+1; accepted = 1; }
@@ -115,9 +122,11 @@ program {
         }
         if index != arg(3) || index < 3 || reviewed >= index { problem = 1; }
         if build && (required >= index || timeout_arg >= index || (timeout_arg && required == 0) ||
+                     validation_arg >= index || (validation_arg && validate == 0) ||
                      entry >= index || revision >= index || destination == 0 || destination >= index ||
                      target_arg >= index || backend_arg >= index || emit_arg >= index) { problem = 1; }
         if build {
+            if problem == 0 && validate && (direct == 0 || object || web || wasm || module) { problem = 11; }
             if problem == 0 && (((web || wasm) && (backend_arg || (emit_arg && module == 0))) || (module && web == 0 && wasm == 0)) { problem = 10; }
             if object && problem == 0 {
                 if backend_arg && direct == 0 { problem = 10; }
@@ -423,6 +432,8 @@ program {
                 let detail[];
                 let count = 0;
                 let bounds = 0;
+                let arithmetic = 0;
+                let conversion = 0;
                 if diagnose == 2 || diagnose == 3 {
                     lo = 0; hi = 0;
                     lines(29) {
@@ -432,6 +443,8 @@ program {
                         while i < length && byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
                         while i < length && byte(i) == 32 { i = i+1; }
                         if diagnose == 2 && i < length && byte(i) == 33 { bounds = 1; i = i+2; }
+                        if diagnose == 2 && i < length && byte(i) == 43 { arithmetic = 1; i = i+2; }
+                        if diagnose == 2 && i < length && byte(i) == 62 { conversion = 1; i = i+2; }
                         while i < length { detail[count] = byte(i); count = count+1; i = i+1; }
                     }
                 }
@@ -465,7 +478,9 @@ program {
                 while i < width { emit(fn[i]); i = i+1; }
                 emit(10);
                 if bounds { write("slice-bounds"); }
-                else { if diagnose == 2 { write("counterexample"); } }
+                if arithmetic { write("arithmetic"); }
+                if conversion { write("conversion-range"); }
+                if diagnose == 2 && (bounds || arithmetic || conversion) == 0 { write("counterexample"); }
                 if unresolved { write("proof-inconclusive"); }
                 emit(10);
                 if diagnose == 2 {
@@ -610,7 +625,7 @@ program {
                 emit(58); emit(34); write("incomplete"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             } else { print("exit 2"); write("gilt: "); }
             if problem == 1 {
-                if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm] [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
+                if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm] [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
                 else { write("expected prove SOURCE [--baseline FILE] [--json]"); }
             }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
@@ -619,6 +634,7 @@ program {
             if problem == 5 { write("unexpected solver response"); }
             if problem == 6 { write("incomplete proof: cannot confirm witness"); }
             if problem == 8 { write("incomplete induction"); }
+            if problem == 11 { write("translation validation requires one native direct executable"); }
             if problem == 10 {
                 if web || wasm || module { write("use --target web or --target wasm with --emit module and no native backend"); }
                 else { write("--emit object requires --backend direct"); }
@@ -690,13 +706,90 @@ program {
         if arg_is(1,"compile") { print("execute compiled 3 9 30 18 CC gcc -std=c11 -O2 -x c - -o /proc/self/fd/3"); }
         if arg_is(1,"compiled") && ok && object == 0 { print("execute startup 6 9 10 18 - /proc/self/fd/3"); }
         if object && arg_is(1,"compiled") && ok { print("digests artifacts 11 0 8 18 10"); }
-        if arg_is(1,"startup") && ok { print("digests artifacts 11 0 8 18"); }
-        let report = (arg_is(1,"artifacts") && ok) || (problem && mode);
+        if arg_is(1,"startup") && ok {
+            if validate {
+                write("inspect inspected 0 9 "); write(validation_ms);
+                print(" 18 GILT_TRANSLATION_CHECKER gilt validate-translation /proc/self/fd/0 /proc/self/fd/3");
+            } else { print("digests artifacts 11 0 8 18"); }
+        }
+        if arg_is(1,"inspected") && ok { print("digests artifacts 11 0 8 18"); }
+        let hashed = arg_is(1,"artifacts") && ok;
+        let checked = arg_is(1,"checked");
+        let digests[256];
+        if hashed || checked {
+            let used = 0;
+            lines(17) {
+                let i = 0;
+                while i < 64 { digests[used] = byte(i); used = used+1; i = i+1; }
+            }
+            assert(used == (3+object)*64);
+        }
+        if hashed && validate {
+            print("store checked 10");
+            print("{'arithmetic_traps':0,'certificate_replay':'not-run','execution':'not-run','expression':{'end':#,'start':#},'function':'@',");
+            print("+'inputs_checked':256,");
+            print("'path':'/proc/self/fd/3',");
+            print("+'protocol':'one decimal record per process: 0 <u8> followed by LF and EOF',");
+            write("'sha256':'");
+            let i = 0;
+            while i < 64 { emit(digests[128+i]); i = i+1; }
+            write("','source_proof':'not-run','source_sha256':'");
+            i = 0;
+            while i < 64 { emit(digests[i]); i = i+1; }
+            print("',");
+            print("+'translation_checker':'linux-x86-64-u8-v1',");
+            print("'translation_timeout_ms':null,");
+            print("+'translation_trust':['source parser, type checker and source evaluation','Linux x86-64 instruction decoder','fixed decimal I/O routines with successful reads and full writes'],");
+            print("'translation_validation':'passed'}");
+        }
+        let scope[];
+        let scope_size = 0;
+        if checked {
+            let pattern[];
+            let total = 0;
+            lines(16) {
+                let include = length && byte(0) == 43;
+                let i = include;
+                while i < length {
+                    if byte(i) == 39 { pattern[total] = 34; } else { pattern[total] = byte(i); }
+                    if include { scope[scope_size] = pattern[total]; scope_size = scope_size+1; }
+                    total = total+1; i = i+1;
+                }
+            }
+            let rows = 0;
+            lines(12) {
+                let i = 0;
+                let j = 0;
+                while j < total && problem == 0 {
+                    let token = pattern[j];
+                    if token == 35 || token == 64 {
+                        let start = i;
+                        while i < length && ((byte(i) >= 48 && byte(i) <= 57) ||
+                              (token == 64 && (byte(i) == 95 || (byte(i) >= 65 && byte(i) <= 90) ||
+                                               (byte(i) >= 97 && byte(i) <= 122)))) { i = i+1; }
+                        if i == start || (token == 35 && i > start+1 && byte(start) == 48) { problem = 1; }
+                    } else {
+                        if i >= length || byte(i) != token { problem = 1; }
+                        i = i+1;
+                    }
+                    j = j+1;
+                }
+                if i != length { problem = 1; }
+                rows = rows+1;
+            }
+            if rows != 1 || total == 0 { problem = 1; }
+            if problem { ok = 0; }
+        }
+        let validated = validate && ((checked && ok) || arg_is(1,"published"));
+        let rejected = problem && (arg_is(1,"inspected") || checked);
+        let unavailable = arg_is(2,"127") || arg_is(2,"126");
+        let report = (hashed && validate == 0) || (checked && ok) || (problem && mode);
         if report {
             if problem { print("report 2"); } else { print("store publish 4"); }
             write("{"); emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
             write(":"); emit(34); write("passed"); emit(34); write("},");
-            emit(34); write("executables_validated"); emit(34); write(":false,");
+            emit(34); write("executables_validated"); emit(34);
+            if validated { write(":true,"); } else { write(":false,"); }
             if required {
                 emit(34); write("replay"); emit(34); write(":");
                 lines(30) {
@@ -706,7 +799,6 @@ program {
                 write(",");
             }
         }
-        let digests[256];
         if report && ok {
             if entry {
                 emit(34); write("verification"); emit(34); write(":");
@@ -721,12 +813,6 @@ program {
                 }
                 write(",");
             }
-            let used = 0;
-            lines(17) {
-                let i = 0;
-                while i < 64 { digests[used] = byte(i); used = used+1; i = i+1; }
-            }
-            assert(used == (3+object)*64);
         }
         if report {
             let k = 0;
@@ -765,7 +851,13 @@ program {
                             emit(34); write("startup"); emit(34); emit(58); emit(34);
                             if wasm { write("not-run"); } else { write("passed"); }
                         }
-                        emit(34); emit(44); emit(34);
+                        emit(34); emit(44);
+                        if validated {
+                            let j = 0;
+                            while j < scope_size { emit(scope[j]); j = j+1; }
+                            emit(34); write("translation_timeout_ms"); emit(34); write(":"); write(validation_ms); write(",");
+                        }
+                        emit(34);
                     }
                     write("sha256"); emit(34); emit(58); emit(34);
                     let i = 0;
@@ -780,7 +872,12 @@ program {
                         if evidence == 1 { write("execution"); }
                         if evidence == 2 { write("translation_validation"); }
                         emit(34); write(":"); emit(34);
-                        if evidence == 0 && required { write("passed"); } else { write("not-run"); }
+                        if (evidence == 0 && required) || (evidence == 2 && validated) { write("passed"); }
+                        else { if evidence == 2 && rejected {
+                            if unavailable { write("unavailable"); }
+                            else { if arg_is(2,"124") { write("timed-out"); }
+                            else { if checked { write("incomplete"); } else { write("failed"); } } }
+                        } else { write("not-run"); } }
                         emit(34);
                         if evidence < 2 { write(","); }
                         evidence = evidence+1;
@@ -818,35 +915,64 @@ program {
                 if required { write("passed"); } else { write("not-run"); }
                 if wasm { write("; startup: not-run"); }
                 else { if object == 0 { write("; startup: passed"); } }
-                print("; execution and translation validation: not-run");
+                if validated { print("; execution: not-run; translation validation: passed (256 u8 inputs)"); }
+                else { print("; execution and translation validation: not-run"); }
             }
         }
         if problem {
-            let spawn_failed = arg_is(2,"127") || arg_is(2,"126");
             if mode {
                 emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                if rejected {
+                    emit(34); write("startup"); emit(34); write(":"); emit(34); write("passed"); emit(34); write(",");
+                    emit(34); write("checker_output"); emit(34); write(":"); emit(34);
+                    lines(12) {
+                        let j = 0;
+                        while j < length {
+                            if byte(j) == 34 || byte(j) == 92 { emit(92); }
+                            if byte(j) >= 32 && byte(j) < 127 { emit(byte(j)); }
+                            j = j+1;
+                        }
+                        emit(92); write("n");
+                    }
+                    emit(34); write(",");
+                }
                 if web || wasm {
                     emit(34); write("startup"); emit(34); emit(58); emit(34);
-                    if arg_is(1,"startup") && spawn_failed == 0 { write("failed"); }
+                    if arg_is(1,"startup") && unavailable == 0 { write("failed"); }
                     else { if web && (arg_is(1,"published") || arg_is(1,"artifacts")) { write("passed"); }
                         else { write("not-run"); } }
                     emit(34); emit(44);
                 }
                 emit(34); write("error"); emit(34); write(":"); emit(34);
             } else { print("exit 2"); write("gilt: "); }
-            if arg_is(1,"compiled") && direct == 0 {
+            if rejected {
+                write("translation validation ");
+                if unavailable { write("unavailable: set GILT_TRANSLATION_CHECKER to an absolute executable path"); }
+                else { if arg_is(2,"124") { write("timed out"); }
+                else { if checked { write("incomplete: expected a matching linux-x86-64-u8-v1 report for all 256 inputs"); }
+                else {
+                    write("failed");
+                    if mode == 0 {
+                        lines(12) {
+                            emit(10);
+                            let j = 0;
+                            while j < length { emit(byte(j)); j = j+1; }
+                        }
+                    }
+                } } }
+            } else { if arg_is(1,"compiled") && direct == 0 {
                 if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
                 else { write("C compiler failed"); }
             } else { if arg_is(1,"published") { write("cannot publish build to a new directory"); }
             else { if wasm {
                 if arg_is(1,"wasmObject") || arg_is(1,"wasmLinked") {
                     if arg_is(2,"127") { write("missing "); }
-                    else { if spawn_failed { write("cannot start "); } }
+                    else { if unavailable { write("cannot start "); } }
                     if arg_is(1,"wasmObject") { write("clang"); } else { write("wasm-ld"); }
-                    if spawn_failed == 0 { write(" failed"); }
+                    if unavailable == 0 { write(" failed"); }
                 } else { if arg_is(1,"wasmValidated") {
                     if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
-                    else { if spawn_failed { write("cannot start Node.js"); }
+                    else { if unavailable { write("cannot start Node.js"); }
                         else { write("invalid Wasm module or validation failed"); } }
                 } else { if arg_is(1,"wasmSource") {
                     let reason = 0;
@@ -862,7 +988,7 @@ program {
             } else { if web {
                 if arg_is(1,"startup") {
                     if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
-                    else { if spawn_failed { write("cannot start Node.js"); }
+                    else { if unavailable { write("cannot start Node.js"); }
                         else { write("web startup failed"); } }
                 } else {
                     write("web build failed");
@@ -883,7 +1009,7 @@ program {
                         while i < length { emit(byte(i)); i = i+1; }
                     }
                 }
-            } else { write("native build failed"); } } } } } }
+            } else { write("native build failed"); } } } } } } }
             if mode { emit(34); write("}"); }
             emit(10);
         }

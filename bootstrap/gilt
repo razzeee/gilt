@@ -37,7 +37,8 @@ are too weak. An incomplete proof blocks callers and reports no confirmed input.
 --recheck compares exactly two revisions with one baseline and a command-local cache.
 Workspace replies once initially and once per JSON line of changed indices, e.g. [0].
 It needs cat, cmp, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
-check FILE enumerates bool, u8 and u16 inputs, up to 65536 combinations per function.
+check FILE enumerates bool, u8, i8, u16 and i16 inputs, up to 65536 combinations per function.
+Use --target native --backend c for signed integers, u32 and checked width conversions.
 test FILE also runs named examples. Selection options and --jsonl run examples only.
 Project check finds gilt.json up to the nearest .git boundary. It checks types
 in each selected program separately. For a file, specify --edition 1 or --jsonl.
@@ -66,7 +67,9 @@ gilt check
 gilt test --list
 gilt verify --jsonl
 gilt build --source src/main.gilt --backend direct --out app
-Standalone builds do not support --require-translation-validation.
+For a direct native executable, set GILT_TRANSLATION_CHECKER to the absolute
+path of a reviewed production gilt binary. Use --require-translation-validation
+and optionally --translation-timeout-ms N for the single u8 input check.
 Build and runtime use sha256sum from PATH on the destination host.
 Build needs Z3, cat, cmp, cp, dirname, mkdir, mktemp,
 mv, rm, timeout and wc. The C bootstrap needs sed.
@@ -515,7 +518,7 @@ direct_host() {
 build_tools="cat cmp cp mkdir mktemp mv rm sha256sum timeout wc"
 list_targets() {
     echo "verification $(tool_status "${GILT_Z3:-z3}")"
-    echo "translation validation unsupported"
+    echo "translation validation native exe direct linux-x86-64-u8-v1"
     for tool in $build_tools; do
         command -v "$tool" >/dev/null 2>&1 || echo "build missing $tool"
     done
@@ -546,10 +549,6 @@ build_options() {
     reviewed= requested= emit= output= backend=
     while [ "$#" -gt 0 ]; do
         if [ "$1" = --json ] && [ -z "$json" ]; then json=1; shift; continue; fi
-        case "$1" in
-            --require-translation-validation|--translation-timeout-ms)
-                die "standalone build does not support $1" ;;
-        esac
         value "$1" "${2:-}"
         case "$1" in
             --source) [ -z "$build_source" ] || die "repeated $1"; build_source=$2 ;;
@@ -1339,6 +1338,13 @@ case ${1:-} in
             exit 0
         fi
         shift
+        for option in "$@"; do
+            case "$option" in
+                --require-translation-validation|--translation-timeout-ms)
+                    direct_host || die "direct requires Linux x86-64"
+                    exec "$root/gilt-driver" build "$@" ;;
+            esac
+        done
         build_options "$@"
         if [ "$emit" = object ]; then exec "$root/gilt-driver" build "$@"; fi
         echo "targets: $targets" >&2

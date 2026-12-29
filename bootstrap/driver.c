@@ -524,6 +524,8 @@ int main(int argc, char **argv) {
             code = publish(argv[index], inputs, names, n);
         } else if (sscanf(line, "produce %31s %d %d %u %63s %n", state,
                           &index, &other, &timeout, name, &offset) == 5 ||
+                   sscanf(line, "inspect %31s %d %d %u %d %63s %n", state, &index, &other,
+                          &timeout, &artifact, name, &offset) == 6 ||
                    sscanf(line, "external %31s %d %d %u %63s %n", state,
                           &index, &other, &timeout, name, &offset) == 5 ||
                    sscanf(line, "execute %31s %d %d %u %d %63s %n", state, &index, &other,
@@ -552,8 +554,20 @@ int main(int argc, char **argv) {
             if (!i) fail("missing command");
             char *tool = strcmp(name, "-") ? getenv(name) : NULL;
             if (tool && *tool) args[0] = tool;
-            code = external(args, files[index], files[other], timeout * 1000,
-                            artifact < 0 ? -1 : files[artifact], !strncmp(line, "produce ", 8));
+            if (line[0] == 'i') {
+                if (artifact < 0) fail("missing inspection input");
+                int input = open(paths[index], O_RDONLY | O_CLOEXEC);
+                int executable = open(paths[artifact], O_RDONLY | O_CLOEXEC);
+                if (input < 0 || executable < 0) fail("cannot open inspection inputs");
+                if (!tool || *tool != '/') code = 127;
+                else if (!timeout) code = 124;
+                else code = external(args, input, files[other], timeout, executable, 0);
+                close(input);
+                close(executable);
+            } else {
+                code = external(args, files[index], files[other], timeout * 1000,
+                                artifact < 0 ? -1 : files[artifact], !strncmp(line, "produce ", 8));
+            }
         } else if (sscanf(line, "digests %31s %d %n", state, &other, &offset) == 2) {
             if (other < 0 || other >= buffers ||
                 ftruncate(files[other], 0) || lseek(files[other], 0, SEEK_SET) < 0)

@@ -118,6 +118,23 @@ fn string_measure(field: &crate::syntax::Field<()>) -> Result<fn(&str) -> usize,
     }
 }
 
+fn float_test(field: &crate::syntax::Field<()>) -> Result<fn(f32) -> bool, Diagnostic> {
+    match field.name.as_str() {
+        "is_finite" => Ok(f32::is_finite),
+        "is_infinite" => Ok(f32::is_infinite),
+        "is_nan" => Ok(f32::is_nan),
+        _ => Err(Diagnostic::new(
+            "type",
+            format!(
+                "unknown f32 field `{}`; use `is_finite`, `is_infinite` or `is_nan`",
+                field.name
+            ),
+            field.start,
+            field.start + field.name.len(),
+        )),
+    }
+}
+
 fn infer(
     expr: &mut Expr,
     env: &BTreeMap<String, Type>,
@@ -158,7 +175,10 @@ fn infer(
     };
     let combine = |lhs, rhs, value: &Expr| {
         merge(lhs, rhs).ok_or_else(|| {
-            if [lhs, rhs].contains(&Type::Decimal) {
+            if [lhs, rhs]
+                .iter()
+                .any(|t| matches!(t, Type::Decimal | Type::F32))
+            {
                 Diagnostic::new(
                     "type",
                     format!(
@@ -212,6 +232,11 @@ fn infer(
         Kind::Field(input, field) => {
             let ty = match infer(input, env, program, spec, None)? {
                 Type::Record(id) => records::field_type(&program.records[id], field)?,
+                Type::F32 => {
+                    float_test(field)?;
+                    Type::Bool
+                }
+                Type::Decimal => return Err(missing_precision(input)),
                 Type::String => {
                     string_measure(field)?;
                     Type::U64
@@ -220,7 +245,7 @@ fn infer(
                     return Err(error(
                         input,
                         "type",
-                        "field selection requires a record or string",
+                        "field selection requires a record, string or f32",
                     ));
                 }
             };
@@ -289,15 +314,12 @@ fn infer(
         }
         Kind::Neg(inner) => {
             let ty = infer(inner, env, program, spec, None)?;
-            if matches!(ty, Type::Decimal | Type::F32) {
+            if !ty.is_signed() && !matches!(ty, Type::Int | Type::Decimal | Type::F32) {
                 return Err(error(
                     expr,
-                    "unsupported",
-                    "floating-point negation is supported only on literals",
+                    "type",
+                    "unary minus requires a signed integer or f32",
                 ));
-            }
-            if !ty.is_signed() && ty != Type::Int {
-                return Err(error(expr, "type", "unary minus requires a signed integer"));
             }
             ty
         }
@@ -350,7 +372,7 @@ fn infer(
             }
             match op.as_str() {
                 "==" | "!=" => Type::Bool,
-                _ if matches!(ty, Type::Decimal | Type::F32) => {
+                "%" if matches!(ty, Type::Decimal | Type::F32) => {
                     return Err(Diagnostic::new(
                         "unsupported",
                         format!("unsupported floating-point operator `{op}`"),
@@ -445,6 +467,7 @@ fn resolve(
     expr.ty = Some(ty);
     if !spec
         && !ty.is_signed()
+        && ty != Type::F32
         && (matches!(expr.kind, Kind::Neg(_))
             || matches!(&expr.kind, Kind::Number(n) if n < &BigInt::ZERO))
     {
@@ -1015,11 +1038,12 @@ impl Budget {
                 self.string_result(expr, slice, "")
             }
             Kind::Field(input, field) => match self.eval(input, env, program, spec)? {
+                Value::F32(bits) => Ok(Value::Bool(float_test(field)?(f32::from_bits(bits)))),
                 Value::String(s) => Ok(Value::Number(string_measure(field)?(&s).into())),
                 Value::Record(_, mut fields) => fields
                     .remove(&field.name)
                     .ok_or_else(|| field.error("unknown field")),
-                _ => Err(error(input, "type", "expected a record or string")),
+                _ => Err(error(input, "type", "expected a record, string or f32")),
             },
             Kind::Number(n) => Ok(Value::Number(n.clone())),
             Kind::Decimal(_, bits) => Ok(Value::F32(*bits)),
@@ -1040,12 +1064,11 @@ impl Budget {
                 }
                 Ok(Value::Number(n))
             }
-            Kind::Neg(inner) => {
-                let Value::Number(n) = self.eval(inner, env, program, spec)? else {
-                    return Err(error(inner, "type", "expected a signed integer"));
-                };
-                checked_number(expr, -n, spec)
-            }
+            Kind::Neg(inner) => match self.eval(inner, env, program, spec)? {
+                Value::Number(n) => checked_number(expr, -n, spec),
+                Value::F32(bits) => Ok(Value::F32((-f32::from_bits(bits)).to_bits())),
+                _ => Err(error(inner, "type", "expected a signed integer or f32")),
+            },
             Kind::Bool(b) => Ok(Value::Bool(*b)),
             Kind::String(s) => Ok(Value::String(s.clone())),
             Kind::Construct(case, payload) => {
@@ -1114,6 +1137,21 @@ impl Budget {
                     return Ok(Value::Bool(if op == "==" { equal } else { !equal }));
                 }
                 match (lhs, rhs) {
+                    (Value::F32(x), Value::F32(y)) => {
+                        let (x, y) = (f32::from_bits(x), f32::from_bits(y));
+                        let result = match op.as_str() {
+                            "+" => x + y,
+                            "-" => x - y,
+                            "*" => x * y,
+                            "/" => x / y,
+                            "<" => return Ok(Value::Bool(x < y)),
+                            "<=" => return Ok(Value::Bool(x <= y)),
+                            ">" => return Ok(Value::Bool(x > y)),
+                            ">=" => return Ok(Value::Bool(x >= y)),
+                            _ => return Err(error(expr, "type", "invalid f32 operator")),
+                        };
+                        Ok(Value::F32(result.to_bits()))
+                    }
                     (Value::String(a), Value::String(b)) if op == "+" => {
                         self.string_result(expr, &a, &b)
                     }

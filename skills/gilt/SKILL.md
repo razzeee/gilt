@@ -73,8 +73,12 @@ below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
 with the same bytes as `gilt-driver`. Check `source_proof.diagnostics`
 and `replay.error` in failed JSON build reports.
-C startup runs the examples with empty input. Check `execution` and
-`translation_validation` separately. Both remain `not-run`.
+C startup runs the examples with empty input. For one Linux x86-64 direct
+executable, set `GILT_TRANSLATION_CHECKER` to the absolute path of a reviewed
+production gilt binary. Use `--backend direct --require-translation-validation`
+to check all 256 inputs of a total single-argument `u8` function returning
+`u8` or `bool`. Read `protocol` and `translation_trust` in the artifact.
+`execution` stays `not-run`. The checker simulates one request per process.
 `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver init demo` creates an edition 1 project.
@@ -273,14 +277,16 @@ Use `f32` in pure signatures. `float32` is an alias. Run this with
 
 ```gilt
 fn read(x: f32) -> f32 { x }
-test halfway { read(16777217.0) == 16777216.0 }
+test halfway { read(16777216.0) + 1.0 == 16777216.0 }
+test missing { (read(0.0) / 0.0).is_nan }
 ```
 
-The call supplies the precision. The decimal rounds directly to the even
-binary32 neighbor. Use a decimal point or exponent for `f32` literals.
-The example checks one input. Full-domain enumeration, symbolic proofs,
-floating-point arithmetic, exports and the standalone compiler do not
-support `f32`.
+The call supplies the precision. Use a decimal point or exponent for `f32`
+literals. Each `+`, `-`, `*` and `/` rounds to binary32 with ties to even.
+Division by zero can produce infinity or NaN. Guard comparisons with
+`x.is_finite` or check `x.is_infinite` and `x.is_nan` separately.
+Full-domain enumeration, symbolic proofs, exports and the standalone
+compiler do not support `f32`.
 
 ## Run a named record example
 
@@ -328,9 +334,9 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Both compilers accept `bool`, `u8`, `u16` and `u64` in scalar signatures.
-Use `byte` or `uint8` for `u8`, `uint16` for `u16` and `uint64` for `u64`.
-The production compiler also accepts `u32` and `uint32`. Run
+Both compilers accept `bool`, `u8`, `u16`, `u32` and `u64` in scalar signatures.
+Use `byte` or `uint8` for `u8`, `uint16` for `u16`, `uint32` for `u32`
+and `uint64` for `u64`. Run
 `gilt fmt` to restore the short names. It keeps the alias when a record or
 enum has the short name. Contract snapshots keep the alias when a layout
 in the same review would otherwise have the same name. `boolean` is an identifier.
@@ -356,8 +362,12 @@ C builds support conversions among `u8`, `u16`, `u64` and signed integers. Run
 `gilt native-check examples/packet_length.gilt --out packet-check` to compare
 the compiled replies with the interpreter for all 65,536 lengths.
 
-The production compiler accepts `i8`, `i16`, `i32` and `i64`, also spelled
-`int8`, `int16`, `int32` and `int64`. `gilt exhaustive` visits one `i16`
+Both compilers accept `i8`, `i16`, `i32` and `i64`, also spelled
+`int8`, `int16`, `int32` and `int64`. For standalone builds with signed
+integers or `u32`, use `--target native --backend c` and nonrecursive
+scalar functions. Use `convert<T>(x)` in the body to check a typed integer
+against the destination range. `second/gilt check tests/fixtures/adjust.gilt`
+checks every pair of signed bytes. `gilt exhaustive` visits one `i16`
 input in order from -32768 through 32767. Use `gilt prove` for functions
 with `i32` or `i64` inputs. Each exceeds the exhaustive limit.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
@@ -867,7 +877,10 @@ pending cleanup `3`, limit `4`, failure `5` or timeout `6`.
 `cancel(h);` blocks publication even if the response is ready. It cannot
 undo a GET the server received. `let r = join(h,out);` waits for cleanup
 and replaces the byte buffer `out` only on success `1`. Other results
-are `3` through `6`. Scope exit waits for unjoined requests. Each request
+are `3` through `6`. Join handles the result. Scope exit waits for unjoined
+requests. An unjoined limit or failure
+reports `failed`, a timeout reports `expired`, and both cancel siblings.
+Each request
 holds a `GILT_IO_TRANSFERS` slot until cleanup. The default is one.
 Scoped GETs share a separate host pool with up to `GILT_TASK_WORKERS`
 workers and `GILT_TASK_QUEUE` waiting requests. To overlap two GETs, set
@@ -896,11 +909,14 @@ child. Completed results survive cancellation. Joining a cancelled
 child raises `task cancelled`.
 Fallthrough and `return;` drain pending children in creation order.
 The first runtime error cancels pending and suspended children. The
-program reports the error and each outcome in spawn order on stderr,
+program reports the error and each outcome in spawn order on stderr.
+Child assertion failures include the expression and any `arg` values
+read directly in it. The program
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
 The direct backend and both standalone runtime backends reject task
-scopes before publication. `gilt lsp` marks a repeated join at the second
+scopes before publication. Both standalone backends report the first
+unsupported token and its byte range. `gilt lsp` marks a repeated join at the second
 handle. Reuse the first result. For browser search, use the event loop
 adapter and pure policies in `examples/browser-search`. The native demo
 uses a separate HTTP pool. See its README for both checks.
@@ -923,7 +939,9 @@ For native parallel execution, compile with
 The limit includes the caller and accepts 1 through 64. The default is
 1. With multiple workers, joining a pending child or leaving a scope
 runs all pending siblings in that scope before the parent resumes.
-Child output can interleave. Waiting sends use no worker. After a
+Child output can interleave. Workers park sends to full channels and
+return to the pool. Receive can dispatch queued sends on that channel
+without running unrelated children. After a
 failure, running siblings stop at yield or return before the parent
 releases inputs. Recording and replay use one worker.
 
@@ -973,8 +991,13 @@ For cooperative task tests, compile the generated C with
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
 Replay checks runtime failure reasons. Recording and replay reject file and
-document input, `std.v1.stream` operations, `read_lists` and `write_lists`
+document input, live `std.v1.http`, `std.v1.stream`, `read_lists` and `write_lists`
 before opening the trace or running the program.
+For scoped GET tests only, supply `GILT_TASK_HTTP` in both modes. Use
+argument strings as response bodies. Script logical task IDs followed by
+`s` for success, `t` for timeout, `f` for failure, `l` for limit or `a`
+for release acknowledgement. For example, `1s1a0a` delivers task 1 and
+acknowledges both tasks after the program cancels task 0. No request runs.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 
@@ -1378,10 +1401,12 @@ Runtime checks remain.
   `decreases`. Each step evaluates all
   arguments before replacing any parameter and reuses the same stack space.
   Functions can also take and return `Option` and `Result` with `bool`,
-  `u8` or `u64` payloads. Nested `match` arms can use outer bindings.
+  signed or unsigned integer payloads of any supported width.
+  Nested `match` arms can use outer bindings.
   Pass each tagged value as `tag payload`. Use `0 0` for `None`, tag 1
   for `Some`, tag 0 for `Ok` and tag 1 for `Err`. Invalid tags and
-  payloads outside the selected case's range cause exit status 4.
+  payloads outside the selected case's range cause exit status 4 before
+  the call. For `Result<i8, u8>`, `0 -1` and `1 255` are valid.
   Tagged signatures, `u16`, `u32`, signed integers and conversions
   bypass the native function cache.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
@@ -1512,12 +1537,14 @@ Runtime checks remain.
   Each entry names the target, backend and ABI. A null `baseline_sha256`
   means the build used no reviewed baseline. By default, `execution` and
   `translation_validation` stay at `not-run` even when `source_proof` passes.
-  For standalone builds, `compiler_sha256` covers the stage component
+  When present, standalone `compiler_sha256` covers the stage component
   checksums. `startup: passed` records a native launch with empty input
-  or a module load. `execution` and `translation_validation` stay at
-  `not-run`. Reject an artifact if its digest differs from the trusted
-  report, even if it starts and returns the expected answers. Standalone
-  builds reject `--require-translation-validation` before publication.
+  or a module load. Reject an artifact if its digest differs from the
+  trusted report, even if it starts and returns the expected answers.
+  Standalone builds with required validation accept only a matching
+  `linux-x86-64-u8-v1` report. The default timeout is 10000 ms.
+  `--translation-timeout-ms N` accepts 0 through 60000. Zero expires
+  immediately. A missing checker or unsupported target blocks publication.
 - Add `--require-translation-validation` to a production `build` with
   `--backend direct` to check the staged Linux x86-64 executable before
   publication. All artifacts must pass. `--translation-timeout-ms N` limits

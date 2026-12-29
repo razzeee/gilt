@@ -178,6 +178,71 @@ int __wrap_fprintf(FILE *sink,const char *format,...) {
 }
 
 #[test]
+fn saturated_senders_park_before_the_parent_receives_or_drains() {
+    let source = "program {
+        budget(3);
+        buffer a[1,1] { buffer b[1,1] { buffer c[1,1] { buffer out[0,0] {
+            a[0]=17; b[0]=93; c[0]=51;
+            scope {
+                channel q[1];
+                send first(q,move(a)); send second(q,move(b)); send third(q,move(c));
+                let accepted=receive(q,out); assert(accepted==1); print(out[0]);
+                let next=receive(q,out); assert(next==1); print(out[0]);
+                let last=poll(third); assert(last==1);
+            }
+        } else {} } else {} } else {} } else {}
+        buffer all[3,3] { print(len(all)); } else { assert(0); }
+    }";
+    let probe = r#"
+#include <assert.h>
+#include <stdatomic.h>
+static pthread_barrier_t senders;
+static atomic_int arrivals;
+__attribute__((constructor)) static void setup(void) {
+    assert(!pthread_barrier_init(&senders,NULL,2));
+}
+int __real_pthread_mutex_lock(pthread_mutex_t *);
+int __wrap_pthread_mutex_lock(pthread_mutex_t *mutex) {
+    static _Thread_local int seen;
+    if(pool && active_task && active_task->channel && !seen) {
+        seen=1;
+        atomic_fetch_add(&arrivals,1);
+        pthread_barrier_wait(&senders);
+    }
+    return __real_pthread_mutex_lock(mutex);
+}
+__attribute__((destructor)) static void check(void) { assert(arrivals==2); }
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.c"),
+        gilt::runtime::emit(source).unwrap() + probe,
+    )
+    .unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .args([
+                "app.c",
+                "-DGILT_TASK_WORKERS=2",
+                "-DGILT_TASK_QUEUE=2",
+                "-pthread",
+                "-Wl,--wrap=pthread_mutex_lock"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result = Command::new("timeout")
+        .current_dir(dir.path())
+        .args(["3", "./a.out"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"17\n93\n3\n");
+}
+
+#[test]
 fn native_workers_leave_room_for_receive_and_cleanup_at_queue_capacity() {
     for workers in ["-DGILT_TASK_WORKERS=1", "-DGILT_TASK_WORKERS=2"] {
         let dir = build_with(
