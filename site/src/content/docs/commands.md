@@ -978,19 +978,22 @@ from `gilt-js-v1`, change byte arguments and expected results such as `7n`
 to `7`, including record fields and case payloads.
 
 JavaScript copies records by their exact own field names.
-Use `number` for `u8`, `bigint` for `u64` and `boolean` for
-flags. Pass a case as `[tag, payload]`. Tags are zero-based numbers in
+Use `number` for integers through 32 bits, `bigint` for 64-bit integers
+and `boolean` for flags. Pass a case as `[tag, payload]`. Tags are zero-based numbers in
 declaration order. Use `0n` for an empty case. The module checks nested
 fields, integer ranges, tags and pair lengths before running the function.
 Returned records are frozen copies. The caller retains its inputs.
 
-Wasm passes records by value in declaration order. Each `u64` takes one
-`i64`. Read the result with `BigInt.asUintN(64, value)`. Flags and `u8`
-take one `i32` each. A named enum or nested `Option` or `Result` starts
+Wasm passes records by value in declaration order. Each 64-bit integer takes
+one `i64` and uses a JavaScript `BigInt`. Flags and integers through 32 bits
+take one `i32` each and use `Number`. Read signed results directly, `u32`
+with `value >>> 0` and `u64` with `BigInt.asUintN(64, value)`.
+A named enum or nested `Option` or `Result` starts
 with an `i32` tag followed by each case's payload in declaration order.
 Empty cases take no payload slots. Set every inactive slot to zero.
 Scalar `Option` and `Result` keep one shared payload slot, widened to
-`i64` if either case holds a `u64`. Invalid tags, narrow values and
+`i64` if either case holds a 64-bit integer. Sign-extend signed payloads
+and zero-extend unsigned payloads. Invalid tags, narrow values and
 inactive slots trap. Check arity and integer ranges in the host before
 Wasm argument coercion. No pointers or cleanup are required.
 Wasm rejects empty records, values or parameter lists over 1000 slots,
@@ -1007,12 +1010,19 @@ const { instance } = await WebAssembly.instantiate(readFileSync('program.wasm'))
 const max = 18446744073709551615n;
 assert.deepEqual(transfer(max, 0n, max, true),
   { sender: 0n, recipient: max, accepted: true });
-const [sender, recipient, accepted] = instance.exports.transfer(max, 0n, max, 1);
+function amount(x) {
+  if (typeof x !== 'bigint' || x < 0n || x > max) throw new RangeError('u64');
+  return x;
+}
+assert.throws(() => amount(-1n), RangeError);
+const [sender, recipient, accepted] = instance.exports.transfer(
+  amount(max), amount(0n), amount(max), 1);
 assert.deepEqual([sender, BigInt.asUintN(64, recipient), accepted], [0n, max, 1]);
 JS
 ```
 
-Both assertions check that the recipient receives the full `u64` amount.
+The recipient receives the full `u64` amount. The host rejects `-1n`
+before Wasm can interpret its bits as the maximum `u64`.
 
 ## Run a Linux ARM64 executable
 

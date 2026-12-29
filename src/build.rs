@@ -611,6 +611,7 @@ pub(crate) fn execute(
         (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
         (["native"], "direct", None) => symbolic::BuildTarget::NativeDirect,
         (["native"], "direct", Some(_)) => symbolic::BuildTarget::NativeLibrary,
+        (["wasm"] | ["web", "wasm"], _, None) => symbolic::BuildTarget::Wasm,
         _ => symbolic::BuildTarget::Other,
     };
     let proof = symbolic::prove_build_for(

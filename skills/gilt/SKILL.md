@@ -378,8 +378,9 @@ limit. Use `gilt prove` for that domain. Counterexamples report `case` and
 
 Native arguments and results use two decimal fields, tag then payload.
 JavaScript uses `[tag, payload]` with a numeric tag and the selected case's
-payload type. Wasm uses an `i32` tag and an `i64` payload if either case holds a
-`u64`, otherwise `i32`. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
+payload type. Wasm uses an `i32` tag and an `i64` payload if either case holds an
+`i64` or `u64`, otherwise `i32`. Sign-extend signed payloads and zero-extend
+unsigned ones. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
 
 Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
@@ -1368,8 +1369,10 @@ Runtime checks remain.
   client on Linux ARM64 or under emulation before claiming execution.
 - For total pure functions without `requires`, `--target wasm` emits
   `program.wasm` directly after proof. Exports take and return `i32` for
-  booleans and bytes, and `i64` for u64. Use `BigInt.asUintN(64, result)`
-  in JavaScript. Check argument ranges before JavaScript coerces to Wasm.
+  booleans and integers through 32 bits, and `i64` for 64-bit integers.
+  Before calling, check arity, `Number.isInteger` or `typeof x === "bigint"`
+  respectively, and the declared range. Read signed results directly.
+  Use `result >>> 0` for `u32` and `BigInt.asUintN(64, result)` for `u64`.
 - `gilt build FILE --baseline TRUSTED.json --target native --target web --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a
