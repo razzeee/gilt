@@ -830,11 +830,15 @@ static void bound_failure_output(int status) {
 #endif
 typedef struct RangeInputs {
     const struct RangeInputs *parent;
-    U *positions;
+    U local[2], *positions;
     size_t count, capacity;
-    const struct RangeInputs **sources;
-    size_t source_count, rank;
 } RangeInputs;
+static void release_inputs(RangeInputs *inputs) {
+    free(inputs->positions);
+}
+static const U *input_positions(const RangeInputs *inputs) {
+    return inputs->positions ? inputs->positions : inputs->local;
+}
 static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
     for(;reader;reader=reader->parent)
         if(reader==ancestor) return 1;
@@ -885,7 +889,7 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
         for(size_t r=0;r<2;r++)
             for(const RangeInputs *p=ranges[r];p;p=p->parent)
                 for(size_t j=0;j<p->count;j++) {
-                    U index=p->positions[j];
+                    U index=input_positions(p)[j];
                     if(index>last && index<next) next=index;
                 }
         if(next==nargs) break;
@@ -1074,32 +1078,23 @@ static U arg_is(U i,const char *s) { return !strcmp(args[checked(i,nargs)],s); }
 static void record_input(RangeInputs *inputs,U index) {
     if(!inputs) return;
     for(size_t j=0;j<inputs->count;j++)
-        if(inputs->positions[j]==index) return;
-    if(inputs->count>=inputs->capacity) fail("too many range inputs");
+        if(input_positions(inputs)[j]==index) return;
+    if(inputs->count<sizeof inputs->local/sizeof(U) && !inputs->positions) {
+        inputs->local[inputs->count++]=index;
+        return;
+    }
+    if(inputs->count>=inputs->capacity) {
+        size_t capacity=inputs->count*2;
+        U *positions=realloc(inputs->positions,capacity*sizeof(U));
+        if(!positions) fail("cannot collect range inputs");
+        if(!inputs->capacity) memcpy(positions,inputs->local,sizeof inputs->local);
+        inputs->positions=positions;
+        inputs->capacity=capacity;
+    }
     inputs->positions[inputs->count++]=index;
 }
 static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
-    if(!source) return value;
-    if(inputs->sources) {
-        if(inputs->source_count>=inputs->capacity) fail("too many scalar inputs");
-        inputs->sources[inputs->source_count++]=source;
-        return value;
-    }
-    for(size_t j=0;j<source->count;j++) record_input(inputs,source->positions[j]);
-    if(!source->source_count) return value;
-    const RangeInputs **pending=calloc(source->rank,sizeof *pending);
-    if(!pending) fail("cannot collect range inputs");
-    for(size_t i=source->rank;;) {
-        for(size_t j=0;j<source->source_count;j++) {
-            const RangeInputs *next=source->sources[j];
-            pending[next->rank]=next;
-        }
-        while(i && !pending[i-1]) i--;
-        if(!i) break;
-        source=pending[--i];
-        for(size_t j=0;j<source->count;j++) record_input(inputs,source->positions[j]);
-    }
-    free(pending);
+    for(size_t j=0;j<source->count;j++) record_input(inputs,input_positions(source)[j]);
     return value;
 }
 static U arg(U i,RangeInputs *inputs) {

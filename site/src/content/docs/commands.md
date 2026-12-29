@@ -2365,7 +2365,23 @@ would exit with status 2. The second run
 prints `refused` because nine bytes exceed the capacity. The same branch
 handles a capacity above the remaining budget or an allocator failure.
 Leaving the success block releases its storage, including on `return;`.
-Dynamic buffers do not support `--verify` or `--backend direct`.
+Dynamic buffers do not support `--verify`. With the Cargo compiler on
+Linux x86-64, you can also build the fixed split example with `--verify`
+and run the growable reader from the repository:
+
+```sh
+gilt runtime split.gilt --backend direct --verify --out split-direct
+./split-direct/program 0 7
+gilt runtime examples/packet_reuse.gilt --backend direct --out reader
+./reader/program 1 17 42 91 8 9 0 | od -An -tu1
+```
+
+The split prints `B`. The reader selects the first input. Nine padding
+bytes exceed its budget, so it retries with one. The result is `42 17 59 0`.
+Use C for slices of slices, slice reassignment, `copy` and `truncate`.
+Direct builds accept `arg(2)` in slice bounds and conditions. Use C if
+the position is computed, as in `arg(i)` or `let n = arg(i);` followed
+by `slice header = a[0,n] { emit(header[0]); }`.
 
 To retry a smaller request, run this example:
 
@@ -2391,6 +2407,30 @@ The program prints `2`, `42` and `3`. Reserving two more bytes requires
 six bytes during the copy: two for the old buffer and four for the new one.
 The failed request leaves the length at two. Appending one byte fits the
 five-byte budget. Truncation keeps the new capacity of three.
+
+### Reuse a packet after its last read
+
+Run these commands from the repository root with the Cargo compiler:
+
+```sh
+gilt runtime examples/packet_reuse.gilt --backend c --out reply
+./reply/program 1 17 42 91 8 9 0 | od -An -tu1
+./reply/program 0 17 42 91 8 9 0 | od -An -tu1
+```
+
+The first run prints `42 17 59 0`. The second prints `8 91 99 0`.
+The reader reverses the selected header and appends the sum modulo 256.
+Nine padding bytes exceed the budget, so it retries with one zero byte.
+
+Insert `left[0] = 0;` just before `let id = header[1];` in a copy of the
+example. The compiler and editor highlight `left`. The message gives
+the byte offsets of the borrow and the later read. Move the write just
+after the read to end the conflict.
+
+The same commands accept a copy named `packet.proof`. The Cargo compiler
+rejects `budget` with `--verify` on both backends. The installed
+standalone compiler rejects `budget` on both backends. Its runtime accepts
+fixed `u64` arrays and has no byte slices or source proofs.
 
 ### Keep inventory items in order
 
