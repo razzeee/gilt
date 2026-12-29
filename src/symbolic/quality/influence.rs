@@ -14,7 +14,11 @@ fn mentions(expr: &Expr, name: &str) -> bool {
     let used = |e: &Expr| mentions(e, name);
     match &expr.kind {
         Kind::Name(n) => n == name,
-        Kind::Not(e) | Kind::Neg(e) | Kind::Construct(_, Some(e)) | Kind::Field(e, _) => used(e),
+        Kind::Not(e)
+        | Kind::Neg(e)
+        | Kind::Convert(_, _, e)
+        | Kind::Construct(_, Some(e))
+        | Kind::Field(e, _) => used(e),
         Kind::Record(record) => {
             record.base.as_deref().is_some_and(used)
                 || record.fields.iter().any(|field| used(&field.value))

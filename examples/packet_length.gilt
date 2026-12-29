@@ -1,0 +1,5 @@
+fn packet_length(length: u16) -> Option<u8>
+    ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+{
+    if (length <= 255) { Some(convert<u8>(length)) } else { None }
+}
