@@ -106,9 +106,7 @@ impl<'a> State<'a> {
                 .get(name.as_str())
                 .copied()
                 .ok_or(Error::Unsupported),
-            Expr::Call(op, i, None) if op == "arg" && matches!(**i, Expr::Number(1)) => {
-                Ok(self.arg)
-            }
+            Expr::Arg(i, _) if matches!(**i, Expr::Number(1)) => Ok(self.arg),
             Expr::Index(_, i, _) => self
                 .array
                 .get(usize::try_from(self.value(i)?).map_err(|_| Error::Trap)?)
