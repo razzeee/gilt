@@ -283,7 +283,7 @@ second/gilt samples examples/transfer.proof
 second/gilt-driver samples examples/transfer.proof
 ```
 
-On GNU/Linux x86-64, `gilt-driver` runs `samples`, `fmt`, `init` and project
+On GNU/Linux x86-64, `gilt-driver` runs `samples`, inline `prove`, `fmt`, `init` and project
 `check` and `test` without the shell driver. `second/gilt-driver init demo` creates an
 edition 1 project. `second/gilt-driver check demo --jsonl` checks its source
 types. `second/gilt-driver test demo --exact src/main.gilt::seven` runs
@@ -297,6 +297,15 @@ file access. Direct rebuilds copy that launcher and compile the gilt program
 to ELF. No intermediate compiler generation is required. Keep the stage
 together when moving it. The launcher uses `/proc/self/exe` to find sibling
 tools and `/proc/self/fd` for anonymous files.
+
+Run `second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json`
+to check the reviewed contracts and prove the file with Z3. Set `GILT_Z3`
+to the solver executable if `z3` is absent from `PATH`. The launcher needs
+glibc 2.36 or later and a kernel that allows `pidfd_open` to enforce
+timeouts for Z3 and `/usr/bin/sha256sum`. JSON proof reports hash the input
+snapshots and the SMT batches sent to Z3.
+When upgrading an older installation, rebuild through C first so the direct
+stage inherits the new launcher.
 
 `samples` executes the seven tests and checks contracts on the calls they
 make. A failed test reports its name and the byte range of its expression.

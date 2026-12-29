@@ -6,8 +6,8 @@
 
 **Blocked by:** 05: Run samples from gilt
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check admission, safety and postconditions with independently reviewed cases. Reject a changed protected contract.
-- [ ] Replay an available witness before reporting a confirmed input and point to the failing expression.
-- [ ] Exercise solver timeout, unknown, missing executable and malformed output. None may produce a proof or invented witness.
+- [x] Check admission, safety and postconditions with independently reviewed cases. Reject a changed protected contract.
+- [x] Replay an available witness before reporting a confirmed input and point to the failing expression.
+- [x] Exercise solver timeout, unknown, missing executable and malformed output. None may produce a proof or invented witness.
