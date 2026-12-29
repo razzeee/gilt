@@ -102,7 +102,7 @@ fn browser_json_rejects_malformed_declarations_before_emission() {
     }
     assert!(web::view_module(&program, "json decode = { id: u64 };", false).is_err());
     for unsupported in [
-        "json page = { hits: list(1, { id: u64 }) };",
+        "json page = { a:list(1,{b:list(1,{c:list(1,{d:list(1,{e:list(1,{id:u8})})})})}) };",
         "json hit = { id: u64 }; string join = concat;",
         "view show = { title: text };",
     ] {
@@ -128,7 +128,11 @@ fn shared_json_uses_one_review_on_native_and_web() {
     let dir = temp.path();
     let run = gilt_in(dir);
     let schema =
-        "json hit = { title: nullable string(4), rank: optional u8, active: bool, id: u64 };";
+        "json hit = { title: nullable string(4), rank: optional u8, active: bool, id: u64 };
+        json page = { rows: optional nullable list(3, {
+            id: optional u64, title: optional nullable string(2), rank: optional u8, note: optional string,
+            a: optional list(1, { b: list(1, { c: list(1, { n: u8 }) }) })
+        }) };";
     fs::write(dir.join("record.gilt"), schema).unwrap();
     fs::write(
         dir.join("policy.gilt"),
@@ -169,13 +173,23 @@ fn shared_json_uses_one_review_on_native_and_web() {
             String::from_utf8_lossy(&rejected.stderr).contains("contract-changed: hit.id.type")
         );
         assert!(!dir.join(target).exists());
+        fs::write(dir.join("record.gilt"), schema.replace("list(3", "list(4")).unwrap();
+        let changed = run(&args);
+        assert!(!changed.status.success());
+        assert!(
+            String::from_utf8_lossy(&changed.stderr).contains("contract-changed: page.rows.limit")
+        );
+        assert!(!dir.join(target).exists());
         fs::write(dir.join("record.gilt"), schema).unwrap();
         let built = run(&args);
         assert!(built.status.success(), "{built:?}");
         let manifest: Value =
             serde_json::from_slice(&fs::read(dir.join(target).join("build.json")).unwrap())
                 .unwrap();
-        assert_eq!(manifest["runtime_only_json"], serde_json::json!(["hit"]));
+        assert_eq!(
+            manifest["runtime_only_json"],
+            serde_json::json!(["hit", "page"])
+        );
         assert_eq!(fs::read(dir.join("base")).unwrap(), trusted);
     }
     fs::write(dir.join("caller.c"), include_str!("shared_record.c")).unwrap();
@@ -230,6 +244,11 @@ fn shared_json_uses_one_review_on_native_and_web() {
         ]) assert.throws(() => hit(text), e => e.path === path && !String(e).includes('secret'));
     "#).output().unwrap();
     assert!(web.status.success(), "{web:?}");
+    let lists = browser::node(&dir.join("web"))
+        .arg(include_str!("shared_lists.mjs"))
+        .output()
+        .unwrap();
+    assert!(lists.status.success(), "{lists:?}");
 }
 
 #[test]

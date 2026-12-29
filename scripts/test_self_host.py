@@ -42,6 +42,23 @@ class SelfHost(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_packet_reader_reports_the_original_budget_range(self):
+        packet = (ROOT / "examples/packet_reuse.gilt").read_text()
+        text = "// café 📦\n" + packet
+        start = text.encode().index(b"budget")
+        for suffix in (".gilt", ".proof"):
+            source = self.source.with_suffix(suffix)
+            source.write_text(text)
+            for backend in ("direct", "c"):
+                with self.subTest(suffix=suffix, backend=backend):
+                    result = run(self.tool, "runtime", source, "--backend", backend, "--out", self.out)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertIn(f"{source}: unsupported token at bytes {start}..{start+6}: budget",
+                                  result.stderr)
+                    self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_large_image(self):
         self.check_large_image(self.tool, self.direct_env())
 
@@ -503,6 +520,30 @@ test exhausted { remaining(5,6)==0 }
         result = run("sh", "-c", "ulimit -s 256 && exec ./program", cwd=self.out,
                      input=requests, check=True)
         self.assertEqual(result.stdout, f"{MAX}\n20\n{MAX}\n20\n")
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_runtime_instruction_opcodes(self):
+        elf = self.tool.parent / "elf"
+        words = self.work / "words"
+
+        def emit(mode, *instructions):
+            fields = [mode, 0, len(instructions) // 2, *instructions]
+            words.write_text("\n".join(map(str, fields)) + "\n.\n")
+            return subprocess.run([elf, "0", words], capture_output=True, timeout=10)
+
+        for mode, opcode in itertools.product((200, 221), (18, 37, 108, 200, 221, 230)):
+            with self.subTest(mode=mode, opcode=opcode):
+                result = emit(mode, 12, 42, opcode, 0, 205, 0)
+                self.assertGreater(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+
+        result = emit(221, 12, 0, 33, 1, 12, 99, 34, 2, 35, 1, 12, 42, 35, 2, 205, 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        program = self.work / "program"
+        program.write_bytes(result.stdout)
+        program.chmod(0o700)
+        self.assertEqual(run(program, check=True).stdout, "42\n")
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")

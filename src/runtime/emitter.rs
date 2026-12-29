@@ -191,12 +191,17 @@ impl Emitter<'_> {
                 let table = self.vars.get(name)?;
                 (i < *len).then(|| table.get(i).copied().unwrap_or(0))
             }
-            Expr::Call(op, index, _) if op == "arg" => self
+            Expr::Arg(index, _) => self
                 .args
                 .get(self.value(index)?.checked_sub(1)? as usize)
                 .copied(),
             Expr::Binary(op, lhs, rhs) => {
                 let a = self.value(lhs)?;
+                match op.as_str() {
+                    "&&" => return Some(u64::from(a != 0 && self.value(rhs)? != 0)),
+                    "||" => return Some(u64::from(a != 0 || self.value(rhs)? != 0)),
+                    _ => {}
+                }
                 let b = self.value(rhs)?;
                 match op.as_str() {
                     "+" => a.checked_add(b),

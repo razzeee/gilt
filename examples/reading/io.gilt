@@ -1,0 +1,34 @@
+program {
+    import std.v1.file;
+    import std.v1.clock;
+    import std.v1.http;
+    import std.v1.stream;
+    import std.v1.output;
+    bytes data[512];
+    if arg_is(1, "config") {
+        let config = file.read(2,data,64);
+        assert(config.ok);
+        let sent = stream.write(data,0,config.count);
+        assert(sent.ok);
+        return;
+    }
+    if arg_is(1, "fetch") {
+        let end = clock.deadline_ns(1000000000);
+        let response = http.get(2,data,512,4096,250,end);
+        if response.timeout { output.print("timeout"); }
+        if response.size_limit { output.print("response too large"); }
+        assert(response.ok);
+        let body = stream.write(data,0,response.count);
+        assert(body.ok);
+        return;
+    }
+    assert(arg_is(1, "replace"));
+    let size = arg(3);
+    assert(size > 0);
+    let input = stream.read(data,0,size);
+    assert(input.ok && input.count == size);
+    let report = file.replace(2,data,size);
+    if report.uncertain { output.print("check report before retrying"); }
+    if report.write && report.ok == 0 { output.print("write failed"); }
+    assert(report.ok);
+}
