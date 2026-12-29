@@ -304,8 +304,11 @@ The call supplies the precision. Use a decimal point or exponent for `f32`
 literals. Each `+`, `-`, `*` and `/` rounds to binary32 with ties to even.
 Division by zero can produce infinity or NaN. Guard comparisons with
 `x.is_finite` or check `x.is_infinite` and `x.is_nan` separately.
-Full-domain enumeration, symbolic proofs, exports and the standalone
-compiler do not support `f32`.
+Use `gilt prove` for the full input domain. It checks binary32 rounding in
+bodies and contracts. Read the `type` and `bits` fields of a counterexample
+to distinguish the two signs of zero. Compare NaNs by classification.
+Full-domain enumeration, exports and the standalone compiler do not
+support `f32`.
 
 ## Run a named record example
 

@@ -6,7 +6,7 @@
 
 **Blocked by:** 29: Execute IEEE single-precision arithmetic
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove a finite guarded threshold respecting rounding at 2²⁴. Removing the guard exposes a replayable nonfinite input.
-- [ ] Report precision and bits. Unsupported expressions, timeout and unknown answers never establish proof.
+- [x] Prove a finite guarded threshold respecting rounding at 2²⁴. Removing the guard exposes a replayable nonfinite input.
+- [x] Report precision and bits. Unsupported expressions, timeout and unknown answers never establish proof.
