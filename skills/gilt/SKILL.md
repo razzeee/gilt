@@ -385,13 +385,15 @@ for negative zero. Use compact JSON with eight lowercase hex digits for `f32`
 and sixteen for `f64`, including infinities and NaNs. The C shared library
 uses `float` for `f32`.
 
-The installed stage can prove and build `tests/fixtures/threshold.gilt`.
-Use an `f32` parameter, a Boolean result, `is_finite`, `+` and `>`.
-Use whole decimal literals such as `1.0` up to `16777216.0`. Build with
-`--target native --backend c`. Pass each reading as its unsigned decimal
-bit pattern. The record `0 1266679808` calls function zero at the threshold
-and returns `0`. For tail recursion, use an unsigned integer parameter
-in `decreases`. An `f32` reading cannot be the measure.
+The installed stage can prove and build `tests/fixtures/threshold.gilt`
+and `tests/fixtures/threshold64.gilt`. Use `is_finite`, `+` and `>` with
+whole decimal literals through `16777216.0` for `f32` or `9007199254740992.0`
+for `f64`. Build with `--target native --backend c`. Pass and read each
+floating-point value as its unsigned decimal bit pattern. In a function
+body, use `convert<f64>(x)` to widen an `f32` or round an integer.
+Guard `convert<f32>(x)` against finite overflow and `convert<u8>(x)` with
+`x.is_finite && x > -1.0 && 256.0 > x`. Use an unsigned integer parameter
+in `decreases`. Neither floating-point type can be the measure.
 
 For `gilt build --target web`, pass exact binary32 numbers. Round external
 readings with `Math.fround` first. The module checks host rounding on import

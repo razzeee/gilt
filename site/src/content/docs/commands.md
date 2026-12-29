@@ -360,6 +360,28 @@ prints `0`, `1` and `0` on separate lines. The installed stage supports
 `is_finite`, `+` and `>` with whole decimal literals through `16777216.0`
 for this policy. Use the same `reviewed.gilt` to check a changed body.
 
+For binary64, change `f32` to `f64` and both thresholds to `9007199254740992.0`.
+Adding one still rounds back to the threshold. The installed stage also
+supports checked conversions in function bodies. Save this as `reading.gilt`:
+
+```gilt
+fn sample(x: f64) -> u8 {
+    if x.is_finite && x > -1.0 && 256.0 > x { convert<u8>(x) } else { 0 }
+}
+```
+
+```sh
+cp reading.gilt reading-reviewed.gilt
+gilt build reading.gilt --baseline reading-reviewed.gilt --target native --backend c --out reading
+printf '0 4643211215818981375\n0 4643211215818981376\n' | reading/program
+```
+
+The first input is the binary64 value just below 256. It truncates to 255.
+The second is 256, so the guard returns 0. Change the upper bound to `257.0`
+and prove against the same reviewed copy to see a failing input in hex.
+Use `convert<f32>` and `convert<f64>` to change precision. Both preserve
+negative zero. Narrowing fails if a finite value would round to infinity.
+
 With the production compiler, review the contract before building:
 
 ```sh

@@ -77,13 +77,15 @@ program {
     let narrow = 264;
     let negate = 265;
     let f32 = 21;
+    let f64 = 22;
     let finite = 266;
     let fp_add = 267;
     let fp_gt = 268;
     let decimal = 269;
     let readings = 0;
     let extended[];
-    let cap[21];
+    let cap[23];
+    cap[f32] = 4294967295; cap[f64] = 18446744073709551615;
     cap[16] = 127; cap[17] = 32767; cap[18] = 2147483647;
     cap[19] = 9223372036854775807; cap[20] = 4294967295;
     let widths[21];
@@ -328,6 +330,10 @@ program {
                 if kind == small || kind == byte_alias || kind == uint8_alias { dest = small; }
                 if kind == short || kind == uint16_alias { dest = short; }
                 if kind == wide || kind == uint64_alias { dest = wide; }
+                if kind == 6697778 || kind == 6698548 {
+                    dest = f32+(kind == 6698548);
+                    readings = 1;
+                }
                 if dest {
                     if dest <= 20 { expanded = 1; }
                     word[tokens-4] = narrow;
@@ -409,7 +415,7 @@ program {
                             expected[depth+1] = 60;
                             depth = depth+2;
                         } else {
-                            missing = extended[p] == 0 && w != small && w != wide && w != boolean && label != short && label != 6697778 &&
+                            missing = extended[p] == 0 && w != small && w != wide && w != boolean && label != short && label != 6697778 && label != 6698548 &&
                                 label != byte_alias && label != uint8_alias && label != uint64_alias && label != uint16_alias;
                         }
                     }
@@ -547,12 +553,8 @@ program {
                     if spelling[p] == short || spelling[p] == uint16_alias { word[p] = short; }
                     if spelling[p] == uint64_alias { word[p] = wide; }
                     if extended[p] { word[p] = extended[p]; expanded = 1; }
-                    if spelling[p] == 6697778 {
-                        if js || wasm || direct || object || diagnose_target {
-                            write(first[p]); write(" "); write(last[p]); print(" use the native C backend for f32");
-                            assert(0);
-                        }
-                        word[p] = f32; readings = 1;
+                    if spelling[p] == 6697778 || spelling[p] == 6698548 {
+                        word[p] = f32+(spelling[p] == 6698548); readings = 1;
                     }
                     remaining = remaining-1;
                     if tagged {
@@ -569,6 +571,10 @@ program {
                     }
                     p = p+2;
                 }
+            }
+            if readings && (js || wasm || direct || object || diagnose_target) && (word[scan] == f32 || word[scan] == f64) {
+                write(first[scan]); write(" "); write(last[scan]); print(" use the native C backend for f32 or f64");
+                assert(0);
             }
             scan = scan+1;
         }
@@ -630,7 +636,7 @@ program {
                     param_name[param_count] = p;
                     let t = declared[pos+2];
                     if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
-                    assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t <= f32));
+                    assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t <= f64));
                     params[param_count] = t;
                     if wasm {
                         wasm_slots = wasm_slots + 1 + (t < 16);
@@ -641,8 +647,7 @@ program {
                     if t == boolean { limits[param_count] = 1; }
                     if t == small { limits[param_count] = 255; }
                     if t == short { limits[param_count] = 65535; }
-                    if t == f32 { limits[param_count] = 4294967295; }
-                    if t >= 16 && t <= 20 { limits[param_count] = cap[t]; }
+                    if t >= 16 && t <= f64 { limits[param_count] = cap[t]; }
                     if t < 16 {
                         limits[param_count] = bound[t/4];
                         second[param_count] = bound[t%4];
@@ -655,7 +660,7 @@ program {
                 result_type = declared[pos+2];
                 if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid return type"); }
                 assert(result_type == string_type || result_type == boolean || result_type == small ||
-                       result_type == short || result_type == wide || (result_type > 0 && result_type <= 20));
+                       result_type == short || result_type == wide || (result_type > 0 && result_type <= f64));
                 pos = pos + 2 + width[pos+2];
             }
             let count = param_count - begin;
@@ -879,6 +884,7 @@ program {
                     while k < count {
                         write(" ");
                         if params[begin+k] == f32 { write("@"); }
+                        if params[begin+k] == f64 { write("#"); }
                         let t = param_name[begin+k]-names;
                         let z = text[t];
                         while z < text[t+1] { emit(byte(z)); z = z+1; }
@@ -962,7 +968,7 @@ program {
                     } else {
                         if result_type < 20 { write("long long "); }
                         else { if result_type == string_type { write("gilt_utf8 "); }
-                        else { if result_type == wide { write("U "); } else { write("unsigned "); } } }
+                        else { if result_type == wide || result_type == f64 { write("U "); } else { write("unsigned "); } } }
                     }
                     write("f");
                 }
@@ -980,7 +986,7 @@ program {
                         } else {
                             if t < 20 { write("long long "); }
                             else { if t == string_type { write("gilt_utf8 "); }
-                            else { if t == wide { write("U "); } else { write("unsigned "); } } }
+                            else { if t == wide || t == f64 { write("U "); } else { write("unsigned "); } } }
                         }
                     }
                     write("a"); write(j);
@@ -1010,7 +1016,7 @@ program {
                         if native && params[begin+j] < 20 {
                             write("if(a"); write(j); write("<-"); write(limits[begin+j]); write("LL-1||a");
                             write(j); write(">"); write(limits[begin+j]); print("LL)__builtin_trap();");
-                        } else { if native && params[begin+j] != wide && params[begin+j] != string_type {
+                        } else { if native && params[begin+j] != wide && params[begin+j] != f64 && params[begin+j] != string_type {
                             write("if(a"); write(j); write(">"); write(limits[begin+j]); print(")__builtin_trap();");
                         } }
                     }
@@ -1241,26 +1247,25 @@ program {
                         assert(arms == 2);
                         nodes = nodes+3;
                     }
+                    if split == 0 && atom == negate && dot == a+2 && word[a+1] == number {
+                        a = a+1;
+                        atom = number;
+                    }
                     if split == 0 && atom == number && dot == a+1 && b == a+3 && word[a+2] == number {
-                        if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unsupported f32 literal"); }
+                        if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unsupported floating-point literal"); }
                         assert(readings);
                         assert(last[a] == first[dot] && last[dot] == first[a+2]);
                         let v = 0;
                         i = text[a];
-                        while i < text[dot] { v = v*10+(byte(i)-48); assert(v <= 16777216); i = i+1; }
+                        while i < text[dot] { v = v*10+(byte(i)-48); assert(v <= 9007199254740992); i = i+1; }
                         i = text[a+2];
                         while i < text[b] { assert(byte(i) == 48); i = i+1; }
-                        if v {
-                            let e = 150;
-                            while v < 8388608 { v = v*2; e = e-1; }
-                            v = (e-1)*8388608+v;
-                        }
                         operator[n] = decimal;
                         literal[n] = v;
-                        ty[n] = f32;
+                        ty[n] = decimal;
                     }
                     if split == 0 && dot && atom != 33 && operator[n] != decimal {
-                        if diagnose && readings { write(first[a]); write(" "); write(last[b-1]); print(" unsupported f32 property"); }
+                        if diagnose && readings { write(first[a]); write(" "); write(last[b-1]); print(" unsupported floating-point property"); }
                         assert(dot > a && dot+1 < b && prop[dot+1]);
                         operator[n] = prop[dot+1];
                         left[base] = a; right[base] = dot;
@@ -1399,14 +1404,26 @@ program {
                         if spec && (ty[n] == small || ty[n] == wide) { ty[n] = 0; }
                     }
                     if op == 33 { assert(ty[base] == boolean); ty[n] = boolean; }
-                    if op == finite { assert(ty[base] == f32); ty[n] = boolean; }
+                    if op == finite {
+                        assert(ty[base] == f32 || ty[base] == f64);
+                        operator[n] = finite+4*(ty[base] == f64);
+                        ty[n] = boolean;
+                    }
                     if op == negate {
                         assert(direct == 0 && (ty[base] == 0 || (ty[base] >= 16 && ty[base] < 20)));
                         ty[n] = ty[base];
                     }
                     if op == narrow {
                         let source = ty[base];
-                        assert(source == small || source == short || source == wide || (source >= 16 && source <= 20));
+                        let from_int = source == small || source == short || source == wide || (source >= 16 && source <= 20);
+                        assert(from_int || source == f32 || source == f64);
+                        if ty[n] == f32 || ty[n] == f64 {
+                            assert(source != ty[n]);
+                            if from_int { operator[n] = 275+(ty[n] == f64); }
+                            else { operator[n] = 273+(source == f64); }
+                        } else {
+                            if from_int == 0 { operator[n] = 277+(source == f64); }
+                        }
                         if direct || js || wasm { assert(source == short && ty[n] == small); }
                     }
                     if degree[n] >= 2 && op != 2 && op != 260 {
@@ -1417,15 +1434,19 @@ program {
                         }
                         let t = ty[base];
                         let u = ty[base+1];
+                        if t == decimal && (u == f32 || u == f64) { t = u; }
+                        if u == decimal && (t == f32 || t == f64) { u = t; }
+                        assert(t != decimal || op == if_kw || op == 43);
                         assert(t == u || (t == 0 && (u == small || u == short || u == wide || (u >= 16 && u <= 20))) ||
                                (u == 0 && (t == small || t == short || t == wide || (t >= 16 && t <= 20))));
                         if t == 0 { t = u; }
                         ty[n] = t;
                         if op != if_kw && op != 4 {
-                            if t == f32 {
-                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported f32 operation"); }
+                            if t == f32 || t == f64 {
+                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported f32 or f64 operation"); }
                                 assert(op == 43 || op == 62);
-                                if op == 43 { operator[n] = fp_add; } else { operator[n] = fp_gt; }
+                                operator[n] = fp_add+(op == 62)+4*(t == f64);
+                                want[base] = t; want[base+1] = t;
                             }
                             if t == string_type {
                                 if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported string content reasoning"); }
@@ -1457,6 +1478,24 @@ program {
                     }
                     let op = operator[n];
                     let base = child[n];
+                    if t == decimal {
+                        t = want[n];
+                        assert(t == f32 || t == f64);
+                        ty[n] = t;
+                        if op == 43 { operator[n] = fp_add+4*(t == f64); }
+                        if op == decimal && literal[n] {
+                            let unit = 8388608;
+                            let e = 150;
+                            if t == f64 { unit = 4503599627370496; e = 1075; }
+                            let v = literal[n];
+                            assert(v <= unit*2);
+                            while v < unit { v = v*2; e = e-1; }
+                            literal[n] = (e-1)*unit+v;
+                        }
+                        if op == decimal && word[token[n]] == 45 {
+                            literal[n] = literal[n]+(cap[t]/2+1);
+                        }
+                    }
                     if want[n] != 0 {
                         assert(t == want[n] || (t == 0 && (want[n] == small || want[n] == short || want[n] == wide ||
                                (want[n] >= 16 && want[n] <= 20))));
@@ -1747,8 +1786,10 @@ program {
                             if binary { write("("); }
                             if op == 33 { write("!("); }
                             if op == negate { write("-"); if operator[child[n]] != number { write("("); } }
-                            if op == narrow {
+                            if op == narrow || (op >= 273 && op <= 278) {
                                 write("convert<");
+                                if ty[n] == f32 { write("f32"); }
+                                if ty[n] == f64 { write("f64"); }
                                 if ty[n] == small { write("u8"); }
                                 if ty[n] == short { write("u16"); }
                                 if ty[n] == wide { write("u64"); }
@@ -1763,7 +1804,7 @@ program {
                             if op == number { write(literal[n]); if suffix[n] { write_token = 1; } }
                             if op == decimal {
                                 let i = text[token[n]];
-                                while i < text[token[n]+3] { emit(byte(i)); i = i+1; }
+                                while i < text[token[n]+3+(word[token[n]] == 45)] { emit(byte(i)); i = i+1; }
                             }
                             if op == 2 || op == 3 || (degree[n] == 0 && op != number && op != decimal) { write_token = 1; }
                         }
@@ -1799,9 +1840,9 @@ program {
                             n = child[n]+part;
                             cursor[n] = 0;
                         } else {
-                            if op == finite { write(".is_finite"); }
+                            if op == finite || op == 270 { write(".is_finite"); }
                             if op == 4 || op == if_kw { write(" }"); }
-                            if op == 33 || op == narrow || (op == negate && operator[child[n]] != number) || binary || op == 2 || (op == 3 && degree[n] > 0) { write(")"); }
+                            if op == 33 || op == narrow || (op >= 273 && op <= 278) || (op == negate && operator[child[n]] != number) || binary || op == 2 || (op == 3 && degree[n] > 0) { write(")"); }
                             n = parent[n];
                         }
                     }
@@ -1925,7 +1966,7 @@ program {
                                 if degree[n] > 0 && op != 3 && op != 4 && op != narrow && op != negate {
                                     if smt {
                                         write("(b"); write(op);
-                                        if arithmetic { write(" "); write(limit); }
+                                        if arithmetic || op == 277 || op == 278 { write(" "); write(limit); }
                                     } else {
                                         if arithmetic {
                                             if native && condition {
@@ -1947,7 +1988,18 @@ program {
                                             if op == finite { write("f32_finite"); }
                                             if op == fp_add { write("f32_add"); }
                                             if op == fp_gt { write("f32_gt"); }
-                                            write("(");
+                                            if op == 270 { write("f64_finite"); }
+                                            if op == 271 { write("f64_add"); }
+                                            if op == 272 { write("f64_gt"); }
+                                            if op == 273 { write("f32_to_f64"); }
+                                            if op == 274 { write("f64_to_f32"); }
+                                            if op == 275 { write("int_to_f32"); }
+                                            if op == 276 { write("int_to_f64"); }
+                                            if op == 277 || op == 278 {
+                                                write("reading_to_int("); write(limit); write("ULL,"); write(ty[n] < 20);
+                                                write(","); write(op == 278); write(",");
+                                            }
+                                            if op != 277 && op != 278 { write("("); }
                                             if op == 33 { write("!"); }
                                         }
                                     }
@@ -1969,7 +2021,7 @@ program {
                                 if part > 0 {
                                     if condition && native && arithmetic { write("+"); }
                                     else {
-                                        if (op == 2 && update == 0) || arithmetic || (op >= 260 && op <= 263) || op == fp_add || op == fp_gt { write(","); }
+                                        if (op == 2 && update == 0) || arithmetic || (op >= 260 && op <= 263) || op == fp_add || op == fp_gt || op == 271 || op == 272 { write(","); }
                                     }
                                     if op == if_kw {
                                         if loop_root {
@@ -2047,7 +2099,7 @@ program {
                                     if result_type == wide { write(maximum); }
                                     if result_type == small { write(255); }
                                     if result_type == short { write(65535); }
-                                    if result_type >= 16 && result_type <= 20 { write(cap[result_type]); }
+                                    if result_type >= 16 && result_type <= f64 { write(cap[result_type]); }
                                     if result_type == boolean { write(1); }
                                     write(" 0");
                                 }
@@ -2098,6 +2150,7 @@ program {
                     if result_type == small { write(255); }
                     if result_type == short { write(65535); }
                     if result_type == boolean { write(1); }
+                    if result_type == f32 || result_type == f64 { write(cap[result_type]); }
                     write(" (contract"); write(id); write(" dummy");
                     j = 0;
                     while j < count { write(" a"); write(j); j = j+1; }
