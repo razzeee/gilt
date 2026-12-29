@@ -1,3 +1,4 @@
+use super::inputs::{Arguments, Position};
 use super::*;
 use crate::runtime::{IndexBound, IndexSite};
 
@@ -52,24 +53,42 @@ impl Program<'_> {
         self.expr(value, at)?;
         self.recording = None;
         for i in positions {
-            let field = format!("arg{i}");
+            let field = i.field();
             self.load("", &field);
             self.store(name, &field);
         }
         Ok(())
     }
 
-    fn reset_inputs(&mut self, name: &str, args: &BTreeSet<u64>) {
+    fn reset_inputs(&mut self, name: &str, args: &Arguments) {
         for i in args {
             self.words.extend([CONSTANT, 0]);
-            self.store(name, &format!("arg{i}"));
+            self.store(name, &i.field());
         }
     }
 
-    pub(super) fn record_argument(&mut self, i: u64) {
+    pub(super) fn record_argument(&mut self, index: &Expr, span: &std::ops::Range<usize>) {
         if let Some(name) = self.recording.clone() {
-            self.words.extend([CONSTANT, 1]);
-            self.store(&name, &format!("arg{i}"));
+            let position = match index {
+                Expr::Number(i) => Position::Literal(*i),
+                _ => Position::Computed(span.start, span.end),
+            };
+            let field = position.field();
+            self.store(&name, &field);
+            self.load(&name, &field);
+        }
+    }
+
+    fn copy_inputs(&mut self, name: &str, args: &Arguments) {
+        if let Some(dest) = self.recording.clone() {
+            for i in args {
+                let field = i.field();
+                self.load(name, &field);
+                let absent = self.branch(IF_FALSE);
+                self.load(name, &field);
+                self.store(&dest, &field);
+                self.words.extend([LABEL, absent]);
+            }
         }
     }
 
@@ -77,16 +96,11 @@ impl Program<'_> {
         if self.recording.is_some()
             && let Some(args) = self.replay.scalars.get(name).cloned()
         {
-            for i in args {
-                self.load(name, &format!("arg{i}"));
-                let absent = self.branch(IF_FALSE);
-                self.record_argument(i);
-                self.words.extend([LABEL, absent]);
-            }
+            self.copy_inputs(name, &args);
         }
     }
 
-    fn failure(&mut self, slice: &Slice, conflict: Option<(&str, &str)>, args: &BTreeSet<u64>) {
+    fn failure(&mut self, slice: &Slice, conflict: Option<(&str, &str)>, args: &Arguments) {
         let Slice {
             name,
             owner,
@@ -118,33 +132,73 @@ impl Program<'_> {
         self.show_arguments(name, args, conflict.map(|(view, _)| view), all);
     }
 
-    fn show_arguments(
-        &mut self,
-        name: &str,
-        args: &BTreeSet<u64>,
-        view: Option<&str>,
-        all: BTreeSet<u64>,
-    ) {
-        for i in all {
-            let field = format!("arg{i}");
-            if args.contains(&i) {
-                self.load(name, &field);
-            } else {
-                self.words.extend([CONSTANT, 0]);
+    fn show_arguments(&mut self, name: &str, args: &Arguments, view: Option<&str>, all: Arguments) {
+        if all.iter().any(|i| matches!(i, Position::Computed(..))) {
+            self.show_computed_arguments(name, args, view);
+        } else {
+            for i in all {
+                let field = i.field();
+                if args.contains(&i) {
+                    self.load(name, &field);
+                } else {
+                    self.words.extend([CONSTANT, 0]);
+                }
+                if let Some(view) = view
+                    && self.views[view].contains(&i)
+                {
+                    self.load(view, &field);
+                    self.words.extend([ADD, 64]);
+                }
+                let absent = self.branch(IF_FALSE);
+                let Position::Literal(i) = i else {
+                    unreachable!()
+                };
+                self.literal(TEXT, &format!(" arg({i})="), None);
+                self.words
+                    .extend([CONSTANT, i, SHOW_ARGUMENT, 0, LABEL, absent]);
             }
-            if let Some(view) = view
-                && self.views[view].contains(&i)
-            {
-                self.load(view, &field);
-                self.words.extend([ADD, 64]);
-            }
-            let absent = self.branch(IF_FALSE);
-            self.literal(TEXT, &format!(" arg({i})="), None);
-            self.words
-                .extend([CONSTANT, i, SHOW_ARGUMENT, 0, LABEL, absent]);
         }
         self.literal(TEXT, "\n", None);
         self.words.extend([CONSTANT, 0, CHECK, 0]);
+    }
+
+    fn show_computed_arguments(&mut self, name: &str, args: &Arguments, view: Option<&str>) {
+        self.words.extend([CONSTANT, 0]);
+        self.store("", "last");
+        let scan = self.words.len() as u64;
+        self.words.extend([LABEL, scan, CONSTANT, u64::MAX]);
+        self.store("", "next");
+        let mut sources = vec![(name, args.clone())];
+        if let Some(view) = view {
+            sources.push((view, self.views[view].clone()));
+        }
+        for (source, positions) in sources {
+            for position in positions {
+                let field = position.field();
+                self.load("", "last");
+                self.load(source, &field);
+                self.words.extend([COMPARE, LT]);
+                let skip = self.branch(IF_FALSE);
+                self.load(source, &field);
+                self.load("", "next");
+                self.words.extend([COMPARE, LT, IF_FALSE, skip]);
+                self.load(source, &field);
+                self.store("", "next");
+                self.words.extend([LABEL, skip]);
+            }
+        }
+        self.load("", "next");
+        self.words.extend([CONSTANT, u64::MAX, COMPARE, LT]);
+        let end = self.branch(IF_FALSE);
+        self.literal(TEXT, " arg(", None);
+        self.load("", "next");
+        self.words.extend([WRITE, 0]);
+        self.literal(TEXT, ")=", None);
+        self.load("", "next");
+        self.words.extend([SHOW_ARGUMENT, 0]);
+        self.load("", "next");
+        self.store("", "last");
+        self.words.extend([JUMP, scan, LABEL, end]);
     }
 
     pub(super) fn slice(&mut self, slice: &Slice, body: &Block) -> Result<(), String> {
@@ -175,7 +229,7 @@ impl Program<'_> {
         Ok(())
     }
 
-    fn range(&mut self, slice: &Slice, args: &BTreeSet<u64>) -> Result<(), String> {
+    fn range(&mut self, slice: &Slice, args: &Arguments) -> Result<(), String> {
         let Slice {
             name, owner, at, ..
         } = slice;
@@ -247,20 +301,12 @@ impl Program<'_> {
             return Ok(false);
         };
         let key = format!("index@{}", site.span.start);
-        let mut args = BTreeSet::new();
-        self.replay.index_arguments(index, &mut args);
+        let args = self.replay.index_arguments(index);
         self.reset_inputs(&key, &args);
         let outer = self.recording.replace(key.clone());
         self.expr(index, at)?;
         self.recording = outer;
-        if self.recording.is_some() {
-            for i in &args {
-                self.load(&key, &format!("arg{i}"));
-                let absent = self.branch(IF_FALSE);
-                self.record_argument(*i);
-                self.words.extend([LABEL, absent]);
-            }
-        }
+        self.copy_inputs(&key, &args);
         self.store(name, "index");
         self.load(name, "index");
         self.index_limit(name, site);
@@ -302,7 +348,7 @@ impl Program<'_> {
         }
     }
 
-    fn check_index(&mut self, name: &str, site: &IndexSite, key: &str, args: &BTreeSet<u64>) {
+    fn check_index(&mut self, name: &str, site: &IndexSite, key: &str, args: &Arguments) {
         self.words.extend([COMPARE, LT, CONSTANT, 0, COMPARE, EQ]);
         let valid = self.branch(IF_FALSE);
         self.words.extend([DIAGNOSTIC, 0]);

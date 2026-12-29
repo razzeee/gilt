@@ -932,6 +932,36 @@ fn selected_slice_tracks_the_selector_until_it_changes() {
 }
 
 #[test]
+fn loop_body_writes_only_the_unselected_owner() {
+    let source = "program { bytes a[1]; bytes b[1]; let f=arg(1);
+        slice shared h=if f { a[0,1] } else { b[0,1] } {
+            while f { b[0]=1; emit(h[0]); return; }
+        }
+    }";
+    for program in [
+        source.to_owned(),
+        source
+            .replace("let f=arg(1);", "")
+            .replace(" f {", " arg(1) {"),
+    ] {
+        gilt::runtime::emit(&program).unwrap();
+        let changed = program.replace("b[0]=1", "a[0]=1");
+        let error = gilt::runtime::emit(&changed).unwrap_err();
+        assert!(error.message.contains("write to"), "{error:?}");
+    }
+    for changed in [
+        source.replace("while f", "f=arg(2); while f"),
+        source.replace("while f", "while arg(2)"),
+        source.replace(
+            "while f { b[0]=1; emit(h[0]); return; }",
+            "while f {} b[0]=1; emit(h[0]);",
+        ),
+    ] {
+        assert!(gilt::runtime::emit(&changed).is_err());
+    }
+}
+
+#[test]
 fn repeated_selection_rejects_fixed_overlap_only_for_an_unchanged_selector() {
     let source = "program { bytes a[1]; bytes b[1]; let f=arg(1);
         slice x=if f { a[0,1] } else { b[0,1] } {
@@ -1333,6 +1363,28 @@ fn reviewed_selection_protects_reaching_assignments() {
         assert_eq!(error.code, "contract-changed");
         assert_eq!(error.start, source.find("=1;").unwrap() + 1);
         assert_eq!(&changed[error.start..error.end], "0");
+    }
+}
+
+#[test]
+fn reviewed_selection_protects_early_exit_and_range_assignments() {
+    let reviewed = "program { bytes a[2]; bytes b[2];
+        let stop=1; stop=0; if stop { return; }
+        let start=0; start=1; let count=0; count=1;
+        slice shared h=if arg(1) { a[start,1] } else { b[0,count] } { print(1); }
+    }";
+    for (before, after) in [
+        ("stop=0", "stop=1"),
+        ("start=1", "start=0"),
+        ("count=1", "count=2"),
+    ] {
+        let changed = reviewed.replace(before, after);
+        let error = gilt::runtime::verify_against(&changed, reviewed).unwrap_err();
+        assert_eq!(error.code, "contract-changed");
+        assert_eq!(
+            error.start,
+            reviewed.find(before).unwrap() + before.len() - 1
+        );
     }
 }
 

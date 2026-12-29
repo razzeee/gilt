@@ -1156,7 +1156,7 @@ impl Parser<'_> {
             }
         }
     }
-    fn loop_body(&mut self, at: usize) -> Parsed<Block> {
+    fn loop_body(&mut self, at: usize, selector: Option<Selector>) -> Parsed<Block> {
         self.enter_loop(at);
         let header = self.borrow_flow.len();
         if let Some(previous) = self.loop_bodies.remove(&at) {
@@ -1167,6 +1167,9 @@ impl Parser<'_> {
         let moved = self.moved.clone();
         let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
+        if let Some(selector) = selector {
+            self.narrow(&selector, true);
+        }
         let body = self.block()?;
         let iteration = self.borrow_flow.split_off(flow_start);
         self.borrow_flow.truncate(header);
@@ -1587,7 +1590,7 @@ if(refusal_{at}==STORAGE_OK) {{
                 } else {
                     None
                 };
-                let body = self.loop_body(at)?;
+                let body = self.loop_body(at, Selector::of(&cond))?;
                 let code = if self.tasks.timed {
                     format!("while ({cond}) {{ check_deadline(); {} }}", body.code)
                 } else {
@@ -1671,7 +1674,7 @@ if(refusal_{at}==STORAGE_OK) {{
                 return Err(self.error("json needs a document and cannot nest"));
             }
             self.json = true;
-            let body = self.loop_body(at)?;
+            let body = self.loop_body(at, None)?;
             self.json = false;
             return Ok((
                 format!(
@@ -1700,7 +1703,7 @@ if(refusal_{at}==STORAGE_OK) {{
             self.expect(")")?;
             self.walking = true;
             self.uses_files = true;
-            let body = self.loop_body(self.tokens[self.i].start)?;
+            let body = self.loop_body(self.tokens[self.i].start, None)?;
             self.walking = false;
             self.captured = None;
             if let Some(workers) = workers {
@@ -1769,7 +1772,7 @@ Walk tree=walk({i}ULL);
             self.expect(")")?;
             self.lines = true;
             self.uses_files = true;
-            let body = self.loop_body(at)?;
+            let body = self.loop_body(at, None)?;
             self.lines = false;
             return Ok((
                 format!(
@@ -2298,7 +2301,7 @@ if(refusal_{at}==STORAGE_OK) {{
                 capacity.to_string()
             };
             code += &format!(
-                "if(!count || start>={limit} || count>{limit}-start) report_failure(&inputs_{name},NULL,\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}` (buffer `%s`){branch} start=%llu count=%llu\",{root},(unsigned long long)start,(unsigned long long)count);"
+                "if(!count || start>={limit} || count>{limit}-start) report_failure(\"slice outside buffer\",&inputs_{name},NULL,\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}` (buffer `%s`){branch} start=%llu count=%llu\",{root},(unsigned long long)start,(unsigned long long)count);"
             );
         }
         if let Some(p) = &parent {
@@ -2385,7 +2388,7 @@ if(refusal_{at}==STORAGE_OK) {{
                 code += &format!(
                     "if(inputs_{view}.parent=={inputs} && derived_from(&inputs_{reader},&inputs_{view}) &&
                         (uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
-                        report_failure(&inputs_{name},&inputs_{reader},\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
+                        report_failure(\"overlapping slices\",&inputs_{name},&inputs_{reader},\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
                     }}"
                 );
             }

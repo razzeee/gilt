@@ -63,7 +63,7 @@ struct Program<'a> {
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
     replay: inputs::Replay,
-    views: BTreeMap<String, BTreeSet<u64>>,
+    views: BTreeMap<String, inputs::Arguments>,
     origins: BTreeMap<String, Vec<(usize, String)>>,
     recording: Option<String>,
     owners: Vec<String>,
@@ -216,11 +216,9 @@ impl Program<'_> {
                 self.expr(index, at)?;
                 self.words.extend([READ_ELEMENT, self.arrays[name]]);
             }
-            Expr::Arg(index, _) => {
+            Expr::Arg(index, span) => {
                 self.expr(index, at)?;
-                if let Expr::Number(i) = **index {
-                    self.record_argument(i);
-                }
+                self.record_argument(index, span);
                 self.words.extend([ARG, 0]);
             }
             Expr::Binary(op, lhs, rhs) => {

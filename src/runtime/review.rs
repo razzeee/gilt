@@ -11,7 +11,7 @@ struct Selection {
 
 pub(super) fn protect_selection(program: &Block, editable: &mut BTreeSet<usize>) {
     let mut selection = Selection::default();
-    selection.before(program, &mut Names::new());
+    selection.before(program, &mut Names::new(), false);
     editable.retain(|at| !selection.protected.contains(at));
 }
 
@@ -43,10 +43,14 @@ impl Selection {
         }
     }
 
-    fn before(&mut self, block: &Block, needed: &mut Names) -> bool {
+    fn before(&mut self, block: &Block, needed: &mut Names, continuation: bool) -> bool {
         let mut relevant = false;
         for (at, step) in block.steps.iter().rev() {
             match step {
+                Step::Return => {
+                    needed.clear();
+                    relevant = continuation;
+                }
                 Step::Assign(dst, rhs, _) => {
                     let affects = match dst {
                         Expr::Var(name) => needed.remove(name),
@@ -74,7 +78,7 @@ impl Selection {
                         roots.extend(self.roots_of(&other.owner));
                     }
                     self.roots.insert(slice.name.clone(), roots);
-                    self.before(body, needed);
+                    self.before(body, needed, relevant || continuation);
                     self.roots.remove(&slice.name);
                     self.inputs(&slice.start, needed);
                     self.inputs(&slice.count, needed);
@@ -87,9 +91,10 @@ impl Selection {
                 }
                 Step::If(condition, yes, no) => {
                     let mut other = needed.clone();
-                    let mut controls = self.before(yes, needed);
+                    let later = relevant || continuation;
+                    let mut controls = self.before(yes, needed, later);
                     if let Some(no) = no {
-                        controls |= self.before(no, &mut other);
+                        controls |= self.before(no, &mut other, later);
                     }
                     needed.extend(other);
                     if controls {
@@ -99,11 +104,12 @@ impl Selection {
                 }
                 Step::Loop(condition, _, _, body) => loop {
                     let mut previous = needed.clone();
-                    if self.before(body, &mut previous) {
+                    let later = relevant || continuation;
+                    if self.before(body, &mut previous, later) {
                         self.inputs(condition, &mut previous);
                         relevant = true;
                     }
-                    if previous.is_subset(needed) {
+                    if previous.is_subset(needed) && later == (relevant || continuation) {
                         break;
                     }
                     needed.extend(previous);

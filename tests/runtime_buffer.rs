@@ -90,6 +90,32 @@ fn indexed_access_reports_the_failing_span_owner_bound_and_inputs() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn computed_index_inputs_replay_in_argument_order_on_both_backends() {
+    for (setup, index, replay) in [
+        ("let i=1;", "arg(i)", "arg(1)=2"),
+        ("let i=arg(1);", "arg(i)", "arg(1)=2 arg(2)=3"),
+        ("let i=arg(1); let j=arg(i); i=1;", "j", "arg(1)=2 arg(2)=3"),
+    ] {
+        let source = format!(
+            "program {{ bytes a[1]; {setup} slice shared h=a[0,1] {{ emit(h[{index}]); }} }}"
+        );
+        let dir = build_both(&source);
+        for backend in ["out", "direct"] {
+            let run = Command::new(dir.path().join(backend).join("program"))
+                .args(["2", "3"])
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(2), "{run:?}");
+            assert!(
+                String::from_utf8_lossy(&run.stderr).ends_with(&format!("length=1 {replay}\n")),
+                "{run:?}"
+            );
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn fixed_byte_stores_report_invalid_values_on_both_backends() {
     let source = "// café\nprogram { bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
         slice shared s=a[0,1] { emit(s[0]); } }";
@@ -401,6 +427,26 @@ fn allocator_refusal_is_distinct_and_allows_retry() {
             ("0", "2", "3\n4\n", "3 2 2\n"),
         ],
     );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn impossible_mapping_preserves_the_budget_for_retry() {
+    let dir = build_both(
+        "program { budget(arg(1));
+            buffer huge[0,arg(1)] { print(0); } else { print(refusal()); }
+            buffer retry[1,1] { print(capacity(retry)); } else { print(refusal()); }
+        }",
+    );
+    for backend in ["out", "direct"] {
+        let run = Command::new(dir.path().join(backend).join("program"))
+            .arg(u64::MAX.to_string())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"3\n1\n");
+        assert!(run.stderr.is_empty(), "{run:?}");
+    }
 }
 
 #[test]

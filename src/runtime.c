@@ -912,11 +912,8 @@ static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
     return 0;
 }
 static RangeInputs *const range_recording=NULL;
-static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
+static _Noreturn void report_failure(const char *msg,const RangeInputs *first,const RangeInputs *second,const char *format,...) {
 #ifdef GILT_TASKS
-#if (GILT_TASK_WORKERS)>1 || defined(GILT_TASK_TRACE)
-    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
-#endif
 #if (GILT_TASK_WORKERS)>1
     if(pool) stop_worker(msg,NULL);
 #endif
@@ -947,8 +944,8 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
     va_list values;
     va_start(values,format);
     fputs("gilt: ",stderr);
-    if(first) vfprintf(stderr,format,values);
-    else fputs(format,stderr);
+    if(format) vfprintf(stderr,format,values);
+    else fputs(msg,stderr);
     va_end(values);
 #ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
@@ -990,7 +987,7 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
 #endif
     exit(2);
 }
-static _Noreturn void fail(const char *msg) { report_failure(NULL,NULL,msg); }
+static _Noreturn void fail(const char *msg) { report_failure(msg,NULL,NULL,NULL); }
 static void output_number(FILE *sink,U value,int hex) {
     if(host_failed(hex?"hex":"number",fprintf(sink,hex?"%016llx":"%llu",(unsigned long long)value)<0))
         fail("write failed");
@@ -1185,10 +1182,10 @@ static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
 static U check_access(U i,U length,const char *name,U start,U end,const char *root,U borrow,
                       const RangeInputs *view,const RangeInputs *index) {
     if(i<length) return i;
-    if(root) report_failure(index,view,"index out of range at bytes %" PRIu64 "..%" PRIu64
+    if(root) report_failure("index out of range",index,view,"index out of range at bytes %" PRIu64 "..%" PRIu64
         ": `%s` (buffer `%s` borrowed at byte %" PRIu64 ") index=%" PRIu64 " length=%" PRIu64,
         start,end,name,root,borrow,i,length);
-    report_failure(index,NULL,"index out of range at bytes %" PRIu64 "..%" PRIu64
+    report_failure("index out of range",index,NULL,"index out of range at bytes %" PRIu64 "..%" PRIu64
         ": `%s` index=%" PRIu64 " length=%" PRIu64,start,end,name,i,length);
 }
 #define checked_index(value,limit,name,start,end,root,borrow,view) __extension__ ({ \
