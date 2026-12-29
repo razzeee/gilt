@@ -165,6 +165,40 @@ malformed:
 #endif
 static char **args;
 static U nargs;
+#if defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT) || defined(GILT_STREAM_HTTP)
+#ifndef GILT_IO_HANDLES
+#define GILT_IO_HANDLES 2
+#endif
+#ifndef GILT_IO_ALLOCATIONS
+#define GILT_IO_ALLOCATIONS 1
+#endif
+#ifndef GILT_IO_PENDING_BYTES
+#define GILT_IO_PENDING_BYTES UINT64_MAX
+#endif
+#ifndef GILT_IO_TRANSFERS
+#define GILT_IO_TRANSFERS 1
+#endif
+typedef struct {
+    U handles,allocations,bytes;
+} IoCost;
+static IoCost io_available={GILT_IO_HANDLES,GILT_IO_ALLOCATIONS,GILT_IO_PENDING_BYTES};
+static U io_transfers=GILT_IO_TRANSFERS;
+static int reserve_io(IoCost cost) {
+    if(!io_transfers || cost.handles>io_available.handles ||
+       cost.allocations>io_available.allocations || cost.bytes>io_available.bytes) return 0;
+    io_transfers--;
+    io_available.handles-=cost.handles;
+    io_available.allocations-=cost.allocations;
+    io_available.bytes-=cost.bytes;
+    return 1;
+}
+static void release_io(IoCost cost) {
+    io_available.bytes+=cost.bytes;
+    io_available.allocations+=cost.allocations;
+    io_available.handles+=cost.handles;
+    io_transfers++;
+}
+#endif
 #ifdef GILT_FILE_OUTPUT
 static Transfer file_failure(Transfer result) {
     if(errno==ENOENT || errno==ENOTDIR) result.t_missing=1;
@@ -204,8 +238,13 @@ static Transfer file_output(U index,uint8_t *data,U capacity,U size,int replace)
     if(index>=nargs || !*args[index]) return (Transfer){.t_open=1,.t_missing=1};
     const char *path=args[index], *slash=strrchr(path,'/');
     size_t prefix=slash?(size_t)(slash-path)+1:0;
+    IoCost cost={2,1,size};
+    if(!reserve_io(cost)) return (Transfer){.t_write=1,.t_size_limit=1};
     char *stage=malloc(prefix+sizeof ".gilt-XXXXXX");
-    if(!stage) return (Transfer){.t_open=1,.t_host_error=1};
+    if(!stage) {
+        release_io(cost);
+        return (Transfer){.t_open=1,.t_host_error=1};
+    }
     memcpy(stage,path,prefix);
     stage[prefix]=0;
     int dir=open(prefix?stage:".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
@@ -218,14 +257,13 @@ static Transfer file_output(U index,uint8_t *data,U capacity,U size,int replace)
             result=stream_failure((Transfer){.t_close=1,.t_uncertain=1,.t_published=1,.t_count=size,.t_offset=size});
     }
     free(stage);
+    release_io(cost);
     return result;
 }
 #endif
 #ifdef GILT_STREAM_FILE_READ
 #include <sys/stat.h>
-static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
-    if(limit>capacity) return (Transfer){.t_read=1,.t_size_limit=1};
-    if(index>=nargs) return (Transfer){.t_open=1,.t_missing=1};
+static Transfer read_regular_file(U index,uint8_t *data,U limit) {
     int fd=open(args[index],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY);
     if(fd<0) {
         if(errno==ENOENT || errno==ENOTDIR) return (Transfer){.t_open=1,.t_missing=1};
@@ -252,6 +290,15 @@ static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
     }
     if(close(fd) && result.t_ok)
         return stream_failure((Transfer){.t_close=1,.t_count=result.t_count,.t_offset=result.t_offset});
+    return result;
+}
+static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
+    if(limit>capacity) return (Transfer){.t_read=1,.t_size_limit=1};
+    if(index>=nargs) return (Transfer){.t_open=1,.t_missing=1};
+    IoCost cost={1,0,limit};
+    if(!reserve_io(cost)) return (Transfer){.t_read=1,.t_size_limit=1};
+    Transfer result=read_regular_file(index,data,limit);
+    release_io(cost);
     return result;
 }
 #endif
