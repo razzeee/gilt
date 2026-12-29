@@ -80,16 +80,12 @@ def cargo_features(host):
     return sorted(features.split(",")) if features else []
 
 
-def identity(archive, root):
+def manifest_fields(archive, root):
     package = tomllib.loads(Path("Cargo.toml").read_text())["package"]
     host = re.search(r"^host: (\S+)", output("rustc", "-vV"), re.M)[1]
     name = f"gilt-{package['version']}-{host}"
     if package["name"] != "gilt" or archive.name != name + ".tar.gz" or root.name != name:
         raise SystemExit(f"{archive.name}: expected package {name}")
-    expected = f"gilt {package['version']}"
-    actual = output(root / "gilt", "--version")
-    if actual != expected:
-        raise SystemExit(f"gilt --version: expected {expected}, got {actual}")
     return {
         "name": package["name"],
         "version": package["version"],
@@ -114,6 +110,15 @@ def identity(archive, root):
         },
         "archive_sha256": digest(archive),
     }
+
+
+def identity(archive, root):
+    fields = manifest_fields(archive, root)
+    expected = f"gilt {fields['version']}"
+    actual = output(root / "gilt", "--version")
+    if actual != expected:
+        raise SystemExit(f"gilt --version: expected {expected}, got {actual}")
+    return fields
 
 
 def reject_path(name, data, category, offset):
