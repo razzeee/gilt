@@ -427,6 +427,37 @@ fn parent_failure_and_expiry_release_both_transferred_buffers() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn replay_divergence_releases_running_and_pending_inputs_once() {
+    let dir = build(
+        "budget(2);
+        buffer a[1,1] { buffer b[1,1] {
+            scope {
+                spawn first(x = move(a)) { yield; return x[0]; }
+                spawn second(y = move(b)) { return y[0]; }
+            }
+        } else { assert(0); } } else { assert(0); }",
+    );
+    link_counted_with(&dir, &["-DGILT_TASK_TRACE=64", "-Wl,--wrap=_Exit"]);
+    fs::write(
+        dir.path().join("events"),
+        "spawn 0\nspawn 1\nrun 0\ncomplete\n",
+    )
+    .unwrap();
+    let run = Command::new(dir.path().join("counted"))
+        .current_dir(dir.path())
+        .env("REFUSE", "0")
+        .env("GILT_TASK_REPLAY", "events")
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(3), "{run:?}");
+    assert_eq!(
+        run.stderr,
+        b"gilt: task trace diverged at event 4: expected end, got yield 0\n2 2 2\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn parent_can_replace_a_buffer_while_the_child_owns_the_original() {
     let dir = build(
         "budget(3);
@@ -469,6 +500,11 @@ fn check_failed_transfers(
 
 #[cfg(target_os = "linux")]
 fn link_counted(dir: &tempfile::TempDir) {
+    link_counted_with(dir, &[]);
+}
+
+#[cfg(target_os = "linux")]
+fn link_counted_with(dir: &tempfile::TempDir, flags: &[&str]) {
     fs::write(
         dir.path().join("counts.c"),
         r#"#include <stdio.h>
@@ -495,11 +531,19 @@ void __wrap_free(void *p) {
 __attribute__((destructor)) static void report(void) {
     fprintf(stderr,"%u %u %u\n",attempts,allocations,releases);
 }
+#ifdef GILT_TASK_TRACE
+_Noreturn void __real__Exit(int);
+void __wrap__Exit(int status) {
+    report();
+    __real__Exit(status);
+}
+#endif
 "#,
     )
     .unwrap();
     let link = Command::new("gcc")
         .current_dir(dir.path())
+        .args(flags)
         .args([
             "out/program.c",
             "counts.c",

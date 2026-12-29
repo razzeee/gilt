@@ -65,6 +65,64 @@ fn overlapping_writable_inputs_identify_both_slices_and_the_owner() {
 }
 
 #[test]
+fn nested_writable_inputs_identify_both_borrows_and_the_root_owner() {
+    for (first, second) in [("left", "right"), ("right", "left")] {
+        let source = format!(
+            "program {{ bytes packet[3];
+                slice left = packet[0,2] {{
+                    slice right = left[0,1] {{
+                        scope {{
+                            spawn first(x = move({first})) {{ return x[0]; }}
+                            spawn second(y = move({second})) {{ return y[0]; }}
+                        }}
+                    }}
+                }}
+            }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(err.start, source.find(&format!("{first})")).unwrap());
+        assert!(err.message.contains("`packet`"), "{err:?}");
+        for name in [first, second] {
+            let borrow = source.find(&format!("slice {name}")).unwrap();
+            assert!(err.message.contains(&format!("`{name}`")), "{err:?}");
+            assert!(err.message.contains(&format!("byte {borrow}")), "{err:?}");
+        }
+    }
+}
+
+#[test]
+fn nested_transfers_exclude_disjoint_branches_of_the_same_owner() {
+    for (first, second) in [("outer", "leaf"), ("leaf", "outer")] {
+        let source = format!(
+            "program {{ bytes packet[6];
+                slice outer = packet[1,4] {{
+                    slice middle = outer[1,2] {{
+                        slice leaf = middle[0,1] {{
+                            slice sibling = packet[5,1] {{
+                                slice cousin = sibling[0,1] {{
+                                    scope {{
+                                        spawn first(x = move({first})) {{ return x[0]; }}
+                                        spawn second(y = move({second})) {{ return y[0]; }}
+                                    }}
+                                }}
+                            }}
+                        }}
+                    }}
+                }}
+            }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(err.start, source.find(&format!("{first})")).unwrap());
+        for name in ["packet", "outer", "middle", "leaf"] {
+            assert!(err.message.contains(&format!("`{name}`")), "{err:?}");
+        }
+        for name in ["sibling", "cousin"] {
+            assert!(!err.message.contains(name), "{err:?}");
+        }
+    }
+}
+
+#[test]
 fn shared_captures_reject_writes_through_either_side_of_a_selected_view() {
     for (body, target) in [
         ("spawn h(x = share(view)) { x[0] = 0; return x[0]; }", "x"),

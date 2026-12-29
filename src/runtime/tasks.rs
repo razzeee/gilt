@@ -149,21 +149,43 @@ impl Parser<'_> {
         Ok((input, SharedInput { name, roots, site }))
     }
 
+    fn slice_owners<'a>(&'a self, name: &'a str) -> BTreeSet<&'a str> {
+        let mut owners = BTreeSet::new();
+        let mut pending = vec![name];
+        while let Some(view) = pending.pop() {
+            for origin in &self.views[view].origins {
+                if self.views.contains_key(&origin.owner) && owners.insert(origin.owner.as_str()) {
+                    pending.push(&origin.owner);
+                }
+            }
+        }
+        owners
+    }
+
     fn moved_input(&mut self) -> Parsed<String> {
         let source = self.peek().to_owned();
         let site = self.tokens[self.i].start;
         if self.views.contains_key(&source) {
             self.use_view(&source, site)?;
             let mut message = format!("cannot move slice `{source}`");
-            for origin in &self.views[&source].origins {
-                message += &format!(
-                    "; `{source}` borrows from `{}` at byte {}",
-                    origin.owner, origin.borrow
-                );
-                for (name, view) in &self.views {
-                    if name == &source || view.shared {
-                        continue;
+            let owners = self.slice_owners(&source);
+            for (name, view) in &self.views {
+                if name == &source
+                    || owners.contains(name.as_str())
+                    || (!view.shared && self.slice_owners(name).contains(source.as_str()))
+                {
+                    for origin in &view.origins {
+                        message += &format!(
+                            "; `{name}` borrows from `{}` at byte {}",
+                            origin.owner, origin.borrow
+                        );
                     }
+                    continue;
+                }
+                if view.shared {
+                    continue;
+                }
+                for origin in &self.views[&source].origins {
                     for other in view.origins.iter().filter(|o| o.owner == origin.owner) {
                         let overlap = match (origin.bounds, other.bounds) {
                             (Some((a, b)), Some((c, d))) if b <= c || d <= a => continue,
