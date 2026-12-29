@@ -18,6 +18,35 @@ listings and the language reference. Repeat the review for later changes.
 Keep the old results with their original revision. A new pin needs its own
 reviewed expectations and fresh runs.
 
+### Compare the release inventory
+
+Run these commands in a clean checkout before collecting new results:
+
+```sh
+python3 scripts/release_inventory.py > release-inventory.json
+python3 scripts/release_inventory.py --check release-inventory.json
+```
+
+The inventory records the checkout commit and compares the production
+source files, build inputs, bundled skill and language reference with
+`6f6d379d`. A scripts-only commit can reuse the same source identity.
+Generate a new inventory for that commit. The check rejects a report
+from another checkout revision or a change to the production inputs.
+
+Each command, target and rejection has an unchanged, revised, new or
+superseded expectation. Superseded rows point to their replacements.
+Every active row starts untested on both stages. Exit 0 means the saved
+expectations match. It provides no comparison result or maintainer approval.
+
+For web integer checks, build `scripts/release_integers.gilt` against
+trusted contracts and run `node scripts/release_integers.mjs OUT/program.mjs`.
+The caller expects `Number` through 32 bits and `BigInt` at 64 bits.
+For the combined native and web byte identity build, use
+`node scripts/release_integers.mjs --byte OUT/program.mjs`. Keep the
+pinned caller and its results separate.
+
+### Remaining evidence
+
 Production commands, targets and rejections still lack passing comparisons.
 For each gap, use the report's `follow_up` entry to find the required
 observation in `checks`. Add an independent test and run it on both
