@@ -246,6 +246,21 @@ fn flip(x: int64) -> i64
 negates every other input safely. Replace the body with `{ -x }` and run
 the proof again to see the overflow at -9223372036854775808.
 
+## Check double-precision rounding
+
+Save this as `double.gilt` and run `gilt samples double.gilt`:
+
+```gilt
+fn increment(x: float64) -> f64 { x + 1.0 }
+test exact { increment(16777216.0) == 16777217.0 }
+test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
+```
+
+Binary64 represents the first sum exactly. The second sum lies halfway
+between two representable values and rounds down to the even neighbor.
+`gilt fmt` shortens `float64` to `f64`. Mixing `f32` and `f64` in a sum
+is a type error. `gilt prove` does not support `f64`.
+
 ## Check single-precision rounding
 
 Save this as `reading.gilt` and run `gilt samples reading.gilt`:
@@ -1655,6 +1670,29 @@ before publishing `program.mjs` and `build.json` together. The report
 records startup separately. The caller above runs after publication, so
 `execution` and `translation_validation` remain `not-run`.
 
+For Wasm, put `clang` with Wasm multivalue support, `wasm-ld` and Node.js
+on `PATH`. Both compilers reject functions with `requires` and exports
+with more than 1000 parameter slots. The installed driver also rejects
+`string` signatures that `gilt build --target wasm` accepts. It proves
+the source and uses Node's `WebAssembly.validate` to check the linked
+module before publishing `program.wasm` and `build.json`. Validation
+does not run the module. Check the exports in a separate host:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target wasm --out wasm-app --json
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const {instance} = await WebAssembly.instantiate(readFileSync('wasm-app/program.wasm'));
+assert.equal(instance.exports.can_transfer(10n, 0n, 10n, 1), 1);
+assert.equal(instance.exports.can_transfer(10n, 0n, 11n, 1), 0);
+JS
+```
+
+These calls check the balance limit and one amount above it. The build
+report records `startup`, `execution` and `translation_validation` as
+`not-run`. The host calls leave that report unchanged.
+
 On Linux x86-64, use `--backend direct` to build without a C compiler or
 linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
 
@@ -3029,7 +3067,8 @@ pair/program 255 | od -An -tu1
 
 The output shows `0 255`. An index outside the array, a byte assignment
 above 255 or an `emit` argument above 255 causes exit status 2. Passing
-`256` here fails before the program writes either byte.
+`256` here fails before the program writes either byte. The error reports
+the value and the byte offset where the assignment starts.
 
 ### Read a file without GCC
 

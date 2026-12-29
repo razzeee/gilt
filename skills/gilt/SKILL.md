@@ -60,6 +60,13 @@ examples before publication. Import `web-app/program.mjs` in a separate
 caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
 and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
 with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
+For total functions without `requires`, use `second/gilt-driver build
+FILE --baseline REVIEWED --target wasm --out wasm-app`. Put `clang`,
+`wasm-ld` and Node.js on `PATH`. The installed driver rejects `string`
+signatures. It uses `WebAssembly.validate` before publication.
+Instantiate `wasm-app/program.wasm` separately.
+Pass `bool`, `u8` and `u16` as `i32` and `u64` as `i64`. Pass tagged
+values as two arguments. The driver reports startup as `not-run`.
 For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
 REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
 The direct backend accepts `u8` or `bool` identities and literals of the
@@ -268,6 +275,19 @@ Use `gilt verify --reviewed-comments REF` or `gilt lint --reviewed-comments REF`
 to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
+
+## Check a double-precision reading
+
+Use `f64` or `float64` in pure signatures. Run `gilt samples reading.gilt`:
+
+```gilt
+fn increment(x: f64) -> f64 { x + 1.0 }
+test exact { increment(16777216.0) == 16777217.0 }
+test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
+```
+
+Each operation rounds to binary64 with ties to even. Keep both operands
+at the same precision. `gilt prove` and exports do not support `f64`.
 
 ## Check a single-precision reading
 
@@ -1171,6 +1191,8 @@ owner releases storage on block exit or return. For an independent copy
 use `buffer other = copy(b) { other[0] = 1; } else { print("refused"); }`.
 After the last slice use, `reserve(b,3) {} else { return; }` makes room
 for three more bytes. `append(b,42) {} else { return; }` adds one byte.
+If an append or indexed write traps on a value above 255, use the reported
+byte offset to find the statement and check the reported value.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.

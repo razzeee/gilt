@@ -1,6 +1,118 @@
 use gilt::{engine, syntax};
 
 #[test]
+fn rounding_depends_on_the_declared_precision() {
+    let source = "fn single(x: f32) -> f32 { 1.0 + x }
+        fn double(x: float64) -> f64
+            ensures result == x + 1.0;
+        { x + 1.0 }
+        test precision {
+            single(16777216.0) == 16777216.0 &&
+            double(16777216.0) == 16777217.0 &&
+            double(9007199254740992.0) == 9007199254740992.0 &&
+            double(9007199254740994.0) == 9007199254740996.0
+        }";
+    let report = gilt::examples(source);
+    assert_eq!(report.status, "passed", "{report:?}");
+    let faulty = source.replace("{ x + 1.0 }", "{ x }");
+    assert_eq!(gilt::examples(&faulty).diagnostics[0].code, "postcondition");
+}
+
+#[test]
+fn double_precision_operations_preserve_the_expected_bits() {
+    for (expression, bits) in [
+        ("16777216.0 + 1.0", 0x4170000010000000),
+        ("9007199254740993.0", 0x4340000000000000),
+        ("9007199254740993.0000000001", 0x4340000000000001),
+        ("9007199254740992.0 + 1.0 - 9007199254740992.0", 0),
+        ("134217729.0 * 134217729.0 - 18014398777917440.0", 0),
+        ("1.0 / 3.0", 0x3fd5555555555555),
+        ("5e-324 + 5e-324", 2),
+        ("2.2250738585072014e-308 * 0.5", 0x0008000000000000),
+        ("1e-323 / 2.0", 1),
+        ("-0e0", 0x8000000000000000),
+        ("-(1.0 - 1.0)", 0x8000000000000000),
+        ("-5e-324 / 2.0", 0x8000000000000000),
+        ("1.0 / -0.0", 0xfff0000000000000),
+        ("1e308 * 2.0", 0x7ff0000000000000),
+    ] {
+        let source = format!(
+            "fn read(x: float64) -> f64 {{ x }}
+             fn sample() -> float64 {{ read(if true {{ {expression} }} else {{ 2.0 }}) }}"
+        );
+        let mut program = syntax::parse(&source).unwrap();
+        engine::typecheck(&mut program).unwrap();
+        let actual =
+            engine::execute(&program.functions[1], &mut engine::Env::new(), &program).unwrap();
+        assert_eq!(actual, engine::Value::F64(bits), "{expression}");
+    }
+}
+
+#[test]
+fn precision_cannot_change_implicitly() {
+    for source in [
+        "fn bad(x: f32, y: f64) -> f64 { x + y }",
+        "fn bad(x: f32, y: f64) -> bool { y == x }",
+        "fn bad(x: f32, y: f64) -> f32 { if true { x } else { y } }",
+        "fn bad(x: float32) -> float64 { x }",
+        "fn read(x: f32) -> f32 { x } fn bad(y: f64) -> f32 { read(y) }",
+        "fn bad(x: f64, y: f32) -> f64 ensures result >= y; { x }",
+    ] {
+        let report = gilt::examples(source);
+        assert_eq!(report.status, "failed", "{source}");
+        let d = &report.diagnostics[0];
+        assert_eq!(d.code, "type");
+        assert!(
+            d.message.contains("f32") && d.message.contains("f64"),
+            "{d:?}"
+        );
+    }
+}
+
+#[test]
+fn double_precision_names_remain_identifiers() {
+    let source = "fn float64(f64: float64) -> float64 { f64 }
+        fn f64(float64: u8) -> u8 { float64 }
+        test float64 { float64(1.0) == 1.0 && f64(2) == 2 }";
+    let (formatted, hint) = syntax::format_with_hint(source).unwrap();
+    assert!(hint.unwrap().message.contains("`f64` for `float64`"));
+    assert!(formatted.contains("fn float64(f64: f64) -> f64"));
+    assert!(formatted.contains("fn f64(float64: u8) -> u8"));
+    assert_eq!(gilt::examples(&formatted).status, "passed");
+
+    let shadowed = "record f64 { v: bool }
+        fn flag(x: f64) -> bool { x.v }
+        fn read(x: float64) -> float64 { x }";
+    let formatted = syntax::format(shadowed).unwrap();
+    assert!(formatted.contains("fn read(x: float64) -> float64"));
+    assert_eq!(gilt::examples(&formatted).status, "passed");
+}
+
+#[test]
+fn double_precision_samples_do_not_claim_proofs_or_exports() {
+    let source = "fn read(x: f64) -> f64 { x }
+        test sample { read(5e-324) > 0.0 }";
+    let report = gilt::check(source, true);
+    assert_eq!(report.tests_passed, 1);
+    assert_eq!(report.functions[0].status, "inconclusive");
+    assert_eq!(report.diagnostics[0].code, "verification-limit");
+    let proof = gilt::symbolic::prove(source, None, "unused");
+    assert_eq!(proof.report.diagnostics[0].code, "unsupported");
+    assert!(proof.report.diagnostics[0].message.contains("f64"));
+    assert!(proof.queries.is_empty());
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    assert!(gilt::native::emit(&program).unwrap_err().contains("f64"));
+    assert!(gilt::llvm::emit(&program).unwrap_err().contains("f64"));
+    assert!(
+        gilt::web::emit(&program)
+            .unwrap_err()
+            .message
+            .contains("f64")
+    );
+}
+
+#[test]
 fn rounding_changes_the_result_of_a_concrete_contract() {
     let source = "fn read() -> f32 ensures result == 1.00000011920928955078125; {
         1.000000059604644775390626
@@ -96,7 +208,13 @@ fn classify_readings_and_compare_unordered_values() {
             read(-0.0) == 0.0 && read(-0.0) <= 0.0 && read(-0.0) >= 0.0 &&
             -read(1.0) < 0.0
         }";
-    for text in [source, &syntax::format(source).unwrap()] {
+    let double = source.replace("f32", "f64");
+    for text in [
+        source,
+        &syntax::format(source).unwrap(),
+        &double,
+        &syntax::format(&double).unwrap(),
+    ] {
         let report = gilt::examples(text);
         assert_eq!(report.status, "passed", "{report:?}");
         assert_eq!(report.tests_passed, 3);
@@ -125,6 +243,11 @@ fn decimal_errors_use_the_original_literal_span() {
         ("test bad { 1.0 == 1e0 }", "1.0", "precision"),
         ("fn bad() -> bool { 1.0 }", "1.0", "precision"),
         ("fn bad() -> f32 { -3.5e+38 }", "-3.5e+38", "overflows"),
+        (
+            "fn bad() -> f64 { -1.8e+308 }",
+            "-1.8e+308",
+            "overflows `f64`",
+        ),
         ("fn bad() -> f32 { 1e- }", "1e-", "invalid"),
         ("fn bad() -> f32 { 1 }", "1", "f32"),
     ] {

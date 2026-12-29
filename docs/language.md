@@ -16,7 +16,7 @@ spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `i8`, `i16`, `i32`, `i64`, `u8`, `u16`,
-`u32`, `u64`, `bool`, `f32`, `string`, `Option<T>` and `Result<T, E>`. A signed integer
+`u32`, `u64`, `bool`, `f32`, `f64`, `string`, `Option<T>` and `Result<T, E>`. A signed integer
 with N bits ranges from `-2^(N-1)` through `2^(N-1) - 1`. For example, `i64` holds
 -9223372036854775808 through 9223372036854775807. Production native C builds
 support signed integers and unary minus. Use `u16` for
@@ -166,7 +166,8 @@ Finish using slices before any of these operations, even when capacity suffices:
 - `reserve(b,n) { ... } else { ... }` makes room for `n` additional bytes
   without changing the length.
 - `append(b,value) { ... } else { ... }` adds one byte. As with indexed
-  writes, a value above 255 traps.
+  writes, a value above 255 traps. The diagnostic reports the value and
+  the zero-based byte offset of the statement in the source.
 - `truncate(b,n);` keeps the first `n` bytes and retains capacity. A larger
   `n` has no effect. Each later append writes its byte before the program
   can read it.
@@ -383,23 +384,30 @@ postconditions. Identifiers are ASCII. Reserved keywords and `result` cannot
 be declaration names. Line comments start with `//` outside quoted text.
 
 In pure function signatures, `f32` and `float32` denote IEEE 754 binary32.
-The formatter uses `f32` unless a declaration shadows it. A decimal literal
+`f64` and `float64` denote binary64. The formatter uses the short name
+unless a declaration shadows it. A decimal literal
 has digits on both sides of the point, an exponent such as `e-3` or `E+5`,
-or both. The compiler rounds directly to binary32, with ties to even.
+or both. The compiler rounds directly to the declared precision, with ties to even.
 A finite literal that rounds to infinity is an error. Integer literals
 retain their integer type.
 
 A parameter, return type or typed arithmetic or comparison operand supplies
 the precision, including through `if` branches. `1.0 == 1e0` alone lacks a
-precision. Each `+`, `-`, `*` and `/` rounds to the nearest binary32 value
-with ties to even. Negation reverses the sign, including on zero.
+precision. Each `+`, `-`, `*` and `/` rounds to the nearest value at that
+precision with ties to even. Mixing `f32` and `f64` is a type error.
+Negation reverses the sign, including on zero.
 Arithmetic preserves subnormal values.
 
 `1.0 / x` yields positive infinity for positive zero and negative infinity
 for negative zero. Zero divided by zero yields NaN. Both signs of zero
 compare equal. With a NaN operand, only `!=` is true, even when comparing
 a NaN with itself. Use `x.is_finite`, `x.is_infinite` and `x.is_nan` to
-classify an `f32` in a body, contract or test.
+classify an `f32` or `f64` in a body, contract or test.
+
+For `f64`, adding `1.0` to `16777216.0` gives `16777217.0`. Adding `1.0`
+to `9007199254740992.0` rounds back to `9007199254740992.0`. Use
+`gilt samples` to run these calls. Full enumeration, symbolic proofs,
+tagged payloads, recursion and exports do not support `f64`.
 
 Use `gilt samples` for concrete calls. The full input domain exceeds the
 exhaustive limit. Tagged payloads, recursive signatures, symbolic proofs

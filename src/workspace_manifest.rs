@@ -26,7 +26,7 @@ pub(crate) fn signatures(program: &syntax::Program) -> String {
             .join(",");
         let value = match f.returns {
             syntax::Type::Bool => "false",
-            syntax::Type::F32 => "0.0",
+            syntax::Type::F32 | syntax::Type::F64 => "0.0",
             syntax::Type::Option(_) => "None",
             syntax::Type::Result(syntax::Scalar::Bool, _) => "Ok(false)",
             syntax::Type::Result(..) => "Ok(0)",

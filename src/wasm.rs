@@ -44,7 +44,7 @@ fn ty(t: Type) -> u8 {
     match t {
         Type::I64 | Type::U64 => 0x7e,
         Type::I8 | Type::I16 | Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool => 0x7f,
-        Type::Int | Type::String | Type::F32 | Type::Decimal => unreachable!(),
+        Type::Int | Type::String | Type::F32 | Type::F64 | Type::Decimal => unreachable!(),
         _ => {
             if t.cases()
                 .unwrap()
@@ -234,7 +234,7 @@ impl Code<'_> {
                 }
                 out.push(if ty(t) == 0x7e { 0x7d } else { 0x6b });
             }
-            Kind::Decimal(..) => unreachable!("f32 cannot be exported"),
+            Kind::Decimal(..) => unreachable!("floats cannot be exported"),
             Kind::String(s) => {
                 constant(out, false, (strings::LITERALS + self.literals.len()) as u64);
                 constant(out, false, s.len() as u64);

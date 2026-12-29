@@ -233,7 +233,7 @@ impl Program<'_> {
             return Ok(false);
         };
         let (index, name, slice) = match &**index {
-            Expr::Offset(index, name) => (&**index, name, true),
+            Expr::Offset(index, name, _) => (&**index, name, true),
             index => match expr {
                 Expr::BufferIndex(name, _) => (index, name, false),
                 _ => return Ok(false),
@@ -254,11 +254,18 @@ impl Program<'_> {
         Ok(true)
     }
 
-    pub(super) fn checked_byte(&mut self) {
+    pub(super) fn checked_byte(&mut self, at: usize) {
         self.store("", "byte");
+        self.words.extend([CONSTANT, 255]);
         self.load("", "byte");
-        self.words.extend([CONSTANT, 256]);
-        self.check_index();
+        self.words.extend([COMPARE, LT]);
+        let valid = self.branch(IF_FALSE);
+        self.words.extend([DIAGNOSTIC, 0]);
+        self.literal(TEXT, "gilt: invalid byte ", None);
+        self.load("", "byte");
+        self.words.extend([WRITE, 0]);
+        self.literal(TEXT, &format!(" at offset {at}\n"), None);
+        self.words.extend([CONSTANT, 0, CHECK, 0, LABEL, valid]);
         self.load("", "byte");
     }
 
@@ -343,7 +350,7 @@ impl Program<'_> {
             Storage::Grow(name, value, append, yes, no) => {
                 self.expr(value, at)?;
                 if *append {
-                    self.checked_byte();
+                    self.checked_byte(at);
                     self.store(name, "item");
                     self.words.extend([CONSTANT, 1]);
                 }
