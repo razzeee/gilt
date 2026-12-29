@@ -276,6 +276,12 @@ sys.exit(code)
         self.assertIn("native sharedlib direct", audit["blocking"]["default_promotion"]["targets"])
         self.assertEqual(audit["reviewed_tests"]["check FILE --json"],
                          {"case": "check boundary.gilt --json", "ticket": "09"})
+        self.assertEqual(audit["reviewed_tests"]["test FILE --json"],
+                         {"case": "test boundary.gilt --json", "ticket": "10"})
+        for gate in audit["blocking"].values():
+            self.assertNotIn("test FILE --json", gate["production"])
+            for entry in ("test FILE --json (passing example)", "test FILE --json (repaired identity)"):
+                self.assertEqual(gate["production"][entry], "untested")
         command = "check boundary.gilt --json"
         cases[command]["installed"] = cases[command]["installed"] | {"stdout": "{}", "matches": True}
         failed = comparison.audit(cases)

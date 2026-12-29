@@ -464,17 +464,22 @@ program {
                 } else {
                     if state == 2 {
                         let field = 0;
-                        while field < 5 {
+                        let fields = 6;
+                        while field < fields {
                             if field { assert(byte(i) == 32); i = i+1; }
                             let begin = i;
                             while i < length && byte(i) >= 48 && byte(i) <= 57 { i = i+1; }
                             assert(i > begin);
                             if field == 2 || field == 3 { assert(byte(begin) != 48); }
-                            if field == 4 { assert(i == begin+1 && byte(begin) <= 49); }
+                            if field == 4 || field == 5 || field == 8 || field == 11 {
+                                assert(i == begin+1 && byte(begin) <= 49);
+                            }
+                            if field == 5 && byte(begin) == 49 { fields = 13; }
                             field = field+1;
                         }
-                        assert(i == length);
-                        state = 0;
+                        assert(i+1 < length && byte(i) == 32);
+                        state = 4;
+                        remaining = 2;
                     } else {
                         if state == 3 {
                             assert(length && length < 9 && byte(0) != 48);
@@ -600,6 +605,7 @@ program {
         let size = 0;
         lines(2) {
             let i = 0;
+            if byte(0) == 33 { i = 1; }
             start = 0;
             end = 0;
             while byte(i) != 32 { start = start*10 + (byte(i)-48); i = i+1; }
