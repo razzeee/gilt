@@ -10,8 +10,10 @@ program {
     let locations = 0;
     let locate = arg_is(3,"locate");
     let baseline = arg_is(3,"baseline");
+    let bodies = arg_is(3,"bodies");
     let review = arg_is(3,"review");
-    let contracts = arg_is(3,"contracts");
+    let declarations = arg_is(3,"declarations");
+    let contracts = declarations || arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
     let exhaustive = arg_is(3,"exhaustive") || arg_is(3,"tests");
     let samples = arg_is(3,"samples") || exhaustive;
@@ -29,7 +31,7 @@ program {
     let needed[];
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
-    let check = arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
+    let check = bodies || arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
     assert(ordered || js || direct || object || baseline || check || samples || diagnose || locate || review || summary);
     let budget = arg(5);
     let size = 0;
@@ -692,6 +694,29 @@ program {
             pos = close[pos]+1;
         }
         assert(total || check || arg_is(3,"locations"));
+        if bodies {
+            let f = 0;
+            while f < total {
+                let id = entry[f];
+                let label = header_at[id]+1;
+                let p = text[label];
+                while p < text[label+1] { emit(byte(p)); p = p+1; }
+                let b = body_at[id];
+                assert(close[b] > b+1);
+                emit(32); write(first[b+1]); emit(32); write(last[close[b]-1]);
+                let i = pre_at[id];
+                while i < close[b] {
+                    if word[i] >= names && word[i] < names+tokens && word[i+1] == 40 {
+                        let dep = functions[word[i]-names];
+                        if dep { emit(32); write(ordinal[dep-1]); }
+                    }
+                    i = i+1;
+                }
+                emit(10);
+                f = f+1;
+            }
+            seq = 0;
+        }
         let framed = total > 1;
         let next = 0;
         let resolved = 0;
@@ -728,7 +753,8 @@ program {
                 }
                 print("");
             }
-            if format || (contracts && test == 0) {
+            let contract = contracts && test == 0 && (arg(4) == 0 || first[header] < arg(4));
+            if format || contract {
                 if format {
                     if id > 0 { print(""); }
                     if test { write("test "); } else { write("fn "); }
@@ -969,14 +995,14 @@ program {
             let clause = 0;
             let at = pre;
             while clause <= before + after {
-                let display = format || (contracts && test == 0);
+                let display = format || contract;
                 let body = clause == before;
                 if display { body = clause == before+after; }
                 let spec = body == 0;
                 let condition = clause < before;
                 let lo = at + 1;
                 let hi = lo;
-                if contracts && test == 0 && clause == before {
+                if contract && clause == before {
                     write("],"); emit(34); write("ensures"); emit(34); write(":[");
                 }
                 if display && body && tail {
@@ -1050,6 +1076,7 @@ program {
                     if js || (native && labels && condition) { write("if(!("); }
                 }
                 let nodes = 1;
+                if declarations && body { nodes = 0; }
                 let self_call = 0;
                 left[0] = lo;
                 right[0] = hi;
@@ -1061,7 +1088,11 @@ program {
                 while n < nodes {
                     let a = left[n];
                     let b = right[n];
-                    if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" invalid expression"); }
+                    if diagnose {
+                        write(first[a]); write(" ");
+                        if a >= b && arg_is(3,"workspace") { write(last[a]); print(" expected expression"); }
+                        else { write(last[b-1]); print(" invalid expression"); }
+                    }
                     assert(a < b);
                     while word[a] == 40 && close[a] == b - 1 {
                         a = a + 1;
@@ -1301,7 +1332,7 @@ program {
                     n = n+1;
                 }
                 parent[0] = nodes;
-                if tail && body { assert(self_call > 0); }
+                if tail && body && declarations == 0 { assert(self_call > 0); }
                 while n > 0 {
                     n = n-1;
                     if diagnose {
@@ -1651,7 +1682,7 @@ program {
                         write("))");
                     } else { write("dummy"); }
                 }
-                if format || (contracts && test == 0 && spec) {
+                if format || (contract && spec) {
                     n = 0;
                     cursor[0] = 0;
                     while n < nodes {

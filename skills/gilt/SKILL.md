@@ -1210,6 +1210,13 @@ first `verified` candidate. It keeps up to 16 failed inputs for this command.
 full proof against the baseline and passing tests can verify a candidate.
 Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
+The standalone `gilt-driver preview` supports static checks only. Add
+`--workspace modules.json` to check imports. Use the reviewed JSON baseline
+for the edited file. `affected_modules` lists the file and its direct and
+transitive importers. Each attempt reports a fresh `workspace` check and
+leaves the files untouched. An invalid attempt sets exit 1 even when a
+later body passes.
+
 ## Choose the check
 
 For dynamic storage in the Cargo compiler's ordinary native runtime, declare
