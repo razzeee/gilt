@@ -8,11 +8,14 @@
 #define GILT_STREAM_OUTPUT
 #include <signal.h>
 #endif
-#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ)
+#if defined(GILT_STREAM_FILE_CREATE) || defined(GILT_STREAM_FILE_REPLACE)
+#define GILT_FILE_OUTPUT
+#endif
+#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT)
 #include <fcntl.h>
 #endif
 typedef uint64_t U;
-#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ)
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT)
 #include <unistd.h>
 typedef struct {
     U t_count,t_offset;
@@ -20,6 +23,7 @@ typedef struct {
     U t_scalars,t_invalid_data,t_truncated;
 #endif
     U t_open,t_missing,t_read,t_write,t_flush,t_close,t_closed,t_stdin,t_stdout,t_stderr;
+    U t_commit,t_exists,t_uncertain,t_published;
     U t_ok,t_eof,t_interrupted,t_permission_denied,t_timeout,t_host_error,t_size_limit,t_zero_progress;
 } Transfer;
 static Transfer stream_failure(Transfer result) {
@@ -161,6 +165,62 @@ malformed:
 #endif
 static char **args;
 static U nargs;
+#ifdef GILT_FILE_OUTPUT
+static Transfer file_failure(Transfer result) {
+    if(errno==ENOENT || errno==ENOTDIR) result.t_missing=1;
+    else if(errno==EEXIST) result.t_exists=1;
+    else return stream_failure(result);
+    return result;
+}
+static Transfer publish_file(const char *path,char *stage,int dir,uint8_t *data,U size,int replace) {
+    int fd=mkstemp(stage);
+    if(fd<0) return file_failure((Transfer){.t_open=1});
+    Transfer result=transfer_bytes((Transfer){.t_write=1},fd,data,size);
+    if(result.t_ok && fsync(fd))
+        result=stream_failure((Transfer){.t_flush=1,.t_count=size,.t_offset=size});
+    if(close(fd) && result.t_ok)
+        result=stream_failure((Transfer){.t_close=1,.t_count=size,.t_offset=size});
+    if(!result.t_ok) {
+        unlink(stage);
+        return result;
+    }
+    Transfer commit={.t_commit=1,.t_count=size,.t_offset=size};
+    if(replace?rename(stage,path):link(stage,path)) {
+        commit.t_uncertain=replace && errno==EIO;
+        result=file_failure(commit);
+        unlink(stage);
+        return result;
+    }
+    commit.t_published=1;
+    if((!replace && unlink(stage)) || fsync(dir)) {
+        commit.t_uncertain=1;
+        return stream_failure(commit);
+    }
+    result.t_published=1;
+    return result;
+}
+static Transfer file_output(U index,uint8_t *data,U capacity,U size,int replace) {
+    if(size>capacity) return (Transfer){.t_write=1,.t_size_limit=1};
+    if(index>=nargs || !*args[index]) return (Transfer){.t_open=1,.t_missing=1};
+    const char *path=args[index], *slash=strrchr(path,'/');
+    size_t prefix=slash?(size_t)(slash-path)+1:0;
+    char *stage=malloc(prefix+sizeof ".gilt-XXXXXX");
+    if(!stage) return (Transfer){.t_open=1,.t_host_error=1};
+    memcpy(stage,path,prefix);
+    stage[prefix]=0;
+    int dir=open(prefix?stage:".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    Transfer result;
+    if(dir<0) result=file_failure((Transfer){.t_open=1});
+    else {
+        strcpy(stage+prefix,path[prefix]=='.'?"gilt-XXXXXX":".gilt-XXXXXX");
+        result=publish_file(path,stage,dir,data,size,replace);
+        if(close(dir) && result.t_ok)
+            result=stream_failure((Transfer){.t_close=1,.t_uncertain=1,.t_published=1,.t_count=size,.t_offset=size});
+    }
+    free(stage);
+    return result;
+}
+#endif
 #ifdef GILT_STREAM_FILE_READ
 #include <sys/stat.h>
 static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
@@ -1141,6 +1201,8 @@ int main(int argc,char **argv) {
     if(path || script) {
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");
+#elif defined(GILT_FILE_OUTPUT)
+        trace_error("task tracing does not support file output");
 #elif defined(GILT_FILES) || defined(GILT_DOCUMENT) || defined(GILT_STREAM_FILE_READ)
         trace_error("task tracing does not support file input");
 #elif defined(GILT_LIST_IO)
