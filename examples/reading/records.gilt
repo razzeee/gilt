@@ -1,0 +1,3 @@
+json config = { limit: u64 };
+json reading = { label: string(32), value: u64 };
+json report = { accepted: bool, label: string(32), value: u64 };
