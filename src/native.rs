@@ -244,18 +244,11 @@ pub(crate) fn check_integers(program: &Program, operation: &str) -> Result<(), c
 }
 
 pub(crate) fn check_library(program: &Program, operation: &str) -> Result<(), crate::Diagnostic> {
-    program.check_integer_widths(
-        operation,
-        &[
-            Type::U16,
-            Type::U32,
-            Type::I8,
-            Type::I16,
-            Type::I32,
-            Type::I64,
-        ],
-        true,
-    )
+    program.check_integer_widths(operation, Type::ADDITIONAL_WIDTHS, true)
+}
+
+fn export_error(d: crate::Diagnostic) -> String {
+    format!("{} at bytes {}..{}", d.message, d.start, d.end)
 }
 
 fn functions(program: &Program, mut c: String) -> Result<String, String> {
@@ -263,17 +256,19 @@ fn functions(program: &Program, mut c: String) -> Result<String, String> {
         && let Kind::Convert(to, _, input) = &expr.kind
     {
         return Err(format!(
-            "unsupported native conversion from `{}` to `{to}`",
-            input.ty.unwrap()
+            "unsupported native conversion from `{}` to `{to}` at bytes {}..{}",
+            input.ty.unwrap(),
+            expr.start,
+            expr.end
         ));
     }
     program
         .require_builtin_types("native export")
         .and_then(|_| check_library(program, "native export"))
-        .map_err(|d| d.message)?;
+        .map_err(export_error)?;
     let _emit = profile::span("native.emit");
     c.push_str(include_str!("native_arithmetic.c"));
-    if program.first_f32.is_some() || program.first_f64.is_some() {
+    if program.uses_floats() {
         c.push_str(include_str!("native_float.c"));
     }
     for (i, f) in program.functions.iter().enumerate() {
@@ -357,7 +352,7 @@ pub fn emit_library(program: &Program) -> Result<(String, String), String> {
         c.push_str(&header);
         c.push_str(include_str!("native_strings.c"));
     }
-    let floats = program.first_f32.is_some() || program.first_f64.is_some();
+    let floats = program.uses_floats();
     if floats {
         c.push_str("#include <xmmintrin.h>\n");
     }
@@ -421,7 +416,7 @@ pub fn emit_library(program: &Program) -> Result<(String, String), String> {
 pub fn emit(program: &Program) -> Result<String, String> {
     program
         .reject_strings("native export")
-        .map_err(|d| d.message)?;
+        .map_err(export_error)?;
     let mut c = functions(
         program,
         String::from(
@@ -429,7 +424,7 @@ pub fn emit(program: &Program) -> Result<String, String> {
         ),
     )?;
     c.push_str(include_str!("native_io.c"));
-    if program.first_f32.is_some() || program.first_f64.is_some() {
+    if program.uses_floats() {
         c.push_str(include_str!("native_float_io.c"));
     }
     c.push_str("int main(void) { __int128 f; while(number(&f,0,UINT64_MAX)) { __int128 result; switch(f) {\n");

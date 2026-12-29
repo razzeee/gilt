@@ -1159,14 +1159,7 @@ fn prove_cached(
         return run;
     }
     if let Some(options) = &build {
-        let widths = &[
-            Type::U16,
-            Type::U32,
-            Type::I8,
-            Type::I16,
-            Type::I32,
-            Type::I64,
-        ];
+        let widths = Type::ADDITIONAL_WIDTHS;
         let integers =
             |operation, conversions| program.check_integer_support(operation, widths, conversions);
         let support = match options.target {

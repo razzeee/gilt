@@ -164,7 +164,7 @@ impl Contract {
             (&function.ensures, &self.ensures),
         ] {
             for (index, clause) in clauses.iter().enumerate() {
-                if expected.get(index) != Some(&clause.to_string()) {
+                if expected.get(index) != Some(&clause.reviewed()) {
                     return clause.start..clause.end;
                 }
             }
@@ -346,8 +346,8 @@ pub fn snapshot(program: &Program) -> Baseline {
                             .collect(),
                         returns: reviewed_name(program, f.returns, &layouts),
                         layouts,
-                        requires: f.requires.iter().map(ToString::to_string).collect(),
-                        ensures: f.ensures.iter().map(ToString::to_string).collect(),
+                        requires: f.requires.iter().map(|e| e.reviewed()).collect(),
+                        ensures: f.ensures.iter().map(|e| e.reviewed()).collect(),
                         decreases: f.decreases.clone(),
                     },
                 )
@@ -450,7 +450,7 @@ fn definitions(
                 tail.call.end,
             ));
         }
-        let body = function.body.to_string();
+        let body = function.body.reviewed();
         if reviewed.is_some_and(|expected| expected.get(name) != Some(&body)) {
             return Err(Diagnostic::new(
                 "dependency-changed",

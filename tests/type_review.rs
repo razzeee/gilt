@@ -10,6 +10,27 @@ fn runtime_review_rejects_an_increased_array_bound() {
 }
 
 #[test]
+fn reviewed_conversions_ignore_unrelated_type_names() {
+    let original = "fn f(x: u8) -> u8 ensures convert<uint16>(x) == x; { x }";
+    let review =
+        serde_json::to_string(&baseline::snapshot(&syntax::parse(original).unwrap())).unwrap();
+    for source in [
+        original.to_owned(),
+        format!("record u16 {{ v: bool }} {original}"),
+    ] {
+        let formatted = syntax::format(&source).unwrap();
+        for candidate in [&source, &formatted] {
+            baseline::compare(&syntax::parse(candidate).unwrap(), &review).unwrap();
+        }
+        let changed = syntax::parse(&source.replace("uint16", "uint32")).unwrap();
+        assert_eq!(
+            baseline::compare(&changed, &review).unwrap_err().code,
+            "contract-changed"
+        );
+    }
+}
+
+#[test]
 fn legacy_reviews_keep_the_same_json() {
     let source = include_str!("../examples/transfer.proof");
     let expected = include_str!("../examples/transfer.contracts.json");
