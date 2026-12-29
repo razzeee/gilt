@@ -326,6 +326,21 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
+Restore the finite guard and review the contract before building:
+
+```sh
+gilt baseline threshold.gilt --out threshold.json
+gilt build threshold.gilt --baseline threshold.json --backend c --out app
+printf '%s\n' '0 {"type":"f32","bits":"0x4b800000"}' \
+  '0 {"type":"f32","bits":"0x4b800001"}' | app/program
+```
+
+Function `0` returns `0` at the threshold and `1` at the next larger
+binary32 value. The native runner uses compact JSON for floating-point
+arguments and results. Write eight lowercase hex digits for `f32` and
+sixteen for `f64`. This preserves negative zero and both infinities.
+Compare NaNs by classification.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:
