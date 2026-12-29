@@ -299,9 +299,9 @@ Set `GILT_SPECIALIZATION_LIMIT` to 1 through 256 to bound each expansion
 pass. The compiler reports the chain that crosses the limit. Both passes
 together can create at most 256 instances.
 
-Write `u8`, `u64` and `bool` in pure signatures. Both compilers accept `byte`
-and `uint8` for `u8` and `uint64` for `u64`. The production compiler also
-accepts `u16` and `u32` with aliases `uint16` and `uint32`. Run
+Both compilers accept `bool`, `u8`, `u16` and `u64` in scalar signatures.
+Use `byte` or `uint8` for `u8`, `uint16` for `u16` and `uint64` for `u64`.
+The production compiler also accepts `u32` and `uint32`. Run
 `gilt fmt` to restore the short names. It keeps the alias when a record or
 enum has the short name. Contract snapshots keep the alias when a layout
 in the same review would otherwise have the same name. `boolean` is an identifier.
@@ -317,7 +317,9 @@ conversions. Use JavaScript `Number` through 32 bits and `BigInt` for 64
 bits. Fractional and out-of-range arguments throw `TypeError`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
-`length <= 255` for a `u16` input. A negative signed input also needs a
+`length <= 255` for a `u16` input. The standalone compiler supports this
+conversion in function bodies. Run `second/gilt check packet.gilt` to check
+all 65,536 lengths before a direct build. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
 Conversions check the destination range in contracts too. Production native
@@ -364,6 +366,16 @@ borrowed during the call. On success, release each owned string result
 with `gilt_utf8_release(&result)`. Status 1 includes malformed UTF-8,
 2 means allocation failure or the 1 MiB call limit, and 3 includes a
 slice outside the string. Failures leave the output unchanged.
+
+Web builds exchange JavaScript strings without normalization and reject
+lone surrogates. Pass scalar offsets and counts as `BigInt`. Concatenation
+and slice results share a 1 MiB UTF-8 budget per exported call, including
+nested calls. Exceeding it throws `RangeError`.
+
+For Wasm strings, write UTF-8 into the first 1 MiB of exported `memory`.
+Pass an `i32` offset and byte length. Read the returned `[offset, length]`
+before calling `gilt_release(offset)` once. Up to eight results stay live.
+Invalid ranges, malformed UTF-8 and exhaustion trap.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
