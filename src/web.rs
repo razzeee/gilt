@@ -339,12 +339,20 @@ impl<'a> ViewTokens<'a> {
         }
     }
 
-    fn field(&mut self, kind: &str) -> Result<&'a str, String> {
+    fn field(
+        &mut self,
+        kind: &str,
+        duplicate: impl FnOnce(&'a str) -> bool,
+    ) -> Result<&'a str, String> {
         if let Some(field) = self.next()
             && field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && self.next() == Some(":")
         {
-            return Ok(field);
+            if duplicate(field) {
+                return Err(format!("duplicate {kind} field `{field}`"));
+            }
+            if self.next() == Some(":") {
+                return Ok(field);
+            }
         }
         Err(format!("expected {kind} field and `:`"))
     }
@@ -532,7 +540,7 @@ fn json_fields(it: &mut ViewTokens<'_>, depth: usize) -> Result<JsonFields, Stri
     }
     let mut fields = std::collections::BTreeMap::new();
     loop {
-        let field = it.field("json")?;
+        let field = it.field("json", |name| fields.contains_key(name))?;
         let optional = it.next_if_eq("optional").is_some();
         let nullable = it.next_if_eq("nullable").is_some();
         let Some(ty @ ("string" | "bool" | "u8" | "u64" | "list")) = it.next() else {
@@ -565,9 +573,7 @@ fn json_fields(it: &mut ViewTokens<'_>, depth: usize) -> Result<JsonFields, Stri
                 return Err("expected `)`".to_owned());
             }
         }
-        if fields.insert(field.to_owned(), schema).is_some() {
-            return Err(format!("duplicate json field `{field}`"));
-        }
+        fields.insert(field.to_owned(), schema);
         if it.end_record(field)? {
             break;
         }
@@ -702,10 +708,7 @@ fn form_binding(
     let mut events = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     loop {
-        let field = it.field("view")?;
-        if !seen.insert(field) {
-            return Err(format!("duplicate view field `{field}`"));
-        }
+        let field = it.field("view", |name| !seen.insert(name))?;
         match it.next() {
             Some(property @ ("value" | "disabled" | "text" | "status")) if events.is_empty() => {
                 fields.push(serde_json::json!([field, property]));

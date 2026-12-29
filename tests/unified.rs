@@ -151,9 +151,11 @@ fn browser_review_preserves_response_shapes_and_transition_contracts() {
     for (invalid, token) in [
         ("json page = { id: number };", "number"),
         ("json first = { ok: bool };\njson page = { id: @ };", "@"),
+        ("json page = { id: u64, id: string(8) };", "id"),
+        ("view show = { title: text, title: status };", "title"),
     ] {
         fs::write(dir.join("view.gilt"), invalid).unwrap();
-        let start = invalid.find(token).unwrap();
+        let start = invalid.rfind(token).unwrap();
         let end = start + token.len();
         let mut args = vec![
             "baseline",
