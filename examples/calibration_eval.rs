@@ -29,8 +29,15 @@ fn main() {
                     Type::Bool => Value::Bool(value.parse().unwrap()),
                     Type::U64 | Type::U8 => Value::Number(value.parse::<u64>().unwrap().into()),
                     Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
                     | Type::U16
                     | Type::U32
+                    | Type::String
+                    | Type::F32
+                    | Type::F64
+                    | Type::Decimal
                     | Type::Int
                     | Type::Option(_)
                     | Type::Result(..)
