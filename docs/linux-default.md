@@ -29,9 +29,11 @@ python3 scripts/release_inventory.py --check release-inventory.json
 
 The inventory records the checkout commit and compares the production
 source files, build inputs, bundled skill and language reference with
-`6f6d379d`. A scripts-only commit can reuse the same source identity.
-Generate a new inventory for that commit. The check rejects a report
-from another checkout revision or a change to the production inputs.
+`0ac474e2e887d0a514b9ea6674cb14601cf0856d`. Only the bundled skill
+changed among these inputs since `6f6d379d`. A scripts-only commit can
+reuse the same source identity. Generate a new inventory for that commit.
+The check rejects a report from another checkout revision or a change
+to the production inputs.
 
 Each command, target and rejection has an unchanged, revised, new or
 superseded expectation. Superseded rows point to their replacements.
@@ -54,12 +56,40 @@ module. The Node caller checks all eight signed and unsigned identities,
 including invalid inputs. It expects `Number` through 32 bits and `BigInt`
 at 64 bits.
 
-The relocated compiler currently rejects signed integers and `u32` at the
-first `i8` declaration. The report keeps the build diagnostics and marks
-the caller as skipped. A separate `diagnostic` build runs the caller with
-`--subset` for `u8`, `u16` and `u64`. That result cannot satisfy either
-inventory row. The runner must record which backend built each stage.
-The decision remains NO SWITCH.
+Production records `es-module` in the web artifact's `abi` field and
+prints a JSON build summary. The installed standalone driver records
+`gilt-js-v2` and prints a human-readable report by default. The script
+checks the installed format. Matching Node results establish agreement
+on the tested calls only. The manifests and build reports still differ.
+
+Keep earlier reports that rejected the first `i8` declaration and skipped
+the caller. The separate `diagnostic` build runs the caller with `--subset`
+for `u8`, `u16` and `u64`. It cannot satisfy either inventory row.
+The runner must record which backend built each stage.
+
+### Check standalone web restrictions
+
+For `i8`, `i16`, `i32`, `i64` and `u32`, export a function that returns
+a scalar parameter directly. Contracts can compare two parameters for
+equality. An `ensures` clause can also compare `result` with a parameter.
+Call the export from JavaScript. Check failures with `--json` and verify
+that none publishes new output or changes an existing build:
+
+- Test each restriction separately: safe arithmetic such as `x + 0`,
+  a checked conversion, a call from gilt, a non-equality clause such as
+  `ensures result <= x;` and a result-only clause such as
+  `ensures result == result;`. Require a passing source proof followed
+  by web target rejection in each case.
+- Use an unsupported tagged payload such as `Option<i32>`. Require
+  source rejection at the payload type.
+- Negate an unrestricted `i8`. Require proof failure with `x = -128`.
+  Separately, change a contract against the fixed baseline and require
+  proof failure for the contract change.
+
+These standalone restrictions leave the production expectations intact.
+Require checked integer conversions on native C, web and Wasm. Build a
+`u32` identity for native and web separately. Both builds must pass.
+The combined native and web build must reject it at `u32`.
 
 ### Compare the combined byte build
 
