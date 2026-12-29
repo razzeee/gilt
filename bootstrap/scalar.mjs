@@ -16,3 +16,27 @@ function calc(op, max, x, y) {
     if (max) check(result, max);
     return result;
 }
+
+function expose(fn, inputs, left, right) {
+    function usesNumber(max) {
+        return max === 255n || max === 65535n;
+    }
+
+    function input(x, max, other) {
+        if (other) {
+            if (!Array.isArray(x) || x.length !== 2) throw new RangeError("expected a tagged pair");
+            const tag = x[0];
+            return [tag, input(x[1], tag ? other : max)];
+        }
+        if (!usesNumber(max)) return x;
+        if (!Number.isSafeInteger(x)) throw new RangeError("expected an integer");
+        return BigInt(x);
+    }
+    return (...args) => {
+        if (args.length !== inputs.length) throw new RangeError("wrong argument count");
+        const result = fn(...args.map((x, i) => input(x, ...inputs[i])));
+        if (!right) return usesNumber(left) ? Number(result) : result;
+        const [tag, value] = result;
+        return [tag, usesNumber(tag ? right : left) ? Number(value) : value];
+    };
+}
