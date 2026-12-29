@@ -700,8 +700,8 @@ Both encoders write compact JSON in sorted field order. The example prints
 `{"active":true,"id":"9007199254740993","rank":2,"title":"東"}`.
 Input and output each have a 1048576-byte UTF-8 limit.
 
-When the web encoder rejects an unknown key longer than 64 UTF-16 code
-units, its error path has the form `$[@index#tag]`. Use
+When the web encoder rejects an unknown string key, its error path has
+the form `$[@index#tag]`. Use
 `Reflect.ownKeys(record)[index]` to find the key. The eight hex digits
 help distinguish keys at the same index across records. Tags can collide.
 
@@ -760,14 +760,18 @@ and read `rows[i].field_title` for each index below that count. Item type
 names join the decoder and list field names with underscores. Choose distinct
 names so two paths never produce the same type name. List storage belongs
 to the decoded page. Call `gilt_json_release_decodePage(&page)` once after
-the last use. Native decoding limits list allocations to 64 MiB per input.
+the last use. Both decoders enforce a 64 MiB list budget per input.
+Each nonempty list uses 16 bytes plus 48 bytes per declared field per
+reserved row. Capacity starts at one and doubles up to the list bound.
+Missing fields count toward this budget. Native field names can use at
+most 253 bytes.
 
 Limits range from 1 through 1048576. A declaration can nest up to four
 lists. The decoder accepts at most 1048576 UTF-8 bytes, including whitespace.
 On failure, inspect the `TypeError` fields `path`, `expected` and `reason`.
 For example, a second result with a three-scalar title fails at
 `$.results[1].title` with `string` and `scalar limit exceeded`.
-For an unknown key longer than 64 UTF-16 code units, the path gives the
+For any unknown key, the path gives the
 key's position in the input. For example, `$.results[0][@27:94]` identifies
 the quoted key at `input.slice(27, 94)`.
 

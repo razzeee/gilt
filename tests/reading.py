@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
@@ -45,17 +46,26 @@ class Reading(unittest.TestCase):
         self.assertFalse((build / "io").exists())
         self.assertFalse((build / "run.py").exists())
 
+    @contextmanager
+    def mutation(self, file, old, new):
+        path = self.app / file
+        source = path.read_text()
+        self.assertIn(old, source)
+        try:
+            path.write_text(source.replace(old, new))
+            yield
+        finally:
+            path.write_text(source)
+
     def test_review(self):
         for file, old, new in [
             ("records.gilt", "string(32)", "string(33)"),
             ("io.gilt", "data,64", "data,65"),
             ("io.gilt", "file.replace", "file.create"),
+            ("adapter.c", "gilt_json_release_config(&config)", "gilt_utf8_release(&config.storage)"),
         ]:
-            path = self.app / file
-            source = path.read_text()
-            path.write_text(source.replace(old, new))
-            self.reject_build(old)
-            path.write_text(source)
+            with self.mutation(file, old, new):
+                self.reject_build(old)
 
     def test_web_review(self):
         for file, old, new in [
@@ -63,15 +73,11 @@ class Reading(unittest.TestCase):
             ("browser.mjs", "512", "513"),
             ("policy.gilt", "{ value <= limit }", "{ value < limit }"),
         ]:
-            path = self.app / file
-            source = path.read_text()
-            self.assertIn(old, source)
-            path.write_text(source.replace(old, new))
-            out = self.root / file
-            run = subprocess.run(["sh", self.app / "build-web.sh", out], capture_output=True)
-            self.assertNotEqual(run.returncode, 0)
-            self.assertFalse(out.exists())
-            path.write_text(source)
+            with self.mutation(file, old, new):
+                out = self.root / file
+                run = subprocess.run(["sh", self.app / "build-web.sh", out], capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertFalse(out.exists())
 
     def test_file_requires_native(self):
         gilt = os.environ["GILT"]
@@ -148,6 +154,7 @@ class Reading(unittest.TestCase):
                     } catch (error) {
                         if (!(error instanceof TypeError)) throw error;
                         console.error(error.message);
+                        if (error.cause) console.error(error.cause.message, error.cause.path);
                         process.exitCode = 2;
                     }
                 """, config],
@@ -156,6 +163,7 @@ class Reading(unittest.TestCase):
             if reason:
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(reason, run.stderr)
+                self.assertNotIn(b"privateAccount", run.stderr)
                 self.assertEqual(run.stdout, b"")
             else:
                 self.assertEqual(run.returncode, 0, run.stderr)
@@ -178,6 +186,8 @@ class Reading(unittest.TestCase):
             self.assertEqual(report.read_bytes(), accepted)
             self.assertEqual(list(report.parent.iterdir()), [report])
 
+        config.write_bytes(b'{"privateAccount":1}')
+        browser(server.body, b"$[@1:17]")
         config.write_bytes(b'{"limit":1}')
         retained(b"Invalid configuration")
         browser(server.body, b"Invalid configuration")

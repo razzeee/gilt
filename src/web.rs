@@ -561,7 +561,11 @@ impl ViewModule<'_> {
     }
 }
 
-fn json_fields(it: &mut ViewTokens<'_>, depth: usize) -> Result<JsonFields, String> {
+fn json_fields(
+    it: &mut ViewTokens<'_>,
+    depth: usize,
+    native_path: Option<&str>,
+) -> Result<JsonFields, String> {
     if depth > 4 {
         return Err("at most four nested lists".to_owned());
     }
@@ -570,6 +574,15 @@ fn json_fields(it: &mut ViewTokens<'_>, depth: usize) -> Result<JsonFields, Stri
     }
     let mut fields = std::collections::BTreeMap::new();
     loop {
+        if let Some(path) = native_path
+            && let Some(key) = it.peek()
+            && key.len() > 253
+        {
+            it.next();
+            return Err(format!(
+                "{path}.{key}: native JSON field names must fit in 253 bytes"
+            ));
+        }
         let field = it.field("json", |name| fields.contains_key(name))?;
         let optional = it.next_if_eq("optional").is_some();
         let nullable = it.next_if_eq("nullable").is_some();
@@ -597,7 +610,8 @@ fn json_fields(it: &mut ViewTokens<'_>, depth: usize) -> Result<JsonFields, Stri
                 if it.next() != Some(",") {
                     return Err("expected `,` before list record".to_owned());
                 }
-                schema.fields = Some(json_fields(it, depth + 1)?);
+                let path = native_path.map(|parent| format!("{parent}.{field}"));
+                schema.fields = Some(json_fields(it, depth + 1, path.as_deref())?);
             }
             if it.next() != Some(")") {
                 return Err("expected `)`".to_owned());
@@ -703,7 +717,7 @@ fn declarations<'a>(
             if target == BindingTarget::Mixed {
                 return Err("json bindings require web only".to_owned());
             }
-            let schema = json_fields(it, 0)?;
+            let schema = json_fields(it, 0, (target == BindingTarget::NativeJson).then_some(name))?;
             if it.next() != Some(";") {
                 return Err("expected `;` after json record".to_owned());
             }
