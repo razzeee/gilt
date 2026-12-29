@@ -1276,7 +1276,7 @@ program {
                 } else {
                     write("web build failed");
                     if arg_is(1,"exports") {
-                        write(": unsupported web interface or body. Use bool, u8, u16 or u64. Option and Result payloads must be bool, u8 or u64");
+                        write(": unsupported web interface or body. Use bool, u8, u16 or u64 for general expressions. Option and Result payloads must be bool, u8 or u64");
                     }
                 }
             } else { if arg_is(1,"startup") { write("native startup failed"); }

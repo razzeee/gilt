@@ -1887,14 +1887,33 @@ JS
 ```
 
 The caller prints `true` and `false`. The driver uses `gilt-js-v2` for
-arguments and return values. Use a Boolean for `bool`, a Number for `u8`
-or `u16` and a BigInt for `u64`. The aliases `byte`, `uint8`, `uint16`
-and `uint64` follow the same rules. The installed driver accepts `Option`
+arguments and return values. Use a Boolean for `bool`, a Number for
+integers through 32 bits and a BigInt for 64-bit integers. Type aliases
+follow the same rules. The installed driver accepts `Option`
 and `Result` pairs with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
 The driver proves the source and runs the module's named examples in Node
 before publishing `program.mjs` and `build.json` together. The report
 records startup separately. The caller above runs after publication, so
 `execution` and `translation_validation` remain `not-run`.
+
+For signed integers and `u32`, the installed web driver accepts scalar
+functions that return a parameter directly. Each optional contract must
+compare parameters for equality or compare `result` with a parameter.
+Call these functions from JavaScript. Calls in gilt, arithmetic and
+conversions on these types require a different backend. Review the
+signatures and contracts in `scripts/release_integers.gilt`. Keep that
+file fixed and build a working copy:
+
+```sh
+cp scripts/release_integers.gilt candidate.gilt
+second/gilt-driver build candidate.gilt --baseline scripts/release_integers.gilt --target web --out integers
+node --input-type=module <<'JS'
+import {id_i32, id_u32, id_i64} from './integers/program.mjs';
+console.log(id_i32(-2147483648), id_u32(4294967295), id_i64(-1n));
+JS
+```
+
+The caller prints `-2147483648 4294967295 -1n`.
 
 For Wasm, put `clang` with Wasm multivalue support, `wasm-ld` and Node.js
 on `PATH`. Both compilers reject functions with `requires` and exports
