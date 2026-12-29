@@ -62,7 +62,7 @@ It decodes [counterexamples for interpreter replay](language.md#symbolic-prove).
 | Target | Representation and cost |
 | --- | --- |
 | Native C | A pair of `uint64_t` fields passed by value. The runner reads and prints two decimal fields separated by a space. Booleans use 0 and 1. |
-| JavaScript | `[tag, payload]` with a numeric tag. Use a boolean or BigInt payload. `None` is `[0, 0n]`. |
+| JavaScript | `[tag, payload]` with a numeric tag. Use a boolean for flags, Number through 32 bits and BigInt for 64 bits. `None` is `[0, 0n]`. |
 | WebAssembly | An `i32` tag and one payload slot as parameters or [multiple results](https://webassembly.github.io/spec/core/syntax/types.html). The slot is `i64` if either case needs it, otherwise `i32`. Narrower values are zero-extended. |
 
 Use tag 0 for `None` or `Ok` and 1 for `Some` or `Err`. Encode an empty

@@ -57,11 +57,11 @@ fn conversion_checks_signed_bounds_and_rejects_nonintegers() {
 }
 
 #[test]
-fn conversion_rejects_export_even_with_supported_signature_types() {
+fn unsupported_targets_reject_conversion_even_with_supported_signature_types() {
     let source = "fn narrow(x: u64) -> u8 { convert<u8>(x) }";
     let mut program = crate::syntax::parse(source).unwrap();
     engine::typecheck(&mut program).unwrap();
-    let error = crate::web::emit(&program).unwrap_err();
+    let error = program.reject_uncompiled_integers("export").unwrap_err();
     assert_eq!(error.code, "unsupported");
     assert_eq!(&source[error.start..error.end], "convert<u8>(x)");
 }

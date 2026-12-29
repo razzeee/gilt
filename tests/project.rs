@@ -699,7 +699,7 @@ fn protocol_field_rejects_u32_codegen_at_first_use() {
     let source = "fn field(x: uint32) -> u32 { x }";
     fs::write(dir.join("field.gilt"), source).unwrap();
     run(dir, "baseline field.gilt --out reviewed.json", 0);
-    for target in ["native", "web", "wasm"] {
+    for target in ["native", "wasm"] {
         let report: Value = serde_json::from_str(&run(
             dir,
             &format!("build field.gilt --baseline reviewed.json --target {target} --out app"),
@@ -999,7 +999,6 @@ fn signed_temperature_rejects_unsupported_targets() {
         .unwrap();
         for args in [
             "build read.gilt --baseline reviewed.gilt --target native --backend direct --out app",
-            "build read.gilt --baseline reviewed.gilt --target web --out app",
             "build read.gilt --baseline reviewed.gilt --target wasm --out app",
         ] {
             let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
@@ -1202,14 +1201,14 @@ fn packet_length_native_c_identifies_the_first_unsupported_width() {
 }
 
 #[test]
-fn packet_length_proof_does_not_enable_web_exports() {
+fn packet_length_proof_does_not_enable_wasm_exports() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
     fs::write(dir.join("size.gilt"), "fn size(x: uint16) -> u16 { x }").unwrap();
     run(dir, "baseline size.gilt --out reviewed.json", 0);
     let report: Value = serde_json::from_str(&run(
         dir,
-        "build size.gilt --baseline reviewed.json --target web --out app",
+        "build size.gilt --baseline reviewed.json --target wasm --out app",
         1,
     ))
     .unwrap();

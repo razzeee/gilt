@@ -91,8 +91,7 @@ def call(a,row):
     if a=='elm': return f'decide ({tag} {epoch}) {ticket} {flag(retry)}'
     if a=='typescript': return f'decide({{tag:"{tag}",epoch:{epoch}}},{ticket},{flag(retry)})'
     if a in ('rust','roc'): return f'decide({"State::" if a=="rust" else ""}{tag}({epoch}),{ticket},{flag(retry)})'
-    suffix='n' if a=='proof-web' else ''
-    return f'decide({flag(active)},{epoch}{suffix},{ticket}{suffix},{flag(retry)})'
+    return f'decide({flag(active)},{epoch},{ticket},{flag(retry)})'
 
 
 def save(p,data): p.write_text(json.dumps(data,indent=2)+'\n')
