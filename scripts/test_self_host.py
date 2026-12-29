@@ -7072,11 +7072,12 @@ test uint64 {boolean(byte(2)<3)}"""
         run(self.tool, "init", cwd=self.work, check=True)
         path = self.work / "gilt.json"
         manifest = json.loads(path.read_text())
-        for policy in ("total", "stronger-required"):
+        for policy in ("total", "stronger-required", "required-extra"):
             manifest["verify"]["proof"] = policy
             path.write_text(json.dumps(manifest))
             result = run(self.tool, "verify", "--json", cwd=self.work, env=dict(os.environ, GILT_Z3="/missing"))
             self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(result.stderr, "")
             report = json.loads(result.stdout)
             self.assertEqual(report["status"], "invalid")
             self.assertEqual(report["results"][-1]["code"], "unsupported-proof")
