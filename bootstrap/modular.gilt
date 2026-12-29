@@ -276,7 +276,8 @@ program {
         emit(10);
         if issue == 6 { print("contract-insufficient"); }
         else { if issue == 10 { print("counterexample"); }
-        else { if issue == 11 { print("test-failed"); } else { print("incomplete"); } } }
+        else { if issue == 11 { print("test-failed"); }
+        else { if issue == 3 { print("missing-dependency"); } else { print("incomplete"); } } } }
         if issue == 10 {
             lines(29) {
                 i = 0;

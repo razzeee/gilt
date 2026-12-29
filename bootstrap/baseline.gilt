@@ -456,7 +456,7 @@ program {
                                 p = value[field]+1;
                                 let word = 0;
                                 while byte(p) != 0 { word = word*256 + byte(p); p = p+1; }
-                                assert(word == required);
+                                assert(references || (word == required && p == value[field]+9));
                                 proof = 1;
                             }
                         }
