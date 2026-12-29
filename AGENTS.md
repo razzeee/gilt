@@ -75,9 +75,7 @@ For scanner changes, edit the sources in `bootstrap/`. Regenerate stale
 tables with `python3 bootstrap/generate.py --from-c-seed` and run
 `python3 bootstrap/generate.py --from-c-seed --check`.
 
-Before starting the next change, run the Rust-free self-hosted smoke check
-if available. Otherwise, use `sh scripts/check-bootstrap.sh` unless it
-already passed for this change.
+Before starting the next change, run `scripts/dev smoke`.
 
 For script changes, run `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 Report skipped checks, missing tools, solver timeouts and unsupported inputs.
@@ -85,8 +83,8 @@ Report skipped checks, missing tools, solver timeouts and unsupported inputs.
 ### Reference checks
 
 Run the separate Rust reference checks for reference compiler changes and
-before release or default promotion. Run `scripts/dev` to check tools and
-storage. Its doctor requires Rust. Use `scripts/dev COMMAND ...` to run with
+before release or default promotion. Run `scripts/dev doctor reference` to
+check tools and storage. Use `scripts/dev COMMAND ...` to run with
 the same settings. Run the focused regression first, then the full suite.
 Integration tests need Z3, GCC, PCRE2 development files and Node.
 
@@ -103,8 +101,7 @@ Check scanner generation with the rebuilt reference compiler:
 
 Run cross-language comparisons separately in
 [Split](https://github.com/razzeee/language-benchmarks). Check self-hosted
-gilt, Blood, Rust and C in three rounds with current tools. The current
-`scripts/dev smoke` builds the Rust reference compiler with Cargo. Verify
+gilt, Blood, Rust and C in three rounds with `scripts/dev compare`. Verify
 which gilt executable Split runs before attributing results to the
 self-hosted compiler. Report any failures.
 
