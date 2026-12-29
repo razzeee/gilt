@@ -87,6 +87,39 @@ fn signed_literals_need_context_and_fit_even_in_skipped_branches() {
 }
 
 #[test]
+fn signed_division_and_remainder_match_widened_arithmetic_for_every_pair() {
+    let source = "fn quotient(a: i8, b: i8) -> i8 { a / b }
+                  fn remainder(a: i8, b: i8) -> i8 { a % b }";
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let mut env = Env::new();
+    for a in -128i16..=127 {
+        for b in -128i16..=127 {
+            env.insert("a".into(), Value::Number(a.into()));
+            env.insert("b".into(), Value::Number(b.into()));
+            for (function, (expr, expected)) in program
+                .functions
+                .iter()
+                .zip([("a / b", a.checked_div(b)), ("a % b", a.checked_rem(b))])
+            {
+                let actual = engine::execute(function, &mut env, &program);
+                if let Some(value) = expected.and_then(|n| i8::try_from(n).ok()) {
+                    assert_eq!(
+                        actual.unwrap(),
+                        Value::Number(value.into()),
+                        "{expr}: {a}, {b}"
+                    );
+                } else {
+                    let error = actual.unwrap_err();
+                    assert_eq!(error.code, "arithmetic");
+                    assert_eq!(&source[error.start..error.end], expr);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn signed_temperature_matches_widened_sums_for_every_pair() {
     let source = "fn adjust(reading: i8, delta: int8) -> i8 { reading + delta }";
     let mut program = syntax::parse(source).unwrap();

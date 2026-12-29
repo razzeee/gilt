@@ -28,7 +28,10 @@ fn main() {
                 match ty {
                     Type::Bool => Value::Bool(value.parse().unwrap()),
                     Type::U64 | Type::U8 => Value::Number(value.parse::<u64>().unwrap().into()),
-                    Type::Int
+                    Type::I8
+                    | Type::U16
+                    | Type::U32
+                    | Type::Int
                     | Type::Option(_)
                     | Type::Result(..)
                     | Type::Enum(_)
