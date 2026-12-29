@@ -221,18 +221,42 @@ program {
             let update = (close || (version_start && text)) && uri && stopped == 0;
             let handled = update;
             if update || (uri && query && formatted == 0 && indexed == 0) {
-                if publish || (updated && close) {
+                let legacy = 0;
+                if update && uri_finish >= uri+7 && decoded[uri_finish-6] == 46 {
+                    let suffix = 0;
+                    let i = uri_finish-5;
+                    while i < uri_finish { suffix = suffix*256+decoded[i]; i = i+1; }
+                    legacy = suffix == 482956242790;
+                }
+                if legacy || publish || (updated && close) {
                     print("send ready");
                     write("{"); emit(34); write("jsonrpc"); emit(34); write(":"); emit(34); write("2.0"); emit(34);
                     write(","); emit(34); write("method"); emit(34); write(":"); emit(34);
                     write("textDocument/publishDiagnostics"); emit(34);
                     write(","); emit(34); write("params"); emit(34); write(":{"); emit(34); write("uri"); emit(34); write(":");
-                    while uri < uri_end { emit(json[uri]); uri = uri+1; }
+                    let address = uri;
+                    while address < uri_end { emit(json[address]); address = address+1; }
                     if close == 0 {
                         write(","); emit(34); write("version"); emit(34); write(":");
                         while version_start < version_end { emit(json[version_start]); version_start = version_start+1; }
                     }
                     write(","); emit(34); write("diagnostics"); emit(34); write(":[");
+                    if legacy && close == 0 {
+                        emit(123); emit(34); write("range"); emit(34); write(":{");
+                        let part = 0;
+                        while part < 2 {
+                            if part { emit(44); }
+                            emit(34); if part { write("end"); } else { write("start"); } emit(34);
+                            write(":{"); emit(34); write("line"); emit(34); write(":0,");
+                            emit(34); write("character"); emit(34); write(":0}");
+                            part = part+1;
+                        }
+                        write("},"); emit(34); write("severity"); emit(34); write(":1,");
+                        emit(34); write("message"); emit(34); emit(58); emit(34);
+                        let i = uri+1;
+                        while i+1 < uri_end { emit(json[i]); i = i+1; }
+                        write(": rename this file to use the .gilt extension"); emit(34); emit(125);
+                    }
                     if publish && arg_is(2,"0") == 0 {
                         let error[];
                         let count = 0;

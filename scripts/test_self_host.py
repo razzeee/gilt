@@ -64,16 +64,15 @@ class SelfHost(unittest.TestCase):
         packet = (ROOT / "examples/packet_reuse.gilt").read_text()
         text = "// café 📦\n" + packet
         start = text.encode().index(b"budget")
-        for suffix in (".gilt", ".proof"):
-            source = self.source.with_suffix(suffix)
-            source.write_text(text)
-            for backend in ("direct", "c"):
-                with self.subTest(suffix=suffix, backend=backend):
-                    result = run(self.tool, "runtime", source, "--backend", backend, "--out", self.out)
-                    self.assertEqual(result.returncode, 2, result)
-                    self.assertIn(f"{source}: unsupported token at bytes {start}..{start+6}: budget",
-                                  result.stderr)
-                    self.assertFalse(self.out.exists())
+        source = self.source
+        source.write_text(text)
+        for backend in ("direct", "c"):
+            with self.subTest(backend=backend):
+                result = run(self.tool, "runtime", source, "--backend", backend, "--out", self.out)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(f"{source}: unsupported token at bytes {start}..{start+6}: budget",
+                              result.stderr)
+                self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -1690,6 +1689,106 @@ process.on('beforeExit', () => {
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
+    def assert_legacy_rejected(self, path, *args):
+        result = run(self.tool, *args, cwd=self.work)
+        self.assertEqual(result.returncode, 2, result)
+        if "--jsonl" in args:
+            rows = list(map(json.loads, result.stdout.splitlines()))
+            self.assertEqual(rows[-1]["exit"], 2)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["result"]["status"], "error")
+            message = rows[0]["result"]["detail"]
+        elif "--json" in args:
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "invalid")
+            error, = report.get("diagnostics") or report["results"]
+            message = error.get("message") or error["detail"]
+        else:
+            message = result.stderr + result.stdout
+        self.assertIn(str(path), message)
+        self.assertIn("rename", message)
+        self.assertIn(".gilt", message)
+        self.assertFalse(self.out.exists())
+
+    def test_legacy_source_arguments(self):
+        old = 'broken "ä".proof'
+        original = "fn bad()->u8 ensures result==1; {0}"
+        (self.work / old).write_text(original)
+        for args in [
+                ("fmt", old), ("samples", old), ("baseline", old, "--out", self.out),
+                ("runtime", old, "--out", self.out),
+                ("runtime", self.source, "--verify", "--baseline", old),
+                ("prove", old, "--json"), ("prove", self.source, "--baseline", old),
+                ("prove", self.source, "--modular", "--recheck", old, "--json"),
+                ("build", old, "--baseline", self.trusted, "--out", self.out),
+                ("build", self.source, "--baseline", old, "--out", self.out, "--json"),
+                ("build", "--source", old, "--out", self.out, "--json"),
+                ("obligation", old, "--function", "bad", "--baseline", "a.json", "--replay", "b.json", "--json"),
+                ("preview", old, "--function", "bad", "--baseline", "a.json", "--expect", "0" * 64,
+                 "--body", "0", "--json")]:
+            with self.subTest(args=args):
+                self.assert_legacy_rejected(old, *args)
+        self.assertEqual((self.work / old).read_text(), original)
+
+    def test_legacy_suffix_on_non_source_arguments(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        run(self.tool, "check", "--json", cwd=self.work, check=True)
+        filtered = run(self.tool, "test", "--list", "--filter", "verify.proof", cwd=self.work)
+        self.assertEqual(filtered.returncode, 1)
+        self.assertIn("no matching workloads", filtered.stdout)
+        destination = self.work / "output.proof"
+        run(self.tool, "baseline", "src/main.gilt", "--out", destination, cwd=self.work, check=True)
+        self.assertIn("matches_byte", json.loads(destination.read_text())["functions"])
+
+    def test_legacy_project_sources(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        old = "src/z.proof"
+        (self.work / old).write_text("test broken { false }")
+        for cmd in ("check", "test", "verify"):
+            for selection in [(old,), ("--edition", "1", old), ()]:
+                for mode in [(), ("--json",), ("--jsonl",)]:
+                    with self.subTest(cmd=cmd, selection=selection, mode=mode):
+                        self.assert_legacy_rejected(old, cmd, *selection, *mode)
+        self.assertFalse((self.work / ".gilt/failed.json").exists())
+        self.assert_legacy_rejected(old, "build", "--source", "src/main.gilt", "--out", self.out, "--json")
+        (self.work / "src/main.gilt").unlink()
+        for mode in [(), ("--json",), ("--jsonl",)]:
+            self.assert_legacy_rejected(old, "check", *mode)
+
+    def test_legacy_manifest_paths(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        original = manifest.read_text()
+        old = "missing.proof"
+        for key in ("sources", "benchmarks", "key", "value"):
+            config = json.loads(original)
+            if key in config:
+                config[key].append(old)
+            elif key == "key":
+                config["verify"]["examples"][old] = "expected.gilt"
+            else:
+                config["verify"]["examples"]["src/main.gilt"] = old
+            manifest.write_text(json.dumps(config))
+            with self.subTest(key=key):
+                self.assert_legacy_rejected(old, "check", "--json")
+        manifest.write_text(original)
+        contracts = self.work / json.loads(original)["verify"]["contracts"]
+        contracts.write_text(json.dumps({old: {}}))
+        self.assert_legacy_rejected(old, "verify", "--jsonl")
+
+    def test_legacy_workspace_paths(self):
+        old = "missing.proof"
+        modules = self.work / "modules.json"
+        modules.write_text(json.dumps([{"file": old, "imports": []}]))
+        self.assert_legacy_rejected(old, "workspace", modules)
+        self.source.write_text("fn keep(x:u8)->u8 {x}")
+        baseline = self.work / "trusted.json"
+        run(self.tool, "baseline", self.source, "--out", baseline, check=True)
+        digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
+        self.assert_legacy_rejected(old, "preview", self.source, "--function", "keep",
+                                    "--baseline", baseline, "--expect", digest,
+                                    "--workspace", modules, "--body", "x", "--json")
+
     def test_installed_editor(self):
         uri = self.work.as_uri() + "/café📦.gilt"
         incomplete = '// café 📦 "text"\nfn answer() -> u8 {'
@@ -1912,7 +2011,10 @@ process.on('beforeExit', () => {
         moved = caller + "\r\n  " + original
         self.assertEqual(change(2, moved), [])
         send("textDocument/didOpen", {"textDocument": dict(uri=uri + ".proof", version=1, text=original)})
-        self.assertEqual(receive()["params"]["diagnostics"], [])
+        error, = receive()["params"]["diagnostics"]
+        self.assertIn(uri + ".proof", error["message"])
+        self.assertIn("rename", error["message"])
+        self.assertIn(".gilt", error["message"])
         send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=1),
                                            contentChanges=[dict(text=original)]))
         self.assertIn("fn answer() -> u8", formatted(moved))
@@ -1985,20 +2087,19 @@ process.on('beforeExit', () => {
         local = dict(line=1, character=15)
         self.assertEqual(request("hover", position=local)["result"]["contents"]["value"], "x: u8")
         self.assertEqual(request("references", position=local)["result"], [dict(uri=uri, range=span(1, 15, 16))])
-        for uri in (uri, uri + ".proof"):
-            for version, ty in enumerate(("f32", "float32", "f64", "float64"), 30):
-                text = f"fn echo(x:{ty})->{ty}{{x}}"
-                self.assertEqual(change(version, text), [], ty)
-                use = dict(line=0, character=text.rindex("x"))
-                self.assertEqual(request("hover", position=use)["result"]["contents"]["value"], f"x: {ty}")
-                self.assertEqual(request("definition", position=use)["result"],
-                                 dict(uri=uri, range=span(0, 8, 9)))
-                short = "f" + ty[-2:]
-                output = formatted(text)
-                self.assertIn(f"fn echo(x: {short}) -> {short}", output)
-                path = self.source.with_suffix(Path(uri).suffix)
-                path.write_text(output)
-                run(self.tool, "fmt", path, "--check", check=True)
+        for version, ty in enumerate(("f32", "float32", "f64", "float64"), 30):
+            text = f"fn echo(x:{ty})->{ty}{{x}}"
+            self.assertEqual(change(version, text), [], ty)
+            use = dict(line=0, character=text.rindex("x"))
+            self.assertEqual(request("hover", position=use)["result"]["contents"]["value"], f"x: {ty}")
+            self.assertEqual(request("definition", position=use)["result"],
+                             dict(uri=uri, range=span(0, 8, 9)))
+            short = "f" + ty[-2:]
+            output = formatted(text)
+            self.assertIn(f"fn echo(x: {short}) -> {short}", output)
+            path = self.source.with_suffix(Path(uri).suffix)
+            path.write_text(output)
+            run(self.tool, "fmt", path, "--check", check=True)
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
@@ -2248,16 +2349,15 @@ process.on('beforeExit', () => {
 
     def test_installed_float_conversion_aliases(self):
         self.trusted.write_text("fn widen(x:f32)->f64 {convert<f64>(x)}")
-        for suffix in (".gilt", ".proof"):
-            source = self.source.with_suffix(suffix)
-            source.write_text("fn widen(x:float32)->float64 {convert<float64>(x)}")
-            run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
-            run(self.tool, "fmt", source, check=True)
-            text = source.read_text()
-            self.assertIn("fn widen(x: f32) -> f64", text)
-            self.assertIn("convert<f64>(x)", text)
-            run(self.tool, "fmt", source, check=True)
-            self.assertEqual(source.read_text(), text)
+        source = self.source
+        source.write_text("fn widen(x:float32)->float64 {convert<float64>(x)}")
+        run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
+        run(self.tool, "fmt", source, check=True)
+        text = source.read_text()
+        self.assertIn("fn widen(x: f32) -> f64", text)
+        self.assertIn("convert<f64>(x)", text)
+        run(self.tool, "fmt", source, check=True)
+        self.assertEqual(source.read_text(), text)
 
     def test_installed_reading_conversions(self):
         reviewed = """
@@ -5477,30 +5577,29 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                   "test typical { identity(7) == 7 }\n")
         for env in (None, {"PATH": ""}):
             tool = self.tool
-            for suffix in [".gilt", ".proof"]:
-                path = self.source.with_suffix(suffix)
-                path.write_text(source.replace("BODY", "if x == 255 { 0 } else { x }"))
-                failed = run(tool, "test", path, "--json", cwd=self.work, env=env)
-                self.assertEqual((failed.returncode, failed.stderr), (1, ""))
-                report = json.loads(failed.stdout)
-                self.assertEqual(report["evidence_kind"], "exhaustive-verification")
-                self.assertEqual((report["status"], report["tests_passed"]), ("failed", 1))
-                self.assertEqual(report["functions"], [{"name": "identity", "status": "failed",
-                                                        "total_inputs": 256, "admitted_inputs": 256}])
-                diagnostic, = report["diagnostics"]
-                start = source.index("result")
-                self.assertEqual((diagnostic["start"], diagnostic["end"], diagnostic["counterexample"]),
-                                 (start, start + len("result == x"), {"x": 255}))
-                text = run(tool, "test", path, cwd=self.work, env=env)
-                self.assertEqual(text.returncode, 1)
-                self.assertIn('  counterexample: {"x":255}\n', text.stdout)
-                self.assertIn(f" --> {path}:1:{start+1}\n", text.stdout)
-                self.assertIn(f"  | {' '*start}^^^^^^^^^^^\n", text.stdout)
-                self.assertTrue(text.stdout.endswith("failed; 1 tests passed\n"))
-                path.write_text(source.replace("BODY", "x"))
-                repaired = run(tool, "test", path, cwd=self.work, env=env, check=True)
-                self.assertEqual(repaired.stdout, "identity: verified (256 admitted inputs / 256 total)\n"
-                                 "passed; 1 tests passed\n")
+            path = self.source
+            path.write_text(source.replace("BODY", "if x == 255 { 0 } else { x }"))
+            failed = run(tool, "test", path, "--json", cwd=self.work, env=env)
+            self.assertEqual((failed.returncode, failed.stderr), (1, ""))
+            report = json.loads(failed.stdout)
+            self.assertEqual(report["evidence_kind"], "exhaustive-verification")
+            self.assertEqual((report["status"], report["tests_passed"]), ("failed", 1))
+            self.assertEqual(report["functions"], [{"name": "identity", "status": "failed",
+                                                    "total_inputs": 256, "admitted_inputs": 256}])
+            diagnostic, = report["diagnostics"]
+            start = source.index("result")
+            self.assertEqual((diagnostic["start"], diagnostic["end"], diagnostic["counterexample"]),
+                             (start, start + len("result == x"), {"x": 255}))
+            text = run(tool, "test", path, cwd=self.work, env=env)
+            self.assertEqual(text.returncode, 1)
+            self.assertIn('  counterexample: {"x":255}\n', text.stdout)
+            self.assertIn(f" --> {path}:1:{start+1}\n", text.stdout)
+            self.assertIn(f"  | {' '*start}^^^^^^^^^^^\n", text.stdout)
+            self.assertTrue(text.stdout.endswith("failed; 1 tests passed\n"))
+            path.write_text(source.replace("BODY", "x"))
+            repaired = run(tool, "test", path, cwd=self.work, env=env, check=True)
+            self.assertEqual(repaired.stdout, "identity: verified (256 admitted inputs / 256 total)\n"
+                             "passed; 1 tests passed\n")
 
     def test_exhaustive_invalid_file(self):
         for expression, code, message in [
@@ -5547,24 +5646,23 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertIn("token storage exhausted", limited.stderr)
 
     def test_file_test_eof_stream(self):
-        for suffix in [".gilt", ".proof"]:
-            path = self.source.with_suffix(suffix)
-            for source, offset, line, column in [
-                    ("test bad { true", 15, 1, 16),
-                    ("test bad { true\n", 16, 2, 1),
-                    ("// note\ntest bad { true", 23, 2, 16)]:
-                path.write_text(source)
-                for args in [(), ("--filter", "bad")]:
-                    with self.subTest(path=path, source=source, tool=self.tool, args=args):
-                        stream = run(self.tool, "test", path.name, *args, "--jsonl", cwd=self.work)
-                        self.assertEqual((stream.returncode, stream.stderr), (1, ""))
-                        events = list(map(json.loads, stream.stdout.splitlines()))
-                        self.assertEqual(events[-1]["exit"], 1)
-                        error = events[0]["result"]
-                        self.assertEqual(error["diagnostic"], {
-                            "code": "syntax", "message": "expected `}`", "start": offset,
-                            "end": offset, "counterexample": None})
-                        self.assertEqual((error["line"], error["column"]), (line, column))
+        path = self.source
+        for source, offset, line, column in [
+                ("test bad { true", 15, 1, 16),
+                ("test bad { true\n", 16, 2, 1),
+                ("// note\ntest bad { true", 23, 2, 16)]:
+            path.write_text(source)
+            for args in [(), ("--filter", "bad")]:
+                with self.subTest(path=path, source=source, tool=self.tool, args=args):
+                    stream = run(self.tool, "test", path.name, *args, "--jsonl", cwd=self.work)
+                    self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                    events = list(map(json.loads, stream.stdout.splitlines()))
+                    self.assertEqual(events[-1]["exit"], 1)
+                    error = events[0]["result"]
+                    self.assertEqual(error["diagnostic"], {
+                        "code": "syntax", "message": "expected `}`", "start": offset,
+                        "end": offset, "counterexample": None})
+                    self.assertEqual((error["line"], error["column"]), (line, column))
 
     def test_exhaustive_runtime_evidence(self):
         source = ("fn flip(x:bool)->bool ensures result == x; {if x {false} else {true}}\n"
@@ -5608,32 +5706,31 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                        "from 0 to 18446744073709551615")
             diagnostic = {"code": "arithmetic", "message": message,
                           "start": 21, "end": 26, "counterexample": None}
-            for suffix in [".gilt", ".proof"]:
-                path = self.source.with_suffix(suffix)
-                path.write_text(source)
-                for args in [(), ("--filter", "bad")]:
-                    with self.subTest(expression=expression, path=path, tool=self.tool, args=args):
-                        command = (self.tool, "test", path.name, *args)
-                        result = run(*command, "--json", cwd=self.work)
-                        self.assertEqual((result.returncode, result.stderr), (1, ""))
-                        report = json.loads(result.stdout)
-                        expected = message if args else f"test `bad`: {message}"
-                        if args:
-                            self.assertEqual(report["results"][0]["diagnostic"], diagnostic)
-                        else:
-                            limit, failure = report["diagnostics"]
-                            self.assertEqual(limit["code"], "verification-limit")
-                            self.assertEqual(failure, {
-                                "code": "arithmetic", "message": expected, "start": 21, "end": 26})
-                        stream = run(*command, "--jsonl", cwd=self.work)
-                        self.assertEqual((stream.returncode, stream.stderr), (1, ""))
-                        events = list(map(json.loads, stream.stdout.splitlines()))
-                        self.assertEqual(events[0]["result"]["diagnostic"], diagnostic)
-                        self.assertEqual(events[-1]["exit"], 1)
-                        text = run(*command, cwd=self.work)
-                        self.assertEqual((text.returncode, text.stderr), (1, ""))
-                        self.assertIn(f"error[arithmetic]: {expected}\n --> {path.name}:1:22\n"
-                                      f"1 | {source}\n  | {' ' * 21}^^^^^", text.stdout)
+            path = self.source
+            path.write_text(source)
+            for args in [(), ("--filter", "bad")]:
+                with self.subTest(expression=expression, path=path, tool=self.tool, args=args):
+                    command = (self.tool, "test", path.name, *args)
+                    result = run(*command, "--json", cwd=self.work)
+                    self.assertEqual((result.returncode, result.stderr), (1, ""))
+                    report = json.loads(result.stdout)
+                    expected = message if args else f"test `bad`: {message}"
+                    if args:
+                        self.assertEqual(report["results"][0]["diagnostic"], diagnostic)
+                    else:
+                        limit, failure = report["diagnostics"]
+                        self.assertEqual(limit["code"], "verification-limit")
+                        self.assertEqual(failure, {
+                            "code": "arithmetic", "message": expected, "start": 21, "end": 26})
+                    stream = run(*command, "--jsonl", cwd=self.work)
+                    self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                    events = list(map(json.loads, stream.stdout.splitlines()))
+                    self.assertEqual(events[0]["result"]["diagnostic"], diagnostic)
+                    self.assertEqual(events[-1]["exit"], 1)
+                    text = run(*command, cwd=self.work)
+                    self.assertEqual((text.returncode, text.stderr), (1, ""))
+                    self.assertIn(f"error[arithmetic]: {expected}\n --> {path.name}:1:22\n"
+                                  f"1 | {source}\n  | {' ' * 21}^^^^^", text.stdout)
 
     def test_exhaustive_named_failures(self):
         source = ("fn positive(x:u8)->bool requires x>0; {true}\n"
@@ -5665,45 +5762,44 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                   "test wrong { false }\n")
         for env in (None, {"PATH": ""}):
             tool = self.tool
-            for suffix in [".gilt", ".proof"]:
-                path = self.source.with_suffix(suffix)
-                path.write_text(source)
-                command = (tool, "test", path.name)
-                whole = run(*command, "--json", cwd=self.work, env=env)
-                self.assertEqual((whole.returncode, whole.stderr), (1, ""))
-                report = json.loads(whole.stdout)
-                self.assertEqual(report["functions"], [{"name": "wide", "status": "inconclusive",
-                                                        "admitted_inputs": 0, "total_inputs": MAX}])
-                self.assertEqual([d["code"] for d in report["diagnostics"]],
-                                 ["verification-limit", "test-failed"])
-                selected = run(*command, "--filter", "typical", "--json", cwd=self.work, env=env, check=True)
-                self.assertEqual(json.loads(selected.stdout)["results"], [
-                    {"phase": "test", "id": f"{path.name}::typical", "status": "passed"},
-                    {"phase": "selection", "id": "test", "status": "counted", "selected": 1,
-                     "filtered": 1, "detail": "1 selected, 1 filtered out"}])
-                args = ("--exact", f"{path.name}::wrong")
-                text = run(*command, *args, cwd=self.work, env=env)
-                self.assertEqual(text.returncode, 1)
-                self.assertIn(f" --> {path.name}:3:14", text.stdout)
-                self.assertIn("1 selected, 1 filtered out", text.stdout)
-                stream = run(*command, *args, "--jsonl", cwd=self.work, env=env)
-                self.assertEqual((stream.returncode, stream.stderr), (1, ""))
-                diagnostic, result, selection, summary = map(json.loads, stream.stdout.splitlines())
-                self.assertEqual(diagnostic["event"], "diagnostic")
-                error = diagnostic["result"]["diagnostic"]
-                start = source.index("false")
-                self.assertEqual((error["code"], error["start"], error["end"]),
-                                 ("test-failed", start, start + 5))
-                self.assertEqual(result["result"]["id"], args[1])
-                self.assertEqual(selection["result"]["detail"], "1 selected, 1 filtered out")
-                self.assertEqual(summary, {"event": "summary", "command": "test", "exit": 1,
-                                           "rerun": ["gilt", "test", path.name, *args, "--jsonl"],
-                                           "schema_version": 2, "status": "failed"})
-                path.write_text(source.replace("false", "true"))
-                incomplete = run(*command, cwd=self.work, env=env)
-                self.assertEqual(incomplete.returncode, 1)
-                self.assertIn("wide: inconclusive", incomplete.stdout)
-                self.assertTrue(incomplete.stdout.endswith("failed; 2 tests passed\n"))
+            path = self.source
+            path.write_text(source)
+            command = (tool, "test", path.name)
+            whole = run(*command, "--json", cwd=self.work, env=env)
+            self.assertEqual((whole.returncode, whole.stderr), (1, ""))
+            report = json.loads(whole.stdout)
+            self.assertEqual(report["functions"], [{"name": "wide", "status": "inconclusive",
+                                                    "admitted_inputs": 0, "total_inputs": MAX}])
+            self.assertEqual([d["code"] for d in report["diagnostics"]],
+                             ["verification-limit", "test-failed"])
+            selected = run(*command, "--filter", "typical", "--json", cwd=self.work, env=env, check=True)
+            self.assertEqual(json.loads(selected.stdout)["results"], [
+                {"phase": "test", "id": f"{path.name}::typical", "status": "passed"},
+                {"phase": "selection", "id": "test", "status": "counted", "selected": 1,
+                 "filtered": 1, "detail": "1 selected, 1 filtered out"}])
+            args = ("--exact", f"{path.name}::wrong")
+            text = run(*command, *args, cwd=self.work, env=env)
+            self.assertEqual(text.returncode, 1)
+            self.assertIn(f" --> {path.name}:3:14", text.stdout)
+            self.assertIn("1 selected, 1 filtered out", text.stdout)
+            stream = run(*command, *args, "--jsonl", cwd=self.work, env=env)
+            self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+            diagnostic, result, selection, summary = map(json.loads, stream.stdout.splitlines())
+            self.assertEqual(diagnostic["event"], "diagnostic")
+            error = diagnostic["result"]["diagnostic"]
+            start = source.index("false")
+            self.assertEqual((error["code"], error["start"], error["end"]),
+                             ("test-failed", start, start + 5))
+            self.assertEqual(result["result"]["id"], args[1])
+            self.assertEqual(selection["result"]["detail"], "1 selected, 1 filtered out")
+            self.assertEqual(summary, {"event": "summary", "command": "test", "exit": 1,
+                                       "rerun": ["gilt", "test", path.name, *args, "--jsonl"],
+                                       "schema_version": 2, "status": "failed"})
+            path.write_text(source.replace("false", "true"))
+            incomplete = run(*command, cwd=self.work, env=env)
+            self.assertEqual(incomplete.returncode, 1)
+            self.assertIn("wide: inconclusive", incomplete.stdout)
+            self.assertTrue(incomplete.stdout.endswith("failed; 2 tests passed\n"))
 
     def test_exhaustive_byte_witnesses(self):
         driver = self.tool
@@ -6003,80 +6099,79 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             run(self.tool, "rebuild", stage, "--backend", backend, check=True)
             check_stage(stage)
             stage = stage.rename(self.work / f"moved {backend}")
-            for suffix in ("gilt", "proof"):
-                source = self.work / f"long input.{suffix}"
-                source.write_bytes(original)
-                source.chmod(0o640)
-                command = (stage / "gilt-driver", "fmt", source)
-                context = {"cwd": self.work, "env": {"PATH": ""}}
-                check = run(*command, "--check", **context)
-                self.assertEqual((check.returncode, check.stdout, check.stderr),
-                                 (1, "", f"{source} needs formatting\n"))
-                self.assertEqual(source.read_bytes(), original)
+            source = self.work / "long input.gilt"
+            source.write_bytes(original)
+            source.chmod(0o640)
+            command = (stage / "gilt-driver", "fmt", source)
+            context = {"cwd": self.work, "env": {"PATH": ""}}
+            check = run(*command, "--check", **context)
+            self.assertEqual((check.returncode, check.stdout, check.stderr),
+                             (1, "", f"{source} needs formatting\n"))
+            self.assertEqual(source.read_bytes(), original)
+            for args in ((), ("--check",)):
+                result = run(*command, *args, **context)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+                self.assertEqual(source.read_bytes(), formatted)
+                self.assertEqual(source.stat().st_mode & 0o777, 0o640)
+            for invalid, message, location in (
+                (b"fn f(x:u8)->u8{\n  @\n}", "unexpected character", "2:3\n2 |   @\n  |   ^"),
+                (b"fn f(x:u8)->u8{\n x\n", "expected `}`", "3:1\n3 | \n  | ^"),
+                (b"fn f(x:u8)->u8\n{", "expected expression", "2:2\n2 | {\n  |  ^"),
+                (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
+                (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
+                (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
+                (b"fn f(x:)->u8{x}", "expected a type",
+                 "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
+                (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
+                (b"fn f()->;", "expected a type",
+                 "1:9\n1 | fn f()->;\n  |         ^"),
+                (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
+                (b"fn f()->u8{if true {1}}", "expected `else`",
+                 "1:23\n1 | fn f()->u8{if true {1}}\n  |                       ^"),
+                (b"fn f()->u8{if true {1}", "expected `else`",
+                 "1:23\n1 | fn f()->u8{if true {1}\n  |                       ^"),
+                (b"fn f()->u8{if true {1} else if", "expected `{`",
+                 "1:29\n1 | fn f()->u8{if true {1} else if\n  |                             ^^"),
+                (b"test t {f(1 2)}", "expected `)`", "1:13\n1 | test t {f(1 2)}\n  |             ^"),
+                (b"test t {!(1+}", "expected expression", "1:13\n1 | test t {!(1+}\n  |             ^"),
+                (b"fn f()->u8 ensures true {}", "expected `;`",
+                 "1:25\n1 | fn f()->u8 ensures true {}\n  |                         ^"),
+                (b"test t {match x {None 1}}", "expected `=>`",
+                 "1:23\n1 | test t {match x {None 1}}\n  |                       ^"),
+                (b"test t {f(if true {1},2)}", "expected `else`",
+                 "1:22\n1 | test t {f(if true {1},2)}\n  |                      ^"),
+                (b"fn f()->u8{0}\n}", "expected `fn`", "2:1\n2 | }\n  | ^"),
+                (b"oops", "expected `fn`", "1:1\n1 | oops\n  | ^^^^"),
+            ):
+                source.write_bytes(invalid)
                 for args in ((), ("--check",)):
-                    result = run(*command, *args, **context)
-                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
-                    self.assertEqual(source.read_bytes(), formatted)
-                    self.assertEqual(source.stat().st_mode & 0o777, 0o640)
-                for invalid, message, location in (
-                    (b"fn f(x:u8)->u8{\n  @\n}", "unexpected character", "2:3\n2 |   @\n  |   ^"),
-                    (b"fn f(x:u8)->u8{\n x\n", "expected `}`", "3:1\n3 | \n  | ^"),
-                    (b"fn f(x:u8)->u8\n{", "expected expression", "2:2\n2 | {\n  |  ^"),
-                    (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
-                    (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
-                    (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
-                    (b"fn f(x:)->u8{x}", "expected a type",
-                     "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
-                    (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
-                    (b"fn f()->;", "expected a type",
-                     "1:9\n1 | fn f()->;\n  |         ^"),
-                    (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
-                    (b"fn f()->u8{if true {1}}", "expected `else`",
-                     "1:23\n1 | fn f()->u8{if true {1}}\n  |                       ^"),
-                    (b"fn f()->u8{if true {1}", "expected `else`",
-                     "1:23\n1 | fn f()->u8{if true {1}\n  |                       ^"),
-                    (b"fn f()->u8{if true {1} else if", "expected `{`",
-                     "1:29\n1 | fn f()->u8{if true {1} else if\n  |                             ^^"),
-                    (b"test t {f(1 2)}", "expected `)`", "1:13\n1 | test t {f(1 2)}\n  |             ^"),
-                    (b"test t {!(1+}", "expected expression", "1:13\n1 | test t {!(1+}\n  |             ^"),
-                    (b"fn f()->u8 ensures true {}", "expected `;`",
-                     "1:25\n1 | fn f()->u8 ensures true {}\n  |                         ^"),
-                    (b"test t {match x {None 1}}", "expected `=>`",
-                     "1:23\n1 | test t {match x {None 1}}\n  |                       ^"),
-                    (b"test t {f(if true {1},2)}", "expected `else`",
-                     "1:22\n1 | test t {f(if true {1},2)}\n  |                      ^"),
-                    (b"fn f()->u8{0}\n}", "expected `fn`", "2:1\n2 | }\n  | ^"),
-                    (b"oops", "expected `fn`", "1:1\n1 | oops\n  | ^^^^"),
-                ):
-                    source.write_bytes(invalid)
-                    for args in ((), ("--check",)):
-                        with self.subTest(backend=backend, source=source, invalid=invalid, args=args):
-                            result = run(*command, *args, **context)
-                            self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                             (1, f"error[syntax]: {message}\n --> {source}:{location}\n"
-                                              "failed; 0 tests passed\n", ""))
-                            self.assertEqual(source.read_bytes(), invalid)
-                source.write_bytes(b"fn f()->u8{if true {1} else {2}}")
-                run(*command, check=True, **context)
-                self.assertEqual(source.read_bytes(), b"fn f() -> u8\n{\n    if true { 1 } else { 2 }\n}\n")
-                run(*command, "--check", check=True, **context)
-                source.write_bytes(original)
-                if os.geteuid() != 0:
-                    source.chmod(0o440)
+                    with self.subTest(backend=backend, source=source, invalid=invalid, args=args):
+                        result = run(*command, *args, **context)
+                        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                         (1, f"error[syntax]: {message}\n --> {source}:{location}\n"
+                                          "failed; 0 tests passed\n", ""))
+                        self.assertEqual(source.read_bytes(), invalid)
+            source.write_bytes(b"fn f()->u8{if true {1} else {2}}")
+            run(*command, check=True, **context)
+            self.assertEqual(source.read_bytes(), b"fn f() -> u8\n{\n    if true { 1 } else { 2 }\n}\n")
+            run(*command, "--check", check=True, **context)
+            source.write_bytes(original)
+            if os.geteuid() != 0:
+                source.chmod(0o440)
+                failed = run(*command, **context)
+                self.assertEqual(failed.returncode, 2)
+                self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                self.assertEqual(source.read_bytes(), original)
+                source.chmod(0o640)
+                self.work.chmod(0o500)
+                try:
                     failed = run(*command, **context)
-                    self.assertEqual(failed.returncode, 2)
-                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
-                    self.assertEqual(source.read_bytes(), original)
-                    source.chmod(0o640)
-                    self.work.chmod(0o500)
-                    try:
-                        failed = run(*command, **context)
-                    finally:
-                        self.work.chmod(0o700)
-                    self.assertEqual(failed.returncode, 2)
-                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
-                    self.assertEqual(source.read_bytes(), original)
-                self.assertFalse(list(self.work.glob(".gilt.*")))
+                finally:
+                    self.work.chmod(0o700)
+                self.assertEqual(failed.returncode, 2)
+                self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                self.assertEqual(source.read_bytes(), original)
+            self.assertFalse(list(self.work.glob(".gilt.*")))
 
     def test_examples_are_not_proofs(self):
         source = "fn f(x:u8)->u8 ensures result==x; {0} test zero { f(0)==0 }"
@@ -6201,18 +6296,17 @@ test uint64 {boolean(byte(2)<3)}"""
         snapshot = self.work / "reviewed.json"
         run(reference, "baseline", self.trusted, "--out", snapshot, check=True)
         original = snapshot.read_bytes()
-        for suffix in (".gilt", ".proof"):
-            source = self.source.with_suffix(suffix)
-            source.write_text(aliases)
-            for tool in (reference, self.tool):
-                run(tool, "prove", source, "--baseline", snapshot, check=True)
-            run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
-            run(self.tool, "fmt", source, check=True)
-            run(self.tool, "fmt", source, "--check", check=True)
-            formatted = source.read_text()
-            self.assertIn("fn byte(uint8: u8) -> u8", formatted)
-            self.assertIn("fn convert(uint64: Option<u8>) -> Result<u8, u64>", formatted)
-            self.assertIn("Some(byte) => Ok(byte)", formatted)
+        source = self.source
+        source.write_text(aliases)
+        for tool in (reference, self.tool):
+            run(tool, "prove", source, "--baseline", snapshot, check=True)
+        run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
+        run(self.tool, "fmt", source, check=True)
+        run(self.tool, "fmt", source, "--check", check=True)
+        formatted = source.read_text()
+        self.assertIn("fn byte(uint8: u8) -> u8", formatted)
+        self.assertIn("fn convert(uint64: Option<u8>) -> Result<u8, u64>", formatted)
+        self.assertIn("Some(byte) => Ok(byte)", formatted)
         self.assertEqual(snapshot.read_bytes(), original)
         self.assertEqual(self.trusted.read_text(), reviewed)
 
