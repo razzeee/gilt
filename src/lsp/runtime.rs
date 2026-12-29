@@ -23,6 +23,8 @@ fn detail(tokens: &[Token], i: usize) -> Option<String> {
         "bytes" => format!("u8[{next}] owner"),
         "slice" => format!("exclusive borrow of {next}"),
         "shared" => format!("shared borrow of {next}"),
+        ">" if i >= 4 => format!("{}<{}> owner", tokens[i - 4].text, tokens[i - 2].text),
+        "as" => "read-only snapshot".into(),
         _ if tokens[i + 1].text == "[" => format!("u64[{next}]"),
         _ => "u64".into(),
     })
@@ -30,7 +32,7 @@ fn detail(tokens: &[Token], i: usize) -> Option<String> {
 
 enum Binding {
     Local,
-    Slice,
+    Block,
     Index,
 }
 
@@ -39,8 +41,15 @@ fn declaration(tokens: &[Token], i: usize) -> Option<Binding> {
     let next = tokens[i + 1].text;
     match (prev, next) {
         ("let", "=" | "[") | ("bytes", "[") => Some(Binding::Local),
-        ("slice", "=") => Some(Binding::Slice),
-        ("shared", "=") if i >= 2 && tokens[i - 2].text == "slice" => Some(Binding::Slice),
+        ("slice", "=") | ("as", "{") => Some(Binding::Block),
+        ("shared", "=") if i >= 2 && tokens[i - 2].text == "slice" => Some(Binding::Block),
+        (">", "[")
+            if i >= 4
+                && tokens[i - 3].text == "<"
+                && matches!(tokens[i - 4].text, "list" | "map") =>
+        {
+            Some(Binding::Block)
+        }
         ("forall", "<") if i >= 2 && tokens[i - 2].text == "invariant" => Some(Binding::Index),
         _ => None,
     }
@@ -72,11 +81,19 @@ pub(super) fn request(
     let mut pending = None;
     let mut index = None;
     let mut sites = Vec::new();
-    for (i, token) in tokens.iter().enumerate() {
+    let mut walk = tokens.iter().enumerate();
+    while let Some((i, token)) = walk.next() {
         match token.text {
+            "record" | "enum"
+                if scopes.len() == 1
+                    && matches!(tokens[i - 1].text, "{" | "}" | ";")
+                    && tokens.get(i + 2).is_some_and(|t| t.text == "{") =>
+            {
+                walk.find(|(_, t)| t.text == "}")?;
+            }
             "{" => {
                 scopes.push(active);
-                if let Some((i, Binding::Slice)) = pending.take() {
+                if let Some((i, Binding::Block)) = pending.take() {
                     active = Some(i);
                 }
             }
@@ -98,7 +115,13 @@ pub(super) fn request(
             name if name == selected.text && i > 0 => {
                 let prev = tokens[i - 1].text;
                 let next = tokens[i + 1].text;
-                if matches!(next, "(" | ".") || (prev == "slice" && name == "shared" && next != "=")
+                if next == "("
+                    || (next == "." && tokens.get(i + 3).is_some_and(|t| t.text == "("))
+                    || matches!(prev, "." | "by")
+                    || (prev == "<" && i >= 2 && matches!(tokens[i - 2].text, "list" | "map"))
+                    || (next == "{" && tokens.get(i + 3).is_some_and(|t| t.text == ":"))
+                    || (next == ":" && matches!(prev, "{" | ","))
+                    || (prev == "slice" && name == "shared" && next != "=")
                 {
                     continue;
                 }
