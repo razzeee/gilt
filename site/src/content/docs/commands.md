@@ -253,7 +253,7 @@ one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
 The joined label starts with `x`. The slice skips it and keeps the next
 two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
-strings is unbounded. Compiled targets reject strings.
+strings is unbounded.
 
 Save this function as `clip.gilt` and run `gilt prove clip.gilt --json`.
 
@@ -270,6 +270,36 @@ For example, `"😀"` has four bytes but only one scalar. The verifier
 replays a failing input and reports the slice's source range. Proof does
 not guarantee host memory or the interpreter's allocation budget. Use
 `gilt samples` for comparisons of string contents.
+
+On Linux x86-64, save the reviewed `clip` function as `reviewed.gilt`.
+Build a shared library and run this caller:
+
+```sh
+gilt baseline reviewed.gilt --out trusted.json
+gilt build clip.gilt --baseline trusted.json --backend c --emit sharedlib --out lib
+cat > caller.c <<'EOF'
+#include "lib/program.h"
+#include <string.h>
+int main(void) {
+    const uint8_t input[] = {'x', 0, 0xf0, 0x9f, 0x98, 0x80};
+    gilt_utf8 result = {0};
+    int status = gilt_c_v1_clip((gilt_utf8){input, sizeof input}, 1, 2, &result);
+    if (status) return status;
+    int wrong = result.len != 5 || memcmp(result.data, input + 1, 5);
+    gilt_utf8_release(&result);
+    return wrong;
+}
+EOF
+gcc caller.c -Llib -lprogram -Wl,-rpath,'$ORIGIN/lib' -o caller
+./caller
+```
+
+Exit status 0 confirms that two scalars, a zero and an emoji, survived as
+five bytes. Keep the input readable during the call. The library cannot
+verify that the pointer spans the declared length. Release each successful
+string result before reusing its slot. Malformed UTF-8 returns 1. Allocation
+failure or exceeding the 1 MiB call budget returns 2. Invalid slices return
+3. Failures leave the result untouched.
 
 ## Verify against a reviewed revision
 

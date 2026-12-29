@@ -44,6 +44,14 @@ fn expression(
     names: &BTreeMap<String, String>,
 ) -> Result<String, String> {
     Ok(match &expr.kind {
+        Kind::Field(input, field) if input.ty == Some(Type::String) => {
+            let value = expression(input, program, names)?;
+            match field.name.as_str() {
+                "scalar_count" => format!("scalar_count({value})"),
+                "utf8_bytes" => format!("({value}).len"),
+                _ => return Err("unknown string measure".into()),
+            }
+        }
         Kind::Record(_) | Kind::Field(..) => return Err("unsupported native record".into()),
         Kind::Number(n) if expr.ty.is_some_and(Type::is_signed) => match n.to_i64() {
             Some(i64::MIN) => "INT64_MIN".into(),
@@ -84,7 +92,19 @@ fn expression(
             expr.ty.unwrap(),
             format!("-(__int128){}", expression(a, program, names)?),
         ),
-        Kind::String(_) | Kind::Slice(..) => return Err("unsupported string expression".into()),
+        Kind::String(text) => {
+            let bytes: String = text.bytes().map(|b| format!("\\x{b:02x}")).collect();
+            format!(
+                "((gilt_utf8){{(const uint8_t *)\"{bytes}\", {}}})",
+                text.len()
+            )
+        }
+        Kind::Slice(input, start, count) => format!(
+            "text_slice({},{},{})",
+            expression(input, program, names)?,
+            expression(start, program, names)?,
+            expression(count, program, names)?
+        ),
         Kind::Convert(ty, _, operand) => checked(*ty, expression(operand, program, names)?),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
@@ -109,7 +129,14 @@ fn expression(
         Kind::Binary(op, a, b) => {
             let left = expression(a, program, names)?;
             let right = expression(b, program, names)?;
-            if let Some(arithmetic_op) = Arithmetic::parse(op) {
+            if a.ty == Some(Type::String) {
+                match op.as_str() {
+                    "+" => format!("text_concat({left},{right})"),
+                    "==" => format!("text_equal({left},{right})"),
+                    "!=" => format!("(!text_equal({left},{right}))"),
+                    _ => return Err("unsupported native string operator".into()),
+                }
+            } else if let Some(arithmetic_op) = Arithmetic::parse(op) {
                 let ty = expr.ty.ok_or("untyped native arithmetic")?;
                 if ty.is_signed() {
                     let right = if matches!(op.as_str(), "/" | "%") {
@@ -131,7 +158,9 @@ fn expression(
 }
 
 fn c_type(t: Type) -> &'static str {
-    if t.cases().is_some() {
+    if t == Type::String {
+        "gilt_utf8"
+    } else if t.cases().is_some() {
         "Tagged"
     } else if t.is_signed() {
         "int64_t"
@@ -176,7 +205,12 @@ fn limit(t: Option<Type>) -> &'static str {
 }
 
 pub(crate) fn check_integers(program: &Program, operation: &str) -> Result<(), crate::Diagnostic> {
-    program.check_integer_support(
+    program.reject_strings(operation)?;
+    check_library(program, operation)
+}
+
+pub(crate) fn check_library(program: &Program, operation: &str) -> Result<(), crate::Diagnostic> {
+    program.check_integer_sites(
         operation,
         &[Type::U16, Type::I8, Type::I16, Type::I32, Type::I64],
         true,
@@ -186,7 +220,7 @@ pub(crate) fn check_integers(program: &Program, operation: &str) -> Result<(), c
 fn functions(program: &Program, mut c: String) -> Result<String, String> {
     program
         .require_builtin_types("native export")
-        .and_then(|_| check_integers(program, "native export"))
+        .and_then(|_| check_library(program, "native export"))
         .map_err(|d| d.message)?;
     let _emit = profile::span("native.emit");
     c.push_str(include_str!("native_arithmetic.c"));
@@ -261,13 +295,17 @@ fn functions(program: &Program, mut c: String) -> Result<String, String> {
 }
 
 pub fn emit_library(program: &Program) -> Result<(String, String), String> {
-    let mut c = functions(
-        program,
-        String::from(
-            "#include <setjmp.h>\nstatic _Thread_local jmp_buf failure;\nstatic _Noreturn void trap(void) { longjmp(failure, 1); }\n",
-        ),
-    )?;
+    let strings = program.first_string.is_some();
     let mut header = String::from("#include <stdint.h>\n");
+    let mut c = String::from(
+        "#include <setjmp.h>\nstatic _Thread_local jmp_buf failure;\nstatic _Noreturn void trap(void) { longjmp(failure, 1); }\n",
+    );
+    if strings {
+        header.push_str(include_str!("native_strings.h"));
+        c.push_str(&header);
+        c.push_str(include_str!("native_strings.c"));
+    }
+    let mut c = functions(program, c)?;
     for (i, f) in program.functions.iter().enumerate() {
         if f.returns.cases().is_some() || f.params.iter().any(|(_, t)| t.cases().is_some()) {
             return Err(format!(
@@ -288,6 +326,10 @@ pub fn emit_library(program: &Program) -> Result<(String, String), String> {
         for (j, (_, ty)) in f.params.iter().enumerate() {
             signature.push_str(&format!("{} a{j}, ", c_type(*ty)));
             args.push(format!("a{j}"));
+            if *ty == Type::String {
+                checks.push_str(&format!("if(!valid_utf8(a{j})) return 1;\n"));
+                continue;
+            }
             if ty.is_signed() && *ty != Type::I64 {
                 checks.push_str(&format!("if(a{j}<{}) return 1;\n", minimum(Some(*ty))));
             }
@@ -297,12 +339,30 @@ pub fn emit_library(program: &Program) -> Result<(String, String), String> {
         }
         signature.push_str(&format!("{} *out)", c_type(f.returns)));
         header.push_str(&format!("{signature};\n"));
-        c.push_str(&format!("{signature} {{\nif(!out) return 1;\n{checks}if(setjmp(failure)) return 3;\n*out=f{i}({});\nreturn 0;\n}}\n",args.join(",")));
+        c.push_str(&format!("{signature} {{\nif(!out) return 1;\n{checks}"));
+        if strings {
+            c.push_str("switch(setjmp(failure)) {\ncase 0: break;\ncase 2: clear_text(); return 2;\ndefault: clear_text(); return 3;\n}\n");
+        } else {
+            c.push_str("if(setjmp(failure)) return 3;\n");
+        }
+        let call = format!("f{i}({})", args.join(","));
+        if f.returns == Type::String {
+            c.push_str(&format!("*out=own_text({call});\n"));
+        } else {
+            c.push_str(&format!("*out={call};\n"));
+        }
+        if strings {
+            c.push_str("clear_text();\n");
+        }
+        c.push_str("return 0;\n}\n");
     }
     Ok((c, header))
 }
 
 pub fn emit(program: &Program) -> Result<String, String> {
+    program
+        .reject_strings("native export")
+        .map_err(|d| d.message)?;
     let mut c = functions(
         program,
         String::from(

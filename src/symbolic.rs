@@ -917,6 +917,7 @@ pub struct BuildOptions<'a> {
 
 pub enum BuildTarget {
     NativeC,
+    NativeCLibrary,
     NativeLlvm,
     NativeDirect,
     NativeLibrary,
@@ -1070,6 +1071,9 @@ fn prove_cached(
         };
         let support = match options.target {
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
+            BuildTarget::NativeCLibrary => {
+                crate::native::check_library(&program, "code generation")
+            }
             BuildTarget::NativeLlvm => integers("LLVM code generation", true),
             BuildTarget::NativeDirect => integers("direct code generation", true),
             BuildTarget::NativeLibrary => {
