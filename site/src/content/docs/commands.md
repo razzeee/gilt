@@ -3043,7 +3043,8 @@ pair/program 255 | od -An -tu1
 
 The output shows `0 255`. An index outside the array, a byte assignment
 above 255 or an `emit` argument above 255 causes exit status 2. Passing
-`256` here fails before the program writes either byte.
+`256` here fails before the program writes either byte. The error reports
+the value and the byte offset where the assignment starts.
 
 ### Read a file without GCC
 

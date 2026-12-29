@@ -1104,16 +1104,59 @@ fn packet_splits_match_on_both_native_backends() {
 #[test]
 #[ignore = "requires GCC and Z3"]
 fn reviewed_bad_packet_split_replays_on_the_selected_owner() {
-    for (replacement, goal, trap) in [
-        ("b[n-1,8-n]", "disjoint slices", "overlapping slices"),
+    for (owner, replacement, reviewed_tail, goal, trap) in [
         (
+            "a",
+            "a[n-1,8-n]",
+            "if flag { a[n-1,8-n] } else { b[n,8-n] }",
+            "disjoint slices",
+            "overlapping slices",
+        ),
+        (
+            "b",
+            "b[n-1,8-n]",
+            "if flag { a[n,8-n] } else { b[n-1,8-n] }",
+            "disjoint slices",
+            "overlapping slices",
+        ),
+        (
+            "a",
+            "a[n,9-n]",
+            "if flag { a[n,9-n] } else { b[n,8-n] }",
+            "nonempty slice inside buffer",
+            "slice outside buffer",
+        ),
+        (
+            "b",
             "b[n,9-n]",
+            "if flag { a[n,8-n] } else { b[n,9-n] }",
             "nonempty slice inside buffer",
             "slice outside buffer",
         ),
     ] {
-        let bad = PACKET.replace("b[n,8-n]", replacement);
-        let error = gilt::runtime::verify_against(&bad, &bad).unwrap_err();
+        let review = "program {
+            bytes a[8]; bytes b[8]; a[0]=65; b[0]=66;
+            let flag=arg(1); let n=arg(2);
+            if n>0 && n<8 {
+                slice header=if flag { a[0,n] } else { b[0,n] } {
+                    slice tail=TAIL {
+                        tail[0]=header[0];
+                        emit(tail[0]);
+                    }
+                }
+                if flag { assert(a[n]==65); } else { assert(b[n]==66); }
+            }
+        }"
+        .replace("TAIL", reviewed_tail);
+        let bad = PACKET.replace(&format!("{owner}[n,8-n]"), replacement);
+        let changed = bad.replace("slice tail=if flag", "slice tail=if n");
+        assert_eq!(
+            gilt::runtime::verify_against(&changed, &review)
+                .unwrap_err()
+                .code,
+            "contract-changed"
+        );
+        let error = gilt::runtime::verify_against(&bad, &review).unwrap_err();
         assert_eq!(error.code, "runtime-proof");
         assert_eq!(error.start, bad.find(replacement).unwrap());
         assert!(error.message.contains(goal), "{error:?}");
@@ -1128,7 +1171,7 @@ fn reviewed_bad_packet_split_replays_on_the_selected_owner() {
         };
         let flag = argument("arg(1)=");
         let split = argument("arg(2)=");
-        assert_eq!(flag, 0);
+        assert_eq!(flag != 0, owner == "a");
         assert!((1..8).contains(&split));
         let tmp = compile(
             bad.strip_prefix("program {")
@@ -1145,6 +1188,32 @@ fn reviewed_bad_packet_split_replays_on_the_selected_owner() {
             String::from_utf8_lossy(&output.stderr).contains(trap),
             "{output:?}"
         );
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn slice_index_proof_marks_the_failing_access_and_limits_replay_to_before_loops() {
+    for prefix in [
+        "",
+        "let i=0; while i<1 invariant i<=1; decreases 1-i; { i=i+1; }",
+    ] {
+        for statement in ["emit(h[0]+h[arg(1)]);", "h[arg(1)]=h[0];"] {
+            let source = format!(
+                "// café\nprogram {{ bytes a[1]; {prefix}
+                slice h=a[0,1] {{ if arg(1)==2 {{ {statement} }} }} }}"
+            );
+            let error = gilt::runtime::verify(&source).unwrap_err();
+            assert_eq!(error.code, "runtime-proof");
+            assert_eq!(&source[error.start..error.end], "h[arg(1)]");
+            assert!(error.message.contains("slice index in bounds"), "{error:?}");
+            if prefix.is_empty() {
+                assert!(error.message.contains("arg(1)=2"), "{error:?}");
+            } else {
+                assert!(!error.message.contains("replay"), "{error:?}");
+                assert!(!error.message.contains("arg(1)="), "{error:?}");
+            }
+        }
     }
 }
 

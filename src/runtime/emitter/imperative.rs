@@ -121,14 +121,14 @@ impl Program<'_> {
                 Step::Slice(slice, body) => self.slice(slice, body)?,
                 Step::Assign(dst, value, _) if self.address(dst, *at)? => {
                     self.expr(value, *at)?;
-                    self.checked_byte();
+                    self.checked_byte(*at);
                     self.words.extend([storage::STORE_BYTE, 0]);
                 }
                 Step::Assign(Expr::Index(name, index, _), value, byte) => {
                     self.expr(index, *at)?;
                     self.expr(value, *at)?;
                     if *byte {
-                        self.checked_byte();
+                        self.checked_byte(*at);
                     }
                     self.words.extend([WRITE_ELEMENT, self.arrays[name]]);
                 }
