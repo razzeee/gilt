@@ -1307,7 +1307,8 @@ contract for every byte. LLVM executables accept `bool`, `u8`, `u16`,
 `u32`, `u64`, `i8`, `i16`, `i32` and `i64` parameters and results
 without `requires` or `decreases`. Bodies can use calls, `if`,
 comparisons, `!`, short-circuit `&&` and `||`, checked arithmetic,
-signed negation and `convert<T>`. Tagged values are unsupported.
+signed negation and `convert<T>`. For tagged values, build a
+[shared library](#pass-tagged-values-from-c).
 
 ```sh
 echo 'fn adjust(x: i8, delta: i8) -> i16 ensures result == x + delta; { convert<i16>(x) + convert<i16>(delta) }' > adjust.gilt
@@ -3230,7 +3231,7 @@ retains no pointers and leaves the output unchanged on error.
 
 ## Pass tagged values from C
 
-The production compiler supports tagged identity functions in Linux x86-64
+The direct backend supports tagged identity functions in Linux x86-64
 objects, static archives and shared libraries. The body must return its
 single `Option` or `Result` argument unchanged. Omit `requires`.
 
@@ -3249,7 +3250,7 @@ signed values and zero-extend unsigned values to 64 bits. For example,
 `Result<i8, u8>` accepts `UINT64_MAX` for `Ok(-1)` and 255 for `Err(255)`.
 Swapping the tags makes both inputs invalid.
 Pass a pointer to a writable, caller-owned struct. The function retains
-no pointer. Success returns `GILT_V1_OK` and copies all 16 bytes. A null
+no pointer. Success returns `GILT_V1_OK` and writes all 16 bytes. A null
 pointer or invalid field returns `GILT_V1_INVALID_ARGUMENT` and leaves
 the output unchanged.
 
@@ -3274,6 +3275,21 @@ cc -Imaybe-lib maybe.c maybe-lib/program.o -o maybe
 
 Exit status 0 confirms that the call preserved `Ok(-1)` and rejected the
 same bits as an unsigned byte without overwriting the first result.
+
+On Linux x86-64, Clang 15 or newer can build the same example as an LLVM
+shared library. Reuse the C caller above:
+
+```sh
+gilt build maybe.gilt --baseline maybe.json --backend llvm --emit sharedlib --out maybe-llvm
+cc -Imaybe-llvm maybe.c maybe-llvm/libprogram.so -o maybe-shared
+./maybe-shared
+```
+
+The LLVM library also accepts a `match` on the single argument. Each arm
+must return a constructor with a bound payload, a literal or no payload.
+For example, `match x { Ok(n) => Err(n), Err(b) => Ok(b) }` changes
+`Result<i8, u8>` to `Result<u8, i8>` and preserves the payload bits.
+Omit `requires` and `decreases`.
 
 ## Link a rebuilt compiler's object
 
