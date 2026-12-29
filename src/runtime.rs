@@ -232,8 +232,15 @@ impl View {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum StdinFormat {
+    Bytes,
+    Utf8,
+}
+
 struct Parser<'a> {
     imports: Vec<&'static str>,
+    stdin_format: Option<StdinFormat>,
     streams: BTreeMap<&'static str, usize>,
     transfers: BTreeMap<String, &'static str>,
     helper_ids: BTreeMap<String, usize>,
@@ -492,6 +499,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
     Parser {
         imports: Vec::new(),
         streams: BTreeMap::new(),
+        stdin_format: None,
         transfers: BTreeMap::new(),
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
@@ -553,6 +561,9 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
         runtime = runtime.replace("int main(", &format!("{definitions}\nint main("));
     }
     body.helpers = p.helpers;
+    if p.stdin_format == Some(StdinFormat::Utf8) {
+        runtime.insert_str(0, "#define GILT_STREAM_UTF8\n");
+    }
     for service in body.streams.keys() {
         runtime.insert_str(
             0,
@@ -646,6 +657,7 @@ impl Parser<'_> {
         if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             || self.vars.contains_key(&name)
             || self.tasks.handles.contains_key(&name)
+            || self.tasks.channels.contains_key(&name)
             || reserved_variable(&name)
         {
             return Err(self.error("expected a fresh variable name"));
@@ -1028,6 +1040,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if matches!(op.as_str(), "read_lists" | "write_lists")
             && self.tokens[self.i + 1].text == "("
         {
+            if op == "read_lists" {
+                self.select_stdin(StdinFormat::Bytes)?;
+            }
             self.list_io.get_or_insert((at, at + op.len()));
             return self.exchange_lists(&op, at);
         }
@@ -1039,6 +1054,14 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         }
         if op == "spawn" && !matches!(self.tokens[self.i + 1].text, "=" | "[") {
             return self.spawn_task();
+        }
+        if matches!(op.as_str(), "channel" | "send")
+            && !matches!(self.tokens[self.i + 1].text, "=" | "[")
+        {
+            return self.channel_statement(&op);
+        }
+        if op == "close" && self.tokens[self.i + 1].text == "(" {
+            return self.close_channel();
         }
         if op == "cancel" && self.tokens[self.i + 1].text == "(" {
             return self.cancel_task();
@@ -1476,8 +1499,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 {
                     return self.stream_binding(name);
                 }
-                if self.peek() == "join" && self.tokens[self.i + 1].text == "(" {
-                    return self.join_task(name);
+                if matches!(self.peek(), "join" | "poll" | "receive")
+                    && self.tokens[self.i + 1].text == "("
+                {
+                    return self.task_result(name);
                 }
                 if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
                     return self.clock_binding(name);
@@ -1935,6 +1960,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.vars.insert(name, 0);
         Ok((code, Step::Clock))
     }
+    fn select_stdin(&mut self, format: StdinFormat) -> Parsed<()> {
+        if self.stdin_format.is_some_and(|previous| previous != format) {
+            return Err(
+                self.error("cannot mix `stream.read_utf8` with byte or list reads on stdin")
+            );
+        }
+        self.stdin_format = Some(format);
+        Ok(())
+    }
     fn stream_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         let file = self.peek() == "file";
         let (module, import) = if file {
@@ -1958,11 +1992,17 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         let service = match op.as_str() {
             "read" if file => "file_read",
             _ if file => return Err(self.error("expected `file.read`")),
-            "read" | "close_input" => "stdin",
+            "read" | "read_utf8" | "close_input" => "stdin",
             "write" | "flush" | "close" => "stdout",
             "write_error" | "flush_error" | "close_error" => "stderr",
             _ => return Err(self.error("expected a stream read, write, flush or close operation")),
         };
+        let utf8 = op == "read_utf8";
+        if utf8 {
+            self.select_stdin(StdinFormat::Utf8)?;
+        } else if !file && op == "read" {
+            self.select_stdin(StdinFormat::Bytes)?;
+        }
         self.i += 1;
         self.streams.entry(service).or_insert(at);
         self.expect("(")?;
@@ -1970,6 +2010,21 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             format!("stream_close({service})")
         } else if matches!(op.as_str(), "flush" | "flush_error") {
             format!("stream_flush({service})")
+        } else if utf8 {
+            let data = self.peek().to_owned();
+            let capacity = self.vars.get(&data).copied().unwrap_or(0);
+            if !(1..=65536).contains(&capacity)
+                || self.bytes.contains(&data)
+                || self.views.contains_key(&data)
+                || self.snapshots.contains_key(&data)
+            {
+                return Err(self.error("expected a fixed scalar array"));
+            }
+            self.access(&data, self.tokens[self.i].start, Access::Write)?;
+            self.i += 1;
+            self.expect(",")?;
+            let limit = self.expr(1)?;
+            format!("stream_read_utf8(v_{data},{capacity},{limit})")
         } else {
             let path = if file {
                 if self.peek().parse::<u64>() == Ok(0) {
@@ -2005,7 +2060,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.expect(")")?;
         self.expect(";")?;
         self.vars.insert(name.clone(), 0);
-        self.transfers.insert(name.clone(), module);
+        self.transfers
+            .insert(name.clone(), if utf8 { "utf8" } else { module });
         let step = if file { Step::File } else { Step::Stream };
         Ok((format!("Transfer v_{name}={call};"), step))
     }
@@ -2021,8 +2077,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 "ok" | "count" | "offset" | "read" | "close" | "permission_denied" | "timeout"
                 | "interrupted" | "host_error" | "size_limit" => true,
                 "open" | "missing" => module == "file",
-                "write" | "flush" | "closed" | "stdin" | "stdout" | "stderr" | "eof"
-                | "zero_progress" => module == "stream",
+                "scalars" | "invalid_data" | "truncated" => module == "utf8",
+                "closed" | "stdin" | "eof" => module != "file",
+                "write" | "flush" | "stdout" | "stderr" | "zero_progress" => module == "stream",
                 _ => false,
             };
             if !valid {

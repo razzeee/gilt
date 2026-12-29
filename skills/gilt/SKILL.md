@@ -300,7 +300,9 @@ signed integers and unary minus.
 Use `string` for immutable Unicode text in pure signatures. The name
 `string` remains available for functions and variables. Run `gilt samples`
 to check calls, branches and contracts on concrete inputs. `"😀"` equals
-`"\u{1F600}"`. Equality does not normalize text. Use `\"`, `\\`, `\n`,
+`"\u{1F600}"`. Equality does not normalize text. Use `s.scalar_count` for
+Unicode scalars and `s.utf8_bytes` for UTF-8 bytes. Both return `u64` and
+count embedded zeroes. Use `\"`, `\\`, `\n`,
 `\r`, `\t` and `\0` inside quotes. String inputs make `gilt exhaustive`
 incomplete. Proof and compiled targets reject strings.
 
@@ -648,6 +650,15 @@ Later calls return `.closed`. Legacy output stays open. Stream calls require a `
 outside helpers, input readers and task scopes. Verification and task
 tracing reject stream effects.
 
+For UTF-8 stdin, declare `let points[64];` and bind
+`let r = stream.read_utf8(points,64);` with `std.v1.stream`. Each call
+reads up to the byte limit once. On `.ok`, process the first `.scalars`
+Unicode scalar values, then read again until `.eof`. A split sequence can
+yield zero scalars. `.count` counts bytes read this call. On `.invalid_data`,
+`.offset` points to the sequence's first byte in stdin, starting at zero.
+`.truncated` means EOF cut the sequence short. Do not mix UTF-8 reads with
+`stream.read` or `read_lists`.
+
 For a bounded native C file read, declare `import std.v1.file;`. With
 `bytes data[64];`, bind `let r = file.read(1,data,64);`. Argument 1
 selects the path. The call closes the file before returning. Use the first
@@ -710,6 +721,19 @@ and `enum Job { Send(Item) }` at program scope. Construct
 Use `shared` fields for `share` and `buffer` fields for `move`. Construction
 copies scalar values and starts each borrow or move. Match every constructor
 and field by name with fresh bindings. Inline constructors also work at spawn.
+
+Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
+Capacity is a literal from 1 to 64. Each send uses a child slot. A full
+channel suspends the sender. `let s = poll(h);` reports pending `0`,
+accepted `1`, closed `2` or cancelled `3`. `let r = receive(q, out);`
+replaces a live byte buffer with the oldest accepted value on `1`.
+It returns `0` when empty and open. After `close(q);`, drain accepted
+buffers until `receive` returns `2`. Use
+`let s = join(h, out);` once to recover a rejected buffer. Joining
+a pending send withdraws it and returns `4`. Acceptance leaves `out`
+unchanged on join. The first decision wins, including `cancel(h);`.
+Task traces record the first `close` on each channel even when no sender
+is waiting. Record a new trace if an older recording omitted a close.
 
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
