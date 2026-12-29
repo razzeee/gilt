@@ -35,6 +35,36 @@ fn docs_survive_formatting_and_misplaced_notes_are_rejected() {
 }
 
 #[test]
+fn both_policies_distinguish_literals_from_comments_across_dialects() {
+    for source in [
+        include_str!("../examples/browser-search/offline/views.gilt"),
+        "view field = { query: value };",
+        "json decode = { title: string(64) };",
+        r#"program { print("end\"); }"#,
+        r#"fn text() -> string { "λ\"//" }"#,
+        r#"record Label { ok: bool } fn text() -> string { "λ\"//" }"#,
+        r#"enum Flag { On, Off } fn text() -> string { "λ\"//" }"#,
+        r#"test text { "λ\"//" != "" }"#,
+        "type State = { active: boolean; };",
+        "export function same(x: u64): boolean { return x === 1n; }",
+    ] {
+        for (all, code) in [
+            (true, "comment-forbidden"),
+            (false, "implementation-comment"),
+        ] {
+            assert!(comments::violations(source, None, all).unwrap().is_empty());
+            let annotated = format!("// before\n{source}\n// after");
+            let issues = comments::violations(&annotated, None, all).unwrap();
+            assert_eq!(issues.len(), 2, "{source}");
+            for (issue, text) in issues.iter().zip(["// before", "// after"]) {
+                assert_eq!(issue.code, code);
+                assert_eq!(&annotated[issue.start..issue.end], text);
+            }
+        }
+    }
+}
+
+#[test]
 fn git_policy_allows_existing_notes_only_once() {
     let tmp = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {

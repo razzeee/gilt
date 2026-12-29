@@ -3,7 +3,6 @@ use gilt::{Diagnostic, engine, syntax};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -113,7 +112,10 @@ pub(in crate::project) fn run(
     }
     for file in selection.files {
         let name = selection.name(file)?;
-        let text = fs::read_to_string(file)?;
+        let Some(text) = out.read_source(file, name)? else {
+            out.status("test", name, "blocked");
+            continue;
+        };
         let p = match checked_program(&text, "test") {
             Ok(p) => p,
             Err(d) => {
@@ -127,7 +129,11 @@ pub(in crate::project) fn run(
         source.evaluate(&p, (name, &text), None, opts, out);
         if let Some(path) = examples.and_then(|m| m.get(name)) {
             let input = selection.example(file, path, opts.has("--examples"))?;
-            let examples = fs::read_to_string(input)?;
+            let Some(examples) =
+                out.read_source(&input, path.to_str().ok_or("expected UTF-8 path")?)?
+            else {
+                continue;
+            };
             independent.evaluate_file(path, &examples, &p, (name, &text), opts, out)?;
         }
     }
