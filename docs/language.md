@@ -424,8 +424,9 @@ Use `gilt samples` for concrete calls. The full input domain exceeds the
 exhaustive limit. `gilt prove` checks binary32 and binary64 operations in bodies and
 contracts, including each rounding step. A counterexample reports the
 input precision and hexadecimal bits. Replay preserves the sign of zero.
-For NaNs, only the classification is guaranteed. Tagged payloads and
-recursive signatures remain unsupported for both precisions.
+For NaNs, only the classification is guaranteed. The [native C runner and
+shared library](native-validation.md#floating-point-calls) support both
+precisions. Tagged payloads and recursive signatures remain unsupported.
 
 `gilt build --target web` exports scalar `f32` and `f64` as JavaScript
 `Number` values. An `f32` argument must already be representable in

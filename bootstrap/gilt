@@ -16,6 +16,7 @@ gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
 gilt workspace MODULES.json
+gilt preview FILE --function NAME --baseline FILE --expect SHA256 [--workspace MODULES.json] --body EXPR [--body EXPR ...] [--json]
 gilt check [PATH] [--edition 1] [--json | --jsonl]
 gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]
 gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]
@@ -26,7 +27,8 @@ gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOU
 gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
 gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
-gilt runtime SOURCE [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE --verify [--baseline FILE]
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
 For offline replay, set GILT_REPLAY_PRODUCER_SHA256 to the reviewed compiler digest.
@@ -36,7 +38,8 @@ It replays concrete failures. contract-insufficient means the callee guarantees
 are too weak. An incomplete proof blocks callers and reports no confirmed input.
 --recheck compares exactly two revisions with one baseline and a command-local cache.
 Workspace replies once initially and once per JSON line of changed indices, e.g. [0].
-It needs cat, cmp, cp, dirname, mktemp, realpath and rm. It never proves or links modules.
+Workspace and preview check types without proving or linking modules.
+Preview uses a reviewed JSON baseline. Add --workspace to check each candidate with its imports.
 check FILE enumerates bool, u8, i8, u16 and i16 inputs, up to 65536 combinations per function.
 Use --target native --backend c for signed integers, u32 and checked width conversions.
 test FILE also runs named examples. Selection options and --jsonl run examples only.
@@ -207,11 +210,11 @@ bootstrap_c() {
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     "${CC:-gcc}" -std=c11 -O2 -s "$dir/driver.c" -o "$dir/gilt-driver"
-    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative driver; do
+    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative preview driver; do
         code=$dir/$tool.gilt
         tables=
         case "$tool" in
-            pure|lower|samples|project|elf|response|report|projects|imperative|driver)
+            pure|lower|samples|project|elf|response|report|projects|imperative|preview|driver)
                 sed -E 's/^([[:space:]]*let [a-z_]+)\[\];/\1[65535];/' "$code" > "$tmp/sized"
                 code=$tmp/sized
                 tables=tables ;;
@@ -237,7 +240,7 @@ bootstrap() {
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
-       "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$runtime" "$io" "$dir/"
+       "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$root/preview.gilt" "$runtime" "$io" "$dir/"
     if [ -f "${runtime%/*}/native_strings.h" ]; then
         {
             echo '#include <setjmp.h>
@@ -249,7 +252,7 @@ static _Noreturn void trap(void) { longjmp(failure, 1); }'
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         cp "$root/gilt-driver" "$dir/"
-        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative driver; do
+        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative preview driver; do
             code=$dir/$tool.gilt
             compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
@@ -1112,95 +1115,6 @@ project_check() {
     if [ "$incomplete" = 1 ]; then status=3; fi
     check_finish "$status"
 }
-workspace_check() {
-    for tool in cat cmp cp mktemp realpath rm; do require_tool workspace "$tool"; done
-    tmp=$(mktemp -d)
-    base=$(dirname -- "$1")
-    cp -- "$1" "$tmp/manifest" || die "cannot read $1"
-    "$root/project" utf8 "$tmp/manifest" 2>/dev/null || die "cannot read $1 as UTF-8"
-    read_json "$tmp/manifest" workspace > "$tmp/modules" 2>/dev/null ||
-        die "invalid workspace manifest: expected files with optional imports of earlier modules"
-    : > "$tmp/paths"
-    : > "$tmp/dirty"
-    count=0
-    while IFS= read -r file && IFS= read -r imports; do
-        case "$file" in /*) path=$file ;; *) path=$base/$file ;; esac
-        resolved=$(realpath -e -- "$path") || die "cannot resolve module $file"
-        case "$resolved" in *'
-'*) die "unsupported newline in module path" ;; esac
-        while IFS= read -r previous; do
-            [ "$previous" != "$resolved" ] || die "duplicate module"
-        done < "$tmp/paths"
-        printf '%s\n' "$resolved" >> "$tmp/paths"
-        printf '1\n' >> "$tmp/dirty"
-        count=$((count+1))
-    done < "$tmp/modules"
-    while :; do
-        workspace_pass
-        if ! IFS= read -r change && [ -z "$change" ]; then exit "$status"; fi
-        printf '%s\n' "$change" > "$tmp/change"
-        read_json "$tmp/change" changes "$count" > "$tmp/dirty" 2>/dev/null ||
-            die "expected a JSON array of valid workspace module indices"
-    done
-}
-workspace_pass() {
-    checked=0 status=0 index=0 changed=
-    : > "$tmp/errors"
-    while IFS= read -r file && IFS= read -r imports; do
-        case "$file" in /*) path=$file ;; *) path=$base/$file ;; esac
-        IFS= read -r dirty <&5
-        error=
-        for dep in $imports; do
-            case " $changed " in *" $dep "*) dirty=1 ;; esac
-            [ -f "$tmp/header.$dep" ] || error="dependency failed"
-        done
-        if [ "$dirty" = 0 ]; then
-            IFS= read -r error < "$tmp/error.$index"
-        else
-            checked=$((checked+1))
-            if [ -z "$error" ]; then workspace_module; fi
-            printf '%s\n' "$error" > "$tmp/error.$index"
-            if [ -n "$error" ]; then
-                if [ -f "$tmp/header.$index" ]; then
-                    rm "$tmp/header.$index"
-                    changed="$changed $index"
-                fi
-            elif [ ! -f "$tmp/header.$index" ] || ! cmp -s "$tmp/new" "$tmp/header.$index"; then
-                cp "$tmp/new" "$tmp/header.$index"
-                changed="$changed $index"
-            fi
-        fi
-        if [ -n "$error" ]; then status=1; fi
-        printf '%s\n' "$error" >> "$tmp/errors"
-        index=$((index+1))
-    done < "$tmp/modules" 5< "$tmp/dirty"
-    "$root/project" workspace "$tmp/errors" "$checked"
-}
-workspace_module() {
-    if [ ! -e "$path" ]; then
-        error="No such file or directory (os error 2)"
-        return
-    fi
-    if [ ! -f "$path" ] || ! cp -- "$path" "$tmp/local" ||
-       ! "$root/project" utf8 "$tmp/local" 2>/dev/null; then
-        error="cannot read module as UTF-8"
-        return
-    fi
-    {
-        cat "$tmp/local"
-        printf '\n'
-        for dep in $imports; do cat "$tmp/header.$dep"; done
-    } > "$tmp/input"
-    "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || die "cannot scan $file"
-    if pure "$tmp/input" "$tmp/events" check >/dev/null 2>&1; then
-        "$root/project" signatures "$tmp/local" "$tmp/events" "$tmp/text" > "$tmp/new"
-    else
-        pure "$tmp/input" "$tmp/events" workspace > "$tmp/trace" 2>/dev/null || :
-        "$root/response" last "$tmp/trace" > "$tmp/location"
-        read -r start end reason < "$tmp/location" || reason=
-        error=$("$root/project" workspace-error "$tmp/location" "$tmp/input" "$reason")
-    fi
-}
 tmp= json= build_source= modular=
 check_budget GILT_TOKEN_BYTES "${GILT_TOKEN_BYTES:-}"
 check_budget GILT_ARITHMETIC_WORDS "${GILT_ARITHMETIC_WORDS:-}"
@@ -1210,7 +1124,7 @@ exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
 case ${1:-} in
-    obligation) exec "$root/gilt-driver" "$@" ;;
+    obligation|preview) exec "$root/gilt-driver" "$@" ;;
     bootstrap)
         backend=c
         case "$#" in
@@ -1234,7 +1148,7 @@ case ${1:-} in
     workspace)
         if [ "$#" = 2 ] && [ "$2" = --help ]; then usage; exit 0; fi
         [ "$#" = 2 ] || die "expected MODULES.json"
-        workspace_check "$2"
+        exec "$root/gilt-driver" "$@"
         ;;
     samples)
         [ "$#" = 2 ] || die "expected SOURCE"
