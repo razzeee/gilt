@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -360,8 +361,7 @@ class SelfHost(unittest.TestCase):
         (tools / "sha256sum").symlink_to(shutil.which("sha256sum"))
         unsupported = run(*build, self.out, "--require-translation-validation", **context)
         self.assertEqual(unsupported.returncode, 2)
-        self.assertIn("standalone build does not support --require-translation-validation",
-                      unsupported.stderr)
+        self.assertIn("GILT_TRANSLATION_CHECKER", unsupported.stderr)
         self.assertFalse(self.out.exists())
         run(*build, self.out, **context, check=True)
         report = json.loads((self.out / "build.json").read_bytes())
@@ -816,6 +816,127 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_required_direct_translation(self):
+        env = self.direct_env()
+        env["GILT_TRANSLATION_CHECKER"] = os.environ.get("GILT_TRANSLATION_CHECKER") or str(self.reference())
+        source = "fn echo(x:u8)->u8 ensures result==213; {213}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        flags = ("--backend", "direct", "--require-translation-validation", "--json")
+        result = self.build(flags, env=env, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_text()))
+        self.assertTrue(report["executables_validated"])
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        artifact, = report["artifacts"]
+        self.assertEqual(artifact["translation_validation"], "passed")
+        self.assertEqual(artifact["translation_checker"], "linux-x86-64-u8-v1")
+        self.assertEqual(artifact["inputs_checked"], 256)
+        self.assertIn("Linux x86-64 instruction decoder", artifact["translation_trust"])
+        self.assertEqual(artifact["startup"], "passed")
+        self.assertEqual(artifact["certificate_replay"], "not-run")
+        self.assertEqual(artifact["execution"], "not-run")
+        original = (self.out / "program").read_bytes()
+        self.out.rename(self.work / "accepted")
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        emitter = stage / "elf"
+        emitter.rename(stage / "original")
+        emitter.write_text(f"""#!{sys.executable}
+import subprocess, sys
+image = subprocess.check_output([{str(stage / 'original')!r}, *sys.argv[1:]], close_fds=False)
+instruction = bytes.fromhex("b8 d5 00 00 00")
+assert image.count(instruction) == 1
+sys.stdout.buffer.write(image.replace(instruction, bytes.fromhex("b8 d4 00 00 00")))
+""")
+        emitter.chmod(0o700)
+        command = (stage / "gilt", "build", self.source, "--baseline", self.trusted,
+                   *flags, "--out", self.out)
+        faulty = run(*command, env=env)
+        self.assertNotEqual(faulty.returncode, 0)
+        failure = json.loads(faulty.stdout)
+        self.assertEqual(failure["source_proof"], report["source_proof"])
+        self.assertEqual(failure.get("startup"), "passed", faulty)
+        self.assertEqual(failure["translation_validation"], "failed")
+        evidence = json.loads(failure["checker_output"])
+        self.assertEqual(evidence["source_sha256"], report["source_sha256"])
+        self.assertEqual((evidence["input"], evidence["expected"], evidence["actual"]), (0, 213, "212\n"))
+        self.assertFalse(self.out.exists())
+        (stage / "original").replace(emitter)
+        run(*command, env=env, check=True)
+        self.assertEqual((self.out / "program").read_bytes(), original)
+        checker = env["GILT_TRANSLATION_CHECKER"]
+        replay = run(checker, "validate-translation", self.source, self.out / "program", check=True)
+        stale = self.work / "stale"
+        (self.work / "receipt").write_text(replay.stdout.replace(str(self.out / "program"), "/proc/self/fd/3"))
+        stale.write_text("#!/bin/sh\ncat receipt\n")
+        stale.chmod(0o700)
+        self.out.rename(self.work / "repaired")
+        for path in (self.source, self.trusted):
+            path.write_text(source.replace("213", "214"))
+        mismatch = self.build(flags, env=dict(env, GILT_TRANSLATION_CHECKER=str(stale)))
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertEqual(json.loads(mismatch.stdout)["translation_validation"], "incomplete")
+        self.assertFalse(self.out.exists())
+        for path in (self.source, self.trusted):
+            path.write_text("fn echo(x:bool)->bool ensures result==x; {x}")
+        unsupported = self.build(flags, env=env)
+        self.assertNotEqual(unsupported.returncode, 0)
+        rejection = json.loads(unsupported.stdout)
+        self.assertEqual(json.loads(rejection["checker_output"])["translation_validation"], "unsupported")
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_translation_requires_complete_evidence(self):
+        env = self.direct_env()
+        slow = self.work / "slow"
+        slow.write_text("#!/bin/sh\nexec /bin/sleep 5\n")
+        slow.chmod(0o700)
+        for path in (self.source, self.trusted):
+            path.write_text("fn echo(x:u8)->u8 ensures result==x; {x}")
+        flags = ("--backend", "direct", "--require-translation-validation", "--json")
+        for checker, options, status in (
+            (str(self.work / "missing"), (), "unavailable"),
+            ("/bin/true", (), "incomplete"),
+            ("/bin/true", ("--translation-timeout-ms", "0"), "timed-out"),
+            (str(slow), ("--translation-timeout-ms", "50"), "timed-out"),
+        ):
+            result = self.build((*flags, *options), env=dict(env, GILT_TRANSLATION_CHECKER=checker))
+            self.assertNotEqual(result.returncode, 0)
+            report = json.loads(result.stdout)
+            self.assertFalse(report["executables_validated"])
+            self.assertEqual(report["translation_validation"], status)
+            self.assertEqual(report["source_proof"]["status"], "passed")
+            self.assertFalse(self.out.exists())
+        for options in (NATIVE_WEB, ("--target", "all"), ("--emit", "object")):
+            self.assertNotEqual(self.build((*flags, *options), env=env).returncode, 0)
+            self.assertFalse(self.out.exists())
+        self.out.mkdir()
+        (self.out / "program").write_bytes(b"previous")
+        failed = self.build(flags, env=dict(env, GILT_TRANSLATION_CHECKER="/bin/false"))
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual((self.out / "program").read_bytes(), b"previous")
+        self.assertFalse((self.out / "build.json").exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_translation_failure_preserves_fresh_replay(self):
+        _, baseline, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        certificate.write_text(json.dumps(proof))
+        env = dict(self.direct_env(), GILT_REPLAY_PRODUCER_SHA256=producer,
+                   GILT_TRANSLATION_CHECKER="/bin/false")
+        failed = run(self.tool, "build", self.source, "--baseline", baseline,
+                     "--require-replay", certificate, "--backend", "direct",
+                     "--require-translation-validation", "--out", self.out, "--json", env=env)
+        self.assertNotEqual(failed.returncode, 0)
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["certificate_replay"], "passed")
+        self.assertEqual(report["translation_validation"], "failed")
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_byte_executable_without_build_tools(self):
         env = self.direct_env()
         command = [self.tool, "build", self.source, "--baseline", self.trusted,
@@ -1035,7 +1156,7 @@ fn check(x:u64)->u64
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
         self.assertIn("native exe c missing missing-cc", rows)
         self.assertIn("web exe unsupported", rows)
-        self.assertIn("translation validation unsupported", rows)
+        self.assertIn("translation validation native exe direct linux-x86-64-u8-v1", rows)
         self.assertIn("wasm module", rows)
         self.assertIn("missing-z3", rows)
         for target, diagnostic in [
@@ -1966,6 +2087,21 @@ process.on('beforeExit', () => {
     def test_driver_project_build(self):
         driver = self.tool.with_name("gilt-driver")
         self.check_project_build(driver, driver)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_driver_project_translation(self):
+        driver = self.tool.with_name("gilt-driver")
+        checker = os.environ.get("GILT_TRANSLATION_CHECKER") or str(self.reference())
+        entry, _ = self.init_answer_project(driver)
+        built = run(driver, "build", "--source", "src/answer.proof", "--backend", "direct",
+                    "--require-translation-validation", "--out", self.out, "--json",
+                    env=dict(self.direct_env(), GILT_TRANSLATION_CHECKER=checker),
+                    cwd=entry.parent, check=True)
+        report = json.loads(built.stdout)
+        self.assertEqual(report["verification"]["exit"], 0)
+        self.assertEqual(report["source_sha256"], hashlib.sha256(entry.read_bytes()).hexdigest())
+        self.assertEqual(report["translation_validation"], "passed")
 
     def commit_reviewed_project(self):
         run("git", "init", "-q", cwd=self.work, check=True)

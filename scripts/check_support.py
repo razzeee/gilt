@@ -65,7 +65,7 @@ def advertised(compiler, listing):
     for line in listing.splitlines():
         if not line or line.startswith(("verification ", "build missing ", "JSON baseline ")):
             continue
-        if line == "translation validation unsupported":
+        if line == "translation validation native exe direct linux-x86-64-u8-v1":
             continue
         route, *details = re.split(r" (available|missing|unsupported)\b", line)
         if route in routes or (not details and route != "linux-x86_64 alias native"):
@@ -407,7 +407,7 @@ def matrix(compiler, tool):
     else:
         yield rejected(compiler, tool, mixed + " --backend c", "unsupported backend c for web,wasm")
         yield rejected(compiler, tool, "--target native --require-translation-validation",
-                       "standalone build does not support --require-translation-validation")
+                       "translation validation requires one native direct executable")
         yield rejected(compiler, tool, "--target native --require-replay certificate",
                        "unknown build option --require-replay")
         conflict = "output already exists"
