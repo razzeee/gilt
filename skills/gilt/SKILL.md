@@ -48,6 +48,12 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
+--target web --out web-app`. Node loads the module and runs its named
+examples before publication. Import `web-app/program.mjs` in a separate
+caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
+and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
+with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
 For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
 REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
 The direct backend accepts `u8` or `bool` identities and literals of the
@@ -1432,6 +1438,10 @@ Runtime checks remain.
   0 or 1 for `bool`. For the selected 8, 16, 32 or 64-bit integer type,
   sign-extend signed values and zero-extend unsigned values to 64 bits.
   Invalid values return 1 without a write.
+- On Linux x86-64, `--backend llvm --emit sharedlib` uses the same tagged
+  ABI with Clang 15 or newer. Return the single `Option` or `Result`
+  argument unchanged or match it and return a constructor in each arm.
+  Use the bound payload, a literal or `None`. Omit `requires` and `decreases`.
 - Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
   production compiler for the same byte and boolean functions on Linux
   ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that
