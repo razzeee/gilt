@@ -2110,6 +2110,19 @@ process.on('beforeExit', () => {
         self.assertEqual(error["counterexample"], {"x": {"type": "f64", "bits": "0x4340000000000000"}})
         self.assertIn("x=f64:0x4340000000000000", run(*prove[:-1]).stderr)
 
+    def test_installed_float_conversion_aliases(self):
+        self.trusted.write_text("fn widen(x:f32)->f64 {convert<f64>(x)}")
+        for suffix in (".gilt", ".proof"):
+            source = self.source.with_suffix(suffix)
+            source.write_text("fn widen(x:float32)->float64 {convert<float64>(x)}")
+            run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
+            run(self.tool, "fmt", source, check=True)
+            text = source.read_text()
+            self.assertIn("fn widen(x: f32) -> f64", text)
+            self.assertIn("convert<f64>(x)", text)
+            run(self.tool, "fmt", source, check=True)
+            self.assertEqual(source.read_text(), text)
+
     def test_installed_reading_conversions(self):
         reviewed = """
             fn widen(x:f32)->f64 {convert<f64>(x)}
