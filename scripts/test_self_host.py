@@ -3474,6 +3474,21 @@ process.on('beforeExit', () => {
                 ("fn f(x:u8,y:i32)->bool {y != (x + 1)}", "(x + 1)")]:
             self.check_project_conversion(source, operand, "u8", "i32", "-2147483648..=2147483647")
 
+    def test_project_constructor_conversion_context(self):
+        for result, constructor in [("Option<u8>", "Some"), ("Result<u8,bool>", "Ok"),
+                                    ("Result<bool,u8>", "Err")]:
+            source = f"fn f(x:u16,y:u32)->{result} {{{constructor}(if true {{x + 1}} else {{y}})}}"
+            self.check_project_conversion(source, "x + 1", "u16", "u8", "0..=255")
+        for body in ["Some(if true {x + 1} else {y + x})",
+                     "if true {Some(if true {x + 1} else {0})} else {Some(y)}",
+                     "Some(if true {if true {x + 1} else {y}} else {0})"]:
+            source = f"fn f(x:u16,y:u32)->Option<u8> {{{body}}}"
+            self.check_project_conversion(source, "x + 1", "u16", "u8", "0..=255")
+        source = "fn f(x:u16,y:u32)->Option<u8> {Some(1 + (if true {x} else {y}))}"
+        self.check_project_conversion(source, "y", "u32", "u16", "0..=65535")
+        source = "fn f(s:string,x:u16,y:u32)->string {s.slice(if true {x + 1} else {y},1)}"
+        self.check_project_conversion(source, "x + 1", "u16", "u64", "0..=18446744073709551615")
+
     def check_project_conversion(self, source, operand, actual, expected, bounds):
         with self.subTest(source=source):
             self.source.write_text(source)

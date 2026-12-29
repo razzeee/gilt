@@ -1376,6 +1376,10 @@ program {
                         parent[j] = n;
                         context[j] = 0;
                         if operator[n] == 2 { context[j] = params[offset[index[n]]+(j-base)]; }
+                        if operator[n] == 260 && j > base { context[j] = wide; }
+                        if operator[n] == 3 {
+                            if index[n] { context[j] = scalar[ctx%4]; } else { context[j] = scalar[ctx/4]; }
+                        }
                         if (operator[n] == if_kw || operator[n] == 4) && j > base { context[j] = ctx; }
                         j = j+1;
                     }
@@ -1385,8 +1389,10 @@ program {
                 parent[0] = nodes;
                 if tail && body && declarations == 0 { assert(self_call > 0); }
                 let mismatch = 0;
-                while n > 0 && mismatch == 0 {
-                    n = n-1;
+                n = 0;
+                let descend = 1;
+                while n < nodes && mismatch == 0 {
+                    while descend && degree[n] { n = child[n]; }
                     if diagnose {
                         write(first[left[n]]); write(" "); write(last[right[n]-1]);
                         if file_error { print(" incompatible expression types (no implicit integer-width conversions)"); }
@@ -1440,18 +1446,8 @@ program {
                         assert(t != decimal || op == if_kw || op == 43);
                         let lhs_int = t == small || t == short || t == wide || (t >= 16 && t <= 20);
                         let rhs_int = u == small || u == short || u == wide || (u >= 16 && u <= 20);
-                        let ctx = 0;
-                        if op == if_kw || op == 4 { ctx = context[n]; }
-                        if ctx == small || ctx == short || ctx == wide || (ctx >= 16 && ctx <= 20) {
-                            if lhs_int && t != ctx { mismatch = base; }
-                            if mismatch == 0 && rhs_int && u != ctx { mismatch = base+1; }
-                        } else {
-                            if t != u && lhs_int && rhs_int { mismatch = base+1; ctx = t; }
-                        }
-                        if mismatch { want[mismatch] = ctx; }
-                        else {
-                            assert(t == u || (t == 0 && rhs_int) || (u == 0 && lhs_int));
-                        }
+                        if t != u && lhs_int && rhs_int { mismatch = base+1; want[mismatch] = t; }
+                        else { assert(t == u || (t == 0 && rhs_int) || (u == 0 && lhs_int)); }
                         if t == 0 { t = u; }
                         ty[n] = t;
                         if mismatch == 0 && op != if_kw && op != 4 {
@@ -1479,6 +1475,16 @@ program {
                             }
                         }
                     }
+                    let ctx = context[n];
+                    let actual = ty[n];
+                    if mismatch == 0 && actual != ctx &&
+                       (ctx == small || ctx == short || ctx == wide || (ctx >= 16 && ctx <= 20)) &&
+                       (actual == small || actual == short || actual == wide || (actual >= 16 && actual <= 20)) {
+                        mismatch = n; want[n] = ctx;
+                    }
+                    let up = parent[n];
+                    descend = n && n+1 < child[up]+degree[up];
+                    if descend { n = n+1; } else { n = up; }
                 }
                 want[0] = boolean;
                 if body { want[0] = result_type; }
@@ -1597,9 +1603,7 @@ program {
                         }
                     }
                     if op == if_kw || op == 4 { want[base+1] = t; want[base+2] = t; }
-                    if op == 3 && degree[n] > 0 {
-                        if index[n] { want[base] = scalar[t%4]; } else { want[base] = scalar[t/4]; }
-                    }
+                    if op == 3 && degree[n] > 0 { want[base] = context[base]; }
                     if op == 43 || op == 45 || op == 42 || op == 47 || op == 37 {
                         want[base] = t; want[base+1] = t;
                     }
