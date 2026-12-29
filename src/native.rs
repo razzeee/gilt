@@ -84,7 +84,7 @@ fn expression(
             expr.ty.unwrap(),
             format!("-(__int128){}", expression(a, program, names)?),
         ),
-        Kind::String(_) => return Err("unsupported string literal".into()),
+        Kind::String(_) | Kind::Slice(..) => return Err("unsupported string expression".into()),
         Kind::Convert(ty, _, operand) => checked(*ty, expression(operand, program, names)?),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",

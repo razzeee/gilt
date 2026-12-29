@@ -4,6 +4,157 @@ use gilt::{
 };
 
 #[test]
+fn joined_labels_slice_whole_scalars_and_keep_their_inputs() {
+    let source = r#"
+        fn label(a: string, b: string) -> string
+            ensures a == "x😀" && b == "é\0" && result == "😀é";
+        { (a + b).slice(1, 2) }
+        test joined { label("x😀", "é\0") == "😀é" }
+        test terminal { "😀é".slice(2, 0) == "" && "".slice(0, 0) == "" }
+        test exact { ("" + "e\u{301}\0").slice(1, 2) == "\u{301}\0" }
+    "#;
+    for text in [source.to_owned(), syntax::format(source).unwrap()] {
+        let report = gilt::examples(&text);
+        assert_eq!(report.tests_passed, 3, "{report:?}");
+    }
+}
+
+#[test]
+fn invalid_scalar_slices_fail_at_the_slice_without_clipping() {
+    for (bounds, message) in [
+        ("18446744073709551615, 1", "overflow"),
+        ("1, 2", "out of bounds"),
+        ("3, 0", "out of bounds"),
+    ] {
+        let slice = format!(r#""😀é".slice({bounds})"#);
+        let source = format!(r#"test invalid {{ {slice} == "é" }}"#);
+        let report = gilt::examples(&source);
+        assert_eq!(report.tests_passed, 0);
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "slice-bounds");
+        assert!(error.message.contains(message), "{error:?}");
+        assert_eq!(&source[error.start..error.end], slice);
+    }
+}
+
+#[test]
+fn slice_bounds_require_u64_and_a_string_receiver() {
+    for body in [
+        r#""é".slice(n, 1)"#,
+        r#""é".slice(0, false)"#,
+        r#""é".slice(0, 18446744073709551616)"#,
+        "n.slice(0, 0)",
+        r#""é" + n"#,
+    ] {
+        let source = format!("fn bad(n: u32) -> string {{ {body} }}");
+        assert_eq!(
+            gilt::examples(&source).diagnostics[0].code,
+            "type",
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn numeric_results_do_not_hide_strings_from_proof_or_export() {
+    for body in [
+        r#""😀".scalar_count"#,
+        r#"("λ" + "😀").slice(1, 1).utf8_bytes"#,
+    ] {
+        let source = format!("fn measure() -> u64 {{ {body} }}");
+        let mut program = syntax::parse(&source).unwrap();
+        engine::typecheck(&mut program).unwrap();
+        assert!(
+            gilt::native::emit(&program)
+                .unwrap_err()
+                .contains("`string`")
+        );
+        for emit in [gilt::web::emit, gilt::web::emit_runtime] {
+            assert_eq!(emit(&program).unwrap_err().code, "unsupported");
+        }
+        let proof = gilt::symbolic::prove(&source, None, "unused");
+        assert_eq!(proof.report.diagnostics[0].code, "unsupported");
+    }
+}
+
+#[test]
+fn exhaustive_inputs_share_the_string_budget_with_their_preconditions() {
+    let source = format!(
+        r#"
+        fn chunk() -> string {{ "{}" }}
+        fn label() -> string
+            requires (chunk() + chunk()).utf8_bytes == 614400;
+        {{ chunk() + chunk() }}
+        "#,
+        "x".repeat(300 * 1024)
+    );
+    let report = gilt::check(&source, false);
+    let label = &report.functions[1];
+    assert_eq!(label.admitted_inputs, 1);
+    assert_eq!(label.status, "inconclusive");
+    let error = &report.diagnostics[0];
+    assert_eq!(error.code, "execution-limit");
+    assert_eq!(error.start, source.rfind("chunk() + chunk()").unwrap());
+}
+
+#[test]
+fn exhausted_postconditions_leave_no_string_result() {
+    let source = r#"
+        fn label(a: string) -> string
+            ensures result.slice(0, 1) == "x";
+        { a + a }
+    "#;
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let mut env = Env::from([("a".into(), Value::String("x".repeat(512 * 1024)))]);
+    let error = engine::execute(&program.functions[0], &mut env, &program).unwrap_err();
+    assert_eq!(error.code, "execution-limit");
+    assert_eq!(&source[error.start..error.end], "result.slice(0, 1)");
+    assert!(!env.contains_key("result"));
+}
+
+#[test]
+fn slice_remains_a_function_parameter_and_field_name() {
+    let source = r#"
+        record Label { slice: u64 }
+        fn slice(slice: Label) -> string { "x😀".slice(slice.slice, 1) }
+        test field { slice(Label { slice: 1 }) == "😀" }
+    "#;
+    for text in [source.to_owned(), syntax::format(source).unwrap()] {
+        let report = gilt::examples(&text);
+        assert_eq!(report.tests_passed, 1, "{report:?}");
+    }
+}
+
+#[test]
+fn string_results_share_a_byte_budget_across_calls() {
+    let source = r#"
+        fn join(a: string) -> string { a + a }
+        fn copy(a: string, n: u64) -> string { join(a).slice(0, n) }
+    "#;
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let run = |size, count: u64| {
+        let mut env = Env::from([
+            ("a".into(), Value::String("😀".repeat(size))),
+            ("n".into(), Value::Number(count.into())),
+        ]);
+        let result = engine::execute(&program.functions[1], &mut env, &program);
+        if result.is_err() {
+            assert!(!env.contains_key("result"));
+        }
+        result
+    };
+    for (size, count, span) in [(131_073, 0, "a + a"), (131_072, 1, "join(a).slice(0, n)")] {
+        let error = run(size, count).unwrap_err();
+        assert_eq!(error.code, "execution-limit");
+        assert_eq!(&source[error.start..error.end], span);
+    }
+    assert_eq!(run(131_072, 0).unwrap(), Value::String(String::new()));
+    assert_eq!(run(131_071, 2).unwrap(), Value::String("😀😀".into()));
+}
+
+#[test]
 fn labels_count_unicode_scalars_and_utf8_bytes() {
     let source = r#"
         fn scalars(s: string) -> u64 ensures result == s.scalar_count; { s.scalar_count }
