@@ -72,17 +72,32 @@ fn tagged_calls_preserve_the_full_payload_and_recover_after_invalid_inputs() {
             "object" => "fn tagged(x: Option<u64>) -> Option<u64> { x }",
             "staticlib" => {
                 "fn reply(x: Result<u64, bool>) -> Result<u64, bool> { x }
-                            fn byte(x: u8) -> u8 { x }"
+                 fn byte(x: u8) -> u8 { x }
+                 fn optional(x: Option<i16>) -> Option<i16> { x }
+                 fn pair(x: Result<u16, i32>) -> Result<u16, i32> { x }
+                 fn count(x: Option<u32>) -> Option<u32> { x }"
             }
-            _ => "fn wide(x: Result<u8, u64>) -> Result<u8, u64> { x }",
+            _ => {
+                "fn wide(x: Result<u8, u64>) -> Result<u8, u64> { x }
+                 fn mixed(x: Result<i8, u8>) -> Result<i8, u8> { x }
+                 fn full(x: Result<i64, u64>) -> Result<i64, u64> { x }"
+            }
         };
         fs::write(dir.join(&source), functions).unwrap();
         let reviewed = match emit {
             "object" => "fn tagged(x:Option<u64>)->Option<u64> { x }",
             "staticlib" => {
-                "fn reply(x:Result<u64,bool>)->Result<u64,bool> { x } fn byte(x:u8)->u8 { x }"
+                "fn reply(x:Result<u64,bool>)->Result<u64,bool> { x }
+                 fn byte(x:u8)->u8 { x }
+                 fn optional(x:Option<i16>)->Option<i16> { x }
+                 fn pair(x:Result<u16,i32>)->Result<u16,i32> { x }
+                 fn count(x:Option<u32>)->Option<u32> { x }"
             }
-            _ => "fn wide(x:Result<u8,u64>)->Result<u8,u64> { x }",
+            _ => {
+                "fn wide(x:Result<u8,u64>)->Result<u8,u64> { x }
+                 fn mixed(x:Result<i8,u8>)->Result<i8,u8> { x }
+                 fn full(x:Result<i64,u64>)->Result<i64,u64> { x }"
+            }
         };
         fs::write(dir.join("reviewed.gilt"), reviewed).unwrap();
         run(
@@ -138,6 +153,20 @@ int main(void) {
         bad.padding[i] = 128;
         if (check(gilt_v1_tagged, bad, (value){0})) return 7;
     }
+    if (check(gilt_v1_mixed, (value){0,{0},255}, (value){1,{0},255})) return 8;
+    if (check(gilt_v1_mixed, (value){1,{0},UINT64_MAX}, (value){0,{0},UINT64_MAX})) return 9;
+    if (check(gilt_v1_mixed, (value){0,{0},128}, (value){0,{0},127})) return 10;
+    if (check(gilt_v1_mixed, (value){0,{0},-129}, (value){0,{0},-128})) return 11;
+    for (int tag = 0; tag <= 1; ++tag) {
+        if (check(gilt_v1_full, (value){2,{0},0}, (value){tag,{0},UINT64_MAX})) return 12;
+        if (check(gilt_v1_full, (value){255,{0},0}, (value){tag,{0},INT64_MIN})) return 13;
+    }
+    if (check(gilt_v1_optional, (value){0,{0},-1}, (value){1,{0},INT16_MIN})) return 14;
+    if (check(gilt_v1_optional, (value){1,{0},32768}, (value){1,{0},INT16_MAX})) return 15;
+    if (check(gilt_v1_pair, (value){0,{0},65536}, (value){0,{0},UINT16_MAX})) return 16;
+    if (check(gilt_v1_pair, (value){1,{0},UINT32_MAX}, (value){1,{0},INT32_MIN})) return 17;
+    if (check(gilt_v1_pair, (value){1,{0},-2147483649}, (value){1,{0},INT32_MAX})) return 18;
+    if (check(gilt_v1_count, (value){1,{0},4294967296}, (value){1,{0},UINT32_MAX})) return 19;
     return 0;
 }
 "#).unwrap();

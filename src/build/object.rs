@@ -70,7 +70,7 @@ fn lower(
         header.push_str(&format!(
             "/** {ty} */\nint32_t {symbol}(gilt_tagged_v1 input, gilt_tagged_v1 *output);\n"
         ));
-        return Ok(tagged_code(symbol, payload_limit(zero), payload_limit(one)));
+        return Ok(tagged_code(symbol, payload_range(zero), payload_range(one)));
     }
     if function.returns.cases().is_some()
         || function.params.iter().any(|(_, ty)| ty.cases().is_some())
@@ -96,7 +96,8 @@ const TAGGED_HEADER: &str = "#ifndef GILT_V1_TAGGED_DEFINED
 #define GILT_V1_ERR 1
 /** System V AMD64, 16 bytes aligned to 8. Offsets: tag 0, zero padding 1, payload 8.
  * Option uses None/Some and Result uses Ok/Err. None requires payload 0.
- * bool accepts 0 or 1, u8 accepts 0..255 and u64 accepts all 64 bits.
+ * Use 0 or 1 for bool. Extend the selected integer to 64 bits with
+ * sign extension for signed types and zero extension for unsigned types.
  * Pass input by value and caller-owned writable output. Invalid input or NULL
  * returns GILT_V1_INVALID_ARGUMENT without writing. Success copies the value
  * and returns GILT_V1_OK. The function never retains the pointer. */
@@ -104,26 +105,42 @@ typedef struct { uint8_t tag; uint8_t padding[7]; uint64_t payload; } gilt_tagge
 #endif
 ";
 
-fn payload_limit(ty: Option<Type>) -> u64 {
-    match ty {
-        None => 0,
-        Some(Type::Bool) => 1,
-        Some(Type::U8) => 255,
-        Some(Type::U64) => u64::MAX,
-        _ => unreachable!(),
-    }
+struct PayloadRange {
+    bias: u64,
+    limit: u64,
 }
 
-fn tagged_code(symbol: String, zero_limit: u64, one_limit: u64) -> elf::Export {
+fn payload_range(ty: Option<Type>) -> PayloadRange {
+    let (bias, limit) = match ty {
+        None => (0, 0),
+        Some(Type::Bool) => (0, 1),
+        Some(Type::U8) => (0, u8::MAX.into()),
+        Some(Type::I8) => (1 << 7, u8::MAX.into()),
+        Some(Type::U16) => (0, u16::MAX.into()),
+        Some(Type::I16) => (1 << 15, u16::MAX.into()),
+        Some(Type::U32) => (0, u32::MAX.into()),
+        Some(Type::I32) => (1 << 31, u32::MAX.into()),
+        Some(Type::U64 | Type::I64) => (0, u64::MAX),
+        _ => unreachable!(),
+    };
+    PayloadRange { bias, limit }
+}
+
+fn tagged_code(symbol: String, zero: PayloadRange, one: PayloadRange) -> elf::Export {
     let mut text = vec![0xb8, INVALID_ARGUMENT, 0, 0, 0];
     text.extend([0x48, 0x85, 0xd2, 0x75, 1, 0xc3]);
     text.extend([0x48, 0x83, 0xff, 1, 0x76, 1, 0xc3]);
     text.extend([0x48, 0xb9]);
-    text.extend(zero_limit.to_le_bytes());
+    text.extend(zero.limit.to_le_bytes());
     text.extend([0x49, 0xb8]);
-    text.extend(one_limit.to_le_bytes());
+    text.extend(one.limit.to_le_bytes());
     text.extend([0x49, 0x0f, 0x44, 0xc8]);
-    text.extend([0x48, 0x39, 0xce, 0x76, 1, 0xc3]);
+    text.extend([0x49, 0xb8]);
+    text.extend(zero.bias.to_le_bytes());
+    text.extend([0x49, 0xb9]);
+    text.extend(one.bias.to_le_bytes());
+    text.extend([0x4d, 0x0f, 0x44, 0xc1]);
+    text.extend([0x49, 0x01, 0xf0, 0x49, 0x39, 0xc8, 0x76, 1, 0xc3]);
     text.extend([0x48, 0x89, 0x3a, 0x48, 0x89, 0x72, 8]);
     text.extend([0x31, 0xc0, 0xc3]);
     elf::Export {
