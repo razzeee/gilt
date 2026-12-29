@@ -120,7 +120,7 @@ pub(super) fn verify(program: &Block) -> Parsed<serde_json::Value> {
         "u64_arguments":p.args,"query_sha256":baseline::hash(&p.query),
         "properties":["array-bounds","u64-arithmetic","assertions","loop-termination"]});
     if !program.imports.is_empty() {
-        report["imports"] = program.imports.into();
+        report["imports"] = program.imports.as_slice().into();
         report["required_services"] = program.required_services().into();
     }
     Ok(report)
@@ -232,6 +232,7 @@ impl Proof {
             | Expr::BufferSize(..)
             | Expr::Call(..)
             | Expr::Length
+            | Expr::Transfer(..)
             | Expr::Json(..) => Err(diagnostic(
                 self.at,
                 "only numeric arguments are supported in verified programs",
@@ -479,6 +480,12 @@ impl Proof {
                     return Err(diagnostic(
                         *at,
                         "task scopes are outside the verified numeric subset",
+                    ));
+                }
+                Step::Stream => {
+                    return Err(diagnostic(
+                        *at,
+                        "stream transfers are outside the verified numeric subset",
                     ));
                 }
                 Step::Clock => {
