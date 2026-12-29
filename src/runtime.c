@@ -335,7 +335,14 @@ typedef struct RangeInputs {
     const struct RangeInputs *parent;
     U *positions;
     size_t count, capacity;
+    const struct RangeInputs **sources;
+    size_t source_count, rank;
 } RangeInputs;
+static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
+    for(;reader;reader=reader->parent)
+        if(reader==ancestor) return 1;
+    return 0;
+}
 static RangeInputs *const range_recording=NULL;
 static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
 #ifdef GILT_TASKS
@@ -557,7 +564,27 @@ static void record_input(RangeInputs *inputs,U index) {
     inputs->positions[inputs->count++]=index;
 }
 static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
+    if(!source) return value;
+    if(inputs->sources) {
+        if(inputs->source_count>=inputs->capacity) fail("too many scalar inputs");
+        inputs->sources[inputs->source_count++]=source;
+        return value;
+    }
     for(size_t j=0;j<source->count;j++) record_input(inputs,source->positions[j]);
+    if(!source->source_count) return value;
+    const RangeInputs **pending=calloc(source->rank,sizeof *pending);
+    if(!pending) fail("cannot collect range inputs");
+    for(size_t i=source->rank;;) {
+        for(size_t j=0;j<source->source_count;j++) {
+            const RangeInputs *next=source->sources[j];
+            pending[next->rank]=next;
+        }
+        while(i && !pending[i-1]) i--;
+        if(!i) break;
+        source=pending[--i];
+        for(size_t j=0;j<source->count;j++) record_input(inputs,source->positions[j]);
+    }
+    free(pending);
     return value;
 }
 static U arg(U i,RangeInputs *inputs) {

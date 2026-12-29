@@ -53,7 +53,7 @@ impl Expr {
             Self::Transfer(name, field) => write!(f, "v_{name}.t_{field}"),
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) if inputs.is_some_and(|vars| vars.contains_key(n)) => {
-                write!(f, "scalar_input(range_recording,&scalar_{n},v_{n})")
+                write!(f, "scalar_input(range_recording,provenance_{n},v_{n})")
             }
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, _) | Self::BufferIndex(n, i) => match &**i {
@@ -302,6 +302,7 @@ impl View {
 }
 
 struct RangeUse {
+    reader: String,
     at: usize,
     branch: Option<usize>,
 }
@@ -336,7 +337,7 @@ struct Parser<'a> {
     argument_sites: usize,
     loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
     range_ids: BTreeMap<(usize, String), usize>,
-    range_uses: Vec<Option<RangeUse>>,
+    range_uses: Vec<Vec<RangeUse>>,
     overlap: Option<Diagnostic>,
     recheck: bool,
     reachable: bool,
@@ -1578,8 +1579,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     format!("U v_{name}={e};")
                 } else {
                     let value = Recorded(&e, Some(&self.scalar_inputs));
-                    let init = format!("U v_{name}, scalar_positions_{name}[{slots}]; RangeInputs scalar_{name}={{.positions=scalar_positions_{name},.capacity={slots}}};
-                        {{RangeInputs *const range_recording=&scalar_{name}; v_{name}={value};}}");
+                    let direct = self.tokens[begin..self.i]
+                        .iter()
+                        .filter(|t| t.text == "arg" || self.scalar_inputs.contains_key(t.text))
+                        .count();
+                    let rank = self.scalar_inputs.len();
+                    let init = format!("U v_{name}; RangeInputs *provenance_{name}=&(RangeInputs){{
+                        .positions=(U[{direct}]){{0}},.capacity={direct},.rank={rank},
+                        .sources=(const RangeInputs *[{direct}]){{0}}}};
+                        {{RangeInputs *const range_recording=provenance_{name}; v_{name}={value};}}");
                     self.scalar_inputs.insert(name.clone(), slots);
                     init
                 };
@@ -1687,7 +1695,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let code = if byte {
                 format!("{dst}=checked({e},256);")
             } else if self.scalar_inputs.contains_key(&op) {
-                format!("{dst}={e}; scalar_{op}.count=0;")
+                format!("{dst}={e}; provenance_{op}=NULL;")
             } else {
                 format!("{dst}={e};")
             };
@@ -1794,6 +1802,21 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
         }
         Ok((code, origins, slice))
+    }
+
+    fn always_derived_from(&self, reader: &str, ancestor: &str) -> bool {
+        let mut pending = vec![reader];
+        let mut seen = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if name == ancestor || !seen.insert(name) {
+                continue;
+            }
+            let Some(view) = self.views.get(name) else {
+                return false;
+            };
+            pending.extend(view.origins.iter().map(|origin| origin.owner.as_str()));
+        }
+        true
     }
 
     fn slice_range(
@@ -1915,46 +1938,54 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 continue;
             }
             let id = *self.range_ids.entry((at, view.clone())).or_insert_with(|| {
-                self.range_uses.push(None);
+                self.range_uses.push(Vec::new());
                 self.range_uses.len() - 1
             });
-            let Some(usage) = &self.range_uses[id] else {
-                pending.insert(view.clone(), id);
+            pending.insert(view.clone(), id);
+            let uses = &self.range_uses[id];
+            if uses.is_empty() {
                 continue;
-            };
-            let later = usage.at;
-            let mut context = branch.clone();
-            if later < at {
-                context.push_str(" on the next loop iteration");
             }
-            if let Some(site) = usage.branch.filter(|site| Some(*site) != self.branch) {
-                context += &format!(" (branch at byte {site})");
-            }
-            if overlaps == active.origins.len() {
-                let borrow = active.origins[0].borrow;
-                let mut details = context.clone();
-                for root in &active.origins[0].roots {
-                    if root != &owner {
-                        details += &format!(" (buffer `{root}`)");
-                    }
+            let definite = uses
+                .iter()
+                .find(|usage| self.always_derived_from(&usage.reader, view));
+            for usage in definite.map_or(uses.as_slice(), std::slice::from_ref) {
+                let later = usage.at;
+                let mut context = branch.clone();
+                if later < at {
+                    context.push_str(" on the next loop iteration");
                 }
-                conflict = Some(Diagnostic::new(
-                    "runtime",
-                    format!(
-                        "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {borrow} and used again at byte {later}{details}"
-                    ),
-                    owner_at,
-                    range_end,
-                ));
+                if let Some(site) = usage.branch.filter(|site| Some(*site) != self.branch) {
+                    context += &format!(" (branch at byte {site})");
+                }
+                if definite.is_some() && overlaps == active.origins.len() {
+                    let borrow = active.origins[0].borrow;
+                    let mut details = context.clone();
+                    for root in &active.origins[0].roots {
+                        if root != &owner {
+                            details += &format!(" (buffer `{root}`)");
+                        }
+                    }
+                    conflict = Some(Diagnostic::new(
+                        "runtime",
+                        format!(
+                            "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {borrow} and used again at byte {later}{details}"
+                        ),
+                        owner_at,
+                        range_end,
+                    ));
+                }
+                let message = format!(
+                    "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later} (buffer `%s`){context}"
+                );
+                let reader = &usage.reader;
+                code += &format!(
+                    "if(inputs_{view}.parent=={inputs} && derived_from(&inputs_{reader},&inputs_{view}) &&
+                        (uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
+                        report_failure(&inputs_{name},&inputs_{reader},\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
+                    }}"
+                );
             }
-            let message = format!(
-                "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later} (buffer `%s`){context}"
-            );
-            code += &format!(
-                "if((uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
-                    report_failure(&inputs_{name},&inputs_{view},\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
-                }}"
-            );
             disjoint.push(view.clone());
         }
         code += &format!(
@@ -1991,10 +2022,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 while remaining != 0 {
                     let id = index * 64 + remaining.trailing_zeros() as usize;
                     remaining &= remaining - 1;
-                    if self.range_uses[id].is_some() {
+                    if self.range_uses[id].iter().any(|usage| usage.reader == name) {
                         continue;
                     }
-                    self.range_uses[id] = Some(RangeUse {
+                    self.range_uses[id].push(RangeUse {
+                        reader: name.to_owned(),
                         at,
                         branch: self.branch,
                     });

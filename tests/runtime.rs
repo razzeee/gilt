@@ -876,6 +876,41 @@ fn selected_slice_invalid_derived_range_names_the_original_buffers() {
 }
 
 #[test]
+fn selected_slice_replay_accepts_input_and_positions_names() {
+    let tmp = compile(
+        "bytes a[2]; let input=arg(1); let x=input; let positions_x=x;
+         slice s=a[positions_x,1] { print(s[0]); }",
+    );
+    let output = Command::new(tmp.path().join("out/program"))
+        .arg("2")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stderr.ends_with(b"arg(1)=2\n"), "{output:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_slice_replay_fits_a_small_native_stack() {
+    let mut body = String::from("bytes a[1]; let i0=arg(1);");
+    for i in 1..=300 {
+        body += &format!("let i{i}=i{}+arg(2);", i - 1);
+    }
+    body += "slice s=a[i300,1] { print(s[0]); }";
+    let tmp = compile(&body);
+    let output = Command::new("sh")
+        .current_dir(tmp.path())
+        .args(["-c", "ulimit -s 256 && exec out/program 1 0"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        output.stderr.ends_with(b"arg(1)=1 arg(2)=0\n"),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn selected_slice_replay_follows_the_chosen_scalar_inputs() {
     let tmp = compile(
         "bytes a[2]; bytes b[2]; let i=arg(1); let flag=arg(2);
@@ -921,6 +956,68 @@ fn selected_slice_replay_omits_unrelated_reads_and_keeps_high_positions() {
     }
     assert!(!error.contains("987654"), "{error}");
     assert!(!error.contains("arg(4)="), "{error}");
+}
+
+#[test]
+fn selected_slice_overlap_depends_on_the_readers_selected_ancestor() {
+    for start in ["arg(2)", "0"] {
+        let tmp = compile(&format!(
+            "bytes a[2]; bytes b[2]; slice s=a[0,1] {{
+                slice t=if arg(1) {{ s[0,1] }} else {{ b[0,1] }} {{
+                    slice u=a[{start},1] {{ print(t[0]); }}
+                }}
+            }}"
+        ));
+        for flag in ["0", "1"] {
+            let output = Command::new(tmp.path().join("out/program"))
+                .args([flag, "0"])
+                .output()
+                .unwrap();
+            if flag == "0" {
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(output.stdout, b"0\n");
+            } else {
+                assert_eq!(output.status.code(), Some(2), "{output:?}");
+                let error = String::from_utf8_lossy(&output.stderr);
+                assert!(error.contains("conflicts with `s`"), "{error}");
+                assert!(error.contains("arg(1)=1"), "{error}");
+                assert_eq!(error.contains("arg(2)="), start != "0");
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_slice_overlap_reports_only_the_live_chain() {
+    let tmp = compile(
+        "bytes a[2]; bytes b[2]; slice shared s=a[0,1] {
+            slice shared t=if arg(1) { s[0,1] } else { b[arg(2),1] } {
+                slice shared r=if arg(3) { s[0,1] } else { b[0,1] } {
+                    slice shared leaf=r[0,1] {
+                        slice u=a[0,1] { print(t[0]); print(leaf[0]); }
+                    }
+                }
+            }
+        }",
+    );
+    for (first, second, inputs) in [
+        ("0", "0", ""),
+        ("1", "0", "arg(1)=1"),
+        ("0", "1", "arg(3)=1"),
+    ] {
+        let output = Command::new(tmp.path().join("out/program"))
+            .args([first, "1", second])
+            .output()
+            .unwrap();
+        if inputs.is_empty() {
+            assert!(output.status.success(), "{output:?}");
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.ends_with(&format!(" {inputs}\n")), "{error}");
+            assert_eq!(error.matches(" arg(").count(), 1, "{error}");
+        }
+    }
 }
 
 #[test]
