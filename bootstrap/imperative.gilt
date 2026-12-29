@@ -392,8 +392,11 @@ program {
             else { print("C compiler failed"); }
             detail = 1;
         }
-        if arg_is(1,"components") || arg_is(1,"evidence") {
-            print("cannot hash runtime inputs with sha256sum"); detail = 1;
+        if arg_is(1,"proof") || arg_is(1,"components") || arg_is(1,"evidence") {
+            if arg_is(2,"127") || arg_is(2,"126") { print("incomplete [missing-dependency]: missing sha256sum"); }
+            else { if arg_is(2,"124") { print("incomplete [proof-incomplete]: runtime hash timeout"); }
+            else { print("incomplete [proof-incomplete]: cannot hash runtime inputs with sha256sum"); } }
+            detail = 1;
         }
         if arg_is(1,"published") { print("cannot publish runtime output"); detail = 1; }
         if detail == 0 { print("invalid or unsupported runtime program"); }

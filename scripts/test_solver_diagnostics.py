@@ -111,6 +111,24 @@ class SolverDiagnostics(unittest.TestCase):
         self.source.write_text("program { assert(arg(1) == arg(1)); }")
         run(self.tool, "runtime", self.source, "--verify", env=self.env, check=True)
 
+    def test_runtime_hash_failures(self):
+        arguments = self.work / "arguments"
+        arguments.write_text(f"{self.source}\n")
+        for state in ("proof", "components", "evidence"):
+            for status, code, reason in [
+                (127, "missing-dependency", "missing sha256sum"),
+                (126, "missing-dependency", "missing sha256sum"),
+                (124, "proof-incomplete", "runtime hash timeout"),
+                (1, "proof-incomplete", "cannot hash runtime inputs with sha256sum"),
+            ]:
+                with self.subTest(state=state, status=status):
+                    result = run(self.tool.with_name("imperative"), state, str(status), "3",
+                                 "runtime", *["0"] * 6, arguments, env=self.env, check=True)
+                    self.assertEqual(result.stdout,
+                                     f"exit 2\ngilt: {self.source}: incomplete [{code}]: {reason}\n")
+                    self.assertEqual(result.stderr, "")
+                    self.assertFalse(self.called.exists())
+
     def test_unexecutable_compiler(self):
         self.source.write_text("program { print(1); }")
         compiler = self.work / "cc"
