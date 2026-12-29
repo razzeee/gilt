@@ -10,6 +10,19 @@ If it finds a violation, it replays the failing input in the interpreter.
 [Agent guide](skills/gilt/SKILL.md) ·
 [Benchmarks](https://razzeee.github.io/language-benchmarks/)
 
+## License
+
+You may redistribute and modify gilt under the [GNU General Public License,
+version 3 only](LICENSE) (`GPL-3.0-only`). This grant covers all of gilt's
+own code, including the bootstrap compiler and embedded runtime. There is
+no runtime or linking exception. Third-party components retain their own terms.
+
+Running gilt does not by itself put your input or output under the GPL.
+Generated code and executables can include parts of gilt's runtime. Before
+distributing them, check which parts they contain. If the combined work is
+covered by the GPL, distribute it under GPLv3 and provide Corresponding
+Source for the whole covered work when you distribute object code.
+
 ## Find a bug a test misses
 
 Suppose orders of $50 or more qualify for free shipping. Save this as
@@ -160,10 +173,11 @@ checkout with Rust, Python 3.11 or later, binutils, GNU tar and gzip.
 Install the matching `rust-docs` component before packaging or checking
 notices. Both commands read `COPYRIGHT-library.html` from the toolchain.
 Use a new directory for each build. The archive
-contains the compiler, the standalone bootstrap sources, dependency
-licenses and a union example. To bootstrap offline, install a POSIX shell,
-GCC with binutils and libc development files, GNU coreutils, sed, cmp and
-Z3 before disconnecting. The unpacked archive needs neither Rust nor Cargo.
+contains the compiler, the standalone bootstrap sources, `LICENSE`,
+dependency notices and a union example. To bootstrap offline, install a
+POSIX shell, GCC with binutils and libc development files, GNU coreutils,
+sed, cmp and Z3 before disconnecting. The unpacked archive needs neither
+Rust nor Cargo.
 For your own build, check the archive and extract it manually into a new
 directory from the checkout root:
 
@@ -311,9 +325,22 @@ the host. `build_only` includes build dependencies and procedural macros.
 Check the Rust runtime terms in `COPYRIGHT-library.html` separately.
 The manifest's system libraries and command prerequisites are external.
 
-Distribution is blocked until the project supplies `LICENSE-MIT` and
-`LICENSE-APACHE` for the declaration in `Cargo.toml`. A human reviewer must
-check that the grants cover the shipped files and resolve all obligations.
+The packager and notice checker require `GPL-3.0-only` in `Cargo.toml`
+and an exact copy of [GNU's GPLv3 text](https://www.gnu.org/licenses/gpl-3.0.txt)
+in `LICENSE`. The archive contains the same text in `licenses.txt`.
+
+Distribution remains blocked pending human review. The bootstrap sources
+alone do not provide Corresponding Source for the packaged Rust compiler.
+For a download under GPLv3 section 6(d), offer equivalent access to the
+matching source at no extra charge and give clear directions beside the
+binary. Include the preferred sources for modification, covered dependencies,
+interface definitions and scripts needed to build, install and run the work.
+Check any System Library exclusions and whether a User Product requires
+Installation Information.
+
+A human reviewer must verify source availability for the exact build,
+license compatibility, copyright and attribution notices, and any required
+change notices. Resolve all outstanding obligations before approval.
 Keep their decision in a separate JSON file with `reviewer`, `decision`,
 `archive_sha256`, `project_license` and an `unresolved` list. Run this in
 the original checkout with the same toolchain:

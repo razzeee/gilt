@@ -19,7 +19,8 @@ driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebu
 scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 native_strings.h native_strings.c
 """.split()
-PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
+GPL3_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+PACKAGE_FILES = {"gilt", "unions.gilt", "LICENSE", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
 ABSOLUTE_PATH = re.compile(
     rb"(?<![\w./-])(?:-[A-Za-z][\w-]*)?(?P<path>/[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-])"
@@ -181,6 +182,8 @@ def check_archive(archive, root, entries):
                     actual.update(type="file", sha256=hashlib.file_digest(stream, "sha256").hexdigest())
             else:
                 raise SystemExit(f"{name}: unexpected file type")
+            if name == "LICENSE" and actual.get("sha256") != GPL3_SHA256:
+                raise SystemExit("LICENSE: expected the complete GNU GPL version 3 text")
             compare(name, entry, actual)
     if remaining:
         raise SystemExit(f"{min(remaining)}: missing archive entry")
