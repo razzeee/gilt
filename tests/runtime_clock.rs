@@ -123,6 +123,26 @@ fn check_full_pipe(mut command: Command, stderr: bool, status: i32) {
     }
 }
 
+#[test]
+fn task_trace_keeps_range_inputs_in_the_diagnostic_only() {
+    let dir = compile_with_clock(
+        "let end=clock.deadline_ns(100); scope(end) {}
+         bytes a[2]; let i=arg(1); slice s=a[i,1] { output.print(s[0]); }",
+    );
+    build_trace(&dir, 64);
+    for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
+        let result = traced(&dir, mode, "ticks").arg("987654").output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("arg(1)=987654"));
+        let events = fs::read_to_string(dir.path().join("events")).unwrap();
+        assert!(
+            events.ends_with("failure slice outside buffer\ncomplete\n"),
+            "{events}"
+        );
+        assert!(!events.contains("987654"));
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn full_stderr_preserves_timed_trace_and_divergence_status() {
