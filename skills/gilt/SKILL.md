@@ -340,7 +340,8 @@ incomplete. `gilt prove` checks lengths and slice bounds. Guard a slice
 with `requires start + count <= s.scalar_count;`. Each scalar occupies
 one to four UTF-8 bytes. Check `s.utf8_bytes` for a byte limit. Proof
 does not guarantee memory availability or the interpreter's allocation
-budget. Use examples for content comparisons. Compiled targets reject strings.
+budget. Replay stays inconclusive if the input strings exceed 1 MiB in total.
+Use examples for content comparisons. Compiled targets reject strings.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.

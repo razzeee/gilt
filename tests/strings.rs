@@ -5,6 +5,73 @@ use gilt::{
 };
 
 #[test]
+fn match_selects_the_byte_length_and_prefix_of_the_same_arm() {
+    let source = r#"
+        enum Side { Left, Right }
+        fn label(side: Side) -> string
+            ensures result.utf8_bytes == (if side == Left { 5 } else { 3 });
+            ensures result.slice(0, 1).utf8_bytes == (if side == Left { 4 } else { 1 });
+        { match side { Right => "aé", Left => "😀a" } }
+    "#;
+    for mut verifier in [
+        Verifier::new(&solver_path()),
+        Verifier::modular(&solver_path()),
+    ] {
+        let run = verifier.prove(source, None);
+        assert_eq!(run.report.status, "passed", "{:?}", run.report);
+        let broken = source.replace("😀a", "a😀");
+        let failure = verifier.prove(&broken, None).report;
+        assert!(failure.functions[0].counterexample_replayed, "{failure:?}");
+    }
+}
+
+#[test]
+fn overlapping_and_nested_slices_agree_on_the_shared_scalar() {
+    let source = r#"
+        fn middle(s: string) -> string
+            requires s.scalar_count == 3;
+            ensures result.utf8_bytes == s.slice(0, 2).slice(1, 1).utf8_bytes;
+            ensures s.slice(0, 2).utf8_bytes + s.slice(1, 2).utf8_bytes
+                == s.utf8_bytes + result.utf8_bytes;
+        { s.slice(1, 2).slice(0, 1) }
+    "#;
+    for mut verifier in [
+        Verifier::new(&solver_path()),
+        Verifier::modular(&solver_path()),
+    ] {
+        let run = verifier.prove(source, None);
+        assert_eq!(run.report.status, "passed", "{:?}", run.report);
+        let broken = source.replace(".slice(0, 1)", ".slice(1, 1)");
+        let failure = verifier.prove(&broken, None).report;
+        assert!(failure.functions[0].counterexample_replayed, "{failure:?}");
+    }
+}
+
+#[test]
+fn oversized_string_witness_leaves_arithmetic_failure_inconclusive() {
+    let source = r#"
+        fn subtract(s: string) -> u64
+            requires s.utf8_bytes == 1048577;
+        { s.utf8_bytes - 1048578 }
+    "#;
+    for mut verifier in [
+        Verifier::new(&solver_path()),
+        Verifier::modular(&solver_path()),
+    ] {
+        let report = verifier.prove(source, None).report;
+        assert_eq!(report.status, "failed", "{report:?}");
+        let proof = &report.functions[0];
+        assert_eq!(proof.counterexample_query, "sat");
+        assert_eq!(proof.status, "inconclusive");
+        assert!(!proof.counterexample_replayed);
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "proof-inconclusive");
+        assert!(error.message.contains("1 MiB replay limit"));
+        assert!(error.counterexample.is_none());
+    }
+}
+
+#[test]
 fn guarded_label_slices_preserve_scalar_and_byte_limits() {
     let source = r#"
         fn label(s: string, start: u64, n: u64) -> string
