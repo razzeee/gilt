@@ -1610,6 +1610,49 @@ checks access before the first statement. Stream calls require `let` and
 cannot run in helpers, input readers or task scopes. Source verification
 and task tracing reject these calls.
 
+### Decode UTF-8 across reads
+
+Save this as `scalars.gilt`. The one-byte limit forces every multibyte
+sequence to span several reads.
+
+```gilt
+program {
+    import std.v1.stream;
+    let points[1];
+    while 1 {
+        let part = stream.read_utf8(points,1);
+        if part.eof { return; }
+        if part.invalid_data {
+            write("Invalid UTF-8 at byte ");
+            print(part.offset);
+            return;
+        }
+        assert(part.ok);
+        if part.scalars { print(points[0]); }
+    }
+}
+```
+
+```sh
+gilt runtime scalars.gilt --out scalars
+printf 'Aé' | ./scalars/program
+```
+
+The program prints `65` and `233` on separate lines. Each call reads
+once, up to the byte limit or 4096 bytes, whichever is smaller. A zero
+limit succeeds without reading. A limit larger than the fixed numeric
+array returns `size_limit`. Use only the first `scalars` entries. The
+decoder carries an incomplete sequence across calls, even after an
+interruption. Continue until a positive request returns `eof`.
+
+`count` includes all bytes read this call. `offset` counts bytes since
+the start of stdin. On `invalid_data`, `offset` instead identifies the
+first byte of the malformed sequence, starting at zero. `truncated` means
+the input ended inside that sequence. The call reports any complete
+scalars before the error. Further reads report the same error without
+consuming input. A program that uses `stream.read_utf8` cannot also read
+stdin with `stream.read` or `read_lists`.
+
 ### Read a bounded configuration file
 
 Save this as `config.gilt`. Use the Cargo compiler with the native C
@@ -1653,6 +1696,64 @@ and `offset` give the number of bytes copied. The flags `open`, `read`
 and `close` identify the first operation that failed. Other errors include
 `interrupted`, `timeout` and `host_error`. File reads follow the same
 execution and verification restrictions as standard stream calls.
+
+### Create or replace a report
+
+Save this as `report.gilt` and use the native C backend. Validate the
+report before calling `file.replace`. This example writes `OK` and a
+newline to the path in argument 1.
+
+```gilt
+program {
+    import std.v1.file;
+    bytes data[3];
+    data[0] = 79; data[1] = 75; data[2] = 10;
+    let r = file.replace(1,data,3);
+    if r.ok { print(r.count); return; }
+    if r.published { print(12); return; }
+    if r.uncertain { print(11); return; }
+    print(10);
+}
+```
+
+```sh
+gilt runtime report.gilt --out report
+printf old > report/latest
+./report/program report/latest
+cat report/latest
+```
+
+The program prints `3` and `cat` prints `OK`. The `file_replace` service
+can also publish a new file. To require an unused name, call
+`file.create(1,data,3)` instead. The `file_create` service returns
+`exists` if another file already has that name.
+
+Both calls check the length against the array, write to a private file
+in the destination directory, sync it and close it. Short writes continue
+until complete. `count` and `offset` measure bytes staged, even on failure.
+Check `open`, `write`, `flush`, `close` or `commit` for the failed operation.
+An interruption or `zero_progress` stops the write. Before publication,
+failure leaves the previous report intact. The example prints `10` in
+that case.
+
+Use a trusted, stable directory on a local POSIX filesystem that supports
+atomic rename for replacement, hard links for creation and directory
+`fsync`. Replacement changes the directory entry, including a final
+symlink, and does not preserve old permissions.
+
+Inspect the destination before retrying an `uncertain` result:
+
+- If `rename` reports an I/O error (`EIO`), the runtime cannot tell
+  whether the replacement took effect. `published` is false and the
+  example prints `11`. The destination may already contain the new bytes.
+- If staging file removal after creation, directory sync or directory
+  close fails after publication, `published` is true. The new bytes became
+  visible, but the runtime cannot confirm crash durability. The example
+  prints `12`.
+
+A crash or failed cleanup can leave a staging file.
+Both calls have the same execution and verification restrictions as
+`file.read`.
 
 ### Use one monotonic deadline
 
@@ -1912,6 +2013,50 @@ can read and write initialized bytes. The parent needs a new value for
 `packet` before using it again, even after joining the writer. Completion,
 cancellation and failure release the transferred allocation and restore
 its budget.
+
+### Pass a record inside a variant
+
+```sh
+cat > payload.gilt <<'EOF'
+program {
+    record Item { data: buffer, add: shared }
+    enum Job { Send(Item), Retry(Item) }
+    budget(2);
+    buffer packet[1,1] {
+        buffer delta[1,1] {
+            packet[0] = 40;
+            delta[0] = 2;
+            let item = Item { add: share(delta), data: move(packet) };
+            let job = Send(move(item));
+            scope {
+                spawn writer(Send(Item { data: x, add: y }) = move(job)) {
+                    x[0] = x[0] + y[0];
+                    return x[0];
+                }
+                let result = join(writer);
+                print(result);
+                print(delta[0]);
+            }
+        } else { assert(0); }
+    } else { assert(0); }
+}
+EOF
+gilt runtime payload.gilt --out payload
+./payload/program
+```
+
+The child writes `42` to the transferred buffer. The parent prints `42`
+and can still read `2` from `delta`. Constructing `item` moves `packet`
+and keeps `delta` read-only until the child finishes. Moving `item` into
+`job` transfers both obligations. Each move consumes its source.
+
+Declare records and single-payload enum variants at program scope before
+constructing a named value. Use `buffer` for a moved byte buffer, `shared`
+for a read-only capture, and `u8` or `u64` for a copied number. A field
+can also hold a previously declared record or enum. The spawn pattern must
+match the actual variant and bind every field once. Field order can differ.
+You can still construct a value inline at spawn. Wrapping a slice in a
+record or variant never lets you move it.
 
 ### Send a byte buffer through a bounded channel
 

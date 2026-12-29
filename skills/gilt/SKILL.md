@@ -650,6 +650,15 @@ Later calls return `.closed`. Legacy output stays open. Stream calls require a `
 outside helpers, input readers and task scopes. Verification and task
 tracing reject stream effects.
 
+For UTF-8 stdin, declare `let points[64];` and bind
+`let r = stream.read_utf8(points,64);` with `std.v1.stream`. Each call
+reads up to the byte limit once. On `.ok`, process the first `.scalars`
+Unicode scalar values, then read again until `.eof`. A split sequence can
+yield zero scalars. `.count` counts bytes read this call. On `.invalid_data`,
+`.offset` points to the sequence's first byte in stdin, starting at zero.
+`.truncated` means EOF cut the sequence short. Do not mix UTF-8 reads with
+`stream.read` or `read_lists`.
+
 For a bounded native C file read, declare `import std.v1.file;`. With
 `bytes data[64];`, bind `let r = file.read(1,data,64);`. Argument 1
 selects the path. The call closes the file before returning. Use the first
@@ -657,6 +666,18 @@ selects the path. The call closes the file before returning. Use the first
 `.permission_denied`, `.size_limit`, `.interrupted`, `.timeout` or
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
+
+After validation, bind `let r = file.replace(1,data,n);` to publish the
+first `n` bytes or use `file.create(1,data,n)` to reject an existing name
+with `.exists`. Use a trusted local directory with atomic rename, hard
+links and directory sync. Both calls stage, sync and close before
+publication. Check `.ok` first. If `.uncertain` holds, inspect the file
+before retrying. With `.published`, the new bytes became visible but
+crash durability is uncertain. Without it, `rename` reported `EIO` and
+the replacement may already have taken effect.
+Other failures preserve the old report. `.count` measures staged bytes.
+Check `.open`, `.write`, `.flush`, `.close` or `.commit` for the failure.
+File operations exclude task recording and replay.
 
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
@@ -704,6 +725,14 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `bytes` array or shared byte slice. Finish all readers with `join`,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
+
+For named task inputs, declare `record Item { data: buffer, add: u64 }`
+and `enum Job { Send(Item) }` at program scope. Construct
+`let job = Send(Item { data: move(packet), add: 2 });` before spawning
+`spawn h(Send(Item { data: x, add: n }) = move(job)) { return x[0] + n; }`.
+Use `shared` fields for `share` and `buffer` fields for `move`. Construction
+copies scalar values and starts each borrow or move. Match every constructor
+and field by name with fresh bindings. Inline constructors also work at spawn.
 
 Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
 Capacity is a literal from 1 to 64. Each send uses a child slot. A full

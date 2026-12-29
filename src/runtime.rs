@@ -105,6 +105,7 @@ enum Step {
     EmitByte(Expr),
     Lines(u64, Block),
     File,
+    FileOutput,
     Clock,
     Task,
     If(Expr, Block, Option<Block>),
@@ -238,8 +239,15 @@ impl View {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum StdinFormat {
+    Bytes,
+    Utf8,
+}
+
 struct Parser<'a> {
     imports: Vec<&'static str>,
+    stdin_format: Option<StdinFormat>,
     streams: BTreeMap<&'static str, usize>,
     transfers: BTreeMap<String, &'static str>,
     helper_ids: BTreeMap<String, usize>,
@@ -307,7 +315,7 @@ impl Block {
     }
     fn check_service_target(&self, target: &str) -> Parsed<()> {
         if let Some((&service, &at)) = self.streams.iter().min_by_key(|(_, at)| **at) {
-            let module = if service == "file_read" {
+            let module = if service.starts_with("file_") {
                 "file"
             } else {
                 "stream"
@@ -499,6 +507,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
     Parser {
         imports: Vec::new(),
         streams: BTreeMap::new(),
+        stdin_format: None,
         transfers: BTreeMap::new(),
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
@@ -569,6 +578,9 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
         runtime = runtime.replace("int main(", &format!("{definitions}\nint main("));
     }
     body.helpers = p.helpers;
+    if p.stdin_format == Some(StdinFormat::Utf8) {
+        runtime.insert_str(0, "#define GILT_STREAM_UTF8\n");
+    }
     for service in body.streams.keys() {
         runtime.insert_str(
             0,
@@ -770,7 +782,8 @@ impl Parser<'_> {
             code.push_str(&statement);
             code.push('\n');
         }
-        self.finish_scope(&mut code);
+        self.finish_scope(&mut code)?;
+        self.finish_payloads(&outer, &mut code);
         for name in self.buffers.drain(outer_buffers..).rev() {
             self.lists.remove(&name);
             self.moved.remove(&name);
@@ -804,6 +817,7 @@ impl Parser<'_> {
         self.enter_loop(at);
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
         let body = self.block()?;
         if self.reachable
@@ -819,6 +833,7 @@ impl Parser<'_> {
             ));
         }
         self.moved = moved;
+        self.tasks.live_payloads = live_payloads;
         for (name, view) in &mut self.views {
             if !self.reachable {
                 view.clone_from(&entry[name]);
@@ -847,6 +862,7 @@ impl Parser<'_> {
     ) -> Parsed<(Block, Option<Block>)> {
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let outer_branch = self.branch.replace(at);
         let reachable = self.reachable;
         if let Some(Binding::Buffer(name)) = binding {
@@ -868,6 +884,7 @@ impl Parser<'_> {
         let then_reachable = std::mem::replace(&mut self.reachable, reachable);
         let then_views = std::mem::replace(&mut self.views, entry);
         let then_moved = std::mem::replace(&mut self.moved, moved);
+        let then_live = std::mem::replace(&mut self.tasks.live_payloads, live_payloads);
         let no = if self.eat("else") {
             Some(self.block()?)
         } else {
@@ -875,9 +892,11 @@ impl Parser<'_> {
         };
         if !self.reachable {
             self.moved.clear();
+            self.tasks.live_payloads.clear();
         }
         if then_reachable {
             self.moved.extend(then_moved);
+            self.tasks.live_payloads.extend(then_live);
         }
         for (name, view) in &mut self.views {
             let other = &then_views[name];
@@ -1035,9 +1054,15 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "record" && !self.vars.contains_key(&op) {
             return self.record();
         }
+        if op == "enum" && !self.vars.contains_key(&op) {
+            return self.task_enum();
+        }
         if matches!(op.as_str(), "read_lists" | "write_lists")
             && self.tokens[self.i + 1].text == "("
         {
+            if op == "read_lists" {
+                self.select_stdin(StdinFormat::Bytes)?;
+            }
             self.list_io.get_or_insert((at, at + op.len()));
             return self.exchange_lists(&op, at);
         }
@@ -1083,6 +1108,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.captured.is_some() {
                 return Err(self.error("cannot return from parallel files"));
             }
+            self.check_drain(0, self.i)?;
             self.i += 2;
             self.reachable = false;
             for origin in self.views.values_mut().flat_map(|v| &mut v.origins) {
@@ -1092,6 +1118,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.in_scope() {
                 code += "while(task_scope) drain_tasks();";
             }
+            self.release_payloads(&mut code);
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
             }
@@ -1353,6 +1380,9 @@ Walk tree=walk({i}ULL);
             let name = self.fresh_name()?;
             if let Some(element) = element {
                 return self.list(name, element, op == "map");
+            }
+            if op == "let" && self.payload_constructor() {
+                return self.task_payload(name);
             }
             if op == "let"
                 && self.peek() == "="
@@ -1836,6 +1866,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.is_payload(&name) {
+            return Err(self.error("transfer a task value with move"));
+        }
         if let Some(module) = self.transfers.get(&name) {
             return Err(self.error(&format!("{module} outcomes are read-only")));
         }
@@ -1951,6 +1984,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.vars.insert(name, 0);
         Ok((code, Step::Clock))
     }
+    fn select_stdin(&mut self, format: StdinFormat) -> Parsed<()> {
+        if self.stdin_format.is_some_and(|previous| previous != format) {
+            return Err(
+                self.error("cannot mix `stream.read_utf8` with byte or list reads on stdin")
+            );
+        }
+        self.stdin_format = Some(format);
+        Ok(())
+    }
     fn stream_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         let file = self.peek() == "file";
         let (module, import) = if file {
@@ -1973,12 +2015,22 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         let op = self.peek().to_owned();
         let service = match op.as_str() {
             "read" if file => "file_read",
-            _ if file => return Err(self.error("expected `file.read`")),
-            "read" | "close_input" => "stdin",
+            "create" if file => "file_create",
+            "replace" if file => "file_replace",
+            _ if file => {
+                return Err(self.error("expected `file.read`, `file.create` or `file.replace`"));
+            }
+            "read" | "read_utf8" | "close_input" => "stdin",
             "write" | "flush" | "close" => "stdout",
             "write_error" | "flush_error" | "close_error" => "stderr",
             _ => return Err(self.error("expected a stream read, write, flush or close operation")),
         };
+        let utf8 = op == "read_utf8";
+        if utf8 {
+            self.select_stdin(StdinFormat::Utf8)?;
+        } else if !file && op == "read" {
+            self.select_stdin(StdinFormat::Bytes)?;
+        }
         self.i += 1;
         self.streams.entry(service).or_insert(at);
         self.expect("(")?;
@@ -1986,6 +2038,21 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             format!("stream_close({service})")
         } else if matches!(op.as_str(), "flush" | "flush_error") {
             format!("stream_flush({service})")
+        } else if utf8 {
+            let data = self.peek().to_owned();
+            let capacity = self.vars.get(&data).copied().unwrap_or(0);
+            if !(1..=65536).contains(&capacity)
+                || self.bytes.contains(&data)
+                || self.views.contains_key(&data)
+                || self.snapshots.contains_key(&data)
+            {
+                return Err(self.error("expected a fixed scalar array"));
+            }
+            self.access(&data, self.tokens[self.i].start, Access::Write)?;
+            self.i += 1;
+            self.expect(",")?;
+            let limit = self.expr(1)?;
+            format!("stream_read_utf8(v_{data},{capacity},{limit})")
         } else {
             let path = if file {
                 if self.peek().parse::<u64>() == Ok(0) {
@@ -2011,7 +2078,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect(",")?;
             let first = self.expr(1)?;
             if let Some(index) = path {
-                format!("file_read({index}ULL,v_{data},sizeof v_{data},{first})")
+                let args = format!("{index}ULL,v_{data},sizeof v_{data},{first}");
+                match op.as_str() {
+                    "read" => format!("file_read({args})"),
+                    "create" => format!("file_output({args},0)"),
+                    _ => format!("file_output({args},1)"),
+                }
             } else {
                 self.expect(",")?;
                 let size = self.expr(1)?;
@@ -2021,8 +2093,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.expect(")")?;
         self.expect(";")?;
         self.vars.insert(name.clone(), 0);
-        self.transfers.insert(name.clone(), module);
-        let step = if file { Step::File } else { Step::Stream };
+        self.transfers
+            .insert(name.clone(), if utf8 { "utf8" } else { module });
+        let step = match service {
+            "file_read" => Step::File,
+            "file_create" | "file_replace" => Step::FileOutput,
+            _ => Step::Stream,
+        };
         Ok((format!("Transfer v_{name}={call};"), step))
     }
     fn atom(&mut self) -> Parsed<Expr> {
@@ -2036,9 +2113,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let valid = match field.as_str() {
                 "ok" | "count" | "offset" | "read" | "close" | "permission_denied" | "timeout"
                 | "interrupted" | "host_error" | "size_limit" => true,
-                "open" | "missing" => module == "file",
-                "write" | "flush" | "closed" | "stdin" | "stdout" | "stderr" | "eof"
-                | "zero_progress" => module == "stream",
+                "scalars" | "invalid_data" | "truncated" => module == "utf8",
+                "closed" | "stdin" | "eof" => module != "file",
+                "write" | "flush" | "zero_progress" => module != "utf8",
+                "open" | "missing" | "exists" | "commit" | "uncertain" | "published" => {
+                    module == "file"
+                }
+                "stdout" | "stderr" => module == "stream",
                 _ => false,
             };
             if !valid {

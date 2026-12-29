@@ -6,7 +6,7 @@
 
 **Blocked by:** 05: Read a bounded configuration file
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Exercise new-file creation and replacement beside an existing report. Verify exact bytes with an independent reader.
-- [ ] Inject short writes and flush and close failures. Preserve the old report before commit and identify uncertain postcommit durability separately.
+- [x] Exercise new-file creation and replacement beside an existing report. Verify exact bytes with an independent reader.
+- [x] Inject short writes and flush and close failures. Preserve the old report before commit and identify uncertain postcommit durability separately.
