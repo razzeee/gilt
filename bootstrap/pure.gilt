@@ -11,7 +11,8 @@ program {
     let review = arg_is(3,"review");
     let contracts = arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
-    let samples = arg_is(3,"samples") || arg_is(3,"tests");
+    let exhaustive = arg_is(3,"exhaustive");
+    let samples = arg_is(3,"samples") || arg_is(3,"tests") || exhaustive;
     let syntax = arg_is(3,"syntax-fmt");
     let diagnose_format = syntax || arg_is(3,"diagnose-fmt");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || diagnose_format || arg_is(3,"workspace");
@@ -23,7 +24,7 @@ program {
     let needed[];
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
-    let check = arg_is(3,"check") || arg_is(3,"tests") || identities || format || contracts;
+    let check = arg_is(3,"check") || arg_is(3,"tests") || exhaustive || identities || format || contracts;
     assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review);
     let budget = arg(5);
     let size = 0;
@@ -696,9 +697,17 @@ program {
                     write("8 "); write(first[label]); write(" "); write(last[label]); write(" ");
                     write(first[pos+1]); write(" "); print(last[close[pos]-1]);
                 }
+                if exhaustive && test == 0 {
+                    write("11 "); write(first[label]); write(" "); write(last[label]); write(" ");
+                    write(count); write(" "); print(result_type == boolean);
+                }
                 j = begin;
                 while j < begin+count {
-                    write("9 "); write(limits[j]); write(" "); write(second[j]); print(" 0 0");
+                    write("9 "); write(limits[j]); write(" "); write(second[j]);
+                    if exhaustive {
+                        let param = param_name[j]-names;
+                        write(" "); write(first[param]); write(" "); print(last[param]);
+                    } else { print(" 0 0"); }
                     j = j+1;
                 }
             }
@@ -1182,6 +1191,9 @@ program {
                         if body {
                             limit = maximum;
                             if ty[n] == small { limit = 255; }
+                        }
+                        if exhaustive {
+                            write("12 "); write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" 0 0");
                         }
                         write(code); write(" "); write(operand); write(" "); write(child[n]); write(" ");
                         write(degree[n]); write(" "); print(limit);

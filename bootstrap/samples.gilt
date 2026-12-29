@@ -8,10 +8,17 @@ program {
     let entry[];
     let measure[];
     let body[];
+    let body_root[];
     let end[];
     let next[];
     let bound[];
     let second[];
+    let param_start[];
+    let param_stop[];
+    let targets[];
+    let targets_count = 0;
+    let boolean[];
+    let exhaustive = arg_is(3,"exhaustive");
     let tests[];
     let start[];
     let stop[];
@@ -36,6 +43,13 @@ program {
             j = j+1;
         }
         let code = row[0];
+        if code == 11 {
+            targets[targets_count] = f;
+            targets_count = targets_count+1;
+            start[f] = row[1]; stop[f] = row[2];
+            degree[f] = row[3]; boolean[f] = row[4];
+        }
+        if code == 12 { lo[nodes] = row[1]; hi[nodes] = row[2]; }
         if code == 6 {
             f = nodes;
             entry[functions] = f;
@@ -56,6 +70,8 @@ program {
                 if code == 9 {
                     bound[params] = row[1];
                     second[params] = row[2];
+                    param_start[params] = row[3];
+                    param_stop[params] = row[4];
                     params = params+1;
                 } else {
                     if code == 7 {
@@ -63,7 +79,7 @@ program {
                         next[root] = root+row[1];
                         lo[root] = row[2];
                         hi[root] = row[3];
-                    } else {
+                    } else { if code != 11 && code != 12 {
                         op[nodes] = code;
                         owner[nodes] = f;
                         operand[nodes] = row[1];
@@ -72,7 +88,7 @@ program {
                         degree[nodes] = row[3];
                         limit[nodes] = row[4];
                         nodes = nodes+1;
-                    }
+                    } }
                 }
             }
         }
@@ -98,7 +114,18 @@ program {
         if arg_is(3,"project") { budget = arg(8); } else { budget = arg(4); }
     }
     let data[];
-    if confirm == 0 && count {
+    if exhaustive {
+        let size = 0;
+        lines(1) {
+            let i = 0;
+            while i < length { data[size] = byte(i); size = size+1; i = i+1; }
+            data[size] = 10; size = size+1;
+        }
+        count = targets_count;
+        stack[0] = nodes;
+        child[nodes] = nodes+1;
+    }
+    if confirm == 0 && exhaustive == 0 && count {
         let index = 0;
         let size = 0;
         let base = 0;
@@ -163,9 +190,52 @@ program {
         prefix = prefix+2;
     }
     let passed = 0;
+    let totals[];
+    let unsupported[];
+    let admitted[];
+    let issues[];
+    let location[];
+    let input[];
+    let guard[];
+    let condition[];
+    let result[];
+    let lhs[];
+    let rhs[];
+    let iteration = 0;
+    let failures = 0;
+    let frame = confirm || exhaustive;
     while passed < count {
         let test = tests[passed];
         let selected = 1;
+        if exhaustive {
+            test = targets[passed];
+            degree[nodes] = degree[test];
+            let p = operand[test];
+            let remaining = iteration;
+            let total = 1;
+            while p < operand[test]+degree[test] {
+                let radix = 0;
+                if bound[p] != maximum && second[p] != maximum {
+                    radix = bound[p]+1;
+                    if second[p] { radix = radix+second[p]+1; }
+                }
+                if second[p] { unsupported[test] = 1; }
+                if radix == 0 || total > maximum/radix {
+                    total = maximum;
+                } else {
+                    total = total*radix;
+                    input[p] = remaining%radix;
+                    remaining = remaining/radix;
+                    arg_value[p] = input[p];
+                    value[nodes+1+(p-operand[test])] = input[p];
+                }
+                p = p+1;
+            }
+            totals[test] = total;
+            stepped[test] = 0;
+            replay[test] = 0;
+            if unsupported[test] || total > 65536 { selected = 0; issues[test] = 1; }
+        }
         let length_id = prefix;
         if project {
             let i = start[test];
@@ -186,13 +256,14 @@ program {
             }
         }
         let ok = 1;
-        stack[confirm] = test;
+        stack[frame] = test;
         cursor[test] = 0;
         let depth = selected && (project == 0 || arg_is(7,"list") == 0);
         used = 1;
-        depth = depth+confirm;
+        depth = depth+frame;
         let failure = 0;
-        while depth > confirm && ok {
+        let excluded = 0;
+        while depth > frame && ok && excluded == 0 {
             let n = stack[depth-1];
             let code = op[n];
             let a = child[n];
@@ -205,11 +276,29 @@ program {
                 if k == 0 { clause[n] = n+1; mark[n] = used; } else {
                     let r = clause[n];
                     if confirm && n == test && k <= body[n] && stepped[n] == 0 { assert(value[r]); }
+                    if exhaustive && n == test && k <= body[n] && stepped[n] == 0 && value[r] == 0 {
+                        excluded = 1;
+                    }
                     if k == body[n]+1 {
+                        body_root[n] = r;
                         value[n] = value[r]; tag[n] = tag[r];
-                    } else { ok = value[r]; }
+                    } else {
+                        ok = value[r] || excluded;
+                        if exhaustive && ok == 0 {
+                            issues[test] = 3+(k <= body[n]);
+                            location[test] = r;
+                            if k > body[n]+1 && op[body_root[n]] == 26982 {
+                                guard[test] = child[body_root[n]];
+                                condition[test] = value[guard[test]];
+                                result[test] = value[n];
+                            }
+                        }
+                    }
                     used = mark[n];
                     clause[n] = next[r];
+                }
+                if exhaustive && n == test && k == body[n] && stepped[n] == 0 && ok && excluded == 0 {
+                    admitted[test] = admitted[test]+1;
                 }
                 if k < end[n] { push = clause[n]+1; } else {
                     if stepped[n] && end[n] > body[n]+1 {
@@ -440,6 +529,14 @@ program {
                     }
                 }
             }
+            if exhaustive && ok == 0 && issues[test] == 0 {
+                issues[test] = 5;
+                if degree[n] == 2 {
+                    lhs[test] = value[a];
+                    rhs[test] = value[b];
+                }
+                location[test] = n;
+            }
             if push {
                 if confirm && n == test && ok { failure = clause[test]; }
                 cursor[n] = cursor[n]+1;
@@ -500,14 +597,156 @@ program {
             assert(ok == 0 && failure);
             write(lo[failure]); write(" "); print(hi[failure]);
         }
-        if project == 0 && confirm == 0 && (ok == 0 || value[test] == 0) {
+        if project == 0 && frame == 0 && (ok == 0 || value[test] == 0) {
             write("test ");
             let i = start[test];
             while i < stop[test] { emit(data[i]); i = i+1; }
             write(" failed at bytes "); write(lo[test]); write(".."); print(hi[test]);
             assert(0);
         }
-        passed = passed+1;
+        iteration = iteration+1;
+        if exhaustive == 0 || issues[test] || iteration == totals[test] {
+            if exhaustive {
+                if issues[test] == 0 && admitted[test] == 0 { issues[test] = 2; }
+                if issues[test] {
+                    failures = failures+1;
+                    if issues[test] <= 2 {
+                        let r = test+1;
+                        let j = 0;
+                        while j < body[test] { r = next[r]; j = j+1; }
+                        location[test] = r;
+                    }
+                }
+            }
+            passed = passed+1;
+            iteration = 0;
+        }
     }
-    if project == 0 && confirm == 0 { write("examples passed: "); print(passed); }
+    if project == 0 && frame == 0 { write("examples passed: "); print(passed); }
+    if exhaustive {
+        let json = arg(5);
+        print(failures != 0);
+        if json {
+            write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
+            emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("exhaustive-verification"); emit(34);
+            write(","); emit(34); write("functions"); emit(34); write(":[");
+        }
+        let j = 0;
+        while j < count {
+            let id = targets[j];
+            if json {
+                if j { write(","); }
+                write("{"); emit(34); write("name"); emit(34); write(":"); emit(34);
+            }
+            let i = start[id];
+            while i < stop[id] { emit(data[i]); i = i+1; }
+            if json { emit(34); write(","); emit(34); write("status"); emit(34); write(":"); emit(34); } else { write(": "); }
+            if issues[id] == 0 { write("verified"); }
+            if issues[id] == 1 { write("inconclusive"); }
+            if issues[id] > 1 { write("failed"); }
+            if json { emit(34); write(","); emit(34); write("admitted_inputs"); emit(34); write(":"); } else { write(" ("); }
+            write(admitted[id]);
+            if json { write(","); emit(34); write("total_inputs"); emit(34); write(":"); } else { write(" admitted inputs / "); }
+            write(totals[id]);
+            if json { write("}"); } else { print(" total)"); }
+            j = j+1;
+        }
+        if json { write("],"); emit(34); write("diagnostics"); emit(34); write(":["); }
+        j = 0;
+        let emitted = 0;
+        while j < count {
+            let id = targets[j];
+            let issue = issues[id];
+            if issue {
+                let r = location[id];
+                if json {
+                    if emitted { write(","); }
+                    write("{"); emit(34); write("start"); emit(34); write(":"); write(lo[r]);
+                    write(","); emit(34); write("end"); emit(34); write(":"); write(hi[r]);
+                    write(","); emit(34); write("code"); emit(34); write(":"); emit(34);
+                } else { write("error["); }
+                emitted = 1;
+                if issue == 1 {
+                    if unsupported[id] { write("unsupported-domain"); } else { write("verification-limit"); }
+                }
+                if issue == 2 { write("vacuous-contract"); }
+                if issue == 3 { write("postcondition"); }
+                if issue == 4 { write("precondition"); }
+                if issue == 5 { write("arithmetic"); }
+                if json { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); } else { write("]: "); }
+                if issue == 3 { write("postcondition of "); }
+                if issue == 4 { write("precondition of "); }
+                if issue == 5 {
+                    if op[r] == 47 || op[r] == 37 {
+                        write("the divisor in `"); write(lhs[id]); write(" "); emit(op[r]);
+                        write(" 0` is zero");
+                    } else {
+                        if limit[r] == 255 && (op[r] == 43 || op[r] == 45 || op[r] == 42) {
+                            write("this expression evaluates to ");
+                            if op[r] == 43 { write(lhs[id]+rhs[id]); }
+                            if op[r] == 45 { write("-"); write(rhs[id]-lhs[id]); }
+                            if op[r] == 42 { write(lhs[id]*rhs[id]); }
+                            write(", but `u8` can only hold values from 0 to 255");
+                        } else { write("arithmetic error"); }
+                    }
+                } else {
+                    emit(96);
+                    let name_id = id;
+                    if issue > 2 { name_id = owner[r]; }
+                    let i = start[name_id];
+                    while i < stop[name_id] { emit(data[i]); i = i+1; }
+                    emit(96);
+                    if issue == 1 {
+                        if unsupported[id] { write(" has a tagged input; exhaustive check supports bool and u8 inputs"); }
+                        else { write(" exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"); }
+                    }
+                    if issue == 2 { write(" admits no inputs; refusing vacuous verification"); }
+                    if issue > 2 { write(" does not hold"); }
+                }
+                if json { emit(34); } else { write(" at bytes "); write(lo[r]); write(".."); write(hi[r]); }
+                if issue > 2 {
+                    if json { write(","); emit(34); write("counterexample"); emit(34); write(":{"); } else { write(" for {"); }
+                    let p = operand[id];
+                    while p < operand[id]+degree[id] {
+                        if p > operand[id] { write(","); }
+                        emit(34);
+                        let i = param_start[p];
+                        while i < param_stop[p] { emit(data[i]); i = i+1; }
+                        emit(34); write(":");
+                        if bound[p] == 1 {
+                            if input[p] { write("true"); } else { write("false"); }
+                        } else { write(input[p]); }
+                        p = p+1;
+                    }
+                    write("}");
+                    if json && guard[id] {
+                        let g = guard[id];
+                        let selected = g+1+(condition[id] == 0);
+                        write(","); emit(34); write("branch"); emit(34); write(":{");
+                        emit(34); write("guard"); emit(34); write(":{");
+                        emit(34); write("start"); emit(34); write(":"); write(lo[g]);
+                        write(","); emit(34); write("end"); emit(34); write(":"); write(hi[g]); write("},");
+                        emit(34); write("condition"); emit(34); write(":");
+                        if condition[id] { write("true"); } else { write("false"); }
+                        write(","); emit(34); write("selected"); emit(34); write(":{");
+                        emit(34); write("start"); emit(34); write(":"); write(lo[selected]);
+                        write(","); emit(34); write("end"); emit(34); write(":"); write(hi[selected]); write("},");
+                        emit(34); write("result"); emit(34); write(":");
+                        if boolean[owner[r]] {
+                            if result[id] { write("true"); } else { write("false"); }
+                        } else { write(result[id]); }
+                        write("}");
+                    }
+                }
+                if json { write("}"); } else { emit(10); }
+            }
+            j = j+1;
+        }
+        if json {
+            write("],"); emit(34); write("tests_passed"); emit(34); write(":0,");
+            emit(34); write("status"); emit(34); write(":"); emit(34);
+        }
+        if failures { write("failed"); } else { write("passed"); }
+        if json { emit(34); print("}"); } else { print("; 0 tests passed"); }
+    }
 }

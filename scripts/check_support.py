@@ -146,12 +146,7 @@ def type_rejection(compiler, status, scalar, error):
 def source_cases(compiler, tool):
     for command, expected in CHECKS.items():
         result = observe(tool, command, *expected)
-        if compiler == "installed" and "--edition" not in command:
-            result["matches"] = (result["exit"] == 2 and not result["stdout"]
-                                 and "does not support exhaustive check" in result["stderr"])
-            outcome = "unsupported"
-        else:
-            outcome = "type-checked" if "--edition" in command else "counterexample"
+        outcome = "type-checked" if "--edition" in command else "counterexample"
         yield case(compiler, command, "u8", outcome, **result)
     for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
                    "f32", "f64", "string"):
