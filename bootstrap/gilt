@@ -77,7 +77,7 @@ Use --json for source diagnostics with zero-based byte ranges (end excluded).
 Counterexample values are decimal strings. Read the exit status on every run.
 Direct needs uname and chmod. Web needs Node. Wasm needs clang and wasm-ld.
 Pure and direct runtime token text and reviewed JSON can exceed 64 KiB.
-Set GILT_TOKEN_BYTES to cap pure and direct runtime token text.
+Set GILT_TOKEN_BYTES to cap pure and runtime token text.
 Set GILT_ARITHMETIC_WORDS to cap example arithmetic storage.
 
 Direct builds on Linux x86-64 accept up to 256 functions.
@@ -127,19 +127,13 @@ evidence() {
     fi
     if [ -n "$build_source" ]; then
         (cd "$root" && "$checksum" project samples response report) >> "$tmp/components"
-    elif [ "$1" = build ]; then
-        (cd "$root" && "$checksum" project response) >> "$tmp/components"
     else
-        (cd "$root" && "$checksum" project) >> "$tmp/components"
+        (cd "$root" && "$checksum" project response) >> "$tmp/components"
     fi
     compiler_hash=$(digest "$tmp/components")
     source_hash=$(digest "$tmp/input")
-    baseline=null proof=not-run separator=
-    if [ "$1" = build ]; then
-        reviewed_hash=$(digest "$tmp/reviewed")
-        baseline="\"$reviewed_hash\""
-        proof=passed
-    fi
+    reviewed_hash=$(digest "$tmp/reviewed")
+    baseline="\"$reviewed_hash\"" proof=passed separator=
     {
         printf '{"compiler":"gilt standalone","compiler_sha256":"%s","source_sha256":"%s","baseline_sha256":%s,"source_proof":{"status":"%s"},"executables_validated":false,"artifacts":[' \
             "$compiler_hash" "$source_hash" "$baseline" "$proof"
@@ -164,13 +158,7 @@ evidence() {
     } > "$tmp/out/build.json"
 }
 compile() {
-    "$1" "$2" c > "$tmp/code.c" || {
-        status=$?
-        [ "${4:-}" = runtime ] || exit "$status"
-        "$root/scan" "$tmp/input" 0 1 > "$tmp/events"
-        lower "$tmp/input" "$tmp/events" > "$tmp/words" || lower_error "$source" c
-        die "$source: invalid or unsupported runtime program"
-    }
+    "$1" "$2" c > "$tmp/code.c"
     translation=$tmp/code.c
     if [ "${4:-}" = tables ]; then
         sed -En 's/^static U (v[0-9]+)\[65535\];.*/s@\1\\[checked(@(*cell(\\\&\1,@g/p' "$translation" > "$tmp/tables.sed"
@@ -188,14 +176,14 @@ lower_error() {
     if read -r reason < "$tmp/words"; then
         case "$reason" in
             "unsupported token at bytes "*) die "$1: $reason" ;;
-            *" storage exhausted") if [ "$2" = direct ]; then die "$1: $reason"; fi ;;
+            *" storage exhausted"*) die "$1: $reason" ;;
         esac
     fi
 }
 compile_direct() {
     "$root/scan" "$1" 0 1 > "$tmp/events"
     if ! lower "$1" "$tmp/events" > "$tmp/words"; then
-        lower_error "${3:-$1}" direct
+        lower_error "${3:-$1}"
         die "direct: invalid or unsupported runtime program: ${3:-$1}"
     fi
     if ! "$root/elf" 0 "$tmp/words" > "$2"; then
@@ -217,11 +205,11 @@ bootstrap_c() {
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     "${CC:-gcc}" -std=c11 -O2 -s "$dir/driver.c" -o "$dir/gilt-driver"
-    for tool in project scan rules tables pure elf lower baseline samples response report projects driver; do
+    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative driver; do
         code=$dir/$tool.gilt
         tables=
         case "$tool" in
-            pure|lower|samples|project|elf|response|report|projects|driver)
+            pure|lower|samples|project|elf|response|report|projects|imperative|driver)
                 sed -E 's/^([[:space:]]*let [a-z_]+)\[\];/\1[65535];/' "$code" > "$tmp/sized"
                 code=$tmp/sized
                 tables=tables ;;
@@ -247,11 +235,11 @@ bootstrap() {
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
-       "$root/driver.gilt" "$root/projects.gilt" "$runtime" "$io" "$dir/"
+       "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$runtime" "$io" "$dir/"
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         cp "$root/gilt-driver" "$dir/"
-        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects driver; do
+        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative driver; do
             code=$dir/$tool.gilt
             compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
@@ -1410,37 +1398,14 @@ case ${1:-} in
         if [ -n "$json" ]; then cat "$out/build.json"; fi
         ;;
     runtime)
-        shift
-        value SOURCE "${1:-}"
-        source=$1
-        shift
-        backend=c
-        if [ "${1:-}" = --backend ]; then
-            value --backend "${2:-}"
-            backend=$2
-            shift 2
-        fi
-        [ "$#" = 2 ] && [ "$1" = --out ] || die "expected --out OUTPUT"
         require_tool runtime sha256sum
-        stage "$2"
-        cp -- "$source" "$tmp/input"
-        case "$backend" in
-            direct)
-                direct_host || die "direct requires Linux x86-64"
-                compile_direct "$tmp/input" "$tmp/out/program" "$source"
-                echo "backend: direct" >&2
-                ;;
-            c)
-                runtime=$root/runtime.c
-                "$root/project" compact "$tmp/input" > "$tmp/compact" ||
-                    die "$source: invalid runtime source or compact source storage exhausted"
-                compile "$root/compiler" "$tmp/compact" "$tmp/out/program" runtime
-                ;;
-            *) die "unsupported backend $backend" ;;
-        esac
-        native=1 web= wasm=
-        evidence runtime not-run
-        publish
+        if [ "${3:-}" = --backend ] && [ "${4:-}" = direct ]; then
+            direct_host || die "direct requires Linux x86-64"
+            "$root/gilt-driver" "$@"
+            echo "backend: direct" >&2
+        else
+            exec "$root/gilt-driver" "$@"
+        fi
         ;;
     --help|-h) usage ;;
     *) usage >&2; exit 2 ;;

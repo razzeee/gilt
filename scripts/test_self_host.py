@@ -206,7 +206,8 @@ class SelfHost(unittest.TestCase):
                 self.assertEqual(path.lstat().st_mode, other.lstat().st_mode, other)
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects driver".split():
+        self.check_imperative_driver(second / "gilt-driver")
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1393,6 +1394,86 @@ process.on('beforeExit', () => {
                     if backend == "direct":
                         self.assertRegex(result.stderr, "unsupported token|invalid or unsupported runtime program")
                     self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_imperative_driver(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "moved stage")
+        (stage / "gilt").unlink()
+        self.check_imperative_driver(stage / "gilt-driver")
+
+    def check_imperative_driver(self, driver):
+        source = self.work / "lookup table.gilt"
+        source.write_text("""program {
+            let a[3];
+            let i = 0;
+            while i < 3 { a[i] = 7 + i*4; i = i+1; }
+            let index = arg(1);
+            print(a[index]);
+        }""")
+        for backend in ("c", "direct"):
+            out = self.work / f"lookup {backend}"
+            env = dict(os.environ) if backend == "c" else {"PATH": ""}
+            run(driver, "runtime", source, "--backend", backend, "--out", out,
+                env=env, check=True)
+            program = out / "program"
+            for index, expected in [("0", "7\n"), ("1", "11\n"), ("2", "15\n")]:
+                self.assertEqual(run(program, index, check=True).stdout, expected)
+            for args in [(), ("3",), (str(MAX),)]:
+                failed = run(program, *args)
+                self.assertEqual((failed.returncode, failed.stdout), (2, ""), failed)
+            report = json.loads((out / "build.json").read_bytes())
+            self.assertEqual(report["source_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(report["source_proof"]["status"], "not-run")
+            self.assertIsNone(report["baseline_sha256"])
+            artifact, = report["artifacts"]
+            self.assertEqual(artifact["backend"], backend)
+            self.assertEqual(artifact["runtime_checks"], "enabled")
+            self.assertEqual(artifact["sha256"], hashlib.sha256(program.read_bytes()).hexdigest())
+            for check in ("startup", "execution", "translation_validation"):
+                self.assertEqual(artifact[check], "not-run")
+
+    def test_imperative_diagnostics(self):
+        driver = self.tool.with_name("gilt-driver")
+        for backend in ("c", "direct"):
+            command = (driver, "runtime", self.source, "--backend", backend, "--out", self.out)
+
+            def reject(message, **options):
+                previous = {p.name: p.read_bytes() for p in self.out.glob("*")}
+                result = run(*command, env=dict(os.environ, **options))
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(f"{self.source}: {message}", result.stderr)
+                if previous:
+                    self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, previous)
+                else:
+                    self.assertFalse(self.out.exists())
+
+            self.source.unlink(missing_ok=True)
+            reject("cannot read runtime source")
+            self.source.write_text("// café\nprogram { unsupported(7); }")
+            reject("unsupported token at bytes 19..30: unsupported")
+            self.source.write_text("fn answer()->u8 { 42 }")
+            reject("unsupported token at bytes 0..2: fn")
+            self.source.write_text('program { write("' + "a"*65535 + '"); }')
+            if backend == "direct":
+                reject("instruction storage exhausted")
+            else:
+                reject("invalid runtime source or compact source storage exhausted")
+            self.source.write_text("program { print(7); }")
+            reject("token storage exhausted at bytes 10..15", GILT_TOKEN_BYTES="8")
+            if backend == "c":
+                reject("missing C compiler", CC=str(self.work / "absent"))
+                reject("compiler produced no executable", CC="/bin/true")
+            run(*command, env=dict(os.environ, GILT_TOKEN_BYTES="18"), check=True)
+            self.assertEqual(run(self.out / "program", check=True).stdout, "7\n")
+            self.source.write_text("program { print(8); }")
+            reject("cannot publish runtime output")
+            self.assertEqual(run(self.out / "program", check=True).stdout, "7\n")
+            shutil.rmtree(self.out)
+        failed = run(driver, "runtime", self.source, "--verify", "--out", self.out)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("unsupported", failed.stderr)
+        self.assertFalse(self.out.exists())
 
     def test_fixed_point_and_runtime(self):
         def contents(path):
