@@ -1057,20 +1057,16 @@ fn prove_cached(
         return run;
     }
     if let Some(options) = &build {
-        let integers = |operation, conversions| {
-            program.check_integer_support(
-                operation,
-                &[
-                    Type::U16,
-                    Type::U32,
-                    Type::I8,
-                    Type::I16,
-                    Type::I32,
-                    Type::I64,
-                ],
-                conversions,
-            )
-        };
+        let widths = &[
+            Type::U16,
+            Type::U32,
+            Type::I8,
+            Type::I16,
+            Type::I32,
+            Type::I64,
+        ];
+        let integers =
+            |operation, conversions| program.check_integer_support(operation, widths, conversions);
         let support = match options.target {
             BuildTarget::JavaScript => integers("JavaScript code generation", true),
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
@@ -1091,7 +1087,7 @@ fn prove_cached(
                     program.reject_uncompiled_integers("code generation")
                 }
             }
-            BuildTarget::Wasm => integers("Wasm code generation", true),
+            BuildTarget::Wasm => program.check_integer_sites("Wasm code generation", widths, true),
             BuildTarget::Other => program.reject_uncompiled_integers("code generation"),
         };
         if let Err(e) = support {

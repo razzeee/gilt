@@ -383,6 +383,21 @@ library](native-validation.md#owned-utf-8-results) accepts borrowed UTF-8
 and returns owned strings. Tagged payloads and recursive signatures do
 not support strings.
 
+Wasm modules with strings export `memory` and `gilt_release`. Write only
+to the first 1 MiB of memory. Pass each string as two unsigned `i32` values:
+the offset within that input area and the UTF-8 byte length. Check external
+numbers before converting them to `i32`. The module checks the entire range
+and UTF-8 encoding, even for unused arguments. An empty input can start at
+offset 1048576.
+
+A string result is an owned `[offset, byte_length]` pair outside the input
+area. Reuse the input area immediately. Read the result before calling
+`gilt_release(offset)` exactly once, even for an empty result. To pass a
+result back, copy its bytes into the input area. Each instance holds up to
+eight live results of at most 1 MiB each. Joins and slices share a separate
+1 MiB budget per exported call. Invalid ranges, malformed UTF-8, invalid
+slices and exhaustion trap without modifying live results.
+
 Expressions include decimal integer literals, booleans, variables, parentheses,
 `!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,
 and `if condition { expression } else { expression }`.
