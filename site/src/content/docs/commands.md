@@ -280,6 +280,21 @@ zero divided by zero produces NaN. Use `x.is_finite` to reject both NaN
 and infinity before comparing a reading. `gilt fmt` shortens `float32`
 to `f32`. `gilt check` cannot enumerate every `f32` input.
 
+Save this as `threshold.gilt` and run `gilt prove threshold.gilt --json`:
+
+```gilt
+fn crosses(x: f32) -> bool
+    ensures result == (x.is_finite && x > 16777216.0);
+{
+    x.is_finite && x + 1.0 > 16777216.0
+}
+```
+
+The proof checks every binary32 input. At the threshold, adding one
+rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
+run the same command. Positive infinity now passes the threshold. The
+counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:

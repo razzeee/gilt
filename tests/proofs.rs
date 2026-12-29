@@ -124,6 +124,7 @@ fn solver_unknown_malformed_and_nonzero_responses_fail_closed() {
         fs::write(solver.with_extension("response"), response).unwrap();
         for source in [
             "fn f(x: u8) -> u8 ensures result == x; { x }",
+            "fn f(x: f32) -> f32 requires x.is_finite; ensures result == x; { x }",
             include_str!("../examples/tail.gilt"),
         ] {
             let run = symbolic::prove(source, None, solver.to_str().unwrap());
