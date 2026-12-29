@@ -23,7 +23,8 @@ program {
     let syntax = syntax_format || file_error;
     let diagnose_format = syntax_format || arg_is(3,"diagnose-fmt");
     let diagnose_target = arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-js");
-    let diagnose = arg_is(3,"diagnose") || diagnose_target || diagnose_format || file_error || arg_is(3,"workspace");
+    let proof_error = arg_is(3,"diagnose-proof");
+    let diagnose = proof_error || arg_is(3,"diagnose") || diagnose_target || diagnose_format || file_error || arg_is(3,"workspace");
     let proof = arg_is(3,"proof");
     let summary = arg_is(3,"proof-summary");
     let modular = arg_is(3,"modular");
@@ -590,7 +591,7 @@ program {
                 (js || wasm || direct || object || diagnose_target || diagnose_format || single || format || contracts || proof) {
                 write(first[scan]); write(" "); write(last[scan]);
                 if wasm || arg_is(3,"diagnose-wasm") { print(" installed Wasm driver does not support string"); }
-                else { print(" unsupported string operation"); }
+                else { if proof_error { write(" !"); } print(" unsupported string operation"); }
                 assert(0);
             }
             scan = scan+1;
@@ -1271,7 +1272,7 @@ program {
                         atom = number;
                     }
                     if split == 0 && atom == number && dot == a+1 && b == a+3 && word[a+2] == number {
-                        if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unsupported floating-point literal"); }
+                        if diagnose { write(first[a]); write(" "); write(last[b-1]); if proof_error { write(" !"); } print(" unsupported floating-point literal"); }
                         assert(readings);
                         assert(last[a] == first[dot] && last[dot] == first[a+2]);
                         let v = 0;
@@ -1284,7 +1285,7 @@ program {
                         ty[n] = decimal;
                     }
                     if split == 0 && dot && atom != 33 && operator[n] != decimal {
-                        if diagnose && readings { write(first[a]); write(" "); write(last[b-1]); print(" unsupported floating-point property"); }
+                        if diagnose && readings { write(first[a]); write(" "); write(last[b-1]); if proof_error { write(" !"); } print(" unsupported floating-point property"); }
                         assert(dot > a && dot+1 < b && prop[dot+1]);
                         operator[n] = prop[dot+1];
                         left[base] = a; right[base] = dot;
@@ -1331,7 +1332,7 @@ program {
                             assert(functions[atom-names] > 0);
                             let callee = functions[atom-names]-1;
                             if tail && callee == id {
-                                if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unsupported recursion"); }
+                                if diagnose { write(first[a]); write(" "); write(last[b-1]); if proof_error { write(" !"); } print(" unsupported recursion"); }
                                 assert(body && self_call == 0 && operator[0] == if_kw && (n == 2 || n == 3));
                                 self_call = n;
                             } else { calls[a] = callee+1; }
@@ -1498,13 +1499,17 @@ program {
                         ty[n] = t;
                         if mismatch == 0 && op != if_kw && op != 4 {
                             if t == f32 || t == f64 {
-                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported f32 or f64 operation"); }
+                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); if proof_error { write(" !"); } print(" unsupported f32 or f64 operation"); }
                                 assert(op == 43 || op == 62);
                                 operator[n] = fp_add+(op == 62)+4*(t == f64);
                                 want[base] = t; want[base+1] = t;
                             }
                             if t == string_type {
-                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported string content reasoning"); }
+                                if diagnose {
+                                    write(first[left[n]]); write(" "); write(last[right[n]-1]);
+                                    if proof_error { print(" ! unsupported string content reasoning; use string lengths or bounds"); }
+                                    else { print(" unsupported string content reasoning"); }
+                                }
                                 if op == 43 {
                                     assert(operator[base] == 257 && operator[base+1] == 257);
                                     operator[n] = 263;
@@ -1629,7 +1634,7 @@ program {
                         if op == 260 {
                             want[base+1] = wide; want[base+2] = wide;
                             if condition {
-                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported slice precondition"); }
+                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); if proof_error { write(" !"); } print(" unsupported slice precondition"); }
                                 assert(operator[base] == 1 && operator[base+1] == number && operator[base+2] == number);
                                 assert(literal[base+1] == 0 && literal[base+2] == 1 && suffix[base+1] == 0 && suffix[base+2] == 0);
                             }
@@ -1637,7 +1642,7 @@ program {
                     }
                     if op == 2 {
                         if labels && condition {
-                            if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported call in string precondition"); }
+                            if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); if proof_error { write(" !"); } print(" unsupported call in string precondition"); }
                             assert(0);
                         }
                         j = 0;

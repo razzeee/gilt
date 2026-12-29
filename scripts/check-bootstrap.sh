@@ -2,8 +2,10 @@
 set -eu
 
 python3 bootstrap/generate.py --from-c-seed --check
-GILT_REQUIRE_WASM=1 python3 -m unittest -v \
+PYTHONPATH="$PWD/scripts${PYTHONPATH:+:$PYTHONPATH}" GILT_REQUIRE_WASM=1 python3 -m unittest -v \
     scripts.test_bootstrap_cycle \
+    scripts.test_trial_capabilities \
+    scripts.test_solver_diagnostics \
     scripts.test_self_host.SelfHost.test_fixed_point_and_runtime \
     scripts.test_self_host.SelfHost.test_trial_stage_inputs \
     scripts.test_self_host.SelfHost.test_scanner_rules_without_compiler \
@@ -18,6 +20,17 @@ GILT_REQUIRE_WASM=1 python3 -m unittest -v \
     scripts.test_self_host.SelfHost.test_driver_interrupt_after_native_startup \
     scripts.test_self_host.SelfHost.test_exhaustive_signed_identity \
     scripts.test_self_host.SelfHost.test_exhaustive_incomplete \
+    scripts.test_self_host.SelfHost.test_hash_dependency_refusals \
+    scripts.test_self_host.SelfHost.test_unsupported_replay_function \
+    scripts.test_self_host.SelfHost.test_mixed_inline_outcomes \
+    scripts.test_self_host.SelfHost.test_unsupported_translation_keeps_checker_evidence \
+    scripts.test_self_host.SelfHost.test_content_proof_does_not_fall_back_to_length \
+    scripts.test_self_host.SelfHost.test_incomplete_build_reports_missing_dependency \
+    scripts.test_self_host.SelfHost.test_project_solver_timeout_preserves_output \
+    scripts.test_self_host.SelfHost.test_project_proof_scope_is_exact \
+    scripts.test_self_host.SelfHost.test_project_capability_errors_complete_once \
+    scripts.test_self_host.SelfHost.test_unsupported_requests_stop_before_proof_or_publication \
+    scripts.test_self_host.SelfHost.test_solver_cannot_complete_proof \
     scripts.test_self_host.SelfHost.test_scalar_semantics \
     scripts.test_self_host.SelfHost.test_installed_counterexample \
     scripts.test_self_host.SelfHost.test_installed_unsupported_scalar_ranges \

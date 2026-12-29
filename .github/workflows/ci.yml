@@ -93,3 +93,40 @@ jobs:
       - run: python scripts/modular_benchmark.py --out target/modular-benchmark --rounds 3
       - run: cargo run --locked --release -- native-check examples/native.gilt --out target/native-validation
       - run: python scripts/storage_demo.py --out target/storage-demo
+
+  support:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tools/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libc6-dev binutils clang lld libpcre2-dev libcurl4-openssl-dev
+          mkdir -p /tmp/opencode
+      - run: |
+          for tool in gcc as ld clang wasm-ld lld-link ld64.lld node z3; do
+            command -v "$tool"
+          done
+          clang --print-targets > "$RUNNER_TEMP/targets"
+          cat "$RUNNER_TEMP/targets"
+          for target in x86-64 aarch64 wasm32; do
+            grep -qE "^[[:space:]]+$target[[:space:]]" "$RUNNER_TEMP/targets"
+          done
+      - run: cargo build --locked --bin gilt
+      - run: |
+          scripts/dev build "$RUNNER_TEMP/stage"
+          mv "$RUNNER_TEMP/stage" "$RUNNER_TEMP/installed"
+      - run: |
+          python3 scripts/check_support.py "$PWD/target/debug/gilt" "$RUNNER_TEMP/installed/gilt-driver" --out "$RUNNER_TEMP/support.json"
+      - if: failure()
+        run: |
+          if test -s "$RUNNER_TEMP/support.json"; then
+            jq -c '.[] | select(.matches == false)' "$RUNNER_TEMP/support.json"
+          fi

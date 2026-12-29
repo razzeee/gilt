@@ -11,9 +11,14 @@ program {
             index = index+1;
         }
         if valid == 0 || index != arg(3) {
-            print("exit 2");
-            if bootstrap { print("gilt: expected bootstrap [STAGE] OUTPUT"); }
-            else { print("gilt: expected rebuild OUTPUT [--backend c|direct]"); }
+            if bootstrap == 0 && arg(3) > 3 {
+                if arg_is(42,"--backend") { print("dispatch response badBackend"); }
+                else { print("dispatch response badOption"); }
+            } else {
+                print("exit 2");
+                if bootstrap { print("gilt: expected bootstrap [STAGE] OUTPUT"); }
+                else { print("gilt: expected rebuild OUTPUT [--backend c|direct]"); }
+            }
         } else {
             print("store tools 10");
             print("compiler");

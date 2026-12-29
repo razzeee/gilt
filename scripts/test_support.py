@@ -11,6 +11,45 @@ import check_support
 
 
 class Support(unittest.TestCase):
+    def test_installed_matrix_rejects_fallback_and_misclassified_diagnostics(self):
+        module = "use --target web or --target wasm with --emit module and no native backend"
+        runtime = "expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]"
+        build = ("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
+                 "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] "
+                 "[--require-replay FILE [--replay-timeout-ms N]] "
+                 "[--require-translation-validation [--translation-timeout-ms N]] [--json]")
+        errors = {
+            "--target web --emit exe": ("emit", module),
+            "--target all --emit sharedlib": ("emit", build),
+            "--target all --emit staticlib": ("emit", build),
+            "--emit module": ("emit", runtime),
+            "--emit sharedlib": ("emit", runtime),
+            "--target web --target wasm --backend c": ("backend", module),
+            "--target native --require-translation-validation": (
+                "proof", "translation validation requires one native direct executable"),
+        }
+
+        def run(root, tool, *args):
+            if "--list-targets" in args:
+                return subprocess.CompletedProcess(args, 0, "", "")
+            flags = " ".join(args[2 if args[0] == "runtime" else 4:-2])
+            if flags not in errors:
+                return subprocess.CompletedProcess(args, 2, "", "gilt: cannot publish build to a new directory\n")
+            code, message = errors[flags]
+            return subprocess.CompletedProcess(args, 2, "", template.format(code=code, message=message))
+
+        with (patch.object(check_support, "run", run),
+              patch.object(check_support, "advertised", return_value={"web exe": "unsupported"}),
+              patch.object(check_support, "source_cases", return_value=[]),
+              patch.object(check_support, "publish", return_value=[]),
+              patch.object(check_support, "driver_replay", return_value=[])):
+            for template, expected in (("gilt: invalid [unsupported-{code}]: {message}\n", True),
+                                       ("gilt: invalid [unsupported-option]: {message}\n", False),
+                                       ("gilt: {message}\n", False)):
+                rows = [row for row in check_support.matrix("installed", "gilt")
+                        if row["command"].endswith("--out candidate")]
+                self.assertEqual([row["matches"] for row in rows], [expected] * len(errors))
+
     @unittest.skipUnless(os.getenv("GILT_PRODUCTION"), "requires a production compiler")
     def test_tagged_identity_rejects_a_weaker_payload_guarantee(self):
         tool = Path(os.environ["GILT_PRODUCTION"]).resolve()
@@ -69,6 +108,12 @@ class Support(unittest.TestCase):
         with patch.object(check_support, "run", side_effect=[generated, unknown, unknown]):
             rows = list(check_support.driver_replay("gilt-driver", __file__))
         self.assertEqual([(r["type"], r["matches"]) for r in rows], [("bool", False), ("u8", False)])
+        reason = "unsupported function: expected call-free Boolean expressions within replay limits\n"
+        for prefix, expected in (("invalid [unsupported-proof]: ", True), ("", False)):
+            integer = subprocess.CompletedProcess([], 1, "", "gilt obligation: " + prefix + reason)
+            with patch.object(check_support, "run", side_effect=[generated, unknown, integer]):
+                _, row = check_support.driver_replay("gilt-driver", __file__)
+            self.assertEqual(row["matches"], expected)
 
     def test_native_library_and_object_require_the_matching_header(self):
         for compiler, route, path in (("production", "native sharedlib llvm", "libprogram.so"),
@@ -131,8 +176,8 @@ class Support(unittest.TestCase):
 
     def test_string_rejection_requires_the_content_comparison(self):
         for compiler, status, scalar, diagnostic in (
-            ("installed", 2, "string", {"message": "unsupported string content reasoning",
-                                        "expression": "result == x"}),
+            ("installed", 2, "string", {"code": "unsupported-proof", "expression": "result == x",
+                                        "message": "unsupported string content reasoning; use string lengths or bounds"}),
             ("production", 1, "string", {"code": "unsupported", "message":
                 "symbolic verification supports string lengths and bounds, but not string content comparisons"}),
         ):
@@ -141,6 +186,25 @@ class Support(unittest.TestCase):
             for change in (dict(code="io"), dict(message="missing file"), dict(start=15, end=21)):
                 self.assertFalse(check_support.type_rejection(compiler, status, scalar, error | change))
         self.assertFalse(check_support.type_rejection("installed", 2, "f32", error))
+
+    def test_standalone_string_content_requires_one_invalid_diagnostic(self):
+        error = {"code": "unsupported-proof", "expression": "result == x", "start": 41, "end": 52,
+                 "message": "unsupported string content reasoning; use string lengths or bounds"}
+        for status, diagnostics, stderr, expected in (
+            ("invalid", [error], "", True),
+            ("failed", [error], "", False),
+            ("passed", [error], "", False),
+            ("invalid", [], "", False),
+            ("invalid", [error | {"code": "unsupported-option"}], "", False),
+            ("invalid", [error, error], "", False),
+            ("invalid", [error], "unexpected diagnostic\n", False),
+        ):
+            with self.subTest(status=status, diagnostics=diagnostics, stderr=stderr):
+                report = json.dumps({"status": status, "diagnostics": diagnostics})
+                result = subprocess.CompletedProcess([], 2, report, stderr)
+                with patch.object(check_support, "CHECKS", {}), patch.object(check_support, "run", return_value=result):
+                    row, = (r for r in check_support.source_cases("installed", "gilt") if r["operation"] == "content")
+                self.assertEqual(row["matches"], expected)
 
     @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
     def test_wasm_rejection_discards_staged_web_module(self):
