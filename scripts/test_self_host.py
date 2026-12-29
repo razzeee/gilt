@@ -1214,6 +1214,25 @@ fn check(x:u64)->u64
                     self.assertIn("expected", result.stderr)
                     self.assertEqual(set(self.work.iterdir()), original)
 
+    def test_driver_baseline(self):
+        source = self.source.with_suffix(".proof")
+        source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        driver = self.tool.with_name("gilt-driver")
+        out = self.work / "trusted.json"
+        args = (driver, "baseline", source, "--out", out)
+        run(*args, env={"PATH": ""}, check=True)
+        original = out.read_bytes()
+        self.assertIn(b"keep", original)
+        run(driver, "prove", source, "--baseline", out, check=True)
+        source.write_text("fn keep(x:u8)->u8 ensures result==0; {0}")
+        self.assertEqual(run(*args).returncode, 2)
+        self.assertEqual(out.read_bytes(), original)
+        self.assertNotEqual(run(driver, "prove", source, "--baseline", out).returncode, 0)
+        out.unlink()
+        source.write_text("fn broken(")
+        self.assertEqual(run(*args).returncode, 2)
+        self.assertFalse(out.exists())
+
     def test_target_listing_and_build_diagnostics(self):
         env = dict(os.environ, CC="missing-cc", GILT_Z3="missing-z3")
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout

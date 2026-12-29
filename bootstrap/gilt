@@ -1132,7 +1132,7 @@ exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
 case ${1:-} in
-    obligation|preview) exec "$root/gilt-driver" "$@" ;;
+    obligation|preview|baseline) exec "$root/gilt-driver" "$@" ;;
     bootstrap)
         backend=c
         case "$#" in
@@ -1197,16 +1197,6 @@ case ${1:-} in
                 fi ;;
         esac
         project_check "$@"
-        ;;
-    baseline)
-        [ "$#" = 4 ] && [ "$3" = --out ] || die "expected SOURCE --out FILE"
-        value SOURCE "$2"
-        value --out "$4"
-        source=$2
-        tmp=$(mktemp -d -- "$(dirname -- "$4")/.gilt.XXXXXXXX")
-        scan
-        translate contracts > "$tmp/contracts"
-        ln -T -- "$tmp/contracts" "$4"
         ;;
     fmt)
         [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --check ]; } || die "expected SOURCE [--check]"

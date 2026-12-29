@@ -24,6 +24,7 @@ program {
     size = size-1;
     let ok = arg_is(2,"0");
     let format = arg_is(4,"fmt");
+    let snapshot = arg_is(4,"baseline");
     let check = arg_is(8,"--check");
     let error = 0;
     if invalid {
@@ -1527,6 +1528,15 @@ program {
         if arg_is(4,"rebuild") { print("dispatch rebuild start"); }
         else { if arg_is(4,"preview") || arg_is(4,"workspace") {
             print("dispatch preview start");
+        } else { if snapshot {
+            let valid = arg(3) == 5 && arg_is(8,"--out");
+            let index = 2;
+            lines(11) {
+                if length == 0 || (index != 3 && byte(0) == 45) { valid = 0; }
+                index = index+1;
+            }
+            if valid && index == 5 { print("copy copied"); }
+            else { print("exit 2"); print("gilt: expected SOURCE --out FILE"); }
         } else { if format == 0 && arg_is(4,"samples") == 0 {
             print("exit 2");
             print("gilt: expected samples SOURCE or fmt SOURCE [--check]");
@@ -1544,7 +1554,7 @@ program {
                     else { print("copy copied"); }
                 }
             }
-        } } }
+        } } } }
     }
     if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }
@@ -1572,11 +1582,11 @@ program {
     }
     if arg_is(1,"tokens") && obligation == 0 {
         if ok && prove == 0 {
-            if format { write("run translated 3 0 pure $2 $1 fmt 0 "); }
-            else {
-                if exhaustive { write("run translated 3 0 pure $2 $1 exhaustive 0 "); }
-                else { write("run translated 3 0 pure $2 $1 samples 0 "); }
-            }
+            write("run translated 3 0 pure $2 $1 ");
+            if snapshot { write("contracts 0 "); }
+            if format { write("fmt 0 "); }
+            if exhaustive { write("exhaustive 0 "); }
+            if arg_is(4,"samples") { write("samples 0 "); }
             print(budgets[0]);
         } else { if ok == 0 { error = 3; } }
     }
@@ -1588,7 +1598,8 @@ program {
                 if test { write("file-tests "); } else { write("exhaustive "); }
                 write(budgets[1]); write(" "); write(mode); print(" $5");
             }
-            if format == 0 && exhaustive == 0 { write("run tested 4 10 samples $0 $3 samples "); print(budgets[1]); }
+            if snapshot { print("newFile saved 4 3"); }
+            if arg_is(4,"samples") { write("run tested 4 10 samples $0 $3 samples "); print(budgets[1]); }
         } else {
             if arg_is(2,"2") {
                 if format { write("run diagnosed 4 0 pure $2 $1 syntax-fmt 0 "); }
@@ -1600,6 +1611,10 @@ program {
             }
             else { error = 4; }
         }
+    }
+    if arg_is(1,"saved") {
+        if ok { print("exit 0"); }
+        else { print("exit 2"); print("gilt: cannot create baseline file"); }
     }
     if arg_is(1,"compared") {
         if ok { print("exit 0"); } else {

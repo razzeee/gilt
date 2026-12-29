@@ -312,7 +312,7 @@ static int snapshot(const char *dir, const char *folder, const char *name, const
     return code;
 }
 
-static int replace(const char *source, int original, int formatted) {
+static int write_file(const char *source, int original, int formatted) {
     char path[PATH_MAX];
     const char *slash = strrchr(source, '/');
     int prefix = slash ? slash + 1 - source : 0;
@@ -321,6 +321,13 @@ static int replace(const char *source, int original, int formatted) {
     int out = mkstemp(path);
     if (out < 0) return 2;
     int failed = lseek(formatted, 0, SEEK_SET) < 0 || copy(formatted, out);
+    if (original < 0) {
+        if (close(out) || failed || renameat2(AT_FDCWD, path, AT_FDCWD, source, RENAME_NOREPLACE)) {
+            unlink(path);
+            return 2;
+        }
+        return 0;
+    }
     struct stat st;
     int current = open(source, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
     failed = failed || current < 0 || fstat(current, &st) || !S_ISREG(st.st_mode) ||
@@ -723,6 +730,10 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "stage %31s %d", state, &index) == 2) {
             if (index < 2 || index >= argc) fail("invalid destination");
             code = stage(root, argv[index], request, files[9]);
+        } else if (sscanf(line, "newFile %31s %d %d", state, &index, &other) == 3) {
+            if (index < 2 || index >= argc || other < 0 || other >= buffers)
+                fail("invalid file destination");
+            code = write_file(argv[index], -1, files[other]);
         } else if (sscanf(line, "publish %31s %d %n", state, &index, &offset) == 2) {
             if (index < 2 || index >= argc) fail("invalid destination");
             int inputs[buffers], n = 0;
@@ -950,7 +961,7 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "compare %31s", state) == 1) {
             code = compare(files[0], files[3]);
         } else if (sscanf(line, "replace %31s", state) == 1) {
-            code = replace(source, files[0], files[3]);
+            code = write_file(source, files[0], files[3]);
         } else {
             int slot;
             unsigned seconds;
