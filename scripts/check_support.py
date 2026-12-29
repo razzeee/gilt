@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 
-from compare_installed import CHECKS, TARGETS, observe
+from compare_installed import CHECKS, TARGETS as PINNED_TARGETS, observe
 
 
+TARGETS = (*PINNED_TARGETS, "native sharedlib llvm")
 INSTALLED = {"native exe c", "native exe direct", "native object direct",
              "web module javascript", "wasm module c"}
 UNSUPPORTED = {"native module", "web exe", "wasm exe"}
@@ -87,7 +88,7 @@ def requires_validation(compiler, route, runtime, scalar):
             and not runtime and scalar == "u8")
 
 
-def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"):
+def artifact_identity(compiler, route, runtime, combined):
     target, _, backend = route.split()
     if route in ("native exe c", "native exe llvm"):
         cc = os.environ.get("CC", "gcc") if compiler == "installed" else "gcc"
@@ -100,12 +101,17 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
         abi, path = ABI[route]
     if combined and target not in ("native", "web", "wasm"):
         path = f"{target}/{path}"
+    return dict(target=target, backend=backend, abi=abi, path=path)
+
+
+def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8", identity=None):
+    expected = (identity or artifact_identity(compiler, route, runtime, combined)).copy()
+    path = expected.pop("path")
     proof = (report["source_proof"] or {}).get("status", "not-run")
     validate = requires_validation(compiler, route, runtime, scalar)
     if proof != ("not-run" if runtime else "passed") or report["executables_validated"] is not validate:
         raise ValueError("unexpected source proof or validation")
-    expected = dict(target=target, backend=backend, abi=abi, execution="not-run",
-                    translation_validation="not-run")
+    expected.update(execution="not-run", translation_validation="not-run")
     if validate:
         expected.update(translation_validation="passed", inputs_checked=256)
     if compiler == "production" and not runtime:
@@ -159,11 +165,16 @@ def source_cases(compiler, tool):
         result = observe(tool, command, *expected)
         outcome = "type-checked" if "--edition" in command else "counterexample"
         yield case(compiler, command, "u8", outcome, **result)
-    for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
-                   "f32", "f64", "string"):
-        supported = scalar != "string"
+    identities = ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64", "f32", "f64")
+    proofs = [(scalar, "identity") for scalar in identities]
+    proofs.extend([("string", "length"), ("string", "content")])
+    for scalar, operation in proofs:
+        supported = operation != "content"
         source = IDENTITY.replace("u8", scalar)
+        if operation == "length":
+            source = source.replace("result == x", "result.scalar_count == x.scalar_count")
         if scalar in ("f32", "f64"):
+            operation = "threshold"
             fixture = "threshold.gilt" if scalar == "f32" else "threshold64.gilt"
             source = (Path(__file__).resolve().parents[1] / "tests/fixtures" / fixture).read_text()
         with tempfile.TemporaryDirectory() as work:
@@ -171,13 +182,13 @@ def source_cases(compiler, tool):
             result = run(work, tool, "prove", "probe.gilt", "--json")
             row = case(compiler, "prove probe.gilt --json", scalar,
                        "proved" if supported else "unsupported", exit=result.returncode,
-                       stdout=result.stdout, stderr=result.stderr)
+                       stdout=result.stdout, stderr=result.stderr, operation=operation)
             report = json.loads(result.stdout)
             if supported:
                 row["matches"] = result.returncode == 0 and report["status"] == "passed"
                 row["source_proof"] = report["status"]
             else:
-                row["matches"] = report["status"] == "failed" and type_rejection(
+                row["matches"] = report["status"] == "failed" and bool(report.get("diagnostics")) and type_rejection(
                     compiler, result.returncode, scalar, report["diagnostics"][0])
             yield row
     if compiler == "production":
@@ -247,21 +258,22 @@ def rejected(compiler, tool, flags, reason, scalar="u8", guarded=False, out="can
         command = f"{'runtime probe.gilt' if runtime else BUILD} {flags} --out {out}"
         result = run(root, tool, *command.split())
         unchanged = before == snapshot(root)
-        matches = result.returncode == 2 and reason in result.stderr
+        matches = scalar != "u16" and result.returncode == 2 and reason in result.stderr
         if guarded:
             matches &= "targets: web,wasm" in result.stderr
         proof = "unreported" if guarded else "not-run"
         validation = "not-run"
-        if "--require-translation-validation" in flags and scalar == "u16":
+        if result.returncode == 1 and "--require-translation-validation" in flags and scalar == "u16":
             report = json.loads(result.stdout)
             artifact, = report["artifacts"]
             proof = report["source_proof"]["status"]
             validation = artifact["translation_validation"]
-            matches = (result.returncode == 1 and proof == "passed" and validation == "unsupported"
+            matches = (proof == "passed" and validation == "unsupported"
                        and artifact["inputs_checked"] == 0 and artifact["reason"] == reason)
-        elif scalar == "u16":
-            error = json.loads(result.stdout)["diagnostics"][0]
-            matches = (result.returncode == 1 and error["code"] == "unsupported"
+        elif scalar == "u16" and result.returncode == 1:
+            errors = json.loads(result.stdout).get("diagnostics")
+            error = errors[0] if errors else {}
+            matches = (error.get("code") == "unsupported"
                        and reason in error["message"] and (error["start"], error["end"]) == (15, 18))
         return case(compiler, command, scalar, "rejected", exit=result.returncode,
                     dialect="runtime" if runtime else "pure",
@@ -296,17 +308,23 @@ def execute(out, route, runtime, scalar, compiler):
     for (int i = -1; i < 256; ++i) {
         gilt_tagged_v1 input = {i >= 0, {0}, i < 0 ? 0 : i};
         gilt_tagged_v1 output = {2, {0}, 256};
-        if (gilt_v1_identity(input, &output) || memcmp(&input, &output, sizeof input)) return 2;
+        if (gilt_v1_identity(input, &output) || memcmp(&input, &output, sizeof input)) {
+            fprintf(stderr, "optional byte identity failed at %d (-1 means None)\\n", i);
+            return 2;
+        }
     }
 """
         else:
             body = """
     for (int i = 0; i < 256; ++i) {
         uint8_t output = 255 - i;
-        if (gilt_v1_identity(i, &output) || output != i) return 1;
+        if (gilt_v1_identity(i, &output) || output != i) {
+            fprintf(stderr, "identity(%d): expected %d, got %d\\n", i, i, output);
+            return 1;
+        }
     }
 """
-        client = '#include "program.h"\n#include <string.h>\nint main(void) {\n' + body + "}\n"
+        client = '#include "program.h"\n#include <stdio.h>\n#include <string.h>\nint main(void) {\n' + body + "}\n"
         result = run(out, "gcc", "-std=c11", "-Werror", "-x", "c", "-", "-x", "none",
                      "./" + ABI[route][1], "-o", "client", data=client)
         if result.returncode:
@@ -321,8 +339,9 @@ word = c.c_int64 if {minimum} < 0 else c.c_uint64
 identity.argtypes = [word, c.POINTER(word)]
 for value in ({minimum}, {maximum}):
     output = word(1)
-    if identity(value, c.byref(output)) or output.value != value:
-        raise SystemExit(1)
+    status = identity(value, c.byref(output))
+    if status or output.value != value:
+        raise SystemExit(f"identity({{value}}): status {{status}}, expected {{value}}, got {{output.value}}")
 """)
         expected = ""
     elif route == "native sharedlib c":
@@ -333,27 +352,36 @@ if lib.gilt_abi_version() != 2:
     raise SystemExit(1)
 for value in (0, 255):
     output = c.c_uint64(1)
-    if lib.gilt_v2_identity(c.byref(c.c_uint64(value)), c.c_size_t(1),
-                            c.byref(output), c.c_size_t(1)) or output.value != value:
-        raise SystemExit(1)
+    status = lib.gilt_v2_identity(c.byref(c.c_uint64(value)), c.c_size_t(1),
+                                  c.byref(output), c.c_size_t(1))
+    if status or output.value != value:
+        raise SystemExit(f"identity({value}): status {status}, expected {value}, got {output.value}")
 """)
         expected = ""
     elif route.startswith("web "):
         suffix = "n" if compiler == "installed" or scalar in ("i64", "u64") else ""
         result = run(out, "node", "--input-type=module", "-e",
+                     "import assert from 'node:assert/strict';"
                      "import {identity} from './program.mjs';"
                      f"for(const x of [{minimum}{suffix},{maximum}{suffix}]) "
-                     "if(identity(x)!==x) process.exit(1)")
+                     "assert.equal(identity(x),x);"
+                     f"assert.throws(()=>identity({'0' if suffix else '0n'}))")
         expected = ""
     elif route.startswith("wasm "):
         result = run(out, "node", "-e",
+                     "const assert=require('node:assert/strict');"
                      "const bytes=require('fs').readFileSync('program.wasm');"
                      "const {identity}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;"
-                     f"if(identity(0)!==0 || identity({maximum})!=={maximum}) process.exit(1)")
+                     f"for(const x of [0,{maximum}]) assert.equal(identity(x),x);"
+                     "assert.throws(()=>identity(0n),TypeError);"
+                     f"assert.throws(()=>identity({maximum+1}),WebAssembly.RuntimeError)")
         expected = ""
     else:
         return "not-run"
-    return "passed" if result.returncode == 0 and result.stdout == expected else "failed"
+    if result.returncode or result.stdout != expected:
+        raise ValueError(f"execution exit {result.returncode}: expected {expected!r}, "
+                         f"got {result.stdout!r}; {result.stderr}")
+    return "passed"
 
 
 def publish(compiler, tool, route, runtime=False, scalar="u8"):
@@ -393,19 +421,29 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
         try:
             report = json.loads((out / "build.json").read_text())
             artifacts = report["artifacts"]
-            if {a["target"] for a in artifacts} != {r.split()[0] for r in outputs}:
+            if {a["target"] for a in artifacts} - {r.split()[0] for r in outputs}:
                 raise ValueError("unexpected published targets")
-            for resolved in outputs:
-                target = resolved.split()[0]
+        except (ValueError, KeyError, OSError) as error:
+            yield row | {"error": str(error)}
+            return
+        for resolved in outputs:
+            target = resolved.split()[0]
+            output = row | {"target": target}
+            try:
+                identity = artifact_identity(compiler, resolved, runtime, route in ALL)
+                output.update(identity)
                 group = [a for a in artifacts if a["target"] == target]
                 checked = evidence(compiler, resolved, dict(report, artifacts=group),
-                                   runtime, route in ALL, scalar)
+                                   runtime, route in ALL, scalar, identity)
+                output.update(checked)
                 if not (out / checked["path"]).stat().st_size:
                     raise ValueError(f"empty artifact: {checked['path']}")
-                checked["execution"] = execute(out, resolved, runtime, scalar, compiler)
-                yield row | checked | {"matches": checked["execution"] != "failed"}
-        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
-            yield row | {"error": str(error)}
+                output["execution"] = "failed"
+                output["execution"] = execute(out, resolved, runtime, scalar, compiler)
+                output["matches"] = output["execution"] != "failed"
+            except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+                output["error"] = str(error)
+            yield output
 
 
 def matrix(compiler, tool):

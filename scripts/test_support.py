@@ -1,12 +1,46 @@
+import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import check_support
 
 
 class Support(unittest.TestCase):
+    def test_bad_web_abi_does_not_hide_the_wasm_result(self):
+        def publish(root, *args):
+            out = root / "release"
+            out.mkdir()
+            artifacts = []
+            for target, backend, abi, path in (("web", "javascript", "wrong", "program.mjs"),
+                                               ("wasm", "wasm", "wasm", "program.wasm")):
+                (out / path).write_bytes(b"artifact")
+                artifacts.append(dict(target=target, backend=backend, abi=abi, path=path,
+                                      certificate_replay="not-run", execution="not-run",
+                                      translation_validation="not-run"))
+            (out / "build.json").write_text(json.dumps(dict(source_proof=dict(status="passed"),
+                certificate_replay="not-run", executables_validated=False, artifacts=artifacts)))
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch.object(check_support, "run", publish), patch.object(check_support, "execute", return_value="passed"):
+            rows = list(check_support.publish("production", "gilt", "all --emit module"))
+        self.assertEqual([(r["target"], r["abi"], r["path"], r["matches"]) for r in rows],
+                         [("web", "es-module", "program.mjs", False), ("wasm", "wasm", "program.wasm", True)])
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node")
+    def test_installed_web_checks_the_carrier_and_reports_a_wrong_endpoint(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work, "program.mjs")
+            for expression, message in (("x", "Missing expected exception"),
+                                        ("x === 255n ? 0n : x", "255n")):
+                path.write_text(f"export function identity(x) {{return {expression}}}")
+                with self.assertRaisesRegex(ValueError, message):
+                    check_support.execute(work, "web module javascript", False, "u8", "installed")
+
     def test_native_library_and_object_require_the_matching_header(self):
         for compiler, route, path in (("production", "native sharedlib llvm", "libprogram.so"),
                                       ("installed", "native object direct", "program.o")):
@@ -134,7 +168,7 @@ class Support(unittest.TestCase):
         self.assertTrue(all(row["matches"] for row in rows), rows)
         proofs = [r for r in rows if r["command"] == "prove probe.gilt --json"]
         self.assertEqual({r["type"] for r in proofs if r["source_proof"] == "passed"},
-                         {"bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"})
+                         {"bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "string"})
         replay = {r["type"]: r["certificate_replay"] for r in rows if "--replay" in r["command"]}
         self.assertEqual(replay, {"bool": "passed", "u16": "failed"})
         self.assertEqual({r["type"] for r in proofs if r["expected"] == "unsupported"},
