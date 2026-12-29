@@ -839,6 +839,9 @@ impl<'a> Parser<'a> {
         {
             let token = self.take();
             self.first_string.get_or_insert(token.start..token.end());
+            if let Some(scalars) = &mut self.scalars {
+                scalars.insert(token.start, (Type::String, token.text.len()));
+            }
             return Ok(Type::String);
         }
         self.ty()

@@ -283,6 +283,44 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Check packet lengths and temperature adjustments
+
+Save this as `packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> Option<u8>
+    ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+{
+    if (length <= 255) { Some(convert<u8>(length)) } else { None }
+}
+```
+
+Run `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`. All 65,536
+lengths are valid inputs. The result changes from `Some(255)` at 255 to
+`None` at 256. Calling `convert<u8>` without the guard fails at 256.
+
+Save this as `adjust.gilt`:
+
+```gilt
+fn adjust(reading: i8, delta: i8) -> i8
+    requires reading + delta >= -128 && reading + delta <= 127;
+    ensures result == reading + delta;
+{
+    reading + delta
+}
+```
+
+Run `gilt exhaustive adjust.gilt` and `gilt prove adjust.gilt`. The
+precondition admits 49,152 of 65,536 pairs. Adding 1 to -128 gives -127.
+The guard excludes -128 plus -1. The contract can compute -129, but
+the body must stay within the signed byte range.
+
+In `.gilt` and `.proof` files, `gilt fmt` shortens `uint16`, `int8`,
+`float32` and `float64` to `u16`, `i8`, `f32` and `f64` when those
+names are free in the type scope. It keeps identifiers and `string`
+unchanged. Hover over the type to see its range, precision or text
+representation. Use `gilt fmt FILE --check` to check without writing.
+
 ## Convert a reading
 
 Run `gilt samples reading.gilt`:
@@ -314,6 +352,7 @@ at the same precision. Use `gilt prove` to check a contract over all
 binary64 inputs. A failure reports the input bits as 16 hexadecimal
 digits. The native C runner accepts `{"type":"f64","bits":"0x4340000000000000"}`
 for `9007199254740992.0`. The C shared library uses `double`.
+JavaScript exports use `Number` for `f64`.
 
 ## Check a single-precision reading
 
@@ -349,6 +388,11 @@ body, use `convert<f64>(x)` to widen an `f32` or round an integer.
 Guard `convert<f32>(x)` against finite overflow and `convert<u8>(x)` with
 `x.is_finite && x > -1.0 && 256.0 > x`. Use an unsigned integer parameter
 in `decreases`. Neither floating-point type can be the measure.
+
+For `gilt build --target web`, pass exact binary32 numbers. Round external
+readings with `Math.fround` first. The module checks host rounding on import
+and rounds after each operation. Use `type` and hexadecimal `bits` for JSON
+to preserve negative zero and nonfinite values.
 
 ## Run a named record example
 
@@ -1114,7 +1158,11 @@ For the bootstrap language, run `second/gilt-driver runtime bootstrap/compiler.g
 Run `compiler/program bootstrap/compiler.gilt c` to print the C translation.
 Both backends support fixed u64 arrays, file input and raw byte output.
 With Z3, run `second/gilt-driver runtime main.gilt --verify --baseline reviewed.gilt`
-to check scalar assignments, arithmetic and assertions through `if` and `else`.
+to check assignments, arithmetic, assertions and fixed array bounds.
+For a `while` loop, give at least one `invariant` and a `decreases` expression.
+The verifier checks the invariants on entry and after an arbitrary iteration.
+It proves that the u64 measure strictly decreases on every iteration.
+Try `second/gilt-driver runtime examples/array_fill.gilt --verify`.
 Use literal positive argument positions. The proof assumes valid u64 arguments.
 Append `--out app` to build after verification. Both backends keep runtime
 checks. In `app/build.json`, look for `source_proof.status` set to `passed`
@@ -1268,7 +1316,8 @@ conditional slices of fixed and growable buffers. Use fixed `bytes` for
 bounds and conditions, including through `let` bindings. Use C for `arg(i)`
 in those expressions. The installed standalone runtime accepts fixed `u64` arrays
 on both backends. It rejects `bytes`, `slice` and `budget`. Its `--verify`
-mode excludes arrays, loops, file input and string arguments.
+mode excludes growing tables, unannotated loops, quantified invariants,
+file input and string arguments.
 These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
