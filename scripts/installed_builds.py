@@ -17,6 +17,9 @@ PROJECT = {
 }
 PATHS = {"native": "program", "web": "program.mjs", "wasm": "program.wasm"}
 OUTPUT = "".join(f"{i}\n" for i in range(256))
+TREE = {"phase": "trusted-tree", "id": "380bd25280d50046d445727eaf05595f347306e6", "status": "selected"}
+FILES = {"identity.gilt": IDENTITY, "trusted.gilt": IDENTITY}
+SOURCE = "identity.gilt --baseline trusted.gilt"
 
 
 @dataclass(frozen=True)
@@ -29,11 +32,12 @@ class Build:
 
 def cases():
     sources = (
-        ("SOURCE --baseline SOURCE", "identity.gilt --baseline trusted.gilt",
-         {"identity.gilt": IDENTITY, "trusted.gilt": IDENTITY}),
+        ("SOURCE", SOURCE, FILES),
+        ("SOURCE --baseline SOURCE", SOURCE, FILES),
         ("SOURCE --baseline JSON", "identity.gilt --baseline trusted.json",
          {"identity.gilt": IDENTITY, "trusted.json": json.dumps(CONTRACT)}),
         ("--source FILE", "--source src/main.gilt", PROJECT),
+        ("--source FILE --trusted-ref REF", "--source src/main.gilt --trusted-ref HEAD^", PROJECT),
     )
     for selected in product((False, True), repeat=4):
         names = [name for name, take in zip((*PATHS, "all"), selected) if take]
@@ -49,6 +53,23 @@ def cases():
                 options = flags + (f" --emit {emit}" if emit else "") + (f" --backend {backend}" if backend else "")
                 command = f"build {source}{options} --out app{stream}"
                 yield f"build {pattern}{options}{stream}", Build(command, files, targets, backend or "c")
+    for label, flags, targets in (
+        ("--target TARGET", "--target web", ("web",)),
+        ("--target TARGET ...", "--target native --target wasm", ("native", "wasm")),
+        ("--emit KIND", "--emit exe", ("native",)),
+        ("--backend BACKEND", "--backend direct", ("native",)),
+        ("--out DIR", "", ("native",)),
+    ):
+        command = f"build --source src/main.gilt {flags}".rstrip() + " --out app"
+        yield "build --source FILE " + label, Build(command, PROJECT, targets, "direct" if "direct" in flags else "c")
+    for entry, flags, targets in (
+        ("build SOURCE --target TARGET ...", "--target web --target wasm", ("web", "wasm")),
+        ("wasm module c", "--target wasm --emit module", ("wasm",)),
+        ("all (native web wasm)", "--target all", tuple(PATHS)),
+        ("all --emit exe (native)", "--target all --emit exe", ("native",)),
+        ("all --emit module (web wasm)", "--target all --emit module", ("web", "wasm")),
+    ):
+        yield entry, Build(f"build {SOURCE} {flags} --out app", FILES, targets, "c")
 
 
 def execute(out, target, env):
@@ -141,6 +162,9 @@ def matches(row, case):
                 {"phase": "function", "id": main + "::identity", "status": "verified"},
                 {"phase": "proof", "id": main, "status": "passed"},
             ]}
+        if "--trusted-ref" in case.command.split():
+            expected["verification"]["results"].insert(0, TREE)
+            expected["verification"]["rerun"][2:2] = ["--trusted-ref", "HEAD^"]
     canonical = json.dumps(expected, sort_keys=True)
     if json.dumps(row.get("manifest"), sort_keys=True) != canonical:
         return False

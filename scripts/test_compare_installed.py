@@ -12,6 +12,45 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_trusted_verification_needs_rejection_then_restoration(self):
+        entry = "verify [PATH] --edition 1 --trusted-ref REF --jsonl"
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertEqual([s.code for s in steps], [2, 0])
+        self.assertIn("trusted input changed: contracts.json", str(steps[0].stdout))
+        rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": "",
+                 "stdout": "\n".join(map(json.dumps, s.stdout)), "unchanged": True} for s in steps]
+        self.assertTrue(comparison.installed_workflows.matches(rows, steps))
+        self.assertFalse(comparison.installed_workflows.matches(rows[1:], steps))
+        rows[1]["stdout"] = rows[1]["stdout"].replace("trusted-tree", "scope")
+        self.assertFalse(comparison.installed_workflows.matches(rows, steps))
+
+    def test_witness_requires_the_specific_input_and_all_256_checks(self):
+        entry = "check FILE --json (byte witnesses)"
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertEqual(len(steps), 256)
+        rows = [{"argv": ["gilt", *s.command.split()], "exit": 1, "stderr": "",
+                 "stdout": json.dumps(s.stdout)} for s in steps]
+        self.assertTrue(comparison.installed_workflows.matches(rows, steps))
+        self.assertFalse(comparison.installed_workflows.matches(rows[:-1], steps))
+        wrong = json.loads(rows[-1]["stdout"])
+        self.assertEqual(wrong["diagnostics"][0]["counterexample"], {"x": 255})
+        wrong["diagnostics"][0]["counterexample"]["x"] = 254
+        rows[-1]["stdout"] = json.dumps(wrong)
+        self.assertFalse(comparison.installed_workflows.matches(rows, steps))
+
+    def test_build_routes_require_the_requested_revision_and_targets(self):
+        workflows = comparison.installed_workflows.reviewed()
+        for prefix, source in (("SOURCE", "identity.gilt --baseline trusted.gilt"),
+                               ("--source FILE --trusted-ref REF", "--source src/main.gilt --trusted-ref HEAD^")):
+            for flags in ("--target native --target all --emit exe --backend direct",
+                          "--target web --target all --emit module"):
+                entry = f"build {prefix} {flags} --json"
+                case = workflows[entry][1][-1]
+                self.assertEqual(case.command, f"build {source} {flags} --out app --json")
+                self.assertEqual(case.targets, ("native",) if "exe" in flags else ("web", "wasm"))
+                self.assertFalse(comparison.installed_workflows.matches(
+                    [{"argv": ["gilt", *case.command.replace("--target all", "").split()]}], [case]))
+
     def test_project_types_are_not_exhaustive_evidence(self):
         types = {"event": "summary", "schema_version": 2, "command": "check", "status": "passed",
                  "exit": 0, "rerun": ["gilt", "check", "--json", "src/main.gilt"],

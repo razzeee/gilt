@@ -31,6 +31,7 @@ class Step:
     env: dict = field(default_factory=dict)
     retry: object = False
     unchanged: bool = False
+    written: dict = field(default_factory=dict)
 
 
 def tools(group):
@@ -38,14 +39,17 @@ def tools(group):
 
 
 def project_output(command, rows, failed=False):
-    status = "failed" if failed else "passed"
+    status = ("passed", "failed", "invalid", "incomplete")[failed]
     summary = {"schema_version": 2, "event": "summary", "command": command.split()[0],
                "exit": int(failed), "status": status, "rerun": ["gilt", *command.split()]}
     if command.endswith(" --json"):
         return summary | {"results": rows}
     if command.endswith(" --jsonl"):
-        return [{"schema_version": 2, "event": "result", "result": row} for row in rows] + [summary]
-    return "".join(f"{r['status']}  {r['phase']}  {r['id']}\n" +
+        return [{"schema_version": 2, "event": "diagnostic" if row["phase"] == "diagnostic" else "result",
+                 "result": row} for row in rows] + [summary]
+    return "".join((f"error[contract-changed]: protected signatures or contracts changed: \"(result >= x)\"\n"
+                    " --> src/main.gilt:2:13\n") if r["phase"] == "diagnostic" else
+                   f"{r['status']}  {r['phase']}  {r['id']}\n" +
                    (r["detail"] + "\n" if "detail" in r else "") for r in rows) + f"{summary['command']}: {status}\n"
 
 
@@ -86,6 +90,52 @@ error[postcondition]: postcondition of `identity` does not hold
         "test example.gilt --json", example, stdout=checked | {"functions": [], "tests_passed": 1})
 
 
+def exhaustive_cases():
+    def check(source, functions, diagnostics):
+        return Step("check input.gilt --json", {"input.gilt": source}, 1, {
+            "schema_version": 1, "evidence_kind": "exhaustive-verification", "status": "failed",
+            "tests_passed": 0, "diagnostics": diagnostics, "functions": [
+                {"name": name, "status": status, "admitted_inputs": admitted, "total_inputs": total}
+                for name, status, admitted, total in functions]})
+
+    witnesses = []
+    for i in range(256):
+        witnesses.append(check(f"fn f(x:u8)->u8 ensures x!={i}; {{x}}\n", [("f", "failed", i+1, 256)], [
+            {"start": 23, "end": 26+len(str(i)), "code": "postcondition",
+             "message": "postcondition of `f` does not hold", "counterexample": {"x": i}}]))
+    yield "check FILE --json (byte witnesses)", ("production", witnesses)
+    overflow = "this expression evaluates to {}, but `u8` can only hold values from 0 to 255"
+    arithmetic = check("fn inc(x:u8)->u8 {x+1}\nfn dec(y:u8)->u8 {y-1}\nfn div(z:u8)->u8 {1/z}\n",
+                       [("inc", "failed", 256, 256), ("dec", "failed", 1, 256), ("div", "failed", 1, 256)],
+                       [{"start": pos, "end": pos+3, "code": "arithmetic", "message": message,
+                         "counterexample": witness} for pos, message, witness in (
+                           (18, overflow.format(256), {"x": 255}), (41, overflow.format(-1), {"y": 0}),
+                           (64, "the divisor in `1 / 0` is zero", {"z": 0}))])
+    yield "check FILE --json (arithmetic)", ("production", [arithmetic])
+    source = "fn pair(x:u8,y:u8)->u8 requires x<=y; {x}\nfn neg(b:bool)->bool {!b}\n"
+    functions = [("pair", "verified", 32896, 65536), ("neg", "verified", 2, 2)]
+    diagnostics = []
+    limit = "exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"
+    for label, name, signature, total, code, message in (
+        ("vacuous precondition", "empty", "(b:bool)->bool requires false; {b}", 2,
+         "vacuous-contract", "admits no inputs; refusing vacuous verification"),
+        ("exhaustive domain above 65536", "big", "(x:u8,y:u8,b:bool)->u8 {x}", 131072, "verification-limit", limit),
+        (None, "wide", "(x:u64)->u64 {x}", 2**64-1, "verification-limit", limit),
+        ("unsupported exhaustive domain", "opt", "(x:Option<u8>)->Option<u8> {x}", 257, "unsupported-domain",
+         "has a tagged input; exhaustive check supports bool, u8, i8, u16 and i16 inputs"),
+    ):
+        line = f"fn {name}{signature}\n"
+        start = line.index("{")+1
+        diagnostic = {"start": start, "end": start+1, "code": code, "message": f"`{name}` {message}"}
+        function = (name, "failed" if name == "empty" else "inconclusive", 0, total)
+        if label:
+            yield label, ("rejections", [check(line, [function], [diagnostic])])
+        diagnostics.append(diagnostic | {"start": len(source)+start, "end": len(source)+start+1})
+        functions.append(function)
+        source += line
+    yield "check FILE --json (domains)", ("production", [check(source, functions, diagnostics)])
+
+
 def project_cases():
     one, two = "tests/a.gilt::one", "tests/b.gilt::two"
     files = {"gilt.json": json.dumps({"edition": 1, "sources": ["tests"],
@@ -120,13 +170,85 @@ def project_cases():
             yield entry, [prepare, step] if retry else [step]
 
 
+def verification_cases():
+    files = installed_builds.PROJECT
+    main = "src/main.gilt"
+    changed = {main: files[main].replace("==", ">="), "expected.gilt": "test typical { identity(7) >= 7 }\n"}
+    protected = changed | {"contracts.json": files["contracts.json"].replace("==", ">=")}
+    rows = [{"phase": "scope", "id": "project", "status": "selected"},
+            *({"phase": phase, "id": main, "status": "passed"} for phase in ("fmt", "types", "lint")),
+            {"phase": "test", "id": main, "status": "passed", "count": 0},
+            {"phase": "trusted-example", "id": main + "::typical", "status": "passed"},
+            {"phase": "function", "id": main + "::identity", "status": "verified"},
+            {"phase": "proof", "id": main, "status": "passed"}]
+    mismatch = rows[:-2] + [
+        {"phase": "diagnostic", "status": "error", "id": main, "line": 2, "column": 13, "diagnostic": {
+            "code": "contract-changed", "message": "protected signatures or contracts changed",
+            "start": 37, "end": 50, "expression": "(result >= x)", "counterexample": None}},
+        {"phase": "proof", "id": main, "status": "failed"}]
+    invalid = [{"phase": "command", "id": "verify", "status": "error", "detail": "trusted input changed: contracts.json"}]
+    for edition, pin, stream in product(("", " --edition 1"), ("", " --trusted-ref REF"), ("", " --json", " --jsonl")):
+        entry = f"verify [PATH]{edition}{pin}{stream}"
+        command = entry.replace("[PATH]", ".").replace("REF", "HEAD^")
+        code = 2 if pin else 1
+        reject = Step(command, files | (protected if pin else changed), code,
+                      project_output(command, invalid if pin else mismatch, code), unchanged=True)
+        accept = Step(command, files, stdout=project_output(command, [installed_builds.TREE, *rows] if pin else rows))
+        yield entry, ("production", [reject, accept])
+        if pin and not edition and stream == " --json":
+            yield "changed protected input", ("rejections", [reject, accept])
+    incomplete = [rows[0], {"phase": "source", "id": main, "status": "selected"}, *rows[1:-2],
+                  {"phase": "command", "id": "verify", "status": "error", "detail": "verify: missing Z3 executable"}]
+    yield "build --source FILE --json (missing solver)", ("standalone", [
+        Step("build --source src/main.gilt --out app --json", files, 3,
+             project_output("verify --json", incomplete, 3), env={"GILT_Z3": "missing-z3"}, unchanged=True)])
+
+
+BUILD_USAGE = ("gilt: expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
+               "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] "
+               "[--require-replay FILE [--replay-timeout-ms N]] "
+               "[--require-translation-validation [--translation-timeout-ms N]] [--json]\n")
+
+
+def invalid_builds():
+    files = installed_builds.PROJECT | {"copy.gilt": installed_builds.IDENTITY, "previous/program": "old"}
+    selection = "selected  scope  project\nerror  command  verify\nexpected an exact project source ID\nverify: invalid\n"
+    for label, args, stdout in (
+        ("without --source", "", ""),
+        ("SOURCE --source FILE", "src/main.gilt --source src/main.gilt", ""),
+        ("SOURCE --trusted-ref REF", "src/main.gilt --baseline copy.gilt --trusted-ref HEAD^", ""),
+        ("--source DIRECTORY", "--source src", selection),
+        ("--source UNLISTED", "--source copy.gilt", selection),
+        ("--source ../src/main.gilt", "--source ../src/main.gilt", selection),
+        ("--source FILE --source FILE", "--source src/main.gilt --source src/main.gilt", ""),
+        ("--source FILE --baseline FILE", "--source src/main.gilt --baseline contracts.json", ""),
+        ("--source FILE --trusted-ref MISSING", "--source src/main.gilt --trusted-ref missing",
+         "error  command  verify\ncannot resolve trusted Git reference: missing\nverify: invalid\n"),
+    ):
+        command = f"build {args}".rstrip() + " --out app"
+        yield "reject build " + label, ("standalone", [
+            Step(command, files, 2, stdout, "" if stdout else BUILD_USAGE, unchanged=True)])
+    yield "reject unsupported target or backend", ("standalone", [
+        Step(f"build {installed_builds.SOURCE} --{option} unknown --out app", installed_builds.FILES,
+             2, stderr=BUILD_USAGE, unchanged=True) for option in ("target", "backend")])
+
+
 def reviewed():
     cases = {entry: ("production", steps) for entry, steps in project_cases()}
+    cases.update(exhaustive_cases())
+    cases.update(verification_cases())
+    cases.update(invalid_builds())
     cases.update({entry: ("production", [step]) for entry, step in file_cases()})
     cases.update({entry: ("standalone", [build]) for entry, build in installed_builds.cases()})
     identity = "fn identity(x:u8)->u8 ensures result==x; {x}\n"
     inputs = {"identity.gilt": identity, "trusted.gilt": identity, "previous/program": "previous"}
     build = "build identity.gilt --baseline trusted.gilt"
+    unformatted = {"f.gilt": "fn f(x:u8)->u8{x}"}
+    cases["fmt FILE"] = ("production", [
+        Step("fmt f.gilt", unformatted, written={"f.gilt": "fn f(x: u8) -> u8\n{\n    x\n}\n"}),
+        Step("fmt f.gilt --check", {}, unchanged=True)])
+    cases["fmt FILE --check"] = ("production", [
+        Step("fmt f.gilt --check", unformatted, 1, stderr="f.gilt needs formatting\n", unchanged=True)])
     prove_error = "gilt: expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]\n"
     for entry, command, error in (
         ("invalid arguments", "rebuild", "gilt: expected rebuild OUTPUT [--backend c|direct]\n"),
@@ -169,6 +291,7 @@ def matches(rows, steps):
                 return False
             continue
         if (row.get("exit") != step.code or row.get("stderr") != step.stderr
+                or row.get("written", {}) != step.written
                 or (step.unchanged and row.get("unchanged") is not True)
                 or (step.code == -signal.SIGTERM and row.get("web_started") is not True)
                 or row.get("retry", False) != step.retry):
@@ -195,6 +318,12 @@ def snapshot(root):
             for path in root.rglob("*")}
 
 
+def commit(root, env):
+    for args in (["add", "."], ["-c", "user.name=Review", "-c", "user.email=review@example.org",
+                                "commit", "--allow-empty", "-qm", "Project inputs"]):
+        subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, timeout=10)
+
+
 def observe(tool, steps):
     rows = []
     with tempfile.TemporaryDirectory() as work:
@@ -204,10 +333,22 @@ def observe(tool, steps):
             if key in os.environ:
                 env[key] = os.environ[key]
         for step in steps:
+            pinned = "--trusted-ref HEAD^" in step.command
+            initialize = pinned and not (root / ".git").exists()
+            if initialize:
+                for name, text in installed_builds.PROJECT.items():
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text)
+                subprocess.run(["git", "init", "-q", "--object-format=sha1"], cwd=root, env=env,
+                               check=True, capture_output=True, timeout=10)
+                commit(root, env)
             for name, text in step.files.items():
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
+            if initialize:
+                commit(root, env)
             argv = [str(tool), *step.command.split()]
             row = {"argv": argv}
             rows.append(row)
@@ -238,6 +379,10 @@ if "identity" in sys.stdin.read():
                     marker.unlink(missing_ok=True)
                 if step.unchanged:
                     row["unchanged"] = before == snapshot(root)
+                if step.written:
+                    row["written"] = {name: (root / name).read_bytes().decode() if isinstance(expected, str)
+                                      else json.loads((root / name).read_bytes())
+                                      for name, expected in step.written.items()}
                 if step.retry is not False:
                     state = root / ".gilt/failed.json"
                     row["retry"] = json.loads(state.read_bytes()) if state.exists() else None
