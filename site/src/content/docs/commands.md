@@ -1163,10 +1163,29 @@ printf '0 0\n0 2\n' | invert-app/program
 
 The runner prints `0` and `127` on separate lines. Only the selected branch
 runs, so the first input skips the division. The source proof covers the
-contract for every byte. LLVM builds accept `u8`, `u64` and `bool`
-parameters and results without `requires` or `decreases`. Bodies can
-use calls, `if`, comparisons, `!`, short-circuit `&&` and `||`, and
-checked `+`, `-`, `*`, `/` and `%`.
+contract for every byte. LLVM executables accept `bool`, `u8`, `u16`,
+`u32`, `u64`, `i8`, `i16`, `i32` and `i64` parameters and results
+without `requires` or `decreases`. Bodies can use calls, `if`,
+comparisons, `!`, short-circuit `&&` and `||`, checked arithmetic,
+signed negation and `convert<T>`. Tagged values are unsupported.
+
+```sh
+echo 'fn adjust(x: i8, delta: i8) -> i16 ensures result == x + delta; { convert<i16>(x) + convert<i16>(delta) }' > adjust.gilt
+gilt baseline adjust.gilt --out adjust.json
+gilt build adjust.gilt --baseline adjust.json --backend llvm --out adjust-app
+printf '0 -128 -1\n0 127 1\n' | adjust-app/program
+```
+
+The runner prints `-129` and `128`. Both operands widen before addition.
+The public interface uses whitespace-separated decimal tokens. Each call
+starts with a zero-based function number. Only signed arguments accept
+`-`. The runner checks each argument against its declared range before
+passing it to the internal function. Internal arguments and results use
+64 bits with sign extension for signed values and zero extension for
+unsigned values and Booleans. Each result occupies one decimal line.
+End of input between calls succeeds. An incomplete call, malformed
+token or out-of-range argument exits with status 4. An evaluated
+arithmetic or conversion failure exits with status 3.
 
 To compare both backends from the repository root, use the same reviewed
 contracts and select each function by its zero-based position in the file:
@@ -1359,6 +1378,21 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 `program`, `program.c` and `build.json` in a new directory after proof and
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
+
+On Linux x86-64, use `--backend direct` to build without a C compiler or
+linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --backend direct --out direct-app --json
+printf '0 10 0 10 1\n0 10 0 11 1\n' | direct-app/program
+```
+
+The program prints `1` and `0`. The directory contains `program` and
+`build.json`. Check the artifact's `backend` for `direct` and `abi` for
+`x86_64-linux`. Startup checks that the program accepts empty input.
+Run `second/gilt-driver samples examples/transfer.proof` separately to
+check the named examples. If direct compilation fails, the driver stops
+without trying the C compiler.
 
 The driver checks for pending `SIGINT`, `SIGTERM` and `SIGHUP` after
 closing the staged files. A pending signal cancels the build and removes

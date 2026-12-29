@@ -39,12 +39,15 @@ For a native C executable, run `second/gilt-driver build examples/transfer.proof
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 `app/build.json` together after proof and startup. Use a new directory.
+On Linux x86-64, add `--backend direct` to build without a C compiler or
+linker. The driver publishes only `program` and `build.json`. Direct startup
+checks empty input. Run named examples separately with `gilt-driver samples`.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
 with the same bytes as `gilt-driver`. Check `source_proof.diagnostics`
 and `replay.error` in failed JSON build reports.
-Startup runs the examples with empty input. Check `execution` and
+C startup runs the examples with empty input. Check `execution` and
 `translation_validation` separately. Both remain `not-run`.
 `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
@@ -1063,15 +1066,23 @@ Guard a split with `if i > 0 && i < 256` before borrowing `buf[0,i]`
 and `buf[i,256-i]`. Both slices must be nonempty and inside the buffer.
 You can open another slice of the same buffer if their ranges are disjoint.
 `slice shared header = buf[0,16] { print(header[0]); }` borrows read-only.
-Slices of the same parent can overlap only if both are shared.
+Live slices of the same parent can overlap only if both are shared.
+After the last use, you can borrow the same range again inside the block.
 `slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
 to `header`. A shared parent allows only shared slices.
 
 In ordinary native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
-evaluates only the chosen range. Keep both owners available until the last
-use. Reassign with `s = b[0,1];` inside the block after closing any derived
-slices. The new owner must be in scope when `s` opens. `--verify` rejects
-selection and reassignment.
+evaluates only the chosen range. If overlap depends on the choice, the
+program checks the selected buffer and range on entry. Keep both owners
+available until the last use. Reassign with `s = b[0,1];` inside the block
+after closing any derived slices. The new owner must be in scope when
+`s` opens. `--verify` rejects
+selection and reassignment. If one arm borrows from a slice and the other
+from its buffer, reading the result alone does not keep the slice live
+on the buffer arm. To replay a range error, use the reported numeric
+arguments. The runtime lists `arg` calls evaluated in the selection and
+bounds expressions of the affected slices and their parents. It also
+tracks inputs through `let` bindings until reassignment.
 
 You can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.
@@ -1205,9 +1216,13 @@ Runtime checks remain.
   put `program.dll` beside the client. Check `gilt_abi_version() == 1`
   and read the output only when the call returns `GILT_V1_OK`.
 - The production compiler defaults to `--backend c` for native builds.
-  Use `--backend llvm` with Clang 15 or newer for `u8`, `u64` and `bool`
-  functions without `requires` or `decreases`. Bodies support calls, `if`,
-  comparisons, `!`, short-circuit `&&` and `||`, and checked arithmetic.
+  Use `--backend llvm` with Clang 15 or newer for scalar `bool` and
+  signed or unsigned 8, 16, 32 and 64-bit integer functions without
+  `requires` or `decreases`. Bodies support calls, `if`, comparisons,
+  `!`, short-circuit `&&` and `||`, checked arithmetic and `convert<T>`.
+  The executable accepts decimal arguments in the declared range and
+  prints signed results with a minus sign when negative. It exits with
+  status 4 for invalid input and 3 for a failed runtime check.
   The build stops if Clang is missing. Compare both builds against the
   same baseline and independent expected outputs before timing them.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
