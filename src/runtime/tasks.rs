@@ -748,7 +748,7 @@ impl Parser<'_> {
                 statements = 0;
             } else {
                 if statements > 0 {
-                    body += &format!("if ({statements}%GILT_TASK_BATCH==0) yield_task();");
+                    body += &format!("if ({statements}%(GILT_TASK_BATCH)==0) yield_task();");
                 }
                 body.push_str(&self.statement()?.0);
                 statements += 1;

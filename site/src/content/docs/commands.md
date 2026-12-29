@@ -2224,9 +2224,12 @@ An excess spawn or scope exits with status 2 and names the limit. A refused
 send reports `4` immediately through `poll`. Join it to recover the buffer.
 Receive, cancellation and cleanup need no queue space.
 
-Use a positive batch size. Before the next batch the child yields to the
-oldest pending sibling. An explicit `yield;` starts a fresh batch.
-The worker cannot interrupt a statement or a blocking host call.
+Use a positive batch size. The worker counts statements before `return`.
+Before the next batch, the child yields to the oldest pending sibling in
+its scope. An explicit `yield;` starts a fresh batch. The sibling can yield
+to another pending child. Each caller waits for the sibling it started to
+finish, so there is no bound on how soon the caller resumes. The worker
+cannot interrupt a statement or a blocking host call.
 
 ### Set a deadline for child tasks
 
@@ -2289,7 +2292,9 @@ Recording writes to stdout and saves the success or failure of each
 stdout check, write and flush. Replay uses those outcomes and the recorded
 clock without writing to stdout. Diagnostics still go to stderr. Supply
 the same arguments. The trace omits output bytes, so it cannot detect a
-change in the value printed by the same operation.
+change in the value printed by the same operation. Replay detects a changed
+limit or batch size only if it changes a recorded event, such as a send
+decision or a yield.
 
 Tracing requires a task scope. Recording and replay reject programs that
 read files or documents, call `std.v1.stream` operations, or use `read_lists`

@@ -142,6 +142,58 @@ fn batches_run_waiting_children_in_order_and_explicit_yield_resets_the_batch() {
 }
 
 #[test]
+fn batch_expression_lets_each_long_sibling_start_before_the_previous_one_finishes() {
+    let dir = build_with(
+        1,
+        "spawn first(x=1) { write(x); write(2); write(9); return x; }
+         spawn second(y=3) { write(y); write(4); write(8); return y; }
+         spawn third(z=5) { write(z); write(6); write(7); return z; }",
+        &["-DGILT_TASK_BATCH=1+1"],
+    );
+    assert_eq!(replay(&dir, 0).stdout, b"1234567895\n");
+}
+
+#[test]
+fn zero_byte_limit_allows_empty_sends_and_shared_inputs_but_returns_owned_bytes() {
+    let dir = build_with(
+        1,
+        "send empty(q,move(out)); let accepted = poll(empty); print(accepted);
+         send refused(q,move(a)); let status = join(refused,c); print(status); print(c[0]);
+         spawn reader(x=share(b)) { print(x[0]); return x[0]; }",
+        &["-DGILT_TASK_BYTES=0"],
+    );
+    assert_eq!(replay(&dir, 0).stdout, b"1\n4\n17\n93\n5\n");
+}
+
+#[test]
+fn nested_scopes_share_live_queue_and_byte_limits() {
+    for (limit, reason) in [
+        ("-DGILT_TASK_LIMIT=0|1", "live task"),
+        ("-DGILT_TASK_QUEUE=0|1", "task queue"),
+        ("-DGILT_TASK_BYTES=1", "task byte"),
+    ] {
+        let dir = compile(
+            "program { import std.v1.clock;
+                let end = clock.deadline_ns(10000000000);
+                budget(2);
+                buffer a[1,1] { buffer b[1,1] {
+                    scope(end) {
+                        spawn outer(x=move(a)) { return x[0]; }
+                        scope { spawn inner(y=move(b)) { return y[0]; } }
+                    }
+                } else { assert(0); } } else { assert(0); }
+            }",
+            &[limit],
+        );
+        let result = replay(&dir, 2);
+        assert_eq!(
+            result.stderr,
+            format!("gilt: {reason} limit exceeded\ntask 0: cancelled\n").as_bytes()
+        );
+    }
+}
+
+#[test]
 fn buffered_byte_limit_charges_capacity_and_reuses_space_after_receive() {
     let dir = build_with(
         1,
@@ -237,6 +289,33 @@ fn live_task_limit_releases_completed_children_and_refuses_excess_work() {
         result.stderr,
         b"gilt: live task limit exceeded\ntask 0: succeeded\ntask 1: cancelled\n"
     );
+}
+
+#[test]
+fn replay_detects_changes_to_send_admission_and_batch_boundaries() {
+    let schedule = "send first(q,move(a));
+                    spawn child(x=1) { assert(x); assert(x); return x; }";
+    let dir = build(1, schedule);
+    assert_eq!(replay(&dir, 0).stdout, b"5\n");
+    for (limit, event) in [
+        ("-DGILT_TASK_BYTES=0", "3: expected sent 0, got withdrawn 0"),
+        (
+            "-DGILT_TASK_BATCH=1",
+            "7: expected succeeded 1, got yield 1",
+        ),
+    ] {
+        let changed = build_with(1, schedule, &[limit]);
+        let result = Command::new(changed.path().join("channel"))
+            .env("GILT_TASK_REPLAY", dir.path().join("schedule"))
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(3), "{result:?}");
+        assert!(result.stdout.is_empty());
+        assert_eq!(
+            result.stderr,
+            format!("gilt: task trace diverged at event {event}\n").as_bytes()
+        );
+    }
 }
 
 #[test]

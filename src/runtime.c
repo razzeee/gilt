@@ -265,23 +265,23 @@ static void bound_failure_output(int status);
 #ifndef GILT_TASK_LIMIT
 #define GILT_TASK_LIMIT 64
 #endif
-_Static_assert(GILT_TASK_LIMIT>=1 && GILT_TASK_LIMIT<=64,"invalid live task limit");
+_Static_assert((GILT_TASK_LIMIT)>=1 && (GILT_TASK_LIMIT)<=64,"invalid live task limit");
 #ifndef GILT_TASK_DEPTH
 #define GILT_TASK_DEPTH 64
 #endif
-_Static_assert(GILT_TASK_DEPTH>=1 && GILT_TASK_DEPTH<=64,"invalid task depth limit");
+_Static_assert((GILT_TASK_DEPTH)>=1 && (GILT_TASK_DEPTH)<=64,"invalid task depth limit");
 #ifndef GILT_TASK_QUEUE
 #define GILT_TASK_QUEUE 64
 #endif
-_Static_assert(GILT_TASK_QUEUE>=1 && GILT_TASK_QUEUE<=64,"invalid task queue limit");
+_Static_assert((GILT_TASK_QUEUE)>=1 && (GILT_TASK_QUEUE)<=64,"invalid task queue limit");
 #ifndef GILT_TASK_BYTES
 #define GILT_TASK_BYTES UINT64_MAX
 #endif
-_Static_assert(GILT_TASK_BYTES>=0,"invalid task byte limit");
+_Static_assert((GILT_TASK_BYTES)>=0,"invalid task byte limit");
 #ifndef GILT_TASK_BATCH
 #define GILT_TASK_BATCH 64
 #endif
-_Static_assert(GILT_TASK_BATCH>0,"invalid task batch size");
+_Static_assert((GILT_TASK_BATCH)>0,"invalid task batch size");
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
 typedef struct {
     uint8_t *data;
@@ -454,7 +454,7 @@ static void begin_scope(TaskScope *scope,int timed,U deadline) {
     if(task_scope && task_scope->timed && task_scope->deadline<deadline)
         deadline=task_scope->deadline;
     size_t depth=task_scope?task_scope->depth+1:1;
-    if(depth>GILT_TASK_DEPTH) fail("task depth limit exceeded");
+    if(depth>(GILT_TASK_DEPTH)) fail("task depth limit exceeded");
     *scope=(TaskScope){task_scope,task_count,depth,timed,deadline};
     task_scope=scope;
     if(timed) trace_event("deadline",deadline);
@@ -481,8 +481,8 @@ static const char *admission_error(const Task *candidate,int queued) {
         if(task->channel && task->result!=SENT && task->result!=SEND_PENDING) continue;
         if(!charge_inputs(task,&remaining)) return "task byte limit exceeded";
     }
-    if(live>=GILT_TASK_LIMIT) return "live task limit exceeded";
-    if(queued && waiting>=GILT_TASK_QUEUE) return "task queue limit exceeded";
+    if(live>=(GILT_TASK_LIMIT)) return "live task limit exceeded";
+    if(queued && waiting>=(GILT_TASK_QUEUE)) return "task queue limit exceeded";
     if(!charge_inputs(candidate,&remaining)) return "task byte limit exceeded";
     return NULL;
 }

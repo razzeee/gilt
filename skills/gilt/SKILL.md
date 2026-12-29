@@ -743,8 +743,11 @@ these three limits defaults to 64 and accepts 1 through 64. Use
 `GILT_TASK_BYTES` to cap the total capacity of owned child inputs, waiting
 sends and unread channel items within the program budget. Excess spawns
 and scopes fail with status 2. Receive and cleanup need no queue space.
-Children yield between batches of 64 statements. Set `GILT_TASK_BATCH`
-to a positive size to change this. Explicit `yield;` restarts the count.
+Children yield between batches of 64 statements before `return`. Set
+`GILT_TASK_BATCH` to a positive size to change this. Explicit `yield;`
+restarts the count. A yield runs the oldest pending sibling in the same
+scope. The caller resumes when that sibling finishes, even if the sibling
+yields to other children first.
 
 Use `spawn h(x = move(packet)) { x[0] = 42; return x[0]; }` to transfer
 a byte buffer without copying it. The parent loses access at spawn.
