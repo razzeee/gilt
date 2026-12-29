@@ -34,6 +34,7 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
         RUNTIME
     };
     let mut program = Program {
+        source,
         words: vec![entry, 0, 0],
         slots: BTreeMap::new(),
         arrays: BTreeMap::new(),
@@ -44,13 +45,14 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     super::emit(program.words, None)
 }
 
-struct Program {
+struct Program<'a> {
+    source: &'a str,
     words: Vec<u64>,
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
 }
 
-impl Program {
+impl Program<'_> {
     fn operand(&mut self, operand: Operand<&Expr>) -> Result<(), String> {
         self.expr(operand.value, operand.at)?;
         if let Some(check) = operand.check {
@@ -139,8 +141,10 @@ impl Program {
                     self.words.extend([LABEL, end]);
                 }
                 _ => {
+                    let operation = crate::runtime::operation_at(self.source, *at);
+                    let end = at + operation.len();
                     return Err(format!(
-                        "direct: unsupported runtime statement at byte {at}"
+                        "direct: unsupported runtime statement at bytes {at}..{end}: {operation}"
                     ));
                 }
             }

@@ -2,6 +2,31 @@ use super::{Value, json, request};
 
 const URI: &str = "file:///loop.gilt";
 
+#[test]
+fn live_borrow_marks_the_same_owner_in_the_compiler_and_editor() {
+    let source = "program { bytes data[2]; slice shared h = data[0,1] { // café 📦\n  data[0] = 2; print(h[0]); } }";
+    let start = source.find("data[0] =").unwrap();
+    let later = source.find("h[0]").unwrap();
+    let borrow = source.find("slice").unwrap();
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!((error.start, error.end), (start, start + 4));
+    assert_eq!(
+        error.message,
+        format!(
+            "cannot write to `data`: shared slice `h` borrowed at byte {borrow} is used again at byte {later}"
+        )
+    );
+    for uri in ["file:///packet.gilt", "file:///packet.proof"] {
+        let messages = super::responses([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        ]);
+        let diagnostic = &messages.last().unwrap()["params"]["diagnostics"][0];
+        assert_eq!(diagnostic["data"], json!(error));
+        assert_eq!(diagnostic["range"], location(1, 2, 4)["range"]);
+    }
+}
+
 fn navigate(source: &str, queries: &[(&str, usize, usize)]) -> Vec<Value> {
     let mut messages = vec![
         json!({"method":"initialize","id":0}),

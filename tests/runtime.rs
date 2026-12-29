@@ -725,13 +725,16 @@ fn selected_slice_follows_shared_ancestors_in_a_deep_chain() {
 
 #[test]
 fn selected_slice_is_rejected_at_the_declaration_by_direct() {
-    let source = "program { bytes a[1]; bytes b[1];
+    let source = "program { bytes a[1]; bytes b[1]; // café 📦
         slice shared s=if arg(1) { a[0,1] } else { b[0,1] } { emit(s[0]); }
     }";
     let at = source.find("slice").unwrap();
     assert_eq!(
         gilt::runtime::direct_runtime(source).unwrap_err(),
-        format!("direct: unsupported runtime statement at byte {at}")
+        format!(
+            "direct: unsupported runtime statement at bytes {at}..{}: slice",
+            at + 5
+        )
     );
 }
 

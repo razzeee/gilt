@@ -644,12 +644,25 @@ pub fn verify_against(source: &str, reviewed: &str) -> Parsed<(String, serde_jso
     verified(source, Some(reviewed)).map(|(program, report)| (program.code, report))
 }
 
+fn operation_at(source: &str, start: usize) -> &str {
+    let rest = &source[start..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
 fn verified(source: &str, reviewed: Option<&str>) -> Parsed<(Block, serde_json::Value)> {
     let program = match reviewed {
         Some(reference) => reviewed_program(source, reference)?,
         None => parse(source)?,
     };
-    let mut report = proof::verify(&program)?;
+    let mut report = proof::verify(&program).map_err(|mut error| {
+        if error.start != 0 && error.end == error.start + 1 {
+            error.end = error.start + operation_at(source, error.start).len().max(1);
+        }
+        error
+    })?;
     if let Some(reference) = reviewed {
         report["baseline_sha256"] = crate::baseline::hash(reference).into();
     }

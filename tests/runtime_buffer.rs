@@ -18,6 +18,32 @@ fn build_program(source: &str) -> tempfile::TempDir {
 
 const PACKET_READER: &str = include_str!("../examples/packet_reuse.gilt");
 
+#[test]
+fn unsupported_packet_proof_marks_the_budget_keyword() {
+    let source = format!("// café 📦\n{PACKET_READER}");
+    let error = gilt::runtime::verify(&source).unwrap_err();
+    assert_eq!(error.code, "runtime-proof");
+    assert_eq!(&source[error.start..error.end], "budget");
+}
+
+#[test]
+fn legacy_packet_reader_retries_with_one_padding_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("packet.proof"), PACKET_READER).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir.path())
+        .args(["runtime", "packet.proof", "--backend", "c", "--out", "out"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let run = Command::new(dir.path().join("out/program"))
+        .args(["1", "17", "42", "91", "8", "9", "0"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, [42, 17, 59, 0]);
+}
+
 fn copying_reply(first: bool, left: [u8; 2], right: [u8; 2]) -> Vec<u8> {
     let [kind, id] = if first { left } else { right };
     vec![id, kind, kind.wrapping_add(id)]
