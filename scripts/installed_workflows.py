@@ -75,6 +75,7 @@ def project_output(command, rows, failed=False):
     return "".join((f"error[contract-changed]: protected signatures or contracts changed: \"(result >= x)\"\n"
                     " --> src/main.gilt:2:13\n") if r["phase"] == "diagnostic" else
                    f"{r['status']}  {r['phase']}  {r['id']}\n" +
+                   (f"[{r['code']}] " if "code" in r else "") +
                    (r["detail"] + "\n" if "detail" in r else "") for r in rows) + f"{summary['command']}: {status}\n"
 
 
@@ -247,7 +248,8 @@ def verification_cases():
         if pin and not edition and stream == " --json":
             yield "changed protected input", ("rejections", [reject, accept])
     incomplete = [rows[0], {"phase": "source", "id": main, "status": "selected"}, *rows[1:-2],
-                  {"phase": "command", "id": "verify", "status": "error", "detail": "verify: missing Z3 executable"}]
+                  {"phase": "command", "id": "verify", "status": "error", "code": "missing-dependency",
+                   "detail": "verify: " + installed_proofs.MISSING_Z3}]
     yield "build --source FILE --json (missing solver)", ("standalone", [
         Step("build --source src/main.gilt --out app --json", files, 3,
              project_output("verify --json", incomplete, 3), env={"GILT_Z3": "missing-z3"}, unchanged=True)])
@@ -257,6 +259,10 @@ BUILD_USAGE = ("gilt: expected build (SOURCE --baseline FILE | --source ID [--tr
                "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] "
                "[--require-replay FILE [--replay-timeout-ms N]] "
                "[--require-translation-validation [--translation-timeout-ms N]] [--json]\n")
+
+
+def unsupported(capability, usage=BUILD_USAGE):
+    return f"gilt: invalid [unsupported-{capability}]: " + usage.removeprefix("gilt: ")
 
 
 def invalid_builds():
@@ -279,7 +285,7 @@ def invalid_builds():
             Step(command, files, 2, stdout, "" if stdout else BUILD_USAGE, unchanged=True)])
     yield "reject unsupported target or backend", ("standalone", [
         Step(f"build {installed_builds.SOURCE} --{option} unknown --out app", installed_builds.FILES,
-             2, stderr=BUILD_USAGE, unchanged=True) for option in ("target", "backend")])
+             2, stderr=unsupported(option), unchanged=True) for option in ("target", "backend")])
     module = "gilt: use --target web or --target wasm with --emit module and no native backend\n"
 
     def reject(flags, error, installed=BUILD_USAGE):
@@ -288,11 +294,13 @@ def invalid_builds():
 
     for target, emit in (("web", "exe"), ("wasm", "exe"), ("native", "module")):
         yield target+" "+emit, ("rejections", [reject(f"--target {target} --emit {emit}",
-            f"unsupported target {target} with --emit {emit}", module)])
+            f"unsupported target {target} with --emit {emit}", unsupported("emit", module))])
     yield "web or wasm with explicit backend", ("rejections", [
-        reject(f"--target {target} --backend direct", f"unsupported target {target} with --backend direct", module)
+        reject(f"--target {target} --backend direct", f"unsupported target {target} with --backend direct",
+               unsupported("backend", module))
         for target in ("web", "wasm")])
-    yield "--target both", ("rejections", [reject("--target both", "--target both was removed; use --target native --target web")])
+    yield "--target both", ("rejections", [reject("--target both",
+        "--target both was removed; use --target native --target web", unsupported("target"))])
     yield "file build without baseline", ("rejections", [Step(
         "build identity.gilt --out app", installed_builds.SHARED, 2, stderr=BUILD_USAGE, unchanged=True,
         reference=(2, "", "gilt: expected --baseline FILE\n"))])
@@ -460,13 +468,16 @@ def build_steps(build):
     return [Step(build.command, files, 1, rejected if stream else "", stderr, unchanged=True), build]
 
 
+MISSING_CC = "missing C compiler: set CC or install gcc"
+
+
 def shared_steps(build):
     unavailable = {"CC": "./missing-cc", "PATH": "/missing"}
     if build.command.startswith("runtime "):
         if build.backend == "direct":
             return [build]
         return [Step(build.command, build.files, 2, env=unavailable, unchanged=True,
-                     stderr="gilt: inc.gilt: missing C compiler: set CC or install gcc\n",
+                     stderr=f"gilt: inc.gilt: incomplete [missing-dependency]: {MISSING_CC}\n",
                      reference=(2, "", "gilt: No such file or directory (os error 2): \n")), build]
     changed, _ = build_steps(build)
     targets = ",".join(build.targets)
@@ -487,10 +498,9 @@ def shared_steps(build):
     solver = {"GILT_Z3": "./missing-z3"}
     direct = build.backend == "direct"
     web = build.targets == ("web",)
-    message = ("missing Z3 executable" if direct else "missing Node.js executable on PATH" if web
-               else "missing C compiler: set CC or install gcc")
+    message = installed_proofs.MISSING_Z3 if direct else "missing Node.js executable on PATH" if web else MISSING_CC
     reference = f"{targets}: verification missing ./missing-z3" if direct or web else "native: missing gcc"
-    missing = Step(build.command, build.files, 1 if direct else 2, stderr=f"gilt: {message}\n",
+    missing = Step(build.command, build.files, 2, stderr=f"gilt: incomplete [missing-dependency]: {message}\n",
                    env=solver if direct else unavailable, reference_env=solver if web else {},
                    reference=(2, "", header+f"gilt: {reference}\n"), unchanged=True)
     return [refusal, missing, build]
@@ -527,7 +537,8 @@ def reviewed(producer=""):
         installed_gates.Required(command, corrupt, ("native",), "c", "invalid", producer),
         installed_gates.Required(command, single, ("native",), "c", "replay", producer),
         Step("build --source src/main.gilt --out refused --require-replay proof.json", project, 2,
-        "selected  scope  project\nerror  command  verify\none replay certificate requires a single source\nverify: invalid\n",
+        "selected  scope  project\nerror  command  verify\n"
+        "[unsupported-limit] one replay certificate requires a single source\nverify: invalid\n",
         unchanged=True, reference_command="--cli-version 2 build . --out refused --require-replay proof.json",
         reference=(2, "error  command  build\none replay certificate requires a single source\nbuild: invalid\n", ""))])
     cases.update(command_cases())
@@ -545,19 +556,25 @@ def reviewed(producer=""):
     prove_error = "gilt: expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]\n"
     for entry, command, error in (
         ("invalid arguments", "rebuild", "gilt: expected rebuild OUTPUT [--backend c|direct]\n"),
-        ("unknown command", "nonexistent", "gilt: expected a command. Run gilt --help for usage.\n"),
+        ("unknown command", "nonexistent", unsupported("command", "expected a command. Run gilt --help for usage.\n")),
         ("repeated option", "prove identity.gilt --json --json", prove_error),
         ("--recheck without --modular", "prove identity.gilt --recheck trusted.gilt", prove_error),
         ("runtime without output", "runtime identity.gilt",
          "gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]\n"),
     ):
         cases["reject " + entry] = ("standalone", [Step(command, inputs, 2, stderr=error, unchanged=True)])
+    message = "invalid project arguments; use --edition 1 and see gilt --help for supported options"
+    result = {"phase": "command", "id": "check", "status": "error", "code": "unsupported-option", "detail": message}
+    for suffix in ("", " --json", " --jsonl"):
+        command = "check . --unknown" + suffix
+        cases["reject invalid arguments"][1].append(
+            Step(command, installed_builds.PROJECT, 2, project_output(command, [result], 2), unchanged=True))
     return cases | {
         "interrupted publication": ("standalone", [
             Step(build + " --target native --target web --out app", inputs, -signal.SIGTERM, unchanged=True),
         ]),
         "missing tool": ("standalone", [
-            Step(build + " --out app", inputs, 2, stderr="gilt: missing C compiler: set CC or install gcc\n",
+            Step(build + " --out app", inputs, 2, stderr=f"gilt: incomplete [missing-dependency]: {MISSING_CC}\n",
                  env={"CC": "./missing-cc"}, unchanged=True),
         ]),
         "check FILE (i8 and invalid i7)": ("standalone", [
@@ -568,7 +585,8 @@ def reviewed(producer=""):
         ]),
         "check FILE (arithmetic budget exhausted)": ("standalone", [
             Step("check limit.gilt", {"limit.gilt": "fn f(x:u8)->u8 ensures result+1>x; {x}\n"}, 2,
-                 stderr="gilt: exhaustive check incomplete\n", env={"GILT_ARITHMETIC_WORDS": "1"}),
+                 stderr="gilt: incomplete [unsupported-limit]: exhaustive check incomplete; increase GILT_ARITHMETIC_WORDS\n",
+                 env={"GILT_ARITHMETIC_WORDS": "1"}),
         ]),
     }
 
