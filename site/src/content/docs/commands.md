@@ -246,6 +246,22 @@ fn flip(x: int64) -> i64
 negates every other input safely. Replace the body with `{ -x }` and run
 the proof again to see the overflow at -9223372036854775808.
 
+## Convert a reading
+
+Save this as `convert.gilt` and run `gilt samples convert.gilt`:
+
+```gilt
+fn whole(x: f64) -> i8 { convert<i8>(x) }
+fn narrow(x: f64) -> f32 { convert<f32>(x) }
+test limits { whole(-128.75) == -128 && narrow(16777217.0) == 16777216.0 }
+```
+
+The first call truncates toward zero before checking the `i8` range.
+The second rounds a halfway value to the even neighbor. Try `-129.0` or
+`1e100` in the respective calls to see `conversion-range`. These examples
+check only the given inputs. `gilt prove` and exports do not support
+floating-point conversions.
+
 ## Check double-precision rounding
 
 Save this as `double.gilt` and run `gilt samples double.gilt`:
