@@ -595,9 +595,26 @@ The project tracker is `.scratch/<feature>/`. Save the specification as
 new tickets. Keep experiments and reports in `.scratch/experiments/` and
 `.scratch/reports/`. Git ignores these local files.
 
-Run `python3 scripts/tickets.py native-builds` to validate the local tickets
+Run `scripts/dev python3 scripts/tickets.py native-builds` to validate tickets
 and list available work. Add `--dot` to generate a Graphviz graph from the
 same files. Arrows point from each blocker to the work it enables.
+
+When resuming a spec, use `--status` to see what remains:
+
+```sh
+scripts/dev python3 scripts/tickets.py standalone-release --status
+```
+
+The report counts tickets by state and lists each unfinished ticket
+with its unfinished direct dependencies. A `ready-for-agent` ticket
+appears as `waiting` until all its dependencies are done. If the report
+shows zero ready tickets, check the list. An empty list means all tickets
+are done. Blocked work still gives a successful exit status.
+
+On a `blocked` or `in-progress` ticket, you can explain what remains
+with one line such as `**Reason:** The build needs an independent host.`
+Remove the field when the ticket becomes ready or done. The report
+shows only explicit reasons. Use `--status` or `--dot` separately.
 
 For new specs, give each requirement a stable ID on its own line in
 `spec.md`. Keep the ID when editing or reordering requirements.
@@ -609,8 +626,9 @@ For new specs, give each requirement a stable ID on its own line in
 
 Add a line such as `**Requirements:** REQ-host, REQ-alias` to each ticket.
 Several tickets can cover the same requirement. Before implementation run
-`python3 scripts/tickets.py FEATURE --check-coverage`. It rejects missing,
-duplicate or unreferenced declarations and unknown ticket references.
+`scripts/dev python3 scripts/tickets.py FEATURE --check-coverage`.
+The check rejects missing, duplicate or unreferenced declarations and
+unknown ticket references. You can combine `--check-coverage` with `--status`.
 The normal command checks coverage automatically when IDs are present.
 Older specs without IDs still support dependency checks. Reviewers check
 whether the acceptance criteria actually cover the referenced requirements.

@@ -4,6 +4,7 @@
 **Requirements:** REQ-bytes, REQ-review
 **Blocked by:** 14: Rebuild matching source; 07: Define release trust policy
 **Status:** blocked
+**Reason:** The comparison needs an authenticated build of the same candidate from an independent clean host.
 
 - [x] Vary user and build directory. Pin toolchains, locale, timestamps and archive ordering. Compare exact bytes including headers and metadata outside signed envelopes.
 - [x] Inject a timestamp and a changed file separately. Identify the first differing offset and entry or archive field. Reject reused host evidence and missing independent results.
