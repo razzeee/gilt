@@ -13,6 +13,78 @@ pub(super) struct Record {
 }
 
 impl Parser<'_> {
+    pub(super) fn exchange_lists(&mut self, op: &str, at: usize) -> Parsed<(String, Step)> {
+        if self.captured.is_some() || self.in_scope() {
+            return Err(self.error("list exchange requires serial execution outside task scopes"));
+        }
+        let read = op == "read_lists";
+        self.i += 2;
+        let mut rows = super::BTreeSet::new();
+        let mut owners = Vec::new();
+        let mut element = String::new();
+        loop {
+            let name = self.peek().to_owned();
+            self.check_buffer(&name)?;
+            let Some(list) = self.lists.get(&name).filter(|list| list.key.is_none()) else {
+                return Err(self.error("expected a typed list owner"));
+            };
+            if !element.is_empty() && element != list.element {
+                return Err(self.error("nested lists require the same record type"));
+            }
+            element.clone_from(&list.element);
+            if !rows.insert(name.clone()) {
+                return Err(self.error("expected distinct list owners"));
+            }
+            self.access(
+                &name,
+                self.tokens[self.i].start,
+                if read { Access::Resize } else { Access::Read },
+            )?;
+            owners.push(format!(
+                "{{&v_{name},&len_{name},&cap_{name},limit_{name}}}"
+            ));
+            self.i += 1;
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        let record = &self.records[&element];
+        let mut fields: Vec<_> = record.fields.iter().collect();
+        fields.sort_by_key(|(_, (offset, _))| *offset);
+        let schema = fields
+            .iter()
+            .map(|(name, (_, width))| format!("{name}:{width}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let header = super::c_string(&format!("GL1:{element}{{{schema}}}\n"));
+        let widths = fields
+            .iter()
+            .map(|(_, (_, width))| width.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let args = format!(
+            "{header},(const uint8_t[]){{{widths}}},{},(ListRow[]){{{}}},{}",
+            record.size,
+            owners.join(","),
+            owners.len()
+        );
+        if read {
+            let (yes, no) = self.branches(at, None)?;
+            let no = no.ok_or_else(|| self.error("expected `else` for list input failure"))?;
+            Ok((
+                format!(
+                    "if(read_lists({args},&remaining)) {} else {}",
+                    yes.code, no.code
+                ),
+                Step::Buffer,
+            ))
+        } else {
+            self.expect(";")?;
+            Ok((format!("write_lists({args},sink);"), Step::Buffer))
+        }
+    }
+
     pub(super) fn record(&mut self) -> Parsed<(String, Step)> {
         if self.depth != 1 {
             return Err(self.error("declare list records at program scope"));

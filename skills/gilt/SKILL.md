@@ -828,6 +828,14 @@ growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
 list slice only between lists of the same record type. Finish using the
 slice before editing or moving either list. Lists require an unverified C build.
 
+For native C host exchange, see `examples/inventory-lists.gilt`.
+`read_lists(a, b) { ... } else { ... }` replaces distinct lists of the
+same record type from one GL1 frame on stdin through EOF. Allow budget
+for old and new rows together. Failure keeps all original lists.
+`write_lists(b, a);` writes a frame to stdout in argument order.
+See `docs/language.md` for the binary layout. Modules and shared
+libraries reject these operations.
+
 For integer keys, run `gilt runtime examples/inventory-map.gilt --backend c
 --out inventory`. Use `map<Item> stock[item_limit] by sku` with the same
 budget and slice rules as lists. `insert(stock, Item { ... })` requires a

@@ -1,0 +1,13 @@
+program {
+    record Item { sku: u64, count: u8 }
+    budget(27);
+    list<Item> first[2] {
+        list<Item> second[1] {
+            read_lists(first, second) {
+                write_lists(second, first);
+            } else {
+                print("invalid inventory");
+            }
+        }
+    }
+}
