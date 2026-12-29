@@ -1,3 +1,5 @@
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -8,7 +10,7 @@ import tarfile
 import tempfile
 import unittest
 
-from linux_manifest import PACKAGE_FILES, digest, inventory
+from linux_manifest import digest
 import stage_source
 
 
@@ -47,47 +49,67 @@ class StageSource(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, path)
         (self.repo / "Cargo.toml").write_text(
-            '[package]\nname="gilt"\nversion="1.2.3"\nlicense="GPL-3.0-only"\nedition="2024"\n')
+            '[package]\nname="gilt"\nversion="1.2.3"\nlicense="GPL-3.0-only"\nedition="2024"\n'
+            'autolib=false\n[profile.release]\npanic="abort"\n')
+        (self.repo / "src/main.rs").write_text(
+            '#![no_std]\n#![no_main]\n#[link(name="c")]\n'
+            'unsafe extern "C" { fn puts(s: *const u8) -> i32; }\n'
+            '#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }\n'
+            '#[unsafe(no_mangle)] pub extern "C" fn main() -> i32 {\n'
+            '    unsafe { puts(b"gilt 1.2.3\\0".as_ptr()); } 0\n}\n')
+        (self.repo / "build.rs").write_text("fn main() {}\n")
         (self.repo / "evidence").write_text("private trial")
-        self.run_in_repo("cargo", "generate-lockfile", "--offline")
         self.run_in_repo("git", "init")
+        self.package()
+
+    def package(self):
+        base = self.repo.parent
+        self.run_in_repo("cargo", "generate-lockfile", "--offline")
         self.run_in_repo("git", "add", ".")
         self.run_in_repo("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
                          "commit", "-m", "fixture")
-        package = base / f"gilt-1.2.3-{HOST}"
-        (package / "bootstrap").mkdir(parents=True)
-        (package / "bootstrap").chmod(0o755)
-        for name in PACKAGE_FILES - {"licenses.txt", "COPYRIGHT-library.html", "LICENSE"}:
-            path = package / name
-            if name == "gilt":
-                path.write_bytes(b"fixture")
-                path.chmod(0o755)
-            elif name == "unions.gilt":
-                shutil.copy(self.repo / "examples" / name, path)
-            else:
-                source = self.repo / name
-                shutil.copy(source if source.exists() else self.repo / "src" / path.name, path)
-        self.run_in_repo(sys.executable, "scripts/linux_notices.py", "write", package)
-        for name in PACKAGE_FILES - {"gilt", "bootstrap/gilt"}:
-            (package / name).chmod(0o644)
-        self.archive = base / f"{package.name}.tar.gz"
-        entries = inventory(package, writing=True)
-        with tarfile.open(self.archive, "w:gz") as tar:
-            for name in entries:
-                tar.add(package / name, arcname=f"{package.name}/{name}", recursive=False)
+        result = self.run_in_repo("bash", "scripts/package-linux.sh", base / "dist", check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.archive = base / "dist" / f"gilt-1.2.3-{HOST}.tar.gz"
         self.manifest = Path(f"{self.archive}.json")
-        self.manifest.write_text(json.dumps({
-            "name": "gilt", "version": "1.2.3", "host": HOST, "entries": entries,
-            "revision": self.run_in_repo("git", "rev-parse", "HEAD").stdout.strip(),
-            "archive_sha256": digest(self.archive), "lock_sha256": digest(self.repo / "Cargo.lock"),
-            "rustc": self.run_in_repo("rustc", "--version").stdout.strip(),
-            "cargo": self.run_in_repo("cargo", "--version").stdout.strip(), "cargo_features": [],
-        }))
         self.output = base / "source"
 
-    def stage(self, *args):
-        return self.run_in_repo(sys.executable, ROOT / "scripts/stage_source.py", self.archive,
-                                self.output, *args, check=False)
+    def replace_binary(self):
+        data = b"fixture"
+        with tarfile.open(fileobj=io.BytesIO(self.archive.read_bytes())) as old, \
+                tarfile.open(self.archive, "w:gz") as tar:
+            for entry in old:
+                if entry.name.endswith("/gilt") and entry.name.count("/") == 1:
+                    entry.size = len(data)
+                    tar.addfile(entry, io.BytesIO(data))
+                else:
+                    tar.addfile(entry, old.extractfile(entry))
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest["entries"]["gilt"].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        manifest["archive_sha256"] = digest(self.archive)
+        self.manifest.write_text(json.dumps(manifest))
+
+    def stage(self, *args, umask=-1):
+        return subprocess.run([sys.executable, ROOT / "scripts/stage_source.py", self.archive,
+                               self.output, *args], cwd=self.repo, capture_output=True, text=True,
+                              env=self.env, umask=umask)
+
+    def test_directory_modes_are_reproducible(self):
+        reports = []
+        for mode, mask in ((0o755, 0o022), (0o2775, 0o077)):
+            parent = self.repo.parent / str(mode)
+            parent.mkdir()
+            parent.chmod(mode)
+            self.output = parent / "source"
+            result = self.stage(umask=mask)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            reports.append((self.output / "SOURCE.json").read_bytes())
+        self.assertEqual(*reports)
+        for path in [self.output, *self.output.rglob("*")]:
+            if path.is_dir():
+                self.assertEqual(path.stat().st_mode & 0o7777, 0o755, path)
+        (self.output / "src").chmod(0o2775)
+        self.assertIn("src: staged source mismatch", self.stage("--check").stderr)
 
     def test_stage_exact_sources(self):
         result = self.stage()
@@ -101,6 +123,75 @@ class StageSource(unittest.TestCase):
         self.assertTrue(os.access(self.output / "bootstrap/gilt", os.X_OK))
         self.assertFalse((self.output / "evidence").exists())
         self.assertFalse((self.output / ".git").exists())
+
+    def test_requires_complete_manifest(self):
+        original = self.manifest.read_bytes()
+        for field in ("runtime", "prerequisites"):
+            for value in (None, {}):
+                with self.subTest(field=field, value=value):
+                    manifest = json.loads(original)
+                    if value is None:
+                        del manifest[field]
+                    else:
+                        manifest[field] = value
+                    self.manifest.write_text(json.dumps(manifest))
+                    result = self.stage()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(field, result.stderr)
+                    self.assertFalse(self.output.exists())
+
+    def test_rejects_dummy_binary_with_matching_hashes(self):
+        self.replace_binary()
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("gilt", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_rebuild_compares_packaged_digest(self):
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.stage("--rebuild")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = json.loads(self.manifest.read_bytes())["entries"]["gilt"]["sha256"]
+        self.assertIn(expected, result.stdout)
+        source = self.repo / "src/main.rs"
+        source.write_text(source.read_text().replace("1.2.3", "1.2.4"))
+        self.run_in_repo("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                         "commit", "-am", "change compiler")
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest["revision"] = self.run_in_repo("git", "rev-parse", "HEAD").stdout.strip()
+        self.manifest.write_text(json.dumps(manifest))
+        shutil.rmtree(self.output)
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.stage("--rebuild")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(expected, result.stderr)
+
+    def test_rebuild_with_registry_path_in_binary(self):
+        home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+        if not list(home.glob("registry/cache/*/byteorder-1.5.0.crate")):
+            self.skipTest("requires cached byteorder 1.5.0")
+        self.env["CARGO_HOME"] = str(home)
+        with (self.repo / "Cargo.toml").open("a") as cargo:
+            cargo.write('[dependencies]\nbyteorder={version="=1.5.0",default-features=false}\n')
+        source = self.repo / "src/main.rs"
+        source.write_text(source.read_text().replace(
+            "_: &core::panic::PanicInfo) -> ! {", "info: &core::panic::PanicInfo) -> ! { "
+            "core::hint::black_box(info.location());").replace(
+            "    unsafe", "    use byteorder::{ByteOrder, LittleEndian};\n"
+            "    LittleEndian::read_u32(core::hint::black_box(&[0; 4]));\n    unsafe")
+            + '#[unsafe(no_mangle)] pub extern "C" fn rust_eh_personality() {}\n')
+        shutil.rmtree(self.archive.parent)
+        self.package()
+        with tarfile.open(self.archive) as tar:
+            binary = tar.extractfile(f"gilt-1.2.3-{HOST}/gilt").read()
+            self.assertTrue(b"/cargo/registry/" in binary and b"/byteorder-1.5.0/" in binary)
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.env["CARGO_HOME"] = str(self.repo.parent / "empty")
+        result = self.stage("--rebuild")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_check_rejects_rewritten_inventory_and_links(self):
         result = self.stage()

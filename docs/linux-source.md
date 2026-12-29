@@ -9,7 +9,7 @@ runtime. It grants no exception for the runtime and records no approval.
 
 Start at the root of a clean checkout of the manifest revision. Use the
 packaging host's Rust and Cargo versions, Rust library copyright file,
-Python 3.11 or newer and Git. The local Cargo cache must already contain
+Python 3.11 or newer, Git and GNU `readelf`. The local Cargo cache must already contain
 the registry index and every crate in `Cargo.lock`, including optional
 and other platform dependencies. Missing inputs stop staging. Use a
 trusted checkout and cache, with the network disabled.
@@ -27,8 +27,10 @@ sha256sum "$archive" "$archive.json" "$source_dir/SOURCE.json"
 
 Compare both package hashes with trusted release records and `SOURCE.json`.
 Verify the signed manifest separately with `scripts/verify_linux.py` before
-trusting a release. Staging never executes the packaged compiler. Matching
-hashes identify the inputs but cannot prove which sources produced a binary.
+trusting a release. Staging checks the full manifest, including command
+prerequisites, shared libraries and the minimum glibc version. It reads the
+ELF headers without running the packaged compiler. Matching input hashes
+alone cannot prove which sources produced a binary.
 
 `--check` repeats staging in a temporary directory. It compares paths, modes
 and file hashes, including the report, without trusting the staged file list.
@@ -52,29 +54,26 @@ license texts before distributing those sources.
 ## Rebuild offline
 
 Use the same installed toolchain, linker and GNU/Linux development libraries
-as the packager. Start in the staged directory so Cargo finds its relative
-source replacement in `.cargo/config.toml`. Use a fresh build directory
-outside the stage and an empty Cargo home. In Bash:
+as the packager. Run `--check` first or verify `SOURCE.json` against a
+trusted digest. The rebuild runs build scripts from the stage. A report
+supplied with untrusted sources cannot authenticate them.
 
-```bash
-set -euo pipefail
-work=$(mktemp -d)
-export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=0 CARGO_NET_OFFLINE=true
-export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
-export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/gilt"$'\x1f'"--remap-path-prefix=$work=/build"
-host=x86_64-unknown-linux-gnu
-cargo build --locked --offline --release --bin gilt --target "$host"
-binary="$CARGO_TARGET_DIR/$host/release/gilt"
-"$binary" --version
-"$binary" samples examples/unions.gilt
-sha256sum "$binary"
+From the checkout, with the network disabled:
+
+```sh
+python3 scripts/stage_source.py --rebuild "$archive" "$source_dir"
 ```
 
-Compare the result with `entries.gilt.sha256` in the original manifest.
-Investigate differences before release. Vendored crate paths can differ
-from the original registry paths in panic locations. A successful build
-and sample alone do not establish byte identity. The packaging script
-requires the original Git checkout to record the revision and notices.
+The command checks the archive against its manifest and the staged files
+against `SOURCE.json`. It runs Cargo in the stage with `--locked --offline`,
+an empty Cargo home and a fresh target directory. It maps `crates/` to the
+registry prefix recorded at staging so panic locations match the packaged
+build. The rebuild needs no registry cache.
+
+The command fails if the rebuilt compiler's SHA-256 differs from
+`entries.gilt.sha256` in the package manifest. On a match it checks the
+rebuilt compiler's version, runs the packaged example and prints the digest.
+Investigate any difference before release.
 
 ## Resolve the remaining obligations
 

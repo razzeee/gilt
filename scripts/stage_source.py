@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -64,22 +65,24 @@ def package(archive, manifest, root):
     name = f"gilt-{version}-{HOST}"
     if archive.name != name + ".tar.gz" or f"host: {HOST}" not in output("rustc", "-vV").splitlines():
         raise ValueError(f"expected {name}.tar.gz on {HOST}")
-    expected = {
-        "name": "gilt", "version": version, "host": HOST, "archive_sha256": digest(archive),
-        "lock_sha256": digest(root / "Cargo.lock"), "rustc": output("rustc", "--version"),
-        "cargo": output("cargo", "--version"), "cargo_features": linux_manifest.cargo_features(HOST),
-    }
-    linux_manifest.compare("manifest", expected, {key: manifest[key] for key in expected})
-    if expected["cargo_features"]:
-        raise ValueError("only the default compiler without optional features is supported")
     entries = manifest["entries"]
     if set(entries) != linux_manifest.PACKAGE_FILES | {"bootstrap"}:
         raise ValueError("unexpected package inventory")
     linux_manifest.check_archive(archive, Path(name), entries)
+    unpacked = root.parent / name
+    unpacked.mkdir()
+    (unpacked / "bootstrap").mkdir()
+    with tarfile.open(archive, "r:gz") as tar:
+        for path in linux_manifest.PACKAGE_FILES:
+            with tar.extractfile(f"{name}/{path}") as source, (unpacked / path).open("xb") as dest:
+                shutil.copyfileobj(source, dest)
+            (unpacked / path).chmod(0o755 if path in ("bootstrap/gilt", "gilt") else 0o644)
+    expected = linux_manifest.manifest_fields(archive, unpacked)
+    linux_manifest.compare("manifest", expected | {"entries": linux_manifest.inventory(unpacked, False)},
+                           manifest)
+    if expected["cargo_features"]:
+        raise ValueError("only the default compiler without optional features is supported")
     for path, entry in entries.items():
-        mode = 0o755 if path in ("bootstrap", "bootstrap/gilt", "gilt") else 0o644
-        if entry["mode"] != mode or entry["type"] != ("directory" if path == "bootstrap" else "file"):
-            raise ValueError(f"{path}: unexpected mode or type")
         if path in ("bootstrap", "gilt", "licenses.txt", linux_notices.RUST_NOTICE):
             continue
         source = root / ("examples/unions.gilt" if path == "unions.gilt" else path)
@@ -145,6 +148,18 @@ def verify_vendor(root):
     return dependencies
 
 
+def registry_prefix():
+    metadata = linux_notices.strict_json(output("cargo", "metadata", "--locked", "--offline",
+                                                "--format-version", "1"))
+    registries = {Path(p["manifest_path"]).parents[1].name for p in metadata["packages"]
+                  if p["source"]}
+    if not registries:
+        return None
+    if len(registries) != 1 or not re.fullmatch(r"index\.crates\.io-[0-9a-f]{16}", min(registries)):
+        raise ValueError("expected one crates.io registry")
+    return f"/cargo/registry/src/{registries.pop()}"
+
+
 def vendor(root):
     (root / "crates").mkdir()
     subprocess.run(["cargo", "vendor", "--locked", "--offline", "--versioned-dirs", "crates"],
@@ -170,6 +185,8 @@ def vendor(root):
 def inventory(root):
     if not stat.S_ISDIR(root.lstat().st_mode):
         raise ValueError(f"{root}: expected directory")
+    if stat.S_IMODE(root.stat().st_mode) != 0o755:
+        raise ValueError(f"{root}: expected mode 0755")
     entries = {}
     private = re.compile(rb"/(?:home|Users|mnt|root|workspace|builds)/[\w.-]+/")
     local = [os.fsencode(path) + b"/" for path in (Path.cwd(), Path.home(), root.resolve())
@@ -186,11 +203,45 @@ def inventory(root):
     return entries
 
 
+def rebuild(root, archive, raw, manifest):
+    report = linux_notices.strict_json((root / "SOURCE.json").read_bytes())
+    if report["manifest_sha256"] != hashlib.sha256(raw).hexdigest():
+        raise ValueError("manifest_sha256 mismatch")
+    if digest(archive) != manifest["archive_sha256"]:
+        raise ValueError("archive_sha256 mismatch")
+    linux_manifest.check_archive(archive, Path(archive.name.removesuffix(".tar.gz")), manifest["entries"])
+    actual = inventory(root)
+    del actual["SOURCE.json"]
+    linux_manifest.compare("staged source", report["files"], actual)
+    root = root.resolve()
+    expected = manifest["entries"]["gilt"]["sha256"]
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory).resolve()
+        flags = [f"--remap-path-prefix={root}=/gilt", f"--remap-path-prefix={work}=/build"]
+        if report["registry_prefix"]:
+            flags.append(f"--remap-path-prefix={root}/crates={report['registry_prefix']}")
+        env = dict(os.environ, LC_ALL="C", TZ="UTC", SOURCE_DATE_EPOCH="0",
+                   CARGO_HOME=str(work / "cargo"), CARGO_TARGET_DIR=str(work / "target"),
+                   CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
+        subprocess.run(["cargo", "build", "--locked", "--offline", "--release", "--bin", "gilt",
+                        "--target", HOST], cwd=root, env=env, check=True)
+        binary = work / "target" / HOST / "release/gilt"
+        found = digest(binary)
+        if found != expected:
+            raise ValueError(f"rebuilt gilt sha256: expected {expected}, got {found}")
+        if output(binary, "--version") != f"gilt {manifest['version']}":
+            raise ValueError("rebuilt gilt version mismatch")
+        subprocess.run([binary, "samples", "examples/unions.gilt"], cwd=root, env=env, check=True)
+        print(f"rebuilt gilt sha256: {found}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("archive", type=Path)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--check", action="store_true", help="compare an existing stage with fresh inputs")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--check", action="store_true", help="compare an existing stage with fresh inputs")
+    actions.add_argument("--rebuild", action="store_true", help="rebuild a trusted stage offline and compare gilt")
     args = parser.parse_args()
     os.umask(0o022)
     os.environ["CARGO_NET_OFFLINE"] = "true"
@@ -201,6 +252,9 @@ def main():
             raise ValueError(f"{path}: expected regular file")
     raw = sidecar.read_bytes()
     manifest = linux_notices.strict_json(raw)
+    if args.rebuild:
+        rebuild(args.destination, archive, raw, manifest)
+        return
     revision = manifest["revision"]
     clean(revision)
     if not args.check and os.path.lexists(args.destination):
@@ -208,11 +262,14 @@ def main():
     if Path.cwd() in args.destination.resolve().parents:
         raise ValueError("use a destination outside the checkout")
     with tempfile.TemporaryDirectory(dir=args.destination.parent) as work:
+        Path(work).chmod(0o700)
         root = Path(work) / "source"
         root.mkdir()
+        root.chmod(0o755)
         os.environ["CARGO_TARGET_DIR"] = str(Path(work).resolve() / "target")
         project(root, revision)
         report = package(archive, manifest, root)
+        report["registry_prefix"] = registry_prefix()
         report["dependencies"] = vendor(root)
         report.update(revision=revision, manifest_sha256=hashlib.sha256(raw).hexdigest(),
                       files=inventory(root))
