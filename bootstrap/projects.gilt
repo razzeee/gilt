@@ -19,6 +19,7 @@ program {
     let build = arg_is(4,"build");
     let verify = arg_is(4,"verify") || build;
     let entry = 0;
+    let replay = 0;
     let source[];
     let source_size = 0;
     let project = init || arg_is(4,"check") || test || verify;
@@ -49,6 +50,7 @@ program {
                 if build && revision != index {
                     if arg_is(option,"--trusted-ref") { revision = index+1; }
                     if arg_is(option,"--source") { entry = index+1; }
+                    if arg_is(option,"--require-replay") { replay = 1; }
                     if entry == index {
                         while source_size < length { source[source_size] = byte(source_size); source_size = source_size+1; }
                     }
@@ -443,17 +445,21 @@ program {
             }
             if arg_is(1,"ids") && build {
                 let found = 0;
+                let count = 0;
                 lines(29) {
+                    count = count+1;
                     let i = 0;
                     while i < length && i < source_size && byte(i) == source[i] { i = i+1; }
                     if i == length && i == source_size { found = 1; }
                 }
-                if found {
+                if found == 0 { problem = 22; }
+                if replay && count > 1 { problem = 24; }
+                if problem == 0 {
                     print("append entrySelected"); print("phase source selected");
                     let i = 0;
                     while i < source_size { emit(source[i]); i = i+1; }
                     emit(10);
-                } else { problem = 22; }
+                }
             }
             if (arg_is(1,"ids") && build == 0) || arg_is(1,"entrySelected") { print("run exampleKeys 3 0 project keys $15"); }
             if arg_is(1,"exampleKeys") {
@@ -839,11 +845,14 @@ program {
             if arg_is(1,"proof") {
                 if ok { print("run snapshot 12 0 baseline $27 lookup $9"); } else { problem = 8; }
             }
-            if arg_is(1,"snapshot") {
+            if arg_is(1,"snapshot") || arg_is(1,"replayContract") {
                 let present = 0;
                 lines(18) { present = 1; }
                 if ok == 0 { problem = 8; } else {
-                    if present { write("run contracts 11 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
+                    if present {
+                        if replay && arg_is(1,"snapshot") { print("run replayContract 33 0 baseline $27 replay-contract $9"); }
+                        else { write("run contracts 11 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
+                    }
                     else {
                         print("append more 1"); print("phase missing-contract failed");
                         let i = 0;
@@ -1274,6 +1283,7 @@ program {
                     if problem == 19 { print("missing or invalid trusted project contracts"); }
                     if problem == 22 { print("expected an exact project source ID"); }
                     if problem == 23 { print("selected source has no functions"); }
+                    if problem == 24 { print("one replay certificate requires a single source"); }
                     if problem == 20 || problem == 21 {
                         if problem == 20 { write("cannot read trusted input: "); } else { write("trusted input changed: "); }
                         lines(22) {
@@ -1314,7 +1324,6 @@ program {
         if arg_is(1,"entryScan") && ok { print("run entryTokens 2 0 project tokens $0 $1"); }
         if arg_is(1,"entryTokens") && ok { print("store clearResults 6"); }
         if (arg_is(1,"entryScan") || arg_is(1,"entryTokens")) && ok == 0 { print("exit 3"); print("cannot scan selected source"); }
-        if arg_is(1,"clearResults") { print("phase compile 1"); }
-        if arg_is(1,"compile") { print("dispatch driver native"); }
+        if arg_is(1,"clearResults") { print("dispatch driver proofPassed"); }
     }
 }

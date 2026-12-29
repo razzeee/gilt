@@ -212,12 +212,12 @@ Point `STAGE` at a relocated installation and `GILT_REFERENCE` at the
 production binary. Use Python 3.11 or later and a new report path.
 
 ```sh
-python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt" \
+python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt-driver" \
   --sha256 "$PRODUCTION_SHA256" --out comparison.json
 ```
 
-Each command runs with its own temporary working directory, home and input
-copy. Both inherit the tool search path. The file type-checks, but its
+Each comparison runs with its own temporary working directory, home and input
+copy. Both inherit the tool search path. The boundary file type-checks, but its
 identity function returns zero for 255. Exhaustive checking should exit 1
 with that witness. The report keeps the input, arguments, exit codes and
 original streams. Each compiler must match the reviewed result. Comparison
@@ -235,7 +235,27 @@ installed `gilt --help`. Review changes to the pinned revision and expected
 results independently. Any failing or untested production requirement
 blocks a default switch.
 
-To check the inventory for a decision, add `--require shell_retirement`
+Add `--workflows` to check project selection, retry state and output formats.
+The comparison runs each command separately against both compilers. It
+also checks installed-only behavior such as signed byte enumeration,
+invalid arguments and interruption during web startup after a native
+build. These checks need GCC and Z3. Set `CC` and `GILT_Z3` to select them.
+Run the comparison separately for each relocated installation.
+
+Add `--builds` to include the build matrix. The comparison checks the
+published files against the requested targets and runs byte identity on
+all 256 inputs. The pinned revision takes JavaScript `BigInt` arguments
+for bytes. The installed `gilt-js-v2` module takes `Number` arguments.
+Web and Wasm require Node. Wasm also needs Clang and `wasm-ld`. Git
+provides the parent revision for protected project checks.
+
+Set `GILT_PREVIOUS_COMPILER` to the previous installation's `compiler`
+executable for `bootstrap STAGE OUTPUT`. Each bootstrap and rebuild
+comparison builds two generations, compares their files and checks a
+byte identity after relocation. Without `--builds`, these comparisons
+and the build matrix stay untested and block shell retirement.
+
+To run the workflows for a decision, add `--require shell_retirement`
 or `--require default_promotion` to the comparison command. Exit 1 means
 that a required case failed or remains untested. `blocking` lists those
 cases for both decisions. Shell retirement covers the shared commands

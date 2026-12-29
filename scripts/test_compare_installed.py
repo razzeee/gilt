@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -8,9 +9,246 @@ import unittest
 from unittest.mock import patch
 
 import compare_installed as comparison
+import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_shared_builds_require_baseline_and_backend_controls(self):
+        workflows = comparison.installed_workflows.reviewed()
+        for entry in ("native exe c", "native exe direct", "web module javascript", "build FILE --target TARGET ..."):
+            with self.subTest(entry=entry):
+                _, steps = workflows[entry]
+                reject, missing, build = steps
+                self.assertEqual(reject.command, build.command)
+                self.assertEqual(missing.command, build.command)
+                self.assertEqual(reject.files["trusted.json"], build.files["trusted.json"])
+                self.assertNotEqual(reject.files["identity.gilt"], build.files["identity.gilt"])
+                self.assertTrue(reject.unchanged and missing.unchanged)
+                self.assertTrue(missing.env)
+                self.assertFalse(reject.reference[1]('{"status":"failed"}'))
+        self.assertIn("missing C compiler", workflows["runtime FILE --backend c"][1][0].stderr)
+        self.assertIn("CC", workflows["runtime FILE --backend direct"][1][-1].env)
+
+    def test_project_replay_requires_success_and_source_count_refusal(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["multi-file replay"][1]
+        reject = steps[-1]
+        row = {"argv": ["gilt", *reject.command.split()], "exit": 2, "stdout": "",
+               "stderr": workflows.BUILD_USAGE, "unchanged": True}
+        self.assertFalse(workflows.matches([row], [reject]))
+        self.assertIn("one replay certificate requires a single source", reject.stdout)
+        self.assertEqual([s.outcome for s in steps[:-1]], ["invalid", "replay"])
+        self.assertNotEqual(steps[0].files["proof.json"], steps[1].files["proof.json"])
+        self.assertNotIn("src/second.gilt", steps[0].files)
+
+    def test_proof_rejects_missing_spans_and_malformed_names(self):
+        step = proofs.proof(comparison.installed_workflows.Step, proofs.WEAK, False, "trusted.json",
+                            " --json", shared=True)
+        report = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "tests_passed": 0,
+                  "proof_mode": "inline", "source_sha256": hashlib.sha256(proofs.WEAK.encode()).hexdigest(),
+                  "baseline_sha256": hashlib.sha256(proofs.FILES["trusted.json"].encode()).hexdigest(),
+                  "status": "failed", "functions": [], "diagnostics": [{"code": "contract-changed"}]}
+        self.assertFalse(step.reference[1](json.dumps(report)))
+        report.update(source_sha256=hashlib.sha256(proofs.BROKEN.encode()).hexdigest(),
+                      functions=[{"name": []}, {"name": "pick"}, {"name": "caller"}])
+        broken = proofs.proof(comparison.installed_workflows.Step, proofs.BROKEN, False, "trusted.json", " --json")
+        self.assertFalse(broken.stdout(json.dumps(report)))
+
+    def test_pinned_build_rejects_protected_changes_on_the_same_route(self):
+        entry = "build --source FILE --trusted-ref REF --target web --target wasm --emit module --json"
+        reject, build = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertEqual(reject.command, build.command)
+        self.assertNotEqual(reject.files["contracts.json"], build.files["contracts.json"])
+        self.assertEqual(reject.code, 2)
+        self.assertIn("trusted input changed: contracts.json", str(reject.stdout))
+        self.assertTrue(reject.unchanged)
+
+    def test_translation_rejects_an_emitter_fault_before_publication(self):
+        steps = comparison.installed_workflows.reviewed()["build FILE --require-translation-validation"][1]
+        fault = next(step for step in steps if step.outcome == "fault")
+        self.assertIn("213", fault.files["identity.gilt"])
+        row = {"argv": ["gilt", *fault.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+               "stderr": "gilt: translation validation failed\n{}\n"}
+        self.assertFalse(comparison.installed_workflows.matches([row], [fault]))
+
+    def test_retirement_requires_observations_for_every_command(self):
+        workflows = comparison.installed_workflows.reviewed()
+        reviewed = {value[0] for value in comparison.REVIEWED.values()}
+        for group, gaps in comparison.audit({})["blocking"]["shell_retirement"].items():
+            for entry in gaps.keys() - reviewed:
+                self.assertIn(entry, workflows.keys())
+                self.assertEqual(workflows[entry][0], group)
+                self.assertFalse(comparison.installed_workflows.matches([], workflows[entry][1]))
+        steps = workflows["rebuild OUTPUT --backend direct"][1]
+        row = {"argv": ["gilt", "rebuild", "first", "--backend", "direct"], "exit": 0,
+               "stdout": "passed: 16 solver checks\n", "stderr": ""}
+        self.assertFalse(comparison.installed_workflows.matches([row], steps))
+
+    def test_required_builds_keep_both_budgets_and_reject_wrong_failures(self):
+        entry = ("build FILE --target TARGET ... --require-replay FILE --replay-timeout-ms N "
+                 "--require-translation-validation --translation-timeout-ms N")
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertIn("--target native --target web", steps[0].command)
+        self.assertIn("--replay-timeout-ms 9000", steps[0].command)
+        self.assertIn("--translation-timeout-ms 8000", steps[0].command)
+        self.assertTrue(any("--translation-timeout-ms 0" in step.command for step in steps))
+        for outcome in ("invalid", "expired"):
+            control = next(step for step in steps if step.outcome == outcome)
+            self.assertIn("--require-translation-validation", control.command)
+            self.assertTrue(any(step.outcome == outcome and step.targets == ("native", "web") for step in steps))
+            self.assertIn("--replay-timeout-ms " + ("0 " if outcome == "expired" else "9000 "), control.command)
+            self.assertFalse(comparison.installed_workflows.matches([{
+                "argv": ["gilt", *control.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+                "stderr": "gilt: translation validation requires one native direct executable\n"}], [control]))
+        row = {"argv": ["gilt", *steps[0].command.split()], "exit": 2, "stdout": "",
+               "stderr": "gilt: translation validation requires one native direct executable\n", "unchanged": True}
+        self.assertTrue(comparison.installed_workflows.matches([row], steps[:1]))
+        for change in ({"unchanged": False}, {"stderr": "gilt: expected a command\n"},
+                       {"argv": row["argv"][:-2]}):
+            self.assertFalse(comparison.installed_workflows.matches([row | change], steps[:1]))
+
+    def test_build_rejections_check_the_specific_compiler_error_and_publication(self):
+        steps = comparison.installed_workflows.reviewed()["web exe"][1]
+        step, = steps
+        row = {"argv": ["gilt", *step.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+               "stderr": "gilt: unsupported target web with --emit exe\n"}
+        self.assertTrue(comparison.installed_workflows.matches([row], steps, "production"))
+        for change in ({"unchanged": False}, {"stderr": "gilt: expected --baseline FILE\n"}):
+            self.assertFalse(comparison.installed_workflows.matches([row | change], steps, "production"))
+        self.assertFalse(comparison.installed_workflows.matches([row], steps, "installed"))
+
+    def test_byte_abi_rejects_the_other_integer_representation(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("requires Node")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for role, kind in (("production", "bigint"), ("installed", "number")):
+                module = root / "program.mjs"
+                module.write_text(f"export function identity(x) {{if(typeof x !== '{kind}') throw Error();return x}}")
+                self.assertEqual(comparison.installed_builds.execute(root, "web", None, role),
+                                 "".join(f"{i}\n" for i in range(256)))
+                cast = "Number" if kind == "bigint" else "BigInt"
+                module.write_text(f"export function identity(x) {{return {cast}(x)}}")
+                with self.assertRaises(ValueError):
+                    comparison.installed_builds.execute(root, "web", None, role)
+
+    def test_human_diagnostics_are_specific_to_the_compiler(self):
+        for entry in ("check FILE", "test FILE", "samples FILE"):
+            steps = comparison.installed_workflows.reviewed()[entry][1]
+            step, = steps
+            row = {"argv": ["gilt", *step.command.split()], "exit": step.code, "stderr": "", "stdout": step.stdout}
+            self.assertFalse(comparison.installed_workflows.matches([row], steps, "production"))
+
+    def test_workspace_deadline_includes_partial_lines(self):
+        argv = [sys.executable, "-c", "import time; print('{', end='', flush=True); time.sleep(1)"]
+        with tempfile.TemporaryDirectory() as work, self.assertRaises(subprocess.TimeoutExpired):
+            comparison.installed_workflows.workspace(argv, Path(work), None, ("edit",), timeout=0.2)
+
+    def test_workspace_must_report_the_import_error_before_repair(self):
+        steps = comparison.installed_workflows.reviewed()["workspace MANIFEST (JSONL)"][1]
+        good = {"checked": 2, "errors": {}, "typechecked": True, "proved": False}
+        bad = good | {"errors": {"1": "unknown function `f`"}, "typechecked": False}
+        for middle in (bad, good, bad | {"checked": 1}):
+            row = {"argv": ["gilt", "workspace", "modules.json"], "exit": 0, "stderr": "",
+                   "stdout": "\n".join(map(json.dumps, [good, middle, good]))}
+            self.assertEqual(comparison.installed_workflows.matches([row], steps), middle == bad)
+
+    def test_modular_recheck_needs_clean_and_cached_results(self):
+        entry = "prove SOURCE --modular --recheck SOURCE --baseline JSON --json"
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertIn("prove edit.gilt --modular --baseline trusted.json --json", [s.command for s in steps])
+        rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": "",
+                 "stdout": json.dumps(s.stdout)} for s in steps]
+        self.assertTrue(comparison.installed_workflows.matches(rows, steps))
+        repaired = json.loads(rows[-1]["stdout"])
+        self.assertEqual(repaired["cache_hits"], 5)
+        rows[-1]["stdout"] = json.dumps(repaired | {"cache_hits": 6})
+        self.assertFalse(comparison.installed_workflows.matches(rows, steps))
+
+    def test_trusted_verification_needs_rejection_then_restoration(self):
+        entry = "verify [PATH] --edition 1 --trusted-ref REF --jsonl"
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertEqual([s.code for s in steps], [2, 0])
+        self.assertIn("trusted input changed: contracts.json", str(steps[0].stdout))
+        rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": "",
+                 "stdout": "\n".join(map(json.dumps, s.stdout)), "unchanged": True} for s in steps]
+        self.assertTrue(comparison.installed_workflows.matches(rows, steps))
+        self.assertFalse(comparison.installed_workflows.matches(rows[1:], steps))
+        rows[1]["stdout"] = rows[1]["stdout"].replace("trusted-tree", "scope")
+        self.assertFalse(comparison.installed_workflows.matches(rows, steps))
+
+    def test_witness_requires_the_specific_input_and_all_256_checks(self):
+        entry = "check FILE --json (byte witnesses)"
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertEqual(len(steps), 256)
+        rows = [{"argv": ["gilt", *s.command.split()], "exit": 1, "stderr": "",
+                 "stdout": json.dumps(s.stdout)} for s in steps]
+        self.assertTrue(comparison.installed_workflows.matches(rows, steps))
+        self.assertFalse(comparison.installed_workflows.matches(rows[:-1], steps))
+        wrong = json.loads(rows[-1]["stdout"])
+        self.assertEqual(wrong["diagnostics"][0]["counterexample"], {"x": 255})
+        wrong["diagnostics"][0]["counterexample"]["x"] = 254
+        rows[-1]["stdout"] = json.dumps(wrong)
+        self.assertFalse(comparison.installed_workflows.matches(rows, steps))
+
+    def test_build_routes_require_the_requested_revision_and_targets(self):
+        workflows = comparison.installed_workflows.reviewed()
+        for prefix, source in (("SOURCE", "identity.gilt --baseline trusted.gilt"),
+                               ("--source FILE --trusted-ref REF", "--source src/main.gilt --trusted-ref HEAD^")):
+            for flags in ("--target native --target all --emit exe --backend direct",
+                          "--target web --target all --emit module"):
+                entry = f"build {prefix} {flags} --json"
+                case = workflows[entry][1][-1]
+                self.assertEqual(case.command, f"build {source} {flags} --out app --json")
+                self.assertEqual(case.targets, ("native",) if "exe" in flags else ("web", "wasm"))
+                self.assertFalse(comparison.installed_workflows.matches(
+                    [{"argv": ["gilt", *case.command.replace("--target all", "").split()]}], [case]))
+
+    def test_project_types_are_not_exhaustive_evidence(self):
+        types = {"event": "summary", "schema_version": 2, "command": "check", "status": "passed",
+                 "exit": 0, "rerun": ["gilt", "check", "--json", "src/main.gilt"],
+                 "results": [{"id": "src/main.gilt", "phase": "types", "status": "passed"}]}
+        row = {"argv": types["rerun"], "exit": 0, "stdout": json.dumps(types), "stderr": ""}
+        wrong = row | {"argv": ["gilt", "check", "src/main.gilt", "--json"]}
+        report = comparison.audit({}, {
+            "check --json FILE": {"production": [row], "installed": [row]},
+            "check FILE --json (project)": {"production": [wrong], "installed": [wrong]},
+        })
+        self.assertEqual(report["inventory"]["production"]["check --json FILE"], "passing")
+        self.assertEqual(report["inventory"]["production"]["check FILE --json (project)"], "failing")
+
+    def test_build_evidence_requires_the_requested_backend_and_every_byte(self):
+        entry = "build SOURCE --baseline JSON --target native --backend direct --json"
+        reject, case = comparison.installed_workflows.reviewed()[entry][1]
+        digest = "a" * 64
+        report = {"source_proof": {"status": "passed"}, "executables_validated": False,
+                  "source_sha256": hashlib.sha256(case.files["identity.gilt"].encode()).hexdigest(),
+                  "baseline_sha256": hashlib.sha256(case.files["trusted.json"].encode()).hexdigest(),
+                  "artifacts": [{"target": "native", "backend": "direct", "path": "program",
+                                 "startup": "passed", "sha256": digest, "abi": "x86_64-linux",
+                                 "execution": "not-run", "certificate_replay": "not-run",
+                                 "translation_validation": "not-run"}],
+                  "execution": "not-run", "certificate_replay": "not-run", "translation_validation": "not-run"}
+        output = "".join(f"{i}\n" for i in range(256))
+        row = {"argv": ["gilt", *case.command.split()], "exit": 0, "stdout": json.dumps(report),
+               "stderr": "", "manifest": report, "digests": {"program": digest},
+               "results": {"native": output}, "unchanged": True}
+        refusal = {"status": "failed", "executables_validated": False, "certificate_replay": "not-run",
+                   "execution": "not-run", "translation_validation": "not-run",
+                   "source_proof": {"status": "failed", "functions": [], "baseline_sha256": report["baseline_sha256"],
+                                    "source_sha256": hashlib.sha256(reject.files["identity.gilt"].encode()).hexdigest(),
+                                    "diagnostics": [{"source": "identity.gilt", "message": "contract changed",
+                                                     "start": 37, "end": 50, "expression": "(result >= x)"}]}}
+        failed = {"argv": row["argv"], "exit": 1, "stdout": json.dumps(refusal), "stderr": "", "unchanged": True}
+        self.assertFalse(comparison.installed_workflows.matches([row], [reject, case]))
+        for change in ({}, {"results": {"native": output[:-4]}}, {"digests": {}},
+                       {"stdout": "{}"}, {"argv": row["argv"][:-1]}):
+            audit = comparison.audit({}, {entry: {"installed": [failed, row | change]}})
+            inventory = audit["inventory"]["standalone"]
+            self.assertEqual(inventory[entry], "failing" if change else "passing")
+            self.assertEqual(inventory[entry.replace("direct", "c")], "untested")
+
     def test_protected_timeout_rejections_reach_the_pairing_diagnostic(self):
         report = comparison.audit({})
         for timeout, missing, supplied in (
@@ -175,8 +413,52 @@ class Coverage(unittest.TestCase):
                           "check FILE --json (domains)", "check FILE --json (project)"):
                 self.assertEqual(gate["production"][entry], "untested")
             self.assertEqual(gate["rejections"]["unsupported exhaustive domain"], "untested")
-        for entry in ("check FILE (arithmetic budget exhausted)", "check FILE (unsupported i8)"):
+        for entry in ("check FILE (arithmetic budget exhausted)", "check FILE (i8 and invalid i7)"):
             self.assertEqual(report["blocking"]["shell_retirement"]["standalone"][entry], "untested")
+
+    def test_signed_identity_requires_both_observations(self):
+        entry = "check FILE (i8 and invalid i7)"
+        rows = [
+            {"argv": ["gilt", "check", "signed.gilt"], "exit": 0, "stderr": "",
+             "stdout": "f: verified (256 admitted inputs / 256 total)\npassed; 0 tests passed\n"},
+            {"argv": ["gilt", "check", "invalid.gilt"], "exit": 2, "stdout": "",
+             "stderr": "gilt: invalid.gilt: invalid parameter type at bytes 7..9: i7\n"},
+        ]
+        for observations, status in [(rows, "passing"), (rows[:1], "failing"),
+                                     ([rows[0] | {"stdout": ""}, rows[1]], "failing"),
+                                     ([rows[0], rows[1] | {"exit": 0}], "failing")]:
+            report = comparison.audit({}, {entry: {"installed": observations}})
+            self.assertEqual(report["inventory"]["standalone"][entry], status)
+            self.assertNotIn("standalone", report["blocking"]["default_promotion"])
+
+    def test_interruption_needs_signal_and_unchanged_files(self):
+        entry = "interrupted publication"
+        row = {"argv": ["gilt", "build", "identity.gilt", "--baseline", "trusted.gilt",
+                        "--target", "native", "--target", "web", "--out", "app"],
+               "exit": -15, "stdout": "", "stderr": "", "unchanged": True, "web_started": True}
+        for change in ({}, {"exit": 2}, {"unchanged": False}, {"web_started": False}):
+            report = comparison.audit({}, {entry: {"installed": [row | change]}})
+            self.assertEqual(report["inventory"]["standalone"][entry], "failing" if change else "passing")
+
+    def test_selected_stream_needs_both_compilers_and_unchanged_retry_state(self):
+        entry = "test [PATH] --exact ID --list --show-output --jsonl"
+        args = "test . --exact tests/a.gilt::one --list --show-output --jsonl".split()
+        events = [
+            {"event": "result", "schema_version": 2, "result": {
+                "status": "listed", "phase": "test", "id": "tests/a.gilt::one"}},
+            {"event": "result", "schema_version": 2, "result": {
+                "status": "counted", "phase": "selection", "id": "test", "selected": 1,
+                "filtered": 1, "detail": "1 selected, 1 filtered out"}},
+            {"event": "summary", "schema_version": 2, "command": "test", "exit": 0,
+             "status": "passed", "rerun": ["gilt", *args]},
+        ]
+        row = {"argv": ["gilt", *args], "exit": 0, "stdout": "\n".join(map(json.dumps, events)),
+               "stderr": "", "retry": None}
+        for installed in ([row], [], [row | {"retry": []}], [row | {"stdout": json.dumps(events)}]):
+            report = comparison.audit({}, {entry: {"production": [row], "installed": installed}})
+            for gaps in report["blocking"].values():
+                self.assertEqual(entry in gaps["production"], installed != [row])
+                self.assertEqual(gaps["production"][entry.removesuffix(" --jsonl")], "untested")
 
     def test_driver_workflows_require_separate_evidence(self):
         report = comparison.audit({})
@@ -220,12 +502,10 @@ class Coverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             tool = root / "fixture"
-            tool.write_text(f"""#!{sys.executable}
-import json, sys
-code, result = {comparison.CHECKS!r}[" ".join(sys.argv[1:])]
-print(json.dumps(result))
-sys.exit(code)
-""")
+            commands = "".join(
+                f"{shlex.quote(command)}) printf '%s\\n' {shlex.quote(json.dumps(result))}; exit {code};;\n"
+                for command, (code, result) in comparison.CHECKS.items())
+            tool.write_text('#!/bin/sh\ncase "$*" in\n' + commands + '*) exit 2;;\nesac\n')
             tool.chmod(0o700)
             digest = hashlib.sha256(tool.read_bytes()).hexdigest()
             for gate in ("", "shell_retirement", "default_promotion"):
@@ -238,7 +518,9 @@ sys.exit(code)
                 self.assertEqual(result.returncode, int(bool(gate)), result.stderr)
                 report = json.loads(output.read_text())
                 self.assertEqual(report["inventory"]["production"]["check FILE --json"], "passing")
-                self.assertEqual(report["inventory"]["production"]["check FILE"], "untested")
+                self.assertEqual(report["inventory"]["production"]["check FILE"], "failing" if gate else "untested")
+                if gate:
+                    self.assertEqual(report["inventory"]["production"]["test [PATH] --jsonl"], "failing")
 
     def test_claimed_pass_without_observations_is_not_evidence(self):
         report = comparison.audit({"check boundary.gilt --json": {"status": "passing"}})
