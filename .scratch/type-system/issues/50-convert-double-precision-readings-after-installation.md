@@ -6,7 +6,7 @@
 
 **Blocked by:** 32: Prove and review double-precision readings; 33: Convert readings explicitly; 38: Verify installed sensor readings
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare installed binary64 results around 2⁵³ with independent bit patterns and verify negative zero survives precision conversion.
-- [ ] Reject nonfinite and out-of-range integer conversions and replay a bad conversion guard.
+- [x] Compare installed binary64 results around 2⁵³ with independent bit patterns and verify negative zero survives precision conversion.
+- [x] Reject nonfinite and out-of-range integer conversions and replay a bad conversion guard.
