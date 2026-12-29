@@ -1307,7 +1307,8 @@ contract for every byte. LLVM executables accept `bool`, `u8`, `u16`,
 `u32`, `u64`, `i8`, `i16`, `i32` and `i64` parameters and results
 without `requires` or `decreases`. Bodies can use calls, `if`,
 comparisons, `!`, short-circuit `&&` and `||`, checked arithmetic,
-signed negation and `convert<T>`. Tagged values are unsupported.
+signed negation and `convert<T>`. For tagged values, build a
+[shared library](#pass-tagged-values-from-c).
 
 ```sh
 echo 'fn adjust(x: i8, delta: i8) -> i16 ensures result == x + delta; { convert<i16>(x) + convert<i16>(delta) }' > adjust.gilt
@@ -1545,6 +1546,28 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 `program`, `program.c` and `build.json` in a new directory after proof and
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
+
+To publish a JavaScript module with the installed driver, put `node` on
+`PATH` and choose a new output directory:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target web --out web-app --json
+node --input-type=module <<'JS'
+import {can_transfer} from './web-app/program.mjs';
+console.log(can_transfer(10n, 0n, 10n, true));
+console.log(can_transfer(10n, 0n, 11n, true));
+JS
+```
+
+The caller prints `true` and `false`. The driver uses `gilt-js-v2` for
+arguments and return values. Use a Boolean for `bool`, a Number for `u8`
+or `u16` and a BigInt for `u64`. The aliases `byte`, `uint8`, `uint16`
+and `uint64` follow the same rules. The installed driver accepts `Option`
+and `Result` pairs with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
+The driver proves the source and runs the module's named examples in Node
+before publishing `program.mjs` and `build.json` together. The report
+records startup separately. The caller above runs after publication, so
+`execution` and `translation_validation` remain `not-run`.
 
 On Linux x86-64, use `--backend direct` to build without a C compiler or
 linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
@@ -3230,7 +3253,7 @@ retains no pointers and leaves the output unchanged on error.
 
 ## Pass tagged values from C
 
-The production compiler supports tagged identity functions in Linux x86-64
+The direct backend supports tagged identity functions in Linux x86-64
 objects, static archives and shared libraries. The body must return its
 single `Option` or `Result` argument unchanged. Omit `requires`.
 
@@ -3249,7 +3272,7 @@ signed values and zero-extend unsigned values to 64 bits. For example,
 `Result<i8, u8>` accepts `UINT64_MAX` for `Ok(-1)` and 255 for `Err(255)`.
 Swapping the tags makes both inputs invalid.
 Pass a pointer to a writable, caller-owned struct. The function retains
-no pointer. Success returns `GILT_V1_OK` and copies all 16 bytes. A null
+no pointer. Success returns `GILT_V1_OK` and writes all 16 bytes. A null
 pointer or invalid field returns `GILT_V1_INVALID_ARGUMENT` and leaves
 the output unchanged.
 
@@ -3274,6 +3297,21 @@ cc -Imaybe-lib maybe.c maybe-lib/program.o -o maybe
 
 Exit status 0 confirms that the call preserved `Ok(-1)` and rejected the
 same bits as an unsigned byte without overwriting the first result.
+
+On Linux x86-64, Clang 15 or newer can build the same example as an LLVM
+shared library. Reuse the C caller above:
+
+```sh
+gilt build maybe.gilt --baseline maybe.json --backend llvm --emit sharedlib --out maybe-llvm
+cc -Imaybe-llvm maybe.c maybe-llvm/libprogram.so -o maybe-shared
+./maybe-shared
+```
+
+The LLVM library also accepts a `match` on the single argument. Each arm
+must return a constructor with a bound payload, a literal or no payload.
+For example, `match x { Ok(n) => Err(n), Err(b) => Ok(b) }` changes
+`Result<i8, u8>` to `Result<u8, i8>` and preserves the payload bits.
+Omit `requires` and `decreases`.
 
 ## Link a rebuilt compiler's object
 
