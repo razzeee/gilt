@@ -6,7 +6,7 @@
 
 **Blocked by:** 14: Run search through the browser event loop; 15: Run concurrent native search
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run documented native and browser examples and check editor diagnostics, advertised compiler subsets and refusal before publication.
-- [ ] Compare validated modes in Split for throughput, cancellation latency, queue depth and retained memory. Separate proof, bounded exploration and host observations.
+- [x] Run documented native and browser examples and check editor diagnostics, advertised compiler subsets and refusal before publication.
+- [x] Compare validated modes in Split for throughput, cancellation latency, queue depth and retained memory. Separate proof, bounded exploration and host observations.
