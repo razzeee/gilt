@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,24 @@ from compiler_version import reference_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_identifiers(help_report, check, modules):
+    observed = {
+        "edition": help_report["defaults"]["edition"],
+        "legacy_file_schema": help_report["legacy_file_schema"],
+        "schema_version": check["schema_version"],
+        "abis": sorted((a["target"], a["abi"]) for a in modules["artifacts"]),
+    }
+    expected = {
+        "edition": 1,
+        "legacy_file_schema": 1,
+        "schema_version": 2,
+        "abis": [("wasm", "gilt-wasm-v1"), ("web", "gilt-js-v2")],
+    }
+    for key, value in expected.items():
+        if observed[key] != value:
+            raise ValueError(f"{key}: expected {value}, got {observed[key]}")
 
 
 class ReferenceVersion(unittest.TestCase):
@@ -22,8 +41,17 @@ class ReferenceVersion(unittest.TestCase):
                 env = dict(os.environ, SOURCE_DATE_EPOCH=epoch, CARGO_BUILD_BUILD_DIR=str(target))
                 subprocess.run(["cargo", "build", "--locked", "--bin", "gilt", "--target-dir", target],
                                cwd=ROOT, env=env, check=True)
-                output = subprocess.check_output([target / "debug/gilt", "--version"], cwd=work)
-                self.assertEqual(output, expected)
+
+                def gilt(*args):
+                    return subprocess.check_output([target / "debug/gilt", *args], cwd=work)
+
+                self.assertEqual(gilt("--version"), expected)
+                (Path(work) / "id.gilt").write_text("fn id(x: u8) -> u8 { x }\n")
+                check_identifiers(
+                    json.loads(gilt("help", "--json")),
+                    json.loads(gilt("--cli-version", "2", "check", "id.gilt", "--json")),
+                    json.loads(gilt("runtime", "id.gilt", "--emit", "module", "--out", "modules")),
+                )
 
 
 if __name__ == "__main__":
