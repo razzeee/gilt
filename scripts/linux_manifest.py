@@ -7,7 +7,6 @@ import re
 import stat
 import subprocess
 import tarfile
-import tomllib
 
 
 BOOTSTRAP_FILES = """
@@ -81,14 +80,16 @@ def cargo_features(host):
 
 
 def manifest_fields(archive, root):
-    package = tomllib.loads(Path("Cargo.toml").read_text())["package"]
+    from compiler_version import reference_version
+
+    version = reference_version(Path.cwd())
     host = re.search(r"^host: (\S+)", output("rustc", "-vV"), re.M)[1]
-    name = f"gilt-{package['version']}-{host}"
-    if package["name"] != "gilt" or archive.name != name + ".tar.gz" or root.name != name:
+    name = f"gilt-{version}-{host}"
+    if archive.name != name + ".tar.gz" or root.name != name:
         raise SystemExit(f"{archive.name}: expected package {name}")
     return {
-        "name": package["name"],
-        "version": package["version"],
+        "name": "gilt",
+        "version": version,
         "host": host,
         "revision": output("git", "rev-parse", "HEAD"),
         "rustc": output("rustc", "--version"),
@@ -246,4 +247,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, KeyError) as error:
+        raise SystemExit(str(error))

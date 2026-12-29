@@ -12,15 +12,16 @@ import tomllib
 
 import linux_manifest
 import linux_notices
+from compiler_version import reference_version
 from linux_manifest import digest, output
 
 
 HOST = "x86_64-unknown-linux-gnu"
 COMPILER = Path(__file__).with_name("compiler-sources.txt")
 REQUIRED = {
-    "Cargo.toml", "Cargo.lock", "build.rs", "LICENSE", "skills/gilt/SKILL.md",
+    "VERSION", "Cargo.toml", "Cargo.lock", "build.rs", "LICENSE", "skills/gilt/SKILL.md",
     "examples/unions.gilt", "scripts/package-linux.sh", "scripts/verify_linux.py",
-    "scripts/linux_manifest.py", "scripts/linux_notices.py",
+    "scripts/linux_manifest.py", "scripts/linux_notices.py", "scripts/compiler_version.py",
 }
 
 
@@ -60,8 +61,7 @@ def project(root, revision):
 
 
 def package(archive, manifest, root):
-    package = tomllib.loads((root / "Cargo.toml").read_text())["package"]
-    version = package["version"]
+    version = reference_version(root)
     name = f"gilt-{version}-{HOST}"
     if archive.name != name + ".tar.gz" or f"host: {HOST}" not in output("rustc", "-vV").splitlines():
         raise ValueError(f"expected {name}.tar.gz on {HOST}")
