@@ -1503,9 +1503,14 @@ program {
                             write(first[left[n]]); emit(32); write(last[right[n]-1]);
                             write(" expected `");
                             let side = 0;
-                            while side < 2 {
+                            let hint = 1;
+                            while side < 2+hint {
                                 let kind = want[n];
-                                if side { write("`, found `"); kind = t; }
+                                if side == 1 { write("`, found `"); kind = t; }
+                                if side == 2 { write("`; use `convert<"); }
+                                if kind != small && kind != short && kind != wide && (kind < 16 || kind > 20) {
+                                    hint = 0;
+                                }
                                 if kind == 0 { write("int"); }
                                 if kind > 0 && kind < 4 { write("Option<"); }
                                 if kind >= 4 && kind < 16 { write("Result<"); }
@@ -1532,7 +1537,16 @@ program {
                                 if kind > 0 && kind < 4 { write(">"); }
                                 side = side+1;
                             }
-                            print("`");
+                            if hint {
+                                write(">(value)` for values in ");
+                                let dest = want[n];
+                                let limit = maximum;
+                                if dest == small { limit = 255; }
+                                if dest == short { limit = 65535; }
+                                if dest <= 20 { limit = cap[dest]; }
+                                if dest < 20 { write("-"); write(limit+1); } else { write("0"); }
+                                write("..="); print(limit);
+                            } else { print("`"); }
                         }
                         assert(matches);
                     }

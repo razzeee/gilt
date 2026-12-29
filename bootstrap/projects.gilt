@@ -479,7 +479,7 @@ program {
                 } else { problem = 8; }
             }
             if arg_is(1,"first") || arg_is(1,"loaded") {
-                if ok { print("run valid 1 0 project utf8 $0"); } else {
+                if ok { print("run valid 3 0 project source-utf8 $0"); } else {
                     if arg_is(2,"1") {
                         if arg_is(1,"first") { problem = 9; }
                         else { if test {
@@ -501,7 +501,14 @@ program {
                 }
             }
             if candidate_text || arg_is(1,"recordedSource") || arg_is(1,"pinnedSource") {
-                if ok { print("run scanned 1 0 scan $0 0 0"); } else { problem = 8; }
+                if ok { print("run scanned 1 0 scan $0 0 0"); } else {
+                    let malformed = 0;
+                    if candidate_text && arg_is(2,"2") { lines(15) { malformed = 1; } }
+                    if malformed {
+                        if mode { print("run malformed 1 0 project utf8-diagnostic $3 $0"); }
+                        else { print("run malformed 1 0 project utf8-context $3 $0"); }
+                    } else { problem = 8; }
+                }
             }
             if exhaustive == 0 && (arg_is(1,"scanned") || arg_is(1,"tokens")) {
                 if ok == 0 { problem = 8; } else {
@@ -541,7 +548,8 @@ program {
                 emit(10);
             }
             if arg_is(1,"types") { write("run checked 3 0 pure $2 $1 tests 0 "); print(budgets[0]); }
-            let failed = arg_is(1,"located");
+            let encoding = arg_is(1,"malformed");
+            let failed = arg_is(1,"located") || encoding;
             if arg_is(1,"checked") || failed {
                 if ok && verify && failed == 0 {
                     print("append lint");
@@ -554,7 +562,8 @@ program {
                 } else { if ok {
                     if failed {
                         print("append more 1");
-                        if mode { print("failed"); } else { print("failed context"); }
+                        if encoding { write("utf8"); } else { write("failed"); }
+                        if mode { emit(10); } else { print(" context"); }
                     } else { print("append more"); print("passed"); }
                     lines(12) {
                         let i = 0;
@@ -567,7 +576,7 @@ program {
                             while i < length { emit(byte(i)); i = i+1; }
                             emit(10);
                         }
-                        if verify {
+                        if verify && encoding == 0 {
                             let part = 0;
                             while part < 3 {
                                 if part == 0 { print("phase lint blocked"); }
