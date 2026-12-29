@@ -53,8 +53,14 @@ static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U c
     if(!http_destination_allowed(args[index])) return (HttpResult){.t_invalid_data=1};
     if(body>capacity || connect_ms>LONG_MAX) return (HttpResult){.t_size_limit=1};
     if(!connect_ms || !remaining_ns(end)) return (HttpResult){.t_timeout=1};
+    IoCost cost={1,1,0};
+    if(__builtin_add_overflow(body,headers,&cost.bytes) || !reserve_io(cost))
+        return (HttpResult){.t_size_limit=1};
     HttpRequest request={.data=data,.body=body,.headers=headers};
-    if(curl_global_init(CURL_GLOBAL_DEFAULT)) return (HttpResult){.t_host_error=1};
+    if(curl_global_init(CURL_GLOBAL_DEFAULT)) {
+        release_io(cost);
+        return (HttpResult){.t_host_error=1};
+    }
     CURL *curl=curl_easy_init();
     HttpResult *r=&request.result;
     if(!curl ||
@@ -91,6 +97,7 @@ static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U c
     }
     if(curl) curl_easy_cleanup(curl);
     curl_global_cleanup();
+    release_io(cost);
     if(!remaining_ns(end)) return (HttpResult){.t_timeout=1,.t_count=r->t_count,.t_status=r->t_status};
     return *r;
 }
