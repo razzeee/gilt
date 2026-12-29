@@ -220,6 +220,32 @@ operation preserves every entry, length and capacity. The item limit, byte
 budget, growth costs and slice rules match lists. A move transfers the limit
 and requires the same record and key field at the destination.
 
+### Running the inventory
+
+```sh
+gilt runtime examples/inventory.gilt --backend c --out stock
+./stock/program 5 add 10 0 add 2 7 decrease 2 8 lookup 10 0 remove 2 0
+```
+
+Pass the request count, then triples of operation, numeric SKU and unsigned
+amount. Use zero for the unused amount in `lookup` and `remove`. `add` accepts
+a new SKU with 0 to 255 units. `increase` and `decrease` adjust an existing
+count within that range. The map holds three SKUs.
+
+Each line gives the result, retained slot count and all `sku:count` pairs:
+
+```text
+added 1 10:0
+added 2 2:7 10:0
+underflow 2 2:7 10:0
+0 2 2:7 10:0
+removed 2 10:0
+```
+
+The rejected decrease leaves both entries intact. Removal frees a slot for
+reuse. These are native C runtime checks. The proof below covers a separate,
+smaller policy.
+
 ### Proving a two-item inventory policy
 
 ```sh
