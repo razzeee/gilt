@@ -1,6 +1,24 @@
 use std::{fs, path::Path, process::Command};
 
 #[test]
+fn build_cache_key_does_not_enable_llvm_integers() {
+    let proof = gilt::symbolic::prove_build(
+        "fn widen(n: u16) -> u64 { convert<u64>(n) }",
+        "{}",
+        "unused",
+        gilt::symbolic::BuildOptions {
+            cache_key: "native:llvm:None:None:example",
+            native_c: false,
+        },
+    );
+    assert_eq!(proof.report.diagnostics[0].code, "unsupported");
+    assert_eq!(
+        proof.report.diagnostics[0].message,
+        "code generation does not support `u16`"
+    );
+}
+
+#[test]
 #[ignore = "requires Z3, GCC and Clang"]
 fn transfer_release_builds_preserve_balances_and_reject_a_faulty_debit() {
     use sha2::{Digest, Sha256};
@@ -184,14 +202,26 @@ fn packet_and_temperature_match_every_input_at_both_optimization_levels() {
         ])
     };
     let app = dir.join("app");
-    let faulty = build(&source.replace("if n <= 255 { convert", "if true { convert"));
-    assert_eq!(faulty.status.code(), Some(1), "{faulty:?}");
-    let report: serde_json::Value = serde_json::from_slice(&faulty.stdout).unwrap();
-    assert_eq!(
-        report["functions"][0]["counterexample_replayed"], true,
-        "{report}"
-    );
-    assert!(!app.exists());
+    for (name, candidate) in [
+        (
+            "packet",
+            source.replace("if n <= 255 { convert", "if true { convert"),
+        ),
+        ("adjust", source.replace("> 127 { -129 }", "> 127 { -128 }")),
+    ] {
+        let faulty = build(&candidate);
+        assert_eq!(faulty.status.code(), Some(1), "{faulty:?}");
+        let report: serde_json::Value = serde_json::from_slice(&faulty.stdout).unwrap();
+        assert!(
+            report["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == name && f["counterexample_replayed"] == true),
+            "{report}"
+        );
+        assert!(!app.exists());
+    }
     let good = build(&source);
     assert!(good.status.success(), "{good:?}");
     compile(&app, "O0");
@@ -242,7 +272,8 @@ fn integer_calls_and_evaluated_traps_at_both_optimization_levels() {
          fn packet(n: u16) -> u8 { convert<u8>(n) }
          fn fits(x: i8) -> bool { x <= 0 || small(x - 1) >= 0 }
          fn lower(x: i8) -> i8 { (x - 1) + 1 }
-         fn square(n: u64) -> u64 { n * n }",
+         fn square(n: u64) -> u64 { n * n }
+         fn widen_packet(n: u16) -> i64 { convert<i64>(packet(n)) }",
     )
     .unwrap();
     gilt::engine::validate(&mut program).unwrap();
@@ -276,6 +307,7 @@ fn integer_calls_and_evaluated_traps_at_both_optimization_levels() {
             "0\n-9223372036854775808\n9223372036854775807\n",
         );
         check("15 255 16 -128 16 127 17 127", 0, "255\n1\n1\n127\n");
+        check("19 0 19 128 19 255", 0, "0\n128\n255\n");
         for trap in [
             "4 -32769",
             "4 32768",
@@ -291,6 +323,7 @@ fn integer_calls_and_evaluated_traps_at_both_optimization_levels() {
             "15 256",
             "17 -128",
             "18 18446744073709551615",
+            "19 256",
         ] {
             check(&format!("1 -1\n{trap}\n1 1"), 3, "-1\n");
         }

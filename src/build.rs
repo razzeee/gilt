@@ -605,18 +605,20 @@ pub(crate) fn execute(
         contracts = &verification;
         reviewed_schemas = Some(review.json_schemas);
     }
-    let proof = symbolic::prove_build(
+    let target = match (targets.as_slice(), backend, library) {
+        (["native"], "c", _) => symbolic::BuildTarget::NativeC,
+        (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
+        _ => symbolic::BuildTarget::Other,
+    };
+    let proof = symbolic::prove_build_for(
         lowered,
         contracts,
         &solver,
-        symbolic::BuildOptions {
-            native_c: targets == ["native"] && backend == "c",
-            native_llvm: targets == ["native"] && backend == "llvm" && library.is_none(),
-            cache_key: &format!(
-                "{selection}:{backend}:{library:?}:{validation:?}:{}",
-                baseline::hash(&protected)
-            ),
-        },
+        &format!(
+            "{selection}:{backend}:{library:?}:{validation:?}:{}",
+            baseline::hash(&protected)
+        ),
+        target,
     );
     proof_result(lowered, &proof.report);
     let mut report = serde_json::json!({
