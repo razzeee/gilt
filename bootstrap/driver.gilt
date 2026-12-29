@@ -789,6 +789,7 @@ program {
                         }
                         n = n+1;
                     }
+                    if unresolved && n != row { problem = 6; }
                 }
                 n = 0;
                 lines(21) {

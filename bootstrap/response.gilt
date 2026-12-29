@@ -27,12 +27,16 @@ program {
     if arg_is(1,"version") {
         let valid = 0;
         lines(2) {
-            if valid == 0 && length > 11 && byte(0) == 90 && byte(1) == 51 && byte(2) == 32 &&
-                byte(3) == 118 && byte(4) == 101 && byte(5) == 114 && byte(6) == 115 &&
-                byte(7) == 105 && byte(8) == 111 && byte(9) == 110 && byte(10) == 32 {
+            let i = 0;
+            while i < length && byte(i) == 32 { i = i+1; }
+            let end = length;
+            while end > i && byte(end-1) == 32 { end = end-1; }
+            if valid == 0 && end > i+11 && byte(i) == 90 && byte(i+1) == 51 && byte(i+2) == 32 &&
+                byte(i+3) == 118 && byte(i+4) == 101 && byte(i+5) == 114 && byte(i+6) == 115 &&
+                byte(i+7) == 105 && byte(i+8) == 111 && byte(i+9) == 110 && byte(i+10) == 32 {
                 valid = 1;
-                let i = 11;
-                while i < length {
+                i = i+11;
+                while i < end {
                     if byte(i) < 32 || byte(i) >= 127 { valid = 2; }
                     i = i+1;
                 }
@@ -87,7 +91,10 @@ program {
         lines(4) {
             version = 1;
             let i = 0;
-            while i < length {
+            while i < length && byte(i) == 32 { i = i+1; }
+            let end = length;
+            while end > i && byte(end-1) == 32 { end = end-1; }
+            while i < end {
                 assert(byte(i) >= 32 && byte(i) < 127);
                 if byte(i) == 34 || byte(i) == 92 { emit(92); }
                 emit(byte(i)); i = i+1;

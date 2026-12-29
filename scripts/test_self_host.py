@@ -3353,11 +3353,11 @@ test uint64 {boolean(byte(2)<3)}"""
     def test_inline_proof_requires_solver_version(self):
         self.source.write_text("fn keep(x:u8)->u8 {x}")
         solver = self.work / "solver"
-        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo bad; exit "$VERSION"; fi\n'
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "$VERSION"; exit "$STATUS"; fi\n'
                           'cat >/dev/null\nprintf "sat\\nunsat\\n"\n')
         solver.chmod(0o700)
-        for version in ("0", "1"):
-            env = dict(os.environ, GILT_Z3=str(solver), VERSION=version)
+        for version, status in (("bad", "0"), ("bad", "1"), ("Z3 version   ", "0")):
+            env = dict(os.environ, GILT_Z3=str(solver), VERSION=version, STATUS=status)
             for tool in (self.reference(), self.tool.with_name("gilt-driver"), self.tool):
                 args = (tool, "prove", self.source)
                 human = run(*args, env=env)
@@ -3368,6 +3368,10 @@ test uint64 {boolean(byte(2)<3)}"""
                 report = json.loads(result.stdout)
                 self.assertEqual((report["status"], report["solver_queries"]), ("failed", 0))
                 self.assertEqual(report["diagnostics"][0]["code"], "solver")
+        env = dict(os.environ, GILT_Z3=str(solver), VERSION="  Z3 version fixture  ", STATUS="0")
+        for tool in (self.reference(), self.tool.with_name("gilt-driver"), self.tool):
+            result = run(tool, "prove", self.source, "--json", env=env, check=True)
+            self.assertEqual(json.loads(result.stdout)["solver"], "Z3 version fixture")
 
     def test_inline_proof_replays_each_failure(self):
         self.source.write_text("fn first(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}\n"
@@ -3504,6 +3508,31 @@ test uint64 {boolean(byte(2)<3)}"""
         self.assertIn("pidfd_open", error["message"])
         self.assertIn("hash", error["message"])
 
+    def test_proof_kills_timed_out_model_solver(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}")
+        pid = self.work / "pid"
+        solver = self.work / "solver"
+        solver.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = -version ]; then echo "Z3 version test"; exit 0; fi\n'
+            'while read -r line; do\n'
+            '  if [ "$line" = "(get-value (x0))" ]; then\n'
+            '    echo $$ > "$PID"\n'
+            '    exec sleep 20\n'
+            '  fi\n'
+            'done\n'
+            'printf "sat\\nsat\\n"\n')
+        solver.chmod(0o700)
+        result = run(self.tool.with_name("gilt-driver"), "prove", self.source, "--json",
+                     env=dict(os.environ, GILT_Z3=str(solver), PID=str(pid)))
+        self.assertEqual(result.returncode, 1, result)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+        error, = json.loads(result.stdout)["diagnostics"]
+        self.assertEqual(error["code"], "proof-inconclusive")
+        self.assertIn("timeout", error["message"])
+        self.assertNotIn("counterexample", error)
+
     def test_single_file_incomplete_proof(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}")
         solver = self.work / "solver"
@@ -3533,6 +3562,8 @@ test uint64 {boolean(byte(2)<3)}"""
                 ("unexpected", "sat\nunsat", "", 0),
                 ("unexpected", "sat\nsat\ngarbage\n", "", 0),
                 ("unknown", "sat\nsat\n", "sat\nunknown\n", 0),
+                ("confirm", "sat\nsat\n", "sat\nunknown\ngarbage\n", 0),
+                ("confirm", "sat\nsat\n", "sat\nunknown\n((x0 255))\n", 0),
                 ("confirm", "sat\nsat\n", "unsat\nsat\n((x0 255))\n", 0),
                 ("confirm", "sat\nsat\n", "sat\nsat\n((x0 254))\n", 0),
                 ("confirm", "sat\nsat\n", "sat\nsat\n((x0 255))\nextra\n", 0),
@@ -3548,10 +3579,11 @@ test uint64 {boolean(byte(2)<3)}"""
                     error, = report["diagnostics"]
                     self.assertIn(reason, error["message"])
                     self.assertNotIn("counterexample", error)
+                    human = run(tool, "prove", self.source, cwd=self.work, env=broken)
+                    self.assertEqual(human.returncode, result.returncode, human)
+                    self.assertIn(reason, human.stderr)
+                    self.assertNotIn("x=255", human.stderr)
                     if failed:
-                        human = run(tool, "prove", self.source, cwd=self.work, env=broken)
-                        self.assertEqual(human.returncode, 1, human)
-                        self.assertIn(reason, human.stderr)
                         if reason != "missing":
                             self.assertEqual(error["code"], "proof-inconclusive")
                             function, = report["functions"]
