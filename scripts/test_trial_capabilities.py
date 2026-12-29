@@ -49,6 +49,17 @@ class TrialCapabilities(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, key):
                     trial.check(data)
 
+    def test_regenerated_skill_refuses_unavailable_request_variants(self):
+        with tempfile.TemporaryDirectory() as work:
+            skill = Path(work) / "SKILL.md"
+            original = trial.SKILL.read_text()
+            for request in ("gilt build --emit static", "gilt samples --json", "gilt samples keep.gilt --json"):
+                with self.subTest(request=request), patch.object(trial, "SKILL", skill):
+                    skill.write_text(original + f"\nRun `{request}`.\n")
+                    response = trial.render_guidance(trial.RESPONSE.read_text())
+                    with self.assertRaisesRegex(ValueError, "unavailable"):
+                        trial.check_guidance(self.inventory, response)
+
     def test_host_requirements_cannot_be_removed(self):
         self.inventory["host"] = "Any operating system."
         with self.assertRaisesRegex(ValueError, "host"):

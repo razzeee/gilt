@@ -17,6 +17,14 @@ PACKAGE = [sys.executable, ROOT / "scripts/package_trial.py"]
 
 
 class TrialInventory(unittest.TestCase):
+    def test_package_records_the_highest_runtime_floor_in_both_fields(self):
+        data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
+        requirements = [{"glibc_min": v, "libraries": ["libc.so.6"]} for v in ("2.38", "2.9", "2.36")]
+        fields = package_trial.runtime_fields(data, requirements)
+        self.assertEqual(fields["runtime"]["glibc_min"], "2.38")
+        self.assertEqual(fields["capabilities"], data | {"host": data["host"].replace("2.36", "2.38")})
+        self.assertIn("glibc 2.36", data["host"])
+
     def test_only_the_independent_build_can_supply_package_members(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -54,8 +62,6 @@ class TrialPackage(unittest.TestCase):
             manifest = json.loads(Path(f"{archive}.json").read_bytes())
             version = (ROOT / "VERSION").read_text().strip()
             self.assertEqual(manifest["version"], version)
-            self.assertEqual(manifest["capabilities"], json.loads(
-                (ROOT / "bootstrap/capabilities.json").read_bytes()))
             self.assertEqual(output.stat().st_mode & 0o777, 0o700)
             with tarfile.open(archive) as package:
                 package.extractall(work, filter="data")
@@ -70,6 +76,8 @@ class TrialPackage(unittest.TestCase):
                         if "Name: GLIBC_" in line and "Flags: none" in line]
             floor = max(versions, key=lambda v: list(map(int, v.split("."))))
             self.assertEqual(manifest["runtime"]["glibc_min"], floor)
+            data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
+            self.assertEqual(manifest["capabilities"], data | {"host": data["host"].replace("2.36", floor)})
             self.assertFalse((trial / "stage").exists())
             trap = work / "gilt"
             trap.write_text("#!/bin/sh\n: > called\nexit 99\n")

@@ -9,10 +9,19 @@ import tarfile
 import tempfile
 import unittest
 
-import package_trial
-
-
 HERE = Path(__file__).resolve().parent
+EXECUTABLES = set("""
+baseline compiler driver editor elf gilt gilt-driver imperative lower modular preview project projects
+pure rebuild report response rules samples scan tables
+""".split())
+DATA = set("""
+LICENSE baseline.gilt byte_classes.in compiler.gilt compiler.in driver.c driver.gilt editor.gilt elf.gilt
+examples/eligibility.gilt examples/transfer.contracts.json examples/transfer.gilt identifier.gilt
+imperative.gilt integer.gilt lexer.gilt lower.gilt modular.gilt native_io.c operator.gilt operator_pairs.in
+precedence.gilt precedence.in preview.gilt project.gilt projects.gilt punctuation.gilt pure.gilt
+rebuild.gilt report.gilt response.gilt rules.gilt runtime.c samples.gilt scalar.h scalar.mjs scalar.smt2
+scan.gilt scan.in tables.gilt
+""".split())
 HOST = "x86_64-unknown-linux-gnu"
 FIRST = "2026.12.0-alpha.1"
 SECOND = "2026.12.0-alpha.2"
@@ -41,7 +50,7 @@ class TrialInstall(unittest.TestCase):
     def package(self, version, *, minimum="2.17", extra=None, size=None, passed=7):
         root = self.home / f"gilt-{version}-{HOST}"
         (root / "examples").mkdir(parents=True)
-        for name in package_trial.FILES:
+        for name in EXECUTABLES | DATA:
             (root / name).write_bytes(b"fixture")
         for name in ("LICENSE", "examples/transfer.gilt"):
             (root / name).write_bytes((HERE.parent / name).read_bytes())
@@ -61,7 +70,7 @@ esac
                 if path.is_dir():
                     entries[name] = dict(type="directory", mode=0o755, size=0)
                 else:
-                    mode = 0o755 if name in package_trial.TOOLS else 0o644
+                    mode = 0o755 if name in EXECUTABLES else 0o644
                     entries[name] = dict(type="file", mode=mode, size=path.stat().st_size,
                                          sha256=sha(path))
                 path.chmod(entries[name]["mode"])
@@ -131,6 +140,13 @@ esac
         self.assertFalse(installed.parent.exists())
         self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
         self.assertEqual(list(map(sha, protected)), before)
+
+    def test_hard_linked_trial_launcher_blocks_activation(self):
+        command = self.package(FIRST)
+        installed = Path(self.invoke(command))
+        self.invoke(command, "--activate")
+        (self.home / "external").hardlink_to(installed.parent / ".gilt-run")
+        self.invoke(command, "--activate", error="unexpected installed entry")
 
     def test_bad_upgrade_keeps_previous_selection(self):
         first = self.package(FIRST)

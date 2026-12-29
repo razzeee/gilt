@@ -8,6 +8,7 @@ import compare_installed
 import installed_coverage
 import installed_workflows
 from compiler_version import read_version
+from trial_inputs import host_description
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,9 +145,14 @@ def check_guidance(data, response):
     if response != render_guidance(response):
         raise ValueError("stale standalone version or skill: review and run with --write-guide")
     commands = {request.split()[0] for request in data["operations"]}
-    for command in re.findall(r"(?:^|`)gilt ([^\s`]+)", SKILL.read_text(), re.M):
-        if command not in commands:
-            raise ValueError(f"unavailable standalone skill command: {command}")
+    reviewed = {
+        "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
+        "test FILE", "check FILE --edition 1", "test PATH", "verify",
+        "prove FILE --baseline TRUSTED.json", "build --list-targets",
+    }
+    for request in re.findall(r"(?:^[ \t]*|`)gilt ([^`\n]+)", SKILL.read_text(), re.M):
+        if request.split()[0] not in commands or request not in reviewed:
+            raise ValueError(f"unavailable standalone skill command: {request}")
 
 
 def check_operations(data):
@@ -370,8 +376,7 @@ def check_unsupported(data):
 
 
 def check_constraints(data):
-    host = ("GNU/Linux x86-64, glibc 2.36 or later, /proc/self/exe and /proc/self/fd. "
-            "Solver and hash timeouts need pidfd_open.")
+    host = host_description("2.36")
     if data["host"] != host:
         raise ValueError(f"expected host: {host}")
     constraints = {

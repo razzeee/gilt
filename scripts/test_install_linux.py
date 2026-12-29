@@ -107,6 +107,14 @@ esac
         return subprocess.run(self.command(*options, prefix=prefix), env=self.env,
                               capture_output=True, text=True)
 
+    def test_reference_activation_preserves_existing_hard_links(self):
+        self.package()
+        self.assertEqual(self.verify().returncode, 0)
+        for name in ("gilt", ".gilt-run"):
+            (self.root / name).hardlink_to(self.destination / name)
+            result = self.verify("--activate")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def reject(self, reason, prefix=None, **options):
         self.package(**options)
         result = self.verify(prefix=prefix)

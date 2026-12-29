@@ -14,11 +14,21 @@ import check_trial_capabilities as capabilities
 from compiler_version import read_version
 from linux_manifest import ABSOLUTE_PATH, BOOTSTRAP_FILES, check_archive, digest, output, reject_path, runtime
 from trial_stages import HOST
-from trial_inputs import EXTRAS, INPUTS, TOOLS
+from trial_inputs import EXTRAS, INPUTS, TOOLS, host_description
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = TOOLS | EXTRAS | (set(BOOTSTRAP_FILES) - {"native_strings.c", "native_strings.h"})
+
+
+def runtime_fields(data, requirements):
+    floor = max((item["glibc_min"] for item in requirements),
+                key=lambda v: tuple(map(int, v.split("."))))
+    return {
+        "capabilities": data | {"host": host_description(floor)},
+        "runtime": {"glibc_min": floor,
+                    "libraries": sorted({lib for item in requirements for lib in item["libraries"]})},
+    }
 
 
 def build(work, root):
@@ -48,13 +58,9 @@ def build(work, root):
     if output(root / "gilt", "--version") != f"gilt {version}":
         raise ValueError("gilt --version differs from VERSION")
     requirements = [runtime(root / name, HOST) for name in sorted(TOOLS)]
-    floor = max((item["glibc_min"] for item in requirements),
-                key=lambda v: tuple(map(int, v.split("."))))
     return {
         "name": "gilt", "version": version, "host": HOST, "revision": revision,
-        "route": "c", "inputs": inputs, "capabilities": data,
-        "runtime": {"glibc_min": floor,
-                    "libraries": sorted({lib for item in requirements for lib in item["libraries"]})},
+        "route": "c", "inputs": inputs, **runtime_fields(data, requirements),
         "toolchain": {tool: output(tool, "--version").splitlines()[0]
                       for tool in ("gcc", "as", "ld")}
                      | {"z3": output(env["GILT_Z3"], "--version")},

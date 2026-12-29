@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from linux_manifest import check_archive, digest
-from trial_inputs import EXTRAS, INPUTS, TOOLS
+from trial_inputs import EXTRAS, INPUTS, TOOLS, host_description
 from trial_stages import HOST, installation_digest
 
 
@@ -29,6 +29,10 @@ def validate(trial):
         path = ROOT / name
         if not stat.S_ISREG(path.lstat().st_mode) or digest(path) != manifest["inputs"][name]:
             raise ValueError(f"{name}: trial input mismatch")
+    data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
+    data["host"] = host_description(manifest["runtime"]["glibc_min"])
+    if manifest["capabilities"] != data:
+        raise ValueError("trial capabilities differ from inputs or runtime floor")
     check_archive(trial, Path(trial.name.removesuffix(".tar.gz")), manifest["entries"])
     return manifest["entries"]
 
@@ -53,25 +57,29 @@ def check_stage(stage, entries, route):
     return installation_digest(stage)
 
 
+def check_summary(command, work, env, expected, error):
+    result = subprocess.run(command, cwd=work, env=env, capture_output=True)
+    if result.returncode or result.stdout != (expected + "\n").encode() or result.stderr:
+        raise ValueError(f"{error}: expected {expected!r}, got {result}")
+
+
 def check_transfer(stage, work, env):
     source = work / "transfer.gilt"
     original = (ROOT / "examples/transfer.gilt").read_text()
     source.write_text(original)
     command = [stage / "gilt-driver", "samples", source]
-    passed = subprocess.check_output(command, cwd=work, env=env, text=True)
-    if "examples passed: 7" not in passed:
-        raise ValueError(f"{stage}: unexpected transfer results: {passed}")
+    check_summary(command, work, env, "examples passed: 7", "unexpected transfer results")
     prove = [stage / "gilt-driver", "prove", source, "--baseline", ROOT / "examples/transfer.contracts.json"]
-    proof = subprocess.check_output(prove, cwd=work, env=env, text=True)
-    if "passed: 15 solver checks" not in proof:
-        raise ValueError(f"{stage}: incomplete transfer proof: {proof}")
+    check_summary(prove, work, env, "passed: 15 solver checks", "incomplete transfer proof")
     source.write_text(original.replace("{ (sender - amount) } else { sender }\n",
                                        "{ sender } else { sender }\n", 1))
     failed = subprocess.run(command, cwd=work, env=env, text=True, capture_output=True)
-    if failed.returncode != 1 or "test permitted_transfer failed" not in failed.stderr:
+    if (failed.returncode != 1 or failed.stdout
+            or failed.stderr != f"gilt: {source}: test permitted_transfer failed at bytes 1843..1914\n"):
         raise ValueError(f"{stage}: expected a failed permitted_transfer test: {failed}")
     rejected = subprocess.run(prove, cwd=work, env=env, text=True, capture_output=True)
-    if rejected.returncode != 1 or "counterexample: debit" not in rejected.stderr:
+    if (rejected.returncode != 1 or rejected.stdout or "passed:" in rejected.stderr
+            or f"gilt: {source}: counterexample: debit at bytes 412..551:" not in rejected.stderr):
         raise ValueError(f"{stage}: expected a debit counterexample: {rejected}")
     print(f"{stage.name}: 15 solver checks and debit counterexample")
 
@@ -87,7 +95,8 @@ def rebuild(work, entries):
     env = dict(PATH=str(tools), TMPDIR=str(work), HOME=str(work), LC_ALL="C", TZ="UTC",
                SOURCE_DATE_EPOCH="0")
     seed = work / "seed"
-    subprocess.run(["sh", ROOT / "bootstrap/gilt", "bootstrap", seed], cwd=work, env=env, check=True)
+    check_summary(["sh", ROOT / "bootstrap/gilt", "bootstrap", seed], work, env,
+                  "passed: 16 solver checks", "incomplete scanner proof")
     check_stage(seed, entries, "c")
     print("gilt sha256:", entries["gilt"]["sha256"])
     for route in ("c", "direct"):
@@ -98,11 +107,9 @@ def rebuild(work, entries):
         hashes = []
         for generation in ("first", "second"):
             stage = work / generation
-            result = subprocess.check_output(
-                [previous / "gilt-driver", "rebuild", stage, "--backend", route],
-                cwd=work, env=dict(env, CC="gcc" if route == "c" else "absent"), text=True)
-            if "passed: 16 solver checks" not in result:
-                raise ValueError(f"{stage}: incomplete scanner proof")
+            check_summary([previous / "gilt-driver", "rebuild", stage, "--backend", route],
+                          work, dict(env, CC="gcc" if route == "c" else "absent"),
+                          "passed: 16 solver checks", "incomplete scanner proof")
             hashes.append(check_stage(stage, entries, route))
             previous = stage
         if hashes[0] != hashes[1]:

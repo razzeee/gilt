@@ -243,7 +243,9 @@ the entire `.tar.gz.json` manifest. Keep both files private. This check
 does not authorize distribution or verify a publisher.
 
 Read `runtime.glibc_min` in the manifest before trying the archive.
-The build host can raise the minimum above glibc 2.36. The manifest
+The build host can raise the minimum above glibc 2.36. The package records
+the highest requirement across its executables in both `runtime.glibc_min`
+and `capabilities.host`. The manifest
 lists the libraries required by the launcher and its helpers. See
 `capabilities` for kernel requirements and tools needed by each command.
 Extract the checked archive in an empty directory. Keep the files together

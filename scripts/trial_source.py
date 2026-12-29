@@ -28,10 +28,10 @@ def sources(trial):
     if set(manifest["inputs"]) != INPUTS or manifest["inputs"]["LICENSE"] != GPL3_SHA256:
         raise ValueError("unexpected trial inputs or license")
     git = ["git", "--no-replace-objects"]
-    notices = subprocess.check_output([*git, "ls-tree", "--name-only", revision], cwd=ROOT,
-                                      text=True).splitlines()
-    if any(n != "LICENSE" and n.upper().startswith(NOTICE_PREFIXES) for n in notices):
-        raise ValueError("additional notices require review")
+    notices = subprocess.check_output([*git, "ls-tree", "-rtz", "--name-only", revision], cwd=ROOT)
+    for name in os.fsdecode(notices).split("\0"):
+        if name != "LICENSE" and Path(name).name.upper().startswith(NOTICE_PREFIXES):
+            raise ValueError(f"{name}: additional notices require review")
     files = {"trial.json": raw, "REBUILD.md": (ROOT / "docs/rebuild-trial.md").read_bytes()}
     for script in ("rebuild_trial", "trial_inputs", "trial_stages", "linux_manifest"):
         name = f"scripts/{script}.py"

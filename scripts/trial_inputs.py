@@ -11,3 +11,8 @@ RUNTIME = {"runtime.c", "native_io.c", "native_strings.c", "native_strings.h"}
 INPUTS = (EXTRAS | {"VERSION", "bootstrap/capabilities.json", "skills/gilt-standalone/SKILL.md"}
           | {f"src/{name}" for name in RUNTIME}
           | {f"bootstrap/{name}" for name in BOOTSTRAP_FILES if name not in RUNTIME})
+
+
+def host_description(floor):
+    return (f"GNU/Linux x86-64, glibc {floor} or later, /proc/self/exe and /proc/self/fd. "
+            "Solver and hash timeouts need pidfd_open.")

@@ -49,7 +49,7 @@ exec {shlex.quote(str(destination.absolute() / "gilt"))} "$@"
 """.encode()
 
 
-def check_installed(destination, entries, runner, script):
+def check_installed(destination, entries, runner, script, standalone=False):
     from linux_manifest import digest
 
     if destination.is_symlink() or not destination.is_dir():
@@ -60,14 +60,14 @@ def check_installed(destination, entries, runner, script):
         mode = info.st_mode
         kind = stat.S_ISDIR if entry["type"] == "directory" else stat.S_ISREG
         if (not kind(mode) or stat.S_IMODE(mode) != entry["mode"]
-                or (stat.S_ISREG(mode) and (info.st_nlink != 1 or digest(path) != entry["sha256"]))):
+                or (stat.S_ISREG(mode) and ((standalone and info.st_nlink != 1) or digest(path) != entry["sha256"]))):
             raise ValueError(f"{path}: installed entry changed")
     directories = [destination / name for name, entry in entries.items()
                    if entry["type"] == "directory"]
     for directory in [destination, *directories]:
         for path in directory.iterdir():
             if path == runner and path.lstat().st_mode == (stat.S_IFREG | 0o700):
-                if path.lstat().st_nlink == 1 and path.read_bytes() == script:
+                if (not standalone or path.lstat().st_nlink == 1) and path.read_bytes() == script:
                     continue
             if path.relative_to(destination).as_posix() not in entries:
                 raise ValueError(f"{path}: unexpected installed entry")
@@ -91,7 +91,7 @@ def manage(args, manifest, destination, standalone):
                 raise ValueError(f"{active}: unrelated entry")
             if args.remove and active.readlink() == target:
                 raise ValueError(f"{destination}: cannot remove active version")
-        check_installed(destination, manifest["entries"], runner, script)
+        check_installed(destination, manifest["entries"], runner, script, standalone)
         with tempfile.TemporaryDirectory(dir=args.prefix) as work:
             if args.remove:
                 destination.rename(Path(work) / destination.name)
