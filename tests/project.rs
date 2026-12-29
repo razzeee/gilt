@@ -180,6 +180,112 @@ fn versioned_build_binds_required_validation_to_native_bytes() {
 }
 
 #[test]
+fn malformed_independent_examples_report_their_own_range() {
+    let d = project();
+    let dir = d.path();
+    fs::write(dir.join("expected.gilt"), b"test bad { \"\xf0\x9f").unwrap();
+    commit_review(dir);
+    for (args, exit) in [
+        ("--cli-version 2 test", 1),
+        ("verify", 2),
+        ("--cli-version 2 verify --trusted-ref HEAD", 2),
+        (
+            "--cli-version 2 verify --trusted-ref HEAD --out app --require-replay proof",
+            2,
+        ),
+    ] {
+        let report = json(dir, args, exit);
+        assert_stream(dir, args, exit, &report);
+        assert!(
+            report["results"].as_array().unwrap().iter().any(|row| {
+                row["id"] == "expected.gilt"
+                    && row["diagnostic"]["start"] == 12
+                    && row["diagnostic"]["end"] == 14
+            }),
+            "{report}"
+        );
+        if args.contains("--out") {
+            let rows = report["results"].as_array().unwrap();
+            for (phase, status) in [
+                ("certificate-replay", "blocked"),
+                ("executable-validation", "skipped"),
+            ] {
+                assert!(
+                    rows.iter()
+                        .any(|r| r["phase"] == phase && r["status"] == status),
+                    "{report}"
+                );
+            }
+            assert!(!dir.join("app").exists());
+        }
+    }
+}
+
+#[test]
+fn malformed_policies_report_the_same_range_in_each_output_format() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    fs::write(dir.join("policy.gilt"), b"\n\"\xce\xbb\xf0\x9f").unwrap();
+    let induction = "induction policy.gilt";
+    let report = json(dir, induction, 1);
+    assert_stream(dir, induction, 1, &report);
+    let history = "history policy.gilt";
+    let summary: Value = serde_json::from_str(&run(dir, "history policy.gilt --json", 1)).unwrap();
+    let stream: Value = serde_json::from_str(&run(dir, "history policy.gilt --jsonl", 1)).unwrap();
+    assert_eq!(summary, stream);
+    let row = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["phase"] == "diagnostic")
+        .unwrap();
+    for diagnostic in [&row["diagnostic"], &summary["diagnostic"]] {
+        assert_eq!(diagnostic["code"], "syntax");
+        assert_eq!(diagnostic["start"], 4);
+        assert_eq!(diagnostic["end"], 6);
+    }
+    fs::write(dir.join("ok.gilt"), "fn f() -> bool { true }").unwrap();
+    for args in [
+        induction,
+        history,
+        "runtime policy.gilt --verify",
+        "runtime ok.gilt --verify --baseline policy.gilt",
+    ] {
+        let output = run(dir, args, 1);
+        assert!(output.contains("policy.gilt:2:3"), "{output}");
+    }
+}
+
+#[test]
+fn malformed_source_blocks_required_replay_before_publication() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    fs::write(dir.join("bad.gilt"), b"fn \xff").unwrap();
+    fs::write(dir.join("review.json"), "{}").unwrap();
+    let build =
+        "build bad.gilt --baseline review.json --target web --out app --require-replay proof";
+    let report: Value = serde_json::from_str(&run(dir, build, 1)).unwrap();
+    assert_eq!(report["source_proof"]["status"], "failed");
+    assert_eq!(report["source_proof"]["diagnostics"][0]["start"], 3);
+    for field in ["certificate_replay", "execution", "translation_validation"] {
+        assert_eq!(report[field], "not-run");
+    }
+    let args = format!("--cli-version 2 {build}");
+    let report = json(dir, &args, 1);
+    assert_stream(dir, &args, 1, &report);
+    let rows = report["results"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["phase"] == "certificate-replay" && r["status"] == "blocked")
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r["diagnostic"]["start"] == 3 && r["diagnostic"]["end"] == 4)
+    );
+    assert!(!dir.join("app").exists());
+}
+
+#[test]
 fn versioned_build_reports_required_certificate_replay() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();

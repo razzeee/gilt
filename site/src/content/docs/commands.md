@@ -203,6 +203,25 @@ fn flip(x: int64) -> i64
 negates every other input safely. Replace the body with `{ -x }` and run
 the proof again to see the overflow at -9223372036854775808.
 
+## Run Unicode examples
+
+Save this as `label.gilt` and run `gilt samples label.gilt`:
+
+```gilt
+fn label(string: string, show: bool) -> string
+    ensures result == if show { string } else { "" };
+{
+    if show { string } else { "" }
+}
+
+test visible { label("温度\t😀", true) == "温度\t\u{1F600}" }
+test hidden { label("λ", false) == "" }
+```
+
+Both calls check the postcondition. They cover only the supplied inputs.
+`gilt exhaustive label.gilt` exits with status 3 because the set of possible
+strings is unbounded. Symbolic proof and compiled targets reject strings.
+
 ## Verify against a reviewed revision
 
 Start in an empty directory with Git configured. Review the generated
@@ -727,7 +746,6 @@ trusted examples when configured, and the proof of each function against
 the contract map. `verify.denyWarnings` makes lint warnings fail the run.
 A file or subdirectory selects only listed sources under that path.
 `scope` then reads `selection`. Test filters are invalid for `verify`.
-Use the Cargo build for exhaustive file tests.
 
 If Git tracks the reviewed demo, run `second/gilt verify demo --trusted-ref HEAD`
 to detect local edits to `gilt.json`, the contract map and any trusted example
@@ -1295,6 +1313,18 @@ The installed `gilt check FILE` and `gilt-driver check FILE` enumerate
 before preconditions. A larger domain or a tagged input gives an
 `inconclusive` result and a nonzero exit status.
 
+Run the same exhaustive check and the file's named examples together:
+
+```sh
+second/gilt test demo/src/main.gilt --json
+second/gilt-driver test demo/src/main.gilt --json
+```
+
+Both commands check 256 inputs and count `seven` as one passing test.
+They skip the separate trusted examples. A passing test cannot clear a
+failed or inconclusive function result. Adding a selector or `--jsonl`
+switches to project examples without exhaustive verification.
+
 Run named examples in the same project without the shell driver:
 
 ```sh
@@ -1315,7 +1345,6 @@ one input to the executable. They do not prove the generated code correct.
 
 `samples` runs the seven named examples without Z3. It checks the calls in
 the examples and reports a failed test's name and expression byte range.
-Use the production compiler for exhaustive single-file `check` and `test`.
 
 The production compiler can also run `gilt samples examples/inventory_item.gilt`.
 This example checks that `Item { count: item.count + 1, ..item }` keeps the

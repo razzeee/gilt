@@ -15,6 +15,7 @@ pub const MAX_CASES: usize = 65_536;
 pub enum Value {
     Number(BigInt),
     Bool(bool),
+    String(String),
     Tagged(Case, Option<Box<Value>>),
     Record(String, Env),
 }
@@ -23,6 +24,7 @@ impl Serialize for Value {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Bool(b) => serializer.serialize_bool(*b),
+            Self::String(s) => serializer.serialize_str(s),
             Self::Record(name, fields) => {
                 serde_json::json!({"record":name,"fields":fields}).serialize(serializer)
             }
@@ -226,6 +228,7 @@ fn infer(
             ty
         }
         Kind::Bool(_) => Type::Bool,
+        Kind::String(_) => Type::String,
         Kind::Name(name) => {
             let ty = env.get(name).copied().ok_or_else(|| {
                 Diagnostic::new("name", format!("unknown variable `{name}`"), start, end)
@@ -273,6 +276,9 @@ fn infer(
             }
             match op.as_str() {
                 "==" | "!=" => Type::Bool,
+                _ if ty == Type::String => {
+                    return Err(error(expr, "type", "strings support only == and !="));
+                }
                 "&&" | "||" if ty == Type::Bool => Type::Bool,
                 "<" | "<=" | ">" | ">=" if ty != Type::Bool => Type::Bool,
                 "+" | "-" | "*" | "/" | "%" if ty != Type::Bool => ty,
@@ -548,7 +554,8 @@ fn validate_tail(f: &Function) -> Result<(), Diagnostic> {
             "decreases needs a direct self call in one branch of the outer if",
         ));
     };
-    if f.params.iter().any(|(_, ty)| ty.tagged()) || f.returns.tagged() {
+    let restricted = |ty: Type| ty.tagged() || ty == Type::String;
+    if f.params.iter().any(|(_, ty)| restricted(*ty)) || restricted(f.returns) {
         return Err(error(
             t.call,
             "unsupported",
@@ -858,6 +865,7 @@ impl Budget {
                 checked_number(expr, -n, spec)
             }
             Kind::Bool(b) => Ok(Value::Bool(*b)),
+            Kind::String(s) => Ok(Value::String(s.clone())),
             Kind::Construct(case, payload) => {
                 let value = if let Some(inner) = payload {
                     let v = self.eval(inner, env, program, spec)?;
@@ -1151,10 +1159,14 @@ pub fn verify(program: &Program, report: &mut Report) {
             report.fail(error(
                 &function.body,
                 "verification-limit",
-                format!(
-                    "`{}` exceeds the {MAX_CASES}-input exhaustive verification limit; use `gilt prove` for symbolic verification",
-                    function.name
-                ),
+                if function.params.iter().any(|(_, ty)| *ty == Type::String) {
+                    format!("`{}` has an unbounded string input; use `gilt samples` to run concrete examples", function.name)
+                } else {
+                    format!(
+                        "`{}` exceeds the {MAX_CASES}-input exhaustive verification limit; use `gilt prove` for symbolic verification",
+                        function.name
+                    )
+                },
             ));
             continue;
         };

@@ -249,6 +249,16 @@ struct Output {
     human: bool,
 }
 impl Output {
+    fn read_source(&mut self, file: &Path, name: &str) -> Result<Option<String>> {
+        match super::read_source(file)? {
+            Ok(source) => Ok(Some(source)),
+            Err(error) => {
+                self.diagnostic(name, &error.prefix, &error.diagnostic, false);
+                Ok(None)
+            }
+        }
+    }
+
     fn event(&mut self, row: Value) {
         if self.stream {
             println!(
@@ -307,6 +317,10 @@ impl Output {
 }
 
 fn git_text(root: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8(git_bytes(root, args)?)?)
+}
+
+fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr)
@@ -314,10 +328,14 @@ fn git_text(root: &Path, args: &[&str]) -> Result<String> {
             .to_owned()
             .into());
     }
-    Ok(String::from_utf8(output.stdout)?)
+    Ok(output.stdout)
 }
 
 fn protected_text(root: &Path, path: &Path, tree: Option<&str>) -> Result<String> {
+    Ok(String::from_utf8(protected_bytes(root, path, tree)?)?)
+}
+
+fn protected_bytes(root: &Path, path: &Path, tree: Option<&str>) -> Result<Vec<u8>> {
     let file = root.join(path);
     if let Some(tree) = tree {
         if path.is_absolute()
@@ -330,13 +348,13 @@ fn protected_text(root: &Path, path: &Path, tree: Option<&str>) -> Result<String
             return Err("expected a regular, project-relative trusted input".into());
         }
         let object = format!("{tree}:./{}", path.to_str().ok_or("expected UTF-8 path")?);
-        let reviewed = git_text(root, &["cat-file", "blob", &object])?;
-        if reviewed != fs::read_to_string(file)? {
+        let reviewed = git_bytes(root, &["cat-file", "blob", &object])?;
+        if reviewed != fs::read(file)? {
             return Err(format!("trusted input changed: {}", path.display()).into());
         }
         return Ok(reviewed);
     }
-    Ok(fs::read_to_string(file)?)
+    Ok(fs::read(file)?)
 }
 
 struct Selection<'a> {
@@ -382,23 +400,16 @@ impl Selection<'_> {
 }
 
 fn trusted_examples(
-    root: &Path,
     path: &Path,
-    tree: Option<&str>,
+    text: &str,
     file: &str,
     p: &syntax::Program,
     out: &mut Output,
 ) -> Result<()> {
-    let text = protected_text(root, path, tree)?;
-    let cases = match syntax::parse_examples(&text, p) {
+    let cases = match syntax::parse_examples(text, p) {
         Ok(cases) => cases,
         Err(d) => {
-            out.diagnostic(
-                path.to_str().ok_or("expected UTF-8 path")?,
-                &text,
-                &d,
-                false,
-            );
+            out.diagnostic(path.to_str().ok_or("expected UTF-8 path")?, text, &d, false);
             if d.code == "syntax" {
                 return Err(format!("invalid trusted examples: {}", path.display()).into());
             }
@@ -443,8 +454,11 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             .filter(|p| !p.is_dir())
             .and_then(Path::to_str)
             .ok_or("expected one policy file")?;
-        let source = fs::read_to_string(file)?;
-        induction::check(file, &source, out);
+        if let Some(source) = out.read_source(Path::new(file), file)? {
+            induction::check(file, &source, out);
+        } else {
+            out.status("symbolic-induction", file, "blocked");
+        }
         return Ok(());
     }
     if cmd == "init" {
@@ -475,12 +489,36 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         out.event(json!({"phase":cmd,"id":code,"status":"explained","detail":detail}));
         return Ok(());
     }
-    let verify = cmd == "verify";
-    let protected = verify && o.has("--cli-version");
-    let test = cmd == "test" && o.has("--cli-version");
-    let protected_build = (protected && o.has("--out"))
+    let protected = cmd == "verify" && o.has("--cli-version");
+    let mut protected_build = (protected && o.has("--out"))
         .then(|| build::plan(o))
         .transpose()?;
+    let result = run_project(cmd, o, out, protected, &mut protected_build);
+    if protected_build.is_some() {
+        for (flag, phase) in [
+            ("--require-replay", "certificate-replay"),
+            ("--require-translation-validation", "executable-validation"),
+        ] {
+            out.status(
+                phase,
+                "protected",
+                if o.has(flag) { "blocked" } else { "skipped" },
+            );
+        }
+    }
+    result
+}
+
+fn run_project(
+    cmd: &str,
+    o: &Options,
+    out: &mut Output,
+    protected: bool,
+    protected_build: &mut Option<crate::build::Plan<'_>>,
+) -> Result<()> {
+    let path = o.path.as_deref();
+    let verify = cmd == "verify";
+    let test = cmd == "test" && o.has("--cli-version");
     let explicit = path.map(Path::canonicalize).transpose()?;
     let directory = explicit.as_deref().filter(|p| p.is_dir());
     let root = if let Some(dir) = directory.filter(|d| d.join("gilt.json").is_file()) {
@@ -676,7 +714,10 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     let mut reviewed = BTreeMap::new();
     for file in &files {
         let name = selection.name(file)?;
-        let source = fs::read_to_string(file)?;
+        let Some(source) = out.read_source(file, name)? else {
+            complete = false;
+            continue;
+        };
         if protected && o.has("--out") {
             let digest = baseline::hash(&source);
             out.event(json!({"phase":"reviewed-source","id":name,"status":"selected","source_sha256":digest,"trusted_tree":tree,"detail":format!("Source SHA-256: {digest}")}));
@@ -806,11 +847,22 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             }
             if let Some(path) = examples.as_ref().and_then(|paths| paths.get(name)) {
                 selection.example(file, path, false)?;
+                let text = match gilt::decode_source(protected_bytes(&root, path, tree)?) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        out.diagnostic(
+                            path.to_str().ok_or("expected UTF-8 path")?,
+                            &error.prefix,
+                            &error.diagnostic,
+                            false,
+                        );
+                        return Err(format!("invalid trusted examples: {}", path.display()).into());
+                    }
+                };
                 if protected {
-                    let text = protected_text(&root, path, tree)?;
                     independent.evaluate_file(path, &text, &p, (name, &source), o, out)?;
                 } else {
-                    trusted_examples(&root, path, tree, name, &p, out)?;
+                    trusted_examples(path, &text, name, &p, out)?;
                 }
             } else if protected || examples.is_some() {
                 out.status("missing-trusted-examples", name, "failed")
@@ -911,27 +963,17 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     if protected {
         source_examples.report("source", out);
         independent.report("independent", out);
-        if let Some(plan) = protected_build {
-            if out.exit == 0 {
-                return build::run(
-                    o,
-                    plan,
-                    &selection,
-                    Some(&contracts),
-                    Some((tree.unwrap(), &reviewed)),
-                    out,
-                );
-            }
-            for (flag, phase) in [
-                ("--require-replay", "certificate-replay"),
-                ("--require-translation-validation", "executable-validation"),
-            ] {
-                out.status(
-                    phase,
-                    "protected",
-                    if o.has(flag) { "blocked" } else { "skipped" },
-                );
-            }
+        if out.exit == 0
+            && let Some(plan) = protected_build.take()
+        {
+            return build::run(
+                o,
+                plan,
+                &selection,
+                Some(&contracts),
+                Some((tree.unwrap(), &reviewed)),
+                out,
+            );
         }
     }
     Ok(())

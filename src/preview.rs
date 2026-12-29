@@ -172,11 +172,10 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if request.bodies.is_empty() {
         return Err("preview requires --body".into());
     }
-    let report = preview(
-        request,
-        &fs::read_to_string(&args[1])?,
-        &fs::read_to_string(&args[5])?,
-    )
+    let report = match crate::read_source(args[1].as_ref())? {
+        Ok(source) => preview(request, &source, &fs::read_to_string(&args[5])?),
+        Err(error) => Err(error.diagnostic),
+    }
     .unwrap_or_else(|e| json!({"status":"invalid","diagnostics":[e]}));
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(matches!(
