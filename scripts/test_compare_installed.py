@@ -11,6 +11,72 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_project_build_rejections_preserve_output(self):
+        report = comparison.audit({})
+        shell = report["blocking"]["shell_retirement"]["standalone"]
+        for args in ("without --source", "--source DIRECTORY", "--source UNLISTED",
+                     "--source ../src/main.gilt", "--source FILE --source FILE",
+                     "--source FILE --baseline FILE", "--source FILE --trusted-ref MISSING",
+                     "SOURCE --source FILE", "SOURCE --trusted-ref REF"):
+            entry = "reject build " + args
+            self.assertEqual(shell[entry], "untested")
+            check = report["checks"][report["follow_up"]["standalone"][entry]]
+            self.assertIn("exit 2", check)
+            self.assertIn("no new or overwritten output", check)
+        entry = "build --source FILE --json (missing solver)"
+        self.assertEqual(shell[entry], "untested")
+        check = report["checks"][report["follow_up"]["standalone"][entry]]
+        for term in ("GILT_Z3", "exit 3", "incomplete", "no output directory"):
+            self.assertIn(term, check)
+
+    def test_build_deadlines_require_the_matching_check(self):
+        report = comparison.audit({})
+        promotion = report["blocking"]["default_promotion"]
+        shell = report["blocking"]["shell_retirement"]
+        replay = "--require-replay FILE --replay-timeout-ms N"
+        translation = "--require-translation-validation --translation-timeout-ms N"
+        for prefix in ("build FILE", "build FILE --target TARGET ...",
+                       "--cli-version 2 build [PATH]", "--cli-version 2 verify [PATH]"):
+            streams = ("", " --json", " --jsonl") if "[PATH]" in prefix else ("",)
+            for stream in streams:
+                for flags in (replay, translation, f"{replay} {translation}",
+                              f"--require-replay FILE {translation}", f"{replay} --require-translation-validation"):
+                    entry = f"{prefix} {flags}{stream}"
+                    self.assertEqual(promotion["production"][entry], "untested")
+                    self.assertEqual(entry in shell["production"], prefix.startswith("build FILE"))
+                for timeout in ("--translation-timeout-ms N", "--replay-timeout-ms N"):
+                    self.assertNotIn(f"{prefix} {timeout}{stream}", promotion["production"])
+                    if "--target" not in prefix:
+                        invalid = f"{prefix} {timeout}{stream}"
+                        self.assertEqual(promotion["rejections"][invalid], "untested")
+                        self.assertEqual(invalid in shell["rejections"], prefix == "build FILE")
+        for gate in (promotion, shell):
+            self.assertEqual(gate["rejections"]["timeout without required check"], "untested")
+            self.assertEqual(gate["rejections"]["baseline FILE without --out"], "untested")
+            self.assertNotIn("baseline FILE", gate["production"])
+        for option in ("", " --pin-dependencies", " --modular", " --pin-dependencies --modular"):
+            for stream in ("", " --json"):
+                self.assertEqual(promotion["production"][f"baseline FILE --out FILE{option}{stream}"], "untested")
+
+    def test_standalone_build_selections_need_separate_evidence(self):
+        shell = comparison.audit({})["blocking"]["shell_retirement"]["standalone"]
+        for source in ("SOURCE", "SOURCE --baseline SOURCE", "SOURCE --baseline JSON",
+                       "--source FILE", "--source FILE --trusted-ref REF"):
+            for route in ("", " --target native", " --target all --emit exe",
+                          " --target native --emit exe", " --emit exe"):
+                for backend in ("", " --backend c", " --backend direct"):
+                    for stream in ("", " --json"):
+                        self.assertEqual(shell[f"build {source}{route}{backend}{stream}"], "untested")
+            for route in ("web", "wasm", "web --target wasm", "all"):
+                for emit in ("", " --emit module"):
+                    for stream in ("", " --json"):
+                        self.assertEqual(shell[f"build {source} --target {route}{emit}{stream}"], "untested")
+            for route in ("native --target web", "native --target wasm", "native --target web --target wasm"):
+                self.assertEqual(shell[f"build {source} --target {route} --json"], "untested")
+        for invalid in ("SOURCE --target web --backend direct", "--source FILE --emit module",
+                        "SOURCE --target all --backend c", "SOURCE --trusted-ref REF"):
+            self.assertNotIn(f"build {invalid} --json", shell)
+
     def test_selected_project_test_matrix_is_independent_of_command_generation(self):
         shell = comparison.audit({})["blocking"]["shell_retirement"]["production"]
         for edition in ("", " --edition 1"):
@@ -35,6 +101,12 @@ class Coverage(unittest.TestCase):
             ("production", "test FILE --json", ("255", "example", "span")),
             ("production", "prove FILE --modular --json", ("contract-insufficient", "caller")),
             ("standalone", "prove SOURCE --modular --recheck SOURCE --json", ("clean", "cache")),
+            ("standalone", "build --source FILE --trusted-ref REF --json",
+             ("src/main.gilt", "parent commit", "build.json")),
+            ("standalone", "build SOURCE --target all --emit exe --backend direct --json",
+             ("native only", "build.json", "256")),
+            ("production", "build FILE --require-replay FILE --replay-timeout-ms N",
+             ("certificate", "deadline", "no publication")),
             ("production", "build FILE --target TARGET ... --require-translation-validation",
              ("second", "publish")),
             ("targets", "native staticlib direct", ("link", "256")),

@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+from itertools import combinations, product
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,12 @@ import installed_coverage
 
 
 REVISION = "3ba8704bca6c9e6160d8b2c20406d68f8b2422aa"
-BUILD = ("--target TARGET", "--out DIR", "--backend BACKEND", "--emit KIND",
-         "--require-translation-validation", "--translation-timeout-ms N",
-         "--require-replay FILE", "--replay-timeout-ms N")
+REQUIRED = tuple(" ".join(filter(None, (replay, validation)))
+                 for replay in ("", "--require-replay FILE", "--require-replay FILE --replay-timeout-ms N")
+                 for validation in ("", "--require-translation-validation",
+                                    "--require-translation-validation --translation-timeout-ms N")
+                 if replay or validation)
+BUILD = ("--target TARGET", "--out DIR", "--backend BACKEND", "--emit KIND", *REQUIRED)
 PROJECT = {
     "init [PATH]": (),
     "explain CODE": (),
@@ -55,7 +59,9 @@ COMMANDS = {
                   "--changed-since REF", "--"),
     "prove FILE": ("--baseline FILE", "--emit DIR", "--modular", "--json", "--modular --json",
                    "--baseline FILE --json", "--modular --baseline FILE", "--modular --baseline FILE --json"),
-    "baseline FILE": ("--out FILE", "--pin-dependencies", "--modular", "--json"),
+    "baseline FILE --out FILE": ("--pin-dependencies", "--modular", "--pin-dependencies --modular",
+                                 "--json", "--pin-dependencies --json", "--modular --json",
+                                 "--pin-dependencies --modular --json"),
     "preview FILE (JSON)": ("--function NAME", "--baseline FILE", "--expect SHA256",
                             "--body EXPR", "--prove", "--no-replay", "--json"),
     "contract-alternatives FILE": ("--examples FILE", "--json"),
@@ -73,7 +79,7 @@ COMMANDS = {
                         "--check FILE", "--generate FILE", "--replay FILE", "--json"),
     "build --list-targets": (),
     "build FILE": ("--baseline FILE", "--view FILE", "--target TARGET ...",
-                   "--target TARGET ... --require-translation-validation", *BUILD),
+                   *(f"--target TARGET ... {flags}" for flags in REQUIRED), *BUILD),
     "runtime FILE": ("--verify (JSON)", "--baseline FILE", "--backend c", "--backend direct",
                      "--out DIR", "--emit sharedlib", "--emit module"),
 }
@@ -92,7 +98,10 @@ REJECTIONS = (
     "wasm exe", "web or wasm with explicit backend", "unsupported target/emit/backend tuple",
     "--target both", "--view without scalar web", "file build without baseline",
     "existing output", "repeated option except repeatable targets and preview bodies",
-    "timeout without required check", "unsupported or incomplete required translation",
+    "baseline FILE without --out", "timeout without required check", "unsupported or incomplete required translation",
+    "build FILE --translation-timeout-ms N", "build FILE --replay-timeout-ms N",
+    *(f"--cli-version 2 {cmd} [PATH] --{check}-timeout-ms N{stream}"
+      for cmd, check, stream in product(("build", "verify"), ("translation", "replay"), ("", " --json", " --jsonl"))),
     "stale or invalid replay", "multi-file replay", "changed protected input",
     "protected verify without trusted ref", "protected build without output or required check",
     "protected build with compatible review", "runtime baseline without verify",
@@ -132,6 +141,16 @@ STANDALONE = {
     "reject invalid arguments": (), "reject repeated option": (),
     "reject unknown command": (), "reject runtime without output": (),
     "reject unsupported target or backend": (),
+    "reject build without --source": (),
+    "reject build SOURCE --source FILE": (),
+    "reject build SOURCE --trusted-ref REF": (),
+    "reject build --source DIRECTORY": (),
+    "reject build --source UNLISTED": (),
+    "reject build --source ../src/main.gilt": (),
+    "reject build --source FILE --source FILE": (),
+    "reject build --source FILE --baseline FILE": (),
+    "reject build --source FILE --trusted-ref MISSING": (),
+    "build --source FILE --json (missing solver)": (),
 }
 
 
@@ -149,11 +168,23 @@ def inventory():
         help_flags = ("--help", "--help --json") if name in PROJECT else ()
         commands[name] = (*flags, "--json", "--jsonl", *help_flags, *streams)
     standalone = entries(STANDALONE)
-    for source in ("SOURCE", "--source FILE"):
-        for route in ("--backend c", "--backend direct", "--target web", "--target wasm",
-                      "--target all", "--target web --target wasm"):
-            for suffix in ("", " --json"):
-                standalone[f"build {source} {route}{suffix}"] = "untested"
+    sources = ("SOURCE", "SOURCE --baseline SOURCE", "SOURCE --baseline JSON",
+               "--source FILE", "--source FILE --trusted-ref REF")
+    targets = ("native", "web", "wasm", "all")
+    for count in range(len(targets) + 1):
+        for selected in combinations(targets, count):
+            route = "".join(f" --target {target}" for target in selected)
+            for emit in ("", "exe", "module"):
+                actual = set(selected or ("native",))
+                if "all" in actual:
+                    actual.remove("all")
+                    actual.update({"": targets[:3], "exe": ("native",), "module": ("web", "wasm")}[emit])
+                if (emit == "exe" and actual != {"native"}) or (emit == "module" and "native" in actual):
+                    continue
+                backends = ("", " --backend c", " --backend direct") if actual == {"native"} else ("",)
+                kind = f" --emit {emit}" if emit else ""
+                for source, backend, stream in product(sources, backends, ("", " --json")):
+                    standalone[f"build {source}{route}{kind}{backend}{stream}"] = "untested"
     return {"production": entries(commands), "targets": dict.fromkeys(TARGETS, "untested"),
             "rejections": dict.fromkeys(REJECTIONS, "untested"), "standalone": standalone}
 
@@ -195,16 +226,14 @@ SHARED = {
     "check --json FILE", "check FILE (repaired identity)", "check FILE --json (arithmetic)",
     "check FILE --json (byte witnesses)", "check FILE --json (domains)", "check FILE --json (project)",
     "unsupported exhaustive domain",
-    "test FILE", "test FILE --json", "build FILE --require-translation-validation",
-    "build FILE --target TARGET ... --require-translation-validation",
-    "build FILE --translation-timeout-ms N", "build FILE --require-replay FILE",
-    "build FILE --replay-timeout-ms N", "unsupported or incomplete required translation",
+    "test FILE", "test FILE --json", "unsupported or incomplete required translation",
+    "build FILE --translation-timeout-ms N", "build FILE --replay-timeout-ms N",
     "timeout without required check", "stale or invalid replay", "multi-file replay",
     "prove FILE --modular --json", "prove FILE --baseline FILE --json",
     "prove FILE --modular --baseline FILE", "prove FILE --modular --baseline FILE --json",
     "check FILE", "check FILE --json", "exhaustive domain above 65536", "vacuous precondition",
     "--help", "samples FILE", "workspace MANIFEST (JSONL)", "fmt FILE", "fmt FILE --check",
-    "baseline FILE", "baseline FILE --out FILE", "prove FILE", "prove FILE --baseline FILE",
+    "baseline FILE without --out", "baseline FILE --out FILE", "prove FILE", "prove FILE --baseline FILE",
     "prove FILE --modular", "prove FILE --json", "build --list-targets",
     "build FILE", "build FILE --baseline FILE", "build FILE --target TARGET ...",
     "build FILE --target TARGET", "build FILE --emit KIND", "build FILE --backend BACKEND",
@@ -219,6 +248,8 @@ SHARED = {
 } | {f"{cmd} [PATH] {flag}" for cmd in ("check", "test", "verify")
      for flag in ("--edition 1", "--json", "--jsonl", "--help")}
 SHARED.update(f"test [PATH] {option}" for option in PROJECT["test [PATH]"])
+SHARED.update(f"{prefix} {flags}" for prefix in ("build FILE", "build FILE --target TARGET ...")
+              for flags in REQUIRED)
 SHARED |= {f"{name} {fmt}" for name in SHARED if "[PATH] --" in name
            and not name.endswith(("--help", "--json", "--jsonl")) for fmt in ("--json", "--jsonl")}
 

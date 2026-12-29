@@ -8,6 +8,7 @@ FILE_CHECKS = {
     "check FILE (arithmetic budget exhausted)": "Set GILT_ARITHMETIC_WORDS=1 for byte identity ensuring result+1>x. Require exit 2, empty stdout and an incomplete check diagnostic.",
     "check FILE (unsupported i8)": "Check fn f(x:i8)->i8 {x}. Require exit 2, empty stdout and an invalid parameter type at bytes 7..9.",
     "unsupported exhaustive domain": "Check Option<u8> identity. Require unsupported-domain and inconclusive status with zero admitted inputs.",
+    "build --source FILE --json (missing solver)": "Build src/main.gilt with GILT_Z3=missing-z3. Require exit 3, incomplete JSON status and no output directory.",
 }
 
 FIXTURES = {
@@ -109,6 +110,8 @@ OPTIONS = {
 def check_for(group, entry, task):
     if entry in FILE_CHECKS:
         return FILE_CHECKS[entry]
+    if entry.startswith("reject build "):
+        return f"Use an initialized project and a fresh --out directory. {task} Require exit 2 and no new or overwritten output."
     if group == "rejections" or entry.startswith("reject "):
         return f"{task} Require a nonzero exit, the reviewed diagnostic and no new or overwritten output."
     if group == "targets":
@@ -117,14 +120,43 @@ def check_for(group, entry, task):
         if "lib" in entry or "object" in entry:
             return f"Build byte identity for {entry}, link a client on the target and compare all 256 results."
         return f"Build byte identity for {entry}. Check the binary or module format and run all 256 inputs on that host."
-    if entry == "build FILE --target TARGET ... --require-translation-validation":
-        return "Build native and web together. Deny validation for the second output and publish neither. Preserve prior bytes."
     if task == "proof" and "--modular" in entry:
         task = "modular"
     text = FIXTURES[entry] if entry in FIXTURES else FIXTURES[task]
+    if group == "standalone" and entry.startswith(("build SOURCE", "build --source")):
+        text += " Use a fresh --out directory."
+        if "--source" in entry:
+            text += " Select src/main.gilt and check the whole project against its manifest contracts."
+        else:
+            text += " Supply the reviewed --baseline in the selected format."
+        if "--target all" in entry:
+            if "--emit exe" in entry:
+                text += " Expect native only."
+            elif "--emit module" in entry:
+                text += " Expect web and wasm only."
+            else:
+                text += " Expect native, web and wasm once each."
+        if "--json" in entry:
+            text += " Compare stdout with build.json."
+    if "--require-replay" in entry:
+        text = "Build one Boolean identity with its reviewed certificate. Check both results and replay status."
+    if "--require-translation-validation" in entry:
+        if "--require-replay" in entry:
+            text = ("Use native direct with a valid Boolean certificate. Translation requires integer inputs. "
+                    "Require rejection without publication. Repeat with byte identity and require replay refusal.")
+        else:
+            text += " Select native direct and require independent validation."
+        if "--target TARGET ..." in entry:
+            text += " Add web as a second target. Require rejection and publish neither output. Preserve prior bytes."
+    if entry.startswith("--cli-version 2 verify") and "--require-" in entry:
+        text += " Use --out and a trusted parent revision. Reject a changed contract."
     flags = entry.split()
     for flag, detail in OPTIONS.items():
         if flag in flags:
+            if "--require-replay" in flags and flag == "--require-translation-validation":
+                continue
+            if "--require-replay" in flags and flag == "--translation-timeout-ms":
+                detail = "Repeat with a zero translation budget. Require no publication."
             if task == "bench" and flag in ("--filter", "--exact"):
                 detail = "Select identity by its workload ID and exclude negation."
             if task == "bench" and flag == "--list":
@@ -139,13 +171,14 @@ def check_for(group, entry, task):
 
 def retirement_cases(tasks):
     shared = {
-        "--help", "workspace MANIFEST (JSONL)", "samples FILE", "baseline FILE",
+        "--help", "workspace MANIFEST (JSONL)", "samples FILE", "baseline FILE without --out",
         "baseline FILE --out FILE", "native exe c", "native exe direct", "web module javascript",
         "native module", "web exe", "wasm exe", "existing output", "file build without baseline",
         "web or wasm with explicit backend", "--target both", "changed protected input",
         "conflicting test selectors", "--json with --jsonl", "empty test selection",
         "unsupported exhaustive domain", "exhaustive domain above 65536", "vacuous precondition",
         "timeout without required check", "unsupported or incomplete required translation",
+        "build FILE --translation-timeout-ms N", "build FILE --replay-timeout-ms N",
         "stale or invalid replay", "multi-file replay",
     }
     for entry in tasks["production"]:
@@ -189,7 +222,9 @@ def follow_up():
     for entry in list(production):
         if entry.startswith("prove FILE") and "--emit" not in entry:
             production[entry + " --json"] = "proof"
-    command("baseline", "baseline FILE", "--out FILE|--pin-dependencies|--modular|--json")
+    for pin in ("", " --pin-dependencies"):
+        for modular in ("", " --modular"):
+            command("baseline", f"baseline FILE --out FILE{pin}{modular}", "--json")
     command("preview", "preview FILE (JSON)",
             "--function NAME|--baseline FILE|--expect SHA256|--body EXPR|--prove|--no-replay|--json")
     command("alternatives", "contract-alternatives FILE", "--examples FILE|--json")
@@ -206,11 +241,17 @@ def follow_up():
     command("history", "history FILE", "--json|--jsonl")
     command("certificate", "obligation FILE",
             "--function NAME|--baseline FILE|--out FILE|--check FILE|--generate FILE|--replay FILE|--json")
-    build = ("--target TARGET|--out DIR|--backend BACKEND|--emit KIND|--require-translation-validation|"
-             "--translation-timeout-ms N|--require-replay FILE|--replay-timeout-ms N")
+    replay = "--require-replay FILE"
+    validation = "--require-translation-validation"
+    timed_replay = replay + " --replay-timeout-ms N"
+    timed_validation = validation + " --translation-timeout-ms N"
+    required = (replay, validation, timed_replay, timed_validation,
+                f"{replay} {validation}", f"{replay} {timed_validation}",
+                f"{timed_replay} {validation}", f"{timed_replay} {timed_validation}")
+    build = "--target TARGET|--out DIR|--backend BACKEND|--emit KIND|" + "|".join(required)
     command("targets", "build --list-targets")
     command("build", "build FILE", "--baseline FILE|--view FILE|--target TARGET ...|" + build)
-    production["build FILE --target TARGET ... --require-translation-validation"] = "validation"
+    command("build", "build FILE --target TARGET ...", "|".join(required))
     command("runtime", "runtime FILE",
             "--verify (JSON)|--baseline FILE|--backend c|--backend direct|--out DIR|--emit sharedlib|--emit module")
     def project(task, name, options):
@@ -268,6 +309,7 @@ def follow_up():
         "--target both": "Replace two valid target flags with --target both.",
         "--view without scalar web": "Add a valid web view to a native-only build.",
         "file build without baseline": "Remove --baseline from a working byte identity build.",
+        "baseline FILE without --out": "Run baseline on valid byte identity without --out.",
         "existing output": "Build twice to the same output containing a sentinel file.",
         "repeated option except repeatable targets and preview bodies": "Pass two different --out paths to build.",
         "timeout without required check": "Pass each timeout flag alone with a budget of 1 ms.",
@@ -312,6 +354,14 @@ def follow_up():
         "--changed-since with --reviewed-comments": "Pass HEAD to both revision options on lint.",
         "lint --changed-since without policy": "Run lint --changed-since HEAD without a comment policy.",
     }
+    for flag, required_check in (("--translation-timeout-ms", "--require-translation-validation"),
+                                 ("--replay-timeout-ms", "--require-replay")):
+        task = f"Pass {flag} 1 without {required_check} on a native direct build with a fresh --out."
+        rejected[f"build FILE {flag} N"] = task
+        for action in ("build", "verify"):
+            for stream in ("", " --json", " --jsonl"):
+                name = f"--cli-version 2 {action} [PATH] {flag} N{stream}"
+                rejected[name] = task + " Check the diagnostic in the selected format."
     for host in (*executables, "linux-x86_64", "web", "wasm"):
         emit = "exe" if host in ("web", "wasm") else "module"
         rejected[f"{host} {emit}"] = f"Build byte identity with --target {host} --emit {emit}."
@@ -332,22 +382,44 @@ def follow_up():
         "reject unknown command": "Run gilt nonexistent.",
         "reject runtime without output": "Omit --out from a runtime build.",
         "reject unsupported target or backend": "Try --target unknown and --backend unknown separately.",
+        "reject build without --source": "Omit both the positional source and --source.",
+        "reject build SOURCE --source FILE": "Select src/main.gilt both positionally and by flag.",
+        "reject build SOURCE --trusted-ref REF": "Pass a trusted revision with a positional source.",
+        "reject build --source DIRECTORY": "Select src instead of src/main.gilt.",
+        "reject build --source UNLISTED": "Select a copy of src/main.gilt outside the manifest source list.",
+        "reject build --source ../src/main.gilt": "Select a path outside the project root.",
+        "reject build --source FILE --source FILE": "Select src/main.gilt twice.",
+        "reject build --source FILE --baseline FILE": "Override the manifest contract map with contracts.json.",
+        "reject build --source FILE --trusted-ref MISSING": "Select src/main.gilt with an unresolved Git revision.",
     }
     for mode in ("", " --modular"):
         for suffix in ("", " --json"):
             standalone[f"prove SOURCE{mode} --baseline SOURCE{suffix}"] = "proof"
     for suffix in ("--json", "--baseline SOURCE", "--baseline SOURCE --json"):
         standalone["prove SOURCE --modular --recheck SOURCE " + suffix] = "cache"
-    for prefix in ("build --source FILE", "build SOURCE"):
-        for option in ("--target all", "--target web --target wasm", "--target web",
-                       "--target wasm", "--backend direct", "--backend c"):
-            standalone[f"{prefix} {option}"] = "build"
-            standalone[f"{prefix} {option} --json"] = "build"
+    native = ("", " --target native")
+    modules = (" --target web", " --target wasm", " --target web --target wasm")
+    routes = {
+        "": [n + m + a for n in native for m in ("", *modules) for a in ("", " --target all")],
+        " --emit exe": [n + a for n in native for a in ("", " --target all")],
+        " --emit module": [*modules, " --target all", *(m + " --target all" for m in modules)],
+    }
+    for prefix in ("build --source FILE", "build --source FILE --trusted-ref REF",
+                   "build SOURCE", "build SOURCE --baseline JSON", "build SOURCE --baseline SOURCE"):
+        for emit, selections in routes.items():
+            for selection in selections:
+                entry = prefix + selection + emit
+                command_options = ["", " --json"]
+                if selection in native or emit == " --emit exe":
+                    command_options.extend((" --backend direct", " --backend direct --json",
+                                            " --backend c", " --backend c --json"))
+                for option in command_options:
+                    standalone[entry + option] = "build"
     for flag in ("--trusted-ref REF", "--json", "--target TARGET", "--target TARGET ...",
                  "--emit KIND", "--backend BACKEND", "--out DIR"):
         standalone["build --source FILE " + flag] = "build"
     for entry in FILE_CHECKS:
-        if entry.startswith("check FILE (arithmetic") or entry.endswith("(unsupported i8)"):
+        if entry.startswith(("check FILE (arithmetic", "build --source")) or entry.endswith("(unsupported i8)"):
             standalone[entry] = entry
         elif entry == "unsupported exhaustive domain":
             rejected[entry] = entry
