@@ -470,6 +470,8 @@ impl Block {
         if let Some((&service, &at)) = self.streams.iter().min_by_key(|(_, at)| **at) {
             let module = if service.starts_with("file_") {
                 "file"
+            } else if service == "http" {
+                "http"
             } else {
                 "stream"
             };
@@ -528,6 +530,7 @@ pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
             || source.contains("clock")
             || source.contains("stream")
             || source.contains("file")
+            || source.contains("http")
             || source.contains("_lists"))
     {
         return None;
@@ -726,13 +729,18 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
 fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
-    if p.uses_json
+    let http = body.streams.contains_key("http");
+    if http
+        || p.uses_json
         || !p.helpers.is_empty()
         || p.tasks.used
         || p.list_io.is_some()
         || !p.string_keys.is_empty()
     {
         let mut definitions = String::new();
+        if http {
+            definitions.push_str(include_str!("runtime/http.c"));
+        }
         if !p.string_keys.is_empty() {
             definitions += &lists::string_key_table(&p.string_keys);
         }
@@ -900,7 +908,7 @@ impl Parser<'_> {
         self.enter()?;
         self.expect("{")?;
         while self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
-            let expected = "expected `import std.v1.output;`, `import std.v1.clock;`, `import std.v1.stream;` or `import std.v1.file;`";
+            let expected = "expected `import std.v1.output;`, `import std.v1.clock;`, `import std.v1.stream;`, `import std.v1.file;` or `import std.v1.http;`";
             for token in ["import", "std", ".", "v1", "."] {
                 if !self.eat(token) {
                     return Err(self.error(expected));
@@ -911,6 +919,7 @@ impl Parser<'_> {
                 "clock" => "std.v1.clock",
                 "stream" => "std.v1.stream",
                 "file" => "std.v1.file",
+                "http" => "std.v1.http",
                 _ => return Err(self.error(expected)),
             };
             if self.imports.contains(&service) {
@@ -1727,7 +1736,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 )
             } else {
                 self.expect("=")?;
-                if matches!(self.peek(), "stream" | "file")
+                if matches!(self.peek(), "stream" | "file" | "http")
                     && !self.vars.contains_key(self.peek())
                     && self.tokens[self.i + 1].text == "."
                 {
@@ -2425,10 +2434,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn stream_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         let file = self.peek() == "file";
-        let (module, import) = if file {
-            ("file", "std.v1.file")
-        } else {
-            ("stream", "std.v1.stream")
+        let (module, import) = match self.peek() {
+            "file" => ("file", "std.v1.file"),
+            "http" => ("http", "std.v1.http"),
+            _ => ("stream", "std.v1.stream"),
         };
         if !self.imports.contains(&import) {
             return Err(self.error(&format!(
@@ -2444,6 +2453,8 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.i += 2;
         let op = self.peek().to_owned();
         let service = match op.as_str() {
+            "get" if module == "http" => "http",
+            _ if module == "http" => return Err(self.error("expected `http.get`")),
             "read" if file => "file_read",
             "create" if file => "file_create",
             "replace" if file => "file_replace",
@@ -2484,9 +2495,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let limit = self.expr(1)?;
             format!("stream_read_utf8(v_{data},{capacity},{limit})")
         } else {
-            let path = if file {
+            let path = if file || module == "http" {
                 if self.peek().parse::<u64>() == Ok(0) {
-                    return Err(self.error("expected a file argument index starting at 1"));
+                    return Err(
+                        self.error(&format!("expected {module} argument index starting at 1"))
+                    );
                 }
                 let index = self.number()?;
                 self.expect(",")?;
@@ -2498,7 +2511,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             if !self.bytes.contains(&data) {
                 return Err(self.error("expected a fixed bytes array"));
             }
-            let access = if op == "read" {
+            let access = if matches!(op.as_str(), "read" | "get") {
                 Access::Write
             } else {
                 Access::Read
@@ -2510,6 +2523,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             if let Some(index) = path {
                 let args = format!("{index}ULL,v_{data},sizeof v_{data},{first}");
                 match op.as_str() {
+                    "get" => {
+                        self.expect(",")?;
+                        let headers = self.expr(1)?;
+                        self.expect(",")?;
+                        let connect_ms = self.expr(1)?;
+                        self.expect(",")?;
+                        let end = self.deadline_name()?;
+                        format!("http_get({args},{headers},{connect_ms},v_{end})")
+                    }
                     "read" => format!("file_read({args})"),
                     "create" => format!("file_output({args},0)"),
                     _ => format!("file_output({args},1)"),
@@ -2530,7 +2552,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             "file_create" | "file_replace" => Step::FileOutput,
             _ => Step::Stream,
         };
-        Ok((format!("Transfer v_{name}={call};"), step))
+        let ty = if module == "http" {
+            "HttpResult"
+        } else {
+            "Transfer"
+        };
+        Ok((format!("{ty} v_{name}={call};"), step))
     }
     fn atom(&mut self) -> Parsed<Expr> {
         if let Some(&module) = self.transfers.get(self.peek())
@@ -2541,6 +2568,18 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect(".")?;
             let field = self.peek().to_owned();
             let valid = match field.as_str() {
+                _ if module == "http" => matches!(
+                    field.as_str(),
+                    "ok" | "status"
+                        | "status_error"
+                        | "count"
+                        | "size_limit"
+                        | "timeout"
+                        | "host_error"
+                        | "invalid_data"
+                        | "missing"
+                        | "transport_error"
+                ),
                 "ok" | "count" | "offset" | "read" | "close" | "permission_denied" | "timeout"
                 | "interrupted" | "host_error" | "size_limit" => true,
                 "scalars" | "invalid_data" | "truncated" => module == "utf8",
@@ -2553,12 +2592,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 _ => false,
             };
             if !valid {
-                return Err(self.error(&format!("expected a {module} outcome field")));
+                let article = if module == "http" { "an" } else { "a" };
+                return Err(self.error(&format!("expected {article} {module} outcome field")));
             }
             self.i += 1;
             return Ok(Expr::Transfer(name, field));
         }
-        if matches!(self.peek(), "stream" | "file")
+        if matches!(self.peek(), "stream" | "file" | "http")
             && !self.vars.contains_key(self.peek())
             && self.tokens[self.i + 1].text == "."
         {
