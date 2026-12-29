@@ -1,0 +1,8 @@
+fn id_u8(x: u8) -> u8 ensures result == x; { x }
+fn id_i8(x: i8) -> i8 ensures result == x; { x }
+fn id_u16(x: u16) -> u16 ensures result == x; { x }
+fn id_i16(x: i16) -> i16 ensures result == x; { x }
+fn id_u32(x: u32) -> u32 ensures result == x; { x }
+fn id_i32(x: i32) -> i32 ensures result == x; { x }
+fn id_u64(x: u64) -> u64 ensures result == x; { x }
+fn id_i64(x: i64) -> i64 ensures result == x; { x }
