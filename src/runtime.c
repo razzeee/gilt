@@ -5,18 +5,110 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
-#ifdef GILT_STDOUT
+#if defined(GILT_STREAM_STDOUT) || defined(GILT_STREAM_STDERR)
+#define GILT_STREAM_OUTPUT
+#include <signal.h>
+#endif
+#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
 #include <fcntl.h>
 #endif
 typedef uint64_t U;
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+#include <unistd.h>
+typedef struct {
+    U t_count,t_offset;
+    U t_read,t_write,t_flush,t_close,t_closed,t_stdin,t_stdout,t_stderr;
+    U t_ok,t_eof,t_interrupted,t_permission_denied,t_timeout,t_host_error,t_size_limit,t_zero_progress;
+} Transfer;
+static int stream_fds[3]={-1,-1,-1};
+static Transfer stream_result(FILE *stream) {
+    return (Transfer){.t_stdin=stream==stdin,.t_stdout=stream==stdout,.t_stderr=stream==stderr,
+                      .t_closed=stream_fds[fileno(stream)]<0};
+}
+static Transfer stream_failure(Transfer result) {
+    switch(errno) {
+        case EINTR: result.t_interrupted=1; break;
+        case EACCES: case EPERM: result.t_permission_denied=1; break;
+        case ETIMEDOUT: result.t_timeout=1; break;
+        default: result.t_host_error=1;
+    }
+    return result;
+}
+static Transfer stream_flush(FILE *stream) {
+    Transfer result=stream_result(stream);
+    result.t_flush=1;
+    if(result.t_closed) return result;
+    if(fflush(stream)) return stream_failure(result);
+    result.t_ok=1;
+    return result;
+}
+static Transfer stream_close(FILE *stream) {
+    Transfer result=stream_result(stream);
+    result.t_close=1;
+    if(result.t_closed) return result;
+    int index=fileno(stream), fd=stream_fds[index];
+    stream_fds[index]=-1;
+    if(!result.t_stdin && fflush(stream)) {
+        result.t_close=0;
+        result.t_flush=1;
+        result=stream_failure(result);
+        close(fd);
+        return result;
+    }
+    if(close(fd)) return stream_failure(result);
+    result.t_ok=1;
+    return result;
+}
+static Transfer stream_transfer(FILE *stream,uint8_t *data,U capacity,U start,U size) {
+    Transfer result=stream_result(stream);
+    result.t_offset=start;
+    result.t_read=result.t_stdin;
+    result.t_write=!result.t_read;
+    if(result.t_closed) return result;
+    if(start>capacity || size>capacity-start) {
+        result.t_size_limit=1;
+        return result;
+    }
+    if(size && result.t_write && fflush(stream)) {
+        result.t_write=0;
+        result.t_flush=1;
+        return stream_failure(result);
+    }
+    int fd=stream_fds[fileno(stream)];
+    while(result.t_count<size) {
+        uint8_t *next=data+result.t_offset;
+        U remaining=size-result.t_count;
+        ssize_t n=result.t_read?read(fd,next,remaining):write(fd,next,remaining);
+        if(n<0) return stream_failure(result);
+        if(!n) {
+            result.t_eof=result.t_read;
+            result.t_zero_progress=result.t_write;
+            return result;
+        }
+        result.t_count+=n;
+        result.t_offset+=n;
+    }
+    result.t_ok=1;
+    return result;
+}
+#endif
 static char **args;
 static U nargs;
-#ifdef GILT_TASKS
-#include <inttypes.h>
+#if defined(GILT_TASKS) || defined(GILT_TASK_TRACE)
 #include <signal.h>
 #include <sys/time.h>
+static void bound_failure_output(int status);
+#endif
+#ifdef GILT_TASKS
+#include <inttypes.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
-typedef struct { U (*run)(U); U input, result; TaskState state; } Task;
+typedef struct Task {
+    U (*run)(struct Task *);
+    U input, result;
+    TaskState state;
+    uint8_t *data;
+    U len, cap, *budget;
+} Task;
 typedef struct TaskScope {
     struct TaskScope *parent;
     size_t base;
@@ -27,6 +119,26 @@ static _Thread_local TaskScope *task_scope;
 static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
 static _Thread_local Task *active_task;
+static void release_input(Task *task) {
+    if(task->budget) {
+        free(task->data);
+        *task->budget+=task->cap;
+        task->budget=NULL;
+        task->data=NULL;
+    }
+}
+#endif
+#ifdef GILT_TASK_TRACE
+static _Noreturn void trace_error(const char *message) {
+#ifdef GILT_TASKS
+    for(size_t i=0;i<task_count;i++) release_input(&tasks[i]);
+#endif
+    bound_failure_output(3);
+    fprintf(stderr,"gilt: %s\n",message);
+    _Exit(3);
+}
+#endif
+#ifdef GILT_TASKS
 #ifdef GILT_TASK_TRACE
 _Static_assert(GILT_TASK_TRACE>0,"task trace capacity must be positive");
 static char events[GILT_TASK_TRACE][64];
@@ -34,12 +146,6 @@ static size_t event_count, cursor;
 static FILE *recording;
 static int replaying;
 static U task_ids[64], next_task_id;
-static void bound_failure_output(int status);
-static _Noreturn void trace_error(const char *message) {
-    bound_failure_output(3);
-    fprintf(stderr,"gilt: %s\n",message);
-    _Exit(3);
-}
 static int event_value(const char *line,const char *kind,U limit,U *result) {
     size_t n=strlen(kind);
     if(strncmp(line,kind,n) || line[n]!=' ') return 0;
@@ -85,14 +191,7 @@ static void finish_trace(void) {
     if(fputs(event_count==GILT_TASK_TRACE?"incomplete\n":"complete\n",recording)==EOF ||
        fclose(recording)) trace_error("task trace write failed");
 }
-static void start_trace(void) {
-    const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
-#if defined(GILT_FILES) || defined(GILT_DOCUMENT)
-    if(path || script) trace_error("task tracing does not support file input");
-#endif
-#ifdef GILT_LIST_IO
-    if(path || script) trace_error("task tracing does not support list exchange");
-#endif
+static void start_trace(const char *path,const char *script) {
     if(script) {
         if(path) trace_error("choose task recording or replay");
         FILE *input=fopen(script,"r");
@@ -161,8 +260,8 @@ static void begin_scope(TaskScope *scope,int timed,U deadline) {
     if(timed) trace_event("deadline",deadline);
     check_deadline();
 }
-static void spawn_task(U (*run)(U), U input) {
-    tasks[task_count++]=(Task){.run=run,.input=input,.state=PENDING};
+static void spawn_task(Task task) {
+    tasks[task_count++]=task;
 #ifdef GILT_TASK_TRACE
     task_ids[task_count-1]=recording || replaying ? next_task_id++ : task_count-1;
     trace_event("spawn",task_ids[task_count-1]);
@@ -174,6 +273,7 @@ static void cancel_task(size_t slot) {
         task->state=CANCELLED;
         trace_event("cancelled",task_ids[slot]);
     }
+    release_input(task);
 }
 static void run_task(size_t slot) {
     Task *task=&tasks[slot];
@@ -183,8 +283,9 @@ static void run_task(size_t slot) {
         active_task=task;
         task->state=RUNNING;
         trace_event("run",task_ids[slot]);
-        task->result=task->run(task->input);
+        task->result=task->run(task);
         check_deadline();
+        release_input(task);
         task->state=SUCCEEDED;
         trace_event("succeeded",task_ids[slot]);
         active_task=parent;
@@ -208,6 +309,8 @@ static void drain_tasks(void) {
     task_count=task_scope->base;
     task_scope=task_scope->parent;
 }
+#endif
+#if defined(GILT_TASKS) || defined(GILT_TASK_TRACE)
 static volatile sig_atomic_t reporting_status;
 static void stop_reporting(int signum) {
     (void)signum;
@@ -865,14 +968,47 @@ static int stdout_unavailable(void) {
     return flags<0 || (mode!=O_WRONLY && mode!=O_RDWR);
 }
 #endif
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+static void open_stream(int fd,const char *message) {
+    int flags=fcntl(fd,F_GETFL);
+    int mode=flags&O_ACCMODE;
+    int required=fd==STDIN_FILENO?O_RDONLY:O_WRONLY;
+    if(flags<0 || (mode!=required && mode!=O_RDWR)) fail(message);
+    stream_fds[fd]=fcntl(fd,F_DUPFD_CLOEXEC,3);
+    if(stream_fds[fd]<0) fail("cannot acquire standard stream");
+}
+#endif
 int main(int argc,char **argv) {
-#if defined(GILT_TASKS) && defined(GILT_TASK_TRACE)
-    start_trace();
-#elif defined(GILT_TASK_TRACE)
-    if(getenv("GILT_TASK_RECORD") || getenv("GILT_TASK_REPLAY")) {
-        fprintf(stderr,"gilt: task tracing requires a task scope\n");
-        return 3;
+#ifdef GILT_TASK_TRACE
+    const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
+    if(path || script) {
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+        trace_error("task tracing does not support std.v1.stream");
+#elif defined(GILT_FILES) || defined(GILT_DOCUMENT)
+        trace_error("task tracing does not support file input");
+#elif defined(GILT_LIST_IO)
+        trace_error("task tracing does not support list exchange");
+#elif defined(GILT_TASKS)
+        start_trace(path,script);
+#else
+        trace_error("task tracing requires a task scope");
+#endif
     }
+#endif
+#ifdef GILT_STREAM_STDIN
+    open_stream(STDIN_FILENO,"std.v1.stream requires readable stdin");
+#ifdef GILT_LIST_IO
+    if(setvbuf(stdin,NULL,_IONBF,0)) fail("cannot disable stdin buffering");
+#endif
+#endif
+#ifdef GILT_STREAM_OUTPUT
+    if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");
+#endif
+#ifdef GILT_STREAM_STDOUT
+    open_stream(STDOUT_FILENO,"std.v1.stream requires writable stdout");
+#endif
+#ifdef GILT_STREAM_STDERR
+    open_stream(STDERR_FILENO,"std.v1.stream requires writable stderr");
 #endif
 #ifdef GILT_WALL_CLOCK
     clock_ns(CLOCK_REALTIME);

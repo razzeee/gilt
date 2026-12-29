@@ -279,7 +279,10 @@ lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 Conversions check the destination range in contracts too. Compiled targets
 do not support them.
 
-For signed bytes, use `i8` or `int8` with the production compiler.
+The production compiler accepts `i8`, `i16`, `i32` and `i64`, also spelled
+`int8`, `int16`, `int32` and `int64`. `gilt exhaustive` visits one `i16`
+input in order from -32768 through 32767. Use `gilt prove` for functions
+with `i32` or `i64` inputs. Each exceeds the exhaustive limit.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
 directly. Negating that value in an executable expression overflows.
@@ -288,7 +291,7 @@ Division truncates toward zero. Guard `x / y` with
 zero divisors. `-128 % -1` yields zero.
 `gilt prove` checks that each evaluated `i8` operation stays within range.
 Contracts can compute `-x` even when `x` is -128. Compiled targets reject
-`i8` and unary minus.
+signed integers and unary minus.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
@@ -612,6 +615,22 @@ Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
 
+For bounded byte transfers on native C, declare `import std.v1.stream;`.
+With `bytes data[64];`, bind `let r = stream.read(data,0,64);` for stdin.
+Use `stream.write(data,0,r.count)` for stdout or `stream.write_error` for
+stderr. Bind `stream.flush()` or `stream.flush_error()` to check a flush.
+Check `.ok` and `.count` on each result. A short transfer continues until
+completion, `.eof`, `.interrupted`, `.zero_progress`, `.permission_denied`,
+`.timeout` or `.host_error`. An invalid range returns `.size_limit`.
+`.offset` is the start plus `.count`, including partial progress.
+Check `.stdin`, `.stdout` or `.stderr` and `.read`, `.write`, `.flush`
+or `.close` to locate a failure. Writes flush earlier buffered output first.
+`stream.close_input()`, `stream.close()` and `stream.close_error()` consume
+the service's stdin, stdout and stderr handles respectively, even on failure.
+Later calls return `.closed`. Legacy output stays open. Stream calls require a `let`
+outside helpers, input readers and task scopes. Verification and task
+tracing reject stream effects.
+
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
 unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
@@ -637,7 +656,7 @@ calls that require stdout.
 
 With the Cargo compiler and the default `gilt runtime` backend, use
 `scope { spawn h(x = 40) { return x + 2; } let n = join(h); print(n); }`
-inside `program`. It prints `42`. Spawn copies one `u64` into a child.
+inside `program`. It prints `42`. Spawn copies a scalar input into a child.
 The child can print, write or assert before returning one `u64`. Use
 `spawn` and `let name = join(handle);` directly in the scope. A handle
 cannot leave the scope or be joined twice. The single worker runs a
@@ -650,6 +669,14 @@ The first runtime error cancels pending and suspended children. The
 program reports the error and each outcome in spawn order on stderr,
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
+
+Use `spawn h(x = move(packet)) { x[0] = 42; return x[0]; }` to transfer
+a byte buffer without copying it. The parent loses access at spawn.
+The runtime releases the buffer when the child finishes, fails or is
+cancelled. Use `share(packet)` for read-only access to a byte buffer,
+`bytes` array or shared byte slice. Finish all readers with `join`,
+`cancel` or scope exit before changing any possible owner. End exclusive
+slice uses before a join or scope exit that can run a child.
 
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
@@ -666,8 +693,9 @@ For cooperative task tests, compile the generated C with
 `GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
-Replay checks runtime failure reasons. Recording and replay reject file
-and document input, `read_lists` and `write_lists` before execution.
+Replay checks runtime failure reasons. Recording and replay reject file and
+document input, `std.v1.stream` operations, `read_lists` and `write_lists`
+before opening the trace or running the program.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 

@@ -129,6 +129,11 @@ fn function_request(
             syntax::Scalar::U8 => value.push_str(" (0 through 255)"),
             syntax::Scalar::U16 => value.push_str(" (0 through 65535)"),
             syntax::Scalar::I8 => value.push_str(" (-128 through 127)"),
+            syntax::Scalar::I16 => value.push_str(" (-32768 through 32767)"),
+            syntax::Scalar::I32 => value.push_str(" (-2147483648 through 2147483647)"),
+            syntax::Scalar::I64 => {
+                value.push_str(" (-9223372036854775808 through 9223372036854775807)")
+            }
             syntax::Scalar::U32 => value.push_str(" (0 through 4294967295)"),
             syntax::Scalar::U64 => value.push_str(" (0 through 18446744073709551615)"),
             syntax::Scalar::Bool => value.push_str(" (false or true)"),

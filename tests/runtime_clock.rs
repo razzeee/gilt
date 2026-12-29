@@ -110,7 +110,7 @@ fn check_full_pipe(mut command: Command, stderr: bool, status: i32) {
     {
         child.kill().unwrap();
         child.wait().unwrap();
-        panic!("timed scope blocked on a full pipe");
+        panic!("runtime blocked on a full pipe");
     }
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(status));
@@ -198,62 +198,68 @@ fn tracing_rejects_live_io_before_any_program_effect() {
     use std::io::Seek;
 
     for (body, unsupported) in [
-        ("lines(1) { emit; }", "file input"),
-        ("document(1) { json { json_emit; } }", "file input"),
         (
-            "record Item { n: u8 } budget(1); list<Item> a[1] { read_lists(a) {} else {} }",
+            "import std.v1.stream; print(42); bytes b[1]; let r=stream.read(b,0,1);",
+            "std.v1.stream",
+        ),
+        ("print(42); lines(1) { emit; }", "file input"),
+        (
+            "print(42); document(1) { json { json_emit; } }",
+            "file input",
+        ),
+        (
+            "print(42); record Item { n: u8 } budget(1); list<Item> a[1] { read_lists(a) {} else {} }",
             "list exchange",
         ),
         (
-            "record Item { n: u8 } budget(1); list<Item> a[1] { write_lists(a); }",
+            "print(42); record Item { n: u8 } budget(1); list<Item> a[1] { write_lists(a); }",
             "list exchange",
         ),
     ] {
-        let dir = tempfile::tempdir().unwrap();
-        let code = gilt::runtime::emit(&format!(
-            "program {{ print(42); {body} scope {{ spawn h(x = 1) {{ return x; }} }} }}"
-        ))
-        .unwrap();
-        fs::write(dir.path().join("app.c"), code).unwrap();
-        assert!(
-            Command::new("gcc")
-                .current_dir(dir.path())
-                .args(["-DGILT_TASK_TRACE=64", "app.c"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        let input = dir.path().join("input");
-        let mut frame = b"GL1:Item{n:1}\n".to_vec();
-        frame.extend(1u64.to_le_bytes());
-        frame.extend(0u64.to_le_bytes());
-        fs::write(&input, frame).unwrap();
-        let events = dir.path().join("events");
-        for (mode, script) in [
-            ("GILT_TASK_RECORD", None),
-            ("GILT_TASK_REPLAY", None),
-            ("GILT_TASK_REPLAY", Some("number 0\nbyte 0\ncomplete\n")),
-        ] {
-            if let Some(script) = script {
-                fs::write(&events, script).unwrap();
-            }
-            let mut stdin = fs::File::open(&input).unwrap();
-            let mut command = Command::new(dir.path().join("a.out"));
-            command
-                .current_dir(dir.path())
-                .env(mode, "events")
-                .stdin(stdin.try_clone().unwrap());
-            let result = command.output().unwrap();
-            assert_eq!(result.status.code(), Some(3));
-            assert_eq!(
-                String::from_utf8_lossy(&result.stderr),
-                format!("gilt: task tracing does not support {unsupported}\n")
+        for scope in ["", "scope { spawn h(x = 1) { return x; } }"] {
+            let dir = tempfile::tempdir().unwrap();
+            let code = gilt::runtime::emit(&format!("program {{ {body} {scope} }}")).unwrap();
+            fs::write(dir.path().join("app.c"), code).unwrap();
+            assert!(
+                Command::new("gcc")
+                    .current_dir(dir.path())
+                    .args(["-DGILT_TASK_TRACE=64", "app.c"])
+                    .status()
+                    .unwrap()
+                    .success()
             );
-            assert!(result.stdout.is_empty());
-            #[cfg(target_os = "linux")]
-            check_full_pipe(command, true, 3);
-            assert_eq!(stdin.stream_position().unwrap(), 0);
-            assert_eq!(events.exists(), script.is_some());
+            let input = dir.path().join("input");
+            let mut frame = b"GL1:Item{n:1}\n".to_vec();
+            frame.extend(1u64.to_le_bytes());
+            frame.extend(0u64.to_le_bytes());
+            fs::write(&input, frame).unwrap();
+            let events = dir.path().join("events");
+            for (mode, script) in [
+                ("GILT_TASK_RECORD", None),
+                ("GILT_TASK_REPLAY", None),
+                ("GILT_TASK_REPLAY", Some("number 0\nbyte 0\ncomplete\n")),
+            ] {
+                if let Some(script) = script {
+                    fs::write(&events, script).unwrap();
+                }
+                let mut stdin = fs::File::open(&input).unwrap();
+                let mut command = Command::new(dir.path().join("a.out"));
+                command
+                    .current_dir(dir.path())
+                    .env(mode, "events")
+                    .stdin(stdin.try_clone().unwrap());
+                let result = command.output().unwrap();
+                assert_eq!(result.status.code(), Some(3));
+                assert_eq!(
+                    String::from_utf8_lossy(&result.stderr),
+                    format!("gilt: task tracing does not support {unsupported}\n")
+                );
+                assert!(result.stdout.is_empty());
+                #[cfg(target_os = "linux")]
+                check_full_pipe(command, true, 3);
+                assert_eq!(stdin.stream_position().unwrap(), 0);
+                assert_eq!(events.exists(), script.is_some());
+            }
         }
     }
 }
