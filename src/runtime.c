@@ -14,7 +14,13 @@ static U nargs;
 #include <signal.h>
 #include <sys/time.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
-typedef struct { U (*run)(U); U input, result; TaskState state; } Task;
+typedef struct Task {
+    U (*run)(struct Task *);
+    U input, result;
+    TaskState state;
+    uint8_t *data;
+    U len, cap, *budget;
+} Task;
 typedef struct TaskScope {
     struct TaskScope *parent;
     size_t base;
@@ -33,12 +39,21 @@ static void begin_scope(TaskScope *scope,int timed,U deadline) {
     task_scope=scope;
     check_deadline();
 }
-static void spawn_task(U (*run)(U), U input) {
-    tasks[task_count++]=(Task){.run=run,.input=input,.state=PENDING};
+static void spawn_task(Task task) {
+    tasks[task_count++]=task;
+}
+static void release_input(Task *task) {
+    if(task->budget) {
+        free(task->data);
+        *task->budget+=task->cap;
+        task->budget=NULL;
+        task->data=NULL;
+    }
 }
 static void cancel_task(size_t slot) {
     Task *task=&tasks[slot];
     if(task->state==PENDING || task->state==RUNNING) task->state=CANCELLED;
+    release_input(task);
 }
 static void run_task(size_t slot) {
     Task *task=&tasks[slot];
@@ -47,8 +62,9 @@ static void run_task(size_t slot) {
         Task *parent=active_task;
         active_task=task;
         task->state=RUNNING;
-        task->result=task->run(task->input);
+        task->result=task->run(task);
         check_deadline();
+        release_input(task);
         task->state=SUCCEEDED;
         active_task=parent;
     }
