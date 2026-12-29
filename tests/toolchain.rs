@@ -258,11 +258,7 @@ fn cli_explains_the_failing_value_and_ships_agent_guidance() {
             format!("gilt {}\n", include_str!("../VERSION").trim_end()).as_bytes()
         );
     }
-    assert!(
-        !run(&["--version", "examples/broken.gilt"])
-            .status
-            .success()
-    );
+    assert!(!run(&["--version", "examples/broken.gilt"]).status.success());
     let failure = run(&["check", "examples/broken.gilt"]);
     assert_eq!(failure.status.code(), Some(1));
     let text = String::from_utf8(failure.stdout).unwrap();
