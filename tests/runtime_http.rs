@@ -38,6 +38,30 @@ fn build_with(prefix: &str, suffix: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn get_checks_https_identity_and_destination_before_sending_data() {
+    let dir = build_with(
+        r#"#define GILT_STREAM_HTTP
+#define _GNU_SOURCE
+#include <curl/curl.h>
+static CURLcode test_perform(CURL *curl) {
+    if(curl_easy_setopt(curl,CURLOPT_CAINFO,"trusted.pem") ||
+       curl_easy_setopt(curl,CURLOPT_CAPATH,"empty")) return CURLE_FAILED_INIT;
+    return curl_easy_perform(curl);
+}
+#define curl_easy_perform test_perform
+"#,
+        "",
+    );
+    let result = Command::new("python3")
+        .arg("-I")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/https_fixture.py"))
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 fn get_reports_local_transfer_failures_as_host_errors() {
     for code in ["CURLE_OUT_OF_MEMORY", "CURLE_FAILED_INIT"] {
         let dir = build_with(

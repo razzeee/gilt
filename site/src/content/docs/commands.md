@@ -1864,8 +1864,15 @@ gilt runtime fetch.gilt --backend c --out fetch
 ```
 
 The program prints `200` and `2` on separate lines. Stop the server with
-Ctrl+C. Argument 1 must specify `http://127.0.0.1:PORT/` and an optional
-path. The client bypasses proxies and never follows redirects or retries.
+Ctrl+C. For cleartext HTTP, argument 1 must start with
+`http://127.0.0.1:PORT/`.
+
+For HTTPS, pass an explicit `https://` URL without embedded credentials.
+Choose the URL from trusted configuration. The caller can select any HTTPS
+host. The native client uses libcurl's default trust store and checks the
+certificate and hostname before sending the GET. A failed check returns
+`transport_error` with status zero. The client bypasses proxies, returns
+redirects as `status_error` and never retries.
 
 The call accepts up to 64 decoded bytes and 4096 header bytes, including
 status lines and line endings. Connecting gets at most 250 milliseconds

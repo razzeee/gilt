@@ -702,10 +702,12 @@ Reuse `let left = clock.remaining_ns(end);` at each stage. The result is
 zero at expiry and thereafter. A clock failure or overflow stops execution
 with status 2.
 
-For a loopback GET, import `std.v1.http` and `std.v1.clock`. With
+For a bounded GET, import `std.v1.http` and `std.v1.clock`. With
 `bytes data[64];` and a deadline `end`, bind
-`let r = http.get(1,data,64,4096,250,end);`. Pass a URL of the form
-`http://127.0.0.1:PORT/path` as argument 1. The limits are decoded body
+`let r = http.get(1,data,64,4096,250,end);`. Pass a trusted `https://` URL
+without embedded credentials as argument 1. Libcurl checks the certificate
+and hostname. A failed check returns `transport_error`. Cleartext requires
+`http://127.0.0.1:PORT/path`. The limits are decoded body
 bytes, header bytes and connection milliseconds. One deadline covers the
 whole call. Use the first `r.count` bytes only on `r.ok`. Check `r.status`
 on `r.status_error`. Other failures include `transport_error`, `invalid_data`,
