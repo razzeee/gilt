@@ -1465,6 +1465,47 @@ The check does not sandbox the process or prove that a write succeeds. Legacy `p
 and `write` still work without imports. Use those forms with the standalone
 compiler.
 
+### Read a bounded byte record
+
+Save this as `record.gilt` and use the Cargo compiler with the native C
+backend. The program accepts a record of up to four bytes. A shorter
+record ends at EOF.
+
+```gilt
+program {
+    import std.v1.stream;
+    bytes data[4];
+    let part = stream.read(data,0,4);
+    assert(part.ok || part.eof);
+    let sent = stream.write(data,0,part.count);
+    assert(sent.ok);
+    let flushed = stream.flush();
+    assert(flushed.ok);
+}
+```
+
+```sh
+gilt runtime record.gilt --out record
+printf abc | ./record/program
+```
+
+The program writes `abc`. The read reports `eof` with `count == 3`.
+An empty pipe returns EOF with zero bytes. A request for zero bytes
+succeeds without reading. The runtime treats the bytes as raw data.
+
+The arguments are a fixed byte array, a starting offset and a byte count.
+An invalid range returns `size_limit`. Each call continues after a short
+transfer until it fills the request or reports `eof`, `interrupted`,
+`zero_progress` for a stalled write, or `host_error`. Check `count` before
+retrying. It includes all bytes transferred by this call. To write to
+stderr, use `stream.write_error` and `stream.flush_error`. Writes flush
+earlier buffered output first.
+
+The build report lists the standard streams the program uses. The runtime
+checks access before the first statement. Stream calls require `let` and
+cannot run in helpers, input readers or task scopes. Source verification
+and task tracing reject these calls.
+
 ### Use one monotonic deadline
 
 Use the Cargo compiler and the native C backend. This program gives two

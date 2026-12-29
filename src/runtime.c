@@ -4,10 +4,40 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
-#ifdef GILT_STDOUT
+#if defined(GILT_STREAM_STDOUT) || defined(GILT_STREAM_STDERR)
+#define GILT_STREAM_OUTPUT
+#include <signal.h>
+#endif
+#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
 #include <fcntl.h>
 #endif
 typedef uint64_t U;
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+#include <unistd.h>
+typedef struct { U count,ok,eof,interrupted,host_error,size_limit,zero_progress; } Transfer;
+static Transfer stream_failure(U count) {
+    return (Transfer){.count=count,.interrupted=errno==EINTR,.host_error=errno!=EINTR};
+}
+static Transfer stream_flush(FILE *stream) {
+    if(fflush(stream)) return stream_failure(0);
+    return (Transfer){.ok=1};
+}
+static Transfer stream_transfer(FILE *stream,uint8_t *data,U capacity,U start,U size) {
+    if(start>capacity || size>capacity-start) return (Transfer){.size_limit=1};
+    int fd=fileno(stream);
+    int input=fd==STDIN_FILENO;
+    if(size && !input && fflush(stream)) return stream_failure(0);
+    U count=0;
+    while(count<size) {
+        uint8_t *next=data+start+count;
+        ssize_t n=input?read(fd,next,size-count):write(fd,next,size-count);
+        if(n<0) return stream_failure(count);
+        if(!n) return (Transfer){.count=count,.eof=input,.zero_progress=!input};
+        count+=n;
+    }
+    return (Transfer){.count=count,.ok=1};
+}
+#endif
 static char **args;
 static U nargs;
 #ifdef GILT_TASKS
@@ -814,7 +844,24 @@ static int stdout_unavailable(void) {
     return flags<0 || (mode!=O_WRONLY && mode!=O_RDWR);
 }
 #endif
+#ifdef GILT_STREAM_OUTPUT
+static void require_writable(int fd,const char *message) {
+    int flags=fcntl(fd,F_GETFL);
+    int mode=flags&O_ACCMODE;
+    if(flags<0 || (mode!=O_WRONLY && mode!=O_RDWR)) fail(message);
+}
+#endif
 int main(int argc,char **argv) {
+#if defined(GILT_TASK_TRACE) && (defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT))
+    if(getenv("GILT_TASK_RECORD") || getenv("GILT_TASK_REPLAY")) {
+#ifdef GILT_TASKS
+        trace_error("task tracing does not support std.v1.stream");
+#else
+        fprintf(stderr,"gilt: task tracing does not support std.v1.stream\n");
+        return 3;
+#endif
+    }
+#endif
 #if defined(GILT_TASKS) && defined(GILT_TASK_TRACE)
     start_trace();
 #elif defined(GILT_TASK_TRACE)
@@ -822,6 +869,19 @@ int main(int argc,char **argv) {
         fprintf(stderr,"gilt: task tracing requires a task scope\n");
         return 3;
     }
+#endif
+#ifdef GILT_STREAM_STDIN
+    int input=fcntl(STDIN_FILENO,F_GETFL);
+    if(input<0 || ((input&O_ACCMODE)!=O_RDONLY && (input&O_ACCMODE)!=O_RDWR)) fail("std.v1.stream requires readable stdin");
+#endif
+#ifdef GILT_STREAM_OUTPUT
+    if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");
+#endif
+#ifdef GILT_STREAM_STDOUT
+    require_writable(STDOUT_FILENO,"std.v1.stream requires writable stdout");
+#endif
+#ifdef GILT_STREAM_STDERR
+    require_writable(STDERR_FILENO,"std.v1.stream requires writable stderr");
 #endif
 #ifdef GILT_WALL_CLOCK
     clock_ns(CLOCK_REALTIME);
