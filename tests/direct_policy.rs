@@ -51,6 +51,78 @@ fn run_unverified(dir: &Path, source: &str, input: &str) -> Output {
 }
 
 #[test]
+fn direct_packet_length_returns_a_byte_only_through_255() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = run_unverified(
+        temp.path(),
+        include_str!("../examples/packet_length.gilt"),
+        "0 0\n0 255\n0 256\n0 65535",
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"1 0\n1 255\n0 0\n0 0\n");
+    for bad in ["0 -1", "0 65536"] {
+        let output = run(temp.path(), bad);
+        assert_eq!(output.status.code(), Some(4), "{bad}: {output:?}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn direct_calls_select_signedness_by_tag_before_dispatch() {
+    let source = "
+        fn flip(x: Result<i8, u8>) -> Result<u8, i8> {
+            match x { Err(b) => Ok(b), Ok(n) => Err(n) }
+        }
+        fn forward(a: u16, x: Result<i8, u8>, b: u16) -> Result<u8, i8> {
+            if a < b { flip(x) } else { Ok(0) }
+        }
+        fn wide(x: Result<i64, u64>) -> Result<i64, u64> { x }
+        fn trap(x: Option<i16>, n: i16) -> i16 { n / 0 }
+        fn sum(x: Option<i16>, y: Result<i8, u8>) -> i16 {
+            match x {
+                None => 0,
+                Some(n) => n + match flip(y) {
+                    Ok(b) => convert<i16>(b), Err(m) => convert<i16>(m)
+                }
+            }
+        }";
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let output = run_unverified(
+        dir,
+        source,
+        "1 1 0 -128 2\n1 1 1 255 2\n0 0 127\n0 1 0\n2 0 -9223372036854775808\n2 1 18446744073709551615\n4 1 -10 0 -1\n4 1 -10 1 255\n4 0 0 0 0",
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"1 -128\n0 255\n1 127\n0 0\n0 -9223372036854775808\n1 18446744073709551615\n-11\n245\n0\n"
+    );
+    assert_eq!(run(dir, "3 1 -32768 1").status.code(), Some(3));
+    for bad in [
+        "0 0 -129",
+        "0 0 128",
+        "0 1 -1",
+        "0 1 256",
+        "0 2 0",
+        "0 -1 0",
+        "2 0 9223372036854775808",
+        "2 0 -9223372036854775809",
+        "2 1 18446744073709551616",
+        "3 2 0 1",
+        "3 0 1 1",
+        "3 1 -32769 1",
+        "3 1 32768 1",
+        "3 1 -",
+        "3 1",
+    ] {
+        let output = run(dir, bad);
+        assert_eq!(output.status.code(), Some(4), "{bad}: {output:?}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
 fn direct_calls_check_signed_inputs_before_converting() {
     let source = "fn read(x: i16, limit: u64) -> u64
         requires x >= 0 && x <= limit; { convert<u64>(x) }

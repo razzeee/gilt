@@ -1360,10 +1360,12 @@ Runtime checks remain.
   `decreases`. Each step evaluates all
   arguments before replacing any parameter and reuses the same stack space.
   Functions can also take and return `Option` and `Result` with `bool`,
-  `u8` or `u64` payloads. Nested `match` arms can use outer bindings.
+  signed or unsigned integer payloads of any supported width.
+  Nested `match` arms can use outer bindings.
   Pass each tagged value as `tag payload`. Use `0 0` for `None`, tag 1
   for `Some`, tag 0 for `Ok` and tag 1 for `Err`. Invalid tags and
-  payloads outside the selected case's range cause exit status 4.
+  payloads outside the selected case's range cause exit status 4 before
+  the call. For `Result<i8, u8>`, `0 -1` and `1 255` are valid.
   Tagged signatures, `u16`, `u32`, signed integers and conversions
   bypass the native function cache.
   For repeated scalar call builds, set `GILT_NATIVE_CACHE` to a trusted
