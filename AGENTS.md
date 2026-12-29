@@ -112,6 +112,8 @@ Keep raw trial responses and local experiment files out of commits.
 
 ## Documentation and comments
 
+- Follow the [gilt design guide](design.md) for documentation, diagrams,
+  release graphics and presentations.
 - Update the [bundled skill](skills/gilt/SKILL.md) when syntax, commands or
   verification behavior change. The compiler embeds it in `gilt skills`.
 - Check the [user guides](site/src/content/docs/) when a documented workflow
