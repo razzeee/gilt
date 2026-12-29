@@ -1144,6 +1144,94 @@ process.on('beforeExit', () => {
             self.assertTrue((self.out / "program.wasm").is_file())
         return result
 
+    def run_label_caller(self, reviewed, code):
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        built = self.build(("--target", "native", "--json"), check=True)
+        self.assertEqual(json.loads(built.stdout)["source_proof"]["status"], "passed")
+        caller = self.work / "caller.c"
+        caller.write_text(r'''
+            #include <assert.h>
+            #include <stdint.h>
+            #include <stdlib.h>
+            #include <string.h>
+            typedef struct { const uint8_t *data; uint64_t len; } gilt_utf8;
+            extern void gilt_utf8_release(gilt_utf8 *);
+
+            static size_t live, budget = SIZE_MAX, allocations = SIZE_MAX;
+            void *tracked_malloc(size_t size) {
+                if (!allocations || size > budget) return NULL;
+                void *p = malloc(size);
+                if (p) { live++; budget -= size; allocations--; }
+                return p;
+            }
+            void tracked_free(void *p) {
+                if (p) { assert(live); live--; }
+                free(p);
+            }
+        ''' + code)
+        cc = os.environ.get("CC", "gcc")
+        run(cc, "-std=c11", "-DGILT_LIBRARY", "-Dmalloc=tracked_malloc",
+            "-Dfree=tracked_free", "-c", self.out / "program.c", "-o", "policy.o",
+            cwd=self.work, check=True)
+        run(cc, "-std=c11", caller, "policy.o", "-o", "caller", cwd=self.work, check=True)
+        run(self.work / "caller", check=True)
+
+    def test_installed_native_label(self):
+        reviewed = (ROOT / "tests/fixtures/label-slice.gilt").read_text()
+        self.run_label_caller(reviewed, r'''
+            extern int32_t gilt_c_v1_label(gilt_utf8, uint64_t, uint64_t, gilt_utf8 *);
+            int main(void) {
+                const uint8_t bytes[] = "a😀é\0z";
+                gilt_utf8 out = {0};
+                for (int i = 0; i < 1000; i++) {
+                    uint8_t *input = malloc(sizeof bytes - 1);
+                    memcpy(input, bytes, sizeof bytes - 1);
+                    gilt_utf8 s = {input, sizeof bytes - 1};
+                    budget = 5;
+                    assert(gilt_c_v1_label(s, 1, 2, &out) == 2);
+                    assert(!out.data && !out.len && !live);
+                    budget = 6;
+                    assert(!gilt_c_v1_label(s, 1, 2, &out));
+                    free(input);
+                    assert(live == 1 && out.len == 6 && !memcmp(out.data, "😀é", 6));
+                    gilt_utf8_release(&out);
+                    assert(!out.data && !out.len && !live);
+                }
+                budget = SIZE_MAX;
+                gilt_utf8 bad = {(const uint8_t *)"x\xed\xa0\x80", 4};
+                assert(gilt_c_v1_label(bad, 0, 1, &out) == 1);
+                assert(!out.data && !out.len && !live);
+                gilt_utf8 s = {bytes, sizeof bytes - 1};
+                assert(!gilt_c_v1_label(s, 2, 3, &out));
+                assert(out.len == 4 && !memcmp(out.data, "é\0z", 4));
+                gilt_utf8_release(&out);
+                uint8_t long_label[33] = {0};
+                assert(gilt_c_v1_label((gilt_utf8){long_label, 33}, 0, 1, &out) == 3);
+                assert(gilt_c_v1_label(s, 5, 1, &out) == 3);
+                assert(!out.data && !out.len && !live);
+                assert(!gilt_c_v1_label(s, 5, 0, &out));
+                assert(!out.data && !out.len && !live);
+            }
+        ''')
+
+    def test_installed_label_cleans_up_temporary_text(self):
+        reviewed = 'fn prefix() -> string ensures result.utf8_bytes == 3; { "x" + "é" }'
+        self.run_label_caller(reviewed, r'''
+            extern int32_t gilt_c_v1_prefix(gilt_utf8 *);
+            int main(void) {
+                gilt_utf8 out = {0};
+                allocations = 1;
+                assert(gilt_c_v1_prefix(&out) == 2);
+                assert(!allocations && !live && !out.data && !out.len);
+                allocations = 2;
+                assert(!gilt_c_v1_prefix(&out));
+                assert(out.len == 3 && !memcmp(out.data, "xé", 3));
+                gilt_utf8_release(&out);
+                assert(!live);
+            }
+        ''')
+
     def test_installed_label_slice(self):
         reviewed = (ROOT / "tests/fixtures/label-slice.gilt").read_text()
         self.trusted.write_text(reviewed)
