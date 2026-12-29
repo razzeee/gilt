@@ -97,6 +97,16 @@ fn run(capacity: usize, schedule: &str) -> Vec<u8> {
     replay(&build(capacity, schedule), 0).stdout
 }
 
+fn run_workers(dir: &tempfile::TempDir, status: i32) -> std::process::Output {
+    let output = Command::new("timeout")
+        .arg("3")
+        .arg(dir.path().join("channel"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(status), "{output:?}");
+    output
+}
+
 #[test]
 fn native_workers_overlap_independent_nested_transfers_and_restore_the_budget() {
     let source = "program {
@@ -176,11 +186,18 @@ fn native_workers_leave_room_for_receive_and_cleanup_at_queue_capacity() {
              spawn reader(x=share(d)) { yield; return x[0]; }
              spawn other(y=share(d)) { yield; return y[0]; }
              let left = join(reader); let right = join(other); print(left + right);
+             let queued = poll(second); assert(queued == 0);
+             let behind = poll(third); assert(behind == 0);
              spawn check_left(n=left) { assert(n == 74); return n; }
              spawn check_right(m=right) { assert(m == 74); return m; }
-             let value = receive(q,out); print(out[0]);
+             let value = receive(q,out); assert(value == 1); print(out[0]);
              let accepted = poll(second); print(accepted);
              let waiting = poll(third); print(waiting);
+             let next = receive(q,out); assert(next == 1); print(out[0]);
+             let awake = poll(third); assert(awake == 1);
+             close(q);
+             let last = receive(q,out); assert(last == 1); print(out[0]);
+             let end = receive(q,out); assert(end == 2);
              d[0] = 1;",
             &[
                 workers,
@@ -189,36 +206,79 @@ fn native_workers_leave_room_for_receive_and_cleanup_at_queue_capacity() {
                 "-DGILT_TASK_LIMIT=4",
             ],
         );
-        let output = Command::new("timeout")
-            .arg("3")
-            .arg(dir.path().join("channel"))
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, b"148\n17\n1\n0\n5\n");
+        let output = run_workers(&dir, 0);
+        assert_eq!(output.stdout, b"148\n17\n1\n0\n93\n51\n5\n");
         assert_eq!(replay(&dir, 0).stdout, output.stdout);
     }
 }
 
 #[test]
-fn native_workers_report_only_one_failure_and_cancel_waiting_senders() {
+fn native_workers_release_every_transfer_before_reporting_one_failure() {
     let dir = build_with(
         1,
         "send first(q,move(a)); send second(q,move(b));
-         spawn left(x=move(c)) { assert(0); return x[0]; }
-         spawn right(y=move(d)) { assert(0); return y[0]; }",
-        &["-pthread", "-DGILT_TASK_WORKERS=2"],
+         spawn left(x=move(c)) { write(x[0]); return x[0]; }
+         spawn right(y=move(d)) { write(y[0]); return y[0]; }",
+        &[
+            "-pthread",
+            "-DGILT_TASK_WORKERS=2",
+            "-DGILT_TASK_LIMIT=3",
+            "-DGILT_TASK_QUEUE=3",
+            "-DGILT_TASK_BYTES=5",
+            "tests/fixtures/worker_failures.c",
+            "-Wl,--wrap=fprintf,--wrap=free",
+        ],
     );
-    let output = Command::new(dir.path().join("channel")).output().unwrap();
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let output = run_workers(&dir, 2);
+    assert!(output.stdout.is_empty());
     let outcomes = output
         .stderr
-        .strip_prefix(b"gilt: assertion failed\ntask 0: succeeded\ntask 1: cancelled\n")
+        .strip_prefix(b"gilt: write failed\ntask 0: succeeded\ntask 1: cancelled\n")
         .unwrap();
     assert!(matches!(
         outcomes,
         b"task 2: failed\ntask 3: cancelled\n" | b"task 2: cancelled\ntask 3: failed\n"
     ));
+}
+
+#[test]
+fn native_workers_expire_both_children_at_the_earliest_nested_deadline() {
+    for (outer, inner, outcome) in [(20, 10, "cancelled"), (10, 20, "expired")] {
+        let dir = compile(
+            &format!(
+                "program {{
+                    import std.v1.clock;
+                    let parent = clock.deadline_ns({outer});
+                    let child = clock.deadline_ns({inner});
+                    scope(parent) {{
+                        spawn pending(x=0) {{ assert(x); return x; }}
+                        scope(child) {{
+                            spawn left(x=1) {{ yield; assert(0); return x; }}
+                            spawn right(y=2) {{ yield; assert(0); return y; }}
+                        }}
+                    }}
+                }}"
+            ),
+            &[
+                "-pthread",
+                "-DGILT_TASK_WORKERS=2",
+                "-DGILT_TASK_DEPTH=2",
+                "-DGILT_TASK_LIMIT=3",
+                "-DGILT_TASK_QUEUE=3",
+                "tests/fixtures/worker_clock.c",
+                "-Wl,--wrap=pthread_create,--wrap=clock_gettime",
+            ],
+        );
+        let output = run_workers(&dir, 2);
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            output.stderr,
+            format!(
+                "gilt: deadline expired\ntask 0: {outcome}\ntask 1: expired\ntask 2: expired\n"
+            )
+            .as_bytes()
+        );
+    }
 }
 
 fn replay(dir: &tempfile::TempDir, status: i32) -> std::process::Output {

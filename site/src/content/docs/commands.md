@@ -2308,8 +2308,10 @@ toward the limit. Each worker takes the oldest pending child when it
 finishes or yields. Output from different children can interleave.
 Recording or replaying a trace uses the single-worker schedule.
 
-Waiting sends occupy queue slots without tying up workers. The parent
-can receive or close a channel even when the queue is full. On failure,
+Waiting sends occupy queue slots without tying up workers. Other children
+can run while sends wait. The parent can receive or close a channel even
+when the queue is full. If it joins a pending child first, it must wait
+for the whole group to finish before it can receive. On failure,
 workers stop taking work. Running siblings stop at a yield or return.
 The parent waits for all workers before it frees their inputs and reports
 the first failure. A blocking host call can delay cleanup.
