@@ -37,7 +37,7 @@ jobs:
             if command -v "$tool"; then exit 1; fi
           done
           z3 -version
-          scripts/dev doctor test
+          scripts/dev doctor bootstrap
           PYTHONPATH=scripts python3 -m unittest scripts.test_reference_workflow scripts.test_release_policy
           scripts/dev smoke
           scripts/dev test

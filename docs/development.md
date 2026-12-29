@@ -16,11 +16,13 @@ scripts/dev python3 -m unittest -v scripts.test_dev
 scripts/dev python3 -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
-The test profile runs Z3, GCC and Node.js and compiles and links a small
-Wasm module with Clang's wasm32 multivalue support and `wasm-ld`. The
-default seed profile needs neither Rust nor Wasm tools. The focused
-suite checks the wrapper in a checkout and a linked worktree. Discovery
-lists skipped tests and their reasons. Report those alongside the result.
+`scripts/dev doctor bootstrap` runs Z3, GCC and Node.js and compiles and
+links a small Wasm module with Clang's wasm32 multivalue support and
+`wasm-ld`. The test profile also checks Git, GitHub CLI and `ssh-keygen`
+for full Python discovery. The default seed profile needs neither Rust
+nor Wasm tools. The focused suite checks the wrapper in a checkout and
+a linked worktree. Discovery lists skipped tests and their reasons.
+Report those alongside the result.
 
 `scripts/dev` sources your optional Bash settings from
 `${XDG_CONFIG_HOME:-$HOME/.config}/gilt/dev.sh` before running a command.
@@ -108,7 +110,7 @@ scripts/dev doctor
 scripts/dev smoke
 scripts/dev build ./stage
 ./stage/gilt-driver --help
-scripts/dev doctor test
+scripts/dev doctor bootstrap
 scripts/dev test
 ```
 

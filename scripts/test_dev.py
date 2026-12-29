@@ -19,6 +19,7 @@ class Dev(unittest.TestCase):
         (self.main / "scripts").mkdir(parents=True)
         for name in ("dev", "doctor.py"):
             shutil.copy2(Path(__file__).with_name(name), self.main / "scripts")
+        shutil.copytree(Path(__file__).with_name("missing-solver"), self.main / "scripts/missing-solver")
         self.env = dict(PATH=os.environ["PATH"], HOME=str(self.root),
                         XDG_CONFIG_HOME=str(self.root))
 
@@ -27,7 +28,7 @@ class Dev(unittest.TestCase):
                             *args], cwd=self.main, env=self.env, check=True, capture_output=True)
 
         git("init")
-        git("add", "scripts/dev", "scripts/doctor.py")
+        git("add", "scripts")
         git("commit", "-m", "fixture")
         git("worktree", "add", "--detach", self.linked)
 
@@ -50,12 +51,13 @@ class Dev(unittest.TestCase):
         for name in ("clang", "wasm-ld"):
             self.executable(self.root / name, 'for arg do out=$arg; done\nprintf "\\000asm" > "$out"')
         self.executable(self.root / "node", "exit 0")
-        self.executable(self.root / "z3", "exit 0")
+        self.executable(self.root / "z3", "echo sat")
 
     def test_solver_override_in_both_checkouts(self):
         self.install_tools()
         self.executable(self.root / "z3", "exit 42")
-        solver = self.executable(self.config.parent / "chosen solver", 'echo "$LD_LIBRARY_PATH"')
+        solver = self.executable(self.config.parent / "chosen solver",
+                                 'if [ "$1" = -in ]; then echo sat; else echo "$LD_LIBRARY_PATH"; fi')
         self.config.write_text('export GILT_Z3="$HOME/gilt/chosen solver" LD_LIBRARY_PATH="$HOME/lib"\n')
         for tree in (self.main, self.linked):
             report = self.dev(tree, "doctor", "test")
@@ -67,12 +69,20 @@ class Dev(unittest.TestCase):
     def test_broken_override(self):
         self.install_tools()
         self.env["GILT_Z3"] = str(self.root / "broken")
-        for body in (None, "exit 4"):
+        for body in (None, "exit 4", "exit 0", "echo unknown"):
             if body:
                 self.executable(self.root / "broken", body)
             report = self.dev(self.main, "doctor", "test", check=False)
             self.assertNotEqual(report.returncode, 0)
             self.assertIn("set GILT_Z3", report.stdout + report.stderr)
+
+    def test_missing_override_only_blocks_solver_use(self):
+        self.install_tools()
+        self.env["GILT_Z3"] = str(self.root / "missing")
+        self.dev(self.main, "python3", "-c", "pass")
+        child = self.dev(self.main, "sh", "-c", "z3 -in", check=False)
+        self.assertNotEqual(child.returncode, 0)
+        self.assertIn("GILT_Z3", child.stderr)
 
     def test_tool_failures(self):
         for name, message, remedy in (
@@ -81,14 +91,36 @@ class Dev(unittest.TestCase):
             ("wasm-ld", "link failed", "install wasm-ld"),
             ("node", "cannot start", "install Node.js"),
             ("gcc", "missing libgcc", "install GCC"),
+            ("git", "git failed", "install Git"),
+            ("gh", "gh failed", "install GitHub CLI"),
+            ("ssh-keygen", "ssh failed", "install OpenSSH"),
         ):
             with self.subTest(name=name, message=message):
                 self.install_tools()
                 self.executable(self.root / name, f"echo '{message}' >&2; exit 1")
                 report = self.dev(self.main, "doctor", "test", check=False)
                 self.assertNotEqual(report.returncode, 0)
-                self.assertIn(f"{name}: {message}", report.stdout)
+                self.assertRegex(report.stdout, rf"{name} -.*: {message}")
                 self.assertIn(remedy, report.stdout)
+
+    def test_bootstrap_without_release_tools(self):
+        self.standalone()
+        self.install_tools()
+        self.dev(self.main, "doctor", "bootstrap")
+        result = self.dev(self.main, "doctor", "test", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        for name in ("git", "gh", "ssh-keygen"):
+            self.assertIn(f"{name}: missing", result.stdout)
+
+    def test_optional_wasm_target(self):
+        self.install_tools()
+        for name in ("cargo", "rustc", "gcc"):
+            self.executable(self.root / name, "exit 0")
+        self.executable(self.root / "clang", "echo 'no available targets' >&2; exit 1")
+        for profile in ("seed", "reference"):
+            result = self.dev(self.main, "doctor", profile)
+            self.assertIn("Standalone Wasm tools: missing", result.stdout)
+            self.assertIn("clang --target=wasm32", result.stdout)
 
     def test_standalone_doctor(self):
         tools = self.standalone()
@@ -181,17 +213,22 @@ class Dev(unittest.TestCase):
         for key in ("TMPDIR", "CARGO_TARGET_DIR"):
             with self.subTest(key=key):
                 self.config.write_text(f'export {key}="$HOME/file/subdir"\n')
-                failed = self.dev(self.main, "python3", "-c", "open('ran','w')", check=False)
-                self.assertNotEqual(failed.returncode, 0)
+                failed = self.assert_command_stopped()
                 self.assertIn(str(bad / "subdir"), failed.stderr)
-                self.assertFalse((self.root / "ran").exists())
+
+    def assert_command_stopped(self):
+        result = self.dev(self.main, "python3", "-c", "open('ran','w')", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "ran").exists())
+        return result
 
     def test_preflight_stops_command(self):
-        self.config.write_text('gilt_preflight() { return 7; }\n')
-        result = self.dev(self.main, "python3", "-c", "open('ran','w')", check=False)
-        self.assertEqual(result.returncode, 7)
-        self.assertIn("preflight", result.stderr)
-        self.assertFalse((self.root / "ran").exists())
+        for body, status in (("return 7", 7), ("false", 1), ("false; true", 1)):
+            with self.subTest(body=body):
+                self.config.write_text(f"gilt_preflight() {{ {body}; }}\n")
+                result = self.assert_command_stopped()
+                self.assertEqual(result.returncode, status)
+                self.assertIn(f"gilt_preflight failed for python3 (exit {status})", result.stderr)
 
     @unittest.skipUnless(shutil.which("flock"), "requires flock")
     def test_command_holds_shared_lock(self):

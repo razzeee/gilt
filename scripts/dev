@@ -27,9 +27,9 @@ if (($#)); then
         flock -x 9
     fi
     if declare -F gilt_preflight >/dev/null; then
-        trap 'echo "gilt_preflight failed for $1 (exit $?)" >&2' ERR
+        trap 'echo "gilt_preflight failed for $1 (exit $?)" >&2' EXIT
         gilt_preflight "$@"
-        trap - ERR
+        trap - EXIT
     fi
 fi
 export GILT_Z3
