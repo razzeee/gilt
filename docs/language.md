@@ -316,6 +316,11 @@ Use one to six hexadecimal digits for a Unicode scalar through `10FFFF`,
 excluding surrogates `D800` through `DFFF`. Equality compares the exact
 sequence without normalization. Byte buffers do not convert implicitly.
 
+For a string `s`, `s.scalar_count` counts Unicode scalars and `s.utf8_bytes`
+counts UTF-8 bytes. Both return `u64` and include embedded zeroes. For
+example, `"😀"` has one scalar and four bytes. `"e\u{301}"` has two scalars
+and three bytes, even though it forms one grapheme.
+
 Use `gilt samples` for string inputs. Exhaustive checking reports an
 incomplete result because their domain is unbounded, even with a
 precondition. Symbolic proof, compiled targets, tagged payloads and

@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Cancel siblings on failure; 04: Transfer a buffer to a child
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With capacity one, suspend the second sender and drain accepted values in order before reporting close.
-- [ ] Race send, cancellation and close. A failed send returns ownership once and leaves no pending waiter.
+- [x] With capacity one, suspend the second sender and drain accepted values in order before reporting close.
+- [x] Race send, cancellation and close. A failed send returns ownership once and leaves no pending waiter.

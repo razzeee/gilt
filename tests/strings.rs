@@ -4,6 +4,66 @@ use gilt::{
 };
 
 #[test]
+fn labels_count_unicode_scalars_and_utf8_bytes() {
+    let source = r#"
+        fn scalars(s: string) -> u64 ensures result == s.scalar_count; { s.scalar_count }
+        fn bytes(s: string) -> u64 ensures result == s.utf8_bytes; { s.utf8_bytes }
+        test empty { "" == "" && scalars("") == 0 && bytes("") == 0 }
+        test emoji { scalars("😀") == 1 && bytes("\u{1f600}") == 4 }
+        test accents {
+            "é" != "e\u{301}" && scalars("é") == 1 && bytes("é") == 2 &&
+            scalars("e\u{301}") == 2 && bytes("e\u{301}") == 3
+        }
+        test zero {
+            "温\0😀" != "温\0😁" && scalars("温\0😀") == 3 && bytes("温\0😀") == 8
+        }
+        test boundaries {
+            "\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}".utf8_bytes == 25
+        }
+    "#;
+    for text in [source.to_owned(), syntax::format(source).unwrap()] {
+        let report = gilt::examples(&text);
+        assert_eq!(report.tests_passed, 5, "{report:?}");
+    }
+}
+
+#[test]
+fn string_measurements_preserve_record_fields_and_reject_narrow_results() {
+    let source = r#"
+        record Label { scalar_count: bool, utf8_bytes: u8 }
+        fn valid(x: Label) -> bool { x.scalar_count && x.utf8_bytes == 7 }
+        test fields { valid(Label { scalar_count: true, utf8_bytes: 7 }) }
+    "#;
+    let report = gilt::examples(source);
+    assert_eq!(report.tests_passed, 1, "{report:?}");
+    for field in ["scalar_count", "utf8_bytes"] {
+        let source = format!(r#"fn narrow() -> u32 {{ "😀".{field} }}"#);
+        let report = gilt::examples(&source);
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "type");
+        assert!(error.message.contains("u64"), "{error:?}");
+        assert_eq!(&source[error.start..error.end], format!(r#""😀".{field}"#));
+    }
+}
+
+#[test]
+fn invalid_label_measurements_report_the_original_byte_range() {
+    for (prefix, invalid, suffix, code) in [
+        (r#""😀"."#, "length", "", "type"),
+        (r#""😀"#, r"\u{d800}", r#"".scalar_count"#, "syntax"),
+        (r#""😀"#, r"\u{110000}", r#"".utf8_bytes"#, "syntax"),
+        (r#""😀"#, r"\u{1f60", r#"".utf8_bytes"#, "syntax"),
+    ] {
+        let prefix = format!("fn measure() -> u64 {{ {prefix}");
+        let report = gilt::examples(&format!("{prefix}{invalid}{suffix} }}"));
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, code);
+        assert_eq!(error.start, prefix.len());
+        assert_eq!(error.end, prefix.len() + invalid.len());
+    }
+}
+
+#[test]
 fn pure_strings_preserve_scalars_across_calls_and_branches() {
     let source = r#"
         fn string(string: string) -> string ensures result == string; { string }
