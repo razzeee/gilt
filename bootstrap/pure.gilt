@@ -10,8 +10,10 @@ program {
     let locations = 0;
     let locate = arg_is(3,"locate");
     let baseline = arg_is(3,"baseline");
+    let bodies = arg_is(3,"bodies");
     let review = arg_is(3,"review");
-    let contracts = arg_is(3,"contracts");
+    let declarations = arg_is(3,"declarations");
+    let contracts = declarations || arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
     let exhaustive = arg_is(3,"exhaustive") || arg_is(3,"tests");
     let samples = arg_is(3,"samples") || exhaustive;
@@ -19,7 +21,8 @@ program {
     let syntax_format = arg_is(3,"syntax-fmt");
     let syntax = syntax_format || file_error;
     let diagnose_format = syntax_format || arg_is(3,"diagnose-fmt");
-    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || diagnose_format || file_error || arg_is(3,"workspace");
+    let diagnose_target = arg_is(3,"diagnose-wasm") || arg_is(3,"diagnose-js");
+    let diagnose = arg_is(3,"diagnose") || diagnose_target || diagnose_format || file_error || arg_is(3,"workspace");
     let proof = arg_is(3,"proof");
     let summary = arg_is(3,"proof-summary");
     let modular = arg_is(3,"modular");
@@ -29,7 +32,7 @@ program {
     let needed[];
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
-    let check = arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
+    let check = bodies || arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
     assert(ordered || js || direct || object || baseline || check || samples || diagnose || locate || review || summary);
     let budget = arg(5);
     let size = 0;
@@ -73,6 +76,12 @@ program {
     let convert_kw = 27988542917800564;
     let narrow = 264;
     let negate = 265;
+    let f32 = 21;
+    let finite = 266;
+    let fp_add = 267;
+    let fp_gt = 268;
+    let decimal = 269;
+    let readings = 0;
     let extended[];
     let cap[21];
     cap[16] = 127; cap[17] = 32767; cap[18] = 2147483647;
@@ -274,6 +283,7 @@ program {
                     if w == 8314596455175315299 && end-start == 12 && byte(j) == 111 && byte(j+1) == 117 && byte(j+2) == 110 && byte(j+3) == 116 { prop[tokens] = 258; }
                     if w == 8463501992040495476 && end-start == 10 && byte(j) == 101 && byte(j+1) == 115 { prop[tokens] = 259; }
                     if spelling[tokens] == 495740085093 { prop[tokens] = 260; }
+                    if w == 7598521889764305268 && end-start == 9 && byte(j) == 101 { prop[tokens] = finite; }
                     decreases[tokens] = w == 7234297719418876773 && end-start == 9 && byte(end-1) == 115;
                     if j < end || (w != fn_kw && w != test_kw && w != if_kw && w != else_kw && w != requires_kw && w != ensures_kw && w != result_kw && w != true_kw && w != false_kw && w != boolean && w != small && w != wide) {
                         w = names + tokens;
@@ -399,7 +409,7 @@ program {
                             expected[depth+1] = 60;
                             depth = depth+2;
                         } else {
-                            missing = extended[p] == 0 && w != small && w != wide && w != boolean && label != short &&
+                            missing = extended[p] == 0 && w != small && w != wide && w != boolean && label != short && label != 6697778 &&
                                 label != byte_alias && label != uint8_alias && label != uint64_alias && label != uint16_alias;
                         }
                     }
@@ -464,6 +474,10 @@ program {
                         expected[depth] = expr;
                         depth = depth+1;
                         take = 1;
+                    }
+                    if need == binary && w == 46 && (prop[p+1] == finite || word[p+1] == number) {
+                        depth = depth+1;
+                        take = 2;
                     }
                     if (need == arguments && w != 41) || (need == arms && w != 125) {
                         expected[depth+1] = comma;
@@ -533,6 +547,13 @@ program {
                     if spelling[p] == short || spelling[p] == uint16_alias { word[p] = short; }
                     if spelling[p] == uint64_alias { word[p] = wide; }
                     if extended[p] { word[p] = extended[p]; expanded = 1; }
+                    if spelling[p] == 6697778 {
+                        if js || wasm || direct || object || diagnose_target {
+                            write(first[p]); write(" "); write(last[p]); print(" use the native C backend for f32");
+                            assert(0);
+                        }
+                        word[p] = f32; readings = 1;
+                    }
                     remaining = remaining-1;
                     if tagged {
                         let kind = 1;
@@ -609,7 +630,7 @@ program {
                     param_name[param_count] = p;
                     let t = declared[pos+2];
                     if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
-                    assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t <= 20));
+                    assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t <= f32));
                     params[param_count] = t;
                     if wasm {
                         wasm_slots = wasm_slots + 1 + (t < 16);
@@ -620,6 +641,7 @@ program {
                     if t == boolean { limits[param_count] = 1; }
                     if t == small { limits[param_count] = 255; }
                     if t == short { limits[param_count] = 65535; }
+                    if t == f32 { limits[param_count] = 4294967295; }
                     if t >= 16 && t <= 20 { limits[param_count] = cap[t]; }
                     if t < 16 {
                         limits[param_count] = bound[t/4];
@@ -678,7 +700,13 @@ program {
                 j = 0;
                 while j < count { assert(params[begin+j] >= 16); j = j+1; }
                 while measure < count && param_name[begin+measure] != word[pos+1] { measure = measure+1; }
-                assert(measure < count && params[begin+measure] != boolean);
+                if diagnose {
+                    write(first[pos+1]); write(" "); write(last[pos+1]);
+                    print(" decreases needs an unsigned integer parameter");
+                }
+                assert(measure < count);
+                let rank = params[begin+measure];
+                assert(rank == small || rank == short || rank == wide);
                 pos = pos+3;
             }
             assert(word[pos] == 123);
@@ -692,6 +720,29 @@ program {
             pos = close[pos]+1;
         }
         assert(total || check || arg_is(3,"locations"));
+        if bodies {
+            let f = 0;
+            while f < total {
+                let id = entry[f];
+                let label = header_at[id]+1;
+                let p = text[label];
+                while p < text[label+1] { emit(byte(p)); p = p+1; }
+                let b = body_at[id];
+                assert(close[b] > b+1);
+                emit(32); write(first[b+1]); emit(32); write(last[close[b]-1]);
+                let i = pre_at[id];
+                while i < close[b] {
+                    if word[i] >= names && word[i] < names+tokens && word[i+1] == 40 {
+                        let dep = functions[word[i]-names];
+                        if dep { emit(32); write(ordinal[dep-1]); }
+                    }
+                    i = i+1;
+                }
+                emit(10);
+                f = f+1;
+            }
+            seq = 0;
+        }
         let framed = total > 1;
         let next = 0;
         let resolved = 0;
@@ -728,7 +779,8 @@ program {
                 }
                 print("");
             }
-            if format || (contracts && test == 0) {
+            let contract = contracts && test == 0 && (arg(4) == 0 || first[header] < arg(4));
+            if format || contract {
                 if format {
                     if id > 0 { print(""); }
                     if test { write("test "); } else { write("fn "); }
@@ -826,6 +878,7 @@ program {
                     k = 0;
                     while k < count {
                         write(" ");
+                        if params[begin+k] == f32 { write("@"); }
                         let t = param_name[begin+k]-names;
                         let z = text[t];
                         while z < text[t+1] { emit(byte(z)); z = z+1; }
@@ -969,14 +1022,14 @@ program {
             let clause = 0;
             let at = pre;
             while clause <= before + after {
-                let display = format || (contracts && test == 0);
+                let display = format || contract;
                 let body = clause == before;
                 if display { body = clause == before+after; }
                 let spec = body == 0;
                 let condition = clause < before;
                 let lo = at + 1;
                 let hi = lo;
-                if contracts && test == 0 && clause == before {
+                if contract && clause == before {
                     write("],"); emit(34); write("ensures"); emit(34); write(":[");
                 }
                 if display && body && tail {
@@ -1050,6 +1103,7 @@ program {
                     if js || (native && labels && condition) { write("if(!("); }
                 }
                 let nodes = 1;
+                if declarations && body { nodes = 0; }
                 let self_call = 0;
                 left[0] = lo;
                 right[0] = hi;
@@ -1061,7 +1115,11 @@ program {
                 while n < nodes {
                     let a = left[n];
                     let b = right[n];
-                    if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" invalid expression"); }
+                    if diagnose {
+                        write(first[a]); write(" ");
+                        if a >= b && arg_is(3,"workspace") { write(last[a]); print(" expected expression"); }
+                        else { write(last[b-1]); print(" invalid expression"); }
+                    }
                     assert(a < b);
                     while word[a] == 40 && close[a] == b - 1 {
                         a = a + 1;
@@ -1183,7 +1241,26 @@ program {
                         assert(arms == 2);
                         nodes = nodes+3;
                     }
-                    if split == 0 && dot && atom != 33 {
+                    if split == 0 && atom == number && dot == a+1 && b == a+3 && word[a+2] == number {
+                        if diagnose { write(first[a]); write(" "); write(last[b-1]); print(" unsupported f32 literal"); }
+                        assert(readings);
+                        assert(last[a] == first[dot] && last[dot] == first[a+2]);
+                        let v = 0;
+                        i = text[a];
+                        while i < text[dot] { v = v*10+(byte(i)-48); assert(v <= 16777216); i = i+1; }
+                        i = text[a+2];
+                        while i < text[b] { assert(byte(i) == 48); i = i+1; }
+                        if v {
+                            let e = 150;
+                            while v < 8388608 { v = v*2; e = e-1; }
+                            v = (e-1)*8388608+v;
+                        }
+                        operator[n] = decimal;
+                        literal[n] = v;
+                        ty[n] = f32;
+                    }
+                    if split == 0 && dot && atom != 33 && operator[n] != decimal {
+                        if diagnose && readings { write(first[a]); write(" "); write(last[b-1]); print(" unsupported f32 property"); }
                         assert(dot > a && dot+1 < b && prop[dot+1]);
                         operator[n] = prop[dot+1];
                         left[base] = a; right[base] = dot;
@@ -1301,7 +1378,7 @@ program {
                     n = n+1;
                 }
                 parent[0] = nodes;
-                if tail && body { assert(self_call > 0); }
+                if tail && body && declarations == 0 { assert(self_call > 0); }
                 while n > 0 {
                     n = n-1;
                     if diagnose {
@@ -1322,6 +1399,7 @@ program {
                         if spec && (ty[n] == small || ty[n] == wide) { ty[n] = 0; }
                     }
                     if op == 33 { assert(ty[base] == boolean); ty[n] = boolean; }
+                    if op == finite { assert(ty[base] == f32); ty[n] = boolean; }
                     if op == negate {
                         assert(direct == 0 && (ty[base] == 0 || (ty[base] >= 16 && ty[base] < 20)));
                         ty[n] = ty[base];
@@ -1344,6 +1422,11 @@ program {
                         if t == 0 { t = u; }
                         ty[n] = t;
                         if op != if_kw && op != 4 {
+                            if t == f32 {
+                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported f32 operation"); }
+                                assert(op == 43 || op == 62);
+                                if op == 43 { operator[n] = fp_add; } else { operator[n] = fp_gt; }
+                            }
                             if t == string_type {
                                 if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported string content reasoning"); }
                                 if op == 43 {
@@ -1435,6 +1518,7 @@ program {
                             }
                         }
                         if code == number { operand = literal[n]; }
+                        if code == decimal { code = number; operand = literal[n]; }
                         if code == true_kw || code == false_kw { operand = code == true_kw; code = number; }
                         if code == result_kw { code = 10; }
                         if code == 1 { operand = begin+operand; }
@@ -1651,7 +1735,7 @@ program {
                         write("))");
                     } else { write("dummy"); }
                 }
-                if format || (contracts && test == 0 && spec) {
+                if format || (contract && spec) {
                     n = 0;
                     cursor[0] = 0;
                     while n < nodes {
@@ -1677,7 +1761,11 @@ program {
                             if op == if_kw { write("if "); }
                             if op == 4 { write("match "); }
                             if op == number { write(literal[n]); if suffix[n] { write_token = 1; } }
-                            if op == 2 || op == 3 || (degree[n] == 0 && op != number) { write_token = 1; }
+                            if op == decimal {
+                                let i = text[token[n]];
+                                while i < text[token[n]+3] { emit(byte(i)); i = i+1; }
+                            }
+                            if op == 2 || op == 3 || (degree[n] == 0 && op != number && op != decimal) { write_token = 1; }
                         }
                         if part == 1 && binary { write(" "); write_token = 1; }
                         if write_token {
@@ -1711,6 +1799,7 @@ program {
                             n = child[n]+part;
                             cursor[n] = 0;
                         } else {
+                            if op == finite { write(".is_finite"); }
                             if op == 4 || op == if_kw { write(" }"); }
                             if op == 33 || op == narrow || (op == negate && operator[child[n]] != number) || binary || op == 2 || (op == 3 && degree[n] > 0) { write(")"); }
                             n = parent[n];
@@ -1782,11 +1871,11 @@ program {
                                 }
                                 write(" emptyText))");
                             }
-                            if op == number {
+                            if op == number || op == decimal {
                                 if smt { write("(num "); }
                                 if native && ty[n] >= 16 && ty[n] < 20 { write("(__int128)"); }
                                 write(literal[n]);
-                                if suffix[n] {
+                                if op == number && suffix[n] {
                                     assert(native == 0);
                                     let p = suffix[n];
                                     while p < text[token[n]+1] { emit(byte(p)); p = p+1; }
@@ -1855,6 +1944,9 @@ program {
                                             if op == 261 { write("text_equal"); }
                                             if op == 262 { write("!text_equal"); }
                                             if op == 263 { write("text_concat"); }
+                                            if op == finite { write("f32_finite"); }
+                                            if op == fp_add { write("f32_add"); }
+                                            if op == fp_gt { write("f32_gt"); }
                                             write("(");
                                             if op == 33 { write("!"); }
                                         }
@@ -1877,7 +1969,7 @@ program {
                                 if part > 0 {
                                     if condition && native && arithmetic { write("+"); }
                                     else {
-                                        if (op == 2 && update == 0) || arithmetic || (op >= 260 && op <= 263) { write(","); }
+                                        if (op == 2 && update == 0) || arithmetic || (op >= 260 && op <= 263) || op == fp_add || op == fp_gt { write(","); }
                                     }
                                     if op == if_kw {
                                         if loop_root {

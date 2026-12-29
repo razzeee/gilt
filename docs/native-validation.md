@@ -9,8 +9,8 @@ source contracts, compiler/runtime errors, timeouts and output mismatches fail.
 
 The C translator handles pure calls, branching and short-circuiting, and uses
 checked arithmetic helpers. The native program accepts a function index followed
-by its numeric arguments on stdin, and emits one result per line. The runner
-reads decimal tokens separated by ASCII whitespace. It accepts a leading
+by its numeric arguments on stdin, and emits one result per line. Separate
+tokens with ASCII whitespace. For decimal integer tokens it accepts a leading
 plus sign and allows a minus sign only for signed arguments, including
 signed payloads selected by their tag. It rejects malformed tokens, overflow,
 missing arguments and unknown function indices with exit status 4. EOF between
@@ -20,6 +20,23 @@ above 65535. `Option<u8>` replies contain two decimal words: `0 0` for `None`
 or `1` followed by the byte for `Some`. An evaluated out-of-range conversion
 or arithmetic operation exits with status 3. Validation
 covers admitted inputs; it does not promise contract rejection for other inputs.
+
+## Floating-point calls
+
+The pure C runner reads and writes one compact JSON object per floating-point
+value. Use `{"type":"f32","bits":"0x80000000"}` for negative zero or
+`{"type":"f64","bits":"0x7ff0000000000000"}` for positive infinity.
+Either field can come first. Use exactly 8 or 16 lowercase hexadecimal
+digits, respectively, and no internal whitespace. The runner rejects a
+wrong precision or malformed token with status 4. It writes one quiet NaN
+encoding per precision. Compare NaNs by classification.
+
+The Linux x86-64 C shared library passes `f32` as `float` and `f64` as
+`double`. Use `float *` and `double *` for results. Libraries with floating-point
+code require the default SSE controls: round to nearest with ties to even,
+masked exceptions and gradual underflow. Other settings return status 1
+without writing the result. Both C targets round each operation separately.
+`native-check` still rejects full floating-point input domains.
 
 ## Scalar C library
 

@@ -274,7 +274,7 @@ contract map, trusted examples and all selected sources.
 Run `second/gilt prove examples/transfer.proof --modular` to prove callers
 against callee contracts. Add `--recheck edited.gilt` for a second revision.
 Only those two revisions share cached queries. Use the Rust compiler for
-other project commands, editor commands and `runtime --verify`.
+other project commands, editor commands and runtime loop proofs.
 
 On Linux x86-64 with GNU time, run `python3 scripts/check_proof_cache.py second/gilt`.
 It checks the cold native build's source and baseline hashes, then compares

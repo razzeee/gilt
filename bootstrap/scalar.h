@@ -3,6 +3,23 @@ typedef struct { unsigned tag, payload; } Pair;
 typedef struct { unsigned tag; U payload; } WidePair;
 
 #ifndef __wasm__
+typedef union { float value; unsigned bits; } F32;
+
+static inline unsigned f32_finite(unsigned bits) {
+    return (bits & 0x7fffffff) < 0x7f800000;
+}
+
+static inline unsigned f32_add(unsigned x, unsigned y) {
+    F32 a = {.bits = x}, b = {.bits = y};
+    F32 sum = {.value = a.value + b.value};
+    return sum.bits;
+}
+
+static inline unsigned f32_gt(unsigned x, unsigned y) {
+    F32 a = {.bits = x}, b = {.bits = y};
+    return a.value > b.value;
+}
+
 static inline __int128 convert_checked(__int128 min, __int128 max, __int128 value) {
     if (value < min || value > max) __builtin_trap();
     return value;

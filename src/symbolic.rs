@@ -1165,7 +1165,7 @@ fn prove_cached(
                     program.reject_uncompiled_integers("code generation")
                 }
             }
-            BuildTarget::Wasm => program.check_integer_sites("Wasm code generation", widths, true),
+            BuildTarget::Wasm => program.check_integer_widths("Wasm code generation", widths, true),
             BuildTarget::Other => program.reject_uncompiled_integers("code generation"),
         };
         if let Err(e) = support {
@@ -1179,30 +1179,14 @@ fn prove_cached(
         run.fail(e);
         return run;
     }
-    if program.first_conversion.is_some()
-        && (program.first_f32.is_some() || program.first_f64.is_some())
-    {
-        for f in &program.functions {
-            for expr in f.requires.iter().chain([&f.body]).chain(&f.ensures) {
-                let mut unsupported = None;
-                engine::visit_expr(expr, &mut |e| {
-                    if let Kind::Convert(to, _, input) = &e.kind
-                        && (to.is_float() || input.ty.is_some_and(Type::is_float))
-                    {
-                        unsupported = Some(Diagnostic::new(
-                            "unsupported",
-                            "symbolic verification does not support floating-point conversions",
-                            e.start,
-                            e.end,
-                        ));
-                    }
-                });
-                if let Some(error) = unsupported {
-                    run.fail(error);
-                    return run;
-                }
-            }
-        }
+    if let Some(e) = engine::float_conversion(&program) {
+        run.fail(Diagnostic::new(
+            "unsupported",
+            "symbolic verification does not support floating-point conversions",
+            e.start,
+            e.end,
+        ));
+        return run;
     }
     if program.first_string.is_some() {
         if let Err(error) = strings::check_content(&program) {

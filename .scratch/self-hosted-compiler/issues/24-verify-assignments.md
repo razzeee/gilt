@@ -6,8 +6,8 @@
 
 **Blocked by:** 23: Run imperative programs
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove a valid assignment repair and run the binary. Exercise retained runtime checks in ordinary and verified builds.
-- [ ] Reject overflow, a false assertion and a changed control-flow decision under the original baseline.
-- [ ] Reject unsupported verification requests without publishing an unchecked substitute.
+- [x] Prove a valid assignment repair and run the binary. Exercise retained runtime checks in ordinary and verified builds.
+- [x] Reject overflow, a false assertion and a changed control-flow decision under the original baseline.
+- [x] Reject unsupported verification requests without publishing an unchecked substitute.

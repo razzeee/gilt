@@ -1,25 +1,71 @@
 program {
-    let direct = arg_is(8,"--backend") && arg(3) == 7 && arg_is(43,"direct");
-    let destination = 4+2*arg_is(8,"--backend");
+    let direct = 0;
+    let backend = 0;
+    let destination = 0;
+    let verify = 0;
+    let baseline = 0;
+    let missing = 0;
+    let valid = 1;
+    let at = 2;
+    lines(11) {
+        let option = at+39;
+        if valid && at < arg(3) {
+            if at == 2 || at == destination || at == baseline || at == backend {
+                if length == 0 || byte(0) == 45 { missing = at; valid = 0; }
+                if valid && at == backend {
+                    direct = arg_is(option,"direct");
+                    if direct == 0 && arg_is(option,"c") == 0 { valid = 0; }
+                }
+            } else {
+                let accepted = 0;
+                if arg_is(option,"--verify") && verify == 0 { verify = 1; accepted = 1; }
+                if arg_is(option,"--baseline") && baseline == 0 { baseline = at+1; accepted = 1; }
+                if arg_is(option,"--backend") && backend == 0 { backend = at+1; accepted = 1; }
+                if arg_is(option,"--out") && destination == 0 { destination = at+1; accepted = 1; }
+                if accepted == 0 { valid = 0; }
+            }
+        }
+        at = at+1;
+    }
     let empty = arg_is(1,"empty");
     let ok = (empty && arg_is(2,"1")) || (empty == 0 && arg_is(2,"0"));
     if arg_is(1,"start") {
-        let valid = arg(3) == destination+1 && arg_is(38+destination,"--out");
-        if destination == 6 && valid { valid = direct || arg_is(43,"c"); }
-        let index = 2;
-        lines(11) {
-            if length == 0 || ((index == 2 || index == destination) && byte(0) == 45) { valid = 0; }
-            index = index+1;
-        }
-        if valid && index == arg(3) { print("regular input"); }
+        if valid && (at == destination || at == backend || at == baseline) { missing = at; }
+        if valid && at == arg(3) && at > 2 && missing == 0 &&
+           (destination || (verify && backend == 0)) && (baseline == 0 || verify) { print("regular input"); }
         else {
             print("exit 2");
-            if arg_is(8,"--verify") || (arg(3) > 5 && arg_is(44,"--verify")) {
-                print("gilt: unsupported runtime verification: --verify");
-            } else { print("gilt: expected a value for runtime SOURCE [--backend c|direct] --out OUTPUT"); }
+            if missing {
+                write("gilt: expected a value for ");
+                if missing == 2 { print("SOURCE"); }
+                if missing == destination { print("--out"); }
+                if missing == backend { print("--backend"); }
+                if missing == baseline { print("--baseline"); }
+            } else {
+                print("gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]");
+            }
         }
     }
-    if ok {
+    let passed = 0;
+    let replay = 0;
+    if ((arg_is(1,"proved") || arg_is(1,"model")) && ok == 0) || arg_is(1,"values") {
+        let failed = 0;
+        lines(34) {
+            if failed == 0 {
+                if length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116 {
+                    passed = passed+1;
+                } else {
+                    failed = 1;
+                    replay = arg_is(1,"proved") && length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
+                }
+            }
+        }
+    }
+    if replay {
+        write("run model 31 0 lower $2 $1 witness "); print(passed+1);
+    }
+    if ok && arg_is(1,"values") == 0 {
+        if arg_is(1,"model") { print("external values 31 32 10 GILT_Z3 z3 -in"); }
         if arg_is(1,"input") { print("run events 1 0 scan $0 0 1"); }
         if arg_is(1,"events") { print("run text 2 0 project tokens $0 $1"); }
         if arg_is(1,"text") {
@@ -31,6 +77,55 @@ program {
             emit(10);
         }
         if arg_is(1,"lowered") {
+            if baseline { write("distinct separate 2 "); print(baseline); }
+            else { if verify { print("run query 26 0 lower $2 $1 prove"); } }
+        }
+        if arg_is(1,"separate") { write("load reviewed "); write(baseline); print(" 21 0"); }
+        if arg_is(1,"reviewed") { print("run scanned 22 0 scan $21 0 1"); }
+        if arg_is(1,"scanned") { print("run tokens 23 0 project tokens $21 $22"); }
+        if arg_is(1,"tokens") { print("run trusted 24 0 lower $23 $22 review"); }
+        if arg_is(1,"trusted") { print("run candidate 25 0 lower $2 $1 review"); }
+        if arg_is(1,"candidate") { print("compare matched 24 25"); }
+        if arg_is(1,"matched") { print("run query 26 0 lower $2 $1 prove"); }
+        if arg_is(1,"query") {
+            let goals = 0;
+            lines(32) {
+                if length && byte(0) == 59 {
+                    if goals == 0 { print("store expected 27"); }
+                    print("unsat");
+                    goals = goals+1;
+                }
+            }
+            if goals == 0 { print("exit 2"); print("gilt: unsupported verification: no proof obligations; add an assertion"); }
+        }
+        if arg_is(1,"expected") { print("external version 6 28 10 GILT_Z3 z3 -version"); }
+        if arg_is(1,"version") { print("run validated 30 0 response version $28"); }
+        if arg_is(1,"validated") { print("external solved 26 28 30 GILT_Z3 z3 -in"); }
+        if arg_is(1,"solved") { print("compare proved 27 28"); }
+        if arg_is(1,"proved") {
+            write("digests proof 29 26");
+            if baseline { write(" 21"); }
+            emit(10);
+        }
+        if arg_is(1,"proof") {
+            if destination { print("store checked 30"); } else { print("exit 0"); }
+            let goals = 0;
+            lines(33) { goals = goals+1; }
+            write("{"); emit(34); write("status"); emit(34); emit(58); emit(34); write("passed"); emit(34);
+            write(","); emit(34); write("obligations"); emit(34); write(":"); write(goals);
+            let digest = 0;
+            lines(35) {
+                write(","); emit(34);
+                if digest { write("baseline_sha256"); } else { write("query_sha256"); }
+                emit(34); emit(58); emit(34);
+                let j = 0;
+                while j < 64 { emit(byte(j)); j = j+1; }
+                emit(34); digest = digest+1;
+            }
+            assert(digest == 1+(baseline != 0));
+            print("}");
+        }
+        if (arg_is(1,"lowered") && verify == 0) || arg_is(1,"checked") {
             if direct { print("run compiled 18 0 elf 0 $3"); }
             else { print("run compact 2 0 project compact $0"); }
         }
@@ -77,9 +172,30 @@ program {
             assert(used);
             print("store report 4");
             write("{"); emit(34); write("compiler"); emit(34); emit(58); emit(34); write("gilt standalone"); emit(34);
-            write(","); emit(34); write("baseline_sha256"); emit(34); write(":null,");
-            emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
-            emit(58); emit(34); write("not-run"); emit(34); write("},");
+            write(","); emit(34); write("baseline_sha256"); emit(34); write(":");
+            if baseline {
+                let digest = 0;
+                lines(35) {
+                    if digest {
+                        emit(34);
+                        let j = 0;
+                        while j < 64 { emit(byte(j)); j = j+1; }
+                        emit(34);
+                    }
+                    digest = digest+1;
+                }
+            } else { write("null"); }
+            write(","); emit(34); write("source_proof"); emit(34); write(":");
+            if verify {
+                lines(36) {
+                    let j = 0;
+                    while j < length { emit(byte(j)); j = j+1; }
+                }
+            } else {
+                write("{"); emit(34); write("status"); emit(34);
+                emit(58); emit(34); write("not-run"); emit(34); write("}");
+            }
+            write(",");
             emit(34); write("executables_validated"); emit(34); write(":false,");
             let row = 0;
             lines(26) {
@@ -121,7 +237,8 @@ program {
             write("publish published "); write(destination); print(" 18 program 4 build.json");
         }
         if arg_is(1,"published") { print("exit 0"); }
-    } else {
+    }
+    if (ok == 0 && replay == 0) || arg_is(1,"values") {
         print("exit 2");
         write("gilt: ");
         let index = 2;
@@ -134,6 +251,41 @@ program {
         }
         write(": ");
         let detail = 0;
+        if arg_is(1,"separate") || arg_is(1,"reviewed") || arg_is(1,"scanned") || arg_is(1,"tokens") || arg_is(1,"trusted") {
+            print("expected a separate valid reviewed runtime baseline"); detail = 1;
+        }
+        if arg_is(1,"matched") { print("runtime baseline permits changes only to assignment values"); detail = 1; }
+        if arg_is(1,"query") { print("unsupported runtime verification"); detail = 1; }
+        if arg_is(1,"version") || arg_is(1,"validated") || arg_is(1,"solved") {
+            print("Z3 missing, failed or timed out"); detail = 1;
+        }
+        if arg_is(1,"proved") || arg_is(1,"model") || arg_is(1,"values") {
+            lines(32) {
+                if length && byte(0) == 59 && detail == 0 {
+                    if passed { passed = passed-1; }
+                    else {
+                        if arg_is(1,"proved") { write("incomplete or invalid solver response for "); }
+                        else { write("cannot prove "); }
+                        detail = 1;
+                        while detail < length { emit(byte(detail)); detail = detail+1; }
+                    }
+                }
+            }
+            if detail == 0 { write("unexpected solver output"); detail = 1; }
+            if arg_is(1,"values") && ok {
+                lines(38) {
+                    if length >= 15 && byte(0) == 40 && byte(9) >= 48 && byte(9) <= 57 {
+                        let j = 9;
+                        write(" arg(");
+                        while j < length && byte(j) >= 48 && byte(j) <= 57 { emit(byte(j)); j = j+1; }
+                        write(")=");
+                        j = j+2;
+                        while j < length && byte(j) >= 48 && byte(j) <= 57 { emit(byte(j)); j = j+1; }
+                    }
+                }
+            }
+            emit(10);
+        }
         if arg_is(1,"lowered") {
             lines(15) {
                 if detail == 0 && length && (byte(0) == 117 || byte(0) == 116) {

@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import platform
+import select
 from pathlib import Path
 import shutil
 import signal
@@ -207,7 +208,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1300,6 +1301,177 @@ process.on('beforeExit', () => {
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
+    def test_installed_editor(self):
+        uri = self.work.as_uri() + "/café📦.gilt"
+        incomplete = '// café 📦 "text"\nfn answer() -> u8 {'
+        repaired = incomplete + " 42 }"
+
+        def session(broken, encoding=None):
+            wire_uri = json.dumps(uri, ensure_ascii=encoding is not None)
+            alternate_uri = json.dumps(uri, ensure_ascii=encoding is None).replace("/", r"\/")
+            with subprocess.Popen([self.tool, "lsp"], cwd=self.work, env={"PATH": ""},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0) as server:
+                def send(method, params=None, request=None, *, escape_uri=False):
+                    message = dict(jsonrpc="2.0", method=method, params=params)
+                    if request is not None:
+                        message["id"] = request
+                    body = json.dumps(message, ensure_ascii=encoding is not None)
+                    if broken:
+                        if '"range"' in body:
+                            body = body.replace('"range"', r'"r\u0061nge"')
+                        else:
+                            body = body.replace('"method"', r'"meth\u006Fd"')
+                            body = body.replace('"textDocument/', r'"textDocument\/')
+                            body = body.replace('"version"', r'"v\u0065rsion"')
+                            body = body.replace('"utf-16"', r'"utf-\u00316"')
+                    if escape_uri:
+                        body = body.replace(wire_uri, alternate_uri)
+                    body = body.encode()
+                    header = f"Content-Length: {len(body)}\r\n\r\n".encode()
+                    for part in (header[:4], header[4:-1], header[-1:], body[:7], body[7:]):
+                        server.stdin.write(part)
+
+                def receive(*, escaped_uri=False):
+                    def read(n):
+                        data = bytearray()
+                        while len(data) < n:
+                            self.assertTrue(select.select([server.stdout], [], [], 5)[0],
+                                            "language server did not reply")
+                            chunk = server.stdout.read(n - len(data))
+                            self.assertTrue(chunk, "language server closed stdout")
+                            data.extend(chunk)
+                        return data
+
+                    header = bytearray()
+                    while not header.endswith(b"\r\n\r\n"):
+                        header.extend(read(1))
+                    self.assertTrue(header.startswith(b"Content-Length: "))
+                    body = read(int(header.split(b":")[1]))
+                    if escaped_uri:
+                        self.assertIn(alternate_uri.encode(), body)
+                    reply = json.loads(body)
+                    self.assertEqual(reply["jsonrpc"], "2.0")
+                    return reply
+
+                try:
+                    capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
+                    if encoding == "utf-16":
+                        capabilities["general"]["positionEncodings"].append("utf-8")
+                    send("initialize", {"capabilities": capabilities}, "one")
+                    reply = receive()
+                    self.assertEqual(reply["id"], "one")
+                    self.assertEqual(reply["result"]["serverInfo"]["name"], "gilt")
+                    caps = reply["result"]["capabilities"]
+                    self.assertEqual(caps["positionEncoding"], encoding or "utf-16")
+                    self.assertEqual(caps["textDocumentSync"], {"openClose": True, "change": 1})
+                    send("initialized", {})
+                    document = dict(uri=uri, version=-2147483648 if broken else 2, languageId="gilt",
+                                    text=incomplete if broken else repaired)
+                    send("textDocument/didOpen", {"textDocument": document})
+                    if broken:
+                        failure = receive()
+                        self.assertEqual(failure["method"], "textDocument/publishDiagnostics")
+                        params = failure["params"]
+                        self.assertEqual((params["uri"], params["version"]), (uri, -2147483648))
+                        error, = params["diagnostics"]
+                        self.assertEqual(error["code"], "syntax")
+                        point = {"line": 1, "character": 19}
+                        self.assertEqual(error["range"], {"start": point, "end": point})
+                        self.assertEqual(error["message"], "expected expression")
+                        end = len(incomplete.encode())
+                        self.assertEqual(error["data"], dict(start=end, end=end, code="syntax",
+                                                             message="expected expression"))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -1},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                        self.assertEqual(receive()["params"], dict(uri=uri, version=-1, diagnostics=[]))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -2},
+                            "contentChanges": [{"text": incomplete}],
+                        })
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": 2},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                    clean = receive()
+                    self.assertEqual(clean["method"], "textDocument/publishDiagnostics")
+                    self.assertEqual(clean["params"], dict(uri=uri, version=2, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": incomplete}],
+                    }, escape_uri=True)
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}}, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"], dict(uri=uri, diagnostics=[]))
+                    document.update(version=1, text="fn wide(x: u64) -> u64 { missing }")
+                    send("textDocument/didOpen", {"textDocument": document})
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["code"], "name")
+                    self.assertEqual(error["data"]["message"], "unknown variable `missing`")
+                    self.assertIn("Help:", error["message"])
+                    prefix = '"café📦" '
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": prefix + "@"}],
+                    })
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["message"], "unexpected character")
+                    column = {"utf-16": len(prefix) + 1, "utf-8": len(prefix.encode()),
+                              "utf-32": len(prefix)}[encoding or "utf-16"]
+                    self.assertEqual(error["range"], {
+                        "start": {"line": 0, "character": column},
+                        "end": {"line": 0, "character": column + 1},
+                    })
+                    point = {"line": 0, "character": 0}
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 4},
+                        "contentChanges": [{"range": {"start": point, "end": point}, "text": repaired}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 3},
+                        "contentChanges": [{"text": "fn answer() -> u8 { true }"}],
+                    })
+                    params = receive()["params"]
+                    self.assertEqual(params["version"], 3)
+                    error, = params["diagnostics"]
+                    self.assertEqual(error["code"], "type")
+                    self.assertEqual(error["message"], "expression does not match its required type")
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483647},
+                        "contentChanges": [{"text": repaired}],
+                    }, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"],
+                                     dict(uri=uri, version=2147483647, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483646},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("shutdown", request=0)
+                    self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}})
+                    send("initialize", {}, "late")
+                    rejected = receive()
+                    self.assertEqual(rejected["id"], "late")
+                    self.assertEqual(rejected["error"]["code"], -32600)
+                    send("exit")
+                    self.assertEqual(server.wait(timeout=5), 0)
+                    self.assertTrue(select.select([server.stdout], [], [], 2)[0])
+                    self.assertEqual(server.stdout.read(1), b"")
+                    return clean
+                finally:
+                    if server.poll() is None:
+                        server.kill()
+
+        self.assertEqual(session(True), session(False))
+        self.assertEqual(session(True, "utf-8"), session(False, "utf-8"))
+        self.assertEqual(session(True, "utf-16"), session(False, "utf-16"))
+        self.assertEqual(session(True, "utf-32"), session(False, "utf-32"))
+
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
                      *targets, "--out", self.out, cwd=self.work, **kwargs)
@@ -1421,6 +1593,94 @@ process.on('beforeExit', () => {
         self.assertLessEqual(len(inputs["s"].encode()), 32)
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
 
+    def test_installed_rounded_threshold(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        report = json.loads(run(*prove, check=True).stdout)
+        function, = report["functions"]
+        self.assertEqual((function["non_vacuity"], function["counterexample_query"]), ("sat", "unsat"))
+        run(*prove, "--modular", check=True)
+        self.build(("--target", "native"), check=True)
+        vectors = [
+            (0x4B7FFFFF, 0), (0x4B800000, 0), (0x4B800001, 1),
+            (0x7F7FFFFF, 1), (0x7F800000, 0), (0xFF800000, 0),
+            (0x7FC00001, 0), (0xFFC00001, 0), (0x80000000, 0), (1, 0),
+        ]
+        records = "".join(f"0 {bits}\n" for bits, _ in vectors)
+        result = run(self.out / "program", input=records, check=True)
+        self.assertEqual(result.stdout, "".join(f"{expected}\n" for _, expected in vectors))
+        broken = reviewed.replace("x.is_finite && x +", "x +")
+        self.source.write_text(broken)
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error, = report["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x7f800000"}})
+        clause = "result == (x.is_finite && x > 16777216.0)"
+        self.assertEqual(broken[error["start"]:error["end"]], clause)
+        human = run(*prove[:-1])
+        self.assertIn("x=f32:0x7f800000", human.stderr)
+        self.source.write_text(reviewed.replace("x + 1.0", "x + 2.0"))
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x4b800000"}})
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_installed_decreases_requires_unsigned_integer(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases x; "
+                  "{if n>0 && x>1.0 {down(n-1,1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = source.index("x;")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+1, "x"))
+        self.assertIn("decreases needs an unsigned integer parameter", error["message"])
+        native = ("--target", "native")
+        failed = self.build(native)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("decreases needs an unsigned integer parameter", failed.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_installed_unsigned_measure_with_f32_argument(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases n; "
+                  "{if n>0 {down(n-1,x+1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        self.build(("--target", "native"), check=True)
+        result = run(self.out / "program", input="0 3 0\n", check=True)
+        self.assertEqual(result.stdout, "0\n")
+
+    def test_installed_rounded_threshold_unsupported(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        candidate = "// °C\n" + reviewed.replace("x + 1.0", "x % 1.0")
+        self.source.write_text(candidate)
+        result = run(self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = candidate.encode().index(b"x % 1.0")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+7, "x % 1.0"))
+        self.assertIn("unsupported f32", error["message"])
+        self.assertNotEqual(self.build(("--target", "native")).returncode, 0)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        targets = [("--target", "web"), ("--backend", "direct")]
+        if not MISSING:
+            targets.append(("--target", "wasm"))
+        for flags in targets:
+            result = self.build(flags)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("f32", result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_installed_label_guard_replay(self):
         reviewed = (ROOT / "tests/fixtures/label-guard.gilt").read_text()
         self.trusted.write_text(reviewed)
@@ -1521,6 +1781,139 @@ process.on('beforeExit', () => {
             for check in ("startup", "execution", "translation_validation"):
                 self.assertEqual(artifact[check], "not-run")
 
+    def test_runtime_option_values(self):
+        self.source.write_text("program { assert(1); }")
+        for source in ("", "--verify"):
+            with self.subTest(source=source):
+                result = run(self.tool, "runtime", source, "--out", self.out, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(result.stderr, "gilt: expected a value for SOURCE\n")
+                self.assertFalse(self.out.exists())
+        for flag in ("--out", "--backend", "--baseline"):
+            for value in ((), ("",), ("--verify",)):
+                with self.subTest(flag=flag, value=value):
+                    result = run(self.tool, "runtime", self.source, flag, *value, cwd=self.work)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertEqual(result.stderr, f"gilt: expected a value for {flag}\n")
+                    self.assertEqual(set(self.work.iterdir()), {self.source})
+
+    def test_malformed_runtime_options(self):
+        self.source.write_text("program { assert(1); }")
+        for options in [
+            ("--verify", "--verify"),
+            ("--out", self.out, "--out"),
+            ("--backend", "unknown", "--out", self.out),
+            ("--baseline", self.trusted, "--out", self.out),
+            ("--verify", "--unknown"),
+        ]:
+            with self.subTest(options=options):
+                result = run(self.tool, "runtime", self.source, *options, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn("expected runtime SOURCE", result.stderr)
+                self.assertEqual(set(self.work.iterdir()), {self.source})
+
+    def test_reviewed_assignments(self):
+        driver = self.tool.with_name("gilt-driver")
+        reviewed = """program {
+            let x = arg(1);
+            let y = 0;
+            if x < 10 { y = x; } else { y = 10; }
+            assert(y == 10 || y == x + 1);
+            print(y);
+        }"""
+        self.trusted.write_text(reviewed)
+        repaired = reviewed.replace("y = x;", "y = x + 1;")
+        self.source.write_text(repaired)
+        verify = ("--verify", "--baseline", self.trusted)
+        command = (driver, "runtime", self.source)
+        proof = json.loads(run(*command, *verify, check=True).stdout)
+        self.assertEqual(proof["status"], "passed")
+        self.assertEqual(proof["obligations"], 3)
+        self.assertEqual(proof["baseline_sha256"], hashlib.sha256(self.trusted.read_bytes()).hexdigest())
+        for backend in ("c", "direct"):
+            for options in ((), verify):
+                out = self.work / f"{backend}-{len(options)}"
+                run(*command, *options, "--backend", backend, "--out", out, check=True)
+                report = json.loads((out / "build.json").read_bytes())
+                self.assertEqual(report["source_proof"]["status"], "passed" if options else "not-run")
+                if options:
+                    self.assertEqual(report["baseline_sha256"], proof["baseline_sha256"])
+                    self.assertEqual(report["source_proof"], proof)
+                self.assertEqual(report["artifacts"][0]["runtime_checks"], "enabled")
+                program = out / "program"
+                for x, expected in [(0, 1), (8, 9), (9, 10), (MAX, 10)]:
+                    self.assertEqual(run(program, str(x), check=True).stdout, f"{expected}\n")
+                for args in [(), ("bad",), (str(MAX + 1),)]:
+                    failed = run(program, *args)
+                    self.assertEqual((failed.returncode, failed.stdout), (2, ""), failed)
+        for candidate, reason in [
+            (repaired.replace("y = x + 1;", f"y = x + {MAX};"), "overflow"),
+            (reviewed, "assertion"),
+            (repaired.replace("x < 10", "x < 9"), "runtime baseline"),
+            (repaired.replace("y = x + 1;", "y = arg(1) + 1;"), "runtime baseline"),
+            (repaired.replace("let y = 0", "let y = 1"), "runtime baseline"),
+            (repaired.replace("y == 10", "1"), "runtime baseline"),
+        ]:
+            self.source.write_text(candidate)
+            result = run(*command, *verify, "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(reason, result.stderr)
+            if reason == "overflow":
+                self.assertIn(f"at byte {candidate.index('+')}", result.stderr)
+                self.assertRegex(result.stderr, r"arg\(1\)=[1-9]\b")
+            if reason == "assertion":
+                self.assertRegex(result.stderr, r"arg\(1\)=[0-9]\b")
+            self.assertFalse(self.out.exists())
+        self.source.write_text(repaired)
+        same = run(*command, "--verify", "--baseline", self.source)
+        self.assertEqual(same.returncode, 2)
+        self.assertIn("separate", same.stderr)
+
+    def test_runtime_arithmetic_paths(self):
+        command = (self.tool.with_name("gilt-driver"), "runtime", self.source, "--verify")
+        self.source.write_text("""program {
+            let x = arg(1);
+            if x != 0 && 100 / x > 0 {
+                x = (x - 1) * 2;
+                emit(x);
+            } else { print("outside"); }
+            assert(x == 0 || x % 2 < 2);
+        }""")
+        run(*command, "--backend", "direct", "--out", self.out, check=True)
+        program = self.out / "program"
+        for x, expected in [(0, b"outside\n"), (1, b"\0"), (100, b"\xc6"), (MAX, b"outside\n")]:
+            self.assertEqual(subprocess.check_output([program, str(x)]), expected)
+        for expression, message in [("x - 1", "underflow"), ("x * 2", "overflow"),
+                                    ("1 / x", "nonzero divisor"), ("1 % x", "nonzero divisor"),
+                                    ("x", "byte range")]:
+            self.source.write_text(f"program {{ let x = arg(1); emit({expression}); }}")
+            result = run(*command)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(message, result.stderr)
+
+    def test_runtime_requires_complete_proof(self):
+        driver = self.tool.with_name("gilt-driver")
+        command = (driver, "runtime", self.source, "--verify", "--out", self.out)
+        for body in ("let x = arg(arg(1)); assert(x == x);",
+                     "while 1 { assert(1); }", "let a[2]; assert(a[0] == 0);",
+                     "lines(1) { assert(length > 0); }"):
+            self.source.write_text("program { " + body + " }")
+            result = run(*command, env=dict(os.environ, CC="/missing", GILT_Z3="/missing"))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("unsupported runtime verification", result.stderr)
+            self.assertFalse(self.out.exists())
+        self.source.write_text("program { assert(1); assert(2); }")
+        solver = self.work / "solver"
+        for answers in (None, "unsat", "unknown\\nunsat", "unsat\\nunsat\\nunsat"):
+            if answers:
+                solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
+                                  f"else cat >/dev/null; printf '{answers}\\n'; fi\n")
+                solver.chmod(0o700)
+            result = run(*command, env=dict(os.environ, GILT_Z3=str(solver)))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("Z3" if answers is None else "solver", result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_imperative_diagnostics(self):
         driver = self.tool.with_name("gilt-driver")
         for backend in ("c", "direct"):
@@ -1616,13 +2009,126 @@ process.on('beforeExit', () => {
         self.source.write_text("invalid")
         return nested
 
+    def test_workspace_preview(self):
+        manifest = self.work / "modules.json"
+        manifest.write_text(json.dumps([
+            {"file": "dep.proof"}, {"file": "input.gilt", "imports": [0]},
+            {"file": "caller.gilt", "imports": [1]}, {"file": "other.gilt"},
+            {"file": "outer.gilt", "imports": [2]}]))
+        dep = self.work / "dep.proof"
+        original = "fn value(x:u8)->u8 { step(x) }\n"
+        self.source.write_text(original)
+        (self.work / "caller.gilt").write_text("fn caller()->u8 { value(1) }")
+        (self.work / "outer.gilt").write_text("fn outer()->u8 { caller() }")
+        (self.work / "other.gilt").write_text("fn other()->bool { true }")
+        baseline = self.work / "trusted.json"
+        baseline.write_text(json.dumps({
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {"value": {"parameters": [["x", "u8"]], "returns": "u8",
+                                    "requires": [], "ensures": []}}}))
+        driver = self.tool.with_name("gilt-driver")
+
+        def preview(*options):
+            return run(driver, "preview", self.source, "--function", "value", "--baseline",
+                       baseline, "--expect", hashlib.sha256(self.source.read_bytes()).hexdigest(),
+                       "--workspace", manifest, "--json", *options)
+
+        for dependency, bodies, failures in [
+                ("fn step(x:u8)->u8 { x }", ["x"], [False]),
+                ("fn step(x:u8)->u8 { x }", ["missing(x)", "step(x)"], [True, False]),
+                ("fn step(x:u8)->bool { true }", ["step(x)", "x"], [True, False])]:
+            dep.write_text(dependency)
+            before = {p: p.read_bytes() for p in self.work.iterdir()}
+            result = preview(*itertools.chain.from_iterable(("--body", b) for b in bodies))
+            self.assertEqual((result.returncode, result.stderr), (int(any(failures)), ""), result)
+            self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
+            report = json.loads(result.stdout)
+            self.assertEqual(report["affected_modules"], ["input.gilt", "caller.gilt", "outer.gilt"])
+            self.assertEqual(report["affected"], ["value"])
+            self.assertEqual(report["proof_attempts"], 0)
+            for attempt, body, failed in zip(report["attempts"], bodies, failures, strict=True):
+                with tempfile.TemporaryDirectory() as tmp:
+                    clean = shutil.copytree(self.work, Path(tmp) / "clean")
+                    text = original.replace("step(x)", body)
+                    (clean / self.source.name).write_text(text)
+                    for tool in (self.reference(), driver):
+                        checked = run(tool, "workspace", clean / manifest.name, input="")
+                        self.assertEqual(checked.returncode, int(failed), checked)
+                        self.assertEqual(attempt["workspace"], json.loads(checked.stdout))
+                    self.assertEqual(attempt["candidate_sha256"], hashlib.sha256(text.encode()).hexdigest())
+                    self.assertEqual(attempt["status"], "invalid" if failed else "proof-pending")
+                    if failed:
+                        self.assertEqual(attempt["diagnostics"][0]["code"],
+                                         "name" if body == "missing(x)" else "type")
+                        self.assertEqual(attempt["diagnostics"][0]["start"], text.index(body))
+                        self.assertEqual(attempt["diagnostics"][0]["message"], attempt["workspace"]["errors"]["1"])
+        dep.write_text("fn step(x:u8)->u8 { x }")
+        before = {p: p.read_bytes() for p in self.work.iterdir()}
+        refused = preview("--body", "x", "--prove")
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertIn("invalid arguments", refused.stderr)
+        self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
+        self.source.write_text("fn value(x:u8)->bool { step(x) == 0 }\n")
+        before = {p: p.read_bytes() for p in self.work.iterdir()}
+        for body in ("missing(x)", "true"):
+            changed = preview("--body", body)
+            self.assertEqual(changed.returncode, 1, changed)
+            report = json.loads(changed.stdout)
+            self.assertNotIn("attempts", report)
+            self.assertEqual(report["diagnostics"][0]["code"], "contract-changed")
+            self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
+
+    def test_static_preview_scope(self):
+        source = self.source.with_suffix(".proof")
+        original = "fn value(x:u8)->u8 { x } fn caller(x:u8)->u8 { value(x) }"
+        source.write_text(original)
+        trusted = self.work / "trusted.json"
+        trusted.write_text(json.dumps({
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {name: {"parameters": [["x", "u8"]], "returns": "u8",
+                                 "requires": [], "ensures": []} for name in ("value", "caller")}}))
+        args = ("preview", source, "--function", "value", "--baseline", trusted, "--expect",
+                hashlib.sha256(original.encode()).hexdigest())
+        reports = []
+        for tool in (self.reference(), self.tool.with_name("gilt-driver")):
+            result = run(tool, *args, "--body", "x } test extra { true", "--body", "x + 1",
+                         "--body", "x +", "--body", "missing", "--json")
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["affected"], ["caller", "value"])
+            self.assertEqual(report["attempts"][0]["diagnostics"][0]["code"], "preview-scope")
+            self.assertEqual(report["attempts"][1]["status"], "proof-pending")
+            stale = run(tool, *args[:-1], "stale", "--body", "x")
+            self.assertEqual(stale.returncode, 1, stale)
+            self.assertEqual(json.loads(stale.stdout)["diagnostics"][0]["code"], "stale-source")
+            self.assertEqual(source.read_text(), original)
+            reports.append((report, json.loads(stale.stdout)))
+        self.assertEqual(*reports)
+
+    def test_preview_checks_original_contract_before_invalid_edit(self):
+        self.source.write_text("fn value(x:u8)->u8 ensures result == 0; { x }")
+        self.trusted.write_text(json.dumps({
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {"value": {"parameters": [["x", "u8"]], "returns": "u8",
+                                    "requires": [], "ensures": []}}}))
+        before = {p: p.read_bytes() for p in self.work.iterdir()}
+        for tool in (self.reference(), self.tool.with_name("gilt-driver")):
+            result = run(tool, "preview", self.source, "--function", "value", "--baseline",
+                         self.trusted, "--expect", hashlib.sha256(before[self.source]).hexdigest(),
+                         "--body", "missing(x)", "--json")
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            self.assertNotIn("attempts", report)
+            self.assertEqual(report["diagnostics"][0]["code"], "contract-changed")
+            self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
+
     def test_workspace_direct_imports(self):
         nested = self.project_fixture()
         manifest = self.work / "modules.json"
         modules = [{"file": "src/helper.proof"}, {"file": "bridge", "imports": [0]},
                    {"file": "src/sub/main.gilt", "imports": [1]}]
         (self.work / "bridge").write_text("fn via(x:u8)->u8 { missing(x) }")
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             for imports, errors in [([1], {"2": "unknown function `missing`"}), ([0, 1], {})]:
                 modules[2]["imports"] = imports
                 manifest.write_text(json.dumps(modules))
@@ -1646,7 +2152,7 @@ process.on('beforeExit', () => {
         d.write_text("fn independent()->bool { true }")
         blocked = {"2": "dependency failed"}
         missing = {"1": "unknown function `f`", **blocked}
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             (self.work / "initial").write_text(original)
             a.unlink(missing_ok=True)
             a.symlink_to("initial")
@@ -1702,7 +2208,7 @@ process.on('beforeExit', () => {
         manifest = self.work / "modules.json"
         manifest.write_text('[{"file":"a"}]')
         (self.work / "a").write_text("fn f()->bool { absent() }")
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             for change in ["[1]", "[-1]", "[01]", '["0"]', "0", "[0,]", "", "[0.0]"]:
                 result = run(tool, "workspace", manifest, input=change + "\n")
                 self.assertEqual(result.returncode, 2, change)
@@ -1730,7 +2236,7 @@ process.on('beforeExit', () => {
             fn wrap(x:Option<u8>)->Option<u8> { maybe(x) }
             test local { flag(0) }
         """)
-        for tool in (self.reference(), self.tool):
+        for tool in (self.reference(), self.tool, self.tool.with_name("gilt-driver")):
             manifest.write_text(json.dumps(modules))
             result = run(tool, "workspace", manifest, input="")
             self.assertEqual(result.returncode, 1, result.stderr)

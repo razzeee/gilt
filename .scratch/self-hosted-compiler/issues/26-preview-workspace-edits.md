@@ -6,7 +6,7 @@
 
 **Blocked by:** 07: Check a new project
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Preview a valid change, an invalid change and its repair. Compare affected modules, diagnostics and scope with clean checks.
-- [ ] Change a dependency and confirm the next preview observes it. Verify the original workspace stays unchanged.
+- [x] Preview a valid change, an invalid change and its repair. Compare affected modules, diagnostics and scope with clean checks.
+- [x] Change a dependency and confirm the next preview observes it. Verify the original workspace stays unchanged.
