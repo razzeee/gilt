@@ -1,0 +1,53 @@
+{
+  "contracts": {
+    "schema_version": 1,
+    "semantics": "proof-pure-unsigned-v2",
+    "functions": {
+      "canSearch": {
+        "parameters": [
+          [
+            "length",
+            "u64"
+          ]
+        ],
+        "returns": "bool",
+        "requires": [],
+        "ensures": [
+          "(result == (length > 0))"
+        ]
+      }
+    }
+  },
+  "json_schemas": {
+    "decodePage": [
+      [
+        "results",
+        {
+          "fields": [
+            [
+              "id",
+              {
+                "nullable": false,
+                "optional": false,
+                "type": "u64"
+              }
+            ],
+            [
+              "title",
+              {
+                "limit": 64,
+                "nullable": false,
+                "optional": false,
+                "type": "string"
+              }
+            ]
+          ],
+          "limit": 3,
+          "nullable": false,
+          "optional": false,
+          "type": "list"
+        }
+      ]
+    ]
+  }
+}

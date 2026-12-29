@@ -6,7 +6,7 @@
 
 **Blocked by:** 08: Render a typed list; 09: Reject stale request completions
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Publish manifests and separate proof and browser evidence.
-- [ ] Disconnect external networking and replay empty, success, malformed, cancel and retry responses against the emitted application.
+- [x] Publish manifests and separate proof and browser evidence.
+- [x] Disconnect external networking and replay empty, success, malformed, cancel and retry responses against the emitted application.

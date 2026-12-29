@@ -1,8 +1,11 @@
+import errno
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import runpy
+import select
 import subprocess
 import sys
 import tarfile
@@ -83,12 +86,16 @@ esac
         subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", self.key,
                         "-n", "gilt-release", manifest], check=True, env=self.env)
 
-    def verify(self, *options, prefix=None):
-        return subprocess.run([
+    def command(self, *options, prefix=None):
+        return [
             sys.executable, Path(__file__).with_name("verify_linux.py"), self.archive,
             "--allowed-signers", self.signers, "--revision", "a" * 40,
             "--host", self.host, "--prefix", prefix or self.prefix, *options,
-        ], env=self.env, capture_output=True, text=True)
+        ]
+
+    def verify(self, *options, prefix=None):
+        return subprocess.run(self.command(*options, prefix=prefix), env=self.env,
+                              capture_output=True, text=True)
 
     def reject(self, reason, prefix=None, **options):
         self.package(**options)
@@ -179,6 +186,90 @@ assert subprocess.check_output([Path(sys.argv[1]) / 'gilt', '--version']) == b'g
         matrix = self.hosts(evidence)
         self.assertEqual(matrix.returncode, 0, matrix.stderr)
         self.assertEqual(json.loads(matrix.stdout)["qualified_hosts"], [self.host])
+
+    def prepare_upgrade(self):
+        baseline = self.prefix / "contracts.json"
+        baseline.write_bytes(b"reviewed")
+        self.trusted = {path: hashlib.sha256(path.read_bytes()).digest()
+                        for path in (self.keep, baseline)}
+        self.package()
+        self.succeed()
+        self.succeed("--activate")
+        self.select("2.0.0")
+        self.package()
+        self.succeed()
+
+    def check_selection(self, version):
+        self.active(version)
+        for path, digest in self.trusted.items():
+            self.assertEqual(hashlib.sha256(path.read_bytes()).digest(), digest, path)
+        directory = self.prefix / f"gilt-{version}-{self.host}"
+        manifest = json.loads((self.root / (directory.name + ".tar.gz.json")).read_text())
+        for name, entry in manifest["entries"].items():
+            if entry["type"] == "file":
+                self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(),
+                                 entry["sha256"], name)
+
+    def activation_command(self, phase, fault):
+        return [sys.executable, "-u", __file__, phase, fault, *self.command("--activate")[1:]]
+
+    def test_interrupted_upgrade(self):
+        self.prepare_upgrade()
+        for phase in ("workspace", "launcher", "sample", "version", "samples",
+                      "runner", "link", "switch", "cleanup"):
+            with self.subTest(phase=phase):
+                result = subprocess.run(self.activation_command(phase, "exit"),
+                                        env=self.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 75, result.stderr)
+                self.check_selection("2.0.0" if phase == "cleanup" else "1.0.0")
+        self.succeed("--activate")
+        self.check_selection("2.0.0")
+
+    def test_upgrade_out_of_space(self):
+        self.prepare_upgrade()
+        for phase in ("workspace", "launcher", "sample", "runner", "link", "switch"):
+            with self.subTest(phase=phase):
+                result = subprocess.run(self.activation_command(phase, "full"),
+                                        env=self.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(os.strerror(errno.ENOSPC), result.stderr)
+                self.check_selection("1.0.0")
+        self.succeed("--activate")
+        self.check_selection("2.0.0")
+
+    def paused_activation(self, phase):
+        process = subprocess.Popen(self.activation_command(phase, "pause"), env=self.env,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        self.enterContext(process)
+        self.addCleanup(process.kill)
+        self.assertTrue(select.select([process.stdout], [], [], 5)[0])
+        self.assertTrue(process.stdout.readline().startswith("Verified "))
+        return process
+
+    def wait_for_pause(self, process):
+        self.assertTrue(select.select([process.stderr], [], [], 5)[0])
+        self.assertEqual(process.stderr.readline(), "paused\n")
+
+    def test_competing_activations(self):
+        self.prepare_upgrade()
+        self.select("3.0.0")
+        self.package()
+        self.succeed()
+        self.select("2.0.0")
+        first = self.paused_activation("switch")
+        self.wait_for_pause(first)
+        self.select("3.0.0")
+        second = self.paused_activation("workspace")
+        self.assertFalse(select.select([second.stderr], [], [], 0.3)[0])
+        self.check_selection("1.0.0")
+        first.stdin.close()
+        self.assertEqual(first.wait(timeout=5), 0)
+        self.wait_for_pause(second)
+        self.check_selection("2.0.0")
+        second.stdin.close()
+        self.assertEqual(second.wait(timeout=5), 0)
+        self.check_selection("3.0.0")
 
     def test_upgrade_rollback_and_remove(self):
         baseline = self.prefix / "contracts.json"
@@ -304,3 +395,36 @@ esac
         link.type = tarfile.SYMTYPE
         link.linkname = "gilt"
         self.reject("unexpected file type", extra=link)
+
+
+def activation_phase(event, args):
+    if event == "ctypes.dlsym" and args[1] == "renameat2":
+        return "runner"
+    if event == "subprocess.Popen" and Path(args[0]).name == ".gilt-run":
+        return args[1][1].removeprefix("--")
+    if event == "open" and args[1] == "w" and str(args[0]).endswith("/.gilt-run"):
+        return "launcher"
+    return {
+        "tempfile.mkdtemp": "workspace",
+        "shutil.copyfile": "sample",
+        "os.symlink": "link",
+        "os.rename": "switch",
+        "shutil.rmtree": "cleanup",
+    }.get(event)
+
+
+if __name__ == "__main__":
+    _, phase, fault, *sys.argv = sys.argv
+
+    def interrupt(event, args):
+        if activation_phase(event, args) == phase:
+            if fault == "full":
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            if fault == "pause":
+                print("paused", file=sys.stderr)
+                sys.stdin.read()
+                return
+            os._exit(75)
+
+    sys.addaudithook(interrupt)
+    runpy.run_path(sys.argv[0], run_name="__main__")
