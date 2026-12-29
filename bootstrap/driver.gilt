@@ -100,6 +100,61 @@ program {
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
     }
     let dispatch = invalid == 0 && help == 0 && listing == 0;
+    let imperative = arg_is(4,"runtime");
+    let proving = arg_is(4,"prove");
+    let preview = arg_is(4,"preview");
+    let source_command = format || snapshot || imperative || proving || build || preview ||
+        arg_is(4,"samples") || arg_is(4,"obligation");
+    let workspace_error = arg_is(1,"legacy");
+    if dispatch && ((arg_is(1,"start") && source_command) || workspace_error) {
+        let index = 2;
+        let structured = 0;
+        let legacy = workspace_error;
+        if workspace_error {
+            size = 0;
+            lines(7) { while size < length { path[size] = byte(size); size = size+1; } }
+        }
+        lines(11) {
+            let previous = index+38;
+            let input = index == 2 || (build && arg_is(previous,"--source")) ||
+                (proving && arg_is(previous,"--recheck")) ||
+                ((proving || build || imperative) && arg_is(previous,"--baseline"));
+            if input && legacy == 0 && length >= 6 && byte(length-6) == 46 {
+                let suffix = 0;
+                let i = length-5;
+                while i < length { suffix = suffix*256+byte(i); i = i+1; }
+                if suffix == 482956242790 {
+                    legacy = 1;
+                    size = 0;
+                    while size < length { path[size] = byte(size); size = size+1; }
+                }
+            }
+            if arg_is(index+39,"--json") { structured = 1; }
+            index = index+1;
+        }
+        if legacy {
+            dispatch = 0;
+            if structured {
+                print("report 2");
+                emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("invalid"); emit(34);
+                emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
+                emit(58); emit(34); write("legacy-source"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+            } else { print("exit 2"); write("gilt: "); }
+            let i = 0;
+            while i < size {
+                let c = path[i];
+                if structured && (c == 34 || c == 92) { emit(92); }
+                if structured && c < 32 {
+                    emit(92); write("u00"); write(c/16);
+                    if c%16 < 10 { write(c%16); } else { emit(87+c%16); }
+                } else { emit(c); }
+                i = i+1;
+            }
+            write(": rename this file to use the .gilt extension");
+            if structured { emit(34); write("}]}"); }
+            emit(10);
+        }
+    }
     let exhaustive = project && arg_is(1,"start") == 0;
     let mode = 0;
     let problem = 0;
@@ -118,7 +173,7 @@ program {
     let web = 0;
     let wasm = 0;
     let module = 0;
-    let prove = arg_is(4,"prove") || build || snapshot;
+    let prove = proving || build || snapshot;
     let destination = 0;
     let required = 0;
     let replay_ms = 10000;
@@ -1781,7 +1836,6 @@ program {
             emit(10);
         }
     }
-    let imperative = arg_is(4,"runtime");
     if imperative && dispatch {
         if arg_is(1,"launch") { print("dispatch imperative start"); }
         else { print("store launch 10"); print(budgets[0]); }

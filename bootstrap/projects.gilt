@@ -165,8 +165,31 @@ program {
                 print("append passed"); print("phase init passed"); print("gilt.json");
             } else { problem = 2; }
         }
+        let explicit = arg_is(1,"explicit");
+        let referenced = arg_is(1,"referenced");
+        let contracts_checked = arg_is(1,"contractsChecked");
+        let discovered = arg_is(1,"sourcesChecked");
+        if explicit || referenced || contracts_checked || discovered {
+            if ok == 0 { problem = 8; }
+            else { lines(7) { problem = 27; } }
+        }
         if init == 0 && problem == 0 {
-            if arg_is(1,"start") { write("ancestors found "); write(selected); print(" gilt.json .git"); }
+            if arg_is(1,"start") && selected {
+                print("store selectionPath 2");
+                let position = 2;
+                lines(11) {
+                    if position == selected {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                    position = position+1;
+                }
+            }
+            if arg_is(1,"selectionPath") { print("run explicit 4 0 project legacy $2"); }
+            if (arg_is(1,"start") && selected == 0) || explicit {
+                write("ancestors found "); write(selected); print(" gilt.json .git");
+            }
             if arg_is(1,"found") {
                 if ok { print("run discovered 2 0 project discover $1"); }
                 else { problem = 3; }
@@ -322,9 +345,13 @@ program {
                 if ok { print("run decoded 1 0 baseline $0 decode manifest"); } else { problem = 5; }
             }
             if arg_is(1,"decoded") {
-                if ok { print("run parsed 2 0 baseline $1 manifest"); }
+                if ok { print("run references 2 0 baseline $1 references"); }
                 else { problem = 5; }
             }
+            if arg_is(1,"references") {
+                if ok { print("run referenced 4 0 project legacy $2"); } else { problem = 5; }
+            }
+            if referenced { print("run parsed 2 0 baseline $1 manifest"); }
             if arg_is(1,"parsed") && (test || verify) {
                 if ok { print("run mapped 15 0 baseline $1 examples"); } else { problem = 5; }
             }
@@ -348,7 +375,7 @@ program {
                 if ok { print("run contractKeys 31 0 baseline $27 keys"); } else { problem = 19; }
             }
             if arg_is(1,"contractKeys") {
-                if ok { print("run paths 1 0 project paths $2"); } else {
+                if ok { print("run contractsChecked 4 0 project legacy $31"); } else {
                     problem = 19;
                     lines(37) {
                         if length == 22 && byte(0) == 74 && byte(1) == 83 && byte(2) == 79 && byte(3) == 78 { problem = 25; }
@@ -385,12 +412,14 @@ program {
                     else { print("run paths 1 0 project paths $2"); }
                 } else { problem = 5; }
             }
+            if contracts_checked { print("run paths 1 0 project paths $2"); }
             if arg_is(1,"paths") {
                 if ok { print("collect collected"); } else { problem = 6; }
             }
             if arg_is(1,"collected") {
-                if ok { print("run selected 4 0 project select $3 $8"); } else { problem = 6; }
+                if ok { print("run sourcesChecked 4 0 project legacy $3"); } else { problem = 6; }
             }
+            if discovered { print("run selected 4 0 project select $3 $8"); }
             if arg_is(1,"selected") && test {
                 if ok {
                     if listing && selector != 3 { print("store ready 10"); }
@@ -1324,6 +1353,13 @@ program {
                     else { print("append invalid"); }
                     print("error");
                     if problem == 1 { print("invalid project arguments"); }
+                    if problem == 27 {
+                        lines(7) {
+                            let i = 0;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            print(": rename this file to use the .gilt extension");
+                        }
+                    }
                     if problem == 3 { print("cannot resolve project path"); }
                     if problem == 4 { print("no gilt.json found; supply a file or run `gilt init`"); }
                     if problem == 5 { print("invalid gilt.json: expected edition 1, nonempty sources and required proof"); }
