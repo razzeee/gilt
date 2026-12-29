@@ -50,7 +50,7 @@ class ReleaseInventory(unittest.TestCase):
     def test_validate_only_current_unexecuted_inventory(self):
         report = json.loads(json.dumps(release_inventory.inventory()))
         release_inventory.validate(report)
-        self.assertEqual(report["source_revision"], "6f6d379dd6a7e9be63b62f60cb7775602ee3b982")
+        self.assertEqual(report["source_revision"], "0ac474e2e887d0a514b9ea6674cb14601cf0856d")
         self.assertEqual(report["revision"], subprocess.check_output(
             ["git", "rev-parse", "HEAD"], text=True).strip())
         for key in ("source_revision", "revision", "source_sha256", "pinned_revision"):

@@ -10,7 +10,7 @@ import installed_coverage
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_REVISION = "6f6d379dd6a7e9be63b62f60cb7775602ee3b982"
+SOURCE_REVISION = "0ac474e2e887d0a514b9ea6674cb14601cf0856d"
 SOURCE_PATHS = ("src", "skills/gilt/SKILL.md", "Cargo.toml", "Cargo.lock", "build.rs",
                 "vendor", "bootstrap/elf.gilt", "bootstrap/precedence.in", "bootstrap/scan.in",
                 "docs/language.md")

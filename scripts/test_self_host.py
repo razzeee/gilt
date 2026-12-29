@@ -2114,7 +2114,6 @@ process.on('beforeExit', () => {
     def test_installed_unsupported_scalar_ranges(self):
         for name in ("b", "longer"):
             for ty, flags in (("int16", ("--backend", "direct")),
-                              ("uint32", ("--target", "web")),
                               ("string", ("--target", "web")),
                               ("int16", ("--target", "wasm")),
                               ("string", ("--target", "wasm")),
@@ -4939,8 +4938,94 @@ test maximum {echo(65535)==65535}
             for (const x of [1, -1n, 2n**64n, '1']) assert.throws(() => large(x));
         """, cwd=self.out, check=True)
 
+    def test_driver_web_integer_parameters(self):
+        reviewed = """fn reading(old:int32, current:i32)->i32 ensures result==current; {current}
+fn offset(n:uint32)->u32 {n}
+fn delta(n:int64)->i64 ensures n==result; {n}
+fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; {y}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        built = self.build(("--target", "web", "--json"), check=True)
+        self.assertEqual(json.loads(built.stdout)["source_proof"]["status"], "passed")
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {reading, offset, delta, agreed} from './program.mjs';
+            assert.equal(reading(0, -2147483648), -2147483648);
+            assert.equal(reading(-1, 2147483647), 2147483647);
+            assert.equal(offset(4294967295), 4294967295);
+            assert.equal(delta(-9223372036854775808n), -9223372036854775808n);
+            assert.equal(agreed(-128, -128), -128);
+            assert.throws(() => agreed(127, 126));
+            assert.throws(() => agreed(128, 128));
+            for (const x of [-2147483649, 2147483648, 1n, true, null, {}, NaN, 0.1])
+                assert.throws(() => reading(x, 0));
+            for (const x of [-1, 4294967296, '0', 0n]) assert.throws(() => offset(x));
+            for (const x of [-9223372036854775809n, 9223372036854775808n, 1])
+                assert.throws(() => delta(x));
+        """, cwd=self.out, check=True)
+
+    def test_driver_web_integer_proof_preserves_output(self):
+        reviewed = "fn reading(old:i16,current:i16)->i16 ensures result==current; {current}"
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        flags = ("--target", "web", "--emit", "module", "--json")
+        self.build(flags, check=True)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        for change, field, reason in (
+            (reviewed.replace("i16", "u16"), "message", "contract or test changed"),
+            (reviewed.replace("{current}", "{old}"), "expression", "result==current"),
+        ):
+            with self.subTest(change=change):
+                self.source.write_text(change)
+                failed = self.build(flags)
+                self.assertEqual(failed.returncode, 1, failed)
+                proof = json.loads(failed.stdout)["source_proof"]
+                self.assertEqual(proof["status"], "failed")
+                diagnostic, = proof["diagnostics"]
+                self.assertEqual(diagnostic[field], reason)
+                if field == "expression":
+                    inputs = diagnostic["counterexample"]
+                    self.assertNotEqual(inputs["old"], inputs["current"])
+                    self.assertTrue(proof["functions"][0]["counterexample_replayed"])
+                self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_driver_web_integer_operations(self):
+        self.trusted.write_text("fn flip(x:i8)->i8 {x}")
+        self.source.write_text("fn flip(x:i8)->i8 {-x}")
+        failed = self.build(("--target", "web", "--json"))
+        self.assertEqual(failed.returncode, 1, failed)
+        proof = json.loads(failed.stdout)["source_proof"]
+        self.assertEqual(proof["status"], "failed")
+        diagnostic, = proof["diagnostics"]
+        self.assertEqual(diagnostic["counterexample"], {"x": "-128"})
+        self.assertFalse(self.out.exists())
+
+        for source, expression in (
+            ("fn f(x:i8)->i8 {-0}", "-0"),
+            ("fn f(x:uint32)->u32 {x + 0}", "x + 0"),
+            ("fn f(x:i16)->i16 ensures result==x+0; {x}", "result==x+0"),
+            ("fn f(x:u8)->i16 {convert<i16>(x)}", "convert<i16>(x)"),
+            ("fn f(x:i8)->i8 {x} fn g()->bool {f(0)==0}", "f(0)==0"),
+        ):
+            with self.subTest(source=source):
+                self.trusted.write_text(source)
+                self.source.write_text(source)
+                failed = self.build(("--target", "web", "--json"))
+                self.assertEqual(failed.returncode, 2, failed)
+                report = json.loads(failed.stdout)
+                self.assertEqual(report["source_proof"]["status"], "passed", report)
+                diagnostic, = report["diagnostics"]
+                self.assertEqual(diagnostic["expression"], expression)
+                self.assertIn("parameter", diagnostic["message"])
+                human = self.build(("--target", "web"))
+                self.assertEqual(human.returncode, 2, human)
+                self.assertIn(diagnostic["message"], human.stderr)
+                self.assertIn(f": {expression}", human.stderr)
+                self.assertFalse(self.out.exists())
+
     def test_driver_web_unsupported_interfaces(self):
-        for ty, expression in (("i32", None), ("u32", None), ("Option<u16>", "u16"),
+        for ty, expression in (("Option<i32>", "i32"), ("Option<u32>", "u32"), ("Option<u16>", "u16"),
                                ("Result<u8,uint16>", "uint16"), ("string", None)):
             with self.subTest(ty=ty):
                 reviewed = f"fn echo(x:{ty})->{ty} {{x}}"

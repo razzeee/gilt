@@ -1,5 +1,7 @@
 function check(x, max) {
-    if (max === 1n ? typeof x !== "boolean" : typeof x !== "bigint" || x < 0n || x > max)
+    const signed = max === 127n || max === 32767n || max === 2147483647n || max === 9223372036854775807n;
+    const min = signed ? -max - 1n : 0n;
+    if (max === 1n ? typeof x !== "boolean" : typeof x !== "bigint" || x < min || x > max)
         throw new RangeError("argument outside its declared type");
 }
 
@@ -19,7 +21,7 @@ function calc(op, max, x, y) {
 
 function expose(fn, inputs, left, right) {
     function usesNumber(max) {
-        return max === 255n || max === 65535n;
+        return max > 1n && max <= 4294967295n;
     }
 
     function input(x, max, other) {
