@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Send owned values through a bounded channel
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Reach configured task, depth, queue and byte limits separately and report deterministic refusal.
-- [ ] Under saturation, receivers and cleanup still run. A long cooperative batch yields to a waiting task.
+- [x] Reach configured task, depth, queue and byte limits separately and report deterministic refusal.
+- [x] Under saturation, receivers and cleanup still run. A long cooperative batch yields to a waiting task.
