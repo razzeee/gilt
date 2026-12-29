@@ -28,6 +28,7 @@ def audit_history(files):
         recorded = path.relative_to(root).with_suffix(".proof")
         if path.suffix in (".proof", ".gilt") and str(recorded) not in HISTORICAL_SOURCES:
             raise SystemExit(f"{path}: unmapped historical source")
+    sources = {}
     for name, expected in HISTORICAL_SOURCES.items():
         old = root / name
         path = old.with_suffix(".gilt")
@@ -37,20 +38,30 @@ def audit_history(files):
             path = old
         if files.get(path) != expected:
             raise SystemExit(f"{path}: missing or changed source for {old}")
+        sources[name] = path
 
     def check(record, **bindings):
         report = json.loads((root / record).read_bytes())
         for field, name in bindings.items():
             if report.get(field) != HISTORICAL_SOURCES[name]:
                 raise SystemExit(f"{record}: stale {field} for {name}")
+        return report
 
     for policy in ("transfer", "recovery"):
         check(f"{policy}/report.json", source_sha256=f"{policy}/source.proof")
     check("workflow-benchmark.json", base_sha256="transfer/source.proof")
     for prefix in ("chunks/", "chunks/global-"):
         for side in ("left", "right"):
-            check(f"{prefix}{side}.chunk.json", base_sha256=f"{prefix}base.proof",
-                  candidate_sha256=f"{prefix}{side}.proof")
+            record = f"{prefix}{side}.chunk.json"
+            candidate = f"{prefix}{side}.proof"
+            chunk = check(record, base_sha256=f"{prefix}base.proof", candidate_sha256=candidate)
+            source = chunk.get("candidate_source")
+            if not isinstance(source, str):
+                raise SystemExit(f"{record}: invalid candidate_source for {candidate}")
+            embedded = source.encode("utf-8")
+            if (hashlib.sha256(embedded).hexdigest() != HISTORICAL_SOURCES[candidate]
+                    or embedded != sources[candidate].read_bytes()):
+                raise SystemExit(f"{record}: stale candidate_source for {candidate}")
 
 
 def digests():

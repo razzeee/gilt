@@ -52,6 +52,14 @@ class EvidenceAudit(unittest.TestCase):
                 report.write_text(json.dumps({**json.loads(original), field: "0" * 64}))
                 reject(f"stale {field}")
                 report.write_bytes(original)
+            for chunk in (archive / "chunks").glob("*.chunk.json"):
+                original = chunk.read_bytes()
+                with self.subTest(chunk=chunk.name):
+                    record = json.loads(original)
+                    record["candidate_source"] += "\n"
+                    chunk.write_text(json.dumps(record))
+                    reject(f"{chunk.name}: stale candidate_source")
+                chunk.write_bytes(original)
             reversed_source = archive / "chunks/reversed.gilt"
             reversed_source.unlink()
             reject("chunks/reversed.gilt")
