@@ -52,7 +52,6 @@ def main():
         "standalone": {"status": "not-run"},
         "target": "web",
         "backend": "javascript",
-        "abi": "gilt-js-v1",
         "execution": "failed",
         "cases_checked": 0,
         "cases": [],
@@ -62,6 +61,13 @@ def main():
     try:
         module = args.artifact.read_bytes()
         report["artifact_sha256"] = hashlib.sha256(module).hexdigest()
+        build = json.loads(args.artifact.with_name("build.json").read_bytes())
+        artifacts = [a for a in build["artifacts"] if a["target"] == "web"]
+        if (len(artifacts) != 1 or artifacts[0]["path"] != args.artifact.name
+                or artifacts[0]["backend"] != "javascript" or artifacts[0]["abi"] != "gilt-js-v2"
+                or build["evidence_kind"] != "runtime-checks-only"):
+            raise ValueError("unsupported JavaScript runtime layout")
+        report["abi"] = artifacts[0]["abi"]
         inputs = [wire(values) for values, _ in CASES]
         run = subprocess.run(
             ["node", "--input-type=module", "-e", HOST, json.dumps(inputs)],
@@ -85,12 +91,14 @@ def main():
                     report["counterexample"] = {**case, "field": field}
                     raise ValueError(f"Unexpected transfer.{field}")
             report["cases_checked"] += 1
+        if artifacts[0]["sha256"] != report["artifact_sha256"]:
+            raise ValueError("JavaScript artifact does not match build.json")
         if args.compiler == "standalone":
             report["execution"] = "unsupported"
             report["error"] = "The standalone compiler cannot export TransferResult. Check the module's origin."
         else:
             report["execution"] = "passed"
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except (KeyError, TypeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         report["error"] = str(error)
     print(json.dumps(report))
     return int(report["execution"] != "passed")

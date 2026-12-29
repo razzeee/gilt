@@ -30,7 +30,7 @@ INSTALLED_ALL = {
     "all --emit module": ("web module javascript", "wasm module c"),
 }
 RUNTIME_ABI = {
-    "web module javascript": ("gilt-js-v1", "program.mjs"),
+    "web module javascript": ("gilt-js-v2", "program.mjs"),
     "wasm module wasm": ("gilt-wasm-v1", "program.wasm"),
     "native sharedlib c": ("x86_64-linux-sysv-gilt-v2", "libprogram.so"),
 }
@@ -259,8 +259,9 @@ def build_flags(route):
     return flags, route
 
 
-def execute(out, route, runtime, scalar="u8"):
-    bounds = {"u16": (0, 65535), "i8": (-128, 127), "i16": (-32768, 32767),
+def execute(out, route, runtime, scalar, compiler):
+    bounds = {"u16": (0, 65535), "u32": (0, 4294967295), "u64": (0, 18446744073709551615),
+              "i8": (-128, 127), "i16": (-32768, 32767),
               "i32": (-2147483648, 2147483647), "i64": (-9223372036854775808, 9223372036854775807)}
     minimum, maximum = bounds.get(scalar, (0, 255))
     if route.startswith("native exe"):
@@ -292,9 +293,11 @@ for value in (0, 255):
 """)
         expected = ""
     elif route.startswith("web "):
+        suffix = "n" if compiler == "installed" or scalar in ("i64", "u64") else ""
         result = run(out, "node", "--input-type=module", "-e",
                      "import {identity} from './program.mjs';"
-                     "if(identity(0n)!==0n || identity(255n)!==255n) process.exit(1)")
+                     f"for(const x of [{minimum}{suffix},{maximum}{suffix}]) "
+                     "if(identity(x)!==x) process.exit(1)")
         expected = ""
     elif route.startswith("wasm "):
         result = run(out, "node", "-e",
@@ -351,7 +354,7 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
                                    runtime, route in ALL)
                 if not (out / checked["path"]).stat().st_size:
                     raise ValueError(f"empty artifact: {checked['path']}")
-                checked["execution"] = execute(out, resolved, runtime, scalar)
+                checked["execution"] = execute(out, resolved, runtime, scalar, compiler)
                 yield row | checked | {"matches": checked["execution"] != "failed"}
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
             yield row | {"error": str(error)}
@@ -393,7 +396,9 @@ def matrix(compiler, tool):
         for scalar in ("u16", "i8", "i16", "i32", "i64"):
             for route in ("native exe c", "native sharedlib c"):
                 yield from publish(compiler, tool, route, scalar=scalar)
-        for flags in ("--target web", "--target wasm", "--target native --target web",
+        for scalar in ("u16", "u32", "u64", "i8", "i16", "i32", "i64"):
+            yield from publish(compiler, tool, "web module javascript", scalar=scalar)
+        for flags in ("--target wasm", "--target native --target web",
                       "--target native --backend llvm", "--target native --backend direct"):
             yield rejected(compiler, tool, flags,
                            "code generation does not support `u16`", scalar="u16")

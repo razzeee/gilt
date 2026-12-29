@@ -1,0 +1,16 @@
+fn widen(x: u32) -> u64 { convert<u64>(x) }
+fn high(x: u32) -> bool { x >= 2147483648 }
+fn maximum() -> u32 { 4294967295 }
+fn signed(x: i32) -> i64 { convert<i64>(x) }
+fn byte(x: i8) -> i8 { x / 2 }
+fn word(x: i16) -> i16 { x % 3 }
+fn narrow(x: u16) -> i8 {
+    if x <= 127 { convert<i8>(x) } else { -128 }
+}
+fn reflect(x: i64) -> i64 {
+    if x == -9223372036854775808 { x } else { -x }
+}
+fn unsigned(x: u64) -> u64 { x }
+fn mixed(x: Result<i8, u64>) -> Result<i8, u64> {
+    match x { Ok(v) => Ok(v), Err(e) => Err(e) }
+}
