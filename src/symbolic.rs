@@ -1057,22 +1057,20 @@ fn prove_cached(
         return run;
     }
     if let Some(options) = &build {
-        let integers = |operation, conversions| {
-            program.check_integer_support(
-                operation,
-                &[
-                    Type::U16,
-                    Type::U32,
-                    Type::I8,
-                    Type::I16,
-                    Type::I32,
-                    Type::I64,
-                ],
-                conversions,
-            )
-        };
+        let widths = &[
+            Type::U16,
+            Type::U32,
+            Type::I8,
+            Type::I16,
+            Type::I32,
+            Type::I64,
+        ];
+        let integers =
+            |operation, conversions| program.check_integer_support(operation, widths, conversions);
         let support = match options.target {
-            BuildTarget::JavaScript => integers("JavaScript code generation", true),
+            BuildTarget::JavaScript => {
+                program.check_integer_sites("JavaScript code generation", widths, true)
+            }
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
             BuildTarget::NativeCLibrary => {
                 crate::native::check_library(&program, "code generation")

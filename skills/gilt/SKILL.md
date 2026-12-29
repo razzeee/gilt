@@ -351,6 +351,9 @@ borrowed during the call. On success, release each owned string result
 with `gilt_utf8_release(&result)`. Status 1 includes malformed UTF-8,
 2 means allocation failure or the 1 MiB call limit, and 3 includes a
 slice outside the string. Failures leave the output unchanged.
+Web builds exchange JavaScript strings
+without normalization and reject lone surrogates. Pass scalar offsets and
+counts as `BigInt`.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.

@@ -319,6 +319,19 @@ string result before reusing its slot. Malformed UTF-8 returns 1. Allocation
 failure or exceeding the 1 MiB call budget returns 2. Invalid slices return
 3. Failures leave the result untouched.
 
+Review the baseline before building the JavaScript module:
+
+```sh
+gilt baseline clip.gilt --out clip.json
+cat clip.json
+gilt build clip.gilt --baseline clip.json --target web --out app
+node --input-type=module -e 'import {clip} from "./app/program.mjs"; console.log(clip("😀abc", 1n, 2n))'
+```
+
+This prints `ab`. The emoji occupies one scalar and two UTF-16 code units.
+Pass both the start and the count as `BigInt`. A lone surrogate in a
+JavaScript argument raises `TypeError`.
+
 ## Verify against a reviewed revision
 
 Start in an empty directory with Git configured. Review the generated

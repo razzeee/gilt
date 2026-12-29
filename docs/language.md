@@ -383,6 +383,12 @@ library](native-validation.md#owned-utf-8-results) accepts borrowed UTF-8
 and returns owned strings. Tagged payloads and recursive signatures do
 not support strings.
 
+`gilt build --target web` accepts and returns JavaScript strings. A lone
+surrogate raises `TypeError`. Zeroes and combining marks survive unchanged.
+Pass `u64` slice arguments as `BigInt`. The second argument to `s.slice`
+is a scalar count. The browser `string part = slice;` binding takes an
+exclusive scalar end index instead.
+
 Expressions include decimal integer literals, booleans, variables, parentheses,
 `!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,
 and `if condition { expression } else { expression }`.
