@@ -6,8 +6,8 @@
 
 **Blocked by:** 24: Verify assignments
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove and execute a bounded array loop at its supported boundaries.
-- [ ] Break the invariant, bounds and decreasing measure separately. Require a precise failure or incomplete result and no published verified binary.
-- [ ] Confirm the repair with the original baseline and check that runtime guards remain active.
+- [x] Prove and execute a bounded array loop at its supported boundaries.
+- [x] Break the invariant, bounds and decreasing measure separately. Require a precise failure or incomplete result and no published verified binary.
+- [x] Confirm the repair with the original baseline and check that runtime guards remain active.
