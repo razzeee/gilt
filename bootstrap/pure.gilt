@@ -1193,7 +1193,8 @@ program {
                             if ty[n] == small { limit = 255; }
                         }
                         if exhaustive {
-                            write("12 "); write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" 0 0");
+                            write("12 "); write(first[left[n]]); write(" "); write(last[right[n]-1]);
+                            write(" "); write(ty[n] == boolean && code != 2); print(" 0");
                         }
                         write(code); write(" "); write(operand); write(" "); write(child[n]); write(" ");
                         write(degree[n]); write(" "); print(limit);
