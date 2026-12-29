@@ -977,6 +977,18 @@ single-file pure functions, document symbols, and hover, definitions and
 references for functions and parameters. Use the Cargo compiler for
 `gilt/verify`.
 
+On GNU/Linux x86-64, rebuild without the shell driver:
+
+```sh
+first/gilt-driver rebuild next --backend direct
+next/gilt-driver samples examples/transfer.proof
+```
+
+The direct route needs Z3. Omit `--backend direct` to use GCC and GNU sed
+with Z3. Both routes compare the generated compiler and scanner tables
+with the installed copies before publishing `next`. The new stage omits
+the shell script. Expect `examples passed: 7` from `next/gilt-driver`.
+
 On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
 lengths above 255. The guard keeps the conversion within the byte range.
 
