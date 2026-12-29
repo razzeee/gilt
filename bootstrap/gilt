@@ -848,6 +848,21 @@ run_examples() {
         if [ "$1" = candidate ]; then tests=failed; fi
     fi
 }
+source_utf8() {
+    if "$root/project" source-utf8 "$2" > "$tmp/trace" 2>/dev/null; then return 0; fi
+    [ -s "$tmp/trace" ] || check_finish 3 "cannot read $1"
+    complete=0
+    status=1
+    diagnostic=utf8-diagnostic
+    if [ "$mode" = human ]; then
+        diagnostic=utf8-context
+        printf 'utf8 context\n%s\n' "$1" >> "$tmp/rows"
+    else
+        printf 'utf8\n%s\n' "$1" >> "$tmp/rows"
+    fi
+    "$root/project" "$diagnostic" "$tmp/trace" "$2" >> "$tmp/rows" || check_finish 3 "cannot locate $1"
+    return 1
+}
 trusted_tests() {
     [ -s "$tmp/mappings" ] || return 0
     expected=
@@ -871,7 +886,10 @@ trusted_tests() {
     resolved=$(realpath -e -- "$trusted") || check_finish 3 "cannot resolve $expected"
     case "$resolved" in "${project%/}"/*) ;; *) check_finish 2 "unsafe trusted path: $expected" ;; esac
     protected_copy "$expected" "$tmp/trusted"
-    "$root/project" utf8 "$tmp/trusted" 2>/dev/null || check_finish 3 "cannot read $expected as UTF-8"
+    if ! source_utf8 "$expected" "$tmp/trusted"; then
+        if [ "$cmd" = verify ]; then check_finish 2 "invalid trusted examples: $expected"; fi
+        return 0
+    fi
     "$root/scan" "$tmp/trusted" 0 0 > "$tmp/tokens" || check_finish 3 "cannot scan $expected"
     "$root/project" trusted "$tmp/trusted" "$tmp/tokens" > "$tmp/cases" 2>/dev/null ||
         check_finish 2 "$expected must contain only named tests and at least one test"
@@ -1053,20 +1071,7 @@ project_check() {
         id=${source#"${project%/}"/}
         cp -- "$source" "$tmp/input" || check_finish 3 "cannot read $id"
         record_input "$id" "$tmp/input"
-        if ! "$root/project" source-utf8 "$tmp/input" > "$tmp/trace" 2>/dev/null; then
-            [ -s "$tmp/trace" ] || check_finish 3 "cannot read $id"
-            complete=0
-            status=1
-            diagnostic=utf8-diagnostic
-            if [ "$mode" = human ]; then
-                diagnostic=utf8-context
-                printf 'utf8 context\n%s\n' "$id" >> "$tmp/rows"
-            else
-                printf 'utf8\n%s\n' "$id" >> "$tmp/rows"
-            fi
-            "$root/project" "$diagnostic" "$tmp/trace" "$tmp/input" >> "$tmp/rows"
-            continue
-        fi
+        source_utf8 "$id" "$tmp/input" || continue
         "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || check_finish 3 "cannot scan $id"
         if [ "$cmd" = verify ]; then
             "$root/project" results "$tmp/input" > "$tmp/normalized" || check_finish 3 "cannot read $id"

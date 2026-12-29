@@ -3548,6 +3548,26 @@ process.on('beforeExit', () => {
             self.assertEqual([row["phase"] for row in json.loads(result.stdout)["results"]],
                              ["scope", "diagnostic"])
 
+    def test_project_invalid_trusted_utf8(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        (self.work / "expected.gilt").write_bytes(b"// \xc3\xa9\n// \xe2\x82Z")
+        tree = self.commit_reviewed_project()
+        for args in [("--json",), ("--trusted-ref", tree, "--jsonl"), ()]:
+            expected = run(self.reference(), "verify", *args, cwd=self.work)
+            self.assertEqual(expected.returncode, 2, expected)
+            for tool in (self.tool.with_name("gilt-driver"), self.tool):
+                result = run(tool, "verify", *args, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                if args:
+                    self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                                     [json.loads(line) for line in expected.stdout.splitlines()])
+                else:
+                    self.assertEqual(result.stdout, expected.stdout)
+        for tool in (self.tool.with_name("gilt-driver"), self.tool):
+            result = run(tool, "test", "--json", cwd=self.work)
+            self.check_invalid_utf8(result, 9, 11, 2, 4)
+            self.assertEqual(json.loads(result.stdout)["results"][-2]["id"], "expected.gilt")
+
     def test_project_from_init(self):
         reference = self.reference()
         run(reference, "init", cwd=self.work, check=True)
