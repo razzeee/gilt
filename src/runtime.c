@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -227,7 +228,13 @@ static void bound_failure_output(int status) {
 #ifndef host_failed
 #define host_failed(kind,expr) (expr)
 #endif
-static _Noreturn void fail(const char *msg) {
+typedef struct RangeInputs {
+    const struct RangeInputs *parent;
+    U *positions;
+    size_t count, capacity;
+} RangeInputs;
+static RangeInputs *const range_recording=NULL;
+static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
 #ifdef GILT_TASKS
     if(active_task && active_task->state==RUNNING) {
         active_task->state=FAILED;
@@ -235,15 +242,37 @@ static _Noreturn void fail(const char *msg) {
     }
     for(size_t i=0;i<task_count;i++) cancel_task(i);
 #ifdef GILT_TASK_TRACE
-    char failure[sizeof events[0]];
-    if(snprintf(failure,sizeof failure,"failure %s",msg)>=(int)sizeof failure)
+    char failure[sizeof events[0]]="failure ";
+    va_list trace_values;
+    va_start(trace_values,format);
+    int length=vsnprintf(failure+8,sizeof failure-8,format,trace_values);
+    va_end(trace_values);
+    if(length<0 || length>=(int)sizeof failure-8)
         trace_error("task failure description too long");
     trace_line(failure);
 #endif
     if(task_scope && task_scope->timed) bound_failure_output(2);
     finish_trace();
 #endif
-    fprintf(stderr,"gilt: %s\n",msg);
+    va_list values;
+    va_start(values,format);
+    fputs("gilt: ",stderr);
+    vfprintf(stderr,format,values);
+    va_end(values);
+    const RangeInputs *ranges[]={first,second};
+    for(U last=0;;) {
+        U next=nargs;
+        for(size_t r=0;r<2;r++)
+            for(const RangeInputs *p=ranges[r];p;p=p->parent)
+                for(size_t j=0;j<p->count;j++) {
+                    U index=p->positions[j];
+                    if(index>last && index<next) next=index;
+                }
+        if(next==nargs) break;
+        fprintf(stderr," arg(%llu)=%s",(unsigned long long)next,args[next]);
+        last=next;
+    }
+    fputc('\n',stderr);
 #ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
         Task *task=&tasks[i];
@@ -262,6 +291,7 @@ static _Noreturn void fail(const char *msg) {
 #endif
     exit(2);
 }
+static _Noreturn void fail(const char *msg) { report_failure(NULL,NULL,"%s",msg); }
 static void output_number(FILE *sink,U value,int hex) {
     if(host_failed(hex?"hex":"number",fprintf(sink,hex?"%016llx":"%llu",(unsigned long long)value)<0))
         fail("write failed");
@@ -418,11 +448,15 @@ static void check_deadline(void) {
 }
 #endif
 static U arg_is(U i,const char *s) { return !strcmp(args[checked(i,nargs)],s); }
-static U arg(U i) {
+static U arg(U i,RangeInputs *inputs) {
     char *s=args[checked(i,nargs)], *end;
     errno=0;
     U n=strtoull(s,&end,10);
     if(errno || *s<'0' || *s>'9' || *end) fail("expected unsigned argument");
+    if(inputs) {
+        if(inputs->count>=inputs->capacity) fail("too many range inputs");
+        inputs->positions[inputs->count++]=i;
+    }
     return n;
 }
 #ifdef GILT_FILES
