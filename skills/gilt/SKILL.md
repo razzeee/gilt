@@ -35,6 +35,12 @@ proof exits 1, including solver errors and `unknown` answers. Treat
 Z3 and hashing require `pidfd_open` for timeouts.
 JSON reports need `/usr/bin/sha256sum` and include the input
 hashes and per-function results. Use `second/gilt` for `--modular`.
+For Unicode labels, use `second/gilt prove tests/fixtures/label-slice.gilt`
+and `second/gilt samples tests/fixtures/label-slice.gilt`. The installed
+stage checks scalar bounds and UTF-8 byte lengths in inline proofs with a
+reviewed source. It supports content comparisons in named examples only.
+Slice preconditions can inspect the first scalar of an input. Calls in
+preconditions, modular proofs and builds are unsupported for string programs.
 For a native C executable, run `second/gilt-driver build examples/transfer.proof
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
