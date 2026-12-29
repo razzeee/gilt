@@ -581,7 +581,424 @@ program {
             }
         }
     }
-    if invalid == 0 && arg_is(1,"start") && project == 0 {
+    let obligation = arg_is(4,"obligation");
+    if obligation && invalid == 0 {
+        let index = 2;
+        let pending = 0;
+        let baseline = 0;
+        let certificate = 0;
+        let name[];
+        let n = 0;
+        lines(11) {
+            if index >= arg(3) { problem = 1; } else { if index > 2 {
+                let option = index+29;
+                if pending {
+                    if length == 0 || byte(0) == 45 { problem = 1; }
+                    if pending == 1 {
+                        while n < length {
+                            let c = byte(n);
+                            if (c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (n && c >= 48 && c <= 57)) == 0 { problem = 1; }
+                            name[n] = c; n = n+1;
+                        }
+                    }
+                    if pending == 2 { baseline = index; }
+                    if pending == 3 { certificate = index; }
+                    pending = 0;
+                } else {
+                    if arg_is(option,"--function") && n == 0 { pending = 1; }
+                    if arg_is(option,"--baseline") && baseline == 0 { pending = 2; }
+                    if arg_is(option,"--replay") && certificate == 0 { pending = 3; }
+                    if pending == 0 {
+                        if arg_is(option,"--json") && mode == 0 { mode = 1; } else { problem = 1; }
+                    }
+                }
+            } }
+            index = index+1;
+        }
+        if pending || n == 0 || baseline == 0 || certificate == 0 || index != arg(3) { problem = 1; }
+        if problem == 0 {
+            if ok == 0 { problem = 2; }
+            if arg_is(1,"start") {
+                print("store named 13");
+                let j = 0;
+                while j < n { emit(name[j]); j = j+1; }
+                emit(10);
+            }
+            if arg_is(1,"named") {
+                print("store vocabulary 19");
+                print("(set-logic ALL)");
+                print("(set-option :timeout 5000)");
+                print("(declare-const p");
+                print(" Bool)");
+                print("(define-fun v");
+                print(" () Bool ");
+                print("(assert ");
+                print("(check-sat)");
+                print("true"); print("false"); print("p"); print("v");
+                print("(and "); print("(or "); print("(not "); print("(= "); print("(=> "); print("(ite ");
+            }
+            if arg_is(1,"vocabulary") { print("environment pinned 14 GILT_REPLAY_PRODUCER_SHA256"); }
+            if arg_is(1,"pinned") { print("regular copied"); }
+            if arg_is(1,"tokens") && ok { write("run contracts 4 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
+            if arg_is(1,"contracts") && ok { write("load reviewed "); write(baseline); print(" 10 0"); }
+            if arg_is(1,"reviewed") && ok { print("run decoded 15 0 baseline $10 decode contracts"); }
+            if arg_is(1,"decoded") && ok { print("run trusted 16 0 baseline $15 contracts"); }
+            if arg_is(1,"trusted") && ok { print("run candidate 15 0 baseline $4 decode contracts"); }
+            if arg_is(1,"candidate") && ok { print("run normalized 17 0 baseline $15 contracts"); }
+            if arg_is(1,"normalized") && ok { print("compare matched 16 17"); }
+            if arg_is(1,"matched") {
+                if ok { write("load evidence "); write(certificate); print(" 11 4194305"); } else { problem = 3; }
+            }
+            if arg_is(1,"evidence") && ok {
+                if arg(10) > 4194304 { problem = 17; }
+                else { print("run hashed 12 10 sha256sum $0 $10 $11"); }
+            }
+            if arg_is(1,"hashed") && ok { write("run tree 3 0 pure $2 $1 exhaustive 0 "); print(budgets[0]); }
+            if arg_is(1,"tree") && ok { print("run generated 4 10 samples $0 $3 certificate 0 $13 $12 $14"); }
+            if arg_is(1,"generated") && ok { print("run unpacked 15 10 baseline $11 decode certificate"); }
+            if arg_is(1,"unpacked") {
+                if ok { print("run bound 16 10 baseline $15 certificate"); } else { problem = 7; }
+            }
+            if arg_is(1,"bound") && ok == 0 { problem = 16; }
+        }
+        let hash[];
+        let hashes = 0;
+        if arg_is(1,"bound") && ok {
+            let expected[];
+            let boundary[16];
+            let total = 0;
+            let part = 0;
+            let cases = 0;
+            lines(7) {
+                if part == 0 {
+                    if length < 3 || byte(0) != 48 { problem = 4; }
+                    if length && byte(0) == 50 { problem = 5; }
+                    let j = 2;
+                    while j < length { cases = cases*10+byte(j)-48; j = j+1; }
+                } else {
+                    let escapes = 0;
+                    let j = 0;
+                    while j < length {
+                        if byte(j) == 92 { escapes = escapes+1; }
+                        expected[total] = byte(j); total = total+1; j = j+1;
+                    }
+                    if part == 12 && (length-11-escapes)*cases > 8388608 { problem = 18; }
+                    boundary[part] = total;
+                }
+                part = part+1;
+            }
+            if problem == 0 && (part != 16 || cases == 0 || cases > 4096) { problem = 16; }
+            let section = 1;
+            let steps = 0;
+            let leaves[4096];
+            let rows = 0;
+            let stack[14];
+            let depth = 0;
+            let witness = 0;
+            let assignment = 0;
+            let bit = 1;
+            let array = 0;
+            lines(22) {
+                if problem == 0 {
+                    if array == 0 {
+                        if section > 15 { problem = 7; } else {
+                            let pos = boundary[section-1];
+                            let j = 0;
+                            while j < length && pos < boundary[section] && expected[pos] == byte(j) {
+                                pos = pos+1; j = j+1;
+                            }
+                            if pos != boundary[section] || j != length {
+                                problem = 8;
+                                if section == 7 { problem = 9; }
+                                if section == 11 { problem = 10; }
+                                if section == 4 { problem = 11; }
+                                if section == 3 || section == 6 { problem = 12; }
+                                if section == 12 { problem = 13; }
+                            }
+                            array = section >= 14;
+                            section = section+1;
+                        }
+                    } else {
+                        if length == 1 && byte(0) == 93 {
+                            array = 0;
+                            if section == 15 && (depth != 1 || stack[0] != 1 || steps != cases*2-1) { problem = 15; }
+                            if section == 16 && bit != cases { problem = 14; }
+                        } else {
+                            if section == 15 {
+                                let id = 1;
+                                let j = 1;
+                                if length == 0 || byte(0) != 34 || length > 13 { problem = 15; }
+                                while j < length && problem == 0 {
+                                    if byte(j) != 48 && byte(j) != 49 { problem = 15; }
+                                    id = id*2+byte(j)-48; j = j+1;
+                                }
+                                if id < cases {
+                                    if depth < 2 || stack[depth-2] != id*2 || stack[depth-1] != id*2+1 { problem = 15; }
+                                    else { depth = depth-2; }
+                                } else {
+                                    if rows >= cases { problem = 15; }
+                                    else { leaves[rows] = id-cases; rows = rows+1; }
+                                }
+                                steps = steps+1;
+                                if id >= cases*2 || steps >= cases*2 || depth >= 13 { problem = 15; }
+                                else { stack[depth] = id; depth = depth+1; }
+                            } else {
+                                if length != 1 || (byte(0) != 48 && byte(0) != 49) || bit >= cases { problem = 14; }
+                                else {
+                                    witness = witness+bit*(byte(0)-48); bit = bit*2;
+                                    assignment = assignment*2+byte(0)-48;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if problem == 0 && (section != 16 || array) { problem = 16; }
+            if problem == 0 && rows != cases { problem = 15; }
+            let words[256];
+            let offset[20];
+            let word = 1;
+            lines(25) {
+                let i = 0;
+                let end = offset[word];
+                while i < length { words[end] = byte(i); end = end+1; i = i+1; }
+                word = word+1;
+                offset[word] = end;
+            }
+            let tokens[];
+            let numbers[];
+            let values[];
+            let operators[];
+            let base[];
+            let args[];
+            let line = 0;
+            lines(22) {
+                line = line+1;
+                if problem == 0 && (line == 3 || line == 12) {
+                    let admission = line == 3;
+                    let pos = 11;
+                    let valid = pos < length && byte(pos) == 59;
+                    while pos < length && byte(pos) != 92 { pos = pos+1; }
+                    let count = 0;
+                    while pos < length && valid {
+                        let c = byte(pos);
+                        if c == 92 {
+                            valid = pos+1 < length && byte(pos+1) == 110;
+                            pos = pos+2;
+                            tokens[count] = 0; count = count+1;
+                        } else { if c == 41 {
+                            tokens[count] = 19; count = count+1; pos = pos+1;
+                        } else {
+                            let kind = 1;
+                            let found = 0;
+                            while kind < word && found == 0 {
+                                let i = offset[kind];
+                                let j = pos;
+                                while i < offset[kind+1] && j < length && byte(j) == words[i] {
+                                    i = i+1; j = j+1;
+                                }
+                                if i == offset[kind+1] { found = kind; pos = j; }
+                                kind = kind+1;
+                            }
+                            if found {
+                                tokens[count] = found;
+                                if found == 3 || found == 5 || found == 11 || found == 12 {
+                                    let start = pos;
+                                    let id = 0;
+                                    while pos < length && byte(pos) >= 48 && byte(pos) <= 57 && id < 4194304 {
+                                        id = id*10+byte(pos)-48; pos = pos+1;
+                                    }
+                                    valid = pos > start && (pos == start+1 || byte(start) != 48);
+                                    numbers[count] = id;
+                                }
+                                if found >= 9 && found <= 12 {
+                                    valid = valid && pos < length && (byte(pos) == 32 || byte(pos) == 41);
+                                }
+                                count = count+1;
+                            } else {
+                                valid = c == 32;
+                                pos = pos+1;
+                            }
+                        } }
+                    }
+                    let row = 0;
+                    while valid && row < rows {
+                        let input = leaves[row];
+                        if admission { input = assignment; }
+                        let params = 0;
+                        let divisor = cases;
+                        let defined = 0;
+                        let assertions = 0;
+                        let holds = 1;
+                        let checked = 0;
+                        let i = 5;
+                        valid = count >= 7 && tokens[0] == 0 && tokens[1] == 1 && tokens[2] == 0 && tokens[3] == 2 && tokens[4] == 0;
+                        while valid && i < count {
+                            let command = tokens[i];
+                            i = i+1;
+                            if command == 3 {
+                                valid = divisor > 1 && numbers[i-1] == params && i < count && tokens[i] == 4;
+                                divisor = divisor/2;
+                                if valid { values[params] = (input/divisor)%2; }
+                                params = params+1; i = i+1;
+                            } else { if command == 5 || command == 7 {
+                                valid = divisor == 1;
+                                if command == 5 {
+                                    valid = valid && numbers[i-1] == defined && i < count && tokens[i] == 6;
+                                    i = i+1;
+                                }
+                                let level = 0;
+                                let top = 0;
+                                while valid && i < count && (level || tokens[i] != 19) {
+                                    let op = tokens[i];
+                                    if op >= 13 && op <= 18 {
+                                        operators[level] = op; base[level] = top; level = level+1;
+                                    } else {
+                                        let value = op == 9;
+                                        if op == 11 || op == 12 {
+                                            let slot = numbers[i];
+                                            if op == 11 { valid = slot < params; }
+                                            else { valid = slot < defined; slot = slot+params; }
+                                            if valid { value = values[slot]; }
+                                        } else { if op == 19 {
+                                            level = level-1;
+                                            let fn = operators[level];
+                                            let first = base[level];
+                                            let arity = top-first;
+                                            value = args[first];
+                                            if fn == 13 || fn == 14 {
+                                                valid = arity > 0;
+                                                let j = first+1;
+                                                while j < top {
+                                                    if fn == 13 { value = value && args[j]; }
+                                                    else { value = value || args[j]; }
+                                                    j = j+1;
+                                                }
+                                            }
+                                            if fn == 15 { valid = arity == 1; value = value == 0; }
+                                            if fn == 16 { valid = arity == 2; value = value == args[first+1]; }
+                                            if fn == 17 { valid = arity == 2; value = value == 0 || args[first+1]; }
+                                            if fn == 18 { valid = arity == 3; value = args[first+2-value]; }
+                                            top = first;
+                                        } else { valid = op == 9 || op == 10; } }
+                                        args[top] = value; top = top+1;
+                                    }
+                                    i = i+1;
+                                }
+                                valid = valid && top == 1 && i < count && tokens[i] == 19;
+                                i = i+1;
+                                if command == 5 {
+                                    values[params+defined] = args[0]; defined = defined+1;
+                                } else {
+                                    assertions = assertions+1; holds = holds && args[0];
+                                }
+                            } else { if command == 8 {
+                                checked = i+1 == count && assertions == 2 && divisor == 1;
+                                valid = checked;
+                            } else { valid = command == 0; i = i-1; } } }
+                            valid = valid && i < count && tokens[i] == 0;
+                            i = i+1;
+                        }
+                        valid = valid && checked && holds == admission;
+                        row = row+1;
+                        if admission { row = rows; }
+                    }
+                    if valid == 0 { if admission { problem = 14; } else { problem = 6; } }
+                }
+            }
+            if problem == 0 {
+                write("run replayed 17 10 samples $0 $3 admission 0 $13 $12 $14 "); print(witness);
+            }
+        }
+        if arg_is(1,"replayed") && ok {
+            lines(18) {
+                if length >= 64 {
+                    let j = 0;
+                    while j < 64 { hash[hashes] = byte(j); hashes = hashes+1; j = j+1; }
+                }
+            }
+            if hashes != 192 { problem = 16; }
+            let valid = 0;
+            lines(23) { if length >= 3 && byte(0) == 48 { valid = 1; } }
+            if valid == 0 { problem = 14; }
+        }
+        if problem || arg_is(1,"replayed") {
+            if mode {
+                write("report "); print(problem != 0);
+                write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
+                emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("boolean-certificate"); emit(34);
+                write(","); emit(34); write("checker"); emit(34); write(":"); emit(34); write("boolean-split-v1"); emit(34);
+                write(","); emit(34); write("fragment"); emit(34); write(":"); emit(34); write("boolean"); emit(34);
+                write(","); emit(34); write("limits"); emit(34); write(":{");
+                emit(34); write("parameters"); emit(34); write(":12,");
+                emit(34); write("violation_bytes_times_cases"); emit(34); write(":8388608,");
+                emit(34); write("certificate_bytes"); emit(34); write(":4194304}");
+                let k = 0;
+                while k < 3 {
+                    write(","); emit(34);
+                    if k == 0 { write("proof"); }
+                    if k == 1 { write("execution"); }
+                    if k == 2 { write("translation_validation"); }
+                    emit(34); write(":"); emit(34); write("not_run"); emit(34); k = k+1;
+                }
+                write(","); emit(34); write("certificate_replay"); emit(34); write(":"); emit(34);
+                if problem { write("failed"); } else { write("passed"); }
+                emit(34); write(","); emit(34); write("status"); emit(34); write(":"); emit(34);
+                if problem {
+                    write("failed"); emit(34); write(","); emit(34); write("error"); emit(34); write(":"); emit(34);
+                } else {
+                    write("replayed"); emit(34);
+                    write(","); emit(34); write("compiler_sha256"); emit(34); write(":"); emit(34);
+                    lines(20) {
+                        let j = 0;
+                        while j < length { emit(byte(j)); j = j+1; }
+                    }
+                    emit(34);
+                    k = 0;
+                    while k < 3 {
+                        write(","); emit(34);
+                        if k == 0 { write("source"); }
+                        if k == 1 { write("baseline"); }
+                        if k == 2 { write("certificate"); }
+                        write("_sha256"); emit(34); write(":"); emit(34);
+                        let j = k*64;
+                        while j < k*64+64 { emit(hash[j]); j = j+1; }
+                        emit(34); k = k+1;
+                    }
+                    write(","); emit(34); write("function"); emit(34); write(":"); emit(34);
+                }
+            } else {
+                write("exit "); print(problem != 0);
+                if problem { write("gilt obligation: "); }
+            }
+            if problem == 0 {
+                let j = 0;
+                while j < n { emit(name[j]); j = j+1; }
+                if mode == 0 { write(": Boolean certificate replayed (boolean-split-v1)"); }
+            }
+            if problem == 1 { write("expected SOURCE --function NAME --baseline FILE --replay FILE"); }
+            if problem == 2 { write("cannot read or check replay inputs"); }
+            if problem == 3 { write("contract changed"); }
+            if problem == 4 { write("unsupported function: expected call-free Boolean expressions within replay limits"); }
+            if problem == 5 { write("invalid GILT_REPLAY_PRODUCER_SHA256"); }
+            if problem == 6 { write("Boolean obligation failed"); }
+            if problem == 7 { write("invalid certificate"); }
+            if problem == 8 { write("unsupported certificate format or obligation"); }
+            if problem == 9 { write("obligation mismatch: producer_sha256"); }
+            if problem == 10 { write("obligation mismatch: source_sha256"); }
+            if problem == 11 { write("obligation mismatch: baseline_sha256"); }
+            if problem == 12 { write("obligation mismatch: function or admission"); }
+            if problem == 13 { write("obligation mismatch: violation"); }
+            if problem == 14 { write("invalid admission witness"); }
+            if problem == 15 { write("invalid proof steps"); }
+            if problem == 16 { write("invalid or incomplete certificate"); }
+            if problem == 17 { write("certificate exceeds byte limit"); }
+            if problem == 18 { write("Boolean certificate exceeds query work limit"); }
+            if mode { emit(34); write("}"); }
+            emit(10);
+        }
+    }
+    if invalid == 0 && arg_is(1,"start") && project == 0 && obligation == 0 {
         if format == 0 && arg_is(4,"samples") == 0 {
             print("exit 2");
             print("gilt: expected samples SOURCE or fmt SOURCE [--check]");
@@ -601,13 +1018,13 @@ program {
             }
         }
     }
-    if arg_is(1,"copied") {
+    if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }
     }
     let unexpected = 0;
     let start = 0;
     let width = 1;
-    if arg_is(1,"scanned") {
+    if arg_is(1,"scanned") && (obligation == 0 || ok) {
         if ok {
             if format {
                 let part = 0;
@@ -624,7 +1041,7 @@ program {
             if unexpected == 0 { print("run tokens 2 0 project tokens $0 $1"); }
         } else { if project == 0 || exhaustive { error = 2; } }
     }
-    if arg_is(1,"tokens") {
+    if arg_is(1,"tokens") && obligation == 0 {
         if ok {
             if format { write("run translated 3 0 pure $2 $1 fmt 0 "); }
             else {

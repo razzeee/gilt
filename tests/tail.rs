@@ -6,11 +6,71 @@ use std::{
 };
 
 const SWAP: &str = include_str!("../examples/tail.gilt");
+const SIGNED_SWAP: &str = "fn swap(n:u32,a:i64,b:i64)->i64
+ensures result == if n % 2 == 0 { a } else { b };
+decreases n;
+{if n == 0 { a } else { swap(n - 1, b, a) }}";
 const ADD: &str = "fn accumulate(n:u64,a:u64)->u64
 requires n+a<=18446744073709551615;
 ensures result==n+a;
 decreases n;
 {if n>0 {accumulate(n-1,a+1)} else {a}}";
+
+#[test]
+fn tail_updates_read_both_old_signed_arguments() {
+    for width in ["u16", "u32"] {
+        let source = SIGNED_SWAP.replace("u32", width);
+        for (n, expected) in [(1, i64::MAX), (2, i64::MIN)] {
+            let source = format!(
+                "{source} test exchange {{ swap({n}, -9223372036854775808, 9223372036854775807) == {expected} }}"
+            );
+            let mut program = syntax::parse(&source).unwrap();
+            engine::validate(&mut program).unwrap();
+            assert_eq!(
+                engine::eval(&program.tests[0].body, &Default::default(), &program, false).unwrap(),
+                engine::Value::Bool(true)
+            );
+        }
+    }
+}
+
+#[test]
+fn signed_measures_point_to_the_decreases_clause() {
+    for width in ["i8", "i16", "i32", "i64"] {
+        let source = SIGNED_SWAP.replace("u32", width);
+        let error = engine::validate(&mut syntax::parse(&source).unwrap()).unwrap_err();
+        assert_eq!(error.code, "unsupported");
+        assert_eq!(&source[error.start..error.end], "decreases n;");
+        assert!(error.message.contains("unsigned"));
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn wide_decrease_proofs_replay_a_stalled_step() {
+    let solver = symbolic::solver_path();
+    for (width, max) in [("u16", u32::from(u16::MAX)), ("u32", u32::MAX)] {
+        let source = SIGNED_SWAP.replace("u32", width);
+        let step = format!("if n == {max} {{ n }} else {{ n - 1 }}");
+        let stalled = source.replace("n - 1", &step);
+        for mut verifier in [
+            symbolic::Verifier::new(&solver),
+            symbolic::Verifier::modular(&solver),
+        ] {
+            let good = verifier.prove(&source, None).report;
+            assert_eq!(good.status, "passed", "{:?}", good.diagnostics);
+            let bad = verifier.prove(&stalled, None).report;
+            let error = &bad.diagnostics[0];
+            assert_eq!(error.code, "decreases", "{error:?}");
+            assert!(bad.functions[0].counterexample_replayed);
+            assert_eq!(&stalled[error.start..error.end], step);
+            assert_eq!(
+                error.counterexample.as_ref().unwrap()["n"],
+                engine::Value::Number(max.into())
+            );
+        }
+    }
+}
 
 #[test]
 fn tail_shape_and_exhaustive_decrease() {
