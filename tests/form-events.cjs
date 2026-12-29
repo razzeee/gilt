@@ -12,10 +12,10 @@ async function check(page, modulePath) {
     const {mount} = await import(url);
     const search = document.querySelector('form');
     const query = document.querySelector('input');
-    const nodes = {query, search, retry: document.querySelector('#retry'), stop: document.querySelector('#stop')};
+    window.nodes = {query, search, retry: document.querySelector('#retry'), stop: document.querySelector('#stop')};
     window.calls = [];
     window.defaults = [];
-    for (const type of ['submit', 'click']) {
+    for (const type of ['submit', 'click', 'input']) {
       document.addEventListener(type, event => {
         defaults.push([type, event.defaultPrevented]);
         if (type === 'submit') event.preventDefault();
@@ -62,7 +62,7 @@ async function check(page, modulePath) {
   await page.click('#retry');
   await page.click('#stop');
   assert.deepEqual(await page.evaluate(() => defaults), [
-    ['click', false], ['submit', true], ['click', false], ['submit', true],
+    ['input', false], ['click', false], ['submit', true], ['click', false], ['submit', true],
     ['click', false], ['click', true]
   ]);
   assert.equal(await page.evaluate(() => {
@@ -101,9 +101,7 @@ async function check(page, modulePath) {
     return requests;
   }), [false, 'C']);
   assert.deepEqual(await page.evaluate(() => {
-    const query = document.querySelector('input');
-    const search = document.querySelector('form');
-    const nodes = {query, search, retry: document.querySelector('#retry'), stop: document.querySelector('#stop')};
+    const {query, search} = nodes;
     const inputs = [];
     const handlers = name => ({
       query: () => inputs.push(name), search() {}, retry() {}, stop() {}

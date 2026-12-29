@@ -3,4 +3,5 @@ json decodePage = { results: list(3, { title: string(64), id: u64 }) };
 view bind = { query: input allow, search: submit prevent, retry: click allow, stop: cancel prevent };
 view field = { query: value };
 view submitState = { submit: disabled };
+view initial = { submit: disabled, results: list(decodePage, title), notice: status, stop: disabled, retry: disabled };
 view render = { results: list(decodePage, title), notice: status, stop: disabled, retry: disabled };

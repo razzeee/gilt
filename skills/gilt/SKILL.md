@@ -41,7 +41,11 @@ Use `second/gilt` for other commands. Each sample run checks only
 the calls those examples make. `second/gilt-driver check demo/src/main.gilt --json`
 enumerates `bool` and `u8` inputs without running named examples. The limit
 is 65,536 combinations per function before preconditions. Treat `inconclusive`
-as incomplete. The standalone formatter refuses files with comments.
+as incomplete. `second/gilt test demo/src/main.gilt --json` and its
+`gilt-driver` equivalent also run the file's named examples. Read
+`functions` for coverage and `tests_passed` for the example count.
+Selectors and `--jsonl` run project examples only.
+The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
 to check each source separately. With `--jsonl`, require a final summary
 with exit 0. Use `second/gilt check examples/transfer.proof --edition 1`
@@ -418,8 +422,9 @@ To write, pass the original decoded array. Each `li` gets a text node.
 An empty decoded array clears the list. An invalid target or value leaves
 the previous list in place.
 
-Declare event bindings in a separate web view. Each event needs `allow`
-or `prevent` for the browser's default action.
+Declare event bindings in a separate web view. Use `input allow` because
+the browser fires `input` after the edit and cannot cancel it. Choose
+`allow` or `prevent` for each submit, click or cancel action.
 
 ```gilt
 view mount = { query: input allow, search: submit prevent, retry: click allow, stop: cancel prevent };
@@ -444,6 +449,10 @@ Call `dispose()` on unmount. Mounting the same view again on any shared
 target also removes the old listeners and aborts their signal. Check
 `signal.aborted` before publishing asynchronous results. A cancel click
 leaves the view mounted so the user can retry.
+
+To reset a form on mount, call `mount.withView(nodes, handlers, show, values)`
+with a form view and its initial values. If registration or form validation
+fails, the previous listeners and displayed values stay in place.
 
 For a web-only build, put these declarations in `bindings.gilt`:
 
@@ -702,6 +711,19 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `bytes` array or shared byte slice. Finish all readers with `join`,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
+
+Directly in a scope, use `channel q[1]; send h(q, move(packet));`.
+Capacity is a literal from 1 to 64. Each send uses a child slot. A full
+channel suspends the sender. `let s = poll(h);` reports pending `0`,
+accepted `1`, closed `2` or cancelled `3`. `let r = receive(q, out);`
+replaces a live byte buffer with the oldest accepted value on `1`.
+It returns `0` when empty and open. After `close(q);`, drain accepted
+buffers until `receive` returns `2`. Use
+`let s = join(h, out);` once to recover a rejected buffer. Joining
+a pending send withdraws it and returns `4`. Acceptance leaves `out`
+unchanged on join. The first decision wins, including `cancel(h);`.
+Task traces record the first `close` on each channel even when no sender
+is waiting. Record a new trace if an older recording omitted a close.
 
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second

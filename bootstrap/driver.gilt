@@ -168,11 +168,11 @@ program {
                 else { problem = 8; }
             }
             let file_check = arg(13) && selected == 2 && edition == 0 && mode != 2;
-            exhaustive = file_check && test == 0;
+            exhaustive = file_check && selector == 0 && listing == 0 && show == 0;
             if arg_is(1,"cleared") { print("copy copied"); }
             if arg_is(1,"opened") {
-                if file_check && selector == 0 && listing == 0 && show == 0 {
-                    if exhaustive { print("store cleared 0"); } else { problem = 7; }
+                if exhaustive {
+                    print("store cleared 0");
                 } else {
                     if ok { print("run decoded 1 0 baseline $0 decode manifest"); }
                     else {
@@ -308,7 +308,9 @@ program {
                     }
                 } else {
                     if failed == 0 && arg_is(2,"2") {
-                        write("run trace 3 0 pure $2 $1 diagnose 0 "); print(budgets[0]);
+                        write("run trace 3 0 pure $2 $1 ");
+                        if test { write("diagnose-file "); write(arg(10)); } else { write("diagnose 0"); }
+                        write(" "); print(budgets[0]);
                     } else { problem = 8; }
                 } }
             }
@@ -500,7 +502,7 @@ program {
                         let i = 0;
                         let spaces = 0;
                         reason = 0;
-                        while i < length && spaces < 3 {
+                        while i < length && spaces < 3 && reason <= 4294967295 {
                             if byte(i) == 32 { spaces = spaces+1; } else {
                                 if spaces == 2 { reason = reason*256+byte(i); }
                             }
@@ -550,7 +552,6 @@ program {
                     if problem == 4 { print("no gilt.json found; supply a file or run `gilt init`"); }
                     if problem == 5 { print("invalid gilt.json: expected edition 1, nonempty sources and required proof"); }
                     if problem == 6 { print("expected safe relative project paths"); }
-                    if problem == 7 { print("exhaustive test unavailable; use --edition 1 for examples only"); }
                     if problem == 8 { print("cannot check project"); }
                     if problem == 9 { print("no matching scalar source files"); }
                     if problem == 10 { print("token storage exhausted"); }
@@ -1026,13 +1027,14 @@ program {
     let width = 1;
     if arg_is(1,"scanned") && (obligation == 0 || ok) {
         if ok {
-            if format {
+            if format || (test && exhaustive) {
                 let part = 0;
                 lines(9) {
-                    if part == 0 && unexpected == 0 {
-                        start = 0;
+                    if part < 2 && unexpected == 0 {
+                        let offset = 0;
                         let j = 0;
-                        while j < length { start = start*10+(byte(j)-48); j = j+1; }
+                        while j < length { offset = offset*10+(byte(j)-48); j = j+1; }
+                        if part { width = offset-start; } else { start = offset; }
                     }
                     if part == 2 && byte(0) == 52 { unexpected = 1; }
                     part = (part+1)%3;
@@ -1045,7 +1047,7 @@ program {
         if ok {
             if format { write("run translated 3 0 pure $2 $1 fmt 0 "); }
             else {
-                if test { write("run checked 3 0 pure $2 $1 tests 0 "); }
+                if test && exhaustive == 0 { write("run checked 3 0 pure $2 $1 tests 0 "); }
                 if exhaustive { write("run translated 3 0 pure $2 $1 exhaustive 0 "); }
                 if project && test == 0 && exhaustive == 0 { write("run checked 3 0 pure $2 $1 check 0 "); }
                 if project == 0 { write("run translated 3 0 pure $2 $1 samples 0 "); }
@@ -1057,13 +1059,18 @@ program {
         if ok {
             if format { print("compare compared"); }
             if exhaustive {
-                write("run enumerated 4 10 samples $0 $3 exhaustive "); write(budgets[1]); write(" "); print(mode);
+                write("run enumerated 4 10 samples $0 $3 ");
+                if test { write("file-tests "); } else { write("exhaustive "); }
+                write(budgets[1]); write(" "); write(mode); print(" $5");
             }
             if format == 0 && exhaustive == 0 { write("run tested 4 10 samples $0 $3 samples "); print(budgets[1]); }
         } else {
             if arg_is(2,"2") {
                 if format { write("run diagnosed 4 0 pure $2 $1 syntax-fmt 0 "); }
-                else { write("run diagnosed 4 0 pure $2 $1 diagnose 0 "); }
+                else {
+                    if test && exhaustive { write("run diagnosed 4 0 pure $2 $1 diagnose-file "); write(arg(10)); write(" "); }
+                    else { write("run diagnosed 4 0 pure $2 $1 diagnose 0 "); }
+                }
                 print(budgets[0]);
             }
             else { error = 4; }
@@ -1122,21 +1129,57 @@ program {
             while count < length { message[count] = byte(count); count = count+1; }
         }
     }
-    if unexpected || (format && error == 4 && count && message[0] == 33) {
+    let syntax = unexpected || (count && message[0] == 33);
+    let diagnostic = unexpected || (error == 4 && count && ((format && syntax) || (test && exhaustive)));
+    let detail = syntax;
+    let reason = 0;
+    if diagnostic && unexpected == 0 {
+        while detail < count && message[detail] != 32 { start = start*10+(message[detail]-48); detail = detail+1; }
+        detail = detail+1;
+        let end = 0;
+        while detail < count && message[detail] != 32 { end = end*10+(message[detail]-48); detail = detail+1; }
+        if end { width = end-start; } else { start = arg(10); width = 0; }
+        detail = detail+1;
+        let i = detail;
+        while i < count && i < detail+8 && message[i] != 32 { reason = reason*256+message[i]; i = i+1; }
+        if reason == 500085515630 { diagnostic = 0; }
+    }
+    if diagnostic {
         error = 0;
         print("report 1");
-        write("error[syntax]: ");
-        if unexpected { print("unexpected character"); } else {
-            let i = 1;
-            while i < count && message[i] != 32 { start = start*10+(message[i]-48); i = i+1; }
-            i = i+1;
-            let end = 0;
-            while i < count && message[i] != 32 { end = end*10+(message[i]-48); i = i+1; }
-            if end { width = end-start; } else { start = arg(10); }
-            i = i+1;
-            while i < count { emit(message[i]); i = i+1; }
-            emit(10);
+        let unknown = reason == 33053979968501614;
+        if mode {
+            write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
+            emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("exhaustive-verification"); emit(34);
+            write(","); emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34);
+            write(","); emit(34); write("functions"); emit(34); write(":[],"); emit(34); write("tests_passed"); emit(34);
+            write(":0,"); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("start"); emit(34);
+            write(":"); write(start); write(","); emit(34); write("end"); emit(34); write(":"); write(start+width);
+            write(","); emit(34); write("code"); emit(34); write(":"); emit(34);
+        } else { write("error["); }
+        if syntax { write("syntax"); } else { if unknown { write("name"); } else { write("type"); } }
+        if mode { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); }
+        else { write("]: "); }
+        if unknown {
+            if message[detail+8] == 110 { write("unknown variable `"); } else { write("unknown function `"); }
+            let pos = 0;
+            lines(6) {
+                if pos <= start && start < pos+length {
+                    let i = start-pos;
+                    while i < length && pos+i < start+width && byte(i) > 32 && byte(i) != 40 {
+                        emit(byte(i)); i = i+1;
+                    }
+                }
+                pos = pos+length+1;
+            }
+            emit(96);
+        } else {
+            if unexpected { write("unexpected character"); }
+            else { while detail < count { emit(message[detail]); detail = detail+1; } }
         }
+        if mode { emit(34); print("}]}"); } else { emit(10); }
+    }
+    if diagnostic && mode == 0 {
         write(" --> ");
         let j = 0;
         while j < size {

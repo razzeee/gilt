@@ -6,8 +6,8 @@
 
 **Blocked by:** 09: Check every finite input
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run the whole file and a supported selection with equivalent .proof and .gilt inputs.
-- [ ] Compare failing inputs, source spans, status and coverage in text, JSON and supported streams. Distinguish named examples from exhaustive tests.
-- [ ] Verify an unsupported domain cannot produce a passing exhaustive summary.
+- [x] Run the whole file and a supported selection with equivalent .proof and .gilt inputs.
+- [x] Compare failing inputs, source spans, status and coverage in text, JSON and supported streams. Distinguish named examples from exhaustive tests.
+- [x] Verify an unsupported domain cannot produce a passing exhaustive summary.
