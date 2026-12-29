@@ -1304,6 +1304,9 @@ byte offset to find the statement and check the reported value.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.
+In the `else` block of `buffer`, `reserve` or `append`, check `refusal()`
+for `1` on invalid size or overflow, `2` on insufficient budget and `3`
+on allocator failure.
 Run `gilt runtime examples/packet_reuse.gilt --backend c --out reply`
 and `./reply/program 1 17 42 91 8 9 0 | od -An -tu1`. Expect `42 17 59 0`.
 The reader retries with one padding byte after the budget refuses nine.
@@ -1365,11 +1368,15 @@ After the last use, you can borrow the same range again inside the block.
 `slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
 to `header`. A shared parent allows only shared slices.
 
+Keep assignments that determine slice selection or bounds unchanged under
+`--baseline`, including indirect inputs through scalars and arrays.
 In native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
 evaluates only the chosen range. If overlap depends on the choice, the
-program checks the selected buffer and range on entry. Keep both owners
-available until the last use. Reassign with `s = b[0,1];` inside the block
-after closing any derived slices. The new owner must be in scope when
+program checks the selected buffer and range on entry. Testing the same
+unchanged scalar or literal `arg` position rules out the other owner in
+each branch. Otherwise keep both owners available until the last use.
+Reassign with `s = b[0,1];` inside the block after the last reachable
+use of any derived slice. The new owner must be in scope when
 `s` opens. `--verify` checks the selected ranges of fixed byte arrays
 under each branch condition. It rejects slice reassignment and dynamic
 allocation. Keep the condition and both ranges in the reviewed baseline.
@@ -1378,7 +1385,8 @@ numeric inputs with an ordinary build.
 If one arm borrows from a slice and the other
 from its buffer, reading the result alone does not keep the slice live
 on the buffer arm. To replay a range error, use the reported numeric
-arguments. The runtime lists `arg` calls evaluated in the selection and
+arguments. For a bad byte index, use the reported byte span to find the
+access and compare `index` with `length`. The runtime lists `arg` calls evaluated in the selection and
 bounds expressions of the affected slices and their parents. It also
 tracks inputs through `let` bindings until reassignment.
 

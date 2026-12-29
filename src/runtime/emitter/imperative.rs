@@ -43,6 +43,7 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
         arrays: BTreeMap::new(),
         replay: inputs::Replay::analyze(source, &block),
         views: BTreeMap::new(),
+        origins: BTreeMap::new(),
         recording: None,
         owners: Vec::new(),
         returns: false,
@@ -63,6 +64,7 @@ struct Program<'a> {
     arrays: BTreeMap<String, u64>,
     replay: inputs::Replay,
     views: BTreeMap<String, BTreeSet<u64>>,
+    origins: BTreeMap<String, Vec<(usize, String)>>,
     recording: Option<String>,
     owners: Vec<String>,
     returns: bool,
@@ -208,6 +210,7 @@ impl Program<'_> {
                 self.words.extend([LOAD, self.slots[name]]);
             }
             Expr::BufferSize(name, field) => self.load(name, field),
+            Expr::Refusal(site) => self.load("", &format!("refusal{site}")),
             _ if self.address(expr, at)? => self.words.extend([storage::READ_BYTE, 0]),
             Expr::Index(name, index, _) => {
                 self.expr(index, at)?;

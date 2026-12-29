@@ -39,6 +39,57 @@ fn build_both(source: &str) -> tempfile::TempDir {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn indexed_access_reports_the_failing_span_owner_bound_and_inputs() {
+    let source = "// café\nprogram { budget(2); bytes a[1]; buffer b[1,2] {
+        let i=arg(3); i=arg(2);
+        slice h=if arg(1) { a[0,1] } else { b[0,1] } {
+            h[0]=65; emit(h[i]); h[arg(4)]=66;
+        }
+        emit(b[arg(5)]);
+    } else { return; } }";
+    let dir = build_both(source);
+    for (args, access, details, index, replay) in [
+        (
+            ["0", "2", "9", "0", "0"],
+            "h[i]",
+            "h",
+            2,
+            "arg(1)=0 arg(2)=2",
+        ),
+        (
+            ["1", "0", "9", "3", "0"],
+            "h[arg(4)]",
+            "h",
+            3,
+            "arg(1)=1 arg(4)=3",
+        ),
+        (["0", "0", "9", "0", "1"], "b[arg(5)]", "b", 1, "arg(5)=1"),
+    ] {
+        let start = source.find(access).unwrap();
+        let end = start + access.len();
+        let owner = if args[0] == "1" { "a" } else { "b" };
+        let borrow = if details == "h" {
+            let at = source.find(&format!("{owner}[0,1]")).unwrap();
+            format!(" (buffer `{owner}` borrowed at byte {at})")
+        } else {
+            String::new()
+        };
+        let expected = format!(
+            "gilt: index out of range at bytes {start}..{end}: `{details}`{borrow} index={index} length=1 {replay}\n"
+        );
+        for backend in ["out", "direct"] {
+            let run = Command::new(dir.path().join(backend).join("program"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(2), "{run:?}");
+            assert_eq!(run.stderr, expected.as_bytes(), "{run:?}");
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn fixed_byte_stores_report_invalid_values_on_both_backends() {
     let source = "// café\nprogram { bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
         slice shared s=a[0,1] { emit(s[0]); } }";
@@ -291,6 +342,65 @@ fn live_packet_header_blocks_growth_into_spare_capacity_on_either_owner() {
             }
         }
     }
+}
+
+#[test]
+fn refusal_requires_a_buffer_failure_block() {
+    for source in [
+        "program { print(refusal()); }",
+        "program { budget(1); buffer b[1,1] { print(refusal()); } else {} }",
+        "program { budget(1); buffer b[2,1] {} else {} print(refusal()); }",
+    ] {
+        let error = gilt::runtime::emit(source).unwrap_err();
+        assert_eq!(&source[error.start..error.end], "refusal");
+        assert!(error.message.contains("failure block"), "{error:?}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn refusal_distinguishes_size_budget_and_nested_retry_on_both_backends() {
+    let dir = build_both(
+        "program { budget(4);
+        buffer bad[3,2] {} else {
+            print(refusal());
+            buffer large[0,5] {} else { print(refusal()); }
+            print(refusal());
+        }
+        buffer b[1,1] {
+            b[0]=42;
+            reserve(b,18446744073709551615) {} else { print(refusal()); }
+            reserve(b,3) {} else { print(refusal()); }
+            append(b,7) { print(b[0]); print(b[1]); } else { print(refusal()); }
+            append(b,9) {} else { print(refusal()); }
+        } else { return; }
+    }",
+    );
+    for backend in ["out", "direct"] {
+        let run = Command::new(dir.path().join(backend).join("program"))
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert!(run.stderr.is_empty(), "{run:?}");
+        assert_eq!(run.stdout, b"1\n2\n1\n1\n2\n42\n7\n2\n");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn allocator_refusal_is_distinct_and_allows_retry() {
+    let dir = build(
+        "budget(4);
+        buffer b[1,1] { reserve(b,1) {} else { print(refusal()); } } else { print(refusal()); }
+        buffer retry[4,4] { print(capacity(retry)); } else { print(refusal()); }",
+    );
+    count_releases(
+        &dir,
+        &[
+            ("0", "1", "3\n4\n", "2 1 1\n"),
+            ("0", "2", "3\n4\n", "3 2 2\n"),
+        ],
+    );
 }
 
 #[test]

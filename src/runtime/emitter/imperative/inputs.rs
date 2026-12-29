@@ -81,10 +81,36 @@ pub(super) struct Replay {
 impl Replay {
     pub(super) fn analyze(source: &str, block: &Block) -> Self {
         let mut replay = Self::default();
-        if storage::has_slices(block) {
+        if storage::has_bytes(block) {
             replay.block(source, block, Inputs::default());
         }
         replay
+    }
+
+    pub(super) fn index_arguments(&self, expr: &Expr, args: &mut BTreeSet<u64>) {
+        match expr {
+            Expr::Var(name) => {
+                if let Some(positions) = self.scalars.get(name) {
+                    args.extend(positions);
+                }
+            }
+            Expr::Arg(index, _) => {
+                if let Expr::Number(i) = **index {
+                    args.insert(i);
+                } else {
+                    self.index_arguments(index, args);
+                }
+            }
+            Expr::Call(_, i, _)
+            | Expr::Index(_, i, _)
+            | Expr::BufferIndex(_, i)
+            | Expr::Offset(i, ..) => self.index_arguments(i, args),
+            Expr::Binary(_, a, b) => {
+                self.index_arguments(a, args);
+                self.index_arguments(b, args);
+            }
+            _ => {}
+        }
     }
 
     fn block(&mut self, source: &str, block: &Block, mut inputs: Inputs) -> Inputs {

@@ -85,11 +85,13 @@ Use `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
 to select a range. The native C runtime evaluates `flag` once and evaluates
 only the selected start and count, once each. If overlap depends on the
 choice, the runtime compares the selected range with each conflicting live
-slice on the same buffer. Both owners stay protected
-until the last use. Inside the block, `s = b[0,1];` replaces the borrow.
+slice on the same buffer. Testing the same unchanged scalar or literal
+`arg` position narrows the borrow to the selected owner in each branch.
+After a possible change to the scalar, protect both owners until the last
+use. Inside the block, `s = b[0,1];` replaces the borrow.
 After a branch, the compiler checks every range that can reach the next
-use. A replacement owner must already be in scope when `s` opens. Close
-any slices derived from `s` before reassigning it. `--verify` supports
+use. A replacement owner must already be in scope when `s` opens. Finish
+using slices derived from `s` before reassigning it. `--verify` supports
 selection between slices of fixed byte arrays. It checks bounds on each
 reachable arm and separation for conflicting slices of the same owner. Both
 native backends keep their range checks. Slice reassignment and dynamic allocation remain
@@ -108,6 +110,10 @@ Runtime range errors show the original buffer and the range. They list
 numeric arguments read by the selection and bounds expressions for the
 affected slices and their parents. This includes arguments read through
 `let` bindings such as `let i=arg(1);` until the binding is reassigned.
+An out-of-bounds byte access reports the source byte span, index and
+length. For a slice it also names the selected buffer and borrow site.
+For example, `program { bytes a[1]; slice shared h=a[0,1] { emit(h[arg(1)]); } }`
+with argument `2` reports `index=2 length=1 arg(1)=2`.
 
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
@@ -149,6 +155,10 @@ evaluates each size once. The success block owns `b` and can read and write
 zero-initialized bytes at indices below `length`. Zero capacity needs no
 allocation. Creation takes the `else` branch if length exceeds capacity,
 capacity exceeds the remaining budget or the allocator refuses the request.
+In the `else` block of `buffer`, `reserve` or `append`, `refusal()` returns
+`1` for an invalid size or overflow, `2` for insufficient budget and `3`
+for allocator failure. The innermost failure block determines the result.
+Handling a refusal writes nothing unless the program requests output.
 Block exit and `return;` release the current owner's allocation and restore
 its budget. A terminating trap exits the process without unwinding blocks.
 Parallel file loops cannot create, move or resize buffers. Dynamic buffers require
@@ -366,7 +376,9 @@ runtime map mutation, allocation, larger inventories or generic collections.
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
 `--out app` to build after verification. Both inputs are runtime sources.
-Only assignment values without `arg` calls may change. The compiler compares
+Only assignment values without `arg` calls may change. Assignments that
+can determine slice selection or bounds must also match the review, including
+indirect inputs and writes to arrays used in those expressions. The compiler compares
 all other tokens, including assertions, loop guards, invariants, measures,
 array indices, declarations and output expressions. A passing proof covers
 the assertions on paths that reach them. It does not establish that every

@@ -740,6 +740,7 @@ impl Parser<'_> {
         self.expect(")")?;
         self.expect("{")?;
         let outer = std::mem::replace(&mut self.vars, names.into_iter().map(|n| (n, 0)).collect());
+        let refusal = self.refusal.take();
         let outer_buffers = self.buffers.len();
         self.buffers.extend(buffers.iter().cloned());
         let mut body = String::new();
@@ -797,6 +798,7 @@ impl Parser<'_> {
         self.expect(";")?;
         self.expect("}")?;
         self.vars = outer;
+        self.refusal = refusal;
         self.buffers.truncate(outer_buffers);
         self.tasks.functions.push_str(&format!(
             "static U child_{id}(Task *task) {{ FILE *sink=stdout; {bind} {body} return {result}; }}\n"

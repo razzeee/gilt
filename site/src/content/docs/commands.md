@@ -2678,6 +2678,7 @@ program {
     budget(5);
     buffer b[2,2] {
         reserve(b,2) {} else {
+            assert(refusal() == 2);
             print(len(b));
             append(b,42) { print(b[2]); } else { return; }
         }
@@ -2692,6 +2693,9 @@ gilt runtime grow.gilt --backend c --out grow
 
 The program prints `2`, `42` and `3`. Reserving two more bytes requires
 six bytes during the copy: two for the old buffer and four for the new one.
+The assertion checks that the budget caused the refusal. In a buffer
+failure block, `refusal()` returns `1` for an invalid size or overflow,
+`2` for insufficient budget and `3` for allocator failure.
 The failed request leaves the length at two. Appending one byte fits the
 five-byte budget. Truncation keeps the new capacity of three.
 
