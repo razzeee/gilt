@@ -159,7 +159,16 @@ fn infer(
     let combine = |lhs, rhs, value: &Expr| {
         merge(lhs, rhs).ok_or_else(|| {
             if [lhs, rhs].contains(&Type::Decimal) {
-                missing_precision(value)
+                Diagnostic::new(
+                    "type",
+                    format!(
+                        "incompatible expression types: `{}` and `{}`",
+                        type_name(lhs),
+                        type_name(rhs)
+                    ),
+                    start,
+                    end,
+                )
             } else {
                 width_error(lhs, rhs, value).unwrap_or_else(mismatch)
             }

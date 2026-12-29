@@ -505,7 +505,8 @@ struct FormatInfo {
     declared: BTreeSet<String>,
     parameters: BTreeMap<String, Vec<String>>,
     hidden: BTreeSet<String>,
-    alias: Option<std::ops::Range<usize>>,
+    integer_alias: Option<std::ops::Range<usize>>,
+    float_alias: Option<std::ops::Range<usize>>,
 }
 
 fn parse_mode(
@@ -521,7 +522,8 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
     Ok(Parser {
         declared: BTreeSet::new(),
         generics: Default::default(),
-        alias: None,
+        integer_alias: None,
+        float_alias: None,
         integer_sites: Vec::new(),
         first_string: None,
         first_f32: None,
@@ -727,7 +729,8 @@ struct Parser<'a> {
     first_string: Option<std::ops::Range<usize>>,
     first_f32: Option<std::ops::Range<usize>>,
     first_conversion: Option<std::ops::Range<usize>>,
-    alias: Option<std::ops::Range<usize>>,
+    integer_alias: Option<std::ops::Range<usize>>,
+    float_alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
     generics: generics::Generics,
     records: Vec<Record>,
@@ -784,7 +787,7 @@ impl<'a> Parser<'a> {
                 scalars.insert(token.start, (Type::F32, token.text.len()));
             }
             if self.source_name(Type::F32) != token.text {
-                self.alias.get_or_insert(token.start..token.end());
+                self.float_alias.get_or_insert(token.start..token.end());
             }
             return Ok(Type::F32);
         }
@@ -889,7 +892,7 @@ impl<'a> Parser<'a> {
                     _ => Scalar::U8,
                 };
                 if self.source_name(scalar.into()) != token.text {
-                    self.alias.get_or_insert(token.start..token.end());
+                    self.integer_alias.get_or_insert(token.start..token.end());
                 }
                 scalar
             }
@@ -1021,7 +1024,8 @@ impl<'a> Parser<'a> {
         program.check_layouts()?;
         if let Some(info) = format {
             info.declared = self.declared;
-            info.alias = self.alias;
+            info.integer_alias = self.integer_alias;
+            info.float_alias = self.float_alias;
             self.generics.hide_instances(&program, &mut info.hidden);
             info.parameters = self.generics.originals;
         } else if !self.generics.ranges.is_empty() {
@@ -1555,19 +1559,19 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     for test in program.tests {
         output.push_str(&format!("test {} {{\n    {}\n}}\n\n", test.name, test.body));
     }
-    let hint = info.alias.map(|span| {
-        Diagnostic::new(
-            "format-type",
-            if &source[span.clone()] == "float32" {
-                "formatted types use `f32` for `float32`"
-            } else {
-                "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, \
-             `u32` for `uint32`, `u64` for `uint64`, `i8` for `int8`, \
-             `i16` for `int16`, `i32` for `int32`, and `i64` for `int64`"
-            },
-            span.start,
-            span.end,
-        )
-    });
+    let integers = "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, \
+                    `u32` for `uint32`, `u64` for `uint64`, `i8` for `int8`, \
+                    `i16` for `int16`, `i32` for `int32`, and `i64` for `int64`";
+    let float = "`f32` for `float32`";
+    let hint = match (info.integer_alias, info.float_alias) {
+        (Some(a), Some(b)) => {
+            let first = if a.start < b.start { a } else { b };
+            Some((first, format!("{integers}; use {float}")))
+        }
+        (Some(span), None) => Some((span, integers.to_owned())),
+        (None, Some(span)) => Some((span, format!("formatted types use {float}"))),
+        (None, None) => None,
+    }
+    .map(|(span, message)| Diagnostic::new("format-type", message, span.start, span.end));
     Ok((format!("{}\n", output.trim_end()), hint))
 }

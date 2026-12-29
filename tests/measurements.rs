@@ -43,6 +43,20 @@ fn decimal_errors_use_the_original_literal_span() {
 }
 
 #[test]
+fn decimal_and_boolean_comparisons_flag_both_operands() {
+    for comparison in ["1.0 == true", "true == 1.0"] {
+        let source = format!("test bad {{ {comparison} }}");
+        let report = gilt::examples(&source);
+        assert_eq!(report.status, "failed");
+        let d = &report.diagnostics[0];
+        assert_eq!(d.code, "type");
+        assert_eq!(&source[d.start..d.end], comparison);
+        assert!(d.message.contains("incompatible"), "{d:?}");
+        assert!(d.message.contains("`decimal`") && d.message.contains("`bool`"));
+    }
+}
+
+#[test]
 fn samples_cannot_certify_the_full_f32_domain() {
     let source = "fn read(x: f32) -> f32 requires x == 1.0; { x }
         test sample { read(1e0) == 1.0 }";
@@ -86,6 +100,27 @@ fn formatting_only_shortens_type_names() {
     let hint = hint.unwrap();
     assert_eq!(&source[hint.start..hint.end], "float32");
     assert!(hint.message.contains("`f32` for `float32`"));
+}
+
+#[test]
+fn formatting_explains_mixed_aliases_in_either_order() {
+    for (params, first, expected) in [
+        ("n: uint8, x: float32", "uint8", "n: u8, x: f32"),
+        ("x: float32, n: uint8", "float32", "x: f32, n: u8"),
+    ] {
+        let source = format!("fn read({params}) -> f32 {{ x }}");
+        let (formatted, hint) = syntax::format_with_hint(&source).unwrap();
+        let hint = hint.unwrap();
+        assert_eq!(hint.code, "format-type");
+        assert_eq!(&source[hint.start..hint.end], first);
+        assert!(hint.message.contains("`u8` for `byte` and `uint8`"));
+        assert!(hint.message.contains("`f32` for `float32`"));
+        assert_eq!(
+            formatted,
+            format!("fn read({expected}) -> f32\n{{\n    x\n}}\n")
+        );
+        assert!(syntax::format_with_hint(&formatted).unwrap().1.is_none());
+    }
 }
 
 #[test]
