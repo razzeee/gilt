@@ -185,8 +185,23 @@ fits `i8`. Run `gilt prove adjust.gilt` to prove that the guard admits
 inputs and that every admitted sum fits `i8`. Remove the lower bound and
 run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
 -128. The contract can compute -256, but the body overflows on that pair.
-`int8` names the same type
-as `i8`. Compiled targets reject signed bytes and unary minus.
+`int8` names the same type as `i8`. Compiled targets reject signed integers
+and unary minus.
+
+One `i16` input also fits the exhaustive limit. For `i32` or `i64` inputs,
+use `gilt prove`. Save this example as `flip.gilt`:
+
+```gilt
+fn flip(x: int64) -> i64
+    ensures result == (if x == -9223372036854775808 { x } else { -x });
+{
+    if x == -9223372036854775808 { x } else { -x }
+}
+```
+
+`gilt prove flip.gilt` checks that the function preserves the minimum and
+negates every other input safely. Replace the body with `{ -x }` and run
+the proof again to see the overflow at -9223372036854775808.
 
 ## Verify against a reviewed revision
 
