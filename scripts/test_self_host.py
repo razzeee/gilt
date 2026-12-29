@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import platform
+import select
 from pathlib import Path
 import shutil
 import signal
@@ -207,7 +208,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative editor driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1299,6 +1300,102 @@ process.on('beforeExit', () => {
         self.source = self.work / "input.gilt"
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
+
+    def test_installed_editor(self):
+        uri = self.source.as_uri()
+        incomplete = '// café 📦 "text"\nfn answer() -> u8 {'
+        repaired = incomplete + " 42 }"
+
+        def session(broken, encoding=None):
+            with subprocess.Popen([self.tool, "lsp"], cwd=self.work, env={"PATH": ""},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0) as server:
+                def send(method, params=None, request=None):
+                    message = dict(jsonrpc="2.0", method=method, params=params)
+                    if request is not None:
+                        message["id"] = request
+                    body = json.dumps(message, ensure_ascii=encoding is not None).encode()
+                    header = f"Content-Length: {len(body)}\r\n\r\n".encode()
+                    for part in (header[:4], header[4:-1], header[-1:], body[:7], body[7:]):
+                        server.stdin.write(part)
+
+                def receive():
+                    def read(n):
+                        data = bytearray()
+                        while len(data) < n:
+                            self.assertTrue(select.select([server.stdout], [], [], 5)[0],
+                                            "language server did not reply")
+                            chunk = server.stdout.read(n - len(data))
+                            self.assertTrue(chunk, "language server closed stdout")
+                            data.extend(chunk)
+                        return data
+
+                    header = bytearray()
+                    while not header.endswith(b"\r\n\r\n"):
+                        header.extend(read(1))
+                    self.assertTrue(header.startswith(b"Content-Length: "))
+                    reply = json.loads(read(int(header.split(b":")[1])))
+                    self.assertEqual(reply["jsonrpc"], "2.0")
+                    return reply
+
+                try:
+                    capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
+                    send("initialize", {"capabilities": capabilities}, "one")
+                    reply = receive()
+                    self.assertEqual(reply["id"], "one")
+                    self.assertEqual(reply["result"]["serverInfo"]["name"], "gilt")
+                    caps = reply["result"]["capabilities"]
+                    self.assertEqual(caps["positionEncoding"], encoding or "utf-16")
+                    self.assertEqual(caps["textDocumentSync"], {"openClose": True, "change": 1})
+                    send("initialized", {})
+                    document = dict(uri=uri, version=1 if broken else 2, languageId="gilt",
+                                    text=incomplete if broken else repaired)
+                    send("textDocument/didOpen", {"textDocument": document})
+                    if broken:
+                        failure = receive()
+                        self.assertEqual(failure["method"], "textDocument/publishDiagnostics")
+                        params = failure["params"]
+                        self.assertEqual((params["uri"], params["version"]), (uri, 1))
+                        error, = params["diagnostics"]
+                        self.assertEqual(error["code"], "syntax")
+                        point = {"line": 1, "character": 19}
+                        self.assertEqual(error["range"], {"start": point, "end": point})
+                        self.assertEqual(error["message"], "expected expression")
+                        end = len(incomplete.encode())
+                        self.assertEqual(error["data"], dict(start=end, end=end, code="syntax",
+                                                             message="expected expression"))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": 2},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                    clean = receive()
+                    self.assertEqual(clean["method"], "textDocument/publishDiagnostics")
+                    self.assertEqual(clean["params"], dict(uri=uri, version=2, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}})
+                    self.assertEqual(receive()["params"], dict(uri=uri, diagnostics=[]))
+                    document.update(version=1, text="fn wide(x: u64) -> u64 { missing }")
+                    send("textDocument/didOpen", {"textDocument": document})
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["code"], "name")
+                    self.assertEqual(error["data"]["message"], "unknown variable `missing`")
+                    self.assertIn("Help:", error["message"])
+                    send("shutdown", request=0)
+                    self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
+                    send("exit")
+                    self.assertEqual(server.wait(timeout=5), 0)
+                    self.assertTrue(select.select([server.stdout], [], [], 2)[0])
+                    self.assertEqual(server.stdout.read(1), b"")
+                    return clean
+                finally:
+                    if server.poll() is None:
+                        server.kill()
+
+        self.assertEqual(session(True), session(False))
+        self.assertEqual(session(True, "utf-8"), session(False, "utf-8"))
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,

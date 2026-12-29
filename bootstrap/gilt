@@ -8,6 +8,12 @@ die() {
 require_tool() {
     command -v "$2" >/dev/null 2>&1 || die "$1: missing $2"
 }
+if [ "${1:-}" = lsp ]; then
+    case "$0" in
+        */*) exec "${0%/*}/gilt-driver" "$@" ;;
+        *) exec ./gilt-driver "$@" ;;
+    esac
+fi
 require_tool "${1:-startup}" dirname
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
@@ -15,6 +21,7 @@ usage() {
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
+gilt lsp
 gilt workspace MODULES.json
 gilt check [PATH] [--edition 1] [--json | --jsonl]
 gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]
@@ -207,11 +214,11 @@ bootstrap_c() {
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     "${CC:-gcc}" -std=c11 -O2 -s "$dir/driver.c" -o "$dir/gilt-driver"
-    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative driver; do
+    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative editor driver; do
         code=$dir/$tool.gilt
         tables=
         case "$tool" in
-            pure|lower|samples|project|elf|response|report|projects|imperative|driver)
+            pure|lower|samples|project|elf|response|report|projects|imperative|editor|driver)
                 sed -E 's/^([[:space:]]*let [a-z_]+)\[\];/\1[65535];/' "$code" > "$tmp/sized"
                 code=$tmp/sized
                 tables=tables ;;
@@ -237,7 +244,7 @@ bootstrap() {
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
-       "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$runtime" "$io" "$dir/"
+       "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$root/editor.gilt" "$runtime" "$io" "$dir/"
     if [ -f "${runtime%/*}/native_strings.h" ]; then
         {
             echo '#include <setjmp.h>
@@ -249,7 +256,7 @@ static _Noreturn void trap(void) { longjmp(failure, 1); }'
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         cp "$root/gilt-driver" "$dir/"
-        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative driver; do
+        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative editor driver; do
             code=$dir/$tool.gilt
             compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
