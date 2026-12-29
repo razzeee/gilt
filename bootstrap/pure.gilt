@@ -3,6 +3,7 @@ program {
     let js = arg_is(3,"js");
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
+    let object = arg_is(3,"object");
     let native = 0;
     let emit_expected = 0;
     let locations = 0;
@@ -28,7 +29,7 @@ program {
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
     let check = arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
-    assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review || summary);
+    assert(ordered || js || direct || object || baseline || check || samples || diagnose || locate || review || summary);
     let budget = arg(5);
     let size = 0;
     let text[];
@@ -69,8 +70,15 @@ program {
     let short = 7680310;
     let uint16_alias = 129095685124406;
     let convert_kw = 27988542917800564;
-    let narrow = 13;
+    let narrow = 264;
     let wide = 7681588;
+    let string_type = 126943972912743;
+    let labels = 0;
+    let prop[];
+    let decoded[];
+    let chars[];
+    let used_chars = 0;
+    let points[];
     let byte_alias = 1652126821;
     let uint8_alias = 504280020024;
     let uint64_alias = 129095685125684;
@@ -183,14 +191,80 @@ program {
             end = text[tokens+1];
             let c = byte(start);
             let w = 0;
-            if c >= 48 && c <= 57 {
-                w = number;
-            } else {
+            if c == 34 {
+                labels = 1;
+                w = 257;
+                decoded[tokens] = used_chars;
+                j = start+1;
+                while j < end-1 {
+                    let from = j;
+                    let cp = byte(j);
+                    j = j+1;
+                    let valid = 1;
+                    if cp == 92 {
+                        cp = byte(j);
+                        j = j+1;
+                        if cp >= 128 {
+                            while j < end-1 && byte(j) >= 128 && byte(j) <= 191 { j = j+1; }
+                        }
+                        valid = cp == 34 || cp == 92 || cp == 110 || cp == 114 || cp == 116 || cp == 48;
+                        if cp == 110 { cp = 10; }
+                        if cp == 114 { cp = 13; }
+                        if cp == 116 { cp = 9; }
+                        if cp == 48 { cp = 0; }
+                        if cp == 117 && j < end-1 && byte(j) == 123 {
+                            j = j+1;
+                            cp = 0;
+                            let digits = j;
+                            valid = 1;
+                            while j < end-1 && byte(j) != 125 {
+                                let d = byte(j);
+                                if d >= 65 && d <= 70 { d = d+32; }
+                                if d >= 97 && d <= 102 { d = d-87; }
+                                else { if d >= 48 && d <= 57 { d = d-48; } else { valid = 0; } }
+                                if j-digits < 6 { cp = cp*16+d; } else { valid = 0; }
+                                j = j+1;
+                            }
+                            valid = valid && j > digits && j < end-1;
+                            if j < end-1 { j = j+1; }
+                        }
+                    } else {
+                        if cp >= 128 {
+                            valid = cp >= 194 && cp <= 244;
+                            let more = 1+(cp >= 224)+(cp >= 240);
+                            if more == 1 { cp = cp%32; }
+                            if more == 2 { cp = cp%16; }
+                            if more == 3 { cp = cp%8; }
+                            while valid && more {
+                                valid = j < end-1 && byte(j) >= 128 && byte(j) < 192;
+                                if valid { cp = cp*64+byte(j)%64; j = j+1; }
+                                more = more-1;
+                            }
+                            valid = valid && (j-from < 3 || cp >= 2048) && (j-from < 4 || cp >= 65536);
+                        }
+                    }
+                    if valid == 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
+                        if diagnose {
+                            write(first[tokens]+(from-start)); write(" "); write(first[tokens]+(j-start));
+                            if byte(from) == 92 { print(" invalid string escape"); } else { print(" invalid UTF-8"); }
+                        }
+                        assert(0);
+                    }
+                    points[used_chars] = cp;
+                    used_chars = used_chars+1;
+                }
+                chars[tokens] = used_chars-decoded[tokens];
+            }
+            if c >= 48 && c <= 57 { w = number; }
+            if w == 0 {
                 j = start;
                 while j < end && j - start < 8 { w = w * 256 + byte(j); j = j + 1; }
                 if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
                     if syntax { identifier[tokens] = 1; }
                     if j == end { spelling[tokens] = w; }
+                    if w == 8314596455175315299 && end-start == 12 && byte(j) == 111 && byte(j+1) == 117 && byte(j+2) == 110 && byte(j+3) == 116 { prop[tokens] = 258; }
+                    if w == 8463501992040495476 && end-start == 10 && byte(j) == 101 && byte(j+1) == 115 { prop[tokens] = 259; }
+                    if spelling[tokens] == 495740085093 { prop[tokens] = 260; }
                     decreases[tokens] = w == 7234297719418876773 && end-start == 9 && byte(end-1) == 115;
                     if j < end || (w != fn_kw && w != test_kw && w != if_kw && w != else_kw && w != requires_kw && w != ensures_kw && w != result_kw && w != true_kw && w != false_kw && w != boolean && w != small && w != wide) {
                         w = names + tokens;
@@ -448,11 +522,16 @@ program {
                         width[scan] = p+2-scan;
                     } else {
                         declared[scan] = word[p];
+                        if spelling[p] == string_type { declared[scan] = string_type; labels = 1; }
                     }
                     p = p+2;
                 }
             }
             scan = scan+1;
+        }
+        if labels {
+            if diagnose { print("0 0 unsupported string operation"); }
+            assert((js || wasm || direct || object || arg_is(3,"c") || single || format || contracts || proof) == 0);
         }
         let param_count = 0;
         let pos = 0;
@@ -502,9 +581,10 @@ program {
                     param_name[param_count] = p;
                     let t = declared[pos+2];
                     if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
-                    assert(t == boolean || t == small || t == short || t == wide || (t > 0 && t < 16));
+                    assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t < 16));
                     params[param_count] = t;
                     limits[param_count] = maximum;
+                    if t == string_type { second[param_count] = 4; }
                     if t == boolean { limits[param_count] = 1; }
                     if t == small { limits[param_count] = 255; }
                     if t == short { limits[param_count] = 65535; }
@@ -519,7 +599,8 @@ program {
                 assert(word[pos+1] == 11582);
                 result_type = declared[pos+2];
                 if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid return type"); }
-                assert(result_type == boolean || result_type == small || result_type == short || result_type == wide || (result_type > 0 && result_type < 16));
+                assert(result_type == string_type || result_type == boolean || result_type == small ||
+                       result_type == short || result_type == wide || (result_type > 0 && result_type < 16));
                 pos = pos + 2 + width[pos+2];
             }
             let count = param_count - begin;
@@ -587,6 +668,7 @@ program {
             let before = requires_count[id];
             let after = ensures_count[id];
             let tail = recursive[id];
+            assert(labels == 0 || tail == 0);
             let measure = measures[id];
             let j = 0;
             pos = body_at[id];
@@ -829,6 +911,7 @@ program {
                 }
             }
             let slots = 0;
+            let minimum = 0;
             let clause = 0;
             let at = pre;
             while clause <= before + after {
@@ -935,6 +1018,7 @@ program {
                     let split = 0;
                     let best = 7;
                     let arms_at = 0;
+                    let dot = 0;
                     if n && operator[parent[n]] == 33 && a == left[n] && word[a] == 33 { i = b; }
                     while i < b {
                         if spelling[i] == match_kw && i+1 < b && prec[i+1] == 0 &&
@@ -956,6 +1040,7 @@ program {
                             assert(i < b && word[close[i]+1] == else_kw && word[close[i]+2] == 123);
                             i = close[i] + 2;
                         }
+                        if word[i] == 46 { dot = i; }
                         if prec[i] > 0 && prec[i] <= best { best = prec[i]; split = i; }
                         if close[i] > 0 { assert(close[i] < b); i = close[i]; }
                         i = i + 1;
@@ -1042,7 +1127,27 @@ program {
                         assert(arms == 2);
                         nodes = nodes+3;
                     }
-                    if split == 0 && is_match == 0 && make == 0 {
+                    if split == 0 && dot && atom != 33 {
+                        assert(dot > a && dot+1 < b && prop[dot+1]);
+                        operator[n] = prop[dot+1];
+                        left[base] = a; right[base] = dot;
+                        nodes = nodes+1;
+                        if operator[n] == 260 {
+                            assert(word[dot+2] == 40 && close[dot+2] == b-1);
+                            i = dot+3;
+                            while i < b-1 && word[i] != 44 {
+                                if close[i] { i = close[i]; }
+                                i = i+1;
+                            }
+                            assert(i < b-1);
+                            left[base+1] = dot+3; right[base+1] = i;
+                            left[base+2] = i+1; right[base+2] = b-1;
+                            nodes = nodes+2;
+                            ty[n] = string_type;
+                        } else { assert(dot+2 == b); ty[n] = wide; }
+                    }
+                    if split == 0 && is_match == 0 && make == 0 && (dot == 0 || atom == 33) {
+                        if atom == 257 { ty[n] = string_type; }
                         if atom == if_kw {
                             i = a+1;
                             while i < b && word[i] != 123 { i = i+1; }
@@ -1162,7 +1267,7 @@ program {
                     }
                     if op == 33 { assert(ty[base] == boolean); ty[n] = boolean; }
                     if op == narrow { assert(ty[base] == short); }
-                    if degree[n] >= 2 && op != 2 {
+                    if degree[n] >= 2 && op != 2 && op != 260 {
                         if op == if_kw { assert(ty[base] == boolean); base = base+1; }
                         if op == 4 {
                             assert(ty[base] > 0 && ty[base] < 16 && (ty[base] < 4) == family[n]);
@@ -1175,6 +1280,16 @@ program {
                         if t == 0 { t = u; }
                         ty[n] = t;
                         if op != if_kw && op != 4 {
+                            if t == string_type {
+                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported string content reasoning"); }
+                                if op == 43 {
+                                    assert(operator[base] == 257 && operator[base+1] == 257);
+                                    operator[n] = 263;
+                                } else {
+                                    assert(test && (op == 15677 || op == 8509));
+                                    operator[n] = 261+(op == 8509);
+                                }
+                            }
                             assert(t == 0 || t >= 16);
                             if op == 31868 || op == 9766 { assert(t == boolean); }
                             if op != 31868 && op != 9766 && op != 15677 && op != 8509 { assert(t != boolean); }
@@ -1201,7 +1316,22 @@ program {
                     if t == 0 && spec == 0 { t = want[n]; if t == 0 { t = small; } ty[n] = t; }
                     if op == number && t == small { assert(literal[n] <= 255); }
                     if op == number && t == short { assert(literal[n] <= 65535); }
+                    if op >= 258 && op <= 260 {
+                        want[base] = string_type;
+                        if op == 260 {
+                            want[base+1] = wide; want[base+2] = wide;
+                            if condition {
+                                if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported slice precondition"); }
+                                assert(operator[base] == 1 && operator[base+1] == number && operator[base+2] == number);
+                                assert(literal[base+1] == 0 && literal[base+2] == 1 && suffix[base+1] == 0 && suffix[base+2] == 0);
+                            }
+                        }
+                    }
                     if op == 2 {
+                        if labels && condition {
+                            if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported call in string precondition"); }
+                            assert(0);
+                        }
                         j = 0;
                         while j < degree[n] {
                             want[base+j] = params[offset[index[n]]+j];
@@ -1223,6 +1353,15 @@ program {
                     while n < nodes {
                         let code = operator[n];
                         let operand = index[n];
+                        if code == 257 {
+                            let p = token[n];
+                            operand = chars[p];
+                            j = 0;
+                            while j < operand {
+                                write("13 "); write(points[decoded[p]+j]); print(" 0 0 0");
+                                j = j+1;
+                            }
+                        }
                         if code == number { operand = literal[n]; }
                         if code == true_kw || code == false_kw { operand = code == true_kw; code = number; }
                         if code == result_kw { code = 10; }
@@ -1243,6 +1382,30 @@ program {
                     }
                 }
                 let slot = 0;
+                if object && condition {
+                    assert(params[begin] == small && nodes == 3 && operator[0] == 62);
+                    assert(operator[1] == 1 && operator[2] == number && suffix[2] == 0 && literal[2] < 255);
+                    if literal[2] >= minimum { minimum = literal[2]+1; }
+                }
+                if object && body && test == 0 {
+                    let input = params[begin];
+                    assert(total == 1 && count == 1 && input == result_type && tail == 0 && nodes == 1);
+                    assert(input == small || input == boolean || input < 16);
+                    let value = 256;
+                    if operator[0] != 1 {
+                        assert(input >= 16);
+                        if input == small { assert(operator[0] == number); value = literal[0]; }
+                        else { assert(operator[0] == true_kw || operator[0] == false_kw); value = operator[0] == true_kw; }
+                    }
+                    print(300);
+                    if input < 16 { print(input); minimum = limits[begin]; value = second[begin]; }
+                    else { print(16+(input == boolean)); }
+                    print(text[label+1]-text[label]+1);
+                    print(minimum); print(value);
+                    j = text[label];
+                    while j < text[label+1] { print(byte(j)); print(0); j = j+1; }
+                    print(".");
+                }
                 if direct && clause == 0 && test == 0 {
                     if tail || count != 1 || before || result_type < 16 || params[begin] < 16 { framed = 1; }
                     if framed {
@@ -1523,6 +1686,16 @@ program {
                                 if native { write("m"); write(index[n]); write(".payload"); }
                             }
                             if op == result_kw { write("result"); }
+                            if op == 257 {
+                                let p = token[n];
+                                write("(literal (seq.++ emptyText");
+                                j = 0;
+                                while j < chars[p] {
+                                    write(" (seq.unit "); write(points[decoded[p]+j]); write(")");
+                                    j = j+1;
+                                }
+                                write(" emptyText))");
+                            }
                             if op == number {
                                 if smt { write("(num "); }
                                 write(literal[n]);
@@ -1726,14 +1899,22 @@ program {
                 j = 0;
                 while j < count {
                     write("(declare-const x"); write(j); print(" Int)");
-                    write("(assert (within (num x"); write(j); write(") "); write(limits[begin+j]); write(" "); write(second[begin+j]); print("))");
+                    if params[begin+j] == string_type {
+                        write("(assert (validText x"); write(j); print("))");
+                    } else {
+                        write("(assert (within (num x"); write(j); write(") "); write(limits[begin+j]); write(" "); write(second[begin+j]); print("))");
+                    }
                     j = j+1;
                 }
                 if tail { print("(declare-const hypothesis Int)"); }
                 write("(define-fun answer () R (f"); write(id);
                 if tail { write(" (num hypothesis)"); } else { write(" (num 0)"); }
                 j = 0;
-                while j < count { write(" (num x"); write(j); write(")"); j = j+1; }
+                while j < count {
+                    if params[begin+j] == string_type { write(" (label x"); write(j); write(" "); write(j+1); }
+                    else { write(" (num x"); write(j); }
+                    write(")"); j = j+1;
+                }
                 print("))");
                 if test {
                     print("(assert (not (holds answer)))");

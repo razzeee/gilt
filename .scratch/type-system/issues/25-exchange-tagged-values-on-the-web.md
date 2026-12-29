@@ -6,7 +6,7 @@
 
 **Blocked by:** 15: Match mixed integer payloads; 22: Run exact integers in JavaScript; 23: Run exact integers in Wasm
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Independent hosts recover the same case and full-width value from both emitted modules.
-- [ ] A truncated wide value and a swapped case each fail the external check even if generated checks agree.
+- [x] Independent hosts recover the same case and full-width value from both emitted modules.
+- [x] A truncated wide value and a swapped case each fail the external check even if generated checks agree.

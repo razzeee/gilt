@@ -785,6 +785,21 @@ index `0`. The program prints `255`, `0` and `0` on separate lines.
 Replace the body in `packet.gilt` with `{ convert<u8>(length) }` and rerun
 `check`. The first failing length is 256.
 
+To check a Unicode label policy, keep the reviewed file separate from the
+copy you edit:
+
+```sh
+cp tests/fixtures/label-slice.gilt candidate.gilt
+second/gilt prove candidate.gilt --baseline tests/fixtures/label-slice.gilt --json
+second/gilt samples candidate.gilt
+```
+
+The proof checks that every admitted slice has the requested scalar count
+and fits in 32 UTF-8 bytes. It assumes enough memory for the result.
+The examples check concrete values, including an empty label and a slice
+containing an emoji. The standalone stage supports these strings in inline
+proofs and examples. It cannot build an executable for this policy.
+
 To try an edition 1 project, use a new directory:
 
 ```sh
@@ -3220,6 +3235,40 @@ cc -Imaybe-lib maybe.c maybe-lib/program.o -o maybe
 
 Exit status 0 confirms that the call preserved `Ok(-1)` and rejected the
 same bits as an unsigned byte without overwriting the first result.
+
+## Link a rebuilt compiler's object
+
+On Linux x86-64, the rebuilt driver can emit one System V ABI version 1
+function. Use Z3 and a reviewed source file:
+
+```sh
+echo 'fn maybe(x: Option<u8>) -> Option<u8> { x }' > reviewed.gilt
+cp reviewed.gilt candidate.gilt
+second/gilt-driver build candidate.gilt --baseline reviewed.gilt --emit object --out lib
+cat > caller.c <<'EOF'
+#include "program.h"
+int main(void) {
+    gilt_tagged_v1 in = {GILT_V1_SOME, {0}, 255}, out = {0};
+    if (gilt_v1_maybe(in, &out) != GILT_V1_OK) return 1;
+    in.tag = GILT_V1_NONE;
+    return gilt_v1_maybe(in, &out) != GILT_V1_INVALID_ARGUMENT ||
+           out.tag != GILT_V1_SOME || out.payload != 255;
+}
+EOF
+cc -Ilib caller.c lib/program.o -o caller
+./caller
+```
+
+Exit status 0 confirms that `Some(255)` survived the invalid `None` call.
+The driver proves the source and publishes the object, header and
+`build.json` together. The report lists both hashes. It leaves execution
+and translation validation at `not-run`.
+
+`--emit object` selects the direct backend. Use an `Option` or `Result`
+identity without `requires` and payload types `bool`, `u8` or `u64`.
+A scalar function can return its single `bool` or `u8` argument or a
+literal of the same type. A `u8` function can require `x > N` for its
+argument `x` and a byte literal `N` below 255.
 
 ## Call a Linux ARM64 library
 

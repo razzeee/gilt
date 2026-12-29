@@ -1,0 +1,18 @@
+fn label(s: string, start: u64, n: u64) -> string
+    requires s.utf8_bytes <= 32 && start + n <= s.scalar_count;
+    ensures result.scalar_count == n && result.utf8_bytes <= 32;
+    ensures n <= result.utf8_bytes && result.utf8_bytes <= 4 * n;
+{
+    s.slice(start, n)
+}
+
+fn sample() -> u64
+    ensures result == 6;
+{
+    ("a😀" + "é").slice(1, 2).utf8_bytes
+}
+
+test empty { label("", 0, 0) == "" }
+test middle { label("a😀é", 1, 2) == "😀é" }
+test terminal { label("e\u{301}", 2, 0) == "" }
+test bytes { sample() == 6 }

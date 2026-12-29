@@ -171,7 +171,109 @@ program {
     if integer_start { start = start+56; }
     let size = 0;
     let writing = 0;
-    let done = 0;
+    let done = operation == 300;
+    if done {
+        let name_length = pairs-1;
+        let tagged_input = parameter < 16;
+        if arg_is(3,"header") {
+            print("#pragma once");
+            print("#include <stdint.h>");
+            print("#define GILT_V1_OK 0");
+            print("#define GILT_V1_INVALID_ARGUMENT 1");
+            print("#define GILT_V1_PRECONDITION_FAILED 2");
+            if tagged_input {
+                print("#ifndef GILT_V1_TAGGED_DEFINED");
+                print("#define GILT_V1_TAGGED_DEFINED");
+                print("#define GILT_V1_NONE 0");
+                print("#define GILT_V1_SOME 1");
+                print("#define GILT_V1_OK_TAG 0");
+                print("#define GILT_V1_ERR 1");
+                print("typedef struct { uint8_t tag; uint8_t padding[7]; uint64_t payload; } gilt_tagged_v1;");
+                print("#endif");
+            }
+            write("int32_t gilt_v1_");
+            let i = 0;
+            while i < name_length { emit(words[2+i*2]); i = i+1; }
+            if tagged_input { print("(gilt_tagged_v1 input, gilt_tagged_v1 *output);"); }
+            else { print("(uint8_t input, uint8_t *output);"); }
+        } else {
+            let symbols = header*6;
+            let code = symbols+48;
+            let strings = code+80;
+            let pc = code;
+            image[pc] = mov_eax; image[pc+1] = 1; pc = pc+5;
+            image[pc] = 72; image[pc+1] = 133;
+            if tagged_input { image[pc+2] = 210; } else { image[pc+2] = 246; }
+            pc = pc+3;
+            image[pc] = 117; image[pc+1] = 1; image[pc+2] = ret; pc = pc+3;
+            if tagged_input {
+                image[pc] = 72; image[pc+1] = 131; image[pc+2] = 255; image[pc+3] = 1; pc = pc+4;
+                image[pc] = 118; image[pc+1] = 1; image[pc+2] = ret; pc = pc+3;
+                let tag = 0;
+                while tag < 2 {
+                    image[pc] = 72+tag; image[pc+1] = 185-tag; pc = pc+2;
+                    let limit = words[tag];
+                    let end = pc+8;
+                    while pc < end { image[pc] = limit%256; limit = limit/256; pc = pc+1; }
+                    tag = tag+1;
+                }
+                image[pc] = 73; image[pc+1] = 15; image[pc+2] = 68; image[pc+3] = 200; pc = pc+4;
+                image[pc] = 72; image[pc+1] = 57; image[pc+2] = 206; pc = pc+3;
+                image[pc] = 118; image[pc+1] = 1; image[pc+2] = ret; pc = pc+3;
+                image[pc] = 72; image[pc+1] = 137; image[pc+2] = 58; pc = pc+3;
+                image[pc] = 72; image[pc+1] = 137; image[pc+2] = 114; image[pc+3] = 8; pc = pc+4;
+            } else {
+                if parameter == 17 || words[0] {
+                    image[pc] = 64; image[pc+1] = 128; image[pc+2] = 255; pc = pc+3;
+                    if parameter == 17 { image[pc] = 1; image[pc+1] = 118; image[pc+2] = 1; pc = pc+3; }
+                    else {
+                        image[pc] = words[0]; image[pc+1] = 115; image[pc+2] = 3; pc = pc+3;
+                        image[pc] = 176; image[pc+1] = 2; pc = pc+2;
+                    }
+                    image[pc] = ret; pc = pc+1;
+                }
+                if words[1] == 256 { image[pc] = 64; image[pc+1] = 136; image[pc+2] = 62; }
+                else { image[pc] = 198; image[pc+1] = 6; image[pc+2] = words[1]; }
+                pc = pc+3;
+            }
+            image[pc] = 49; image[pc+1] = 192; image[pc+2] = ret; pc = pc+3;
+            assert(pc <= strings);
+            image[0] = 127; image[1] = 69; image[2] = 76; image[3] = 70;
+            image[4] = 2; image[5] = 1; image[6] = 1;
+            image[16] = 1; image[18] = 62; image[20] = 1;
+            image[40] = header; image[52] = header; image[58] = header;
+            image[60] = 5; image[62] = 3;
+            let section = header*2;
+            image[section] = 1; image[section+4] = 1; image[section+8] = 6;
+            image[section+24] = code%256; image[section+25] = code/256;
+            image[section+32] = pc-code; image[section+48] = 16;
+            section = section+header;
+            image[section] = 7; image[section+4] = 2;
+            image[section+24] = symbols%256; image[section+25] = symbols/256;
+            image[section+32] = 48; image[section+40] = 3; image[section+44] = 1;
+            image[section+48] = 8; image[section+56] = 24;
+            section = section+header;
+            image[section] = 15; image[section+4] = 3;
+            image[section+24] = strings%256; image[section+25] = strings/256;
+            let length_bytes = 48+name_length;
+            let i = 0;
+            while length_bytes {
+                image[section+32+i] = length_bytes%256; length_bytes = length_bytes/256; i = i+1;
+            }
+            image[section+48] = 1;
+            section = section+header;
+            image[section] = 23; image[section+4] = 1; image[section+48] = 1;
+            image[symbols+24] = 39; image[symbols+28] = 18; image[symbols+30] = 1;
+            image[symbols+40] = pc-code;
+            i = 0;
+            while i < strings { emit(image[i]); i = i+1; }
+            emit(0); write(".text"); emit(0); write(".symtab"); emit(0); write(".strtab");
+            emit(0); write(".note.GNU-stack"); emit(0); write("gilt_v1_");
+            i = 0;
+            while i < name_length { emit(words[2+i*2]); i = i+1; }
+            emit(0);
+        }
+    }
     while done == 0 {
         let saved = 0;
         let data_end = data_start;

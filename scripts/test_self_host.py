@@ -1144,6 +1144,63 @@ process.on('beforeExit', () => {
             self.assertTrue((self.out / "program.wasm").is_file())
         return result
 
+    def test_installed_label_slice(self):
+        reviewed = (ROOT / "tests/fixtures/label-slice.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        report = json.loads(run(*prove, check=True).stdout)
+        self.assertEqual(report["status"], "passed")
+        self.assertIn("examples passed: 4", run(self.tool, "samples", self.source, check=True).stdout)
+        self.source.write_text(reviewed.replace('== "😀é"', '== "é😀"'))
+        self.assertIn("test middle failed", run(self.tool, "samples", self.source).stderr)
+        self.assertEqual(run(self.tool, "prove", self.source).returncode, 1)
+        broken = reviewed.replace(" && start + n <= s.scalar_count", "")
+        self.source.write_text(broken)
+        changed = run(*prove)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn("contract or test changed", changed.stdout)
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 1, result)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error = report["diagnostics"][0]
+        self.assertEqual(error["expression"], "s.slice(start, n)")
+        inputs = error["counterexample"]
+        self.assertLessEqual(len(inputs["s"].encode()), 32)
+        self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
+
+    def test_installed_label_guard_replay(self):
+        reviewed = (ROOT / "tests/fixtures/label-guard.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        run(*prove, check=True)
+        broken = reviewed.replace('if s.scalar_count >= 3 { s.slice(1, 2) } else { "" }',
+                                  's.slice(1, 2)')
+        self.source.write_text(broken)
+        result = run(*prove)
+        self.assertEqual(result.returncode, 1, result)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error = report["diagnostics"][0]
+        self.assertEqual(error["code"], "slice-bounds")
+        self.assertEqual(broken[error["start"]:error["end"]], "s.slice(1, 2)")
+        label = error["counterexample"]["s"]
+        self.assertEqual((len(label), len(label.encode()), len(label[0].encode())), (2, 5, 4))
+        self.source.write_text(broken + f'\ntest replay {{ label("{label}") == "" }}')
+        self.assertIn("test replay failed", run(self.tool, "samples", self.source).stderr)
+
+    def test_installed_label_escape(self):
+        for escape in (r"\q", r"\λ", r"\u{}", r"\u{d800}", r"\u{110000}"):
+            source = f'fn label() -> string {{ "😀{escape}" }}'
+            self.source.write_text(source)
+            result = run(self.tool, "prove", self.source, "--json")
+            self.assertNotEqual(result.returncode, 0)
+            error = json.loads(result.stdout)["diagnostics"][0]
+            self.assertEqual(source.encode()[error["start"]:error["end"]], escape.encode())
+            self.assertIn("escape", error["message"])
+
     def test_task_scopes_are_rejected_before_publication(self):
         self.source.write_text("program { scope { spawn h(x = 1) { return x; } } }")
         backends = ["c"]
@@ -1862,15 +1919,18 @@ process.on('beforeExit', () => {
         driver = self.tool.with_name("gilt-driver")
         self.check_project_build(driver, driver)
 
-    def test_driver_project_build_trusted_ref(self):
-        driver = self.tool.with_name("gilt-driver")
-        run(driver, "init", cwd=self.work, check=True)
+    def commit_reviewed_project(self):
         run("git", "init", "-q", cwd=self.work, check=True)
         run("git", "add", ".", cwd=self.work, check=True)
         run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
             "-c", "commit.gpgsign=false", "commit", "-qm", "Reviewed project",
             cwd=self.work, check=True)
-        tree = run("git", "rev-parse", "HEAD^{tree}", cwd=self.work, check=True).stdout.strip()
+        return run("git", "rev-parse", "HEAD^{tree}", cwd=self.work, check=True).stdout.strip()
+
+    def test_driver_project_build_trusted_ref(self):
+        driver = self.tool.with_name("gilt-driver")
+        run(driver, "init", cwd=self.work, check=True)
+        tree = self.commit_reviewed_project()
         args = (driver, "build", "--trusted-ref", "HEAD", "--out", self.out,
                 "--json", "--backend", "direct", "--source", "src/main.gilt")
         for name in ("gilt.json", "contracts.json", "expected.gilt"):
@@ -1889,9 +1949,8 @@ process.on('beforeExit', () => {
         self.assertEqual(verification["rerun"], ["gilt", "verify", "--trusted-ref", "HEAD", "--json"])
         self.assertEqual(run(self.out / "program", input="0 7\n", check=True).stdout, "1\n")
 
-    def check_project_build(self, tool, verifier):
+    def init_answer_project(self, verifier):
         run(verifier, "init", cwd=self.work, check=True)
-        sibling = self.work / "src/main.gilt"
         entry = self.work / "src/answer.proof"
         entry.write_text("fn answer(x: u8) -> u8\n    ensures (result == x);\n{\n    x\n}\n")
         manifest = self.work / "gilt.json"
@@ -1905,6 +1964,11 @@ process.on('beforeExit', () => {
             "answer": {"parameters": [["x", "u8"]], "returns": "u8",
                        "requires": [], "ensures": ["(result == x)"]}})
         contracts.write_text(json.dumps(reviewed))
+        return entry, contracts
+
+    def check_project_build(self, tool, verifier):
+        entry, contracts = self.init_answer_project(verifier)
+        sibling = self.work / "src/main.gilt"
         protected = contracts.read_bytes()
         args = (tool, "build", "--source", "src/answer.proof", "--backend", "direct",
                 "--json", "--out")
@@ -2222,6 +2286,179 @@ process.on('beforeExit', () => {
         blocked = run(driver, "check", "--json", cwd=root / "src", env=env)
         self.assertEqual(blocked.returncode, 2)
         self.assertIn("no gilt.json found", json.loads(blocked.stdout)["results"][0]["detail"])
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_driver_object(self):
+        reviewed = "fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}"
+        self.trusted.write_text(reviewed)
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--emit", "object", "--out", self.out, "--json")
+        env = {"PATH": "", "GILT_Z3": shutil.which("z3")}
+        self.source.write_text(reviewed.replace("{x}", "{0}"))
+        failed = run(*args, cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        built = run(*args, cwd=self.work, env=env, check=True)
+        report = json.loads(built.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["program.o", "program.h"])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["backend"], "direct")
+            self.assertEqual(artifact["abi"], "x86_64-linux-sysv-gilt-v1")
+            data = (self.out / artifact["path"]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(artifact["execution"], "not-run")
+        self.link_object("""
+            extern int32_t gilt_v1_echo(uint8_t, uint8_t *);
+            int main(void) {
+                uint8_t out = 17;
+                assert(gilt_v1_echo(0, &out) == 2 && out == 17);
+                assert(gilt_v1_echo(1, NULL) == 1);
+                assert(gilt_v1_echo(1, &out) == 0 && out == 1);
+                assert(gilt_v1_echo(255, &out) == 0 && out == 255);
+            }
+        """)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        failed = run(*args, cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("cannot publish", json.loads(failed.stdout)["error"])
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_driver_object_tagged(self):
+        reviewed = "fn choose(x:Result<bool,u8>)->Result<bool,u8> {x}"
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--emit", "object", "--backend", "direct", "--out", self.out)
+        run(*args, cwd=self.work, check=True)
+        self.link_object("""
+            typedef struct { uint8_t tag, padding[7]; uint64_t payload; } Tagged;
+            extern int32_t gilt_v1_choose(Tagged, Tagged *);
+            static void reject(Tagged in) {
+                Tagged out;
+                memset(&out, 0xa5, sizeof out);
+                unsigned char before[sizeof out];
+                memcpy(before, &out, sizeof out);
+                assert(gilt_v1_choose(in, &out) == 1);
+                assert(memcmp(before, &out, sizeof out) == 0);
+            }
+            int main(void) {
+                Tagged in = {0, {0}, 1}, out = {0};
+                assert(gilt_v1_choose(in, NULL) == 1);
+                assert(gilt_v1_choose(in, &out) == 0 && out.tag == 0 && out.payload == 1);
+                in.payload = 255;
+                reject(in);
+                in.tag = 1;
+                assert(gilt_v1_choose(in, &out) == 0 && out.tag == 1 && out.payload == 255);
+                in.payload = 256;
+                reject(in);
+                in.payload = 0;
+                in.tag = 2;
+                reject(in);
+                in.tag = 0;
+                in.padding[6] = 1;
+                reject(in);
+            }
+        """)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_driver_object_header(self):
+        for name, reviewed, caller in [
+            ("option", "fn maybe(x:Option<u64>)->Option<u64> {x}", """
+                _Static_assert(sizeof(gilt_tagged_v1) == 16, "size");
+                _Static_assert(_Alignof(gilt_tagged_v1) == 8, "alignment");
+                _Static_assert(offsetof(gilt_tagged_v1, payload) == 8, "payload");
+                gilt_tagged_v1 in = {GILT_V1_SOME, {0}, UINT64_MAX}, out = {0};
+                assert(gilt_v1_maybe(in, &out) == GILT_V1_OK);
+                assert(out.tag == 1 && out.payload == UINT64_MAX);
+                in.tag = GILT_V1_NONE;
+                memset(&out, 0xa5, sizeof out);
+                unsigned char before[sizeof out];
+                memcpy(before, &out, sizeof out);
+                assert(gilt_v1_maybe(in, &out) == GILT_V1_INVALID_ARGUMENT);
+                assert(memcmp(before, &out, sizeof out) == 0);
+                in.payload = 0;
+                assert(gilt_v1_maybe(in, &out) == GILT_V1_OK);
+                assert(out.tag == 0 && out.payload == 0);
+            """),
+            ("bool", "fn yes(x:bool)->bool {true}", """
+                uint8_t out = 17;
+                assert(gilt_v1_yes(2, &out) == 1 && out == 17);
+                assert(gilt_v1_yes(255, &out) == 1 && out == 17);
+                assert(gilt_v1_yes(0, &out) == 0 && out == 1);
+                assert(gilt_v1_yes(1, &out) == 0 && out == 1);
+            """),
+        ]:
+            with self.subTest(name=name):
+                self.out = self.work / name
+                self.trusted.write_text(reviewed)
+                self.source.write_text(reviewed)
+                run(self.tool, "build", self.source, "--baseline",
+                    self.trusted, "--emit", "object", "--out", self.out, cwd=self.work, check=True)
+                self.link_object(f'#include "{name}/program.h"\nint main(void) {{\n{caller}\n}}')
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_driver_object_trusted_ref(self):
+        driver = self.tool.with_name("gilt-driver")
+        entry, contracts = self.init_answer_project(driver)
+        tree = self.commit_reviewed_project()
+        args = (driver, "build", "--source", str(entry.relative_to(self.work)),
+                "--trusted-ref", "HEAD", "--emit", "object", "--out", self.out, "--json")
+        reviewed = contracts.read_bytes()
+        contracts.write_bytes(reviewed + b"\n")
+        failed = run(*args, cwd=self.work)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("trusted input changed: contracts.json", failed.stdout)
+        self.assertFalse(self.out.exists())
+        contracts.write_bytes(reviewed)
+        report = json.loads(run(*args, cwd=self.work, check=True).stdout)
+        self.assertIn({"phase": "trusted-tree", "id": tree, "status": "selected"},
+                      report["verification"]["results"])
+        self.link_object("""
+            #include "app/program.h"
+            int main(void) {
+                uint8_t out = 0;
+                assert(gilt_v1_answer(42, &out) == GILT_V1_OK && out == 42);
+            }
+        """)
+
+    def test_native_driver_object_refusal(self):
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--emit", "object", "--out", self.out)
+        for reviewed in (
+            "fn sum(x:u8,y:u8)->u8 {x}",
+            "fn clear(x:Option<u8>)->Option<u8> {None}",
+            "fn keep(x:Option<u8>)->Option<u8> requires match x { Some(n)=>n>0, None=>false }; {x}",
+            "fn echo(x:u8)->u8 requires x<42; {x}",
+            "fn invert(x:u8)->u8 {255-x}",
+            "fn flip(x:bool)->bool {!x}",
+        ):
+            with self.subTest(reviewed=reviewed):
+                self.trusted.write_text(reviewed)
+                self.source.write_text(reviewed)
+                failed = run(*args, "--json", cwd=self.work)
+                self.assertEqual(failed.returncode, 2, failed)
+                error = json.loads(failed.stdout).get("error", "")
+                self.assertIn("unsupported object interface", error, failed)
+                self.assertFalse(self.out.exists())
+        failed = run(*args, "--backend", "c", cwd=self.work)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("requires --backend direct", failed.stderr)
+        self.assertFalse(self.out.exists())
+
+    def link_object(self, caller):
+        client = self.work / "caller.c"
+        client.write_text("#include <assert.h>\n#include <stddef.h>\n#include <stdint.h>\n"
+                          "#include <string.h>\n" + caller)
+        run("gcc", "-std=c11", client, self.out / "program.o", "-o", "caller",
+            cwd=self.work, check=True)
+        run("./caller", cwd=self.work, check=True)
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -4047,7 +4284,9 @@ test uint64 {boolean(byte(2)<3)}"""
         self.assertIn("u8", error["message"])
         rejected = run(*prove, env=env)
         self.assertEqual(rejected.returncode, 1)
-        witness, = json.loads(rejected.stdout)["diagnostics"]
+        report = json.loads(rejected.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"])
+        witness, = report["diagnostics"]
         self.assertEqual(witness["expression"], conversion)
         self.assertGreater(int(witness["counterexample"]["length"]), 255)
         shutil.rmtree(self.out)
