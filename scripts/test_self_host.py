@@ -234,7 +234,7 @@ class SelfHost(unittest.TestCase):
                 self.assertIn(f"stale {artifact}", result.stderr)
                 self.assertFalse(output.exists())
         faulty = shutil.copytree(second, self.work / "faulty")
-        lexer = faulty / "lexer.proof"
+        lexer = faulty / "lexer.gilt"
         lexer.write_text(lexer.read_text().replace("byte < 58", "byte < 57"))
         rejected = self.work / "bad-rule"
         result = run(faulty / "gilt-driver", "rebuild", rejected, "--backend", "direct",
@@ -450,6 +450,16 @@ test exhausted { remaining(5,6)==0 }
 
     def test_scanner_rules_without_compiler(self):
         self.check_scanner_rules(self.tool.parent)
+
+    def test_rebuild_requires_renamed_scanner_input(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        lexer = stage / "lexer.gilt"
+        lexer.rename(lexer.with_suffix(".proof"))
+        result = run(stage / "gilt-driver", "rebuild", self.out, "--backend", "direct",
+                     cwd=self.work)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("lexer.gilt", result.stderr)
+        self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -716,7 +726,7 @@ exec "$REAL_SOLVER" "$@"
             events.write_text(run(stage / "scan", self.source, "0", "0", env=env, check=True).stdout)
             return run(stage / "rules", self.source, events, env=env)
 
-        files = ["lexer.proof", "identifier.proof", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
+        files = ["lexer.gilt", "identifier.gilt", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
         result = evaluate("\n".join((stage / name).read_text() for name in files))
         self.assertEqual(result.returncode, 0, result.stderr)
         values = [bytes([i]) for i in range(256)]

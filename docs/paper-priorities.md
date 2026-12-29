@@ -198,7 +198,7 @@ I evaluated the expected failures directly to make sure the proposed tests
 can distinguish a real error. These are counts for deliberately faulty
 expressions. I did not modify the compiler or run a faulty build.
 
-- [Identifier scanning](../bootstrap/lexer.proof): the [generated table](../bootstrap/byte_classes.in)
+- [Identifier scanning](../bootstrap/lexer.gilt): the [generated table](../bootstrap/byte_classes.in)
   has 53 valid first bytes and 63 valid continuation bytes. Enumerating all
   pairs found exactly 530 where using the start rule twice truncates a valid
   identifier. Every one ends in a digit. A test that only tries letters and

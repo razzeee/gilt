@@ -140,13 +140,13 @@ program {
             }
             tool = tool+1;
         }
-        print("copy|lexer.proof");
-        print("copy|identifier.proof");
+        print("copy|lexer.gilt");
+        print("copy|identifier.gilt");
         print("copy|operator.gilt");
         print("copy|precedence.gilt");
         print("copy|punctuation.gilt");
-        print("append|input|out/lexer.proof");
-        print("append|input|out/identifier.proof");
+        print("append|input|out/lexer.gilt");
+        print("append|input|out/identifier.gilt");
         print("append|input|out/operator.gilt");
         print("append|input|out/precedence.gilt");
         print("append|input|out/punctuation.gilt");

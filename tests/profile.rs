@@ -19,7 +19,7 @@ fn profile_is_separate_and_preserves_output_and_exit_status() {
         if profile {
             cmd.env("GILT_PROFILE", dir.path());
         }
-        cmd.args(["test", "bootstrap/lexer.proof", "--json"])
+        cmd.args(["test", "bootstrap/lexer.gilt", "--json"])
             .output()
             .unwrap()
     };

@@ -23,7 +23,7 @@ Emit just those declarations in name order after encoding all clauses.
 Keep the [callee proof gate](../src/symbolic.rs#L733-L761) and concrete
 admission checks. This still pays the cost of encoding on every run.
 
-**Decision test.** Prove the [lexer](../bootstrap/lexer.proof) twice in
+**Decision test.** Prove the [lexer](../bootstrap/lexer.gilt) twice in
 one modular session. Add an independent, valid function before the second
 run. Require identical bytes and eight cache hits for the four old functions.
 Then break `digit` while keeping its contract. Require `identifier_continue`

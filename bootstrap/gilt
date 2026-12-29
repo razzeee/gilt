@@ -97,7 +97,7 @@ static _Noreturn void trap(void) { longjmp(failure, 1); }'
     bootstrap_c "$@"
     compare "$root/compiler.in" "$tmp/next.c" "stale compiler seed"
     cp "$tmp/next.c" "$dir/compiler.in"
-    for src in lexer.proof identifier.proof operator.gilt precedence.gilt punctuation.gilt; do
+    for src in lexer.gilt identifier.gilt operator.gilt precedence.gilt punctuation.gilt; do
         cp "$root/$src" "$dir/"
         cat "$dir/$src" >> "$tmp/input"
         echo >> "$tmp/input"
