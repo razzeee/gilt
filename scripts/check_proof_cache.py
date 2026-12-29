@@ -50,7 +50,7 @@ def failures(tool, work, original, reviewed, flags):
         command_hits[case] = hits
 
     def reject(case, reason, function=None, witness=None, directory=work, target="edit.gilt",
-               options=flags, **env):
+               options=flags, status="failed", code=None, **env):
         def prove(*args):
             return subprocess.run([tool, "prove", *args, *options], cwd=directory,
                                   env=dict(os.environ, **env), text=True, capture_output=True,
@@ -63,7 +63,8 @@ def failures(tool, work, original, reviewed, flags):
             raise AssertionError((case, attempt, clean))
         report = json.loads(attempt.stdout)
         problem, = report["diagnostics"]
-        if (report["status"] != "failed" or reason not in problem["message"]
+        if (report["status"] != status or reason not in problem["message"]
+                or code and problem["code"] != code
                 or function and problem["function"] != function
                 or problem.get("counterexample") != witness):
             raise AssertionError((case, report))
@@ -86,7 +87,8 @@ def failures(tool, work, original, reviewed, flags):
 
     baseline.write_text(reviewed)
     populate("tool")
-    reject("tool", "missing Z3 executable", target="main.gilt", GILT_Z3=str(work / "missing"))
+    reject("tool", "missing Z3 executable", "leaf", target="main.gilt", status="incomplete",
+           code="missing-dependency", GILT_Z3=str(work / "missing"))
 
     other = work / "other"
     other.mkdir()
