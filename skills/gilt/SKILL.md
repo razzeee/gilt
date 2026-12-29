@@ -314,8 +314,14 @@ Division by zero can produce infinity or NaN. Guard comparisons with
 Use `gilt prove` for the full input domain. It checks binary32 rounding in
 bodies and contracts. Read the `type` and `bits` fields of a counterexample
 to distinguish the two signs of zero. Compare NaNs by classification.
-Full-domain enumeration, exports and the standalone compiler do not
-support `f32`.
+Full-domain enumeration and exports do not support `f32`.
+
+The installed stage can prove and build `tests/fixtures/threshold.gilt`.
+Use an `f32` parameter, a Boolean result, `is_finite`, `+` and `>`.
+Use whole decimal literals such as `1.0` up to `16777216.0`. Build with
+`--target native --backend c`. Pass each reading as its unsigned decimal
+bit pattern. The record `0 1266679808` calls function zero at the threshold
+and returns `0`.
 
 ## Run a named record example
 

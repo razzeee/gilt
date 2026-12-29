@@ -295,6 +295,22 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
+With the installed stage, keep a reviewed copy before editing the body:
+
+```sh
+cp threshold.gilt reviewed.gilt
+gilt prove threshold.gilt --baseline reviewed.gilt
+gilt build threshold.gilt --baseline reviewed.gilt --target native --backend c --out sensor
+printf '0 1266679808\n0 1266679809\n0 2139095040\n' | sensor/program
+```
+
+The native program reads a function number and the unsigned decimal
+encoding of the binary32 bits. These records select function zero with
+the threshold, its next larger neighbor and positive infinity. The program
+prints `0`, `1` and `0` on separate lines. The installed stage supports
+`is_finite`, `+` and `>` with whole decimal literals through `16777216.0`
+for this policy. Use the same `reviewed.gilt` to check a changed body.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:

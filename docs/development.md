@@ -278,7 +278,7 @@ the ABI check and the rejection cases before advertising support.
 | --- | --- | --- | --- |
 | Both | Pure `check --edition 1` | Source | A faulty byte identity type-checks. |
 | Production | Pure `check` | Source | Exhaustive checking finds the failure at 255. The installed stage rejects this command. |
-| Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`, `u32`, `i8`, `i16`, `i32` and `i64`. Production also proves guarded `f32` thresholds. The installed compiler rejects `f32`, `f64` and `string` at the parameter type. |
+| Both | Pure `prove` | Source | Boolean, byte and `u64` identities and the guarded `f32` threshold pass. Only production proves `u16`, `u32`, `i8`, `i16`, `i32` and `i64`. The installed compiler rejects `f64` and `string` at the parameter type. |
 | Production | Pure `obligation` | Boolean split certificate | Replay succeeds for `bool` and rejects `u16`. |
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
 | Production | Pure `build --backend c` | Native executable and Linux x86-64 `x86_64-linux-sysv-gilt-c-v1` shared library | Run the `u16`, `i8`, `i16`, `i32` and `i64` identities at both endpoints. |
