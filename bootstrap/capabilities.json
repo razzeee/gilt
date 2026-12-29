@@ -27,7 +27,19 @@
     "prove inline hash error": {"status": "incomplete", "exit": 2, "code": "incomplete"},
     "prove inline hash timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
     "verify missing Z3": {"status": "incomplete", "exit": 3, "code": "missing-dependency"},
+    "verify.proof other than required": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "build missing C compiler or Node.js": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "runtime --json": {"status": "invalid", "exit": 2, "code": "unsupported-option"},
+    "unsupported runtime verification": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
+    "runtime verification without obligations": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
+    "runtime solver timeout or unknown": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
+    "runtime malformed solver response": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
+    "runtime model extraction failure": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
+    "runtime missing or unexecutable Z3": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "runtime missing or unexecutable C compiler": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "runtime missing or unexecutable sha256sum": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "runtime hash timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
+    "runtime other hash error": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
     "multi-file replay": {"status": "invalid", "exit": 2, "code": "unsupported-limit"},
     "check arithmetic budget exhausted": {"status": "incomplete", "exit": 2, "code": "unsupported-limit"},
     "unsupported translation route": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
@@ -81,7 +93,7 @@
       "formats": ["human", "json", "jsonl"],
       "requires": ["Z3", "Git for --trusted-ref REF"],
       "proof": "format, types, lint, examples and inline proof against the contract map",
-      "limits": "Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification."
+      "limits": "Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required."
     },
     "samples SOURCE": {
       "formats": ["human"],
@@ -153,13 +165,13 @@
       "formats": ["human"],
       "requires": ["sha256sum", "CC or GCC with assembler and linker for C"],
       "proof": "runtime checks only",
-      "limits": "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output."
+      "limits": "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output. Successful builds are silent and write program and build.json. With --verify, build.json includes the proof in source_proof. Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2."
     },
     "runtime SOURCE --verify": {
-      "formats": ["json"],
+      "formats": ["human", "json"],
       "requires": ["Z3", "sha256sum"],
       "proof": "runtime source obligations",
-      "limits": "Optional --baseline FILE must be a separate source. Supply at least one obligation. Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. Add --out OUTPUT for a checked runtime build with the usual backend requirements and human output."
+      "limits": "Optional --baseline FILE must be a separate source. Supply at least one obligation. Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. Without --out, success writes JSON to stdout automatically. Failures send human diagnostics to stderr and exit 2. Add --out OUTPUT for a silent checked build with the usual backend requirements."
     },
     "bootstrap [STAGE] OUTPUT": {
       "formats": ["human"],
@@ -218,16 +230,16 @@
   },
   "unsupported": {
     "unsupported-command": ["help", "--version", "-V", "skills", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history", "--cli-version 2 check", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify"],
-    "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
+    "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "runtime --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
     "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c"],
     "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit"],
-    "unsupported-proof": ["preview --prove", "verify --modular", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
+    "unsupported-proof": ["preview --prove", "verify --modular", "verify.proof other than required", "unsupported runtime verification", "runtime verification without obligations", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
     "unsupported-limit": ["multi-file replay", "arithmetic budget exhausted"]
   },
   "diagnostics": {
     "missing-dependency": "Install the required tool or configure its path before retrying.",
-    "proof-incomplete": "The Z3 version check, hashing, replay or translation validation timed out.",
+    "proof-incomplete": "The Z3 version check, hashing, replay or translation validation timed out. Runtime verification also uses this code for solver timeouts, unknown answers, malformed responses, failed model extraction and other hash errors.",
     "proof-inconclusive": "An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.",
     "incomplete": "The modular solver timed out or answered unknown, or hashing failed during inline proof.",
     "contract-insufficient": "The caller needs a stronger callee guarantee.",

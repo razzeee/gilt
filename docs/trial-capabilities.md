@@ -22,7 +22,9 @@ third uses Z3 to prove the source against reviewed contracts. Put `z3` on
 Without `--edition 1`, the first command attempts exhaustive verification.
 The transfer functions take `u64` inputs, so that check stays inconclusive.
 
-Use `--json` for a single document and `--jsonl` for project events.
+Where supported, use `--json` for a single document and `--jsonl` for
+project events. Omit `--json` for `runtime`. Adding it returns an `invalid`
+JSON report with `unsupported-option` and exits 2.
 Require a final summary with exit 0 and check the reported scope. A schema
 version in a report does not imply support for `--cli-version 2`.
 
@@ -35,9 +37,19 @@ For `unsupported-limit`, check the status. One replay certificate requires
 a single source, so a multi-file replay request is `invalid`. Exhausting the
 arithmetic budget during `check` leaves the result `incomplete`. Both exit 2.
 
-Human diagnostics show codes in brackets. Read the JSON `status` for the
-overall result. For `prove`, a Z3 version timeout or an inline hash timeout
-gives `proof-incomplete`. An inline solver timeout or `unknown` gives
+Human diagnostics show codes in brackets when available. A runtime
+`cannot prove` diagnostic has no code. It may include an abstract model
+that gilt has not replayed.
+
+When `runtime` hashes proof inputs, compiler components or build evidence,
+`sha256sum` exit 126 or 127 means `missing-dependency`. Exit 124 gives
+`proof-incomplete` with a hash timeout message. Other hash errors give
+`proof-incomplete` with a hash failure message. In each case gilt reports
+`incomplete` and exits 2.
+
+Read the JSON `status` for the overall result. For `prove`, a Z3 version
+timeout or an inline hash timeout gives `proof-incomplete`. An inline
+solver timeout or `unknown` gives
 `proof-inconclusive`. Both codes mean `incomplete` and exit 2. See the
 [outcome table under Diagnostics](#diagnostics) for other checks.
 Never treat missing output as proof.
@@ -85,7 +97,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `test FILE` | human, json | none | exhaustive and examples | Put the file first. Passing examples cannot complete an inconclusive check. |
 | `check [PATH]` | human, json, jsonl | none | types only | Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE. |
 | `test [PATH]` | human, json, jsonl | none | examples only | Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. Trusted examples still run for selected files. --list skips execution. --show-output adds details. |
-| `verify [PATH]` | human, json, jsonl | Z3, Git for --trusted-ref REF | format, types, lint, examples and inline proof against the contract map | Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. |
+| `verify [PATH]` | human, json, jsonl | Z3, Git for --trusted-ref REF | format, types, lint, examples and inline proof against the contract map | Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required. |
 | `samples SOURCE` | human | none | examples only | Check contracts only on calls the examples make. |
 | `fmt SOURCE` | human | none | none | Refuse comments. Use --check to avoid rewriting the file. |
 | `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Review independently before use. |
@@ -97,8 +109,8 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `build --list-targets` | human | none | none | Reports tool availability. Does not build a program. |
 | `build SOURCE --baseline FILE --out DIR` | human, json | Z3, sha256sum, selected build tools | inline against reviewed source or JSON | Use a fresh directory. Source baselines also pin examples. No --trusted-ref. |
 | `build --source FILE --out DIR` | human, json | Z3, sha256sum, selected build tools, Git for --trusted-ref REF | whole project verification before building one source | Run at the project root with an exact project-relative source ID and a fresh directory. The project supplies the baseline. |
-| `runtime SOURCE --out OUTPUT` | human | sha256sum, CC or GCC with assembler and linker for C | runtime checks only | Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output. |
-| `runtime SOURCE --verify` | json | Z3, sha256sum | runtime source obligations | Optional --baseline FILE must be a separate source. Supply at least one obligation. Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. Add --out OUTPUT for a checked runtime build with the usual backend requirements and human output. |
+| `runtime SOURCE --out OUTPUT` | human | sha256sum, CC or GCC with assembler and linker for C | runtime checks only | Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output. Successful builds are silent and write program and build.json. With --verify, build.json includes the proof in source_proof. Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2. |
+| `runtime SOURCE --verify` | human, json | Z3, sha256sum | runtime source obligations | Optional --baseline FILE must be a separate source. Supply at least one obligation. Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. Without --out, success writes JSON to stdout automatically. Failures send human diagnostics to stderr and exit 2. Add --out OUTPUT for a silent checked build with the usual backend requirements. |
 | `bootstrap [STAGE] OUTPUT` | human | CC or GCC, binutils, libc headers, GNU sed, Z3 | scanner rules | Use a fresh directory and the bundled C seed or a previous compiler executable. |
 | `rebuild OUTPUT` | human | Z3, CC or GCC, binutils, libc headers and GNU sed for C | scanner rules | Use a fresh directory. --backend c compiles the launcher. --backend direct copies the installed launcher. |
 
@@ -133,11 +145,11 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | Code | Unsupported requests |
 | --- | --- |
 | `unsupported-command` | `help`, `--version`, `-V`, `skills`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history`, `--cli-version 2 check`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify` |
-| `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
+| `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `runtime --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
 | `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c` |
 | `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `staticlib`, `runtime module`, `prove --emit` |
-| `unsupported-proof` | `preview --prove`, `verify --modular`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
+| `unsupported-proof` | `preview --prove`, `verify --modular`, `verify.proof other than required`, `unsupported runtime verification`, `runtime verification without obligations`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `multi-file replay`, `arithmetic budget exhausted` |
 
 | Request or result | Status | Function status | Exit | Code | `certificate_replay` |
@@ -153,7 +165,19 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | prove inline hash error | incomplete |  | 2 | incomplete |  |
 | prove inline hash timeout | incomplete |  | 2 | proof-incomplete |  |
 | verify missing Z3 | incomplete |  | 3 | missing-dependency |  |
+| verify.proof other than required | invalid |  | 2 | unsupported-proof |  |
 | build missing C compiler or Node.js | incomplete |  | 2 | missing-dependency |  |
+| runtime --json | invalid |  | 2 | unsupported-option |  |
+| unsupported runtime verification | invalid |  | 2 | unsupported-proof |  |
+| runtime verification without obligations | invalid |  | 2 | unsupported-proof |  |
+| runtime solver timeout or unknown | incomplete |  | 2 | proof-incomplete |  |
+| runtime malformed solver response | incomplete |  | 2 | proof-incomplete |  |
+| runtime model extraction failure | incomplete |  | 2 | proof-incomplete |  |
+| runtime missing or unexecutable Z3 | incomplete |  | 2 | missing-dependency |  |
+| runtime missing or unexecutable C compiler | incomplete |  | 2 | missing-dependency |  |
+| runtime missing or unexecutable sha256sum | incomplete |  | 2 | missing-dependency |  |
+| runtime hash timeout | incomplete |  | 2 | proof-incomplete |  |
+| runtime other hash error | incomplete |  | 2 | proof-incomplete |  |
 | multi-file replay | invalid |  | 2 | unsupported-limit |  |
 | check arithmetic budget exhausted | incomplete |  | 2 | unsupported-limit |  |
 | unsupported translation route | invalid |  | 2 | unsupported-proof |  |
@@ -167,7 +191,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | translation timeout | incomplete |  | 2 | proof-incomplete |  |
 
 - `missing-dependency`: Install the required tool or configure its path before retrying.
-- `proof-incomplete`: The Z3 version check, hashing, replay or translation validation timed out.
+- `proof-incomplete`: The Z3 version check, hashing, replay or translation validation timed out. Runtime verification also uses this code for solver timeouts, unknown answers, malformed responses, failed model extraction and other hash errors.
 - `proof-inconclusive`: An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.
 - `incomplete`: The modular solver timed out or answered unknown, or hashing failed during inline proof.
 - `contract-insufficient`: The caller needs a stronger callee guarantee.
