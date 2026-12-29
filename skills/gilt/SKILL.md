@@ -600,6 +600,17 @@ Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
 
+For bounded byte transfers on native C, declare `import std.v1.stream;`.
+With `bytes data[64];`, bind `let r = stream.read(data,0,64);` for stdin.
+Use `stream.write(data,0,r.count)` for stdout or `stream.write_error` for
+stderr. Bind `stream.flush()` or `stream.flush_error()` to check a flush.
+Check `.ok` and `.count` on each result. A short transfer continues until
+completion, `.eof`, `.interrupted`, `.zero_progress` or `.host_error`.
+An invalid range returns `.size_limit` before any transfer. The count
+includes bytes transferred before a failure. Stream calls require a `let`
+outside helpers, input readers and task scopes. Verification and task
+tracing reject stream effects.
+
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
 unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
