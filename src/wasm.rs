@@ -297,6 +297,12 @@ impl Code<'_> {
                     out.push(0x45);
                 }
             }
+            Kind::Convert(_, _, a) if a.ty.is_some_and(Type::is_float) => {
+                self.emit(out, a);
+                out.push(if a.ty == Some(Type::F32) { 0xae } else { 0xb0 });
+                self.check_conversion(out, Type::I64, t);
+                out.push(0xa7);
+            }
             Kind::Convert(_, _, a) => {
                 self.emit(out, a);
                 extend(out, a.ty.unwrap());
@@ -519,6 +525,39 @@ fn wasm_exports_reject_readings_with_preconditions() {
     for export in [emit, emit_runtime] {
         assert!(export(&program).unwrap_err().contains("preconditions"));
     }
+}
+
+#[test]
+#[ignore = "requires Node and GCC"]
+fn guarded_and_unchecked_readings_obey_byte_limits() {
+    let source = concat!(
+        include_str!("../tests/fixtures/guarded_readings.gilt"),
+        "fn raw32(x: f32) -> u8 { convert<u8>(x) }
+         fn raw64(x: f64) -> i8 { convert<i8>(x) }"
+    );
+    let mut program = gilt::syntax::parse(source).unwrap();
+    gilt::engine::validate(&mut program).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let c = dir.join("program.c");
+    std::fs::write(&c, gilt::native::emit(&program).unwrap()).unwrap();
+    gilt::native::compile(&c, &dir.join("program"), &dir.join("log")).unwrap();
+    std::fs::write(
+        dir.join("program.mjs"),
+        gilt::web::emit_runtime(&program).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("program.wasm"), emit_runtime(&program).unwrap()).unwrap();
+    let run = std::process::Command::new("node")
+        .current_dir(dir)
+        .args([
+            "--input-type=module",
+            "-e",
+            include_str!("../tests/fixtures/guarded_readings.mjs"),
+        ])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
 }
 
 #[test]

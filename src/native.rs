@@ -122,14 +122,13 @@ fn expression(
             expression(start, program, names)?,
             expression(count, program, names)?
         ),
-        Kind::Convert(ty, _, operand)
-            if ty.is_float() || operand.ty.is_some_and(Type::is_float) =>
-        {
-            let source = operand.ty.ok_or("untyped native conversion")?;
-            return Err(format!(
-                "unsupported native conversion from `{source}` to `{ty}`"
-            ));
-        }
+        Kind::Convert(ty, _, operand) if operand.ty.is_some_and(Type::is_float) => format!(
+            "(({})reading_byte({}, {}, {}))",
+            c_type(*ty),
+            expression(operand, program, names)?,
+            minimum(Some(*ty)),
+            limit(Some(*ty))
+        ),
         Kind::Convert(ty, _, operand) => checked(*ty, expression(operand, program, names)?),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
@@ -252,6 +251,14 @@ pub(crate) fn check_library(program: &Program, operation: &str) -> Result<(), cr
 }
 
 fn functions(program: &Program, mut c: String) -> Result<String, String> {
+    if let Some(expr) = engine::unsupported_float_conversion(program)
+        && let Kind::Convert(to, _, input) = &expr.kind
+    {
+        return Err(format!(
+            "unsupported native conversion from `{}` to `{to}`",
+            input.ty.unwrap()
+        ));
+    }
     program
         .require_builtin_types("native export")
         .and_then(|_| check_library(program, "native export"))

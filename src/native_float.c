@@ -27,3 +27,8 @@ static double from_f64(uint64_t bits) {
     memcpy(&x, &bits, sizeof x);
     return x;
 }
+
+static int reading_byte(double x, int min, int max) {
+    if (!(x > min - 1 && x < max + 1)) trap();
+    return (int)x;
+}

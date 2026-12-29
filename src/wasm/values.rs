@@ -4,7 +4,7 @@ use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 pub(super) fn validate(p: &Program) -> Result<(), String> {
-    if let Some(expr) = gilt::engine::float_conversion(p)
+    if let Some(expr) = gilt::engine::unsupported_float_conversion(p)
         && let super::Kind::Convert(to, _, input) = &expr.kind
     {
         return Err(format!(

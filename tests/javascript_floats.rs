@@ -17,9 +17,9 @@ fn module(source: &str) -> String {
 }
 
 #[test]
-fn conversions_in_float_contracts_and_bodies_still_block_javascript() {
+fn wider_conversions_and_float_contract_conversions_block_javascript() {
     for source in [
-        "fn read(x:f32)->u8 { convert<u8>(x) }",
+        "fn read(x:f32)->u16 { convert<u16>(x) }",
         "fn read(x:f64)->f32 { convert<f32>(x) }",
         "fn read(x:f32)->bool ensures result == (convert<u8>(x) == 1); { true }",
     ] {
