@@ -10,12 +10,36 @@ import subprocess
 import sys
 import tempfile
 
-from linux_manifest import digest
+from linux_manifest import BOOTSTRAP_FILES, digest
 from verify_linux import check_installed
 
 RUN_MODES = ("native", "translated", "emulated")
 STEPS = ("install", "offline", "bootstrap")
 TRIAL_STEPS = ("previous", "trial", "targets", "sample", "skills", "rebuild", "rollback")
+STAGE_INPUTS = set(BOOTSTRAP_FILES) - {"gilt", "native_strings.c", "native_strings.h"}
+STAGE_TOOLS = set("""
+    gilt-driver compiler project scan rules tables baseline rebuild pure elf lower samples
+    response report projects imperative preview editor modular driver
+""".split())
+
+
+def read_evidence(parser, path):
+    def unique_fields(pairs):
+        record = {}
+        for key, value in pairs:
+            if key in record:
+                parser.error(f"evidence: duplicate JSON field {key!r}")
+            record[key] = value
+        return record
+
+    def invalid_number(value):
+        parser.error(f"evidence: invalid JSON number {value}")
+
+    try:
+        return json.loads(path.read_bytes(), object_pairs_hook=unique_fields,
+                          parse_constant=invalid_number)
+    except ValueError as error:
+        parser.error(f"evidence: {error}")
 
 
 def validate_result(parser, index, run, trial):
@@ -74,13 +98,23 @@ def qualifies(candidate, run):
 
 def stage_files(stage):
     files = {}
-    if stage.is_symlink() or os.path.lexists(stage / "gilt"):
-        raise ValueError(f"{stage}: expected a standalone stage")
+    if stage.lstat().st_mode != stat.S_IFDIR | 0o700:
+        raise ValueError(f"{stage}: expected a private stage directory")
+    names = set(os.listdir(stage))
+    expected = STAGE_INPUTS | STAGE_TOOLS
+    if names != expected:
+        raise ValueError(f"{stage}: missing {sorted(expected - names)}, extra {sorted(names - expected)}")
     for path in stage.iterdir():
-        mode = path.lstat().st_mode
-        if not stat.S_ISREG(mode):
-            raise ValueError(f"{path}: expected a regular stage file")
-        files[path.name] = (mode, digest(path))
+        info = path.lstat()
+        tool = path.name in STAGE_TOOLS
+        mode = 0o700 if tool else 0o600
+        if info.st_mode != stat.S_IFREG | mode or info.st_nlink != 1:
+            raise ValueError(f"{path}: expected a regular file with mode {mode:o} and no links")
+        if tool:
+            with path.open("rb") as binary:
+                if binary.read(6) != b"\x7fELF\x02\x01":
+                    raise ValueError(f"{path}: expected a 64-bit Linux executable")
+        files[path.name] = digest(path)
     return files
 
 
@@ -88,9 +122,34 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
     def invoke(*command):
         return subprocess.check_output(command, cwd=work, env=env)
 
-    def sample(driver, source):
-        if invoke(driver, "samples", source).strip() != b"examples passed: 1":
+    def sample(driver, source, cwd, environment):
+        def execute(*command, data=None):
+            return subprocess.check_output(command, cwd=cwd, env=environment, input=data)
+
+        if execute(driver, "samples", source).strip() != b"examples passed: 1":
             raise ValueError(f"{driver}: expected one passing example")
+        probe = cwd / "high.gilt"
+        baseline = cwd / "high.baseline.gilt"
+        contract = b"fn high(x:u64)->bool ensures result==(x>4294967296); {x>4294967296}\n"
+        probe.write_bytes(contract)
+        baseline.write_bytes(contract)
+        output = cwd / "output"
+        build = [driver, "build", probe, "--baseline", baseline, "--backend", "direct", "--out"]
+        execute(*build, output)
+        if probe.read_bytes() != contract or baseline.read_bytes() != contract:
+            raise ValueError(f"{driver}: changed build inputs")
+        program = output / "program"
+        if output.is_symlink() or not stat.S_ISREG(program.lstat().st_mode):
+            raise ValueError(f"{program}: expected a regular executable")
+        inputs = b"0 4294967296\n0 4294967297\n0 0\n0 18446744073709551615\n"
+        if execute(program, data=inputs) != b"0\n1\n0\n1\n":
+            raise ValueError(f"{driver}: incorrect program output for u64 boundary cases")
+        shutil.rmtree(output)
+        probe.write_bytes(contract.replace(b"{x>4294967296}", b"{x>4294967295}"))
+        failed = subprocess.run([*build, output], cwd=cwd, env=environment, capture_output=True)
+        if (failed.returncode != 1 or b"counterexample: high" not in failed.stderr
+                or os.path.lexists(output) or baseline.read_bytes() != contract):
+            raise ValueError(f"{driver}: expected a counterexample at 4294967296: {failed.stderr!r}")
 
     install = [*verify, "--prefix", prefix]
     name = archive.name.removesuffix(".tar.gz")
@@ -150,7 +209,7 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
         run[step] = "passed"
 
         step = "sample"
-        sample(driver, source)
+        sample(driver, source, work, env)
         run[step] = "passed"
 
         step = "skills"
@@ -159,19 +218,43 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
         run[step] = "passed"
 
         step = "rebuild"
-        relocated = stage.rename(work / "relocated")
-        rebuilt = work / "rebuilt"
-        invoke(relocated / driver.name, "rebuild", rebuilt, "--backend", "c")
-        if stage_files(rebuilt) != original or stage_files(relocated) != original:
-            raise ValueError("relocated rebuild changed stage files or permissions")
-        sample(rebuilt / driver.name, source)
+        with (tempfile.TemporaryDirectory(dir=work.parent) as temp,
+              tempfile.TemporaryDirectory(dir=work.parent) as storage):
+            cwd = Path(temp)
+            relocated = stage.rename(cwd / "relocated")
+            rebuilt = cwd / "rebuilt"
+            example_copy = cwd / source.name
+            shutil.copyfile(example, example_copy)
+            tools = cwd / "bin"
+            tools.mkdir()
+            for name in ("z3", "as", "gcc", "ld", "sed"):
+                executable = shutil.which(name, path=env["PATH"])
+                if not executable:
+                    raise ValueError(f"missing rebuild tool: {name}")
+                (tools / name).symlink_to(Path(executable).absolute())
+            isolated = dict(PATH=str(tools), TMPDIR=str(cwd))
+            saved = work.rename(Path(storage) / "installation")
+            try:
+                Path(storage).chmod(0)
+                subprocess.run([relocated / driver.name, "rebuild", rebuilt, "--backend", "c"],
+                               cwd=cwd, env=isolated, stdout=sys.stderr, check=True)
+                if stage_files(rebuilt) != original or stage_files(relocated) != original:
+                    raise ValueError("relocated rebuild changed stage files or permissions")
+                shutil.rmtree(relocated)
+                for tool in tools.iterdir():
+                    if tool.name != "z3":
+                        tool.unlink()
+                sample(rebuilt / driver.name, example_copy, cwd, isolated)
+                if stage_files(rebuilt) != original:
+                    raise ValueError("rebuilt stage changed during execution")
+            finally:
+                Path(storage).chmod(0o700)
+                saved.rename(work)
         run[step] = "passed"
 
         step = "rollback"
         check_installed(trial, metadata["entries"], runner=None, script=None)
         shutil.rmtree(trial)
-        shutil.rmtree(relocated)
-        shutil.rmtree(rebuilt)
         if snapshot() != before:
             raise ValueError("trial changed the active installation, project or inputs")
         if (invoke(active, "--version").strip() != f"gilt {metadata['version']}".encode()
@@ -246,7 +329,7 @@ def main():
             candidate["kind"] = "trial"
         if args.run:
             return record(args, candidate, archive, verify, work)
-    records = json.loads(args.evidence.read_bytes())
+    records = read_evidence(parser, args.evidence)
     if not isinstance(records, list):
         parser.error("expected a list of dated host results")
     for index, run in enumerate(records):

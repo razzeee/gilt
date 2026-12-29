@@ -212,32 +212,125 @@ esac
 """)
         return self.hosts("--trial", "--run", "native", "--skills", skill)
 
-    def test_trial_rehearsal_records_published_and_relocated_checks(self):
+    def test_self_copying_shell_cannot_qualify_as_a_compiler(self):
         result = self.run_trial(self.qualification_seed)
         self.assertEqual(result.returncode, 1, result.stderr)
         run, = json.loads(result.stdout)
         self.assertIs(run["clean"], False)
         self.assertEqual(run["kind"], "trial")
-        for step in ("previous", "trial", "targets", "sample", "skills", "rebuild", "rollback"):
-            self.assertEqual(run[step], "passed", result.stderr)
+        self.assertEqual(run["trial"], "failed", result.stderr)
+        self.assertEqual(run["targets"], "skipped")
         evidence = self.root / "trial.json"
         evidence.write_text(result.stdout)
         result = self.hosts("--trial", evidence)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [])
 
+    def stage_seed(self):
+        (self.root / "z3").symlink_to("/bin/false")
+        self.env["PATH"] = f"{self.root}:{self.env['PATH']}"
+        return b"""#!/bin/sh
+set -eu
+umask 077
+mkdir "$2"
+for file in bootstrap/*; do
+    case "$file" in bootstrap/gilt|bootstrap/native_strings.*) continue ;; esac
+    cp "$file" "$2/"
+done
+gcc -x c -o "$2/gilt-driver" - <<'EOF'
+#include <unistd.h>
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    if (strstr(argv[0], "/program")) {
+        unsigned long long x;
+        while (scanf("0 %llu ", &x) == 1) printf("%d\\n", x > 4294967296ULL);
+        return 0;
+    }
+    char *args[argc+4];
+    args[0] = "/bin/sh";
+    args[1] = "-c";
+    args[2] = ". \\"${0%/*}/driver.c\\"";
+    for (int i=0; i<=argc; i++) args[i+3] = argv[i];
+    execv(args[0], args);
+    return 1;
+}
+EOF
+for tool in compiler project scan rules tables pure elf lower baseline samples response report projects imperative preview editor rebuild modular driver; do
+    cp "$2/gilt-driver" "$2/$tool"
+done
+printf 'prefix="%s"\\n' "${PWD%/*/*}" > "$2/driver.c"
+cat >> "$2/driver.c" <<'EOF'
+set -eu
+case "$1" in
+    samples) test -f "$2" && echo 'examples passed: 1' ;;
+    build)
+        if test "$2" != --list-targets; then
+            if /bin/grep -q '{x>4294967295}' "$2"; then
+                echo 'counterexample: high' >&2
+                exit 1
+            fi
+            /bin/mkdir "$8"
+            /bin/cp "$0" "$8/program"
+            exit 0
+        fi
+        echo 'verification available z3'
+        echo 'native exe c available gcc'
+        echo 'native exe direct available x86_64-linux' ;;
+    rebuild)
+        test "$3 $4" = '--backend c'
+        /bin/cp -R "${0%/*}" "$2" ;;
+    *) exit 1 ;;
+esac
+EOF
+"""
+
+    def test_trial_rejects_build_with_wrong_answers(self):
+        result = self.run_trial(self.stage_seed().replace(b'cp "$0"', b'cp /bin/true'))
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["sample"], "failed", result.stderr)
+        self.assertIn("program output", result.stderr)
+
+    def test_trial_rejects_driver_that_accepts_faulty_body(self):
+        result = self.run_trial(self.stage_seed().replace(b"if /bin/grep", b"if false && /bin/grep"))
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["sample"], "failed", result.stderr)
+
+    def test_rebuilt_driver_cannot_delegate_to_previous_compilers(self):
+        seed = self.stage_seed()
+        for path in ("relocated/gilt-driver", "prefix/gilt", '"$prefix"/trial-*/bootstrap/gilt',
+                     '"$prefix"/trial-*/gilt', '"$prefix"/gilt-*/gilt'):
+            with self.subTest(path=path):
+                delegate = f'case "$0" in */rebuilt/*) exec {path} "$@" ;; esac'.encode()
+                result = self.run_trial(seed.replace(b"samples) ", b"samples) " + delegate + b"; "))
+                run, = json.loads(result.stdout)
+                self.assertEqual(run["rebuild"], "failed", result.stderr)
+                self.assertIn("exit status 127", result.stderr)
+
+    def test_rehearsal_checks_rollback_after_isolated_rebuild(self):
+        result = self.run_trial(self.stage_seed())
+        run, = json.loads(result.stdout)
+        self.assertFalse(run["clean"])
+        self.assertEqual(run["rollback"], "passed", result.stderr)
+
     def test_broken_trial_seed_and_published_failures_leave_no_pass(self):
-        seed = self.qualification_seed
+        seed = self.stage_seed()
 
         def during_listing(command):
-            return seed.replace(b"    build)\n", b"    build)\n        " + command + b"\n")
+            listing = b"        echo 'verification available z3'"
+            return seed.replace(listing, b"        " + command + b"\n" + listing)
 
         for step, broken in (
             ("trial", b"#!/bin/sh\nexit 1\n"),
             ("targets", seed.replace(b"available gcc", b"missing gcc")),
             ("sample", seed.replace(b"samples)", b'samples) case "$0" in */trial-*) exit 1;; esac;')),
-            ("rebuild", seed.replace(b'cp "$0" "$2/gilt-driver"', b'exit 0')),
-            ("rebuild", seed.replace(b'mkdir "$2"\n        cp', b'mkdir "$2"\n        touch "$2/extra"\n        cp')),
+            ("trial", seed + b'rm "$2/compiler"\n'),
+            ("trial", seed + b'chmod 600 "$2/driver"\n'),
+            ("trial", seed + b'chmod 700 "$2/driver.c"\n'),
+            ("trial", seed + b'ln -sf driver "$2/compiler"\n'),
+            ("trial", seed + b'cp bootstrap/gilt "$2/compiler"\n'),
+            ("rebuild", seed.replace(b'/bin/cp -R', b'exit 0; /bin/cp -R')),
+            ("rebuild", seed.replace(b'"$2" ;;', b'"$2"; /bin/touch "$2/extra" ;;')),
             ("rollback", during_listing(b"touch prefix/project/new")),
             ("rollback", during_listing(b'touch "${0%/stage/*}/bootstrap/new"')),
             ("rollback", during_listing(b"rm prefix/gilt")),
@@ -276,6 +369,13 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [self.host])
         self.assertEqual(self.hosts(evidence).returncode, 2)
+        for field in ('"clean":false', '"nested":{"a":1,"a":2}', '"extra":NaN',
+                      '"extra":Infinity', '"extra":-Infinity'):
+            with self.subTest(field=field):
+                evidence.write_text(json.dumps([passed]).replace("{", "{" + field + ",", 1))
+                result = self.hosts("--trial", evidence)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
         for invalid in (production, dict(passed, sample="failed"), dict(passed, kind="production")):
             evidence.write_text(json.dumps([passed, invalid]))
             self.assertEqual(self.hosts("--trial", evidence).returncode, 2)
