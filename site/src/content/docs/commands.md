@@ -1226,9 +1226,19 @@ boundary. It checks `.gilt` and `.proof` files in the manifest's source
 paths. Expect a result for `src/main.gilt` and a final summary with exit 0.
 The last command checks only the selected file. Both checks cover types
 without running examples or enumerating inputs. For JSON output, run
-`second/gilt-driver check --json demo/src/main.gilt`. Putting `--json`
-after the file without `--edition 1` requests a legacy exhaustive check,
-which requires the production compiler.
+`second/gilt-driver check --json demo/src/main.gilt`.
+
+To check the contract on all 256 byte values, put `--json` after the file:
+
+```sh
+second/gilt-driver check demo/src/main.gilt --json
+```
+
+Expect `matches_byte` to report `verified` and `tests_passed` to be zero.
+The installed `gilt check FILE` and `gilt-driver check FILE` enumerate
+`bool` and `u8` inputs. The limit is 65,536 combinations per function
+before preconditions. A larger domain or a tagged input gives an
+`inconclusive` result and a nonzero exit status.
 
 Run named examples in the same project without the shell driver:
 
