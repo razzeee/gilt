@@ -6,7 +6,7 @@
 
 **Blocked by:** 33: Convert readings explicitly; 34: Run native floating-point policies; 35: Run browser floating-point policies; 36: Run Wasm floating-point policies
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Prove an admitted guarded conversion and compare boundary behavior across native, JavaScript and Wasm consumers.
-- [ ] A weakened guard produces a concrete replayable witness. Check nonfinite values and the nearest invalid endpoints.
+- [x] Prove an admitted guarded conversion and compare boundary behavior across native, JavaScript and Wasm consumers.
+- [x] A weakened guard produces a concrete replayable witness. Check nonfinite values and the nearest invalid endpoints.
