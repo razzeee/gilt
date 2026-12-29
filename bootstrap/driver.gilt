@@ -34,6 +34,71 @@ program {
     }
     let test = arg_is(4,"test");
     let project = arg_is(4,"init") || arg_is(4,"check") || test || arg_is(4,"verify");
+    let build = arg_is(4,"build");
+    let help = (arg(3) == 2 && (arg_is(4,"-h") || arg_is(4,"--help"))) ||
+        (arg(3) == 3 && arg_is(41,"--help") && (project || build || arg_is(4,"workspace")));
+    let listing = build && arg(3) == 3 && arg_is(41,"--list-targets");
+    if invalid == 0 && listing {
+        if arg_is(1,"start") {
+            print("tools listed 9");
+            print("GILT_Z3 z3");
+            print("CC gcc");
+            print("- node");
+            print("- clang");
+            print("- wasm-ld");
+        } else {
+            print("exit 0");
+            let tool = 0;
+            lines(12) {
+                if tool == 0 { write("verification "); }
+                if tool == 1 {
+                    print("translation validation native exe direct linux-x86-64-u8-v1");
+                    print("JSON baseline available");
+                    write("native exe c ");
+                }
+                if tool == 2 {
+                    print("native object direct available x86_64-linux-sysv-gilt-v1");
+                    print("native exe direct available x86_64-linux");
+                    print("native module unsupported");
+                    write("web module javascript ");
+                }
+                if tool == 3 { print("web exe unsupported"); write("wasm module c "); }
+                if byte(0) == 49 { write("available "); } else { write("missing "); }
+                let i = 1;
+                while i < length { emit(byte(i)); i = i+1; }
+                if tool == 3 { write(", "); } else { emit(10); }
+                tool = tool+1;
+            }
+            print("wasm exe unsupported");
+        }
+        invalid = 1;
+    }
+    if invalid == 0 && help {
+        print("exit 0");
+        print("gilt rebuild OUTPUT [--backend c|direct]");
+        print("gilt init [PATH]");
+        print("gilt samples SOURCE");
+        print("gilt lsp");
+        print("gilt workspace MODULES.json");
+        print("gilt preview FILE --function NAME --baseline FILE --expect SHA256 [--workspace MODULES.json] --body EXPR [--body EXPR ...] [--json]");
+        print("gilt check [PATH] [--edition 1] [--json | --jsonl]");
+        print("gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]");
+        print("gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]");
+        print("gilt fmt SOURCE [--check]");
+        print("gilt baseline SOURCE --out FILE");
+        print("gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]");
+        print("gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--json]");
+        print("gilt build --list-targets");
+        print("gilt build SOURCE --baseline FILE --out DIR [OPTIONS]");
+        print("gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]");
+        print("gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT");
+        print("gilt runtime SOURCE --verify [--baseline FILE]");
+        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]");
+        print("Use --require-replay FILE [--replay-timeout-ms N] for file builds.");
+        print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
+        print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
+        invalid = 1;
+    }
     let exhaustive = project && arg_is(1,"start") == 0;
     let mode = 0;
     let problem = 0;
@@ -43,7 +108,6 @@ program {
             if arg_is(1,"cleared") { print("copy copied"); }
         } else { print("dispatch projects start"); }
     }
-    let build = arg_is(4,"build");
     let entry = 0;
     let revision = 0;
     let direct = 0;
@@ -1539,7 +1603,7 @@ program {
             else { print("exit 2"); print("gilt: expected SOURCE --out FILE"); }
         } else { if format == 0 && arg_is(4,"samples") == 0 {
             print("exit 2");
-            print("gilt: expected samples SOURCE or fmt SOURCE [--check]");
+            print("gilt: expected a command. Run gilt --help for usage.");
         } else {
             if arg(3) != 3 && (format == 0 || arg(3) != 4 || check == 0) {
                 print("exit 2");

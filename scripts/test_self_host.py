@@ -1214,6 +1214,34 @@ fn check(x:u64)->u64
                     self.assertIn("expected", result.stderr)
                     self.assertEqual(set(self.work.iterdir()), original)
 
+    def test_driver_help_and_targets(self):
+        driver = self.tool.with_name("gilt-driver")
+        env = {"PATH": "", "CC": "absent cc", "GILT_Z3": "absent-z3"}
+        for args in [("-h",), ("--help",), *((name, "--help") for name in
+                     ("workspace", "check", "test", "verify", "build"))]:
+            with self.subTest(args=args):
+                help_text = run(driver, *args, env=env, check=True)
+                self.assertEqual(help_text.stderr, "")
+                for command in ("rebuild", "check", "test", "verify", "workspace", "build"):
+                    self.assertIn(f"gilt {command} ", help_text.stdout)
+        for args in [(), ("oops",), ("build", "--list-targets", "--out", self.out),
+                     ("test", "--json", "--jsonl"), ("check", "--json", "--json")]:
+            result = run(driver, *args, env=env)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertTrue(result.stderr or result.stdout)
+            self.assertFalse(self.out.exists())
+        listing = run(driver, "build", "--list-targets", env=env, check=True).stdout
+        for row in ("verification missing absent-z3", "native exe c missing absent cc",
+                    "native exe direct available x86_64-linux", "web exe unsupported",
+                    "web module javascript missing node", "wasm module c missing clang, missing wasm-ld"):
+            self.assertIn(row, listing.splitlines())
+        compiler = self.work / "cc"
+        compiler.write_text("#!/bin/sh\nexit 1\n")
+        compiler.chmod(0o700)
+        listing = run(driver, "build", "--list-targets", env={"PATH": str(self.work), "CC": "cc"},
+                      check=True).stdout
+        self.assertIn("native exe c available cc", listing.splitlines())
+
     def test_driver_baseline(self):
         source = self.source.with_suffix(".proof")
         source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")

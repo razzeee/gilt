@@ -600,6 +600,22 @@ static int source_size(int fd, char *bytes, size_t capacity) {
     return 0;
 }
 
+static int executable(const char *tool) {
+    const char *path = strchr(tool, '/') ? "" : getenv("PATH");
+    if (!path) path = "/bin:/usr/bin";
+    for (;;) {
+        size_t len = strcspn(path, ":");
+        char candidate[PATH_MAX];
+        struct stat st;
+        if (len < sizeof candidate &&
+            snprintf(candidate, sizeof candidate, "%.*s%s%s", (int)len, path, len ? "/" : "", tool)
+                < (int)sizeof candidate &&
+            !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) return 1;
+        if (!path[len]) return 0;
+        path += len + 1;
+    }
+}
+
 int main(int argc, char **argv) {
     struct timespec started;
     if (clock_gettime(CLOCK_MONOTONIC, &started)) fail("cannot read clock");
@@ -911,6 +927,20 @@ int main(int argc, char **argv) {
                 if (fd >= 0) close(fd);
                 if (self >= 0) close(self);
             }
+        } else if (sscanf(line, "tools %31s %d", state, &index) == 2) {
+            if (index < 0 || index >= buffers || ftruncate(files[index], 0) ||
+                lseek(files[index], 0, SEEK_SET) < 0) fail("invalid tool buffer");
+            FILE *list = fdopen(dup(request), "r");
+            if (!list) fail("cannot read tool list");
+            while (fscanf(list, "%63s %63s", variable, name) == 2) {
+                const char *value = strcmp(variable, "-") ? getenv(variable) : NULL;
+                if (!value || !*value) value = name;
+                if (strchr(value, '\n') || dprintf(files[index], "%d%s\n", executable(value), value) < 0)
+                    fail("cannot report tool");
+            }
+            if (ferror(list)) fail("cannot read tool list");
+            fclose(list);
+            code = 0;
         } else if (sscanf(line, "environment %31s %d %63s", state, &index, variable) == 3) {
             if (index < 0 || index >= buffers) fail("invalid environment request");
             const char *value = getenv(variable);
