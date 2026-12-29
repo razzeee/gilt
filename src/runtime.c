@@ -1197,7 +1197,9 @@ static void record_input(RangeInputs *inputs,U index) {
     inputs->positions[inputs->count++]=index;
 }
 static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
-    for(size_t j=0;j<source->count;j++) record_input(inputs,input_positions(source)[j]);
+    if(inputs)
+        for(const RangeInputs *p=source;p;p=p->parent)
+            for(size_t j=0;j<p->count;j++) record_input(inputs,input_positions(p)[j]);
     return value;
 }
 static U check_access(U i,U length,const char *name,U start,U end,const char *root,U borrow,
@@ -1214,7 +1216,9 @@ static U check_access(U i,U length,const char *name,U start,U end,const char *ro
     RangeInputs index_inputs __attribute__((cleanup(release_inputs)))={0}; \
     RangeInputs *const range_recording=&index_inputs; \
     U position=(value); \
-    scalar_input(outer_inputs,&index_inputs,check_access(position,limit,name,start,end,root,borrow,view,&index_inputs)); \
+    check_access(position,limit,name,start,end,root,borrow,view,&index_inputs); \
+    index_inputs.parent=(view); \
+    scalar_input(outer_inputs,&index_inputs,position); \
 })
 static U arg(U i,RangeInputs *inputs) {
     char *s=args[checked(i,nargs)], *end;

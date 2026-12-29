@@ -10,6 +10,8 @@ const SHOW_ARGUMENT: u64 = 226;
 const MAP_BYTES: u64 = 227;
 const UNMAP_BYTES: u64 = 228;
 const COPY_BYTES: u64 = 229;
+const ARGUMENT_COUNT: u64 = 230;
+const MUL: u64 = 15;
 const ADD: u64 = 13;
 const SUB: u64 = 14;
 const CHECK: u64 = 203;
@@ -44,6 +46,55 @@ impl Program<'_> {
         label
     }
 
+    pub(super) fn reserve_inputs(&mut self) -> Option<usize> {
+        if !self
+            .replay
+            .scalars
+            .values()
+            .flatten()
+            .any(|i| matches!(i, Position::Computed(..)))
+        {
+            return None;
+        }
+        self.input_sets.insert(String::new(), 0);
+        let count = self.words.len() + 1;
+        self.words
+            .extend([CONSTANT, 0, ARGUMENT_COUNT, 0, MUL, 64, MAP_BYTES, 0]);
+        self.store("", "inputs");
+        self.load("", "inputs");
+        self.words.extend([CHECK, 0]);
+        Some(count)
+    }
+
+    fn input_base(&mut self, name: &str) {
+        let next = self.input_sets.len() as u64;
+        let offset = *self.input_sets.entry(name.into()).or_insert(next);
+        self.load("", "inputs");
+        self.words
+            .extend([CONSTANT, offset, ARGUMENT_COUNT, 0, MUL, 64, ADD, 64]);
+    }
+
+    fn input_address(&mut self, name: &str) {
+        self.input_base(name);
+        self.load("", "position");
+        self.words.extend([ADD, 64]);
+    }
+
+    fn each_input(&mut self, body: impl FnOnce(&mut Self)) {
+        self.words.extend([CONSTANT, 1]);
+        self.store("", "position");
+        let scan = self.words.len() as u64;
+        self.words.extend([LABEL, scan]);
+        self.load("", "position");
+        self.words.extend([ARGUMENT_COUNT, 0, COMPARE, LT]);
+        let end = self.branch(IF_FALSE);
+        body(self);
+        self.load("", "position");
+        self.words.extend([CONSTANT, 1, ADD, 64]);
+        self.store("", "position");
+        self.words.extend([JUMP, scan, LABEL, end]);
+    }
+
     pub(super) fn scalar(&mut self, name: &str, value: &Expr, at: usize) -> Result<(), String> {
         let Some(positions) = self.replay.scalars.get(name).cloned() else {
             return self.expr(value, at);
@@ -52,6 +103,12 @@ impl Program<'_> {
         self.recording = Some(String::new());
         self.expr(value, at)?;
         self.recording = None;
+        if !self.input_sets.is_empty() {
+            self.input_base("");
+            self.input_base(name);
+            self.words.extend([ARGUMENT_COUNT, 0, COPY_BYTES, 0]);
+            return Ok(());
+        }
         for i in positions {
             let field = i.field();
             self.load("", &field);
@@ -61,14 +118,31 @@ impl Program<'_> {
     }
 
     fn reset_inputs(&mut self, name: &str, args: &Arguments) {
+        if !self.input_sets.is_empty() {
+            if !args.is_empty() {
+                self.each_input(|p| {
+                    p.input_address(name);
+                    p.words.extend([CONSTANT, 0, STORE_BYTE, 0]);
+                });
+            }
+            return;
+        }
         for i in args {
             self.words.extend([CONSTANT, 0]);
             self.store(name, &i.field());
         }
     }
 
-    pub(super) fn record_argument(&mut self, index: &Expr, span: &std::ops::Range<usize>) {
+    pub(super) fn argument(&mut self, index: &Expr, span: &std::ops::Range<usize>) {
         if let Some(name) = self.recording.clone() {
+            if !self.input_sets.is_empty() {
+                self.store("", "position");
+                self.load("", "position");
+                self.words.extend([ARG, 0]);
+                self.input_address(&name);
+                self.words.extend([CONSTANT, 1, STORE_BYTE, 0]);
+                return;
+            }
             let position = match index {
                 Expr::Number(i) => Position::Literal(*i),
                 _ => Position::Computed(span.start, span.end),
@@ -77,10 +151,21 @@ impl Program<'_> {
             self.store(&name, &field);
             self.load(&name, &field);
         }
+        self.words.extend([ARG, 0]);
     }
 
     fn copy_inputs(&mut self, name: &str, args: &Arguments) {
         if let Some(dest) = self.recording.clone() {
+            if !self.input_sets.is_empty() && !args.is_empty() {
+                self.each_input(|p| {
+                    p.input_address(name);
+                    p.words.extend([READ_BYTE, 0]);
+                    let absent = p.branch(IF_FALSE);
+                    p.input_address(&dest);
+                    p.words.extend([CONSTANT, 1, STORE_BYTE, 0, LABEL, absent]);
+                });
+                return;
+            }
             for i in args {
                 let field = i.field();
                 self.load(name, &field);
@@ -133,7 +218,29 @@ impl Program<'_> {
     }
 
     fn show_arguments(&mut self, name: &str, args: &Arguments, view: Option<&str>, all: Arguments) {
-        if all.iter().any(|i| matches!(i, Position::Computed(..))) {
+        if !self.input_sets.is_empty() && !all.is_empty() {
+            self.each_input(|p| {
+                if args.is_empty() {
+                    p.words.extend([CONSTANT, 0]);
+                } else {
+                    p.input_address(name);
+                    p.words.extend([READ_BYTE, 0]);
+                }
+                if let Some(view) = view
+                    && !p.views[view].is_empty()
+                {
+                    p.input_address(view);
+                    p.words.extend([READ_BYTE, 0, ADD, 64]);
+                }
+                let absent = p.branch(IF_FALSE);
+                p.literal(TEXT, " arg(", None);
+                p.load("", "position");
+                p.words.extend([WRITE, 0]);
+                p.literal(TEXT, ")=", None);
+                p.load("", "position");
+                p.words.extend([SHOW_ARGUMENT, 0, LABEL, absent]);
+            });
+        } else if all.iter().any(|i| matches!(i, Position::Computed(..))) {
             self.show_computed_arguments(name, args, view);
         } else {
             for i in all {
@@ -301,7 +408,7 @@ impl Program<'_> {
             return Ok(false);
         };
         let key = format!("index@{}", site.span.start);
-        let args = self.replay.index_arguments(index);
+        let args = self.replay.index_arguments(index, &self.views);
         self.reset_inputs(&key, &args);
         let outer = self.recording.replace(key.clone());
         self.expr(index, at)?;
@@ -311,6 +418,9 @@ impl Program<'_> {
         self.load(name, "index");
         self.index_limit(name, site);
         self.check_index(name, site, &key, &args);
+        if let Some(view) = self.views.get(name).cloned() {
+            self.copy_inputs(name, &view);
+        }
         if matches!(site.bound, IndexBound::Bytes(_)) {
             self.words.extend([ARRAY_BASE, self.arrays[name]]);
         } else {

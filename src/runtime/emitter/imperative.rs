@@ -45,10 +45,15 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
         views: BTreeMap::new(),
         origins: BTreeMap::new(),
         recording: None,
+        input_sets: BTreeMap::new(),
         owners: Vec::new(),
         returns: false,
     };
+    let count = program.reserve_inputs();
     program.block(&block)?;
+    if let Some(count) = count {
+        program.words[count] = program.input_sets.len() as u64;
+    }
     if program.returns {
         program.words.extend([LABEL, 0]);
     }
@@ -66,6 +71,7 @@ struct Program<'a> {
     views: BTreeMap<String, inputs::Arguments>,
     origins: BTreeMap<String, Vec<(usize, String)>>,
     recording: Option<String>,
+    input_sets: BTreeMap<String, u64>,
     owners: Vec<String>,
     returns: bool,
 }
@@ -218,8 +224,7 @@ impl Program<'_> {
             }
             Expr::Arg(index, span) => {
                 self.expr(index, at)?;
-                self.record_argument(index, span);
-                self.words.extend([ARG, 0]);
+                self.argument(index, span);
             }
             Expr::Binary(op, lhs, rhs, _) => {
                 self.expr(lhs, at)?;

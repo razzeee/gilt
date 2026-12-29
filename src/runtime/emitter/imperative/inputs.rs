@@ -17,24 +17,30 @@ impl Position {
 
 pub(super) type Arguments = BTreeSet<Position>;
 
-fn arguments(values: &BTreeMap<String, Arguments>, expr: &Expr) -> Arguments {
+fn arguments<'a>(lookup: impl Fn(&str) -> Option<&'a Arguments> + Copy, expr: &Expr) -> Arguments {
     match expr {
-        Expr::Var(name) => values.get(name).cloned().unwrap_or_default(),
+        Expr::Var(name) => lookup(name).cloned().unwrap_or_default(),
         Expr::Arg(i, span) => match **i {
             Expr::Number(n) => Arguments::from([Position::Literal(n)]),
             _ => {
-                let mut args = arguments(values, i);
+                let mut args = arguments(lookup, i);
                 args.insert(Position::Computed(span.start, span.end));
                 args
             }
         },
-        Expr::Call(_, i, _)
-        | Expr::Index(_, i, _)
-        | Expr::BufferIndex(_, i)
-        | Expr::Offset(i, ..) => arguments(values, i),
+        Expr::Offset(i, name, _) => {
+            let mut args = arguments(lookup, i);
+            if let Some(view) = lookup(name) {
+                args.extend(view);
+            }
+            args
+        }
+        Expr::Call(_, i, _) | Expr::Index(_, i, _) | Expr::BufferIndex(_, i) => {
+            arguments(lookup, i)
+        }
         Expr::Binary(_, a, b, _) => {
-            let mut args = arguments(values, a);
-            args.extend(arguments(values, b));
+            let mut args = arguments(lookup, a);
+            args.extend(arguments(lookup, b));
             args
         }
         _ => Arguments::new(),
@@ -62,12 +68,13 @@ impl Inputs {
     }
 
     fn slice(&self, source: &str, slice: &Slice) -> Result<Arguments, String> {
-        let mut args = arguments(&self.values, &slice.start);
-        args.extend(arguments(&self.values, &slice.count));
+        let lookup = |name: &str| self.values.get(name);
+        let mut args = arguments(lookup, &slice.start);
+        args.extend(arguments(lookup, &slice.count));
         if let Some((condition, other)) = &slice.choice {
-            args.extend(arguments(&self.values, condition));
-            args.extend(arguments(&self.values, &other.start));
-            args.extend(arguments(&self.values, &other.count));
+            args.extend(arguments(lookup, condition));
+            args.extend(arguments(lookup, &other.start));
+            args.extend(arguments(lookup, &other.count));
         }
         for &position in &args {
             if let Position::Computed(start, end) = position {
@@ -96,15 +103,22 @@ impl Replay {
         replay
     }
 
-    pub(super) fn index_arguments(&self, expr: &Expr) -> Arguments {
-        arguments(&self.scalars, expr)
+    pub(super) fn index_arguments(
+        &self,
+        expr: &Expr,
+        views: &BTreeMap<String, Arguments>,
+    ) -> Arguments {
+        arguments(
+            |name| views.get(name).or_else(|| self.scalars.get(name)),
+            expr,
+        )
     }
 
     fn block(&mut self, source: &str, block: &Block, mut inputs: Inputs) -> Inputs {
         for (_, step) in &block.steps {
             let (yes, no) = match step {
                 Step::Init(name, value) | Step::Assign(Expr::Var(name), value, false) => {
-                    let args = arguments(&inputs.values, value);
+                    let args = arguments(|name| inputs.values.get(name), value);
                     if !args.is_empty() {
                         self.scalars.entry(name.clone()).or_default().extend(&args);
                     }
@@ -112,8 +126,13 @@ impl Replay {
                     continue;
                 }
                 Step::Slice(slice, body) => {
-                    self.slices.insert(slice.at, inputs.slice(source, slice));
+                    let args = inputs.slice(source, slice);
+                    if let Ok(args) = &args {
+                        inputs.values.insert(slice.name.clone(), args.clone());
+                    }
+                    self.slices.insert(slice.at, args);
                     inputs = self.block(source, body, inputs);
+                    inputs.values.remove(&slice.name);
                     continue;
                 }
                 Step::Return => {

@@ -116,6 +116,67 @@ fn computed_index_inputs_replay_in_argument_order_on_both_backends() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn loop_index_replay_keeps_accumulated_inputs_and_drops_replaced_inputs() {
+    for (update, expected) in [
+        ("j+arg(i)", "index=5 length=1 arg(1)=2 arg(2)=3\n"),
+        ("arg(i)", "index=3 length=1 arg(2)=3\n"),
+    ] {
+        let dir = build_both(&format!(
+            "program {{ bytes a[1]; let i=1; let j=0;
+             while i<3 {{ j={update}; i=i+1; }} emit(a[j]); }}"
+        ));
+        for backend in ["out", "direct"] {
+            let run = Command::new(dir.path().join(backend).join("program"))
+                .args(["2", "3"])
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(2), "{run:?}");
+            assert!(
+                run.stderr.ends_with(expected.as_bytes()),
+                "{backend}: {run:?}"
+            );
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn nested_byte_reads_replay_the_selected_slice_and_index_inputs() {
+    for (setup, index, replay) in [
+        ("", "h[0]", "arg(1)=1"),
+        ("let j=h[arg(2)];", "j", "arg(1)=1 arg(2)=0"),
+    ] {
+        let source = format!(
+            "program {{ bytes a[1]; bytes b[1]; bytes c[1]; b[0]=2; c[0]=0;
+             slice h=if arg(1) {{ b[0,1] }} else {{ c[0,1] }} {{
+                 {setup} emit(a[{index}]);
+             }} }}"
+        );
+        let dir = build_both(&source);
+        let start = source.find(&format!("a[{index}]")).unwrap();
+        let end = start + index.len() + 3;
+        let expected = format!(
+            "gilt: index out of range at bytes {start}..{end}: `a` index=2 length=1 {replay}\n"
+        );
+        for backend in ["out", "direct"] {
+            let run = |selector| {
+                Command::new(dir.path().join(backend).join("program"))
+                    .args([selector, "0"])
+                    .output()
+                    .unwrap()
+            };
+            let valid = run("0");
+            assert!(valid.status.success(), "{valid:?}");
+            assert!(valid.stderr.is_empty());
+            let failed = run("1");
+            assert_eq!(failed.status.code(), Some(2), "{failed:?}");
+            assert_eq!(failed.stderr, expected.as_bytes(), "{failed:?}");
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn fixed_byte_stores_report_invalid_values_on_both_backends() {
     let source = "// café\nprogram { bytes a[1]; let i=arg(1); let value=arg(i); a[0]=value;
         slice shared s=a[0,1] { emit(s[0]); } }";
