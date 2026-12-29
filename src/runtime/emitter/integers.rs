@@ -18,7 +18,16 @@ pub(super) fn emit(program: &Program) -> Result<Vec<u8>, String> {
     for (index, function) in program.functions.iter().enumerate() {
         let words: u64 = function.params.iter().map(|(_, ty)| slots(*ty)).sum();
         if function.decreases.is_some()
-            || words > 8191
+            && (program.functions.len() != 1
+                || !function.requires.is_empty()
+                || program.first_conversion.is_some())
+        {
+            return Err(format!(
+                "direct: unsupported decreases in `{}` at bytes {}..{}",
+                function.name, function.decreases_start, function.header_end
+            ));
+        }
+        if words > 8191
             || !supported(function.returns)
             || function.params.iter().any(|(_, ty)| !supported(*ty))
         {
@@ -91,12 +100,51 @@ impl Body<'_> {
     }
 
     fn lower(&mut self) -> Result<(), String> {
+        if let Some(step) = ir::tail(self.function) {
+            let head = self.code.label();
+            let base = self.code.label();
+            self.code.mark(head);
+            self.expression(step.guard)?;
+            self.code.emit(&[0x48, 0x85, 0xc0]);
+            self.code
+                .branch(if step.when { EQUAL } else { UNEQUAL }, base);
+            for (arg, (_, ty)) in step.updates.iter().zip(&self.function.params) {
+                self.push_argument(arg.value, *ty)?;
+                if let Some(ir::Check::Decrease(slot)) = arg.check {
+                    let offset = 16 + 8 * (step.updates.len() - 1 - slot) as i32;
+                    self.code.emit(&[0x48, 0x3b, 0x85]);
+                    self.code.emit(&offset.to_le_bytes());
+                    self.code.branch(ABOVE_EQUAL, TRAP);
+                }
+            }
+            for slot in 0..step.updates.len() as i32 {
+                self.code.emit(&[0x8f, 0x85]);
+                self.code.emit(&(16 + 8 * slot).to_le_bytes());
+                self.depth -= 1;
+            }
+            self.code.jump(head);
+            self.code.mark(base);
+            return self.expression(step.base);
+        }
         for condition in &self.function.requires {
             self.expression(condition)?;
             self.code.emit(&[0x48, 0x85, 0xc0]);
             self.code.branch(EQUAL, INVALID);
         }
         self.expression(&self.function.body)
+    }
+
+    fn push_argument(&mut self, arg: &Expr, parameter: Type) -> Result<(), String> {
+        self.expression(arg)?;
+        if arg.ty == Some(Type::Int) {
+            self.check_range(self.operand_type(arg)?.is_signed(), parameter);
+        }
+        if parameter.cases().is_some() {
+            self.code.emit(&[0x41, 0x50]);
+        }
+        self.code.emit(&[0x50]);
+        self.depth += slots(parameter) as i32;
+        Ok(())
     }
 
     fn operand_type(&self, expr: &Expr) -> Result<Type, String> {
@@ -190,15 +238,7 @@ impl Body<'_> {
                 let parameters = &self.program.functions[index].params;
                 let depth = self.depth;
                 for (arg, (_, parameter)) in args.iter().zip(parameters) {
-                    self.expression(arg)?;
-                    if arg.ty == Some(Type::Int) {
-                        self.check_range(self.operand_type(arg)?.is_signed(), *parameter);
-                    }
-                    if parameter.cases().is_some() {
-                        self.code.emit(&[0x41, 0x50]);
-                    }
-                    self.code.emit(&[0x50]);
-                    self.depth += slots(*parameter) as i32;
+                    self.push_argument(arg, *parameter)?;
                 }
                 self.code.call(self.entries[index]);
                 self.depth = depth;

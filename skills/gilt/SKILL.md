@@ -1427,10 +1427,10 @@ Runtime checks remain.
   Arithmetic and conversion failures exit with status 3.
   Entry numbers start at zero in declaration order. The build
   needs Z3 and writes an ELF executable without native build tools.
-  A single function with `bool`, `u8` or `u64` parameters and result,
-  without `requires` or conversions, can also make a tail call with
-  `decreases`. Each step evaluates all
-  arguments before replacing any parameter and reuses the same stack space.
+  A single scalar function without `requires` or conversions can make a
+  tail call with `decreases`. Use an unsigned measure. Other parameters
+  and the result can be signed. Each step evaluates all arguments before
+  replacing any parameter and reuses the same stack space.
   Functions can also take and return `Option` and `Result` with `bool`,
   signed or unsigned integer payloads of any supported width.
   Nested `match` arms can use outer bindings.
