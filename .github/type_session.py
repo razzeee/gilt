@@ -25,7 +25,7 @@ def contention(stats, before):
     return reasons
 
 
-def snapshot():
+def snapshot(scope=None):
     proc = Path("/proc")
     tasks = {}
     for path in proc.glob("[0-9]*/stat"):
@@ -37,6 +37,10 @@ def snapshot():
         tasks[(path.parent.name, fields[19])] = (
             int(fields[2]), name.split("(", 1)[1], int(fields[11]) + int(fields[12]))
     cpu = list(map(int, (proc / "stat").read_text().splitlines()[0].split()[1:9]))
+    tree_usec = 0
+    if scope is not None:
+        counters = dict(map(str.split, (scope / "cpu.stat").read_text().splitlines()))
+        tree_usec = int(counters["usage_usec"])
     memory = {k.rstrip(":"): int(v) for k, v, *_ in
               map(str.split, (proc / "meminfo").read_text().splitlines())}
     swap = {k: int(v) for k, v in map(str.split, (proc / "vmstat").read_text().splitlines())
@@ -46,14 +50,23 @@ def snapshot():
         for line in (proc / "pressure" / kind).read_text().splitlines():
             pressure[kind + "_" + line.split()[0]] = int(line.split("total=")[1])
     return dict(time=time.monotonic(), cpu=cpu, memory=memory, tasks=tasks,
-                swap=swap, pressure=pressure, times=os.times())
+                swap=swap, pressure=pressure, times=os.times(), tree_usec=tree_usec)
 
 
 def interval(start, end, group):
     seconds = end["time"] - start["time"]
+    if (seconds <= 0 or len(start["cpu"]) != 8 or len(end["cpu"]) != 8
+            or start["pressure"].keys() != end["pressure"].keys()):
+        raise ValueError("incomplete telemetry window")
     ticks = [b - a for a, b in zip(start["cpu"], end["cpu"])]
     busy = sum(ticks) - ticks[3] - ticks[4] - ticks[7]
     hz = os.sysconf("SC_CLK_TCK")
+    tree_usec = end["tree_usec"] - start["tree_usec"]
+    if (min(ticks) < 0 or not sum(ticks) or tree_usec < 0
+            or any(end[k][name] < start[k][name]
+                   for k in ("pressure", "swap") for name in start[k])):
+        raise ValueError("counter reset or stalled host clock")
+    external = 100 * (busy / hz - tree_usec / 1_000_000) / seconds
     others = []
     for task, (pgid, name, total) in end["tasks"].items():
         if pgid == group or task[0] == str(os.getpid()):
@@ -68,7 +81,8 @@ def interval(start, end, group):
                  available_kib=mem["MemAvailable"], total_kib=mem["MemTotal"],
                  available_percent=100 * mem["MemAvailable"] / mem["MemTotal"],
                  swap_used_kib=mem["SwapTotal"] - mem["SwapFree"],
-                 competing=100 * sum(t for t, _ in others) / hz / seconds,
+                 tree_usec=tree_usec, other_core_percent=external,
+                 competing=max(abs(external), 100 * sum(t for t, _ in others) / hz / seconds),
                  top_other_ticks=sorted(others, reverse=True)[:5])
     for k in ("pswpin", "pswpout"):
         stats[k] = end["swap"][k] - start["swap"][k]
@@ -89,39 +103,54 @@ def monitor(command, output):
         if stats["reasons"]:
             raise SystemExit("runner not idle before collection")
         start = end
+    parent = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                  if line.startswith("0::/"))
+    scope = Path("/sys/fs/cgroup") / parent.lstrip("/") / f"type-{os.getpid()}"
+    subprocess.run(["sudo", "-n", "mkdir", scope], check=True)
+    try:
+        return collect(command, output, scope)
+    finally:
+        subprocess.run(["sudo", "-n", "rmdir", scope], check=True)
+
+
+def collect(command, output, scope):
     windows = []
-    first = previous = start = snapshot()
+    launch = ["bash", "-ec", 'sudo -n tee "$1/cgroup.procs" <<< "$$" >/dev/null; shift; exec "$@"',
+              "type-session", scope, *command]
+    first = start = snapshot(scope)
+    if first["tree_usec"]:
+        raise ValueError("benchmark cgroup already used")
     with output.open("xb") as stream, subprocess.Popen(
-            command, stdout=stream, stderr=subprocess.DEVNULL, start_new_session=True) as child:
+            launch, stdout=stream, stderr=subprocess.DEVNULL, start_new_session=True) as child:
         while True:
             try:
                 status = child.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                end = snapshot()
-                windows.append(interval(start, end, child.pid))
-                previous = start
-                start = end
-            else:
-                end = snapshot()
-                if windows and end["time"] - start["time"] < 5:
-                    windows.pop()
-                    start = previous
-                windows.append(interval(start, end, child.pid))
+                status = None
+            end = snapshot(scope)
+            windows.append(interval(start, end, child.pid))
+            if status is not None:
                 break
+            start = end
+    if "populated 0" not in (scope / "cgroup.events").read_text().splitlines():
+        raise ValueError("benchmark descendants still running")
     for i, window in enumerate(windows):
         print("during", i, encode(window))
-    tree_seconds = sum(end["times"][:4]) - sum(first["times"][:4])
+    tree_seconds = end["tree_usec"] / 1_000_000
+    waited = sum(end["times"][2:4]) - sum(first["times"][2:4])
     busy_seconds = sum(w["busy_ticks"] for w in windows) / os.sysconf("SC_CLK_TCK")
     external = 100 * (busy_seconds - tree_seconds) / (end["time"] - first["time"])
     print("accounting", encode(dict(tree_seconds=tree_seconds, busy_seconds=busy_seconds,
-                                    other_core_percent=external, exit=status)))
+                                    waited_seconds=waited, other_core_percent=external, exit=status)),
+          flush=True)
     if status:
         if output.stat().st_size:
             for failure in json.loads(output.read_bytes())["failures"]:
                 print("failure", encode({k: failure[k] for k in ("workload", "phase", "round", "pass")
                                          if k in failure}))
         raise SystemExit("Split failed")
-    return abs(external) <= 5 and not any(w["reasons"] for w in windows)
+    return (tree_seconds > 0 and abs(waited - tree_seconds) <= 0.1
+            and abs(external) <= LIMITS["competing"] and not any(w["reasons"] for w in windows))
 
 
 def encode(value):
@@ -152,6 +181,16 @@ def validate(data, rounds, compiler):
                 or row["source_sha256"] != case["edit_sha256" if edit else "clean_sha256"]
                 or row["output_sha256"] != case["edited_sha256" if edit else "original_sha256"]):
             raise ValueError(f"invalid sample identity: {key}")
+        if row["pass"] == "timed":
+            required = [row.get(k) for k in split.TIMED]
+            if name != "full-string":
+                required.extend(row.get(k) for k in ("cache_bytes", "retained_disk_bytes"))
+        else:
+            required = [row["solver"].get(k) for k in split.PROFILE]
+            required.extend(row.get(k) for k in ("solver_ns", "solver_queries",
+                                                 "temporary_peak_sampled_bytes"))
+        if any(type(value) not in (int, float) or value < 0 for value in required):
+            raise ValueError(f"invalid sample metrics: {key}")
         if name == "full-string" and row["pass"] == "profile":
             alloc = row["allocations"]
             if alloc["iterations"] != 1000 or alloc["retained_bytes"] != 0:
@@ -195,7 +234,8 @@ def main():
     print("idle_limits", encode(dict(LIMITS, before_busy=5, min_available_percent=20,
                                     max_abs_other_core_percent=5)))
     print("Percent units: PSI wall time, busy/iowait/steal host capacity, competing one core.")
-    print("ticks_per_second", os.sysconf("SC_CLK_TCK"), "logical_cpus", os.cpu_count())
+    print("ticks_per_second", os.sysconf("SC_CLK_TCK"), "logical_cpus", os.cpu_count(),
+          "tree_cpu", "cgroup_v2_usage_usec", "max_waited_difference_seconds", 0.1)
     print("Unavailable: compiler-only CPU and RSS, hardware counters. Missing and null fields are unavailable.")
     print("All samples: production C, gilt identity from controls, source and answer hashes from workload by phase.")
     for label, rounds in (("warmup", 1), ("first", 5), ("second", 5)):

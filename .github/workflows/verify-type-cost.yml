@@ -31,6 +31,8 @@ jobs:
       - name: Verify the checkout and prepare the toolchain
         run: |
           test "$(uname -sm)" = "Linux x86_64"
+          test -r /sys/fs/cgroup/cgroup.controllers
+          sudo -n true
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C split rev-parse HEAD)" = "$SPLIT_REVISION"
           git diff --exit-code HEAD --quiet
@@ -48,13 +50,17 @@ jobs:
           echo "GILT_Z3=$PWD/$archive/bin/z3" >> "$GITHUB_ENV"
           echo "$PWD/$archive/bin" >> "$GITHUB_PATH"
           mkdir toolchain
+          test -x /usr/bin/gcc-13
           ln -s /usr/bin/gcc-13 toolchain/gcc
           ln -s /usr/bin/gcc-13 toolchain/cc
           echo "$PWD/toolchain" >> "$GITHUB_PATH"
+          echo "CC=$PWD/toolchain/gcc" >> "$GITHUB_ENV"
       - name: Build the release compiler
         run: |
-          test "$(gcc -dumpversion)" = 13
-          test "$(cc -dumpversion)" = 13
+          for tool in gcc cc "$CC"; do
+            test "$(realpath "$(command -v "$tool")")" = "$(realpath /usr/bin/gcc-13)"
+            test "$("$tool" -dumpversion)" = 13
+          done
           gcc --version
           "$GILT_Z3" -version
           cargo build --locked --release --bin gilt --quiet
