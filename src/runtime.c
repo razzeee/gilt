@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -827,7 +828,20 @@ static void bound_failure_output(int status) {
 #ifndef host_failed
 #define host_failed(kind,expr) (expr)
 #endif
-static _Noreturn void fail(const char *msg) {
+typedef struct RangeInputs {
+    const struct RangeInputs *parent;
+    U *positions;
+    size_t count, capacity;
+    const struct RangeInputs **sources;
+    size_t source_count, rank;
+} RangeInputs;
+static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
+    for(;reader;reader=reader->parent)
+        if(reader==ancestor) return 1;
+    return 0;
+}
+static RangeInputs *const range_recording=NULL;
+static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
 #ifdef GILT_TASKS
 #if (GILT_TASK_WORKERS)>1
     if(pool) stop_worker(msg,NULL);
@@ -848,6 +862,7 @@ static _Noreturn void fail(const char *msg) {
     }
 #endif
 #ifdef GILT_TASK_TRACE
+    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
     char failure[sizeof events[0]];
     if(snprintf(failure,sizeof failure,"failure %s",msg)>=(int)sizeof failure)
         trace_error("task failure description too long");
@@ -856,7 +871,26 @@ static _Noreturn void fail(const char *msg) {
     if(task_scope && task_scope->timed) bound_failure_output(2);
     finish_trace();
 #endif
-    fprintf(stderr,"gilt: %s\n",msg);
+    va_list values;
+    va_start(values,format);
+    fputs("gilt: ",stderr);
+    if(first) vfprintf(stderr,format,values);
+    else fputs(format,stderr);
+    va_end(values);
+    const RangeInputs *ranges[]={first,second};
+    for(U last=0;;) {
+        U next=nargs;
+        for(size_t r=0;r<2;r++)
+            for(const RangeInputs *p=ranges[r];p;p=p->parent)
+                for(size_t j=0;j<p->count;j++) {
+                    U index=p->positions[j];
+                    if(index>last && index<next) next=index;
+                }
+        if(next==nargs) break;
+        fprintf(stderr," arg(%llu)=%s",(unsigned long long)next,args[next]);
+        last=next;
+    }
+    fputc('\n',stderr);
 #ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
         Task *task=&tasks[i];
@@ -875,6 +909,7 @@ static _Noreturn void fail(const char *msg) {
 #endif
     exit(2);
 }
+static _Noreturn void fail(const char *msg) { report_failure(NULL,NULL,msg); }
 static void output_number(FILE *sink,U value,int hex) {
     if(host_failed(hex?"hex":"number",fprintf(sink,hex?"%016llx":"%llu",(unsigned long long)value)<0))
         fail("write failed");
@@ -1034,11 +1069,43 @@ static void check_deadline(void) {
 }
 #endif
 static U arg_is(U i,const char *s) { return !strcmp(args[checked(i,nargs)],s); }
-static U arg(U i) {
+static void record_input(RangeInputs *inputs,U index) {
+    if(!inputs) return;
+    for(size_t j=0;j<inputs->count;j++)
+        if(inputs->positions[j]==index) return;
+    if(inputs->count>=inputs->capacity) fail("too many range inputs");
+    inputs->positions[inputs->count++]=index;
+}
+static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
+    if(!source) return value;
+    if(inputs->sources) {
+        if(inputs->source_count>=inputs->capacity) fail("too many scalar inputs");
+        inputs->sources[inputs->source_count++]=source;
+        return value;
+    }
+    for(size_t j=0;j<source->count;j++) record_input(inputs,source->positions[j]);
+    if(!source->source_count) return value;
+    const RangeInputs **pending=calloc(source->rank,sizeof *pending);
+    if(!pending) fail("cannot collect range inputs");
+    for(size_t i=source->rank;;) {
+        for(size_t j=0;j<source->source_count;j++) {
+            const RangeInputs *next=source->sources[j];
+            pending[next->rank]=next;
+        }
+        while(i && !pending[i-1]) i--;
+        if(!i) break;
+        source=pending[--i];
+        for(size_t j=0;j<source->count;j++) record_input(inputs,source->positions[j]);
+    }
+    free(pending);
+    return value;
+}
+static U arg(U i,RangeInputs *inputs) {
     char *s=args[checked(i,nargs)], *end;
     errno=0;
     U n=strtoull(s,&end,10);
     if(errno || *s<'0' || *s>'9' || *end) fail("expected unsigned argument");
+    record_input(inputs,i);
     return n;
 }
 #ifdef GILT_FILES
