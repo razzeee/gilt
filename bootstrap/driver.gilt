@@ -47,6 +47,8 @@ program {
     let revision = 0;
     let direct = 0;
     let object = 0;
+    let web = 0;
+    let module = 0;
     let prove = arg_is(4,"prove") || build;
     let destination = 0;
     let required = 0;
@@ -94,9 +96,11 @@ program {
                         if arg_is(option,"--backend") && backend_arg == 0 { backend_arg = index+1; accepted = 1; }
                         if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; accepted = 1; }
                         if index == target_arg && arg_is(option,"native") { accepted = 1; }
+                        if index == target_arg && arg_is(option,"web") { accepted = 1; web = 1; }
                         if index == backend_arg && arg_is(option,"c") { accepted = 1; }
                         if index == backend_arg && arg_is(option,"direct") { direct = 1; accepted = 1; }
                         if index == emit_arg && arg_is(option,"exe") { accepted = 1; }
+                        if index == emit_arg && arg_is(option,"module") { accepted = 1; module = 1; }
                         if index == emit_arg && arg_is(option,"object") { accepted = 1; object = 1; }
                         if (index == target_arg || index == backend_arg || index == emit_arg) && byte(0) == 45 { problem = 1; }
                     }
@@ -112,6 +116,7 @@ program {
                      entry >= index || revision >= index || destination == 0 || destination >= index ||
                      target_arg >= index || backend_arg >= index || emit_arg >= index) { problem = 1; }
         if build {
+            if problem == 0 && ((web && (backend_arg || (emit_arg && module == 0))) || (module && web == 0)) { problem = 10; }
             if object && problem == 0 {
                 if backend_arg && direct == 0 { problem = 10; }
                 direct = 1;
@@ -602,7 +607,7 @@ program {
                 emit(58); emit(34); write("incomplete"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             } else { print("exit 2"); write("gilt: "); }
             if problem == 1 {
-                if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native] [--backend c|direct] [--emit exe|object] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
+                if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web] [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--json]"); }
                 else { write("expected prove SOURCE [--baseline FILE] [--json]"); }
             }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
@@ -611,7 +616,10 @@ program {
             if problem == 5 { write("unexpected solver response"); }
             if problem == 6 { write("incomplete proof: cannot confirm witness"); }
             if problem == 8 { write("incomplete induction"); }
-            if problem == 10 { write("--emit object requires --backend direct"); }
+            if problem == 10 {
+                if web || module { write("use --target web with --emit module and no native backend"); }
+                else { write("--emit object requires --backend direct"); }
+            }
             if problem == 9 {
                 if arg_is(2,"125") { write("pidfd_open unavailable: cannot monitor hashing on this kernel"); }
                 else { write("cannot hash proof inputs with /usr/bin/sha256sum"); }
@@ -648,7 +656,13 @@ program {
             if arg_is(1,"mathCode") { print("extend link 3 13"); }
             if image { print("run compiled 18 0 elf 0 $3"); }
         }
-        if arg_is(1,"native") && direct == 0 {
+        if web && ok {
+            if arg_is(1,"native") { print("resource script 18 scalar.mjs"); }
+            if arg_is(1,"script") { write("run exports 4 0 pure $2 $1 module 0 "); print(budgets[0]); }
+            if arg_is(1,"exports") { print("extend loadModule 18 4"); }
+            if arg_is(1,"loadModule") { print("external startup 18 9 10 - node --input-type=module"); }
+        }
+        if arg_is(1,"native") && direct == 0 && web == 0 {
             print("store prelude 3");
             print("#define _POSIX_C_SOURCE 200809L");
             print("#include <stdint.h>");
@@ -714,14 +728,21 @@ program {
                         write("{");
                         emit(34); write("path"); emit(34); emit(58); emit(34); write("program");
                         if object { if k == 2 { write(".o"); } else { write(".h"); } }
+                        if web { write(".mjs"); }
                         emit(34); emit(44);
-                        emit(34); write("target"); emit(34); emit(58); emit(34); write("native"); emit(34); emit(44);
+                        emit(34); write("target"); emit(34); emit(58); emit(34);
+                        if web { write("web"); } else { write("native"); }
+                        emit(34); emit(44);
                         emit(34); write("backend"); emit(34); emit(58); emit(34);
-                        if direct {
+                        if web {
+                            write("javascript"); emit(34); emit(44);
+                            emit(34); write("abi"); emit(34); emit(58); emit(34); write("gilt-js-v2"); emit(34); emit(44);
+                            emit(34); write("emit"); emit(34); emit(58); emit(34); write("module");
+                        } else { if direct {
                             write("direct"); emit(34); emit(44);
                             emit(34); write("abi"); emit(34); emit(58); emit(34); write("x86_64-linux");
                             if object { write("-sysv-gilt-v1"); }
-                        } else { write("c"); }
+                        } else { write("c"); } }
                         emit(34); emit(44);
                         if object { emit(34); write("emit"); emit(34); write(":"); emit(34); write("object"); }
                         else { emit(34); write("startup"); emit(34); emit(58); emit(34); write("passed"); }
@@ -757,7 +778,8 @@ program {
         if arg_is(1,"publish") {
             write("publish published "); write(destination); write(" 18 program");
             if object { write(".o 10 program.h"); }
-            if direct == 0 { write(" 3 program.c"); }
+            if web { write(".mjs"); }
+            else { if direct == 0 { write(" 3 program.c"); } }
             print(" 4 build.json");
         }
         if arg_is(1,"published") && ok {
@@ -770,6 +792,7 @@ program {
                 }
             } else {
                 if direct { print("backend: direct"); }
+                if web { print("backend: javascript"); }
                 write("source proof: passed; certificate replay: ");
                 if required { write("passed"); } else { write("not-run"); }
                 if object == 0 { write("; startup: passed"); }
@@ -777,15 +800,28 @@ program {
             }
         }
         if problem {
+            let missing_node = arg_is(2,"127") || arg_is(2,"126");
             if mode {
                 emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                if web {
+                    emit(34); write("startup"); emit(34); emit(58); emit(34);
+                    if arg_is(1,"startup") && missing_node == 0 { write("failed"); }
+                    else { if arg_is(1,"published") || arg_is(1,"artifacts") { write("passed"); }
+                        else { write("not-run"); } }
+                    emit(34); emit(44);
+                }
                 emit(34); write("error"); emit(34); write(":"); emit(34);
             } else { print("exit 2"); write("gilt: "); }
             if arg_is(1,"compiled") && direct == 0 {
                 if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
                 else { write("C compiler failed"); }
             } else { if arg_is(1,"published") { write("cannot publish build to a new directory"); }
-            else { if arg_is(1,"startup") { write("native startup failed"); }
+            else { if web {
+                if arg_is(1,"startup") {
+                    if missing_node { write("missing Node.js executable on PATH"); }
+                    else { write("web startup failed"); }
+                } else { write("web build failed"); }
+            } else { if arg_is(1,"startup") { write("native startup failed"); }
             else { if direct {
                 write("direct build failed");
                 if arg_is(1,"interface") {
@@ -798,7 +834,7 @@ program {
                         while i < length { emit(byte(i)); i = i+1; }
                     }
                 }
-            } else { write("native build failed"); } } } }
+            } else { write("native build failed"); } } } } }
             if mode { emit(34); write("}"); }
             emit(10);
         }
