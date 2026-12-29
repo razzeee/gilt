@@ -230,6 +230,58 @@ and signed manifest digest qualifies. Both commands exit with status 1
 when the host does not qualify. The publisher signature covers the manifest.
 Review the origin of each result separately.
 
+### Qualify the signed Linux trial
+
+Use the same `hosts` function and signed archive. Copy `scripts/trial_stages.py`
+beside `release_hosts.py` and `skills/gilt/SKILL.md` to `./SKILL.md` from the
+trusted revision. Bring `stages.json` from a [trusted build](trial-comparison.md)
+that independently checked the C tools for this candidate. Get `RECEIPT_SHA256`
+separately from that job's trusted log. Never calculate it from the supplied
+receipt. Use the same C toolchain as the trusted build. On a clean, disconnected
+native GNU/Linux x86-64 host with the trial prerequisites and no Rust toolchain, run:
+
+```sh
+trial_hosts() {
+    hosts --trial --receipt ./stages.json --receipt-sha256 "$RECEIPT_SHA256" "$@"
+}
+trial_hosts --run native --clean --skills ./SKILL.md > trial.json
+trial_hosts trial.json > trial-matrix.json
+```
+
+For a rehearsal, omit `--clean`. The runner inherits `PATH` and relies on
+the operator to report the host mode and isolation. A rehearsal exits 1
+even when all checks pass. Inspect the individual results in `trial.json`.
+Use separate arrays for production and trial evidence. Both commands verify
+the publisher signature and bind the result to the host, revision, archive
+and manifest. Only results with the trusted C stage's `installation_sha256`
+can qualify. The signature does not authenticate the runner's report.
+
+Each `kind: trial` record reports these checks in order:
+
+1. `previous` installs and activates the archive's production compiler in
+   a temporary private prefix and saves a sample project and contract file.
+2. `trial` installs with `--trial`, checks the published driver path and the
+   existing installation, and compares each copied input with the signed manifest.
+3. `targets` checks the driver's listing for Z3, GCC and direct native builds
+   and asks Z3 to solve two known cases. `sample` runs the packaged example
+   and checks a direct executable at unsigned 64-bit boundaries. A faulty
+   body must produce a confirmed counterexample with `x=4294967296`.
+4. `skills` compares the trial directory's top-level `gilt skills` output
+   byte for byte with the reviewed file.
+5. `rebuild` moves the stage, rebuilds it with the C backend, compares file
+   contents and permissions against the installed stage and the trusted C
+   inventory, and repeats the sample checks with only Z3 on
+   the search path. It then edits the samples help line in `driver.gilt`
+   and rebuilds again. Each tool must be distinct and only the `driver`
+   binary may change. After the original source is restored, `--help`
+   must still show the edited line.
+6. `rollback` checks the signed inputs, removes the trial and its stages,
+   then runs the active launcher again. The launcher, production files,
+   project and archive inputs must remain unchanged.
+
+Keep the trial result separate from the [pinned comparison](#compare-an-installed-stage).
+Passing this check does not change the default compiler.
+
 ### Compare compiler generations
 
 To check a verified GNU/Linux x86-64 archive without a checkout, copy
