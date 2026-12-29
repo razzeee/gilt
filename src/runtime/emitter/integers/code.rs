@@ -1,3 +1,5 @@
+use crate::syntax::Type;
+
 #[derive(Clone, Copy)]
 pub(super) struct Label(usize);
 
@@ -81,7 +83,29 @@ impl Code {
         self.emit(&[0x48, 0x39, 0xc8]);
     }
 
-    pub fn read(&mut self, min: i64, max: u64) {
+    pub fn argument(&mut self, ty: Type) {
+        if let Some([(_, zero), (_, one)]) = ty.cases() {
+            let first = self.label();
+            let done = self.label();
+            self.read(0, 1);
+            self.emit(&[0x50, 0x48, 0x85, 0xc0]);
+            self.branch(EQUAL, first);
+            self.payload(one);
+            self.jump(done);
+            self.mark(first);
+            self.payload(zero);
+            self.mark(done);
+        } else {
+            self.payload(Some(ty));
+        }
+        self.emit(&[0x50]);
+    }
+
+    fn payload(&mut self, ty: Option<Type>) {
+        self.read(ty.map_or(0, super::minimum), ty.map_or(0, super::maximum));
+    }
+
+    fn read(&mut self, min: i64, max: u64) {
         self.call(READ);
         self.branch(BELOW, INVALID);
         self.emit(&[0x45, 0x85, 0xc9]);
@@ -107,11 +131,28 @@ impl Code {
         }
     }
 
-    pub fn print(&mut self, signed: bool) {
+    pub fn print(&mut self, ty: Type) {
         self.emit(&[0x45, 0x31, 0xc9]);
+        let unsigned = self.label();
+        let signed = if let Some(cases) = ty.cases() {
+            self.emit(&[0x45, 0x8d, 0x50, b'0']);
+            match cases.map(|(_, payload)| payload.is_some_and(Type::is_signed)) {
+                [false, false] => false,
+                [true, true] => true,
+                [first, _] => {
+                    self.emit(&[0x4d, 0x85, 0xc0]);
+                    self.branch(if first { UNEQUAL } else { EQUAL }, unsigned);
+                    true
+                }
+            }
+        } else {
+            self.emit(&[0x45, 0x31, 0xd2]);
+            ty.is_signed()
+        };
         if signed {
             self.emit(&[0x48, 0x85, 0xc0, 0x41, 0x0f, 0x98, 0xc1]);
         }
+        self.mark(unsigned);
         self.call(PRINT);
     }
 
@@ -188,6 +229,11 @@ impl Code {
         self.branch(EQUAL, write);
         self.emit(&[0x48, 0xff, 0xce, 0xc6, 0x06, b'-']);
         self.mark(write);
+        let flush = self.label();
+        self.emit(&[0x45, 0x85, 0xd2]);
+        self.branch(EQUAL, flush);
+        self.emit(&[0x48, 0x83, 0xee, 2, 0x44, 0x88, 0x16, 0xc6, 0x46, 1, b' ']);
+        self.mark(flush);
         self.emit(&[0x48, 0x89, 0xe2, 0x48, 0x29, 0xf2]);
         self.emit(&[0xb8, 1, 0, 0, 0, 0x89, 0xc7, 0x0f, 0x05, 0x48, 0x39, 0xd0]);
         self.branch(UNEQUAL, INVALID);

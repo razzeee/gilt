@@ -1399,7 +1399,8 @@ or out-of-range argument exits with status 4 and preserves earlier replies.
 Arithmetic and conversion failures exit with status 3.
 
 The production direct backend also accepts `Option` and `Result` with
-`bool`, `u8` or `u64` payloads. Pass the tag followed by the payload.
+`bool` payloads and signed or unsigned integers of 8, 16, 32 or 64 bits.
+Pass the tag followed by the decimal payload.
 Use `0 0` for `None`, `1 n` for `Some(n)`, `0 n` for `Ok(n)` and `1 n`
 for `Err(n)`. The runner prints tagged results in the same format.
 
@@ -1421,6 +1422,23 @@ The first call prints `1 18446744073709551615`. The second prints `1 42`.
 An invalid tag or a payload outside the selected case's range causes exit
 status 4. For example, `0 1 2 0 0` supplies `2` for a boolean.
 Programs with tagged parameters or results bypass the native function cache.
+
+```sh
+cat > flip.gilt <<'EOF'
+fn flip(x: Result<i8, u8>) -> Result<u8, i8> {
+    match x { Ok(n) => Err(n), Err(b) => Ok(b) }
+}
+EOF
+gilt baseline flip.gilt --out flip.json
+gilt build flip.gilt --baseline flip.json --backend direct --out flip-app
+printf '0 0 -128\n0 1 255\n' | flip-app/program
+```
+
+The runner prints `1 -128` and `0 255`. It checks the selected case before
+calling `flip`, so `0 0 255` and `0 1 -128` each exit with status 4.
+Each tagged argument uses two 64-bit words, tag then payload. Signed payloads
+are sign-extended and unsigned payloads are zero-extended. The callee
+returns the tag in `r8` and the payload in `rax`.
 
 To reuse machine code across production builds of `echo.gilt`, use a
 private cache directory. Each build still proves the source against
