@@ -310,9 +310,10 @@ fn next(x: u8) -> Option<u8>
 }
 ```
 
-For a direct tail call, write `decreases n;` after the contracts. Use a
-`u8` or `u64` parameter for `n` and scalar parameters and result. Return the
-self call directly in one branch of the outer `if`. Prove the base case
+For a direct tail call, write `decreases n;` after the contracts. Use scalar
+parameters and a scalar result. The Rust compiler can test and prove calls
+with `n` of type `u8`, `u16`, `u32` or `u64`. Signed measures are invalid.
+Return the self call directly in one branch of the outer `if`. Prove the base case
 and show the next arguments satisfy `requires` with a smaller `n`.
 Both proof modes rely on the recursive `ensures`. Keep reviewed contracts
 fixed when repairing an implementation. Try `gilt prove examples/tail.gilt`.
@@ -620,6 +621,22 @@ Only `print` adds a newline. The build report lists `std.v1.output` in
 `imports`. Pure functions, contracts and tests cannot call the service.
 Legacy `write` and `print` still work without imports.
 
+For bounded byte transfers on native C, declare `import std.v1.stream;`.
+With `bytes data[64];`, bind `let r = stream.read(data,0,64);` for stdin.
+Use `stream.write(data,0,r.count)` for stdout or `stream.write_error` for
+stderr. Bind `stream.flush()` or `stream.flush_error()` to check a flush.
+Check `.ok` and `.count` on each result. A short transfer continues until
+completion, `.eof`, `.interrupted`, `.zero_progress`, `.permission_denied`,
+`.timeout` or `.host_error`. An invalid range returns `.size_limit`.
+`.offset` is the start plus `.count`, including partial progress.
+Check `.stdin`, `.stdout` or `.stderr` and `.read`, `.write`, `.flush`
+or `.close` to locate a failure. Writes flush earlier buffered output first.
+`stream.close_input()`, `stream.close()` and `stream.close_error()` consume
+the service's stdin, stdout and stderr handles respectively, even on failure.
+Later calls return `.closed`. Legacy output stays open. Stream calls require a `let`
+outside helpers, input readers and task scopes. Verification and task
+tracing reject stream effects.
+
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
 unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host
@@ -645,7 +662,7 @@ calls that require stdout.
 
 With the Cargo compiler and the default `gilt runtime` backend, use
 `scope { spawn h(x = 40) { return x + 2; } let n = join(h); print(n); }`
-inside `program`. It prints `42`. Spawn copies one `u64` into a child.
+inside `program`. It prints `42`. Spawn copies a scalar input into a child.
 The child can print, write or assert before returning one `u64`. Use
 `spawn` and `let name = join(handle);` directly in the scope. A handle
 cannot leave the scope or be joined twice. The single worker runs a
@@ -658,6 +675,14 @@ The first runtime error cancels pending and suspended children. The
 program reports the error and each outcome in spawn order on stderr,
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
+
+Use `spawn h(x = move(packet)) { x[0] = 42; return x[0]; }` to transfer
+a byte buffer without copying it. The parent loses access at spawn.
+The runtime releases the buffer when the child finishes, fails or is
+cancelled. Use `share(packet)` for read-only access to a byte buffer,
+`bytes` array or shared byte slice. Finish all readers with `join`,
+`cancel` or scope exit before changing any possible owner. End exclusive
+slice uses before a join or scope exit that can run a child.
 
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
@@ -674,8 +699,9 @@ For cooperative task tests, compile the generated C with
 `GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
-Replay checks runtime failure reasons. Recording and replay reject file
-and document input, `read_lists` and `write_lists` before execution.
+Replay checks runtime failure reasons. Recording and replay reject file and
+document input, `std.v1.stream` operations, `read_lists` and `write_lists`
+before opening the trace or running the program.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 
@@ -944,6 +970,13 @@ Runtime checks remain.
   query and checks one admitted input in the source interpreter. It trusts
   the inline translation. Both commands work without Z3 and accept at most
   12 parameters. Read `limits` for the query and certificate byte budgets.
+- The standalone compiler can replay the `boolean-split-v1`
+  output of `--generate` with `sha256sum` on PATH. Set
+  `GILT_REPLAY_PRODUCER_SHA256` to the independently reviewed digest of
+  the generating compiler. The checker matches both queries to the source
+  translation, accepts any witness that satisfies the source preconditions
+  and admission query, and checks the violation query at every split leaf. A replay
+  leaves `proof`, `execution` and `translation_validation` at `not_run`.
 - For a single call-free Boolean function, add `--require-replay proof.json`
   to `gilt build`. The Rust compiler still requires Z3 and reruns the
   checker on proof cache hits. `--replay-timeout-ms` accepts 0 through
