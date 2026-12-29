@@ -1,3 +1,4 @@
+import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -834,8 +835,11 @@ def observe(tool, steps, role="installed", production=None):
                     if step.outcome == "fault":
                         if role == "production":
                             installed_gates.fault_control(tool, root, env)
+                            image = root / "faulty"
+                            inputs["files_base64"] = {"faulty": base64.b64encode(image.read_bytes()).decode("ascii")}
+                            inputs["modes"] = {"faulty": image.stat().st_mode & 0o777}
                         else:
-                            argv[0] = installed_gates.faulty_emitter(tool, root)
+                            argv[0] = installed_gates.faulty_emitter(tool, root, inputs)
                 if not build and step.code == -signal.SIGTERM:
                     node = root / "node"
                     node.write_text(f"""#!{sys.executable}
@@ -861,6 +865,8 @@ if "identity" in sys.stdin.read():
                     if not result.returncode:
                         boolean = installed_gates.run_boolean if gate and step.outcome == "replay" else None
                         row.update(installed_builds.observe(root, step, env, role, boolean))
+                        if "error" in row:
+                            break
                     elif gate:
                         row["unchanged"] = before == snapshot(root)
                     continue
