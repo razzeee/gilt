@@ -6,7 +6,7 @@
 
 **Blocked by:** 15: Match mixed integer payloads; 21: Run integer policies directly on Linux
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent consumer checks both sides of the packet boundary and mixed signed payloads on x86-64.
-- [ ] Reject invalid tags and out-of-range payloads before dispatch. Preserve legacy direct interfaces.
+- [x] An independent consumer checks both sides of the packet boundary and mixed signed payloads on x86-64.
+- [x] Reject invalid tags and out-of-range payloads before dispatch. Preserve legacy direct interfaces.
