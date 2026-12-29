@@ -318,6 +318,7 @@ static int publish(const char *dest, int *files, char **names, int count) {
     sigfillset(&mask);
     if (sigprocmask(SIG_BLOCK, &mask, &old)) return 1;
     int rc = 1;
+    int committing = 0;
     if (mkdtemp(tmp)) {
         int dir = open(tmp, O_DIRECTORY | O_RDONLY);
         if (dir >= 0) {
@@ -329,13 +330,19 @@ static int publish(const char *dest, int *files, char **names, int count) {
                 if (close(fd) || failed) break;
             }
             sigset_t pending;
-            if (i == count && !sigpending(&pending) && !sigismember(&pending, SIGTERM) &&
-                !sigismember(&pending, SIGINT) && !sigismember(&pending, SIGHUP))
+            committing = i == count && !sigpending(&pending) && !sigismember(&pending, SIGTERM) &&
+                         !sigismember(&pending, SIGINT) && !sigismember(&pending, SIGHUP);
+            if (committing)
                 rc = renameat2(AT_FDCWD, tmp, AT_FDCWD, dest, RENAME_NOREPLACE);
             if (rc) for (i = 0; i < count; i++) unlinkat(dir, names[i], 0);
             close(dir);
         }
         if (rc) rmdir(tmp);
+    }
+    if (committing) {
+        sigaddset(&old, SIGTERM);
+        sigaddset(&old, SIGINT);
+        sigaddset(&old, SIGHUP);
     }
     sigprocmask(SIG_SETMASK, &old, NULL);
     return rc != 0;
@@ -635,6 +642,18 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "create %31s %d", state, &index) == 2) {
             if (index < 0 || index >= argc) fail("invalid path argument");
             code = create_tree(index ? argv[index] : ".", request, files[9]);
+        } else if (sscanf(line, "sameExecutable %31s %63s", state, variable) == 2) {
+            const char *path = getenv(variable);
+            code = 0;
+            if (path) {
+                int fd = *path == '/' ? open(path, O_RDONLY | O_NONBLOCK) : -1;
+                int self = open("/proc/self/exe", O_RDONLY);
+                struct stat st;
+                code = fd < 0 || self < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+                       faccessat(fd, "", X_OK, AT_EMPTY_PATH | AT_EACCESS) || compare(fd, self);
+                if (fd >= 0) close(fd);
+                if (self >= 0) close(self);
+            }
         } else if (sscanf(line, "environment %31s %d %63s", state, &index, variable) == 3) {
             if (index < 0 || index >= buffers) fail("invalid environment request");
             const char *value = getenv(variable);

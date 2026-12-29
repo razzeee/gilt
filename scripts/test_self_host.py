@@ -2090,6 +2090,28 @@ process.on('beforeExit', () => {
         result = run(program, input="0 0\n0 1\n0 254\n0 255\n0 256\n")
         self.assertEqual((result.returncode, result.stdout), (4, "255\n254\n1\n0\n"))
 
+    def test_native_driver_proof_reports(self):
+        self.trusted.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--out", self.out, "--require-replay", self.work / "absent", "--json")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version test"; '
+                          'else cat >/dev/null; echo garbage; fi\n')
+        solver.chmod(0o700)
+        for body, status in (("missing", "failed"), ("x", "incomplete")):
+            with self.subTest(body=body):
+                self.source.write_text(self.trusted.read_text().replace("{x}", "{" + body + "}"))
+                result = run(*args, env=dict(os.environ, GILT_Z3=str(solver)))
+                self.assertEqual(result.returncode, 2, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "failed")
+                self.assertEqual(report["source_proof"]["status"], status)
+                self.assertTrue(report["source_proof"]["diagnostics"])
+                self.assertFalse(report["executables_validated"])
+                for key in ("execution", "translation_validation", "certificate_replay"):
+                    self.assertEqual(report[key], "not-run")
+                self.assertFalse(self.out.exists())
+
     def test_native_driver_publication(self):
         self.trusted.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
         self.source.write_bytes(self.trusted.read_bytes())
@@ -2109,12 +2131,17 @@ process.on('beforeExit', () => {
         shim = self.work / "interrupt.so"
         run(os.getenv("CC", "gcc"), "-shared", "-fPIC", "-x", "c", "-", "-o", shim,
             input="""#include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 int openat(int dir, const char *path, int flags, unsigned mode) {
-    if (!strcmp(path, "build.json")) raise(SIGTERM);
+    if (!strcmp(path, "build.json") && !getenv("AT_RENAME")) raise(SIGTERM);
     return syscall(SYS_openat, dir, path, flags, mode);
+}
+int renameat2(int src, const char *from, int dst, const char *to, unsigned flags) {
+    if (getenv("AT_RENAME")) raise(SIGTERM);
+    return syscall(SYS_renameat2, src, from, dst, to, flags);
 }
 """, check=True)
         before = set(self.work.iterdir())
@@ -2131,10 +2158,15 @@ int openat(int dir, const char *path, int flags, unsigned mode) {
         self.assertEqual(report["source_proof"]["status"], "failed")
         self.assertEqual(set(self.work.iterdir()), before)
         self.source.write_bytes(self.trusted.read_bytes())
-        self.assertIn("startup: passed", run(*args, check=True).stdout)
+        committed = run(*args, env=dict(os.environ, LD_PRELOAD=str(shim), AT_RENAME="1"))
+        self.assertEqual(committed.returncode, 0, committed)
+        self.assertIn("startup: passed", committed.stdout)
         prior = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.assertEqual(set(prior), {"program", "program.c", "build.json"})
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x+0}")
-        self.assertEqual(run(*args).returncode, 2)
+        rejected = run(*args)
+        self.assertEqual(rejected.returncode, 2, rejected)
+        self.assertIn("cannot publish build to a new directory", rejected.stderr)
         self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, prior)
         self.assertEqual(set(self.work.iterdir()), before | {self.out})
 
@@ -2168,6 +2200,35 @@ int openat(int dir, const char *path, int flags, unsigned mode) {
         proof = {"format": "boolean-split-v1", "obligation": obligation,
                  "witness": [True], "steps": ["0", "1", ""]}
         return source, baseline, producer, obligation, proof
+
+    def test_native_driver_replay_checker(self):
+        _, baseline, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        certificate.write_text(json.dumps(proof))
+        driver = self.tool.with_name("gilt-driver")
+        args = (driver, "build", self.source, "--baseline", baseline,
+                "--require-replay", certificate, "--out", self.out, "--json")
+        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
+        checker = self.work / "checker"
+        shutil.copy(driver, checker)
+        disabled = self.work / "disabled"
+        shutil.copyfile(driver, disabled)
+        for path in (self.work / "absent", "/bin/true", "checker", "", disabled):
+            result = run(*args, cwd=self.work, env=dict(env, GILT_REPLAY_CHECKER=str(path)))
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["source_proof"]["status"], "passed")
+            self.assertEqual(report["certificate_replay"], "failed")
+            self.assertIn("missing or mismatched replay checker", report["error"])
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["replay"]["error"], report["error"])
+            self.assertEqual(report["replay"]["status"], "failed")
+            self.assertFalse(report["executables_validated"])
+            for key in ("execution", "translation_validation"):
+                self.assertEqual(report[key], "not-run")
+            self.assertFalse(self.out.exists())
+        result = run(*args, env=dict(env, GILT_REPLAY_CHECKER=str(checker)), check=True)
+        self.assertEqual(json.loads(result.stdout)["certificate_replay"], "passed")
 
     def test_native_driver_requires_fresh_replay(self):
         source, baseline, producer, obligation, proof = self.boolean_certificate()

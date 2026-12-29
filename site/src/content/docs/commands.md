@@ -1330,11 +1330,22 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
 
+The driver checks for pending `SIGINT`, `SIGTERM` and `SIGHUP` after
+closing the staged files. A pending signal cancels the build and removes
+the staging directory. If none is pending, the driver commits to the
+rename and blocks those signals through exit. It reports the rename
+result even if a signal arrives during publication.
+
 For one call-free Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` to the
 reviewed compiler digest and add `--require-replay proof.json`. The driver
 checks the certificate against the source and baseline it proved before
 compiling. `--replay-timeout-ms` defaults to 10000 and accepts 0 through
 60000. A timeout or mismatch blocks publication.
+If you set `GILT_REPLAY_CHECKER`, use an absolute path to an executable
+identical to the running `gilt-driver`. The driver checks the bytes and
+runs replay in the current installation. In a failed JSON build report,
+inspect `source_proof.diagnostics` for proof errors and `replay.error`
+for certificate errors.
 
 To format a single `.gilt` or `.proof` file without a shell, run:
 

@@ -41,6 +41,9 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 `app/build.json` together after proof and startup. Use a new directory.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
+If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
+with the same bytes as `gilt-driver`. Check `source_proof.diagnostics`
+and `replay.error` in failed JSON build reports.
 Startup runs the examples with empty input. Check `execution` and
 `translation_validation` separately. Both remain `not-run`.
 `second/gilt-driver fmt examples/transfer.proof --check` checks the
