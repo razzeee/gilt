@@ -72,6 +72,7 @@ static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U c
             curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
             r->t_status=status;
             if(code==CURLE_OPERATION_TIMEDOUT) r->t_timeout=1;
+            else if(code==CURLE_OUT_OF_MEMORY || code==CURLE_FAILED_INIT) r->t_host_error=1;
             else if(code==CURLE_BAD_CONTENT_ENCODING || code==CURLE_WEIRD_SERVER_REPLY ||
                     code==CURLE_UNSUPPORTED_PROTOCOL || code==CURLE_URL_MALFORMAT) r->t_invalid_data=1;
             else if(code!=CURLE_OK) r->t_transport_error=!r->t_size_limit;
