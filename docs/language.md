@@ -34,8 +34,8 @@ support signed integers and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
-arguments must fit their parameters. Production native C builds support
-`u16`. Wasm and JavaScript builds support all signed and unsigned
+arguments must fit their parameters. Production native C, Wasm and
+JavaScript builds support all signed and unsigned
 widths. JavaScript callers use `Number` through 32 bits and `BigInt` for
 64 bits. The module checks the argument type and range and uses `BigInt`
 for intermediate arithmetic.
@@ -46,9 +46,8 @@ the value falls outside `T`. In contracts, the operand uses mathematical
 integers and the conversion checks the destination range. Neither type
 can be `bool`. An existing generic function named `convert` takes precedence.
 The [packet example](../examples/packet_length.gilt) checks the range before
-it converts. Production native C builds support checked conversions among
-`u8`, `u16`, `u64` and all signed widths. JavaScript and Wasm support
-conversions among all eight integer types.
+it converts. Production native C, JavaScript and Wasm builds support
+checked conversions among all eight integer types.
 
 Wasm exports use `i32` for integers through 32 bits and `i64` for 64-bit
 integers. A JavaScript host must check arity, type and range before calling

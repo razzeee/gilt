@@ -457,7 +457,7 @@ apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
 the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Production
-native C builds support `u16`. LLVM and direct Linux x86-64 executables
+native C, LLVM and direct Linux x86-64 executables
 support both `u16` and `u32` in scalar functions.
 Production `--target web` builds support all integer widths and checked
 conversions. Use JavaScript `Number` through 32 bits and `BigInt` for 64
@@ -470,7 +470,7 @@ all 65,536 lengths before a direct build. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
 Conversions check the destination range in contracts too. Production native
-C builds support conversions among `u8`, `u16`, `u64` and signed integers. Run
+C builds support conversions among all eight integer types. Run
 `gilt native-check examples/packet_length.gilt --out packet-check` to compare
 the compiled replies with the interpreter for all 65,536 lengths.
 
