@@ -608,6 +608,7 @@ pub(crate) fn execute(
     let target = match (targets.as_slice(), backend, library) {
         (["native"], "c", _) => symbolic::BuildTarget::NativeC,
         (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
+        (["native"], "direct", None) => symbolic::BuildTarget::NativeDirect,
         (["wasm"], _, None) => symbolic::BuildTarget::Wasm,
         _ => symbolic::BuildTarget::Other,
     };

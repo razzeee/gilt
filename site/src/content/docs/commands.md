@@ -119,8 +119,8 @@ fn packet(length: u16) -> bool
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
-Only the production native C backend builds `u16` executables. Compiled
-targets reject `u32`.
+The production native C backend builds `u16` executables. LLVM and direct
+Linux x86-64 builds support both `u16` and `u32` in scalar functions.
 
 To return a byte when the length fits, try this version with both
 `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
@@ -1200,10 +1200,11 @@ and these two calls leave translation validation unchecked.
 ## Build a scalar function without native build tools
 
 On Linux x86-64, both compilers can write an ELF executable directly.
-Both need Z3. With the production compiler, functions can take several
-`u8` and `bool` parameters and return a byte or boolean. You can combine
-nested calls with checked byte arithmetic, comparisons, `if`, `!`, `&&`
-and `||`. Use simple comparisons in `requires`. The compiler checks each
+Both need Z3. The production compiler accepts nonrecursive scalar functions
+with `bool` and signed or unsigned 8, 16, 32 and 64-bit integers.
+You can combine nested calls with `convert<T>`, checked arithmetic,
+comparisons, `if`, `!`, `&&` and `||`. Use simple comparisons in
+`requires`. The compiler checks each
 caller against the callee's preconditions.
 
 ```sh
@@ -1223,6 +1224,27 @@ example prints `255`, `17` and `42` on separate lines. `0 3 0` violates
 the precondition of `second` and exits with
 status 4. The production build report records the source proof and leaves
 executable validation marked `not-run`.
+
+```sh
+cat > reading.gilt <<'EOF'
+fn reading(x: i8, fallback: u32) -> i64
+    ensures result == (if x < 0 { x } else { fallback });
+{
+    if x < 0 { convert<i64>(x) } else { convert<i64>(fallback) }
+}
+EOF
+gilt baseline reading.gilt --out reading.json
+gilt build reading.gilt --baseline reading.json --backend direct --out reading-app
+printf '0 -128 0\n0 127 4294967295\n' | reading-app/program
+```
+
+The runner prints `-128` and `4294967295`. It checks decimal arguments
+against the declared range before each call. Only signed inputs accept
+`-`. Internal arguments and results occupy 64 bits. Signed integers use
+sign extension. Unsigned integers and booleans use zero extension.
+End of input between calls succeeds. An incomplete call, malformed token
+or out-of-range argument exits with status 4 and preserves earlier replies.
+Arithmetic and conversion failures exit with status 3.
 
 The production direct backend also accepts `Option` and `Result` with
 `bool`, `u8` or `u64` payloads. Pass the tag followed by the payload.
@@ -1469,6 +1491,21 @@ Expect one selected candidate and three trusted examples. `--exact` and
 `second/gilt-driver test demo --failed` to retry the failures after a fix.
 The driver distinguishes trusted and candidate examples with the same name.
 Listing examples or interrupting a run preserves the previous failure list.
+
+With Z3 installed, verify the project or a single manifest source:
+
+```sh
+second/gilt-driver verify demo --jsonl
+second/gilt-driver verify demo/src/main.gilt --jsonl
+```
+
+The first command reports `project` scope. The second reports `selection`.
+Check the file IDs and require a final summary with exit 0. Both commands
+check formatting, types, lint, examples and proofs. If Git tracks the
+reviewed project, add `--trusted-ref` with the reviewed commit ID. Check
+the reported tree ID before accepting the result. The driver rejects
+changes to the manifest, contract map or selected trusted examples.
+
 Use `second/gilt` for other commands.
 
 `prove` checks signatures and contracts against the JSON snapshot and asks

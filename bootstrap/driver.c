@@ -435,7 +435,7 @@ int main(int argc, char **argv) {
         if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd)
             fail("cannot initialize standard streams");
     }
-    enum { buffers = 25 };
+    enum { buffers = 32 };
     int files[buffers];
     char paths[buffers][32];
     for (int i = 0; i < buffers; i++) {
@@ -456,7 +456,8 @@ int main(int argc, char **argv) {
     snprintf(count, sizeof count, "%d", argc);
     char **driver = calloc(argc + buffers + 5, sizeof *driver);
     if (!driver) fail("cannot allocate arguments");
-    char *fixed[] = {"driver", state, status, count, argc > 1 ? argv[1] : "",
+    char program[32] = "driver";
+    char *fixed[] = {program, state, status, count, argc > 1 ? argv[1] : "",
                      paths[5], paths[0], paths[4], argc > 3 ? argv[3] : "", paths[1], bytes,
                      paths[7], paths[9], "0", "0", paths[3]};
     memcpy(driver, fixed, sizeof fixed);
@@ -502,7 +503,9 @@ int main(int argc, char **argv) {
         unsigned timeout;
         char name[64];
         int fields = sscanf(line, "phase %31s %15s %u", state, phase, &timeout);
-        if (fields >= 2) {
+        if (sscanf(line, "dispatch %31s %31s", program, state) == 2) {
+            code = 0;
+        } else if (fields >= 2) {
             deadline = fields == 3 ? milliseconds() + timeout : 0;
             driver[14] = phase;
             code = 0;
@@ -527,9 +530,21 @@ int main(int argc, char **argv) {
                 artifact < -1 || artifact >= buffers || ftruncate(files[other], 0) ||
                 lseek(files[other], 0, SEEK_SET) < 0) fail("invalid external command");
             char *args[16] = {0};
+            char values[16][PATH_MAX + 80];
             int i = 0;
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
                 if (i == 15) fail("too many arguments");
+                if (*s == '$') {
+                    int slot;
+                    if (sscanf(s+1, "%d", &slot) != 1 || slot < 0 || slot >= buffers)
+                        fail("invalid argument buffer");
+                    ssize_t len = pread(files[slot], values[i], sizeof values[i], 0);
+                    if (len <= 1 || len >= (ssize_t)sizeof values[i] ||
+                        values[i][len-1] != '\n' || memchr(values[i], 0, len) ||
+                        memchr(values[i], '\n', len-1)) fail("invalid external argument");
+                    values[i][len-1] = 0;
+                    s = values[i];
+                }
                 args[i++] = s;
             }
             if (!i) fail("missing command");
@@ -582,7 +597,7 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "ancestors %31s %d %31s %31s", state, &index, manifest, boundary) == 4) {
             if (index < 0 || index >= argc) fail("invalid path argument");
             code = ancestors(index ? argv[index] : ".", manifest, boundary, selection, parent, files[1]);
-        } else if (sscanf(line, "manifest %31s %d", state, &index) == 2) {
+        } else if (sscanf(line, "manifest %31s %d %d", state, &index, &other) == 3) {
             ssize_t len = pread(files[2], dir, sizeof dir, 0);
             if (len < 0 || len == sizeof dir) fail("cannot read project path");
             if (len) dir[len-1] = 0;
@@ -593,7 +608,7 @@ int main(int argc, char **argv) {
             driver[13] = file ? "1" : "0";
             if (dprintf(files[8], "%s\n", index ? selection : dir) < 0)
                 fail("cannot store selection");
-            if (file && dprintf(files[3], "%s\n", selection) < 0) fail("cannot store file");
+            if (file && !other && dprintf(files[3], "%s\n", selection) < 0) fail("cannot store file");
             code = 0;
             if (!len) code = file ? 4 : 2;
             else {
@@ -620,7 +635,8 @@ int main(int argc, char **argv) {
                 code = load(path, files[0]);
                 if (!code) code = source_size(files[0], bytes, sizeof bytes);
             }
-        } else if (sscanf(line, "separate %31s %d", state, &index) == 2) {
+        } else if (sscanf(line, "separate %31s %d", state, &index) == 2 ||
+                   sscanf(line, "relative %31s %d", state, &index) == 2) {
             if (index < 0 || index >= buffers) fail("invalid path buffer");
             char name[PATH_MAX], path[PATH_MAX], resolved[PATH_MAX];
             ssize_t len = pread(files[index], name, sizeof name, 0);
@@ -630,8 +646,8 @@ int main(int argc, char **argv) {
             code = 2;
             if (snprintf(path, sizeof path, "%s/%s", dir, name) < (int)sizeof path &&
                 realpath(path, resolved) && !strcmp(path, resolved) &&
-                !stat(current, &a) && !stat(path, &b) &&
-                (a.st_dev != b.st_dev || a.st_ino != b.st_ino))
+                (line[0] == 'r' || (!stat(current, &a) && !stat(path, &b) &&
+                (a.st_dev != b.st_dev || a.st_ino != b.st_ino))))
                 code = load(path, files[0]);
         } else if (!strncmp(line, "snapshot ", 9)) {
             char folder[32], name[32];
@@ -672,13 +688,16 @@ int main(int argc, char **argv) {
                 lseek(files[index], 0, SEEK_SET) < 0 || copy(request, files[index]))
                 fail("cannot store data");
             code = 0;
-        } else if (sscanf(line, "extend %31s %d %d", state, &index, &other) == 3) {
+        } else if (sscanf(line, "assign %31s %d %d", state, &index, &other) == 3 ||
+                   sscanf(line, "extend %31s %d %d", state, &index, &other) == 3) {
             if (index < 0 || index >= buffers || other < 0 || other >= buffers || index == other ||
+                (line[0] == 'a' && ftruncate(files[index], 0)) ||
                 lseek(files[index], 0, SEEK_END) < 0 || lseek(files[other], 0, SEEK_SET) < 0 ||
                 copy(files[other], files[index])) fail("cannot append data");
             code = 0;
         } else if (sscanf(line, "append %31s", state) == 1) {
-            if (sscanf(line, "append %*s %d", &index) == 1) driver[14] = index ? "1" : "0";
+            if (sscanf(line, "append %*s %d", &index) == 1 && strcmp(driver[14], "3"))
+                driver[14] = index == 3 ? "3" : index ? "1" : "0";
             if (copy(request, files[6])) fail("cannot append result");
             code = 0;
         } else if (regular || sscanf(line, "copy %31s", state) == 1) {
