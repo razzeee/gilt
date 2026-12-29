@@ -6,7 +6,7 @@
 
 **Blocked by:** 42: Prove a guarded label slice
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent host round-trips supplementary characters, combining marks, markup-like text and embedded zeroes.
-- [ ] Reject lone surrogates and check slices by Unicode scalar even when UTF-16 offsets differ.
+- [x] An independent host round-trips supplementary characters, combining marks, markup-like text and embedded zeroes.
+- [x] Reject lone surrogates and check slices by Unicode scalar even when UTF-16 offsets differ.
