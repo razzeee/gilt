@@ -23,7 +23,8 @@ signed integers and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
-arguments must fit their parameters. Compiled targets reject `u16` and `u32`.
+arguments must fit their parameters. Production native C executables support
+`u16`. Other compiled targets reject it. All compiled targets reject `u32`.
 
 Use `convert<T>(value)` to change integer width or signedness. The interpreter
 evaluates `value` once and reports `conversion-range` at the conversion if
@@ -31,7 +32,8 @@ the value falls outside `T`. In contracts, the operand uses mathematical
 integers and the conversion checks the destination range. Neither type
 can be `bool`. An existing generic function named `convert` takes precedence.
 The [packet example](../examples/packet_length.gilt) checks the range before
-it converts. Compiled targets reject integer conversions.
+it converts. Production native C executables support checked conversions
+between `u8`, `u16` and `u64`. Other compiled targets reject conversions.
 
 A bounded checked-C backend supports exhaustive native validation for
 finite entry domains. See

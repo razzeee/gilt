@@ -6,7 +6,7 @@
 
 **Blocked by:** 13: Narrow a packet length safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare packet replies at 0, 255, 256 and 65535 with independent answers.
-- [ ] Distinguish clean EOF from a malformed record after a valid one. A failed multi-target build preserves prior outputs.
+- [x] Compare packet replies at 0, 255, 256 and 65535 with independent answers.
+- [x] Distinguish clean EOF from a malformed record after a valid one. A failed multi-target build preserves prior outputs.

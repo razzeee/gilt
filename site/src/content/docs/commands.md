@@ -119,7 +119,8 @@ fn packet(length: u16) -> bool
 The check covers every length from 0 through 65535. Adding a `bool` input
 doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
-Compiled targets reject `u16` and `u32`.
+Only the production native C backend builds `u16` executables. Compiled
+targets reject `u32`.
 
 To return a byte when the length fits, try this version with both
 `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
@@ -132,7 +133,21 @@ fn packet(length: u16) -> Option<u8>
 }
 ```
 
-Both checks cover all 65,536 inputs. Replace the body with
+Both checks cover all 65,536 inputs. To run the compiled policy with GCC
+and Z3 installed, review the contract and run:
+
+```sh
+gilt baseline packet.gilt --out reviewed.json
+gilt build packet.gilt --baseline reviewed.json --target native --backend c --out app
+printf '0 0\n0 255\n0 256\n0 65535\n' | ./app/program
+```
+
+The first number selects function zero. The replies are `1 0`, `1 255`,
+`0 0` and `0 0`, one per line. A leading `1` means `Some`. A leading `0`
+means `None`. EOF between calls succeeds. A missing length, a malformed
+decimal or a length outside 0 through 65535 stops the program with status 4.
+
+Replace the body with
 `{ Some(convert<u8>(length)) }` and run the checks again. Each reports
 `conversion-range` at the conversion for a length above 255.
 
@@ -806,7 +821,8 @@ Read the diagnostic `code` to decide what to do next:
 - `contract-insufficient`: the bodies are safe, but the caller needs a
   stronger guarantee. Review the callee contracts.
 - `incomplete`: the stage could not confirm a violation or finish the proof.
-  Check the solver and its time limit. No input is confirmed.
+  The message distinguishes `unknown`, a timeout, a missing or failed solver,
+  an unexpected reply and a failed replay. No input is confirmed.
 
 Add `--recheck edited.gilt` to check a second revision against the same
 reviewed baseline. The stage reuses identical solver queries only within

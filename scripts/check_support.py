@@ -137,8 +137,12 @@ def type_rejection(compiler, status, scalar, error):
     if (error["start"], error["end"]) != (start, start + len(scalar)):
         return False
     if compiler == "production":
-        return (status == 1 and error.get("code") == "syntax"
-                and error["message"] == "expected `u8`, `u16`, `u64`, or `bool`")
+        if scalar == "string":
+            return (status == 1 and error.get("code") == "unsupported"
+                    and error["message"] == "symbolic verification does not support `string`")
+        return (scalar in ("f32", "f64") and status == 1 and error.get("code") == "syntax"
+                and error["message"] ==
+                "expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, or `bool`")
     return (status == 2 and "code" not in error and error["message"] == "invalid parameter type"
             and error["expression"] == scalar)
 
@@ -150,7 +154,8 @@ def source_cases(compiler, tool):
         yield case(compiler, command, "u8", outcome, **result)
     for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
                    "f32", "f64", "string"):
-        supported = scalar in ("bool", "u8", "u64") or (compiler == "production" and scalar == "u16")
+        supported = scalar in ("bool", "u8", "u64") or (
+            compiler == "production" and scalar in ("u16", "u32", "i8", "i16", "i32", "i64"))
         source = IDENTITY.replace("u8", scalar)
         with tempfile.TemporaryDirectory() as work:
             Path(work, "probe.gilt").write_text(source)
@@ -253,10 +258,11 @@ def build_flags(route):
     return flags, route
 
 
-def execute(out, route, runtime):
+def execute(out, route, runtime, scalar="u8"):
     if route.startswith("native exe"):
-        result = run(out, "./program", data="" if runtime else "0 0\n0 255\n")
-        expected = "73\n" if runtime else "0\n255\n"
+        maximum = 65535 if scalar == "u16" else 255
+        result = run(out, "./program", data="" if runtime else f"0 0\n0 {maximum}\n")
+        expected = "73\n" if runtime else f"0\n{maximum}\n"
     elif route == "native sharedlib c":
         result = run(out, sys.executable, "-c", """
 import ctypes as c
@@ -286,8 +292,7 @@ for value in (0, 255):
     return "passed" if result.returncode == 0 and result.stdout == expected else "failed"
 
 
-def publish(compiler, tool, route, runtime=False):
-    scalar = "u8"
+def publish(compiler, tool, route, runtime=False, scalar="u8"):
     if route in ALL:
         command = f"{BUILD} --target {route} --out release"
         outputs = INSTALLED_ALL[route] if compiler == "installed" else ALL[route]
@@ -312,7 +317,7 @@ def publish(compiler, tool, route, runtime=False):
             source = "program { print(73); }\n" if scalar == "u64" else RUNTIME_IDENTITY
             (root / "probe.gilt").write_text(source)
         else:
-            inputs(root)
+            inputs(root, scalar)
         result = run(root, tool, *command.split())
         row.update(exit=result.returncode, stderr=result.stderr)
         if result.returncode:
@@ -331,7 +336,7 @@ def publish(compiler, tool, route, runtime=False):
                                    runtime, route in ALL)
                 if not (out / checked["path"]).stat().st_size:
                     raise ValueError(f"empty artifact: {checked['path']}")
-                checked["execution"] = execute(out, resolved, runtime)
+                checked["execution"] = execute(out, resolved, runtime, scalar)
                 yield row | checked | {"matches": checked["execution"] != "failed"}
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
             yield row | {"error": str(error)}
@@ -370,8 +375,10 @@ def matrix(compiler, tool):
             yield rejected(compiler, tool, f"--emit {emit}", "expected --out OUTPUT", runtime=True)
     mixed = "--target web --target wasm"
     if compiler == "production":
-        for target in ("native", "web", "wasm"):
-            yield rejected(compiler, tool, f"--target {target}",
+        yield from publish(compiler, tool, "native exe c", scalar="u16")
+        for flags in ("--target web", "--target wasm", "--target native --target web",
+                      "--target native --backend llvm", "--target native --backend direct"):
+            yield rejected(compiler, tool, flags,
                            "code generation does not support `u16`", scalar="u16")
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
         conflict = "build output must be a new directory"
