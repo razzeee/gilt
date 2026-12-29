@@ -327,6 +327,98 @@ fn inventory_reports_every_entry_after_each_request() {
 }
 
 #[test]
+fn map_orders_exact_keys_by_unicode_scalar() {
+    let output = run(include_str!("../examples/inventory-labels.gilt"), &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        "e: 1\ne\0z: 2\ne\u{301}: 3\né: 4\n\u{e000}: 5\n😀: 6\n".as_bytes()
+    );
+}
+
+#[test]
+fn string_map_edits_match_complete_decoded_keys() {
+    let output = run(
+        r#"program {
+            record Item { label: string, count: u8 }
+            budget(63);
+            map<Item> stock[4] by label {
+                insert(stock, Item { label: "a\0b", count: 7 }) {} else { return; }
+                insert(stock, Item { label: "a\0a", count: 0 }) {} else { return; }
+                insert(stock, Item { label: "", count: 2 }) {} else { return; }
+                insert(stock, Item { label: "a\u{0}a", count: 9 }) { return; } else {}
+                lookup(stock, "a") as item { return; } else {}
+                lookup(stock, stock[1].label) as item { print(item.count); } else { return; }
+                replace(stock, Item { label: "a\0b", count: 4 }) as old {
+                    print(old.count);
+                    remove(stock, old.label) as removed {
+                        print(removed.count);
+                        print(removed.label);
+                    } else { return; }
+                } else { return; }
+                lookup(stock, "a\0b") as item { return; } else {}
+                print(stock[0].label);
+                print(stock[1].label);
+            }
+        }"#,
+        &[],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"0\n7\n4\na\0b\n\na\0a\n");
+}
+
+#[test]
+fn rejected_map_keys_point_to_the_wrong_type_or_value() {
+    for (ty, body, token, message) in [
+        ("f32", "", "f32", "map key"),
+        ("f64", "", "f64", "map key"),
+        (
+            "string",
+            "lookup(m, 42) as x {} else {}",
+            "42",
+            "string key",
+        ),
+        (
+            "string",
+            "remove(m, 17) as x {} else {}",
+            "17",
+            "string key",
+        ),
+        (
+            "string",
+            "insert(m, Item { label: 3 }) {} else {}",
+            "3",
+            "string key",
+        ),
+        (
+            "u64",
+            r#"lookup(m, "x") as x {} else {}"#,
+            r#""x""#,
+            "integer",
+        ),
+        ("string", "let n = m[0].label;", "label", "integer"),
+    ] {
+        let source = format!(
+            "program {{ record Item {{ label: {ty} }} budget(8);
+             map<Item> m[1] by label {{ {body} }} }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(error.start, source.rfind(token).unwrap(), "{error:?}");
+        assert_eq!(&source[error.start..error.end], token);
+        assert!(error.message.contains(message), "{error:?}");
+    }
+}
+
+#[test]
+fn string_fields_require_selection_as_the_map_key() {
+    let source = "program { record Item { label: string, count: u8 }
+        budget(9); map<Item> stock[1] by count {} }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(&source[error.start..error.end], "count");
+    assert!(error.message.contains("label"), "{error:?}");
+}
+
+#[test]
 fn map_example_orders_keys_numerically() {
     let output = run(include_str!("../examples/inventory-map.gilt"), &[]);
     assert!(output.status.success(), "{output:?}");

@@ -190,6 +190,68 @@ fn modular_cache_reuses_callers_but_never_reuses_dependency_trust() {
 
 #[test]
 #[ignore = "requires Z3; CI runs with --include-ignored"]
+fn modular_integer_edits_reclassify_cached_caller_failures() {
+    let original = "fn value()->i16 ensures true; { 7 }
+        fn read()->i32 { convert<i32>(convert<i16>(value())) }";
+    let protected =
+        serde_json::to_string(&baseline::snapshot(&syntax::parse(original).unwrap())).unwrap();
+    let solver = symbolic::solver_path();
+    let mut session = Verifier::modular(&solver);
+    let mut check = |source: &str, status, code: Option<&str>| {
+        let run = session.prove(source, Some(&protected));
+        let fresh = Verifier::modular(&solver).prove(source, Some(&protected));
+        let report = &run.report;
+        assert_eq!(report.status, status, "{report:?}");
+        assert_eq!(report.source_sha256, baseline::hash(source));
+        assert_eq!(report.diagnostics.first().map(|d| d.code.as_str()), code);
+        assert_eq!(run.queries, fresh.queries);
+        let evidence = |report: &symbolic::ProofReport| {
+            let mut value = serde_json::to_value(report).unwrap();
+            for key in ["elapsed_ms", "cache_hits", "solver_queries"] {
+                value.as_object_mut().unwrap().remove(key);
+            }
+            value
+        };
+        assert_eq!(evidence(report), evidence(&fresh.report));
+        run
+    };
+    let initial = check(original, "passed", None);
+    for ty in ["u16", "i32"] {
+        let changed = original.replacen("i16", ty, 1);
+        let rejected = check(&changed, "failed", Some("contract-changed"));
+        assert!(rejected.queries.is_empty());
+        assert_eq!(rejected.report.cache_hits, 0);
+    }
+    for (target, invalid) in [("u16", "-1"), ("i8", "128")] {
+        let narrowed = original.replace("convert<i16>", &format!("convert<{target}>"));
+        let weak = check(&narrowed, "failed", Some("contract-insufficient"));
+        let caller = "read.violation.smt2";
+        assert_ne!(initial.queries[caller], weak.queries[caller]);
+        assert_eq!(
+            weak.report.functions[1]
+                .concrete_counterexample_query
+                .as_deref(),
+            Some("unsat")
+        );
+        let faulty = narrowed.replace("{ 7 }", &format!("{{ {invalid} }}"));
+        let failure = check(&faulty, "failed", Some("conversion-range"));
+        assert_eq!(weak.queries[caller], failure.queries[caller]);
+        assert!(failure.report.cache_hits > 0);
+        assert!(failure.report.functions[1].counterexample_replayed);
+        let d = &failure.report.diagnostics[0];
+        assert_eq!(
+            &faulty[d.start..d.end],
+            format!("convert<{target}>(value())")
+        );
+        assert!(d.message.contains(invalid));
+        let restored = check(original, "passed", None);
+        assert_eq!(restored.report.solver_queries, 0);
+        assert_eq!(restored.queries, initial.queries);
+    }
+}
+
+#[test]
+#[ignore = "requires Z3; CI runs with --include-ignored"]
 fn modular_atomic_changes_preserve_protected_interfaces() {
     let source = "fn leaf(x: u64) -> u64 ensures result == x; { x } fn caller(x: u64) -> u64 ensures result == x; { leaf(x) }";
     let protected =

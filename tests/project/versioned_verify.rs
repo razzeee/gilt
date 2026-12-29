@@ -27,6 +27,81 @@ fn reviewed_program(source: &str, examples: &str) -> tempfile::TempDir {
 }
 
 #[test]
+#[ignore = "requires Z3"]
+fn reviewed_integer_edits_preserve_the_original_examples_and_contracts() {
+    let d = reviewed_program(
+        "enum Label { Signed(i16), Unsigned(u16) }
+         fn label()->Label {Signed(7)}
+         fn read(x:i16)->i16 ensures result == convert<i32>(x); {x}
+         fn packet()->Result<i16,u16> {Ok(7)}
+         test zero {read(0)==0}",
+        "test seven {read(7)==7}",
+    );
+    let dir = d.path();
+    let path = dir.join("src/main.gilt");
+    let original = fs::read_to_string(&path).unwrap();
+    let trusted = || {
+        ["gilt.json", "contracts.json", "expected.gilt"]
+            .map(|file| fs::read(dir.join(file)).unwrap())
+    };
+    let saved = trusted();
+    let clean = json(dir, VERIFY, 0);
+    assert_stream(dir, VERIFY, 0, &clean);
+    for (before, after) in [
+        ("x: i16) -> i16", "x: int16) -> int16"),
+        ("x: i16) -> i16", "x: u16) -> u16"),
+        ("x: i16) -> i16", "x: i8) -> i8"),
+        ("convert<i32>", "convert<i64>"),
+        ("i16, u16", "u16, i16"),
+        ("Signed(i16), Unsigned(u16)", "Unsigned(u16), Signed(i16)"),
+    ] {
+        let candidate = original.replace(before, after);
+        fs::write(&path, &candidate).unwrap();
+        let report = json(dir, VERIFY, 1);
+        assert_stream(dir, VERIFY, 1, &report);
+        let rows = report["results"].as_array().unwrap();
+        let has = |phase: &str, status: &str| {
+            rows.iter()
+                .any(|r| r["phase"] == phase && r["status"] == status)
+        };
+        assert!(
+            rows.iter()
+                .any(|r| r["id"] == "expected.gilt::seven" && r["status"] == "passed")
+        );
+        let alias = after == "x: int16) -> int16";
+        assert!(has("baseline", if alias { "passed" } else { "failed" }));
+        assert!(has("proof", if alias { "passed" } else { "blocked" }));
+        let error = &rows.iter().find(|r| r["status"] == "error").unwrap()["diagnostic"];
+        assert_eq!(
+            error["code"],
+            if alias {
+                "format-type"
+            } else {
+                "contract-changed"
+            }
+        );
+        let start = error["start"].as_u64().unwrap() as usize;
+        let end = error["end"].as_u64().unwrap() as usize;
+        if alias {
+            assert_eq!(&candidate[start..end], "int16");
+        } else if before.starts_with("Signed") {
+            assert_eq!(&candidate[start..end], "Label");
+            assert!(
+                error["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("tag 0: expected `Signed(i16)`, found `Unsigned(u16)`")
+            );
+        } else {
+            assert!(candidate[start..end].contains(after), "{error}");
+        }
+        assert_eq!(trusted(), saved);
+        fs::write(&path, &original).unwrap();
+        assert_eq!(json(dir, VERIFY, 0), clean);
+    }
+}
+
+#[test]
 fn integer_aliases_pass_review_but_require_short_formatted_names() {
     let d = reviewed_program(
         "fn echo(x:u8)->u8 ensures result == x; {x} test zero {echo(0) == 0}",

@@ -18,13 +18,19 @@ enum Expr {
     Var(String),
     Index(String, Box<Expr>, usize),
     BufferIndex(String, Box<Expr>),
-    ListField(String, Box<Expr>, usize, usize, usize),
+    ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
     Offset(Box<Expr>, String),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
     Json(String),
+}
+
+impl Expr {
+    fn is_string_key(&self) -> bool {
+        matches!(self, Self::ListField(.., lists::Field::String))
+    }
 }
 
 impl Display for Expr {
@@ -40,13 +46,13 @@ impl Display for Expr {
                     _ => write!(f, "v_{n}[checked({i},len_{n})]"),
                 },
             },
-            Self::ListField(n, i, stride, offset, width) => {
+            Self::ListField(n, i, stride, offset, kind) => {
                 write!(f, "list_field(v_{n},")?;
                 match &**i {
                     Self::Offset(..) => write!(f, "{i}")?,
                     _ => write!(f, "checked({i},len_{n})")?,
                 }
-                write!(f, "*{stride}+{offset},{width})")
+                write!(f, "*{stride}+{offset},{})", kind.width())
             }
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
             Self::Offset(i, name) => write!(f, "(start_{name}+checked({i},count_{name}))"),
@@ -261,6 +267,7 @@ struct Parser<'a> {
     budget: bool,
     buffers: Vec<String>,
     records: BTreeMap<String, lists::Record>,
+    string_keys: BTreeMap<String, usize>,
     lists: BTreeMap<String, lists::Collection>,
     snapshots: BTreeMap<String, String>,
     moved: BTreeMap<String, usize>,
@@ -522,6 +529,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         budget: false,
         buffers: Vec::new(),
         records: BTreeMap::new(),
+        string_keys: BTreeMap::new(),
         lists: BTreeMap::new(),
         snapshots: BTreeMap::new(),
         moved: BTreeMap::new(),
@@ -548,10 +556,19 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
     let http = body.streams.contains_key("http");
-    if http || p.uses_json || !p.helpers.is_empty() || p.tasks.used || p.list_io.is_some() {
+    if http
+        || p.uses_json
+        || !p.helpers.is_empty()
+        || p.tasks.used
+        || p.list_io.is_some()
+        || !p.string_keys.is_empty()
+    {
         let mut definitions = String::new();
         if http {
             definitions.push_str(include_str!("runtime/http.c"));
+        }
+        if !p.string_keys.is_empty() {
+            definitions += &lists::string_key_table(&p.string_keys);
         }
         if p.list_io.is_some() {
             runtime.insert_str(0, "#define GILT_LIST_IO\n");
@@ -699,6 +716,9 @@ impl Parser<'_> {
         if !self.peek().starts_with('"') {
             return Err(self.error("expected a string"));
         }
+        if !self.peek().is_ascii() {
+            return Err(self.error("expected a quoted ASCII string"));
+        }
         let s = self.peek().trim_matches('"').to_owned();
         self.i += 1;
         Ok(s)
@@ -771,7 +791,8 @@ impl Parser<'_> {
             code.push_str(&statement);
             code.push('\n');
         }
-        self.finish_scope(&mut code);
+        self.finish_scope(&mut code)?;
+        self.finish_payloads(&outer, &mut code);
         for name in self.buffers.drain(outer_buffers..).rev() {
             self.lists.remove(&name);
             self.moved.remove(&name);
@@ -805,6 +826,7 @@ impl Parser<'_> {
         self.enter_loop(at);
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
         let body = self.block()?;
         if self.reachable
@@ -820,6 +842,7 @@ impl Parser<'_> {
             ));
         }
         self.moved = moved;
+        self.tasks.live_payloads = live_payloads;
         for (name, view) in &mut self.views {
             if !self.reachable {
                 view.clone_from(&entry[name]);
@@ -848,6 +871,7 @@ impl Parser<'_> {
     ) -> Parsed<(Block, Option<Block>)> {
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let outer_branch = self.branch.replace(at);
         let reachable = self.reachable;
         if let Some(Binding::Buffer(name)) = binding {
@@ -869,6 +893,7 @@ impl Parser<'_> {
         let then_reachable = std::mem::replace(&mut self.reachable, reachable);
         let then_views = std::mem::replace(&mut self.views, entry);
         let then_moved = std::mem::replace(&mut self.moved, moved);
+        let then_live = std::mem::replace(&mut self.tasks.live_payloads, live_payloads);
         let no = if self.eat("else") {
             Some(self.block()?)
         } else {
@@ -876,9 +901,11 @@ impl Parser<'_> {
         };
         if !self.reachable {
             self.moved.clear();
+            self.tasks.live_payloads.clear();
         }
         if then_reachable {
             self.moved.extend(then_moved);
+            self.tasks.live_payloads.extend(then_live);
         }
         for (name, view) in &mut self.views {
             let other = &then_views[name];
@@ -1036,6 +1063,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "record" && !self.vars.contains_key(&op) {
             return self.record();
         }
+        if op == "enum" && !self.vars.contains_key(&op) {
+            return self.task_enum();
+        }
         if matches!(op.as_str(), "read_lists" | "write_lists")
             && self.tokens[self.i + 1].text == "("
         {
@@ -1087,6 +1117,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.captured.is_some() {
                 return Err(self.error("cannot return from parallel files"));
             }
+            self.check_drain(0, self.i)?;
             self.i += 2;
             self.reachable = false;
             for origin in self.views.values_mut().flat_map(|v| &mut v.origins) {
@@ -1096,6 +1127,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.in_scope() {
                 code += "while(task_scope) drain_tasks();";
             }
+            self.release_payloads(&mut code);
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
             }
@@ -1358,6 +1390,9 @@ Walk tree=walk({i}ULL);
             if let Some(element) = element {
                 return self.list(name, element, op == "map");
             }
+            if op == "let" && self.payload_constructor() {
+                return self.task_payload(name);
+            }
             if op == "let"
                 && self.peek() == "="
                 && self.tokens[self.i + 1].text == "move"
@@ -1567,11 +1602,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     Step::Text(text, output),
                 )
             } else {
-                let e = self.expr(1)?;
-                (
-                    format!("output_number(sink,{e},0);"),
-                    Step::Output(e, output),
-                )
+                let e = self.expression(1, true)?;
+                if e.is_string_key() {
+                    (format!("output_key(sink,{e});"), Step::Buffer)
+                } else {
+                    (
+                        format!("output_number(sink,{e},0);"),
+                        Step::Output(e, output),
+                    )
+                }
             };
             self.expect(")")?;
             if op == "print" {
@@ -1836,6 +1875,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let name = self.peek().to_owned();
+        if self.is_payload(&name) {
+            return Err(self.error("transfer a task value with move"));
+        }
         if let Some(module) = self.transfers.get(&name) {
             return Err(self.error(&format!("{module} outcomes are read-only")));
         }
@@ -1874,7 +1916,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         {
             self.expect(".")?;
             let record = &self.records[&element];
-            let &(offset, width) = record
+            let &(offset, kind) = record
                 .fields
                 .get(self.peek())
                 .ok_or_else(|| self.error(&format!("unknown field of `{element}`")))?;
@@ -1889,7 +1931,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 Box::new(index),
                 record.size,
                 offset,
-                width,
+                kind,
             ));
         }
         if buffer {
@@ -2233,9 +2275,21 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok(value)
     }
     fn expr(&mut self, min: u8) -> Parsed<Expr> {
+        self.expression(min, false)
+    }
+    fn expression(&mut self, min: u8, output: bool) -> Parsed<Expr> {
         self.enter()?;
         let start = self.i;
         let mut lhs = self.atom()?;
+        if lhs.is_string_key() && (!output || self.peek() != ")") {
+            let field = self.tokens[self.i - 1];
+            return Err(Diagnostic::new(
+                "runtime",
+                "expected an integer, found a string key",
+                field.start,
+                field.start + field.text.len(),
+            ));
+        }
         let mut count = 0;
         loop {
             let op = self.peek();
