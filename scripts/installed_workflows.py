@@ -730,6 +730,8 @@ def observe(tool, steps, role="installed", production=None):
             gate = isinstance(step, installed_gates.Required)
             try:
                 prepare(root, step, env)
+                if build and not gate and role == "installed" and step.command.startswith("build "):
+                    row["stage_sha256"] = installed_builds.stage_digest(Path(tool).parent)
                 if gate:
                     env["GILT_TRANSLATION_CHECKER"] = str(production)
                     env["GILT_REPLAY_PRODUCER_SHA256"] = step.producer

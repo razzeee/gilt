@@ -12,6 +12,7 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/pidfd.h>
+#include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -384,7 +385,8 @@ static int publish(const char *dest, int *files, char **names, int count) {
     return rc != 0;
 }
 
-static int stage_step(const char *root, char *line, int detail, char *program) {
+static int stage_step(const char *root, char *line, int detail, char *program,
+                      int interrupts, const sigset_t *original) {
     char *op = strtok(line, "|");
     char *path = strtok(NULL, "|");
     if (!op || !path) return 1;
@@ -410,6 +412,7 @@ static int stage_step(const char *root, char *line, int detail, char *program) {
         pid_t pid = fork();
         if (pid < 0) return 1;
         if (!pid) {
+            if (setpgid(0, 0) || sigprocmask(SIG_SETMASK, original, NULL)) _exit(126);
             if (strcmp(path, "-") && !freopen(path, "w", stdout)) _exit(126);
             close_range(3, UINT_MAX, 0);
             if (args[0] == program) execv(program, args);
@@ -417,8 +420,29 @@ static int stage_step(const char *root, char *line, int detail, char *program) {
             perror(args[0]);
             _exit(127);
         }
+        struct pollfd events[] = {{pidfd_open(pid, 0), POLLIN, 0}, {interrupts, POLLIN, 0}};
+        int stopped = events[0].fd < 0 || poll(events, 2, -1) < 0 || events[1].revents;
+        if (stopped) {
+            kill(pid, SIGKILL);
+            kill(-pid, SIGKILL);
+        }
+        if (events[0].fd >= 0) close(events[0].fd);
         int status;
-        if (waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status)) return 0;
+        if (waitpid(pid, &status, 0) != pid || stopped) return 1;
+        if (WIFEXITED(status) && !WEXITSTATUS(status)) return 0;
+        if (!strcmp(path, "answers")) {
+            FILE *answers = fopen(path, "r");
+            if (answers) {
+                char row[256];
+                while (fgets(row, sizeof row, answers)) {
+                    if (!strncmp(row, "failed ", 7)) {
+                        fclose(answers);
+                        return dprintf(detail, "scanner rule enumeration failed: %s", row) < 0 ? 1 : 4;
+                    }
+                }
+                fclose(answers);
+            }
+        }
         if (dprintf(detail, "%s %s\n", args[0], args[1] ? args[1] : "") < 0) return 1;
         return 4;
     }
@@ -475,14 +499,22 @@ static int stage(const char *root, const char *dest, int request, int detail, co
     if (snprintf(tmp, sizeof tmp, "%.*s.gilt.XXXXXX", prefix, dest) >= (int)sizeof tmp) return 1;
     int cwd = open(".", O_DIRECTORY | O_RDONLY);
     if (cwd < 0) return 1;
+    sigset_t signals, original;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGTERM);
+    sigaddset(&signals, SIGHUP);
+    if (sigprocmask(SIG_BLOCK, &signals, &original)) { close(cwd); return 1; }
+    struct pollfd interrupts = {signalfd(-1, &signals, SFD_CLOEXEC), POLLIN, 0};
     mode_t mask = umask(0077);
     int rc = 1;
-    if (mkdtemp(tmp)) {
+    if (interrupts.fd >= 0 && mkdtemp(tmp)) {
         if (!chdir(tmp)) {
             FILE *steps = fdopen(dup(request), "r");
             if (steps && !mkdir("out", 0700)) {
                 char line[512];
                 while (fgets(line, sizeof line, steps)) {
+                    if (poll(&interrupts, 1, 0)) break;
                     if (!strchr(line, '\n')) break;
                     line[strcspn(line, "\n")] = 0;
                     if (!strcmp(line, "publish")) {
@@ -490,7 +522,8 @@ static int stage(const char *root, const char *dest, int request, int detail, co
                         else if (errno == EEXIST) rc = 2;
                         break;
                     }
-                    int error = stage_step(root, line, detail, program ? resolved : NULL);
+                    int error = stage_step(root, line, detail, program ? resolved : NULL,
+                                           interrupts.fd, &original);
                     if (error) { rc = error; break; }
                 }
             }
@@ -501,6 +534,8 @@ static int stage(const char *root, const char *dest, int request, int detail, co
     }
     umask(mask);
     close(cwd);
+    if (interrupts.fd >= 0) close(interrupts.fd);
+    sigprocmask(SIG_SETMASK, &original, NULL);
     return rc;
 }
 
@@ -551,7 +586,11 @@ static int run(const char *root, char **args, int output, unsigned seconds, long
     if (!pid) {
         if (dup2(output, STDOUT_FILENO) < 0) _exit(126);
         alarm(seconds);
-        if (!strcmp(args[0], "sha256sum")) {
+        if (!strcmp(args[0], "/usr/bin/sha256sum")) {
+            if (chdir(root)) _exit(126);
+            execv(args[0], args);
+            perror(args[0]);
+        } else if (!strcmp(args[0], "sha256sum")) {
             execvp(args[0], args);
             perror(args[0]);
         } else {
@@ -1040,11 +1079,11 @@ int main(int argc, char **argv) {
             unsigned seconds;
             if (sscanf(line, "run %31s %d %u %n", state, &slot, &seconds, &offset) != 3 ||
                 slot < 1 || slot >= buffers) fail("invalid process request");
-            char *args[16] = {0};
+            char *args[24] = {0};
             char literal[256];
             int i = 0;
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
-                if (i == 15) fail("too many tool arguments");
+                if (i == 23) fail("too many tool arguments");
                 if (!strcmp(s, "@")) {
                     ssize_t len = read(request, literal, sizeof literal);
                     if (len < 0 || len >= (ssize_t)sizeof literal) fail("invalid literal");

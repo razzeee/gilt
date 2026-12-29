@@ -216,11 +216,16 @@ program {
     }
     if arg_is(1,"passed") {
         if ok {
-            if recheck && edited == 0 { print("store edit 32"); print(1); }
+            if recheck && edited == 0 {
+                write("run original 34 0 response passed "); write(count-tests); write(" 1 "); write(hits); write(" "); print(json);
+            }
             else {
                 write("run success 4 0 response passed "); write(count-tests); write(" 1 "); write(hits); write(" "); print(json);
             }
         } else { failure = 1; }
+    }
+    if arg_is(1,"original") {
+        if ok { print("store edit 32"); print(1); } else { failure = 1; }
     }
     if arg_is(1,"edit") { print("dispatch driver edited"); }
     if issue { print("store issue 25"); print(issue); }
@@ -289,7 +294,16 @@ program {
     }
     if arg_is(1,"failed") || arg_is(1,"success") {
         if ok {
-            if arg_is(1,"success") { print("exit 0"); }
+            if arg_is(1,"success") {
+                print("exit 0");
+                if edited && json == 0 {
+                    lines(40) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                }
+            }
             else { if json { print("report 2"); } else { print("exit 2"); } }
             lines(7) {
                 let i = 0;

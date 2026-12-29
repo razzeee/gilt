@@ -979,27 +979,27 @@ directories for the compiler stages:
 
 ```sh
 bootstrap/gilt bootstrap first
-first/gilt rebuild second
-second/gilt prove examples/unions.gilt
+first/gilt-driver rebuild second
+second/gilt-driver prove examples/unions.gilt
 ```
 
 The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
-Set your editor's language server command to `second/gilt lsp` with
+Set your editor's language server command to `second/gilt-driver lsp` with
 an absolute path to the executable. Open a buffer with
 `fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server
 reports the missing expression and clears the diagnostic on the next
 full-document update. Add `fn read()->u8{answer()}` on the next line.
 Move `answer` below `read` without saving. Go to definition on `answer()`
 to check that the editor jumps to the new line. Format the document to
-apply the same changes as `second/gilt fmt`. The standalone server supports
+apply the same changes as `second/gilt-driver fmt`. The standalone server supports
 single-file pure functions, document symbols, and hover, definitions and
 references for functions and parameters. Use the Cargo compiler for
 `gilt/verify`.
 
-On GNU/Linux x86-64, rebuild without the shell driver:
+On GNU/Linux x86-64, rebuild without a C compiler:
 
 ```sh
 first/gilt-driver rebuild next --backend direct
@@ -1024,9 +1024,9 @@ fn packet(length: u16) -> u8
 
 ```sh
 cp reviewed.gilt packet.gilt
-second/gilt check packet.gilt
-second/gilt prove packet.gilt --baseline reviewed.gilt
-second/gilt build packet.gilt --baseline reviewed.gilt --backend direct --out packet-app
+second/gilt-driver check packet.gilt
+second/gilt-driver prove packet.gilt --baseline reviewed.gilt
+second/gilt-driver build packet.gilt --baseline reviewed.gilt --backend direct --out packet-app
 printf '0 255\n0 256\n0 65535\n' | packet-app/program
 ```
 
@@ -1040,15 +1040,15 @@ with the installed C backend:
 
 ```sh
 cp tests/fixtures/adjust.gilt adjust.gilt
-second/gilt check adjust.gilt
-second/gilt build adjust.gilt --baseline tests/fixtures/adjust.gilt --target native --backend c --out adjust-app
+second/gilt-driver check adjust.gilt
+second/gilt-driver build adjust.gilt --baseline tests/fixtures/adjust.gilt --target native --backend c --out adjust-app
 printf '0 -120 -8\n0 -120 -9\n0 127 1\n' | adjust-app/program
 ```
 
 `check` tries all 65,536 pairs. The program prints `-128`, `-120` and `127`.
 It keeps the original reading when the sum falls outside the signed byte
 range. Replace the first guard with `false` in `adjust.gilt` and run
-`second/gilt prove adjust.gilt --baseline tests/fixtures/adjust.gilt --json`.
+`second/gilt-driver prove adjust.gilt --baseline tests/fixtures/adjust.gilt --json`.
 The report points to `reading + delta` and gives a pair whose sum is below
 `-128`.
 
@@ -1057,9 +1057,9 @@ copy you edit:
 
 ```sh
 cp tests/fixtures/label-slice.gilt candidate.gilt
-second/gilt prove candidate.gilt --baseline tests/fixtures/label-slice.gilt --json
-second/gilt samples candidate.gilt
-second/gilt build candidate.gilt --baseline tests/fixtures/label-slice.gilt --target native --out labels
+second/gilt-driver prove candidate.gilt --baseline tests/fixtures/label-slice.gilt --json
+second/gilt-driver samples candidate.gilt
+second/gilt-driver build candidate.gilt --baseline tests/fixtures/label-slice.gilt --target native --out labels
 ```
 
 The proof checks that every admitted slice has the requested scalar count
@@ -1105,8 +1105,8 @@ To try an edition 1 project, use a new directory:
 mkdir -p demo/src
 cp examples/transfer.proof demo/src/
 printf '%s\n' '{"edition":1,"sources":["src"],"verify":{"contracts":"contracts.json","proof":"required"}}' > demo/gilt.json
-(cd demo/src && ../../second/gilt check --jsonl)
-second/gilt check demo/src/transfer.proof --edition 1
+(cd demo/src && ../../second/gilt-driver check --jsonl)
+second/gilt-driver check demo/src/transfer.proof --edition 1
 ```
 
 `check` searches for the nearest `gilt.json` up to and including the
@@ -1129,7 +1129,7 @@ Paths are relative to the manifest.
 printf '%s\n' 'fn id(x:u8)->u8 { x }' > demo/id.gilt
 printf '%s\n' 'fn use_id(x:u8)->u8 { id(x) }' > demo/main.gilt
 printf '%s\n' '[{"file":"id.gilt"},{"file":"main.gilt","imports":[0]}]' > demo/modules.json
-printf '%s\n' '[0]' | second/gilt workspace demo/modules.json
+printf '%s\n' '[0]' | second/gilt-driver workspace demo/modules.json
 ```
 
 The first reply reports `checked: 2`. The second reports `checked: 1`
@@ -1147,7 +1147,7 @@ baseline for the edited file. For the `id` example above, save its original
 contract before trying a different body:
 
 ```sh
-second/gilt baseline demo/id.gilt --out demo/id.json
+second/gilt-driver baseline demo/id.gilt --out demo/id.json
 sha=$(sha256sum demo/id.gilt | cut -d' ' -f1)
 second/gilt-driver preview demo/id.gilt --function id --baseline demo/id.json \
   --expect "$sha" --workspace demo/modules.json --body 'x + 1' --json
@@ -1162,16 +1162,16 @@ The installed preview does not accept `--prove`.
 Run named tests without Node or Z3:
 
 ```sh
-second/gilt test demo --list
-second/gilt test demo --filter transfer --json
-second/gilt test demo --exact src/transfer.proof::permitted_transfer --jsonl
+second/gilt-driver test demo --list
+second/gilt-driver test demo --filter transfer --json
+second/gilt-driver test demo --exact src/transfer.proof::permitted_transfer --jsonl
 ```
 
 `--filter` matches a substring of the project-relative `path::name`.
 `--exact` requires the full ID. The selection counts describe candidate
 tests and include retried trusted failures with `--failed`.
 A filtered pass covers only the selected tests. Add `--show-output`
-to see each passing expression. `second/gilt test demo --failed` retries
+to see each passing expression. `second/gilt-driver test demo --failed` retries
 failures from the last completed run. Listing leaves `.gilt/failed.json`
 unchanged. A missing retry ID fails the run. Reserve `.gilt/failed.json`
 for retry state. Tests refuse to overwrite a reviewed input or a retry
@@ -1189,7 +1189,7 @@ its project-relative source name:
 
 ```sh
 { printf '{"src/transfer.proof":'; cat examples/transfer.contracts.json; printf '}\n'; } > demo/contracts.json
-second/gilt verify demo --jsonl
+second/gilt-driver verify demo --jsonl
 ```
 
 Require `scope` set to `project` and a final `summary` with exit 0.
@@ -1199,7 +1199,7 @@ the contract map. `verify.denyWarnings` makes lint warnings fail the run.
 A file or subdirectory selects only listed sources under that path.
 `scope` then reads `selection`. Test filters are invalid for `verify`.
 
-If Git tracks the reviewed demo, run `second/gilt verify demo --trusted-ref HEAD`
+If Git tracks the reviewed demo, run `second/gilt-driver verify demo --trusted-ref HEAD`
 to detect local edits to `gilt.json`, the contract map and any trusted example
 files. For a candidate commit, replace `HEAD` with the reviewed commit ID.
 The `trusted-tree` result identifies the tree used for the comparison.
@@ -1208,7 +1208,7 @@ Only `--trusted-ref` requires Git.
 On Linux x86-64, build the reviewed demo with the installed stage:
 
 ```sh
-(cd demo && ../second/gilt build --source src/transfer.proof --backend direct --out app --json)
+(cd demo && ../second/gilt-driver build --source src/transfer.proof --backend direct --out app --json)
 printf '0 100 20 30 1\n' | demo/app/program
 ```
 
@@ -1226,18 +1226,18 @@ the path and SHA-256 digest of every verified source, the manifest, the
 contract map and the trusted example files. If verification fails,
 `--json` prints the verification report and the stage publishes nothing.
 
-Run `second/gilt build --list-targets` to check the installed tools.
-Standalone builds use Z3, `sha256sum`, `cat`, `cmp`, `cp`,
-`dirname`, `mkdir`, `mktemp`, `mv`, `rm`, `timeout` and `wc`. The C
-bootstrap also needs `sed`. Native builds default to GCC. On Linux
-x86-64, `--backend direct` uses `uname` and `chmod` and needs no C compiler.
-Web builds use Node. Wasm builds use Clang and `wasm-ld`.
+Run `second/gilt-driver build --list-targets` to check the installed tools.
+The checkout and archive seed use a POSIX shell, GNU coreutils and `cmp`.
+C bootstraps and C rebuilds need GNU sed, `CC` or GCC, an assembler and
+a linker. Set `GILT_Z3` if `z3` is outside `PATH`. Trusted Git references
+require Git. On Linux x86-64, `--backend direct` needs no C compiler.
+Web builds use Node. Wasm builds use Clang, `wasm-ld` and Node.
 
 Standalone `prove` inlines calls by default. To check that callers rely
 only on published contracts, run:
 
 ```sh
-second/gilt prove examples/transfer.proof --modular \
+second/gilt-driver prove examples/transfer.proof --modular \
   --baseline examples/transfer.contracts.json --json
 ```
 
@@ -1265,7 +1265,7 @@ proof obligations and `cache_hits` counts the answers it reused.
 To see an inline counterexample, run:
 
 ```sh
-second/gilt prove examples/broken.proof --json
+second/gilt-driver prove examples/broken.proof --json
 ```
 
 The command exits with status 2. The diagnostic identifies `increment`
@@ -1278,7 +1278,7 @@ excluded. On success, `prove --json` reports the solver check count and
 even when a missing tool or invalid option leaves stdout empty.
 
 ```sh
-second/gilt build examples/recovery.proof --baseline examples/recovery.contracts.json \
+second/gilt-driver build examples/recovery.proof --baseline examples/recovery.contracts.json \
   --target all --emit module --out modules
 ```
 
@@ -1286,16 +1286,16 @@ This builds the JavaScript and Wasm modules. Omit `--emit module` to
 include the native executable. Choose a new directory for each build.
 The compiler publishes it only after every selected target succeeds.
 
-On Linux x86-64, an installed stage can rebuild all ten compiler tools
+On Linux x86-64, an installed stage can rebuild its compiler tools
 without GCC, an assembler, a linker, Rust or Python:
 
 ```sh
-first/gilt rebuild installed --backend direct
+first/gilt-driver rebuild installed --backend direct
 mv installed relocated
-relocated/gilt rebuild direct-stage --backend direct
-direct-stage/gilt rebuild direct-next --backend direct
+relocated/gilt-driver rebuild direct-stage --backend direct
+direct-stage/gilt-driver rebuild direct-next --backend direct
 diff -qr direct-stage direct-next
-direct-next/gilt prove examples/unions.gilt
+direct-next/gilt-driver prove examples/unions.gilt
 ```
 
 Each rebuild runs the new scanner, enumerates the scanner rules and proves
@@ -1774,7 +1774,7 @@ checks the decrease and reuses the stack frame.
 
 ```sh
 cp examples/tail.gilt swap.gilt
-second/gilt build swap.gilt --baseline examples/tail.gilt --backend direct --out swap
+second/gilt-driver build swap.gilt --baseline examples/tail.gilt --backend direct --out swap
 printf '0 1000000 10 20\n0 1000001 10 20\n' | (ulimit -s 256 && exec swap/program)
 ```
 
@@ -1784,13 +1784,13 @@ The even count returns `10` and the odd count returns `20` on a 256 KiB stack.
 
 On Linux x86-64, start with the installed stage at `second` and the two
 reviewed files under `examples`. Use a new output directory. This workflow
-needs `/bin/sh`, Z3 and the [standalone build utilities](#build-a-standalone-compiler).
+needs Z3 and `/usr/bin/sha256sum`.
 It needs no Rust, Cargo, Python, Node or external native build tools.
 
 ```sh
-second/gilt prove examples/transfer.proof --baseline examples/transfer.contracts.json
-second/gilt samples examples/transfer.proof
-second/gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json
+second/gilt-driver samples examples/transfer.proof
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json \
   --backend direct --out direct-transfer
 printf '0 100 20 30 1\n1 100 20 30 1\n2 100 20 30 1\n3 100 20 30 1\n' | direct-transfer/program
 ```
@@ -1800,12 +1800,11 @@ by index, followed by the sender balance, recipient balance, amount and
 authorization flag. Expect `1`, `70`, `50` and `1` on separate lines.
 Set the flag to `0` to deny the transfer and keep both balances unchanged.
 
-To run just the seven named examples without a shell or Z3, use
-`second/gilt-driver samples examples/transfer.proof`. Expect
+The `samples` command runs the seven named examples without Z3. Expect
 `examples passed: 7`. A failed example exits with status 1 and reports
 the test name and byte range.
 
-To prove the file without a shell, put `z3` on `PATH` or set `GILT_Z3`
+To prove the file, put `z3` on `PATH` or set `GILT_Z3`
 to its executable, then run:
 
 ```sh
@@ -1827,9 +1826,8 @@ JSON reports use `/usr/bin/sha256sum` to hash the source, the optional
 baseline and each SMT batch sent to Z3. `solver_queries` counts function
 proof queries and model requests. `solver_checks` on success also counts
 named examples. The first command checks four functions and seven examples.
-Use `second/gilt prove` for `--modular`.
 
-To build and run a native C executable without the shell driver:
+To build and run a native C executable:
 
 ```sh
 second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --out app --json
@@ -1946,8 +1944,7 @@ The second command leaves the file untouched. It exits silently with status
 needs formatting. The standalone formatter rejects comments and symbolic
 links.
 
-To create a project and check it from a subdirectory without the shell
-driver, run:
+To create a project and check it from a subdirectory, run:
 
 ```sh
 second/gilt-driver init demo
@@ -1977,7 +1974,7 @@ before preconditions. A larger domain or a tagged input gives an
 Run the same exhaustive check and the file's named examples together:
 
 ```sh
-second/gilt test demo/src/main.gilt --json
+second/gilt-driver test demo/src/main.gilt --json
 second/gilt-driver test demo/src/main.gilt --json
 ```
 
@@ -1986,7 +1983,7 @@ They skip the separate trusted examples. A passing test cannot clear a
 failed or inconclusive function result. Adding a selector or `--jsonl`
 switches to project examples without exhaustive verification.
 
-Run named examples in the same project without the shell driver:
+Run named examples in the same project:
 
 ```sh
 second/gilt-driver test demo --list
@@ -2026,10 +2023,8 @@ leaves any existing output intact. In `app/build.json`, check the `scope`
 and `source` rows in `verification.results`. `project_inputs` lists the
 SHA-256 digests of the manifest, contracts, trusted examples and sources
 that the driver read. Use `--trusted-ref REF` to pin the reviewed inputs.
-Project builds use the manifest contract map and reject `--baseline` and
-`--require-replay`.
-
-Use `second/gilt` for other commands.
+Project builds use the manifest contract map and reject `--baseline`.
+`--require-replay` requires a single project source.
 
 `prove` checks signatures and contracts against the JSON snapshot and asks
 Z3 to prove the source. `build` repeats that check. The four replies check
@@ -2120,9 +2115,9 @@ rebuilds need GCC. An installed Linux x86-64 stage can rebuild without
 GCC with `rebuild NEW_DIRECTORY --backend direct`.
 
 To move a stage to another Linux x86-64 host, copy the whole directory
-and preserve executable permissions. Run `second/gilt build --list-targets`
-at the destination. Both `build` and `runtime` look up `sha256sum` on
-the destination's `PATH`.
+and preserve executable permissions. Run `second/gilt-driver build --list-targets`
+at the destination. Both `build` and `runtime` use `/usr/bin/sha256sum`.
+`obligation` replay looks up `sha256sum` on `PATH`.
 
 Standalone `build` and `runtime` write `build.json` with the source,
 baseline and artifact digests. When present, `compiler_sha256` hashes the
@@ -2144,7 +2139,7 @@ executable. The destination needs no Rust toolchain.
 echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt
 cp reviewed.gilt single.gilt
 export GILT_TRANSLATION_CHECKER="$(command -v gilt)"
-second/gilt build single.gilt --baseline reviewed.gilt --backend direct \
+second/gilt-driver build single.gilt --baseline reviewed.gilt --backend direct \
   --require-translation-validation --translation-timeout-ms 10000 --out standalone-app
 ```
 
@@ -3350,7 +3345,7 @@ compiler without a C compiler, assembler or linker. Run these commands
 from the repository root with the installed stage at `stage`:
 
 ```sh
-stage/gilt runtime bootstrap/compiler.gilt --backend direct --out imperative
+stage/gilt-driver runtime bootstrap/compiler.gilt --backend direct --out imperative
 imperative/program bootstrap/compiler.gilt c > compiler.c
 cmp bootstrap/compiler.in compiler.c
 ```
@@ -3358,8 +3353,7 @@ cmp bootstrap/compiler.in compiler.c
 `cmp` exits with status 0 when the new compiler translates its own source
 to the exact bytes of the reviewed C seed. This checks one translation.
 This build retains runtime checks and skips source proofs.
-To use the installed driver without the shell, try the same program with
-both backends:
+Try the same program with both backends:
 
 ```sh
 printf '%s\n' 'program { let a[2]; a[1] = 42; print(a[arg(1)]); }' > lookup.gilt
@@ -3425,7 +3419,7 @@ the sum and exits with status 2:
 
 ```sh
 printf '%s\n' 'fn f()->bool ensures 1+2==3; {true} test sum {f()}' > sum.gilt
-GILT_ARITHMETIC_WORDS=1 second/gilt samples sum.gilt
+GILT_ARITHMETIC_WORDS=1 second/gilt-driver samples sum.gilt
 ```
 
 The GCC route for `runtime` fits 65,535

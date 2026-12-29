@@ -11,7 +11,7 @@ the cost of building an application and the cost of rebuilding its compiler.
 | --- | --- | --- |
 | Tokens and source spans | [Parser](../src/syntax.rs) consumes the generated scanner. | [Scanner](../bootstrap/scan.gilt) emits byte ranges and events. Follow the [regeneration checks](#bootstrap-checks). |
 | Pure expressions | [Engine](../src/engine.rs) validates types and interprets examples and finite domains. | [Pure compiler](../bootstrap/pure.gilt) parses and checks expressions for each output mode. |
-| Contracts and proofs | [Baselines](../src/baseline.rs) protect signatures and contracts. [Symbolic verification](../src/symbolic.rs) generates queries and replays counterexamples. | [Driver](../bootstrap/gilt) compares reviewed inputs and requires the expected solver answers. [SMT definitions](../bootstrap/scalar.smt2) encode safety and admission. |
+| Contracts and proofs | [Baselines](../src/baseline.rs) protect signatures and contracts. [Symbolic verification](../src/symbolic.rs) generates queries and replays counterexamples. | [Driver](../bootstrap/driver.gilt) compares reviewed inputs and requires the expected solver answers. [SMT definitions](../bootstrap/scalar.smt2) encode safety and admission. |
 | Application builds | [Build command](../src/build.rs) proves the source before emitting [C](../src/native.rs), [JavaScript](../src/web.rs) or [Wasm bytes](../src/wasm.rs). | The pure compiler emits C for GCC or Clang and `wasm-ld`. Both compilers use the [ELF emitter](../bootstrap/elf.gilt) for `--backend direct`. Node runs JavaScript examples. |
 | Imperative programs | [Runtime compiler](../src/runtime.rs) emits C. [Numeric verification](../src/runtime/proof.rs) is optional. | The [imperative compiler](../bootstrap/compiler.gilt) translates its own source and compiler tools to C. [Runtime lowering](../bootstrap/lower.gilt) generates optional Z3 proofs and keeps loop checks on both native backends. |
 
@@ -233,9 +233,9 @@ commands in the checkout with new output directories:
 
 ```sh
 bootstrap/gilt bootstrap first
-first/gilt rebuild second
+first/gilt-driver rebuild second
 diff -qr first second
-second/gilt prove examples/unions.gilt
+second/gilt-driver prove examples/unions.gilt
 ```
 
 GCC compiles the checked-in C seed. Each stage compiles the next one.
@@ -257,26 +257,26 @@ Bodies, contracts and examples can call functions
 declared later. Proofs follow dependency order. Entry indices and reviewed
 source comparisons follow declaration order. It supports scalar
 types, `Option`, `Result` and direct decreasing tail calls. `fmt` refuses
-files with comments. `second/gilt check` type-checks each source in the
-nearest edition 1 project. Use `second/gilt check examples/transfer.proof
---edition 1` for one file. Run `second/gilt test --list` in the project
+files with comments. `second/gilt-driver check` type-checks each source in the
+nearest edition 1 project. Use `second/gilt-driver check examples/transfer.proof
+--edition 1` for one file. Run `second/gilt-driver test --list` in the project
 to find test IDs, then pass an ID to `test --exact`. The installed stage
 also checks separate `verify.examples` files during project tests.
-With Z3, `second/gilt verify --jsonl` checks formatting, types, lint,
+With Z3, `second/gilt-driver verify --jsonl` checks formatting, types, lint,
 examples and function proofs against the reviewed contract map. Require
 project scope and a final summary with exit 0 for a full verification.
-From a project root, `second/gilt build --source src/main.gilt --out app`
+From a project root, `second/gilt-driver build --source src/main.gilt --out app`
 verifies the entire project and compiles the selected program with GCC.
 Use the exact project-relative source ID. Check the `source` and `scope`
 rows in `app/build.json` under `verification.results`.
 `project_inputs` lists the paths and SHA-256 digests of the manifest,
 contract map, trusted examples and all selected sources.
-Run `second/gilt prove examples/transfer.proof --modular` to prove callers
+Run `second/gilt-driver prove examples/transfer.proof --modular` to prove callers
 against callee contracts. Add `--recheck edited.gilt` for a second revision.
-Only those two revisions share cached queries. Use the Rust compiler for
-other project commands, editor commands and quantified loop invariants.
+Only those two revisions share cached queries. Human output reports both
+cache counts. `--json` reports the edited revision.
 
-On Linux x86-64 with GNU time, run `python3 scripts/check_proof_cache.py second/gilt`.
+On Linux x86-64 with GNU time, run `python3 scripts/check_proof_cache.py second/gilt-driver`.
 It checks the cold native build's source and baseline hashes, then compares
 modular proof reports and failure witnesses with clean runs. Each recheck
 includes the initial proof and the edit. The `clean` measurement covers the
@@ -295,11 +295,10 @@ between commands. Only source edits can exercise reuse within a command.
 Run the named examples without Node, Z3 or a native toolchain:
 
 ```sh
-second/gilt samples examples/transfer.proof
 second/gilt-driver samples examples/transfer.proof
 ```
 
-On GNU/Linux x86-64, rebuild without the installed shell driver:
+On GNU/Linux x86-64, compare the default and direct rebuild routes:
 
 ```sh
 first/gilt-driver rebuild next
@@ -319,7 +318,6 @@ it copies the launcher. With the previous installation in `old`, run:
 
 ```sh
 bootstrap/gilt bootstrap old/compiler bridge
-rm bridge/gilt
 bridge/gilt-driver rebuild next-c
 bridge/gilt-driver rebuild next-direct --backend direct
 ```
@@ -333,7 +331,7 @@ GILT_PREVIOUS_COMPILER="$PWD/old/compiler" \
 ```
 
 The first test passes the previous compiler to the installed `bootstrap`
-command with the shell launcher and local compiler removed. The second
+command with the local compiler removed. The second
 compares each stage's permissions with the intermediate stage
 under a caller umask of `000`. It also checks the scanner tables and runs
 the relocated second generation after removing its predecessors.
@@ -346,15 +344,14 @@ second/gilt-driver bootstrap from-seed
 second/gilt-driver bootstrap old/compiler from-previous
 ```
 
-`gilt-driver` runs `samples`, `baseline`, `prove`, `fmt`, `init` and project
-`check`, `test` and `verify` without the shell driver. `second/gilt-driver init demo` creates an
+`second/gilt-driver init demo` creates an
 edition 1 project. `second/gilt-driver check demo --jsonl` checks its source
 types. `second/gilt-driver test demo --exact src/main.gilt::seven` runs
 one candidate example and the project's trusted examples.
 `second/gilt-driver fmt examples/transfer.proof --check` exits with
 status 1 if the file needs formatting. Omit `--check` to rewrite it.
 Run `second/gilt-driver build --list-targets` to check tool availability.
-Native C builds use `CC` or GCC. Web builds need Node. Wasm builds need
+Native C builds use `CC` or GCC, an assembler and a linker. Web builds need Node. Wasm builds need
 Clang, `wasm-ld` and Node. `--trusted-ref` needs Git.
 Both rebuild routes compile
 [driver.gilt](../bootstrap/driver.gilt) with the existing compiler operations.
@@ -387,18 +384,18 @@ stage inherits the new launcher.
 
 `samples` executes the seven tests and checks contracts on the calls they
 make. A failed test reports its name and the byte range of its expression.
-`second/gilt check examples/transfer.proof --json` reports `inconclusive`
+`second/gilt-driver check examples/transfer.proof --json` reports `inconclusive`
 for the transfer functions. Their `u64` parameters exceed the limit of
 65,536 inputs per function. For `bool`, `u8`, `i8`, `u16` and `i16` parameters within that
 limit, `check` enumerates inputs before applying preconditions. It skips
-named examples. `second/gilt test examples/transfer.proof --json` runs
+named examples. `second/gilt-driver test examples/transfer.proof --json` runs
 the seven named examples too. Their success leaves the exhaustive result
 inconclusive and the command exits with status 1.
 
 With Node, Clang with Wasm multivalue support and `wasm-ld` installed:
 
 ```sh
-second/gilt build examples/recovery.proof --baseline examples/recovery.contracts.json --target all --out app
+second/gilt-driver build examples/recovery.proof --baseline examples/recovery.contracts.json --target all --out app
 ```
 
 `build` checks the reviewed contracts
