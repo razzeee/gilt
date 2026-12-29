@@ -208,7 +208,7 @@ program {
                 } else { if exhaustive {
                     print("store cleared 0");
                 } else {
-                    if ok { print("run decoded 1 0 baseline $0 decode manifest"); }
+                    if ok { print("assign root 25 2"); }
                     else {
                         if arg_is(2,"4") { print("run selected 4 0 project select $3 $8"); }
                         else { if arg_is(2,"2") { problem = 4; } else { problem = 8; } }
@@ -221,7 +221,10 @@ program {
                     let i = 0;
                     while i < ref_length { emit(ref[i]); i = i+1; }
                     print("^{tree}");
-                } else { print("run manifestText 1 0 project utf8 $0"); }
+                } else {
+                    if verify { print("run manifestText 1 0 project utf8 $0"); }
+                    else { print("run decoded 1 0 baseline $0 decode manifest"); }
+                }
             }
             if arg_is(1,"ref") { print("external resolved 10 26 10 - git --no-replace-objects -C $25 rev-parse --verify --end-of-options $16"); }
             if arg_is(1,"resolved") {
@@ -355,7 +358,7 @@ program {
             if arg_is(1,"parsed") && (test || verify) {
                 if ok { print("run mapped 15 0 baseline $1 examples"); } else { problem = 5; }
             }
-            if arg_is(1,"mapped") {
+            if arg_is(1,"mapped") || (arg_is(1,"parsed") && test == 0 && verify == 0) {
                 if ok { print("run policy 13 0 baseline $1 policy"); } else { problem = 5; }
             }
             if arg_is(1,"policy") && verify {
@@ -406,7 +409,7 @@ program {
                 } else { problem = 5; }
             }
             if arg_is(1,"protected") { print("extend savedManifest 21 0"); }
-            if (arg_is(1,"parsed") && test == 0 && verify == 0) || arg_is(1,"savedManifest") {
+            if (arg_is(1,"policy") && test == 0 && verify == 0) || arg_is(1,"savedManifest") {
                 if ok {
                     if arg(13) { print("run selected 4 0 project select $3 $8"); }
                     else { print("run paths 1 0 project paths $2"); }
@@ -417,7 +420,7 @@ program {
                 if ok { print("collect collected"); } else { problem = 6; }
             }
             if arg_is(1,"collected") {
-                if ok { print("run sourcesChecked 4 0 project legacy $3"); } else { problem = 6; }
+                if ok { print("run sourcesChecked 4 0 project discovered $3 $25 $13"); } else { problem = 6; }
             }
             if discovered { print("run selected 4 0 project select $3 $8"); }
             if arg_is(1,"selected") && test {

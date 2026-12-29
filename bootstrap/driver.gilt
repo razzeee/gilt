@@ -25,7 +25,7 @@ program {
     let ok = arg_is(2,"0");
     let format = arg_is(4,"fmt");
     let snapshot = arg_is(4,"baseline");
-    let check = arg_is(8,"--check");
+    let check = arg(3) > 3 && arg_is(42,"--check");
     let error = 0;
     if invalid {
         print("exit 2");
@@ -114,7 +114,7 @@ program {
             size = 0;
             lines(7) { while size < length { path[size] = byte(size); size = size+1; } }
         }
-        lines(11) {
+        lines(8) {
             let previous = index+38;
             let input = index == 2 || (build && arg_is(previous,"--source")) ||
                 (proving && arg_is(previous,"--recheck")) ||
@@ -126,7 +126,11 @@ program {
                 if suffix == 482956242790 {
                     legacy = 1;
                     size = 0;
-                    while size < length { path[size] = byte(size); size = size+1; }
+                    while size < length {
+                        path[size] = byte(size);
+                        if path[size] == 0 { path[size] = 10; }
+                        size = size+1;
+                    }
                 }
             }
             if arg_is(index+39,"--json") { structured = 1; }
@@ -222,7 +226,7 @@ program {
                             byte(length-2) == 111 && byte(length-1) == 110;
                     }
                 } else { if snapshot {
-                    if index == 3 && arg_is(8,"--out") { destination = 4; }
+                    if index == 3 && arg_is(42,"--out") { destination = 4; }
                     else { problem = 1; }
                 } else {
                     let option = index+39;

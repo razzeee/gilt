@@ -222,11 +222,29 @@ program {
             let handled = update;
             if update || (uri && query && formatted == 0 && indexed == 0) {
                 let legacy = 0;
-                if update && uri_finish >= uri+7 && decoded[uri_finish-6] == 46 {
+                if update {
                     let suffix = 0;
-                    let i = uri_finish-5;
-                    while i < uri_finish { suffix = suffix*256+decoded[i]; i = i+1; }
-                    legacy = suffix == 482956242790;
+                    let i = uri+1;
+                    while i < uri_finish && decoded[i] != 63 && decoded[i] != 35 {
+                        let c = decoded[i];
+                        i = i+1;
+                        if c == 37 && i+2 <= uri_finish {
+                            let value = 0;
+                            let j = i;
+                            while j < i+2 {
+                                let digit = decoded[j];
+                                if digit >= 48 && digit <= 57 { digit = digit-48; }
+                                else { if digit >= 65 && digit <= 70 { digit = digit-55; }
+                                else { if digit >= 97 && digit <= 102 { digit = digit-87; }
+                                else { digit = 256; } } }
+                                value = value*16+digit;
+                                j = j+1;
+                            }
+                            if value < 256 { c = value; i = i+2; }
+                        }
+                        suffix = suffix%1099511627776*256+c;
+                    }
+                    legacy = suffix == 51060491120486;
                 }
                 if legacy || publish || (updated && close) {
                     print("send ready");

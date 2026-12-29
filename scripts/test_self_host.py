@@ -1730,6 +1730,24 @@ process.on('beforeExit', () => {
                 self.assert_legacy_rejected(old, *args)
         self.assertEqual((self.work / old).read_text(), original)
 
+    def test_legacy_sources_with_embedded_newlines(self):
+        old = "old\nname.proof"
+        original = "fn answer()->u8{42}"
+        (self.work / old).write_text(original)
+        for args in [
+                ("fmt", old), ("samples", old), ("prove", old, "--json"),
+                ("prove", self.source, "--baseline", old, "--json"),
+                ("prove", self.source, "--modular", "--recheck", old, "--json"),
+                ("build", "--source", old, "--out", self.out, "--json"),
+                ("runtime", self.source, "--verify", "--baseline", old)]:
+            with self.subTest(args=args):
+                self.assert_legacy_rejected(old, *args)
+        self.assertEqual((self.work / old).read_text(), original)
+        current = "old.proof\nname.gilt"
+        (self.work / current).write_text(original)
+        run(self.tool, "fmt", current, cwd=self.work, check=True)
+        self.assertIn("fn answer() -> u8", (self.work / current).read_text())
+
     def test_legacy_suffix_on_non_source_arguments(self):
         run(self.tool, "init", cwd=self.work, check=True)
         run(self.tool, "check", "--json", cwd=self.work, check=True)
@@ -1754,6 +1772,30 @@ process.on('beforeExit', () => {
         (self.work / "src/main.gilt").unlink()
         for mode in [(), ("--json",), ("--jsonl",)]:
             self.assert_legacy_rejected(old, "check", *mode)
+
+    def test_contract_map_inside_source_directory(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        config = json.loads(manifest.read_text())
+        old = "src/review.proof"
+        contracts = (self.work / config["verify"]["contracts"]).rename(self.work / old)
+        config["verify"]["contracts"] = old
+        manifest.write_text(json.dumps(config))
+        for cmd in ("check", "test", "verify"):
+            with self.subTest(cmd=cmd):
+                run(self.tool, cmd, "--json", cwd=self.work, check=True)
+                self.assert_legacy_rejected(old, cmd, old, "--json")
+        self.assert_legacy_rejected(old, "build", "--source", old, "--out", self.out, "--json")
+        run(self.tool, "build", "--source", "src/main.gilt", "--out", self.out,
+            "--json", cwd=self.work, check=True)
+        shutil.rmtree(self.out)
+        other = self.work / "tests/review.proof"
+        other.write_bytes(contracts.read_bytes())
+        self.assert_legacy_rejected("tests/review.proof", "check", "--json")
+        other.unlink()
+        contracts.write_text(json.dumps({old: {}}))
+        self.assert_legacy_rejected(old, "verify", "--jsonl")
+        self.assert_legacy_rejected(old, "build", "--source", "src/main.gilt", "--out", self.out, "--json")
 
     def test_legacy_manifest_paths(self):
         run(self.tool, "init", cwd=self.work, check=True)
@@ -2010,11 +2052,19 @@ process.on('beforeExit', () => {
         caller = "fn read()->u8{answer()}"
         moved = caller + "\r\n  " + original
         self.assertEqual(change(2, moved), [])
-        send("textDocument/didOpen", {"textDocument": dict(uri=uri + ".proof", version=1, text=original)})
-        error, = receive()["params"]["diagnostics"]
-        self.assertIn(uri + ".proof", error["message"])
-        self.assertIn("rename", error["message"])
-        self.assertIn(".gilt", error["message"])
+        for suffix in (".proof", "%2Eproof", ".pr%6fo%66", "%2e%70%72%6F%6F%66?x=1#here"):
+            old = uri + suffix
+            send("textDocument/didOpen", {"textDocument": dict(uri=old, version=1, text=original)})
+            params = receive()["params"]
+            self.assertEqual(params["uri"], old)
+            error, = params["diagnostics"]
+            self.assertIn(old, error["message"])
+            self.assertIn("rename", error["message"])
+            self.assertIn(".gilt", error["message"])
+        for suffix in ("%2Egilt", "%252Eproof", "%23ok.gilt?x=.proof"):
+            current = uri + suffix
+            send("textDocument/didOpen", {"textDocument": dict(uri=current, version=1, text=original)})
+            self.assertEqual(receive()["params"], dict(uri=current, version=1, diagnostics=[]))
         send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=1),
                                            contentChanges=[dict(text=original)]))
         self.assertIn("fn answer() -> u8", formatted(moved))
