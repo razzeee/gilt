@@ -1,0 +1,39 @@
+fn unsigned(x: f32) -> u8
+    ensures !(x >= 255.0 && x < 256.0) || result == 255;
+{
+    if x.is_finite && x > -1.0 && x < 256.0 {
+        convert<u8>(x)
+    } else {
+        42
+    }
+}
+
+fn signed(x: f64) -> i8
+    ensures !(x > -129.0 && x <= -128.0) || result == -128;
+{
+    if x.is_finite && x > -129.0 && x < 128.0 {
+        convert<i8>(x)
+    } else {
+        42
+    }
+}
+
+fn signed32(x: f32) -> i8
+    ensures !(x > -129.0 && x <= -128.0) || result == -128;
+{
+    if x.is_finite && x > -129.0 && x < 128.0 {
+        convert<i8>(x)
+    } else {
+        42
+    }
+}
+
+fn unsigned64(x: f64) -> u8
+    ensures !(x >= 255.0 && x < 256.0) || result == 255;
+{
+    if x.is_finite && x > -1.0 && x < 256.0 {
+        convert<u8>(x)
+    } else {
+        42
+    }
+}

@@ -36,10 +36,14 @@ class SelfHost(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)
-        first = cls.root / "first"
         installed = cls.root / "installed"
-        run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
-        run(first / "gilt", "rebuild", installed, cwd=cls.root, check=True)
+        if "GILT_PREVIOUS_COMPILER" in os.environ:
+            compiler = Path(os.environ["GILT_PREVIOUS_COMPILER"]).resolve(strict=True)
+            run(ROOT / "bootstrap/gilt", "bootstrap", compiler, installed, cwd=cls.root, check=True)
+        else:
+            first = cls.root / "first"
+            run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
+            run(first / "gilt", "rebuild", installed, cwd=cls.root, check=True)
         cls.tool = installed.rename(cls.root / "second") / "gilt"
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
@@ -208,7 +212,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor rebuild driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -445,6 +449,63 @@ test exhausted { remaining(5,6)==0 }
 
     def test_scanner_rules_without_compiler(self):
         self.check_scanner_rules(self.tool.parent)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_driver_rebuild(self):
+        tools = self.work / "tools"
+        tools.mkdir()
+        for name in ("gcc", "as", "ld", "sed"):
+            (tools / name).symlink_to(shutil.which(name))
+        (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
+        env = dict(PATH=str(tools), TMPDIR=str(self.work))
+        for backend in ("direct", "c"):
+            with self.subTest(backend=backend):
+                env["CC"] = str(self.work / "absent") if backend == "direct" else os.environ.get("CC", "gcc")
+                previous = shutil.copytree(self.tool.parent, self.work / backend)
+                (previous / "gilt").unlink()
+                modes = {p.name: p.lstat().st_mode for p in previous.iterdir()}
+                first = self.work / f"{backend} first"
+                second = self.work / f"{backend} second"
+                for stage, dest in ((previous, first), (first, second)):
+                    result = run(stage / "gilt-driver", "rebuild", dest, "--backend", backend,
+                                 cwd=self.work, env=env, umask=0, check=True)
+                    self.assertIn("passed: 16 solver checks", result.stdout)
+                    self.assertFalse((dest / "gilt").exists())
+                    self.assertEqual(dest.stat().st_mode, previous.stat().st_mode, dest)
+                    self.assertEqual({p.name: p.lstat().st_mode for p in dest.iterdir()}, modes)
+                    for artifact in (ROOT / "bootstrap").glob("*.in"):
+                        self.assertEqual((dest / artifact.name).read_bytes(), artifact.read_bytes())
+                for path in first.iterdir():
+                    other = second / path.name
+                    self.assertTrue(path.read_bytes() == other.read_bytes(), other)
+                driver = previous / "gilt-driver"
+                missing = run(driver, "rebuild", self.out, cwd=self.work,
+                              env=dict(env, CC=str(self.work / "absent-cc")))
+                self.assertEqual(missing.returncode, 2, missing)
+                self.assertIn("absent-cc", missing.stderr)
+                self.assertFalse(self.out.exists())
+                table = previous / "byte_classes.in"
+                table.write_bytes(table.read_bytes() + b"\n")
+                before = {p.name: p.read_bytes() for p in previous.iterdir()}
+                rejected = run(driver, "rebuild", self.out, "--backend", backend,
+                               cwd=self.work, env=env)
+                self.assertEqual(rejected.returncode, 2, rejected)
+                self.assertIn("gilt: stale byte_classes.in", rejected.stderr)
+                self.assertFalse(self.out.exists())
+                self.assertFalse(list(self.work.glob(".gilt.*")))
+                existing = run(driver, "rebuild", previous, cwd=self.work, env=env)
+                self.assertEqual(existing.returncode, 2, existing)
+                self.assertIn("output already exists", existing.stderr)
+                self.assertEqual(before, {p.name: p.read_bytes() for p in previous.iterdir()})
+                shutil.rmtree(previous)
+                shutil.rmtree(first)
+                moved = second.rename(self.work / f"{backend} moved")
+                self.check_scanner_rules(moved)
+                shutil.copyfile(ROOT / "examples/transfer.proof", self.source)
+                samples = run(moved / "gilt-driver", "samples", self.source,
+                              cwd=self.work, env=env, check=True)
+                self.assertIn("examples passed: 7", samples.stdout)
 
     def check_scanner_rules(self, stage):
         events = self.work / "events"

@@ -193,6 +193,12 @@ fn expression(e: &Expr, checked: bool, budget: &str) -> String {
                 js(count)
             )
         }
+        Kind::Convert(ty, _, a) if a.ty.is_some_and(Type::is_float) => format!(
+            "readingByte({}, {}, {})",
+            js(a),
+            ty.minimum(),
+            ty.maximum().unwrap()
+        ),
         Kind::Convert(ty, _, a) => bounded(js(a), *ty),
         Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
             format!(
@@ -269,7 +275,7 @@ pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
     let _emit = crate::profile::span("web.emit");
     let mut out = String::new();
     if program.first_f32.is_some() || program.first_f64.is_some() {
-        if let Some(expr) = engine::float_conversion(program)
+        if let Some(expr) = engine::unsupported_float_conversion(program)
             && let Kind::Convert(to, _, input) = &expr.kind
         {
             return Err(Diagnostic::new(
