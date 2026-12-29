@@ -6,7 +6,7 @@
 
 **Blocked by:** 04: Read aliases in the installed compiler; 13: Narrow a packet length safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The installed stage checks, proves and directly builds a guarded scalar length conversion under its reviewed contract.
-- [ ] Compare boundary outputs with fixed answers and replay the first bad narrowing after removing the guard.
+- [x] The installed stage checks, proves and directly builds a guarded scalar length conversion under its reviewed contract.
+- [x] Compare boundary outputs with fixed answers and replay the first bad narrowing after removing the guard.
