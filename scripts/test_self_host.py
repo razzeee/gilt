@@ -457,18 +457,45 @@ test exhausted { remaining(5,6)==0 }
         (stage / "gilt").unlink(missing_ok=True)
         (stage / "compiler").unlink()
         driver = stage / "gilt-driver"
-        seed = self.work / "previous compiler"
-        shutil.copy(self.tool.parent / "compiler", seed)
         missing = run(driver, "bootstrap", "missing", self.out, cwd=self.work)
         self.assertEqual(missing.returncode, 2, missing)
         self.assertIn("missing", missing.stderr)
         self.assertFalse(self.out.exists())
-        for args in ((), (seed.name,)):
-            dest = self.work / f"next{len(args)}"
-            run(driver, "bootstrap", *args, dest, cwd=self.work, check=True)
-            self.assertFalse((dest / "gilt").exists())
-            self.assertEqual((dest / "compiler.in").read_bytes(), (ROOT / "bootstrap/compiler.in").read_bytes())
-            run(dest / "gilt-driver", "--help", env={"PATH": ""}, check=True)
+        run(driver, "bootstrap", self.out, cwd=self.work, check=True)
+        self.check_bootstrap_output()
+
+    def check_bootstrap_output(self):
+        self.assertFalse((self.out / "gilt").exists())
+        self.assertEqual((self.out / "compiler.in").read_bytes(), (ROOT / "bootstrap/compiler.in").read_bytes())
+        run(self.out / "gilt-driver", "--help", env={"PATH": ""}, check=True)
+
+    @unittest.skipUnless(os.environ.get("GILT_PREVIOUS_COMPILER"), "requires a previous installation")
+    def test_driver_previous_compiler(self):
+        previous = self.work / "previous compiler"
+        shutil.copy(Path(os.environ["GILT_PREVIOUS_COMPILER"]).resolve(strict=True), previous)
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        (stage / "gilt").unlink(missing_ok=True)
+        (stage / "compiler").unlink()
+        run(stage / "gilt-driver", "bootstrap", previous.name, self.out, cwd=self.work, check=True)
+        self.check_bootstrap_output()
+
+    def test_driver_failed_compiler_does_not_retry_seed(self):
+        previous = self.work / "failed compiler"
+        previous.write_text("#!/bin/sh\necho previous-failed >&2\nexit 42\n")
+        previous.chmod(0o700)
+        cc = self.work / "cc"
+        cc.write_text('#!/bin/sh\ncase " $* " in *" out/compiler.in "*) echo seed-attempted >&2; exit 42;; esac\n'
+                      'exec "$REAL_CC" "$@"\n')
+        cc.chmod(0o700)
+        env = dict(os.environ, CC=str(cc), REAL_CC=os.environ.get("CC", "gcc"))
+        failed = run(self.tool.with_name("gilt-driver"), "bootstrap", previous.name, self.out,
+                     cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("previous-failed", failed.stderr)
+        self.assertIn(str(previous), failed.stderr)
+        self.assertNotIn("seed-attempted", failed.stderr)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.work.glob(".gilt.*")))
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")

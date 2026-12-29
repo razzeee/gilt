@@ -328,10 +328,13 @@ To check both routes from the same previous compiler, run:
 
 ```sh
 GILT_PREVIOUS_COMPILER="$PWD/old/compiler" \
-  python3 -m unittest scripts.test_self_host.SelfHost.test_driver_rebuild
+  python3 -m unittest scripts.test_self_host.SelfHost.test_driver_previous_compiler \
+    scripts.test_self_host.SelfHost.test_driver_rebuild
 ```
 
-The test compares each stage's permissions with the intermediate stage
+The first test passes the previous compiler to the installed `bootstrap`
+command with the shell launcher and local compiler removed. The second
+compares each stage's permissions with the intermediate stage
 under a caller umask of `000`. It also checks the scanner tables and runs
 the relocated second generation after removing its predecessors.
 
