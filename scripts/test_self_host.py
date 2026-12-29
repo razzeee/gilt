@@ -526,6 +526,80 @@ test exhausted { remaining(5,6)==0 }
                 samples = run(moved / "gilt-driver", "samples", self.source,
                               cwd=self.work, env=env, check=True)
                 self.assertIn("examples passed: 7", samples.stdout)
+                self.check_driver_streams(moved / "gilt-driver", env)
+
+    def check_driver_streams(self, driver, env):
+        project = driver.parent.with_name(driver.parent.name + " project")
+        run(driver, "init", project, env=env, check=True)
+        for command, edition, stream in itertools.product(
+            ("check", "verify"), ((), ("--edition", "1")), ("--json", "--jsonl"),
+        ):
+            args = (command, *edition, stream)
+            result = run(driver, *args, cwd=project, env=env, check=True)
+            self.assertEqual(result.stderr, "")
+            if stream == "--jsonl":
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                summary = events.pop()
+                rows = [event["result"] for event in events]
+            else:
+                summary = json.loads(result.stdout)
+                rows = summary.pop("results")
+            self.assertEqual(summary, {"schema_version": 2, "command": command, "event": "summary",
+                                       "status": "passed", "exit": 0, "rerun": ["gilt", *args]})
+            self.assertIn("src/main.gilt", [row["id"] for row in rows])
+        project = project / "selection"
+        tests = project / "tests"
+        tests.mkdir(parents=True)
+        (project / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["tests"],
+            "verify": {"proof": "required", "contracts": "contracts.json"},
+        }))
+        (tests / "a.gilt").write_text("test one { true }")
+        second = tests / "b.gilt"
+        second.write_text("test two { false }")
+        one, two = "tests/a.gilt::one", "tests/b.gilt::two"
+        context = {"cwd": project, "env": {"PATH": ""}}
+        failed = run(driver, "test", "--jsonl", **context)
+        self.assertEqual(failed.returncode, 1, failed)
+        events = [json.loads(line) for line in failed.stdout.splitlines()]
+        self.assertEqual(events[-1]["event"], "summary")
+        self.assertEqual(events[-1]["exit"], 1)
+        self.assertEqual(json.loads((project / ".gilt/failed.json").read_text()), [two])
+        second.write_text("test two { true }")
+        for edition, selector, listing, output, stream in itertools.product(
+            ((), ("--edition", "1")), ((), ("--filter", "one"), ("--exact", one), ("--failed",)),
+            ((), ("--list",)), ((), ("--show-output",)), ((), ("--json",), ("--jsonl",)),
+        ):
+            args = ("test", *edition, *selector, *listing, *output, *stream)
+            with self.subTest(stage=driver, args=args):
+                if selector == ("--failed",):
+                    second.write_text("test two { false }")
+                    self.assertEqual(run(driver, "test", **context).returncode, 1)
+                    second.write_text("test two { true }")
+                result = run(driver, *args, **context, check=True)
+                self.assertEqual(result.stderr, "")
+                ids = [two] if selector == ("--failed",) else [one] if selector else [one, two]
+                status = "listed" if listing else "passed"
+                detail = bool(output and not listing)
+                count = f"{len(ids)} selected, {2-len(ids)} filtered out"
+                if not stream:
+                    rows = "".join(f"{status}  test  {name}\n" + "true\n" * detail for name in ids)
+                    self.assertEqual(result.stdout, rows + f"counted  selection  test\n{count}\ntest: passed\n")
+                    continue
+                if stream == ("--jsonl",):
+                    events = [json.loads(line) for line in result.stdout.splitlines()]
+                    summary = events.pop()
+                    self.assertEqual([e["event"] for e in events], ["result"] * (len(ids)+1))
+                    rows = [e["result"] for e in events]
+                else:
+                    summary = json.loads(result.stdout)
+                    rows = summary.pop("results")
+                self.assertEqual(summary, {"schema_version": 2, "command": "test", "event": "summary",
+                                           "status": "passed", "exit": 0, "rerun": ["gilt", *args]})
+                self.assertEqual(rows.pop(), {"phase": "selection", "status": "counted", "id": "test",
+                                              "selected": len(ids), "filtered": 2-len(ids), "detail": count})
+                self.assertEqual(rows, [{"phase": "test", "id": name, "status": status,
+                                         **({"detail": "true"} if detail else {})} for name in ids])
 
     def check_scanner_rules(self, stage):
         events = self.work / "events"
