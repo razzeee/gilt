@@ -16,6 +16,9 @@ for (const order of ['12rr', '21rr', '1r2r', '2r1r']) {
   }
 }
 assert.equal(result.checked.length, 96);
+assert.deepEqual(result.outcomes.get('12crr:'), ['cancelled 0', 'cancelled 1', 'succeeded 2', 'cancelled 3']);
+assert.deepEqual(result.outcomes.get('12rr:1'), ['failed 0', 'cancelled 1', 'succeeded 2', 'cancelled 3']);
+assert.deepEqual(result.outcomes.get('21rr:1'), ['succeeded 0', 'failed 1', 'succeeded 2', 'succeeded 3']);
 assert.deepEqual(new Set(result.checked.map(({steps, failures}) => `${steps}:${failures}`)), expected);
 for (const [reason, value] of Object.entries({queue: 2, steps: 4, schedules: 95, trace: 16})) {
   const partial = explore(createPairSearch, {...limits, [reason]: value});
@@ -44,7 +47,7 @@ assert.equal(repeated.step, failure.step);
 assert.deepEqual(repeated.actual, failure.actual);
 assert.equal(replay(createPairSearch, trace).status, 'matched');
 assert.equal(replay(createPairSearch, {...trace, events: trace.events.slice(0, -1)}).status, 'incomplete');
-trace.events[1] = 'run 1';
+trace.events[1] = 'spawn 0';
 const changed = replay(createPairSearch, trace);
 assert.equal(changed.status, 'diverged');
-assert.match(changed.reason, /event 2: expected run 1, got run 0/);
+assert.match(changed.reason, /event 2: expected spawn 0, got spawn 1/);

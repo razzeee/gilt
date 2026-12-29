@@ -284,37 +284,53 @@ fn pair_native_search_publishes_only_current_successful_results() {
 }
 
 fn check_channel_schedules(path: &std::path::Path, example: &std::path::Path) {
-    let receive = "let one = receive(replies,out); assert(one == 1); print(out[0]);";
-    for (name, before, after) in [("early", receive, ""), ("late", "", receive)] {
-        let source = format!(
-            "program {{
+    let first = "send first(replies,move(a));";
+    let second = "send second(replies,move(b));";
+    let receive = "let one = join(sourceA); let aStatus = receive(replies,out); assert(aStatus == 1); print(out[0]);";
+    let last = "let two = join(sourceB); let bStatus = receive(replies,out); assert(bStatus == 1); print(out[0]);";
+    for (name, actions) in [
+        ("early", [first, receive, second, last]),
+        ("late", [first, second, receive, last]),
+    ] {
+        for cut in 0..=4 {
+            let mut steps = actions[..cut].join("\n");
+            if !steps.contains("join(sourceA)") {
+                steps += "cancel(sourceA);";
+            }
+            if !steps.contains("join(sourceB)") {
+                steps += "cancel(sourceB);";
+            }
+            if steps.contains(second) && !steps.contains("join(sourceA)") {
+                steps += "cancel(second);";
+            }
+            let source = format!(
+                "program {{
                 budget(2);
                 buffer a[1,1] {{ buffer b[1,1] {{ buffer out[0,0] {{
                     a[0] = arg(1);
                     b[0] = arg(2);
                     scope {{
                         channel replies[1];
-                        send first(replies,move(a));
-                        {before}
-                        send second(replies,move(b));
-                        {after}
-                        let last = receive(replies,out); assert(last == 1); print(out[0]);
+                        spawn sourceA(ok=arg(3)) {{ assert(ok); return ok; }}
+                        spawn sourceB(ok=arg(4)) {{ assert(ok); return ok; }}
+                        {steps}
                     }}
                 }} else {{ assert(0); }} }} else {{ assert(0); }} }} else {{ assert(0); }}
             }}"
-        );
-        let c = path.join("channel.c");
-        fs::write(&c, gilt::runtime::emit(&source).unwrap()).unwrap();
-        assert!(
-            Command::new("gcc")
-                .arg("-DGILT_TASK_TRACE=32")
-                .arg(c)
-                .arg("-o")
-                .arg(path.join(name))
-                .status()
-                .unwrap()
-                .success()
-        );
+            );
+            let c = path.join("channel.c");
+            fs::write(&c, gilt::runtime::emit(&source).unwrap()).unwrap();
+            assert!(
+                Command::new("gcc")
+                    .arg("-DGILT_TASK_TRACE=32")
+                    .arg(c)
+                    .arg("-o")
+                    .arg(path.join(format!("{name}{cut}")))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
     }
     for file in ["schedules.mjs", "check-schedules.mjs"] {
         fs::copy(example.join(file), path.join(file)).unwrap();
