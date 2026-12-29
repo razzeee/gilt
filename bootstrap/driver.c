@@ -692,6 +692,12 @@ int main(int argc, char **argv) {
             if (value && !strchr(value, '\n') && dprintf(files[index], "%s\n", value) < 0)
                 fail("cannot store environment");
             code = 0;
+        } else if (sscanf(line, "distinct %31s %d %d", state, &index, &other) == 3) {
+            if (index < 2 || index >= argc || other < 2 || other >= argc)
+                fail("invalid path comparison");
+            struct stat a, b;
+            code = stat(argv[index], &a) || stat(argv[other], &b) ||
+                   (a.st_dev == b.st_dev && a.st_ino == b.st_ino);
         } else if (sscanf(line, "load %31s %d %d %zu", state, &index, &other, &limit) == 4) {
             if (index < 2 || index >= argc || other < 0 || other >= buffers)
                 fail("invalid input request");

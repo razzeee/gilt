@@ -1521,6 +1521,108 @@ process.on('beforeExit', () => {
             for check in ("startup", "execution", "translation_validation"):
                 self.assertEqual(artifact[check], "not-run")
 
+    def test_reviewed_assignments(self):
+        driver = self.tool.with_name("gilt-driver")
+        reviewed = """program {
+            let x = arg(1);
+            let y = 0;
+            if x < 10 { y = x; } else { y = 10; }
+            assert(y == 10 || y == x + 1);
+            print(y);
+        }"""
+        self.trusted.write_text(reviewed)
+        repaired = reviewed.replace("y = x;", "y = x + 1;")
+        self.source.write_text(repaired)
+        verify = ("--verify", "--baseline", self.trusted)
+        command = (driver, "runtime", self.source)
+        proof = json.loads(run(*command, *verify, check=True).stdout)
+        self.assertEqual(proof["status"], "passed")
+        self.assertEqual(proof["obligations"], 3)
+        self.assertEqual(proof["baseline_sha256"], hashlib.sha256(self.trusted.read_bytes()).hexdigest())
+        for backend in ("c", "direct"):
+            for options in ((), verify):
+                out = self.work / f"{backend}-{len(options)}"
+                run(*command, *options, "--backend", backend, "--out", out, check=True)
+                report = json.loads((out / "build.json").read_bytes())
+                self.assertEqual(report["source_proof"]["status"], "passed" if options else "not-run")
+                if options:
+                    self.assertEqual(report["baseline_sha256"], proof["baseline_sha256"])
+                    self.assertEqual(report["source_proof"], proof)
+                self.assertEqual(report["artifacts"][0]["runtime_checks"], "enabled")
+                program = out / "program"
+                for x, expected in [(0, 1), (8, 9), (9, 10), (MAX, 10)]:
+                    self.assertEqual(run(program, str(x), check=True).stdout, f"{expected}\n")
+                for args in [(), ("bad",), (str(MAX + 1),)]:
+                    failed = run(program, *args)
+                    self.assertEqual((failed.returncode, failed.stdout), (2, ""), failed)
+        for candidate, reason in [
+            (repaired.replace("y = x + 1;", f"y = x + {MAX};"), "overflow"),
+            (reviewed, "assertion"),
+            (repaired.replace("x < 10", "x < 9"), "runtime baseline"),
+            (repaired.replace("y = x + 1;", "y = arg(1) + 1;"), "runtime baseline"),
+            (repaired.replace("let y = 0", "let y = 1"), "runtime baseline"),
+            (repaired.replace("y == 10", "1"), "runtime baseline"),
+        ]:
+            self.source.write_text(candidate)
+            result = run(*command, *verify, "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(reason, result.stderr)
+            if reason == "overflow":
+                self.assertIn(f"at byte {candidate.index('+')}", result.stderr)
+                self.assertRegex(result.stderr, r"arg\(1\)=[1-9]\b")
+            if reason == "assertion":
+                self.assertRegex(result.stderr, r"arg\(1\)=[0-9]\b")
+            self.assertFalse(self.out.exists())
+        self.source.write_text(repaired)
+        same = run(*command, "--verify", "--baseline", self.source)
+        self.assertEqual(same.returncode, 2)
+        self.assertIn("separate", same.stderr)
+
+    def test_runtime_arithmetic_paths(self):
+        command = (self.tool.with_name("gilt-driver"), "runtime", self.source, "--verify")
+        self.source.write_text("""program {
+            let x = arg(1);
+            if x != 0 && 100 / x > 0 {
+                x = (x - 1) * 2;
+                emit(x);
+            } else { print("outside"); }
+            assert(x == 0 || x % 2 < 2);
+        }""")
+        run(*command, "--backend", "direct", "--out", self.out, check=True)
+        program = self.out / "program"
+        for x, expected in [(0, b"outside\n"), (1, b"\0"), (100, b"\xc6"), (MAX, b"outside\n")]:
+            self.assertEqual(subprocess.check_output([program, str(x)]), expected)
+        for expression, message in [("x - 1", "underflow"), ("x * 2", "overflow"),
+                                    ("1 / x", "nonzero divisor"), ("1 % x", "nonzero divisor"),
+                                    ("x", "byte range")]:
+            self.source.write_text(f"program {{ let x = arg(1); emit({expression}); }}")
+            result = run(*command)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(message, result.stderr)
+
+    def test_runtime_requires_complete_proof(self):
+        driver = self.tool.with_name("gilt-driver")
+        command = (driver, "runtime", self.source, "--verify", "--out", self.out)
+        for body in ("let x = arg(arg(1)); assert(x == x);",
+                     "while 1 { assert(1); }", "let a[2]; assert(a[0] == 0);",
+                     "lines(1) { assert(length > 0); }"):
+            self.source.write_text("program { " + body + " }")
+            result = run(*command, env=dict(os.environ, CC="/missing", GILT_Z3="/missing"))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("unsupported runtime verification", result.stderr)
+            self.assertFalse(self.out.exists())
+        self.source.write_text("program { assert(1); assert(2); }")
+        solver = self.work / "solver"
+        for answers in (None, "unsat", "unknown\\nunsat", "unsat\\nunsat\\nunsat"):
+            if answers:
+                solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
+                                  f"else cat >/dev/null; printf '{answers}\\n'; fi\n")
+                solver.chmod(0o700)
+            result = run(*command, env=dict(os.environ, GILT_Z3=str(solver)))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("Z3" if answers is None else "solver", result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_imperative_diagnostics(self):
         driver = self.tool.with_name("gilt-driver")
         for backend in ("c", "direct"):
