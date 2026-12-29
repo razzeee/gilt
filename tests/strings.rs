@@ -183,6 +183,36 @@ fn malformed_utf8_stops_proof_build_and_lint_at_the_invalid_sequence() {
 }
 
 #[test]
+fn malformed_change_inputs_never_publish_or_prove() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = b"fn f() { \"\xf0\x9f";
+    let good = b"fn f() -> bool { true }";
+    std::fs::write(dir.path().join("bad.gilt"), bad).unwrap();
+    std::fs::write(dir.path().join("ok.gilt"), good).unwrap();
+    std::fs::write(dir.path().join("review.json"), "{}").unwrap();
+    for (args, base) in [
+        ("chunk bad.gilt ok.gilt", bad.as_slice()),
+        ("chunk ok.gilt bad.gilt", good.as_slice()),
+        ("merge bad.gilt missing.chunk", bad.as_slice()),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .args(["--baseline", "review.json", "--out", "result", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}: {output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["base_sha256"], gilt::baseline::hash(base));
+        assert_eq!(report["status"], "failed");
+        assert_eq!(report["diagnostics"][0]["start"], 10);
+        assert_eq!(report["diagnostics"][0]["end"], 12);
+        assert!(report["proofs"].as_array().unwrap().is_empty());
+        assert!(!dir.path().join("result").exists());
+    }
+}
+
+#[test]
 fn malformed_review_inputs_keep_the_file_and_byte_range() {
     let dir = tempfile::tempdir().unwrap();
     let prefix = "fn f() -> string {\n  \"λ";

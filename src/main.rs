@@ -284,14 +284,33 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             .get("--baseline")
             .ok_or("--baseline <trusted-file> is required")?,
     )?;
-    let base = fs::read_to_string(&inputs[0])?;
+    let invalid = |file: &str, error: gilt::InvalidSource, base: Option<&str>| {
+        if json {
+            let report = chunks::ChangeReport::source_error(
+                base.map(baseline::hash).unwrap_or(error.sha256),
+                &protected,
+                error.diagnostic,
+            );
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            show_diagnostic(file, &error.prefix, &error.diagnostic, "error");
+        }
+        Ok(false)
+    };
+    let base = match read_source(Path::new(&inputs[0]))? {
+        Ok(base) => base,
+        Err(error) => return invalid(&inputs[0], *error, None),
+    };
     let mut verifier = if modular {
         symbolic::Verifier::modular(&symbolic::solver_path())
     } else {
         symbolic::Verifier::new(&symbolic::solver_path())
     };
     let report = if command == "chunk" {
-        let candidate = fs::read_to_string(&inputs[1])?;
+        let candidate = match read_source(Path::new(&inputs[1]))? {
+            Ok(candidate) => candidate,
+            Err(error) => return invalid(&inputs[1], *error, Some(&base)),
+        };
         let (report, artifact) = chunks::create(&base, &candidate, &protected, &mut verifier);
         if let Some(artifact) = artifact {
             chunks::publish(Path::new(output), &serde_json::to_vec_pretty(&artifact)?)?;
@@ -648,7 +667,17 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         if out.is_none() && (!verify || backend.is_some()) {
             return Err("expected runtime --out DIRECTORY".into());
         }
-        let source = fs::read_to_string(file)?;
+        let runtime_source = |path: &str| -> io::Result<Option<String>> {
+            let (source, error) = review_input(path)?;
+            if let Some(d) = error {
+                show_diagnostic(path, &source, &d, "error");
+                return Ok(None);
+            }
+            Ok(Some(source))
+        };
+        let Some(source) = runtime_source(file)? else {
+            return Ok(false);
+        };
         if let Some(target) = emit.or((backend == Some(true)).then_some("direct"))
             && let Some(d) = gilt::runtime::unsupported_output(&source, target)
         {
@@ -687,7 +716,10 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             if fs::canonicalize(file)? == fs::canonicalize(path)? {
                 return Err("runtime baseline must be a separate reviewed source".into());
             }
-            Some(fs::read_to_string(path)?)
+            let Some(reviewed) = runtime_source(path)? else {
+                return Ok(false);
+            };
+            Some(reviewed)
         } else {
             None
         };

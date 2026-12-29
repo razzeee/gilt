@@ -189,6 +189,10 @@ fn malformed_independent_examples_report_their_own_range() {
         ("--cli-version 2 test", 1),
         ("verify", 2),
         ("--cli-version 2 verify --trusted-ref HEAD", 2),
+        (
+            "--cli-version 2 verify --trusted-ref HEAD --out app --require-replay proof",
+            2,
+        ),
     ] {
         let report = json(dir, args, exit);
         assert_stream(dir, args, exit, &report);
@@ -200,6 +204,55 @@ fn malformed_independent_examples_report_their_own_range() {
             }),
             "{report}"
         );
+        if args.contains("--out") {
+            let rows = report["results"].as_array().unwrap();
+            for (phase, status) in [
+                ("certificate-replay", "blocked"),
+                ("executable-validation", "skipped"),
+            ] {
+                assert!(
+                    rows.iter()
+                        .any(|r| r["phase"] == phase && r["status"] == status),
+                    "{report}"
+                );
+            }
+            assert!(!dir.join("app").exists());
+        }
+    }
+}
+
+#[test]
+fn malformed_policies_report_the_same_range_in_each_output_format() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    fs::write(dir.join("policy.gilt"), b"\n\"\xce\xbb\xf0\x9f").unwrap();
+    let induction = "induction policy.gilt";
+    let report = json(dir, induction, 1);
+    assert_stream(dir, induction, 1, &report);
+    let history = "history policy.gilt";
+    let summary: Value = serde_json::from_str(&run(dir, "history policy.gilt --json", 1)).unwrap();
+    let stream: Value = serde_json::from_str(&run(dir, "history policy.gilt --jsonl", 1)).unwrap();
+    assert_eq!(summary, stream);
+    let row = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["phase"] == "diagnostic")
+        .unwrap();
+    for diagnostic in [&row["diagnostic"], &summary["diagnostic"]] {
+        assert_eq!(diagnostic["code"], "syntax");
+        assert_eq!(diagnostic["start"], 4);
+        assert_eq!(diagnostic["end"], 6);
+    }
+    fs::write(dir.join("ok.gilt"), "fn f() -> bool { true }").unwrap();
+    for args in [
+        induction,
+        history,
+        "runtime policy.gilt --verify",
+        "runtime ok.gilt --verify --baseline policy.gilt",
+    ] {
+        let output = run(dir, args, 1);
+        assert!(output.contains("policy.gilt:2:3"), "{output}");
     }
 }
 

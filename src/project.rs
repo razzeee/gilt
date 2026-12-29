@@ -454,8 +454,11 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             .filter(|p| !p.is_dir())
             .and_then(Path::to_str)
             .ok_or("expected one policy file")?;
-        let source = fs::read_to_string(file)?;
-        induction::check(file, &source, out);
+        if let Some(source) = out.read_source(Path::new(file), file)? {
+            induction::check(file, &source, out);
+        } else {
+            out.status("symbolic-induction", file, "blocked");
+        }
         return Ok(());
     }
     if cmd == "init" {
@@ -486,12 +489,36 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
         out.event(json!({"phase":cmd,"id":code,"status":"explained","detail":detail}));
         return Ok(());
     }
-    let verify = cmd == "verify";
-    let protected = verify && o.has("--cli-version");
-    let test = cmd == "test" && o.has("--cli-version");
-    let protected_build = (protected && o.has("--out"))
+    let protected = cmd == "verify" && o.has("--cli-version");
+    let mut protected_build = (protected && o.has("--out"))
         .then(|| build::plan(o))
         .transpose()?;
+    let result = run_project(cmd, o, out, protected, &mut protected_build);
+    if protected_build.is_some() {
+        for (flag, phase) in [
+            ("--require-replay", "certificate-replay"),
+            ("--require-translation-validation", "executable-validation"),
+        ] {
+            out.status(
+                phase,
+                "protected",
+                if o.has(flag) { "blocked" } else { "skipped" },
+            );
+        }
+    }
+    result
+}
+
+fn run_project(
+    cmd: &str,
+    o: &Options,
+    out: &mut Output,
+    protected: bool,
+    protected_build: &mut Option<crate::build::Plan<'_>>,
+) -> Result<()> {
+    let path = o.path.as_deref();
+    let verify = cmd == "verify";
+    let test = cmd == "test" && o.has("--cli-version");
     let explicit = path.map(Path::canonicalize).transpose()?;
     let directory = explicit.as_deref().filter(|p| p.is_dir());
     let root = if let Some(dir) = directory.filter(|d| d.join("gilt.json").is_file()) {
@@ -936,27 +963,17 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
     if protected {
         source_examples.report("source", out);
         independent.report("independent", out);
-        if let Some(plan) = protected_build {
-            if out.exit == 0 {
-                return build::run(
-                    o,
-                    plan,
-                    &selection,
-                    Some(&contracts),
-                    Some((tree.unwrap(), &reviewed)),
-                    out,
-                );
-            }
-            for (flag, phase) in [
-                ("--require-replay", "certificate-replay"),
-                ("--require-translation-validation", "executable-validation"),
-            ] {
-                out.status(
-                    phase,
-                    "protected",
-                    if o.has(flag) { "blocked" } else { "skipped" },
-                );
-            }
+        if out.exit == 0
+            && let Some(plan) = protected_build.take()
+        {
+            return build::run(
+                o,
+                plan,
+                &selection,
+                Some(&contracts),
+                Some((tree.unwrap(), &reviewed)),
+                out,
+            );
         }
     }
     Ok(())
