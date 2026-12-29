@@ -395,11 +395,10 @@ wasm exe unsupported
         ("conflicting test selectors", "test . --exact tests/a.gilt::one --failed", "choose one of --filter, --exact, --failed"),
         ("--json with --jsonl", "check . --jsonl --json", "choose one of --json, --jsonl"),
     ):
-        def invalid(message, **fields):
+        def invalid(message):
             return project_output(command, [{"phase": "command", "id": command.split()[0],
-                                             "status": "error", "detail": message, **fields}], 2)
-        message = "invalid project arguments; use --edition 1 and see gilt --help for supported options"
-        yield label, ("rejections", [Step(command, files, 2, invalid(message, code="unsupported-option"),
+                                             "status": "error", "detail": message}], 2)
+        yield label, ("rejections", [Step(command, files, 2, invalid("invalid project arguments"),
                                          reference=(2, invalid(detail), ""), unchanged=True)])
     yield "empty test selection", ("rejections", [Step(
         "test . --exact tests/a.gilt::absent", files, 1, "failed  test  no matching workloads\n"
@@ -563,6 +562,11 @@ def reviewed(producer=""):
          "gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]\n"),
     ):
         cases["reject " + entry] = ("standalone", [Step(command, inputs, 2, stderr=error, unchanged=True)])
+    command = "check . --unknown"
+    message = "invalid project arguments; use --edition 1 and see gilt --help for supported options"
+    output = project_output(command, [{"phase": "command", "id": "check", "status": "error",
+                                       "code": "unsupported-option", "detail": message}], 2)
+    cases["reject invalid arguments"][1].append(Step(command, installed_builds.PROJECT, 2, output, unchanged=True))
     return cases | {
         "interrupted publication": ("standalone", [
             Step(build + " --target native --target web --out app", inputs, -signal.SIGTERM, unchanged=True),

@@ -14,17 +14,18 @@ import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
-    def test_project_conflicts_require_installed_code_and_reference_detail(self):
+    def test_project_conflicts_require_malformed_arguments_and_reference_detail(self):
         workflows = comparison.installed_workflows
         cases = workflows.reviewed()
-        message = "invalid project arguments; use --edition 1 and see gilt --help for supported options"
+        message = "invalid project arguments"
         for entry, reference in (("conflicting test selectors", "choose one of --filter, --exact, --failed"),
                                  ("--json with --jsonl", "choose one of --json, --jsonl")):
             step, = cases[entry][1]
             command = step.command.split()
             row = {"argv": ["gilt", *command], "exit": 2, "stderr": "", "unchanged": True}
-            for role, detail in (("installed", message), ("production", reference)):
-                code = {"code": "unsupported-option"} if role == "installed" else {}
+            unsupported = message + "; use --edition 1 and see gilt --help for supported options"
+            for role, detail in (("installed", message), ("production", reference), (None, unsupported)):
+                code = {"code": "unsupported-option"} if role is None else {}
                 if command[0] == "test":
                     prefix = "[unsupported-option] " if code else ""
                     output = f"error  command  test\n{prefix}{detail}\ntest: invalid\n"
@@ -34,8 +35,23 @@ class Coverage(unittest.TestCase):
                                          "results": [{"phase": "command", "id": "check", "status": "error",
                                                       "detail": detail, **code}]})
                 observed = row | {"stdout": output}
-                self.assertTrue(workflows.matches([observed], [step], role))
-                self.assertFalse(workflows.matches([observed], [step], "production" if code else "installed"))
+                for tool in ("installed", "production"):
+                    with self.subTest(entry=entry, detail=detail, tool=tool):
+                        self.assertEqual(workflows.matches([observed], [step], tool), tool == role)
+
+    def test_unknown_project_flag_requires_option_code_and_hint(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["reject invalid arguments"][1]
+        command = "check . --unknown"
+        step, = (step for step in steps if step.command == command)
+        error = "error  command  check\n"
+        message = "invalid project arguments"
+        hint = "; use --edition 1 and see gilt --help for supported options"
+        code = "[unsupported-option] "
+        for detail in (code + message + hint, message, message + hint, code + message):
+            row = {"argv": ["gilt", *command.split()], "exit": 2, "stderr": "", "unchanged": True,
+                   "stdout": f"{error}{detail}\ncheck: invalid\n"}
+            self.assertEqual(workflows.matches([row], [step]), detail == code + message + hint)
 
     def test_installed_rejections_require_the_requested_capability_code(self):
         workflows = comparison.installed_workflows
