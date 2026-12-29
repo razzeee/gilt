@@ -1468,6 +1468,26 @@ but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
 startup. Startup runs named examples with empty input. The report keeps
 `execution` and `translation_validation` at `not-run`.
 
+To publish a JavaScript module with the installed driver, put `node` on
+`PATH` and choose a new output directory:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target web --out web-app --json
+node --input-type=module <<'JS'
+import {can_transfer} from './web-app/program.mjs';
+console.log(can_transfer(10n, 0n, 10n, true));
+console.log(can_transfer(10n, 0n, 11n, true));
+JS
+```
+
+The caller prints `true` and `false`. The driver uses `gilt-js-v2` for
+`bool`, `u8`, `u64` and their `Option` and `Result` pairs. Pass a Boolean,
+a Number for a byte and a BigInt for a `u64`. Use `[0, 0n]` for `None`.
+The driver proves the source and runs the module's named examples in Node
+before publishing `program.mjs` and `build.json` together. The report
+records startup separately. The caller above runs after publication, so
+`execution` and `translation_validation` remain `not-run`.
+
 On Linux x86-64, use `--backend direct` to build without a C compiler or
 linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
 

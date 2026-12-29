@@ -42,6 +42,11 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
+--target web --out web-app`. Node loads the module and runs its named
+examples before publication. Import `web-app/program.mjs` in a separate
+caller. Use `gilt-js-v2` values: booleans, Numbers for `u8`, BigInts for
+`u64` and `[tag, payload]` for `Option` and `Result`. Use `[0, 0n]` for `None`.
 For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
 REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
 The direct backend accepts `u8` or `bool` identities and literals of the

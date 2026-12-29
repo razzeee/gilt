@@ -16,3 +16,23 @@ function calc(op, max, x, y) {
     if (max) check(result, max);
     return result;
 }
+
+function expose(fn, inputs, left, right) {
+    function input(x, max, other) {
+        if (other) {
+            if (!Array.isArray(x) || x.length !== 2) throw new RangeError("expected a tagged pair");
+            const tag = x[0];
+            return [tag, input(x[1], tag ? other : max)];
+        }
+        if (max !== 255n) return x;
+        if (!Number.isInteger(x)) throw new RangeError("expected a byte");
+        return BigInt(x);
+    }
+    return (...args) => {
+        if (args.length !== inputs.length) throw new RangeError("wrong argument count");
+        const result = fn(...args.map((x, i) => input(x, ...inputs[i])));
+        if (!right) return left === 255n ? Number(result) : result;
+        const [tag, value] = result;
+        return [tag, (tag ? right : left) === 255n ? Number(value) : value];
+    };
+}
