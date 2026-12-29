@@ -52,6 +52,7 @@ fn verified_integer_executables_run_without_native_build_tools() {
         let path = dir.join("input");
         fs::write(&path, input).unwrap();
         Command::new(out.join("program"))
+            .env("PATH", dir)
             .stdin(fs::File::open(path).unwrap())
             .output()
             .unwrap()
@@ -123,6 +124,43 @@ fn verified_integer_executables_run_without_native_build_tools() {
         "4294967296 1",
     ] {
         assert_eq!(run(bad).status.code(), Some(4), "{bad}");
+    }
+
+    fs::rename(&out, dir.join("wide")).unwrap();
+    let policy = "fn widen(x: i8) -> i64 ensures result == x; { convert<i64>(x) }
+        fn choose(x: i8, y: u32) -> i64
+        ensures result == (if x < 0 { x } else { y });
+        { if x < 0 { widen(x) } else { convert<i64>(y) } }
+        fn echo(x: i64) -> i64 ensures result == x; { x }";
+    trust(policy);
+    let failed = build(&policy.replace("if x < 0 { widen(x) }", "if x > 0 { widen(x) }"));
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert!(String::from_utf8_lossy(&failed.stdout).contains("postcondition"));
+    assert!(!out.exists());
+    let built = build(policy);
+    assert!(built.status.success(), "{built:?}");
+    let values = run("1 -128 0\n1 +127 4294967295\n2 -9223372036854775808\n2 9223372036854775807");
+    assert!(values.status.success(), "{values:?}");
+    assert_eq!(
+        values.stdout,
+        b"-128\n4294967295\n-9223372036854775808\n9223372036854775807\n"
+    );
+    for bad in [
+        "0 -129",
+        "0 128",
+        "1 0 -0",
+        "1 0 4294967296",
+        "1 0",
+        "2 -",
+        "2 +",
+        "2 -1x",
+        "2 9223372036854775808",
+        "2 -9223372036854775809",
+        "2 18446744073709551616",
+    ] {
+        let output = run(&format!("0 -9\n{bad}"));
+        assert_eq!(output.status.code(), Some(4), "{bad}: {output:?}");
+        assert_eq!(output.stdout, b"-9\n", "{bad}");
     }
 }
 

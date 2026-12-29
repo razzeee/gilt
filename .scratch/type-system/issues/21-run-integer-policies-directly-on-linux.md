@@ -6,7 +6,7 @@
 
 **Blocked by:** 14: Convert across integer signs and widths
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Build and run scalar examples with external native build tools unavailable.
-- [ ] Compare negative branches, bounds, overflow and decimal responses against fixed answers, including a bad record after a valid one.
+- [x] Build and run scalar examples with external native build tools unavailable.
+- [x] Compare negative branches, bounds, overflow and decimal responses against fixed answers, including a bad record after a valid one.

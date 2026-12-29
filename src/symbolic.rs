@@ -827,6 +827,7 @@ pub struct BuildOptions<'a> {
 pub enum BuildTarget {
     NativeC,
     NativeLlvm,
+    NativeDirect,
     Other,
 }
 
@@ -962,10 +963,9 @@ fn prove_cached(
         return run;
     }
     if let Some(options) = &build {
-        let support = match options.target {
-            BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
-            BuildTarget::NativeLlvm => program.check_integer_support(
-                "LLVM code generation",
+        let scalar_integers = |operation| {
+            program.check_integer_support(
+                operation,
                 &[
                     Type::U16,
                     Type::U32,
@@ -975,7 +975,12 @@ fn prove_cached(
                     Type::I64,
                 ],
                 true,
-            ),
+            )
+        };
+        let support = match options.target {
+            BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
+            BuildTarget::NativeLlvm => scalar_integers("LLVM code generation"),
+            BuildTarget::NativeDirect => scalar_integers("direct code generation"),
             BuildTarget::Other => program.reject_uncompiled_integers("code generation"),
         };
         if let Err(e) = support {

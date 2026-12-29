@@ -9,6 +9,7 @@ mod branches;
 mod cache;
 mod calls;
 mod imperative;
+mod integers;
 mod tagged;
 mod tail;
 
@@ -18,6 +19,9 @@ const ELF: &str = include_str!("../../bootstrap/elf.gilt");
 pub const DIRECT_ABI: &str = "x86_64-linux";
 
 pub fn direct(program: &Program) -> Result<Vec<u8>, String> {
+    if !program.integer_sites.is_empty() || program.first_conversion.is_some() {
+        return integers::emit(program);
+    }
     let args = match program.functions.as_slice() {
         functions if functions.iter().any(tagged::signature) => calls::operations(program)?,
         [function]
