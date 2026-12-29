@@ -6,8 +6,8 @@
 
 **Blocked by:** 11: Prove a single file
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Import the published module and compare boundary results with independent expected values.
-- [ ] Check rejected calls, unsupported inputs and startup failures. Verify status and evidence match the actual checks.
-- [ ] Confirm a failed required check leaves no published module.
+- [x] Import the published module and compare boundary results with independent expected values.
+- [x] Check rejected calls, unsupported inputs and startup failures. Verify status and evidence match the actual checks.
+- [x] Confirm a failed required check leaves no published module.
