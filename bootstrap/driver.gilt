@@ -582,6 +582,471 @@ program {
             }
         }
     }
+    let prove = arg_is(4,"prove");
+    if prove && invalid == 0 {
+        let reviewed = 0;
+        let json = 0;
+        let index = 2;
+        lines(11) {
+            if index >= arg(3) || length == 0 { problem = 1; } else {
+                if index == 2 || reviewed == index {
+                    if byte(0) == 45 { problem = 1; }
+                    if reviewed == index && length >= 5 {
+                        json = byte(length-5) == 46 && byte(length-4) == 106 && byte(length-3) == 115 &&
+                            byte(length-2) == 111 && byte(length-1) == 110;
+                    }
+                } else {
+                    if arg_is(index+29,"--json") && mode == 0 { mode = 1; } else {
+                        if arg_is(index+29,"--baseline") && reviewed == 0 { reviewed = index+1; }
+                        else { problem = 1; }
+                    }
+                }
+            }
+            index = index+1;
+        }
+        if index != arg(3) || index < 3 || reviewed >= index { problem = 1; }
+        if problem == 0 {
+            if arg_is(1,"start") {
+                if reviewed { write("review inputs "); write(reviewed); print(" 8"); }
+                else { print("regular copied"); }
+            }
+            if arg_is(1,"inputs") {
+                if ok { print("run scanned 1 0 scan $0 0 0"); }
+                else { if arg_is(2,"2") { error = 1; } else { problem = 2; } }
+            }
+            if arg_is(1,"tokens") && ok {
+                write("run expected 12 0 pure $2 $1 expected 0 "); print(budgets[0]);
+            }
+            if arg_is(1,"expected") {
+                if ok == 0 {
+                    write("run traceProof 3 0 pure $2 $1 diagnose 0 "); print(budgets[0]);
+                } else {
+                    if reviewed {
+                        if json { print("run decodedReview 4 0 baseline $8 decode contracts"); }
+                        else { print("run scanReview 4 0 scan $8 0 0"); }
+                    }
+                    else { print("resource scalar 13 scalar.smt2"); }
+                }
+            }
+            if arg_is(1,"scanReview") {
+                if ok { print("run reviewTokens 9 0 project tokens $8 $4"); } else { problem = 2; }
+            }
+            if arg_is(1,"reviewTokens") {
+                if ok { write("run trusted 10 0 pure $9 $4 baseline 0 "); print(budgets[0]); }
+                else { problem = 2; }
+            }
+            if arg_is(1,"decodedReview") {
+                if ok { print("run trusted 10 0 baseline $4 contracts"); } else { problem = 2; }
+            }
+            if arg_is(1,"trusted") {
+                if ok {
+                    if json { write("run contracts 3 0 pure $2 $1 contracts 0 "); }
+                    else { write("run candidate 11 0 pure $2 $1 baseline 0 "); }
+                    print(budgets[0]);
+                } else { problem = 2; }
+            }
+            if arg_is(1,"contracts") {
+                if ok { print("run decodedCandidate 4 0 baseline $3 decode contracts"); } else { problem = 3; }
+            }
+            if arg_is(1,"decodedCandidate") {
+                if ok { print("run candidate 11 0 baseline $4 contracts"); } else { problem = 3; }
+            }
+            if arg_is(1,"candidate") {
+                if ok { print("compare reviewedMatch 10 11"); } else { problem = 3; }
+            }
+            if arg_is(1,"reviewedMatch") {
+                if ok { print("resource scalar 13 scalar.smt2"); }
+                else { write("run spans 4 0 pure $2 $1 review 0 "); print(budgets[0]); }
+            }
+            if arg_is(1,"spans") {
+                if ok {
+                    if json { print("run changed 3 0 response change $10 $11 $4 candidate"); }
+                    else { print("run changed 3 0 response change $10 $11 $4 current"); }
+                } else { problem = 3; }
+            }
+            if arg_is(1,"scalar") {
+                if ok { write("run query 3 0 pure $2 $1 smt 0 "); print(budgets[0]); }
+                else { problem = 3; }
+            }
+            if arg_is(1,"query") {
+                if ok { print("extend solve 13 3"); } else { problem = 3; }
+            }
+            if arg_is(1,"solve") { print("external version 6 10 10 GILT_Z3 z3 -version"); }
+            if arg_is(1,"version") && ok { print("run validated 4 0 response version $10"); }
+            if arg_is(1,"validated") && ok { print("external solved 13 14 30 GILT_Z3 z3 -in"); }
+            if (arg_is(1,"version") || arg_is(1,"validated")) && ok == 0 {
+                if arg_is(2,"125") { problem = 4; } else {
+                    print("store proofFailed 4");
+                    if mode {
+                        emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("failed"); emit(34);
+                        emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
+                        emit(58); emit(34); write("solver"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+                    } else { write("gilt: "); }
+                    if arg_is(1,"validated") { write("unrecognized Z3 version response"); }
+                    else {
+                        if arg_is(2,"127") { write("missing Z3 executable"); }
+                        else {
+                            if arg_is(2,"124") { write("solver timeout checking Z3 version"); }
+                            else { write("solver failed checking Z3 version"); }
+                        }
+                    }
+                    if mode { emit(34); write("}]}"); }
+                    emit(10);
+                }
+            }
+            if arg_is(1,"solved") {
+                if ok { print("compare answers 12 14"); } else {
+                    if arg_is(2,"125") { problem = 4; } else {
+                        print("store complete 14");
+                        lines(18) {
+                            if arg_is(2,"124") { print("timedout"); } else { print("failed"); }
+                        }
+                    }
+                }
+            }
+            if arg_is(1,"answers") {
+                if ok {
+                    let checks = 0;
+                    lines(18) { checks = checks+1; }
+                    if checks {
+                        write("run proofPassed 4 0 response passed "); write(checks); write(" 0 0 "); print(mode);
+                    } else { problem = 3; }
+                } else { print("run normalized 4 0 project results $14"); }
+            }
+            if arg_is(1,"normalized") {
+                if ok { print("compare complete 4 14"); } else { problem = 5; }
+            }
+            if arg_is(1,"complete") {
+                if ok { print("store cleared 3"); }
+                else { problem = 5; }
+            }
+            if arg_is(1,"cleared") { print("store ready 9"); }
+            if arg_is(1,"ready") { write("run locations 15 0 pure $2 $1 locations 0 "); print(budgets[0]); }
+            let row = 0;
+            let target = 0;
+            let lo = 0;
+            let hi = 0;
+            let fn[];
+            let width = 0;
+            let params[];
+            let used = 0;
+            let kind = 0;
+            let unresolved = 0;
+            let next = arg_is(1,"locations") || arg_is(1,"advance");
+            let record = arg_is(1,"record") || arg_is(1,"recordWitness");
+            if next || record || arg_is(1,"params") || arg_is(1,"arguments") ||
+                arg_is(1,"examples") || arg_is(1,"witness") || (arg_is(1,"values") && ok == 0) {
+                let previous = 0;
+                lines(15) {
+                    previous = 0;
+                    let i = 0;
+                    while i < length && byte(i) != 32 { previous = previous*10+(byte(i)-48); i = i+1; }
+                }
+                let expected[];
+                let checks = 0;
+                lines(18) { expected[checks] = length; checks = checks+1; }
+                let n = 0;
+                let admission = 0;
+                lines(20) {
+                    let sat = length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
+                    let unsat = length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116;
+                    let unknown = length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
+                        byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110;
+                    let failed = length == 6 && byte(0) == 102 && byte(1) == 97 && byte(2) == 105 &&
+                        byte(3) == 108 && byte(4) == 101 && byte(5) == 100;
+                    let timeout = length == 8 && byte(0) == 116 && byte(1) == 105 && byte(2) == 109 &&
+                        byte(3) == 101 && byte(4) == 100 && byte(5) == 111 && byte(6) == 117 && byte(7) == 116;
+                    if n >= checks || (sat || unsat || unknown || failed || timeout) == 0 { problem = 5; }
+                    else {
+                        let issue = unknown+failed*2+timeout*3;
+                        if n >= previous && row == 0 {
+                            if expected[n] == 3 { admission = issue; }
+                            else {
+                                if admission && unsat { issue = admission; }
+                                admission = 0;
+                            }
+                            if (length != expected[n] || issue) && admission == 0 {
+                                row = n+1;
+                                unresolved = issue;
+                            }
+                        }
+                        expected[n] = length;
+                    }
+                    n = n+1;
+                }
+                if problem == 0 && (n != checks || (row == 0 && previous == 0)) { problem = 5; }
+                if arg_is(1,"arguments") {
+                    n = 0;
+                    lines(25) {
+                        if n < row {
+                            if length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
+                                byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110 {
+                                if n+1 == row { unresolved = 1; }
+                                else { if expected[n] != length { problem = 6; } }
+                            } else {
+                                if n+1 < row && length != expected[n] { problem = 6; }
+                            }
+                        }
+                        n = n+1;
+                    }
+                }
+                n = 0;
+                lines(21) {
+                    n = n+1;
+                    if n == row {
+                        let i = 0;
+                        while byte(i) != 32 { target = target*10+(byte(i)-48); i = i+1; }
+                        i = i+1;
+                        while byte(i) != 32 { lo = lo*10+(byte(i)-48); i = i+1; }
+                        i = i+1;
+                        while byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
+                        i = i+1;
+                        kind = byte(i);
+                        while byte(i) != 32 { i = i+1; }
+                        i = i+1;
+                        while i < length && byte(i) != 32 { fn[width] = byte(i); width = width+1; i = i+1; }
+                        i = i+1;
+                        while i < length { params[used] = byte(i); used = used+1; i = i+1; }
+                    }
+                }
+                if n != checks || (ok == 0 && arg_is(1,"values") == 0) { problem = 6; }
+            }
+            let diagnose = 0;
+            if problem == 0 {
+                if record {
+                    print("store progress 18");
+                    write(row); write(" "); write(arg_is(1,"recordWitness")); write(" ");
+                    print(kind == 115 && unresolved == 0 && used != 0);
+                }
+                if next {
+                    if row == 0 { write("run proofFailed 4 0 response failures $9 "); print(mode); }
+                    else {
+                        if kind == 115 && unresolved == 0 {
+                            print("store params 16");
+                            let i = 0;
+                            while i < used { emit(params[i]); i = i+1; }
+                            emit(10);
+                        } else {
+                            if kind == 105 && unresolved == 0 { problem = 8; } else { diagnose = 1; }
+                        }
+                    }
+                }
+                if arg_is(1,"params") {
+                    if used { write("run prefix 17 0 response prefix $13 "); print(row); }
+                    else { print("store noValues 19"); }
+                }
+                if arg_is(1,"arguments") {
+                    if unresolved { diagnose = 4; }
+                    else { write("run parsedModel 20 0 response arguments $16 $19 "); print(row); }
+                }
+                if arg_is(1,"examples") {
+                    write("run replay 22 10 samples $0 $21 replay "); write(target); write(" $20 "); print(budgets[1]);
+                }
+                if arg_is(1,"witness") { diagnose = 2; }
+            }
+            if arg_is(1,"noValues") { print("store parsedModel 20"); }
+            if arg_is(1,"prefix") {
+                if ok { print("store checkSat 18"); print("(check-sat)"); } else { problem = 6; }
+            }
+            if arg_is(1,"checkSat") { print("extend request 17 18"); }
+            if arg_is(1,"request") { print("run requested 18 0 response request $16"); }
+            if arg_is(1,"requested") {
+                if ok { print("extend model 17 18"); } else { problem = 6; }
+            }
+            if arg_is(1,"model") { print("external values 17 19 10 GILT_Z3 z3 -in"); }
+            if arg_is(1,"values") {
+                if ok { print("run normalizedModel 4 0 project results $19"); } else {
+                    if arg_is(2,"125") { problem = 4; } else {
+                        diagnose = 4;
+                        unresolved = 2+arg_is(2,"124");
+                    }
+                }
+            }
+            if arg_is(1,"normalizedModel") {
+                if ok { print("compare arguments 4 19"); } else { problem = 6; }
+            }
+            if arg_is(1,"parsedModel") {
+                if ok { write("run examples 21 0 pure $2 $1 exhaustive 0 "); print(budgets[0]); }
+                else { problem = 6; }
+            }
+            if arg_is(1,"replay") {
+                if ok { print("run witness 23 0 response replay $16 $22 0"); } else { problem = 6; }
+            }
+            if arg_is(1,"changed") || arg_is(1,"traceProof") {
+                if arg_is(1,"changed") && ok == 0 { problem = 3; } else {
+                    if arg_is(1,"traceProof") { print("run invalidSource 23 0 response last $3"); }
+                    else { print("run location 23 0 response last $3"); }
+                }
+            }
+            if arg_is(1,"location") || arg_is(1,"invalidSource") {
+                if ok { diagnose = 3; } else { problem = 3; }
+            }
+            if diagnose {
+                let detail[];
+                let count = 0;
+                if diagnose == 2 || diagnose == 3 {
+                    lo = 0; hi = 0;
+                    lines(29) {
+                        let i = 0;
+                        while i < length && byte(i) != 32 { lo = lo*10+(byte(i)-48); i = i+1; }
+                        i = i+1;
+                        while i < length && byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
+                        while i < length && byte(i) == 32 { i = i+1; }
+                        while i < length { detail[count] = byte(i); count = count+1; i = i+1; }
+                    }
+                }
+                if diagnose == 2 {
+                    if mode && used { print("store confirmed 24"); }
+                    else { print("store witnessed 24"); }
+                }
+                if diagnose == 4 { print("store unconfirmed 24"); }
+                if diagnose == 1 { print("store violation 24"); }
+                if diagnose == 3 {
+                    if arg_is(1,"invalidSource") { print("store invalidDiagnostic 24"); }
+                    else { print("store diagnostic 24"); }
+                }
+                write(lo); write(" "); print(hi);
+                let i = 0;
+                if diagnose == 3 {
+                    if count { while i < count { emit(detail[i]); i = i+1; } }
+                    else { if json { write("contract changed"); } else { write("contract or test changed"); } }
+                } else {
+                    if unresolved == 1 { write("solver returned unknown; no proof established: "); }
+                    if unresolved == 2 { write("solver failed: "); }
+                    if unresolved == 3 { write("solver timeout: "); }
+                    if unresolved == 0 && kind == 97 { write("failed admission: "); }
+                    if unresolved == 0 && kind == 116 { write("failed test: "); }
+                    if diagnose == 2 { write("counterexample: "); }
+                    while i < width { emit(fn[i]); i = i+1; }
+                }
+                emit(10);
+                i = 0;
+                while i < width { emit(fn[i]); i = i+1; }
+                emit(10);
+                if diagnose == 2 { write("counterexample"); }
+                if unresolved { write("proof-inconclusive"); }
+                emit(10);
+                if diagnose == 2 {
+                    i = 0;
+                    while i < count { emit(detail[i]); i = i+1; }
+                }
+                emit(10);
+                i = 0;
+                while i < size { emit(path[i]); i = i+1; }
+                emit(10);
+            }
+            if arg_is(1,"confirmed") { print("digests modelHash 18 17"); }
+            if arg_is(1,"unconfirmed") && mode { print("digests failedHash 18 17"); }
+            if arg_is(1,"failedHash") {
+                if ok { print("extend violation 6 18"); } else { problem = 9; }
+            }
+            if arg_is(1,"modelHash") {
+                if ok { print("extend witnessed 6 18"); } else { problem = 9; }
+            }
+            let violation = arg_is(1,"violation") || (arg_is(1,"unconfirmed") && mode == 0);
+            if arg_is(1,"witnessed") || violation {
+                if violation { write("run fragment "); } else { write("run witnessFragment "); }
+                write("4 0 response diagnostic ");
+                if mode { write("fragment "); } else { write("human "); }
+                if violation { print("0 0 $24 $0 proof 0"); }
+                else { print("0 0 $24 $0 confirmed $19"); }
+            }
+            if arg_is(1,"fragment") {
+                if ok { print("extend record 9 4"); } else { problem = 6; }
+            }
+            if arg_is(1,"witnessFragment") {
+                if ok { print("extend recordWitness 9 4"); } else { problem = 6; }
+            }
+            if arg_is(1,"progress") { print("extend advance 3 18"); }
+            if arg_is(1,"diagnostic") || arg_is(1,"invalidDiagnostic") {
+                if arg_is(1,"invalidDiagnostic") { write("run proofInvalid "); }
+                else { write("run proofFailed "); }
+                write("4 0 response diagnostic ");
+                if mode { write("json "); } else { write("human "); }
+                print("0 0 $24 $0 proof 0");
+            }
+            let completed = arg_is(1,"proofPassed") || arg_is(1,"proofFailed");
+            let solved = 0;
+            let failed = 0;
+            if mode && (completed || arg_is(1,"summary") ||
+                        arg_is(1,"digests") || arg_is(1,"allDigests") || arg_is(1,"proofReport")) {
+                lines(20) { solved = 1; }
+                failed = solved == 0;
+                lines(30) { failed = 1; }
+                if completed {
+                    if ok {
+                        if solved { write("run summary 15 0 pure $2 $1 proof-summary 0 "); print(budgets[0]); }
+                        else {
+                            write("digests digests 11 0");
+                            if reviewed { write(" 8"); }
+                            emit(10);
+                        }
+                    } else { problem = 3; }
+                }
+                if arg_is(1,"summary") {
+                    if ok {
+                        write("digests digests 11 0");
+                        if reviewed { write(" 8"); }
+                        print(" 13");
+                    } else { problem = 3; }
+                }
+                if arg_is(1,"digests") {
+                    if ok { print("extend allDigests 11 6"); } else { problem = 9; }
+                }
+                if arg_is(1,"allDigests") {
+                    write("run proofReport 17 0 response proof-report $4 $11 ");
+                    if solved { write("$10 $15 "); } else { write("$6 $6 "); }
+                    write("$14 "); write(arg(13)); write(" "); write(reviewed);
+                    if solved && failed { print(" $3"); } else { print(" $6"); }
+                }
+                if arg_is(1,"proofReport") {
+                    if ok {
+                        write("report "); print(failed);
+                        lines(23) {
+                            let i = 0;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            emit(10);
+                        }
+                    } else { problem = 3; }
+                }
+            }
+            if (completed && mode == 0) || arg_is(1,"proofInvalid") {
+                if ok {
+                    if arg_is(1,"proofPassed") { print("report 0"); }
+                    else {
+                        if mode { write("report "); } else { write("exit "); }
+                        if arg_is(1,"proofFailed") { print(1); } else { print(2); }
+                    }
+                    lines(7) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                } else { problem = 3; }
+            }
+        }
+        if problem {
+            if mode && problem >= 3 {
+                print("report 2");
+                emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("incomplete"); emit(34);
+                emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
+                emit(58); emit(34); write("incomplete"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+            } else { print("exit 2"); write("gilt: "); }
+            if problem == 1 { write("expected prove SOURCE [--baseline FILE] [--json]"); }
+            if problem == 2 { write("expected a separate valid reviewed baseline"); }
+            if problem == 3 { write("incomplete proof"); }
+            if problem == 4 { write("pidfd_open unavailable: cannot monitor solver on this kernel"); }
+            if problem == 5 { write("unexpected solver response"); }
+            if problem == 6 { write("incomplete proof: cannot confirm witness"); }
+            if problem == 8 { write("incomplete induction"); }
+            if problem == 9 {
+                if arg_is(2,"125") { write("pidfd_open unavailable: cannot monitor hashing on this kernel"); }
+                else { write("cannot hash proof inputs with /usr/bin/sha256sum"); }
+            }
+            if mode && problem >= 3 { emit(34); write("}]}"); }
+            emit(10);
+        }
+    }
     let obligation = arg_is(4,"obligation");
     if obligation && invalid == 0 {
         let index = 2;
@@ -999,7 +1464,7 @@ program {
             emit(10);
         }
     }
-    if invalid == 0 && arg_is(1,"start") && project == 0 && obligation == 0 {
+    if invalid == 0 && arg_is(1,"start") && project == 0 && obligation == 0 && prove == 0 {
         if format == 0 && arg_is(4,"samples") == 0 {
             print("exit 2");
             print("gilt: expected samples SOURCE or fmt SOURCE [--check]");
@@ -1044,7 +1509,7 @@ program {
         } else { if project == 0 || exhaustive { error = 2; } }
     }
     if arg_is(1,"tokens") && obligation == 0 {
-        if ok {
+        if ok && prove == 0 {
             if format { write("run translated 3 0 pure $2 $1 fmt 0 "); }
             else {
                 if test && exhaustive == 0 { write("run checked 3 0 pure $2 $1 tests 0 "); }
@@ -1053,7 +1518,7 @@ program {
                 if project == 0 { write("run translated 3 0 pure $2 $1 samples 0 "); }
             }
             print(budgets[0]);
-        } else { if project == 0 || exhaustive { error = 3; } }
+        } else { if ok == 0 && (project == 0 || exhaustive) { error = 3; } }
     }
     if arg_is(1,"translated") {
         if ok {
