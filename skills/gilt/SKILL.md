@@ -310,9 +310,10 @@ fn next(x: u8) -> Option<u8>
 }
 ```
 
-For a direct tail call, write `decreases n;` after the contracts. Use a
-`u8` or `u64` parameter for `n` and scalar parameters and result. Return the
-self call directly in one branch of the outer `if`. Prove the base case
+For a direct tail call, write `decreases n;` after the contracts. Use scalar
+parameters and a scalar result. The Rust compiler can test and prove calls
+with `n` of type `u8`, `u16`, `u32` or `u64`. Signed measures are invalid.
+Return the self call directly in one branch of the outer `if`. Prove the base case
 and show the next arguments satisfy `requires` with a smaller `n`.
 Both proof modes rely on the recursive `ensures`. Keep reviewed contracts
 fixed when repairing an implementation. Try `gilt prove examples/tail.gilt`.
@@ -975,6 +976,13 @@ Runtime checks remain.
   query and checks one admitted input in the source interpreter. It trusts
   the inline translation. Both commands work without Z3 and accept at most
   12 parameters. Read `limits` for the query and certificate byte budgets.
+- The standalone compiler can replay the `boolean-split-v1`
+  output of `--generate` with `sha256sum` on PATH. Set
+  `GILT_REPLAY_PRODUCER_SHA256` to the independently reviewed digest of
+  the generating compiler. The checker matches both queries to the source
+  translation, accepts any witness that satisfies the source preconditions
+  and admission query, and checks the violation query at every split leaf. A replay
+  leaves `proof`, `execution` and `translation_validation` at `not_run`.
 - For a single call-free Boolean function, add `--require-replay proof.json`
   to `gilt build`. The Rust compiler still requires Z3 and reruns the
   checker on proof cache hits. `--replay-timeout-ms` accepts 0 through

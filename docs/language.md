@@ -361,15 +361,19 @@ records. Browser records use their own syntax.
 
 A function with scalar parameters and result can call itself as the entire
 expression in one branch of its outer `if`. Put `decreases` after the
-contracts and name a `u8` or `u64` parameter.
+contracts and name an unsigned integer parameter. The Rust compiler accepts
+`u8`, `u16`, `u32` and `u64` for `gilt test` and `gilt prove`. Signed
+integers can carry values between calls but cannot be the measure.
 
 ```text
-fn down(n: u8) -> u8
+fn down(n: u32) -> u32
     ensures result == 0;
     decreases n;
 {
     if n == 0 { 0 } else { down(n - 1) }
 }
+
+test two_steps { down(2) == 0 }
 ```
 
 `gilt prove` checks the base case and proves that each step supplies safe

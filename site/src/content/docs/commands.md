@@ -583,6 +583,31 @@ input satisfies the translated violation query. It trusts the compiler's
 source translation. Look for `certificate_replay: "passed"`. The command
 accepts up to 12 Boolean parameters and reports its size limits in JSON.
 
+The standalone compiler can replay the original `boolean-split-v1`
+certificate offline. Record the SHA-256 digest of the reviewed production
+compiler when you generate the certificate. Obtain this digest independently
+of the certificate. For example, with the reviewed binary at `./gilt`:
+
+```sh
+sha256sum ./gilt > producer.sha256
+```
+
+On the review machine, put `sha256sum` and the standalone compiler on
+`PATH`. Use the trusted digest file and the original source and baseline:
+
+```sh
+read -r GILT_REPLAY_PRODUCER_SHA256 file < producer.sha256
+export GILT_REPLAY_PRODUCER_SHA256
+gilt obligation flag.gilt --function flag --baseline review.json --replay flag.cert --json
+```
+
+Standalone replay checks that both recorded queries match the source translation.
+The witness must satisfy the source preconditions and the admission query.
+The checker verifies every split and evaluates the violation query at each
+leaf. JSON field order does not matter.
+`certificate_replay: "passed"` covers the named function. Solver proof,
+executable execution and translation validation remain `not_run`.
+
 To require the same check before publishing a web module, run:
 
 ```sh
