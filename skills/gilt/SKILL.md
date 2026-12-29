@@ -310,9 +310,10 @@ fn next(x: u8) -> Option<u8>
 }
 ```
 
-For a direct tail call, write `decreases n;` after the contracts. Use a
-`u8` or `u64` parameter for `n` and scalar parameters and result. Return the
-self call directly in one branch of the outer `if`. Prove the base case
+For a direct tail call, write `decreases n;` after the contracts. Use scalar
+parameters and a scalar result. The Rust compiler can test and prove calls
+with `n` of type `u8`, `u16`, `u32` or `u64`. Signed measures are invalid.
+Return the self call directly in one branch of the outer `if`. Prove the base case
 and show the next arguments satisfy `requires` with a smaller `n`.
 Both proof modes rely on the recursive `ensures`. Keep reviewed contracts
 fixed when repairing an implementation. Try `gilt prove examples/tail.gilt`.
