@@ -153,11 +153,19 @@ machine. Use `--run emulated` or `--run translated` where applicable.
 The second command reads a trusted JSON array of dated results. Combine
 arrays from trusted runners to retain earlier CI results. For a cross-build
 or a missing runner, include a record with `host`, `date` in `YYYY-MM-DD`
-format and `mode` set to `cross-built` or `unavailable`. The report keeps
-all records. Only a clean native pass for the verified host, revision and
-archive digest qualifies. Both commands exit with status 1 when the host
-does not qualify. The publisher signature covers the manifest. Review the
-origin of each result separately.
+format and `mode` set to `cross-built` or `unavailable`. Omit `clean` and
+the execution results for these two modes.
+
+Execution records require `host`, `date`, `mode`, `revision`, `archive_sha256`,
+`manifest_sha256`, a boolean `clean` and results for `install`, `offline` and
+`bootstrap`. Each check records `passed` or `failed`. After a failure, later
+checks record `skipped`. A malformed record invalidates the entire matrix.
+Keep older runs without a manifest digest separately.
+
+Only a clean native pass for the verified host, revision, archive digest
+and signed manifest digest qualifies. Both commands exit with status 1
+when the host does not qualify. The publisher signature covers the manifest.
+Review the origin of each result separately.
 
 ### Compare compiler generations
 
