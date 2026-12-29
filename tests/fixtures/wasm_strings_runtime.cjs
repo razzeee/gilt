@@ -17,6 +17,12 @@ for (const [start, count] of [[5n, 1n], [6n, 0n], [-1n, 1n], [1n, -1n]]) {
     assert.throws(() => p.cut(0, input.length, start, count), WebAssembly.RuntimeError);
 }
 memory.fill(65, 0, 1048576);
+for (let i = 0; i < 16; i++) {
+    assert.throws(() => p.copy(0, 524286, 5n), WebAssembly.RuntimeError);
+    const copy = p.copy(0, 524286, 4n);
+    assert.deepEqual(memory.slice(copy[0], copy[0] + copy[1]), Uint8Array.of(65, 65, 65, 65));
+    p.gilt_release(copy[0]);
+}
 assert.throws(() => p.join(0, 1048576, 0, 1), WebAssembly.RuntimeError);
 const full = p.join(0, 524288, 0, 524288);
 assert.equal(full[1], 1048576);

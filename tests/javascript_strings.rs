@@ -108,7 +108,10 @@ fn javascript_preserves_scalar_strings_and_rejects_malformed_arguments() {
         assert.equal(p.cut('x' + full, 1n, 262144n), full);
         assert.equal(p.join(half, half), full);
         const nested = 'abcdef' + '😀'.repeat(131070);
-        assert.equal(p.copy(nested, 4n), 'abcd');
+        for (let i = 0; i < 16; i++) {
+            assert.throws(() => p.copy(nested, 5n), /string allocation limit/);
+            assert.equal(p.copy(nested, 4n), 'abcd');
+        }
         for (const run of [
             () => p.cut(over, 0n, 262145n),
             () => p.join(full, 'a'),

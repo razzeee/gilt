@@ -4,18 +4,22 @@ function isScalarString(value) {
 
 function scalarCount(text) {
   let count = 0;
-  for (const scalar of text) count++;
+  for (let i = 0; i < text.length; count++)
+    i += text.codePointAt(i) > 0xffff ? 2 : 1;
   return BigInt(count);
 }
 
-function scalarBytes(scalar) {
-  const code = scalar.codePointAt(0);
+function scalarBytes(code) {
   return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
 }
 
 function utf8Bytes(text) {
   let bytes = 0;
-  for (const scalar of text) bytes += scalarBytes(scalar);
+  for (let i = 0; i < text.length;) {
+    const code = text.codePointAt(i);
+    bytes += scalarBytes(code);
+    i += code > 0xffff ? 2 : 1;
+  }
   return BigInt(bytes);
 }
 
@@ -38,10 +42,10 @@ function scalarSlice(reserve, text, start, count) {
     throw new RangeError('invalid scalar range');
   const from = Number(start), to = Number(end);
   let index = 0, offset = 0, first = 0, bytes = 0;
-  for (const scalar of text) {
-    if (index === to) break;
-    if (index >= from) bytes += scalarBytes(scalar);
-    offset += scalar.length;
+  while (index < to && offset < text.length) {
+    const code = text.codePointAt(offset);
+    if (index >= from) bytes += scalarBytes(code);
+    offset += code > 0xffff ? 2 : 1;
     index++;
     if (index === from) first = offset;
   }
