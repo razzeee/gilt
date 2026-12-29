@@ -890,7 +890,8 @@ selection and reassignment. If one arm borrows from a slice and the other
 from its buffer, reading the result alone does not keep the slice live
 on the buffer arm. To replay a range error, use the reported numeric
 arguments. The runtime lists `arg` calls evaluated in the selection and
-bounds expressions of the affected slices and their parents.
+bounds expressions of the affected slices and their parents. It also
+tracks inputs through `let` bindings until reassignment.
 
 You can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.

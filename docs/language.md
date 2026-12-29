@@ -68,8 +68,9 @@ If one arm borrows from a slice and the other borrows from its buffer,
 reading the result alone does not keep the earlier slice live on the
 buffer arm. Reading the earlier slice again can still cause an overlap.
 Runtime range errors show the original buffer and the range. They list
-numeric arguments read directly by the selection and bounds expressions
-for the affected slices and their parents.
+numeric arguments read by the selection and bounds expressions for the
+affected slices and their parents. This includes arguments read through
+`let` bindings such as `let i=arg(1);` until the binding is reassigned.
 
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.

@@ -654,6 +654,55 @@ fn selected_slice_captures_only_the_chosen_range_and_releases_both_owners() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn selected_slice_pending_ranges_share_storage_across_readers_and_branches() {
+    const READERS: &str = "GILT_TEST_RANGE_READERS";
+    if let Ok(readers) = std::env::var(READERS) {
+        let readers: usize = readers.parse().unwrap();
+        let mut source = String::from("program { bytes a[2]; slice shared s=a[0,1] {");
+        for i in 0..readers {
+            source += &format!("slice shared r{i}=s[0,1] {{");
+        }
+        source += &"slice t=a[arg(1),1] {print(t[0]);}".repeat(3000);
+        source += &"if arg(2) {".repeat(10);
+        source += "print(r0[0]);";
+        source += &"}".repeat(readers + 12);
+        let code = gilt::runtime::emit(&source).unwrap();
+        assert_eq!(code.matches("overlapping slices at byte").count(), 3000);
+        let status = fs::read_to_string("/proc/self/status").unwrap();
+        println!(
+            "{}",
+            status.lines().find(|l| l.starts_with("VmHWM:")).unwrap()
+        );
+        return;
+    }
+    let peak = |readers| {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["selected_slice_pending_ranges_share_storage", "--nocapture"])
+            .env(READERS, readers)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        stdout
+            .split_once("VmHWM:")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let one = peak("1");
+    let many = peak("24");
+    assert!(
+        many < one * 2 + 8192,
+        "peak KiB: one reader {one}, 24 readers {many}"
+    );
+}
+
+#[test]
 fn selected_slice_follows_shared_ancestors_in_a_deep_chain() {
     let mut body = String::from(
         "bytes a[1]; bytes b[1]; a[0]=65; b[0]=66; let i=arg(2);
@@ -668,6 +717,7 @@ fn selected_slice_follows_shared_ancestors_in_a_deep_chain() {
     }
     body.push_str("emit(s45[0]); a[0]=1; b[0]=1;");
     body.push_str(&"}".repeat(46));
+    gilt::runtime::emit(&format!("program {{ {body} }}")).unwrap();
     let output = run(&body);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"B");
@@ -823,6 +873,28 @@ fn selected_slice_invalid_derived_range_names_the_original_buffers() {
     for owner in ["buffer `a`", "buffer `b`"] {
         assert!(error.message.contains(owner), "{error:?}");
     }
+}
+
+#[test]
+fn selected_slice_replay_follows_the_chosen_scalar_inputs() {
+    let tmp = compile(
+        "bytes a[2]; bytes b[2]; let i=arg(1); let flag=arg(2);
+         let secret=arg(3); let old=arg(4); old=0;
+         slice s=if flag { a[i+old,1] } else { b[secret,1] } {
+             slice t=a[arg(5),1] { print(s[0]); }
+         }",
+    );
+    let output = Command::new(tmp.path().join("out/program"))
+        .args(["1", "1", "987654", "876543", "1"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.ends_with("arg(1)=1 arg(2)=1 arg(5)=1\n"), "{error}");
+    assert!(
+        !error.contains("987654") && !error.contains("876543"),
+        "{error}"
+    );
 }
 
 #[test]
