@@ -2301,6 +2301,26 @@ The second label contains a zero between `e` and `z`. The next two labels
 look alike, but `e` followed by a combining accent has count 3 and the
 single scalar `é` has count 4. The map preserves both spellings.
 
+### Choose a host for two-source search
+
+| Compiler and host | Supported operations | Limits |
+| --- | --- | --- |
+| Cargo compiler, native C | Spawn, yield, join, cancel, bounded channels and scoped HTTP GET | Runtime checks only. The default worker is cooperative. HTTP uses a separate host pool. |
+| Cargo compiler, direct native | Serial runtime subset | Rejects `scope` as an unsupported statement. |
+| Standalone compiler, native C or direct | Serial bootstrap subset | Both reject task programs. C can exit with status 2 without a message. Direct identifies the first unsupported token. |
+| Cargo web build and `gilt-web`, browser | Query validation, decoding and pure publication decisions | JavaScript schedules replies and requests abort. Neither browser nor Wasm builds run native task scopes. |
+
+Use the Cargo compiler's `gilt lsp` to check a `program` while editing.
+For example, add `let again = join(answer);` after the join below.
+The editor marks `answer` in the second call with `task handle already joined`.
+Reuse `value` instead. A clean editor check does not select a backend.
+`gilt runtime child.gilt --verify --out checked` rejects `scope` as outside
+the verified numeric subset. These unsupported builds leave no new output
+directory.
+
+Run the [native and offline browser checks](https://github.com/razzeee/gilt/tree/main/examples/browser-search)
+to exercise cancellation and out-of-order replies.
+
 ### Join a scoped child
 
 Use the Cargo compiler with the default native backend:
