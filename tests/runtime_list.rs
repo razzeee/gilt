@@ -1,6 +1,82 @@
 use std::{fmt::Write, fs, process::Command};
 
 #[test]
+fn inventory_reports_every_entry_after_each_request() {
+    let requests = [
+        ("lookup", 2, 0),
+        ("add", 10, 0),
+        ("lookup", 10, 0),
+        ("add", 10, 99),
+        ("add", 2, 254),
+        ("add", 3, 256),
+        ("add", u64::MAX, 42),
+        ("add", 0, 5),
+        ("increase", 2, 1),
+        ("increase", 2, 1),
+        ("decrease", 10, 1),
+        ("decrease", 2, 255),
+        ("increase", 10, 7),
+        ("increase", 10, u64::MAX),
+        ("decrease", 10, 8),
+        ("lookup", 1, 0),
+        ("increase", 1, 4),
+        ("decrease", 1, 1),
+        ("remove", 1, 0),
+        ("remove", 10, 0),
+        ("add", 0, 5),
+        ("remove", 2, 0),
+        ("remove", u64::MAX, 0),
+        ("remove", 0, 0),
+    ];
+    let mut args = vec![requests.len().to_string()];
+    let mut stock = std::collections::BTreeMap::<u64, u8>::new();
+    let mut expected = String::new();
+    let mut capacity = 0;
+    for (op, key, amount) in requests {
+        args.extend([op.to_string(), key.to_string(), amount.to_string()]);
+        let result = match (op, stock.get(&key).copied()) {
+            ("add", Some(_)) => "duplicate".into(),
+            ("add", None) if stock.len() == 3 => "full".into(),
+            ("add", None) => match u8::try_from(amount) {
+                Ok(count) => {
+                    stock.insert(key, count);
+                    "added".into()
+                }
+                Err(_) => "overflow".into(),
+            },
+            (_, None) => "missing".into(),
+            ("lookup", Some(count)) => count.to_string(),
+            ("remove", Some(_)) => {
+                stock.remove(&key);
+                "removed".into()
+            }
+            (_, Some(count)) => {
+                let delta = i128::from(amount);
+                let next = i128::from(count) + if op == "increase" { delta } else { -delta };
+                match u8::try_from(next) {
+                    Ok(value) => {
+                        stock.insert(key, value);
+                        "adjusted".into()
+                    }
+                    Err(_) if next < 0 => "underflow".into(),
+                    Err(_) => "overflow".into(),
+                }
+            }
+        };
+        capacity = capacity.max(stock.len());
+        write!(expected, "{result} {capacity}").unwrap();
+        for (sku, count) in &stock {
+            write!(expected, " {sku}:{count}").unwrap();
+        }
+        expected.push('\n');
+    }
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let output = run(include_str!("../examples/inventory.gilt"), &args);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+#[test]
 fn map_example_orders_keys_numerically() {
     let output = run(include_str!("../examples/inventory-map.gilt"), &[]);
     assert!(output.status.success(), "{output:?}");
