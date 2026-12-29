@@ -293,6 +293,13 @@ zero divisors. `-128 % -1` yields zero.
 Contracts can compute `-x` even when `x` is -128. Compiled targets reject
 signed integers and unary minus.
 
+Use `string` for immutable Unicode text in pure signatures. The name
+`string` remains available for functions and variables. Run `gilt samples`
+to check calls, branches and contracts on concrete inputs. `"😀"` equals
+`"\u{1F600}"`. Equality does not normalize text. Use `\"`, `\\`, `\n`,
+`\r`, `\t` and `\0` inside quotes. String inputs make `gilt exhaustive`
+incomplete. Proof and compiled targets reject strings.
+
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
 In proofs and examples, nest values such as `Option<Result<Item, InventoryError>>`.
@@ -631,6 +638,14 @@ the service's stdin, stdout and stderr handles respectively, even on failure.
 Later calls return `.closed`. Legacy output stays open. Stream calls require a `let`
 outside helpers, input readers and task scopes. Verification and task
 tracing reject stream effects.
+
+For a bounded native C file read, declare `import std.v1.file;`. With
+`bytes data[64];`, bind `let r = file.read(1,data,64);`. Argument 1
+selects the path. The call closes the file before returning. Use the first
+`r.count` bytes as a complete file only when `r.ok` holds. Check `.missing`,
+`.permission_denied`, `.size_limit`, `.interrupted`, `.timeout` or
+`.host_error` on failure. The same execution restrictions apply as for
+standard streams.
 
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives

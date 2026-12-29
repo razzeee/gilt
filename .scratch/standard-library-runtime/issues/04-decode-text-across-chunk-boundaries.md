@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** blocked
+**Status:** ready-for-agent
 
 - [ ] Split each valid multibyte fixture at every possible byte boundary and compare the decoded scalar sequence.
 - [ ] Reject an invalid continuation and a truncated final sequence with the original offset and no full payload in diagnostics.

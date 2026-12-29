@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Return Unicode literals through branches and calls with quotes, backslashes, tabs, line breaks and zeroes intact. Preserve string as an identifier.
-- [ ] Reject bad escapes, surrogate code points and malformed UTF-8 at their source. An exhaustive request reports incomplete.
+- [x] Return Unicode literals through branches and calls with quotes, backslashes, tabs, line breaks and zeroes intact. Preserve string as an identifier.
+- [x] Reject bad escapes, surrogate code points and malformed UTF-8 at their source. An exhaustive request reports incomplete.

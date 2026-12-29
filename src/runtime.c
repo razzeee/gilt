@@ -8,22 +8,17 @@
 #define GILT_STREAM_OUTPUT
 #include <signal.h>
 #endif
-#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ)
 #include <fcntl.h>
 #endif
 typedef uint64_t U;
-#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ)
 #include <unistd.h>
 typedef struct {
     U t_count,t_offset;
-    U t_read,t_write,t_flush,t_close,t_closed,t_stdin,t_stdout,t_stderr;
+    U t_open,t_missing,t_read,t_write,t_flush,t_close,t_closed,t_stdin,t_stdout,t_stderr;
     U t_ok,t_eof,t_interrupted,t_permission_denied,t_timeout,t_host_error,t_size_limit,t_zero_progress;
 } Transfer;
-static int stream_fds[3]={-1,-1,-1};
-static Transfer stream_result(FILE *stream) {
-    return (Transfer){.t_stdin=stream==stdin,.t_stdout=stream==stdout,.t_stderr=stream==stderr,
-                      .t_closed=stream_fds[fileno(stream)]<0};
-}
 static Transfer stream_failure(Transfer result) {
     switch(errno) {
         case EINTR: result.t_interrupted=1; break;
@@ -32,6 +27,30 @@ static Transfer stream_failure(Transfer result) {
         default: result.t_host_error=1;
     }
     return result;
+}
+static Transfer transfer_bytes(Transfer result,int fd,uint8_t *data,U size) {
+    while(result.t_count<size) {
+        uint8_t *next=data+result.t_offset;
+        U remaining=size-result.t_count;
+        ssize_t n=result.t_read?read(fd,next,remaining):write(fd,next,remaining);
+        if(n<0) return stream_failure(result);
+        if(!n) {
+            result.t_eof=result.t_read;
+            result.t_zero_progress=result.t_write;
+            return result;
+        }
+        result.t_count+=n;
+        result.t_offset+=n;
+    }
+    result.t_ok=1;
+    return result;
+}
+#endif
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+static int stream_fds[3]={-1,-1,-1};
+static Transfer stream_result(FILE *stream) {
+    return (Transfer){.t_stdin=stream==stdin,.t_stdout=stream==stdout,.t_stderr=stream==stderr,
+                      .t_closed=stream_fds[fileno(stream)]<0};
 }
 static Transfer stream_flush(FILE *stream) {
     Transfer result=stream_result(stream);
@@ -73,26 +92,45 @@ static Transfer stream_transfer(FILE *stream,uint8_t *data,U capacity,U start,U 
         result.t_flush=1;
         return stream_failure(result);
     }
-    int fd=stream_fds[fileno(stream)];
-    while(result.t_count<size) {
-        uint8_t *next=data+result.t_offset;
-        U remaining=size-result.t_count;
-        ssize_t n=result.t_read?read(fd,next,remaining):write(fd,next,remaining);
-        if(n<0) return stream_failure(result);
-        if(!n) {
-            result.t_eof=result.t_read;
-            result.t_zero_progress=result.t_write;
-            return result;
-        }
-        result.t_count+=n;
-        result.t_offset+=n;
-    }
-    result.t_ok=1;
-    return result;
+    return transfer_bytes(result,stream_fds[fileno(stream)],data,size);
 }
 #endif
 static char **args;
 static U nargs;
+#ifdef GILT_STREAM_FILE_READ
+#include <sys/stat.h>
+static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
+    if(limit>capacity) return (Transfer){.t_read=1,.t_size_limit=1};
+    if(index>=nargs) return (Transfer){.t_open=1,.t_missing=1};
+    int fd=open(args[index],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY);
+    if(fd<0) {
+        if(errno==ENOENT || errno==ENOTDIR) return (Transfer){.t_open=1,.t_missing=1};
+        return stream_failure((Transfer){.t_open=1});
+    }
+    struct stat st;
+    Transfer result={.t_read=1};
+    if(fstat(fd,&st)) result=stream_failure(result);
+    else if(!S_ISREG(st.st_mode)) result.t_host_error=1;
+    else {
+        result=transfer_bytes(result,fd,data,limit);
+        if(result.t_eof) {
+            result.t_eof=0;
+            result.t_ok=1;
+        } else if(result.t_ok) {
+            uint8_t extra;
+            ssize_t n=read(fd,&extra,1);
+            if(n!=0) {
+                result.t_ok=0;
+                if(n<0) result=stream_failure(result);
+                else result.t_size_limit=1;
+            }
+        }
+    }
+    if(close(fd) && result.t_ok)
+        return stream_failure((Transfer){.t_close=1,.t_count=result.t_count,.t_offset=result.t_offset});
+    return result;
+}
+#endif
 #if defined(GILT_TASKS) || defined(GILT_TASK_TRACE)
 #include <signal.h>
 #include <sys/time.h>
@@ -949,7 +987,7 @@ int main(int argc,char **argv) {
     if(path || script) {
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");
-#elif defined(GILT_FILES) || defined(GILT_DOCUMENT)
+#elif defined(GILT_FILES) || defined(GILT_DOCUMENT) || defined(GILT_STREAM_FILE_READ)
         trace_error("task tracing does not support file input");
 #elif defined(GILT_LIST_IO)
         trace_error("task tracing does not support list exchange");

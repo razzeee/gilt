@@ -142,9 +142,9 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         [file, option] if matches!(option.as_str(), "--json" | "--jsonl") => file,
         _ => return Err("usage: gilt history FILE [--json | --jsonl]".into()),
     };
-    let source = std::fs::read_to_string(file)?;
+    let (source, error) = super::review_input(file)?;
     let mut run = Exploration::default();
-    let diagnostic = check(&source, &mut run).err();
+    let diagnostic = error.or_else(|| check(&source, &mut run).err());
     let status = match &diagnostic {
         None => "passed",
         Some(d) if matches!(d.code.as_str(), "execution-limit" | "history-policy") => "incomplete",

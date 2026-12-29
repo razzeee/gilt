@@ -6,7 +6,7 @@
 
 **Blocked by:** 08: Support 32-bit unsigned fields; 12: Extend signed range checks
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Equal-width signed and unsigned Result arms retain their tags and enforce distinct payload ranges.
-- [ ] Option of u16 exceeds the exhaustive limit by one. Reject a changed payload order under the original review.
+- [x] Equal-width signed and unsigned Result arms retain their tags and enforce distinct payload ranges.
+- [x] Option of u16 exceeds the exhaustive limit by one. Reject a changed payload order under the original review.

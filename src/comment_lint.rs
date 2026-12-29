@@ -1,6 +1,6 @@
 use gilt::{Diagnostic, comments};
 use serde_json::json;
-use std::{fs, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 pub fn original(path: &Path, revision: &str) -> Result<String, String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
@@ -67,9 +67,15 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     let mut diagnostics = Vec::new();
     for file in &files {
         let path = Path::new(file);
-        let source = fs::read_to_string(path)?;
-        let old = revision.map(|rev| original(path, rev)).transpose()?;
-        let issues = comments::violations(&source, old.as_deref(), all).unwrap_or_else(|d| vec![d]);
+        let (source, issues) = match super::read_source(path)? {
+            Ok(source) => {
+                let old = revision.map(|rev| original(path, rev)).transpose()?;
+                let issues =
+                    comments::violations(&source, old.as_deref(), all).unwrap_or_else(|d| vec![d]);
+                (source, issues)
+            }
+            Err(error) => (error.prefix, vec![error.diagnostic]),
+        };
         for d in issues {
             if !json {
                 super::show_diagnostic(file, &source, &d, "error");

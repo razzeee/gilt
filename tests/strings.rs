@@ -1,0 +1,322 @@
+use gilt::{
+    engine::{self, Env, Value},
+    syntax,
+};
+
+#[test]
+fn pure_strings_preserve_scalars_across_calls_and_branches() {
+    let source = r#"
+        fn string(string: string) -> string ensures result == string; { string }
+        fn label(flag: bool) -> string {
+            string(if flag { "λ\u{1f600}e\u{301}\"\\\t\n\r\0" } else { "" })
+        }
+        test string { label(false) == "" && string("é\"//") != "e\u{301}\"//" }
+    "#;
+    for text in [source.to_owned(), syntax::format(source).unwrap()] {
+        let report = gilt::examples(&text);
+        assert_eq!(report.tests_passed, 1, "{report:?}");
+        let mut program = syntax::parse(&text).unwrap();
+        engine::typecheck(&mut program).unwrap();
+        let mut env = Env::from([("flag".into(), Value::Bool(true))]);
+        let value = engine::execute(&program.functions[1], &mut env, &program).unwrap();
+        assert_eq!(
+            serde_json::to_value(value).unwrap(),
+            "λ😀e\u{301}\"\\\t\n\r\0"
+        );
+    }
+}
+
+#[test]
+fn string_contracts_reject_wrong_arguments_and_results() {
+    for (contract, body, code, span) in [
+        (
+            r#"requires x == "é";"#,
+            "x",
+            "precondition",
+            r#"label("e\u{301}")"#,
+        ),
+        (
+            "ensures result == x;",
+            r#""é""#,
+            "postcondition",
+            "result == x",
+        ),
+    ] {
+        let source = format!(
+            r#"fn label(x: string) -> string {contract} {{ {body} }}
+               test wrong {{ label("e\u{{301}}") != "" }}"#
+        );
+        let report = gilt::examples(&source);
+        assert_eq!(report.status, "failed", "{report:?}");
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, code, "{error:?}");
+        assert_eq!(&source[error.start..error.end], span);
+    }
+}
+
+#[test]
+fn string_names_keep_their_declared_meanings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("names.proof");
+    for source in [
+        "record string { value: bool }
+         fn keep(x: string) -> string { x }
+         test keep { keep(string { value: true }).value }",
+        "enum string { On, Off }
+         fn keep(x: string) -> string { x }
+         test keep { keep(On) == On }",
+        r#"fn id<string>(x: string) -> string { x }
+           fn text(x: string) -> string { x }
+           test keep { id<bool>(true) && text("λ") == "λ" }"#,
+        "fn string(x: Option<bool>) -> bool {
+             match x { Some(string) => string, None => false }
+         }
+         test string { string(Some(true)) && !string(None) }",
+    ] {
+        for text in [source.to_owned(), syntax::format(source).unwrap()] {
+            let report = gilt::examples(&text);
+            assert_eq!(report.tests_passed, 1, "{text}: {report:?}");
+        }
+        std::fs::write(&path, source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .args(["--cli-version", "2", "test"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{source}: {output:?}");
+    }
+}
+
+#[test]
+fn native_export_rejects_strings_even_in_boolean_expressions() {
+    for source in [
+        "fn label(x: string) -> string { x }",
+        r#"fn same() -> bool { "a" == "b" }"#,
+    ] {
+        let mut program = syntax::parse(source).unwrap();
+        engine::typecheck(&mut program).unwrap();
+        let error = gilt::native::emit(&program).unwrap_err();
+        assert!(error.contains("`string`"), "{error}");
+    }
+}
+
+#[test]
+fn malformed_strings_point_to_the_original_bytes() {
+    for escape in [
+        r"\q",
+        r"\λ",
+        r"\u{}",
+        r"\u{xx}",
+        r"\u{d800}",
+        r"\u{dfff}",
+        r"\u{110000}",
+    ] {
+        let source = format!(r#"fn label() -> string {{ "😀{escape}" }}"#);
+        let error = syntax::parse(&source).unwrap_err();
+        assert_eq!(error.code, "syntax");
+        assert_eq!(&source[error.start..error.end], escape);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bad.gilt");
+    let prefix = "fn label() -> string { \"😀";
+    std::fs::write(&path, [prefix.as_bytes(), b"\xff\" }"].concat()).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .arg("samples")
+        .arg(&path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["start"], prefix.len());
+    assert_eq!(error["end"], prefix.len() + 1);
+    assert!(error["message"].as_str().unwrap().contains("UTF-8"));
+    assert_eq!(report["evidence_kind"], "examples-only");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .args(["--cli-version", "2", "test"])
+        .arg(path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["results"].as_array().unwrap().iter().any(|r| {
+        r["diagnostic"]["start"] == prefix.len() && r["diagnostic"]["end"] == prefix.len() + 1
+    }));
+}
+
+#[test]
+fn malformed_utf8_stops_proof_build_and_lint_at_the_invalid_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = "fn label() -> string {\n  \"😀";
+    let bytes = [prefix.as_bytes(), b"\xf0\x9f"].concat();
+    std::fs::write(dir.path().join("bad.gilt"), &bytes).unwrap();
+    std::fs::write(dir.path().join("review.json"), "{}").unwrap();
+    for args in [
+        "prove bad.gilt --json",
+        "baseline bad.gilt --out snapshot --json",
+        "build bad.gilt --baseline review.json --target wasm --out app",
+        "lint bad.gilt --deny-comments --json",
+        "lint bad.gilt --deny-implementation-comments --json",
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}: {output:?}");
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{args}: {output:?}"));
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "syntax", "{report}");
+        assert_eq!(error["start"], prefix.len());
+        assert_eq!(error["end"], bytes.len());
+        assert!(error["message"].as_str().unwrap().contains("UTF-8"));
+        if !args.starts_with("lint") {
+            assert_eq!(report["source_sha256"], gilt::baseline::hash(&bytes));
+            assert_eq!(report["solver_queries"], 0);
+        }
+    }
+    assert!(!dir.path().join("snapshot").exists());
+    assert!(!dir.path().join("app").exists());
+}
+
+#[test]
+fn malformed_change_inputs_never_publish_or_prove() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = b"fn f() { \"\xf0\x9f";
+    let good = b"fn f() -> bool { true }";
+    std::fs::write(dir.path().join("bad.gilt"), bad).unwrap();
+    std::fs::write(dir.path().join("ok.gilt"), good).unwrap();
+    std::fs::write(dir.path().join("review.json"), "{}").unwrap();
+    for (args, base) in [
+        ("chunk bad.gilt ok.gilt", bad.as_slice()),
+        ("chunk ok.gilt bad.gilt", good.as_slice()),
+        ("merge bad.gilt missing.chunk", bad.as_slice()),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .args(["--baseline", "review.json", "--out", "result", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}: {output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["base_sha256"], gilt::baseline::hash(base));
+        assert_eq!(report["status"], "failed");
+        assert_eq!(report["diagnostics"][0]["start"], 10);
+        assert_eq!(report["diagnostics"][0]["end"], 12);
+        assert!(report["proofs"].as_array().unwrap().is_empty());
+        assert!(!dir.path().join("result").exists());
+    }
+}
+
+#[test]
+fn malformed_review_inputs_keep_the_file_and_byte_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = "fn f() -> string {\n  \"λ";
+    std::fs::write(
+        dir.path().join("bad.proof"),
+        [prefix.as_bytes(), b"\xff"].concat(),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("ok.gilt"), "fn f() -> bool { true }").unwrap();
+    std::fs::write(dir.path().join("review.json"), "{}").unwrap();
+    for args in [
+        "contract-quality bad.proof --json",
+        "native-check bad.proof --out app",
+        "preview bad.proof --function f --baseline review.json --expect stale --body true --json",
+        "contract-alternatives bad.proof --examples ok.gilt --json",
+        "contract-alternatives ok.gilt --examples bad.proof --json",
+        "contract-compare ok.gilt bad.proof --function f --json",
+        "audit bad.proof",
+        "obligation bad.proof --function f --baseline review.json --generate proof --json",
+        "validate-translation bad.proof app",
+        "--cli-version 2 test ok.gilt --examples bad.proof --json",
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}: {output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = if args.starts_with("--cli-version") {
+            let row = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["phase"] == "diagnostic")
+                .unwrap();
+            assert_eq!(row["id"], "bad.proof");
+            &row["diagnostic"]
+        } else if args.starts_with("obligation") {
+            &report["diagnostic"]
+        } else if args.starts_with("contract-compare") {
+            assert_eq!(report["revision"], "new");
+            &report["diagnostic"]
+        } else {
+            &report["diagnostics"][0]
+        };
+        if args.starts_with("contract-alternatives") {
+            assert_eq!(
+                error["source"],
+                if args.contains("--examples bad") {
+                    "examples"
+                } else {
+                    "review"
+                }
+            );
+        }
+        assert_eq!(error["code"], "syntax", "{args}: {report}");
+        assert_eq!(error["start"], prefix.len());
+        assert_eq!(error["end"], prefix.len() + 1);
+    }
+    assert!(!dir.path().join("app").exists());
+}
+
+#[test]
+fn strings_do_not_use_integer_operations_or_tagged_payloads() {
+    let source = r#"fn compare() -> bool { "a" < "b" }"#;
+    let error = &gilt::examples(source).diagnostics[0];
+    assert_eq!(error.code, "type");
+    assert!(error.message.contains("string"));
+    for source in [
+        r#"fn bad() -> string { 1 }"#,
+        r#"fn bad() -> string { if true { "a" } else { false } }"#,
+        r#"fn bad() -> Option<string> { None }"#,
+    ] {
+        assert_eq!(gilt::examples(source).status, "failed");
+    }
+}
+
+#[test]
+fn unrestricted_strings_leave_exhaustive_verification_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("labels.proof");
+    let source = r#"fn label(string: string) -> string requires string == "λ"; { string }"#;
+    std::fs::write(&path, source).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .arg("exhaustive")
+        .arg(path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "incomplete");
+    let error = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|r| r.get("diagnostic"))
+        .unwrap();
+    assert_eq!(error["code"], "verification-limit");
+    assert!(error["message"].as_str().unwrap().contains("unbounded"));
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    assert_eq!(gilt::web::emit(&program).unwrap_err().code, "unsupported");
+    let proof = gilt::symbolic::prove(source, None, "unused");
+    assert_eq!(proof.report.diagnostics[0].code, "unsupported");
+}
