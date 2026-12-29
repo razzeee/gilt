@@ -1,11 +1,11 @@
 #include "program.h"
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef TRACK_ALLOCATIONS
 #include <stddef.h>
-#include <stdio.h>
 void *__real_malloc(size_t);
 void __real_free(void *);
 static size_t live, peak;
@@ -64,6 +64,10 @@ int main(void) {
 #ifdef TRACK_ALLOCATIONS
     assert(peak > kept.len && live == kept.len);
 #endif
+    gilt_utf8 prefix = {0};
+    assert(!gilt_c_v1_prefix(kept, 3, &prefix));
+    assert(prefix.len == 6 && fwrite(prefix.data, 1, prefix.len, stdout) == prefix.len);
+    gilt_utf8_release(&prefix);
     static const uint8_t large[1048577];
     gilt_utf8 exact = {0};
     assert(!gilt_c_v1_clip((gilt_utf8){large, sizeof large}, 0, 1048576, &exact));
@@ -89,6 +93,13 @@ int main(void) {
         assert(kept.len == sizeof bytes - 1 && !memcmp(kept.data, bytes + 1, kept.len));
         assert(!gilt_c_v1_join(kept, &out));
         assert(out.len == sizeof joined && !memcmp(out.data, joined, out.len));
+        gilt_utf8_release(&out);
+        assert(!out.data && !out.len);
+        assert(!gilt_c_v1_clip(kept, 1, 1, &out));
+        assert(out.len == 4 && !memcmp(out.data, bytes + 2, out.len));
+#ifdef TRACK_ALLOCATIONS
+        assert(live == kept.len + out.len);
+#endif
         gilt_utf8_release(&out);
         assert(!out.data && !out.len);
         assert(!gilt_c_v1_clip(kept, 4, 0, &out));
