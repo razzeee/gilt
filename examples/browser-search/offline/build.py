@@ -22,12 +22,14 @@ def main():
             "gilt", "build", "query.gilt", "--baseline", "query.contracts.json",
             "--target", "web", "--view", "views.gilt", "--out", stage / "app"
         ], cwd=here, check=True)
-        proof = subprocess.run([
-            "gilt-web", "build", "transitions.vts", "transitions.contracts.json",
-            stage / "policy.mjs"
-        ], cwd=here.parent, check=True, stdout=subprocess.PIPE)
-        (stage / "transitions.proof.json").write_bytes(proof.stdout)
-        shutil.copy(here.parent / "lifecycle.mjs", stage)
+        for source, module in (("transitions", "policy"), ("pair", "pair")):
+            proof = subprocess.run([
+                "gilt-web", "build", f"{source}.vts", f"{source}.contracts.json",
+                stage / f"{module}.mjs"
+            ], cwd=here.parent, check=True, stdout=subprocess.PIPE)
+            (stage / f"{source}.proof.json").write_bytes(proof.stdout)
+        for name in ("lifecycle.mjs", "pair-controller.mjs"):
+            shutil.copy(here.parent / name, stage)
         for name in ("index.html", "stations.mjs"):
             shutil.copy(here / name, stage)
         hashes = {
