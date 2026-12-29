@@ -8,7 +8,7 @@ import unittest
 
 
 HERE = Path(__file__).resolve().parent
-FIXTURE = HERE / "fixtures/release"
+FIXTURE = HERE.parent / "tests/fixtures/release"
 
 
 class OfflineRelease(unittest.TestCase):
