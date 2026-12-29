@@ -51,7 +51,7 @@ fn scoped_get_moves_storage_and_never_publishes_after_cancel() {
 fn cancelled_get_keeps_its_buffer_and_slot_until_host_acknowledgement() {
     let source = format!(
         "#define GILT_TASKS\n#define GILT_MONOTONIC_CLOCK\n#define GILT_STREAM_HTTP\n\
-         #define GILT_IO_TRANSFERS 1\n#define GILT_IO_ALLOCATIONS 2\n\
+         #define GILT_IO_ALLOCATIONS 2\n\
          {}\n{}\n{}",
         include_str!("fixtures/host_cancel.c"),
         include_str!("../src/runtime.c").replace(
@@ -66,11 +66,12 @@ fn cancelled_get_keeps_its_buffer_and_slot_until_host_acknowledgement() {
     );
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.c"), source).unwrap();
-    for workers in [1, 2] {
+    for (workers, transfers) in [(1, 1), (1, 2), (2, 1)] {
         assert!(
             Command::new("gcc")
                 .current_dir(dir.path())
                 .arg(format!("-DGILT_TASK_WORKERS={workers}"))
+                .arg(format!("-DGILT_IO_TRANSFERS={transfers}"))
                 .args(["app.c", "-pthread", "-lcurl"])
                 .status()
                 .unwrap()
@@ -78,6 +79,8 @@ fn cancelled_get_keeps_its_buffer_and_slot_until_host_acknowledgement() {
         );
         if workers == 2 {
             exercise(dir.path(), &["fail"]);
+        } else if transfers == 2 {
+            exercise(dir.path(), &["queued"]);
         } else {
             for args in [&[][..], &["complete"], &["cancel", "drain"]] {
                 exercise(dir.path(), args);

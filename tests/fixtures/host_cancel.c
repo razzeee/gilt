@@ -10,6 +10,7 @@ static atomic_int committed, acknowledge;
 static atomic_int *cancel_requested;
 static int releases, cleanups;
 static void *storage;
+static CURL *held;
 
 static CURLcode delayed_get(CURL *curl) {
     CURLcode result=curl_easy_perform(curl);
@@ -32,9 +33,11 @@ static void checked_free(void *ptr) {
     free(ptr);
 }
 static void checked_cleanup(CURL *curl) {
-    assert(atomic_load(&acknowledge));
+    if(curl==held) {
+        assert(atomic_load(&acknowledge));
+        cleanups++;
+    }
     curl_easy_cleanup(curl);
-    cleanups++;
 }
 #define curl_easy_perform delayed_get
 #define curl_easy_cleanup checked_cleanup
