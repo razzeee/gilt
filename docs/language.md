@@ -383,7 +383,7 @@ Bodies contain one expression. `result` names the return value only in
 postconditions. Identifiers are ASCII. Reserved keywords and `result` cannot
 be declaration names. Line comments start with `//` outside quoted text.
 
-In pure function signatures, `f32` and `float32` denote IEEE 754 binary32.
+In pure function signatures and conversions, `f32` and `float32` denote IEEE 754 binary32.
 `f64` and `float64` denote binary64. The formatter uses the short name
 unless a declaration shadows it. A decimal literal
 has digits on both sides of the point, an exponent such as `e-3` or `E+5`,
@@ -397,6 +397,19 @@ precision. Each `+`, `-`, `*` and `/` rounds to the nearest value at that
 precision with ties to even. Mixing `f32` and `f64` is a type error.
 Negation reverses the sign, including on zero.
 Arithmetic preserves subnormal values.
+
+Use `convert<T>(value)` to change precision or convert between integers and
+floats. Integer inputs round directly to the destination precision, with
+ties to even. Widening is exact for finite values. Narrowing rounds to
+nearest with ties to even. Both preserve the sign of zero. A finite input
+that rounds to infinity fails with `conversion-range`.
+
+Conversion to an integer truncates toward zero before checking the range.
+For example, `-128.75` as an `f64` converts to `-128` as an `i8`. NaN,
+infinity and truncated values outside the destination range fail with
+`conversion-range`. A bare decimal needs a precision, so write
+`convert<i8>(convert<f64>(-128.75))`. Symbolic proofs and exports do not
+support floating-point conversions.
 
 `1.0 / x` yields positive infinity for positive zero and negative infinity
 for negative zero. Zero divided by zero yields NaN. Both signs of zero

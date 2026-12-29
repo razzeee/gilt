@@ -3,7 +3,7 @@ use crate::{
     syntax::{Case, Expr, Function, Kind, Program, Type},
 };
 use num_bigint::BigInt;
-use num_traits::{ToPrimitive, Zero};
+use num_traits::{FromPrimitive, ToPrimitive, Zero};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod domain;
@@ -319,16 +319,24 @@ fn infer(
         Kind::Decimal(..) => Type::Decimal,
         Kind::Convert(destination, name, inner) => {
             let source = infer(inner, env, program, spec, None)?;
-            if !destination.is_integer() || !(source.is_integer() || source == Type::Int) {
+            if !(destination.is_integer() || destination.is_float())
+                || !(source.is_integer()
+                    || source.is_float()
+                    || matches!(source, Type::Int | Type::Decimal))
+            {
                 let source = type_name(source);
                 return Err(Diagnostic::new(
                     "type",
-                    format!("cannot convert `{source}` to `{name}`: both types must be integers"),
+                    format!("cannot convert `{source}` to `{name}`: both types must be numeric"),
                     start,
                     end,
                 ));
             }
-            if spec { Type::Int } else { *destination }
+            if spec && destination.is_integer() {
+                Type::Int
+            } else {
+                *destination
+            }
         }
         Kind::Neg(inner) => {
             let ty = infer(inner, env, program, spec, None)?;
@@ -535,7 +543,17 @@ fn resolve(
         }
         Kind::Not(inner) => resolve(inner, Type::Bool, program, spec)?,
         Kind::Neg(inner) => resolve(inner, ty, program, spec)?,
-        Kind::Convert(destination, _, inner) => resolve(inner, *destination, program, spec)?,
+        Kind::Convert(destination, _, inner) => {
+            let context = if destination.is_float() && inner.ty == Some(Type::Int) {
+                match &inner.kind {
+                    Kind::Number(n) if n >= &BigInt::ZERO => Type::U64,
+                    _ => Type::I64,
+                }
+            } else {
+                *destination
+            };
+            resolve(inner, context, program, spec)?;
+        }
         Kind::Construct(case, Some(value)) => {
             resolve(value, case.payload(ty).unwrap(), program, spec)?
         }
@@ -880,6 +898,39 @@ pub(crate) fn typecheck_with_parameters(
     acyclic(program, &signatures)
 }
 
+fn convert_float(expr: &Expr, destination: Type, value: Value) -> Result<Value, Diagnostic> {
+    let overflow = |input: &dyn std::fmt::Display| {
+        error(
+            expr,
+            "conversion-range",
+            format!("cannot convert {input} to `{destination}`: finite value overflows"),
+        )
+    };
+    match (destination, value) {
+        (Type::F32, Value::Number(n)) => n
+            .to_f32()
+            .filter(|x| x.is_finite())
+            .map(|x| Value::F32(x.to_bits()))
+            .ok_or_else(|| overflow(&n)),
+        (Type::F64, Value::Number(n)) => n
+            .to_f64()
+            .filter(|x| x.is_finite())
+            .map(|x| Value::F64(x.to_bits()))
+            .ok_or_else(|| overflow(&n)),
+        (Type::F32, Value::F64(bits)) => {
+            let x = f64::from_bits(bits);
+            let rounded = x as f32;
+            if x.is_finite() && rounded.is_infinite() {
+                return Err(overflow(&x));
+            }
+            Ok(Value::F32(rounded.to_bits()))
+        }
+        (Type::F64, Value::F32(bits)) => Ok(Value::F64(f64::from(f32::from_bits(bits)).to_bits())),
+        (_, value @ (Value::F32(_) | Value::F64(_))) => Ok(value),
+        _ => Err(error(expr, "type", "expected a number")),
+    }
+}
+
 fn checked_number(expr: &Expr, value: BigInt, spec: bool) -> Result<Value, Diagnostic> {
     if !spec
         && let Some(ty) = expr.ty
@@ -1089,8 +1140,24 @@ impl Budget {
             Kind::Decimal(_, bits) if expr.ty == Some(Type::F64) => Ok(Value::F64(*bits)),
             Kind::Decimal(_, bits) => Ok(Value::F32(*bits as u32)),
             Kind::Convert(destination, name, inner) => {
-                let Value::Number(n) = self.eval(inner, env, program, spec)? else {
-                    return Err(error(inner, "type", "expected an integer"));
+                let value = self.eval(inner, env, program, spec)?;
+                if destination.is_float() {
+                    return convert_float(expr, *destination, value);
+                }
+                let truncate = |x: f64| {
+                    BigInt::from_f64(x).ok_or_else(|| {
+                        error(
+                            expr,
+                            "conversion-range",
+                            format!("cannot convert {x} to `{name}`: expected a finite value"),
+                        )
+                    })
+                };
+                let n = match value {
+                    Value::Number(n) => n,
+                    Value::F32(bits) => truncate(f32::from_bits(bits).into())?,
+                    Value::F64(bits) => truncate(f64::from_bits(bits))?,
+                    _ => return Err(error(inner, "type", "expected a number")),
                 };
                 let min = destination.minimum();
                 let max = destination.maximum().unwrap();

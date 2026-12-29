@@ -859,7 +859,7 @@ impl<'a> Parser<'a> {
             let token = self.token();
             return Err(Diagnostic::new(
                 "unsupported",
-                format!("`{ty}` is supported only in pure function signatures"),
+                format!("`{ty}` is supported only in pure function signatures and conversions"),
                 token.start,
                 token.end(),
             ));
@@ -1271,7 +1271,7 @@ impl<'a> Parser<'a> {
             "match" if !self.web && self.starts_match() => self.match_expr()?,
             "convert" if self.starts_conversion(token) => {
                 self.take();
-                let destination = self.ty()?;
+                let destination = self.signature_type()?;
                 self.expect(">")?;
                 self.expect("(")?;
                 let operand = self.expr(0)?;
