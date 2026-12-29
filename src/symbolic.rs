@@ -559,7 +559,7 @@ impl ProofRun {
             return Err("evidence inputs do not match the proof report hashes".into());
         }
         fs::create_dir(directory).map_err(|e| format!("evidence directory must be new: {e}"))?;
-        fs::write(directory.join("source.proof"), source).map_err(|e| e.to_string())?;
+        fs::write(directory.join("source.gilt"), source).map_err(|e| e.to_string())?;
         if let Some(baseline) = baseline {
             fs::write(directory.join("baseline.json"), baseline).map_err(|e| e.to_string())?;
         }

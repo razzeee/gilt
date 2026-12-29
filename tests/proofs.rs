@@ -180,8 +180,9 @@ fn proves_transfer_policy_over_full_width_inputs() {
     assert!(run.save(&evidence, source, protected).is_err());
     assert_eq!(
         run.report.source_sha256,
-        baseline::hash(std::fs::read(evidence.join("source.proof")).unwrap())
+        baseline::hash(std::fs::read(evidence.join("source.gilt")).unwrap())
     );
+    assert!(!evidence.join("source.proof").exists());
     for (name, hash) in &run.report.query_sha256 {
         let query = std::fs::read(evidence.join(name)).unwrap();
         assert_eq!(*hash, baseline::hash(query));
