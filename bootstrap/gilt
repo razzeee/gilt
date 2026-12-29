@@ -24,8 +24,8 @@ gilt baseline SOURCE --out FILE
 gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]
 gilt build --list-targets
-gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
-gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
+gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
+gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
@@ -54,6 +54,7 @@ Both preserve parameter and contract clause order.
 
 Build defaults to a native C executable. Repeat --target to combine outputs.
 For all, --emit exe selects native and --emit module selects web and wasm.
+On Linux x86-64, --emit object selects native direct and exports one function.
 Use a new output directory. Publication waits for every selected target.
 Single-file builds prove named examples. Native startup uses empty input.
 C and web startup run examples. Direct and Wasm builds skip example execution.
@@ -511,6 +512,7 @@ list_targets() {
     if ! command -v uname >/dev/null 2>&1; then
         echo "native exe direct missing uname"
     elif direct_host; then
+        echo "native object direct available x86_64-linux-sysv-gilt-v1"
         if command -v chmod >/dev/null 2>&1; then
             echo "native exe direct available x86_64-linux"
         else
@@ -554,6 +556,10 @@ build_options() {
         esac
         shift 2
     done
+    if [ "$emit" = object ]; then
+        direct_host || die "direct requires Linux x86-64"
+        return
+    fi
     native= web= wasm=
     for target in ${requested:-native}; do
         case "$target:$emit" in
@@ -1322,6 +1328,7 @@ case ${1:-} in
         fi
         shift
         build_options "$@"
+        if [ "$emit" = object ]; then exec "$root/gilt-driver" build "$@"; fi
         echo "targets: $targets" >&2
         if [ -n "$native" ] && [ "$backend" != direct ]; then require_tool native "${CC:-gcc}"; fi
         if [ -n "$web" ]; then require_tool web node; fi

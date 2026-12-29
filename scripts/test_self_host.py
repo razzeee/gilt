@@ -2209,6 +2209,132 @@ process.on('beforeExit', () => {
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_driver_object(self):
+        reviewed = "fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}"
+        self.trusted.write_text(reviewed)
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--emit", "object", "--out", self.out, "--json")
+        env = {"PATH": "", "GILT_Z3": shutil.which("z3")}
+        self.source.write_text(reviewed.replace("{x}", "{0}"))
+        failed = run(*args, cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        built = run(*args, cwd=self.work, env=env, check=True)
+        report = json.loads(built.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["program.o", "program.h"])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["backend"], "direct")
+            self.assertEqual(artifact["abi"], "x86_64-linux-sysv-gilt-v1")
+            data = (self.out / artifact["path"]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(artifact["execution"], "not-run")
+        self.link_object("""
+            extern int32_t gilt_v1_echo(uint8_t, uint8_t *);
+            int main(void) {
+                uint8_t out = 17;
+                assert(gilt_v1_echo(0, &out) == 2 && out == 17);
+                assert(gilt_v1_echo(1, NULL) == 1);
+                assert(gilt_v1_echo(1, &out) == 0 && out == 1);
+                assert(gilt_v1_echo(255, &out) == 0 && out == 255);
+            }
+        """)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        failed = run(*args, cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("cannot publish", json.loads(failed.stdout)["error"])
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_driver_object_tagged(self):
+        reviewed = "fn choose(x:Result<bool,u8>)->Result<bool,u8> {x}"
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--emit", "object", "--backend", "direct", "--out", self.out)
+        run(*args, cwd=self.work, check=True)
+        self.link_object("""
+            typedef struct { uint8_t tag, padding[7]; uint64_t payload; } Tagged;
+            extern int32_t gilt_v1_choose(Tagged, Tagged *);
+            int main(void) {
+                Tagged in = {0, {0}, 1}, out = {0};
+                assert(gilt_v1_choose(in, NULL) == 1);
+                assert(gilt_v1_choose(in, &out) == 0 && out.tag == 0 && out.payload == 1);
+                in.payload = 255;
+                assert(gilt_v1_choose(in, &out) == 1 && out.tag == 0 && out.payload == 1);
+                in.tag = 1;
+                assert(gilt_v1_choose(in, &out) == 0 && out.tag == 1 && out.payload == 255);
+                in.payload = 256;
+                assert(gilt_v1_choose(in, &out) == 1);
+                in.payload = 0;
+                in.tag = 2;
+                assert(gilt_v1_choose(in, &out) == 1);
+                in.tag = 0;
+                in.padding[6] = 1;
+                assert(gilt_v1_choose(in, &out) == 1 && out.tag == 1 && out.payload == 255);
+            }
+        """)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_driver_object_header(self):
+        for name, reviewed, caller in [
+            ("option", "fn maybe(x:Option<u64>)->Option<u64> {x}", """
+                _Static_assert(sizeof(gilt_tagged_v1) == 16, "size");
+                _Static_assert(_Alignof(gilt_tagged_v1) == 8, "alignment");
+                _Static_assert(offsetof(gilt_tagged_v1, payload) == 8, "payload");
+                gilt_tagged_v1 in = {GILT_V1_SOME, {0}, UINT64_MAX}, out = {0};
+                assert(gilt_v1_maybe(in, &out) == GILT_V1_OK);
+                assert(out.tag == 1 && out.payload == UINT64_MAX);
+                in.tag = GILT_V1_NONE;
+                assert(gilt_v1_maybe(in, &out) == GILT_V1_INVALID_ARGUMENT);
+                assert(out.tag == 1 && out.payload == UINT64_MAX);
+                in.payload = 0;
+                assert(gilt_v1_maybe(in, &out) == GILT_V1_OK);
+                assert(out.tag == 0 && out.payload == 0);
+            """),
+            ("bool", "fn yes(x:bool)->bool {true}", """
+                uint8_t out = 17;
+                assert(gilt_v1_yes(2, &out) == 1 && out == 17);
+                assert(gilt_v1_yes(255, &out) == 1 && out == 17);
+                assert(gilt_v1_yes(0, &out) == 0 && out == 1);
+                assert(gilt_v1_yes(1, &out) == 0 && out == 1);
+            """),
+        ]:
+            with self.subTest(name=name):
+                self.out = self.work / name
+                self.trusted.write_text(reviewed)
+                self.source.write_text(reviewed)
+                run(self.tool, "build", self.source, "--baseline",
+                    self.trusted, "--emit", "object", "--out", self.out, cwd=self.work, check=True)
+                self.link_object(f'#include "{name}/program.h"\nint main(void) {{\n{caller}\n}}')
+
+    def test_native_driver_object_refusal(self):
+        reviewed = "fn sum(x:u8,y:u8)->u8 {x}"
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        args = (self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+                self.trusted, "--emit", "object", "--out", self.out)
+        failed = run(*args, "--json", cwd=self.work)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("unsupported object interface", json.loads(failed.stdout)["error"])
+        self.assertFalse(self.out.exists())
+        failed = run(*args, "--backend", "c", cwd=self.work)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("requires --backend direct", failed.stderr)
+        self.assertFalse(self.out.exists())
+
+    def link_object(self, caller):
+        client = self.work / "caller.c"
+        client.write_text("#include <assert.h>\n#include <stddef.h>\n#include <stdint.h>\n" + caller)
+        run("gcc", "-std=c11", client, self.out / "program.o", "-o", "caller",
+            cwd=self.work, check=True)
+        run("./caller", cwd=self.work, check=True)
+
     def test_native_driver_build(self):
         self.trusted.write_text("fn invert(x:u8)->u8 ensures result == 255-x; {255-x}")
         self.source.write_bytes(self.trusted.read_bytes())
