@@ -6,8 +6,8 @@
 
 **Blocked by:** 11: Prove a single file
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Exercise supported exports and boundary inputs with a host that checks reviewed expected results.
-- [ ] Match production rejection behavior for unsupported signatures or contracts without silently changing target.
-- [ ] Check missing tool diagnostics and distinguish skipped startup checks from passed ones.
+- [x] Exercise supported exports and boundary inputs with a host that checks reviewed expected results.
+- [x] Match production rejection behavior for unsupported signatures or contracts without silently changing target.
+- [x] Check missing tool diagnostics and distinguish skipped startup checks from passed ones.
