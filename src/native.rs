@@ -399,7 +399,7 @@ fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Res
             .take_while(|line| line.starts_with("#define "))
             .any(|line| line == "#define GILT_STREAM_HTTP")
         {
-            compile.arg("-lcurl");
+            compile.args(["-pthread", "-lcurl"]);
         }
         let features = text.strip_prefix("#define GILT_REGEX\n");
         if features.is_some() {

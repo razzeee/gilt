@@ -1955,8 +1955,51 @@ HTTP statuses, `transport_error` for failed connections or incomplete
 transfers, and `invalid_data` for a rejected URL or malformed response.
 `status` is zero until a status arrives. Other failures are `missing`
 for an absent argument, `size_limit`, `timeout` and `host_error`.
-GET calls cannot run inside input readers, task scopes, task traces or
-verified programs.
+This serial form cannot run inside a task scope. Both GET forms reject
+input readers, task traces and verified programs.
+
+### Cancel a scoped GET
+
+With the same loopback server and commands, replace `fetch.gilt` with:
+
+```gilt
+program {
+    import std.v1.clock;
+    import std.v1.http;
+    budget(65);
+    buffer data[0,64] {
+        buffer out[1,1] {
+            out[0] = 42;
+            let end = clock.deadline_ns(2000000000);
+            scope(end) {
+                http.get h(1,move(data),64,4096,250,end);
+                cancel(h);
+                let result = join(h,out);
+                assert(result == 3);
+            }
+            print(out[0]);
+        } else { assert(0); }
+    } else { assert(0); }
+}
+```
+
+The program prints `42`. Remove `cancel(h);` and change the assertion to
+`assert(result == 1);` to print `79`, the first byte of `OK`.
+The request owns `data` until cleanup. Only a successful join replaces
+`out`. Cancellation wins until join accepts the response, even when
+`let state = poll(h);` reports ready `2`. Poll reports `0` while running
+and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
+`4` for a limit, `5` for a failed request and `6` for a request timeout.
+Expiry of the enclosing scope stops the program after cleanup.
+
+The native C backend uses one host thread per admitted GET and requires
+thread-safe libcurl with asynchronous DNS. The earlier request or scope
+deadline applies. Cancellation asks libcurl to stop at a progress callback.
+The server can already have received the GET. The runtime never retries it.
+Join and scope exit wait for the host thread and libcurl cleanup before
+releasing storage and the `GILT_IO_TRANSFERS` slot. The default is one
+outstanding request. Each request also needs one handle, one allocation
+and room for both byte limits in the pending I/O budget.
 
 ### Limit byte buffer storage
 
