@@ -5,7 +5,8 @@ files. Both extensions use the same semantics and protected contracts.
 
 In pure type positions, both compilers accept `byte` and `uint8` as `u8`
 and `uint64` as `u64`. The production compiler also accepts `uint16` as
-`u16`, `uint32` as `u32` and `int8` as `i8`. These aliases apply to `Option`
+`u16`, `uint32` as `u32` and `int8`, `int16`, `int32` and `int64` as
+`i8`, `i16`, `i32` and `i64`. These aliases apply to `Option`
 and `Result` payloads.
 The formatter uses short names unless a record or enum declares that name,
 including generic declarations. A type parameter shadows a short name only
@@ -14,10 +15,11 @@ when the short spelling would match a layout in the same review. Changing only t
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
-Pure functions accept and return `i8`, `u8`, `u16`, `u32`, `u64`, `bool`,
-`Option<T>` and `Result<T, E>`. Use `i8` for values from -128 through 127
-in interpreted examples, exhaustive checks and symbolic proofs. Compiled
-targets reject `i8` and unary minus. Use `u16` for
+Pure functions accept and return `i8`, `i16`, `i32`, `i64`, `u8`, `u16`,
+`u32`, `u64`, `bool`, `Option<T>` and `Result<T, E>`. A signed integer
+with N bits ranges from `-2^(N-1)` through `2^(N-1) - 1`. For example, `i64` holds
+-9223372036854775808 through 9223372036854775807. Compiled targets reject
+signed integers and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
 symbolic proofs. Use `u32` for values from 0 through 4294967295 in interpreted
 examples and symbolic proofs. Contracts can compute larger sums, but call
@@ -586,10 +588,12 @@ Tests are statically checked even when not executed.
 ### Exhaustive (`check`, `test`)
 
 The enumerator visits the complete Cartesian product of each function's input
-types. `i8` and `u8` each have 256 values in ascending order, `u16` has 65,536, `u32` has 4,294,967,296
+types. Signed integers start at their minimum and increase by one.
+`i8` and `u8` each have 256 values, `i16` and `u16` each have 65,536,
+`i32` and `u32` each have 4,294,967,296
 and `bool` has two. A union
 adds the sizes of its cases, counting `None` once. Zero-argument functions have one
-assignment. More than 65,536 combinations, including any `u64` parameter, is
+assignment. More than 65,536 combinations, including any `i64` or `u64` parameter, is
 inconclusive and makes the command fail. The limit applies before filtering by
 preconditions. There is no sampling.
 
