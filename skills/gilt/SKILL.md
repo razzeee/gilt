@@ -39,12 +39,15 @@ For a native C executable, run `second/gilt-driver build examples/transfer.proof
 --baseline examples/transfer.contracts.json --out app --json`. The driver
 uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 `app/build.json` together after proof and startup. Use a new directory.
+On Linux x86-64, add `--backend direct` to build without a C compiler or
+linker. The driver publishes only `program` and `build.json`. Direct startup
+checks empty input. Run named examples separately with `gilt-driver samples`.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
 with the same bytes as `gilt-driver`. Check `source_proof.diagnostics`
 and `replay.error` in failed JSON build reports.
-Startup runs the examples with empty input. Check `execution` and
+C startup runs the examples with empty input. Check `execution` and
 `translation_validation` separately. Both remain `not-run`.
 `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
