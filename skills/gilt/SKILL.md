@@ -874,6 +874,11 @@ selects the path. The call closes the file before returning. Use the first
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
 
+For larger regular files use `let r = file.read_at(1,data,pos,64);`.
+Start at byte zero. On success process `r.count` bytes and continue at
+`r.offset`. A short count means EOF. Each call reopens the path, so the
+caller must keep the file stable across chunks.
+
 `std.v1.file` needs the native C runtime. The Cargo compiler reports
 `runtime-target` at the file call for `build --target web` and
 `runtime --emit module`. `gilt lsp` checks the import without choosing a

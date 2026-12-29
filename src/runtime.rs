@@ -2554,11 +2554,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         let service = match op.as_str() {
             "get" if module == "http" => "http",
             _ if module == "http" => return Err(self.error("expected `http.get`")),
-            "read" if file => "file_read",
+            "read" | "read_at" if file => "file_read",
             "create" if file => "file_create",
             "replace" if file => "file_replace",
             _ if file => {
-                return Err(self.error("expected `file.read`, `file.create` or `file.replace`"));
+                return Err(self.error(
+                    "expected `file.read`, `file.read_at`, `file.create` or `file.replace`",
+                ));
             }
             "read" | "read_utf8" | "close_input" => "stdin",
             "write" | "flush" | "close" => "stdout",
@@ -2610,7 +2612,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             if !self.bytes.contains(&data) {
                 return Err(self.error("expected a fixed bytes array"));
             }
-            let access = if matches!(op.as_str(), "read" | "get") {
+            let access = if matches!(op.as_str(), "read" | "read_at" | "get") {
                 Access::Write
             } else {
                 Access::Read
@@ -2633,8 +2635,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                         format!("http_get({args},{headers},{connect_ms},v_{end})")
                     }
                     "read" => format!("file_read({args})"),
+                    "read_at" => {
+                        self.expect(",")?;
+                        let limit = self.expr(1)?;
+                        format!("file_input({args},{limit},0)")
+                    }
                     "create" => format!("file_output({args},0)"),
-                    _ => format!("file_output({args},1)"),
+                    "replace" => format!("file_output({args},1)"),
+                    _ => unreachable!(),
                 }
             } else {
                 self.expect(",")?;

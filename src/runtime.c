@@ -265,7 +265,7 @@ static Transfer file_output(U index,uint8_t *data,U capacity,U size,int replace)
 #endif
 #ifdef GILT_STREAM_FILE_READ
 #include <sys/stat.h>
-static Transfer read_regular_file(U index,uint8_t *data,U limit) {
+static Transfer read_regular_file(U index,uint8_t *data,U start,U limit,int whole) {
     int fd=open(args[index],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY);
     if(fd<0) {
         if(errno==ENOENT || errno==ENOTDIR) return (Transfer){.t_open=1,.t_missing=1};
@@ -275,12 +275,13 @@ static Transfer read_regular_file(U index,uint8_t *data,U limit) {
     Transfer result={.t_read=1};
     if(fstat(fd,&st)) result=stream_failure(result);
     else if(!S_ISREG(st.st_mode)) result.t_host_error=1;
+    else if(start && lseek(fd,(off_t)start,SEEK_SET)<0) result=stream_failure(result);
     else {
         result=transfer_bytes(result,fd,data,limit);
         if(result.t_eof) {
             result.t_eof=0;
             result.t_ok=1;
-        } else if(result.t_ok) {
+        } else if(whole && result.t_ok) {
             uint8_t extra;
             ssize_t n=read(fd,&extra,1);
             if(n!=0) {
@@ -290,18 +291,23 @@ static Transfer read_regular_file(U index,uint8_t *data,U limit) {
             }
         }
     }
+    result.t_offset+=start;
     if(close(fd) && result.t_ok)
         return stream_failure((Transfer){.t_close=1,.t_count=result.t_count,.t_offset=result.t_offset});
     return result;
 }
-static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
-    if(limit>capacity) return (Transfer){.t_read=1,.t_size_limit=1};
+static Transfer file_input(U index,uint8_t *data,U capacity,U start,U limit,int whole) {
+    if(limit>capacity || start>INT64_MAX || (U)(off_t)start!=start || (off_t)start<0)
+        return (Transfer){.t_read=1,.t_size_limit=1};
     if(index>=nargs) return (Transfer){.t_open=1,.t_missing=1};
     IoCost cost={1,0,limit};
     if(!reserve_io(cost)) return (Transfer){.t_read=1,.t_size_limit=1};
-    Transfer result=read_regular_file(index,data,limit);
+    Transfer result=read_regular_file(index,data,start,limit,whole);
     release_io(cost);
     return result;
+}
+static Transfer file_read(U index,uint8_t *data,U capacity,U limit) {
+    return file_input(index,data,capacity,0,limit,1);
 }
 #endif
 #if defined(GILT_TASKS) || defined(GILT_TASK_TRACE)

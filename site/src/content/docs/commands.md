@@ -2278,6 +2278,30 @@ It closes the descriptor before returning. The host resolves paths and
 symbolic links with the process's permissions. The call provides no
 sandbox or snapshot of concurrent writes.
 
+To process a stable file in chunks, save this as `chunks.gilt` and run
+`gilt runtime chunks.gilt --out chunks` followed by
+`./chunks/program config/settings`. It prints the total byte count.
+
+```gilt
+program {
+    import std.v1.file;
+    bytes data[64];
+    let pos = 0;
+    let more = 1;
+    while more {
+        let r = file.read_at(1,data,pos,64);
+        assert(r.ok);
+        pos = r.offset;
+        more = r.count == 64;
+    }
+    print(pos);
+}
+```
+
+Each call reopens the path and fills the buffer starting at index zero.
+The offset is the next absolute file position. A successful short read
+means EOF. An exact multiple of 64 needs a final zero-byte read.
+
 The native C runtime reserves resources before it starts a file or HTTP
 transfer. If the reservation fails, the call returns `size_limit` with
 zero bytes transferred. To try a smaller budget with the example above:
