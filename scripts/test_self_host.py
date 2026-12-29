@@ -2757,7 +2757,7 @@ test maximum {echo(65535)==65535}
         """, cwd=self.out, check=True)
 
     def test_driver_web_unsupported_interfaces(self):
-        for ty, expression in (("i32", "i32"), ("u32", "u32"), ("Option<u16>", "u16"),
+        for ty, expression in (("i32", None), ("u32", None), ("Option<u16>", "u16"),
                                ("Result<u8,uint16>", "uint16"), ("string", None)):
             with self.subTest(ty=ty):
                 reviewed = f"fn echo(x:{ty})->{ty} {{x}}"
@@ -2773,6 +2773,7 @@ test maximum {echo(65535)==65535}
                     diagnostic, = report["source_proof"]["diagnostics"]
                     self.assertEqual(diagnostic["expression"], expression)
                 else:
+                    self.assertEqual(report["source_proof"]["status"], "passed")
                     self.assertIn("unsupported web interface", report["error"])
                     self.assertEqual(report["startup"], "not-run")
                 self.assertFalse(self.out.exists())
