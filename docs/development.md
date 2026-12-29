@@ -285,7 +285,7 @@ against the same fixtures. Keep the pinned comparison above for release
 parity. Use a new report path.
 
 ```sh
-scripts/dev python3 scripts/check_support.py "$GILT" "$STAGE/gilt" --out support.json
+scripts/dev python3 scripts/check_support.py "$GILT" "$STAGE/gilt-driver" --out support.json
 ```
 
 The JSON report records each command, compiler, dialect, type, target and ABI.
@@ -300,20 +300,20 @@ the ABI check and the rejection cases before advertising support.
 | Both | Pure `check` | Source | Exhaustive checking finds the failure at 255. |
 | Both | Pure `prove` | Source | Boolean and integer identities at all eight widths, the guarded `f32` and `f64` thresholds and string scalar counts pass. Both reject a comparison of string contents at `result == x`. |
 | Production | Pure `obligation` | Boolean split certificate | Replay succeeds for `bool` and rejects `u16`. |
+| Installed | Pure `build --require-replay` | Boolean split certificate | Replay a production certificate for `bool`. Require the replay checker to reject `u8` without changing the prior release. |
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
 | Production | Pure `build --backend c` | Native executable and Linux x86-64 `x86_64-linux-sysv-gilt-c-v1` shared library | Run every signed and unsigned integer identity at both endpoints. |
 | Both | Pure `build --target all` | Each selected target's ABI | Check the default set and `--emit exe`, `--emit module` and `--emit object`. Production also publishes static and shared libraries. The installed stage rejects those two requests. |
 | Production | `runtime --emit module` and `runtime --emit sharedlib` | `gilt-js-v2`, `gilt-wasm-v1` and `x86_64-linux-sysv-gilt-v2` | Call each byte identity at 0 and 255. The installed stage rejects both commands. |
 | Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. Run `u16` at 0 and 65535 on LLVM, direct and Wasm. |
-| Both | Pure `build` | Web `es-module`, Wasm `wasm` or installed `wasm32` | Call byte exports with `Number` in production JavaScript, `BigInt` in installed `gilt` JavaScript and `i32` in Wasm. Check rejection of the wrong carrier. Production JavaScript also checks both endpoints of every other integer type. |
+| Both | Pure `build` | Production `es-module` and `wasm`, installed `gilt-js-v2` and `gilt-wasm-v1` | Call byte exports with `Number` in JavaScript and `i32` in Wasm. Check rejection of the wrong carrier. Production JavaScript also checks both endpoints of every other integer type. |
 | Both | Pure `build --emit object` | Native direct `x86_64-linux-sysv-gilt-v1` | Compile a client against the header and check all 256 bytes. |
 | Production | Pure `build --backend llvm --emit sharedlib` | Native `x86_64-linux-sysv-gilt-v1` | Check `None` and all 256 `Some` byte payloads through the published header. |
 | Production | Pure `build` | Linux x86-64 and arm64 libraries and objects, Windows x86-64 and macOS arm64 shared libraries | Check the published file and declared gilt v1 ABI. |
 | Production | Pure `build` | Linux arm64, macOS and Windows arm64 and x86-64 executables | Check the file and platform ABI without running foreign binaries. |
 
-The installed `gilt` shell exports the raw JavaScript function. The separate
-`gilt-driver` command wraps the function for `gilt-js-v2`, which takes a
-`Number` for a byte.
+The installed driver omits the ABI field for pure native C executables.
+The check reads the ELF header and runs the executable on the host.
 
 The check requests translation validation for the production direct byte
 executable across all 256 inputs. It records source proof, execution,

@@ -71,8 +71,6 @@ examples before publication. Import `web-app/program.mjs` in a separate
 caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
 and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
 with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
-The installed `second/gilt build` shell exports the raw `es-module`
-function instead. It takes and returns `BigInt` even for `u8` and `u16`.
 For total functions without `requires`, use `second/gilt-driver build
 FILE --baseline REVIEWED --target wasm --out wasm-app`. Put `clang`,
 `wasm-ld` and Node.js on `PATH`. The installed driver rejects `string`

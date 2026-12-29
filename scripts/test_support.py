@@ -36,10 +36,21 @@ class Support(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work, "program.mjs")
             for expression, message in (("x", "Missing expected exception"),
-                                        ("x === 255n ? 0n : x", "255n")):
+                                        ("x === 255 ? 0 : x", "255")):
                 path.write_text(f"export function identity(x) {{return {expression}}}")
                 with self.assertRaisesRegex(ValueError, message):
                     check_support.execute(work, "web module javascript", False, "u8", "installed")
+
+    def test_driver_modules_require_the_published_abis(self):
+        for route, abi in (("web module javascript", "gilt-js-v2"), ("wasm module c", "gilt-wasm-v1")):
+            self.assertEqual(check_support.artifact_identity("installed", route, False, False)["abi"], abi)
+
+    def test_unknown_replay_option_cannot_count_as_a_replay_rejection(self):
+        unknown = subprocess.CompletedProcess([], 2, "", "gilt: unknown build option --require-replay")
+        generated = subprocess.CompletedProcess([], 0, "", "")
+        with patch.object(check_support, "run", side_effect=[generated, unknown, unknown]):
+            rows = list(check_support.driver_replay("gilt-driver", __file__))
+        self.assertEqual([(r["type"], r["matches"]) for r in rows], [("bool", False), ("u8", False)])
 
     def test_native_library_and_object_require_the_matching_header(self):
         for compiler, route, path in (("production", "native sharedlib llvm", "libprogram.so"),

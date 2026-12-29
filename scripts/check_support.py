@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -55,7 +56,7 @@ ABI = {
     "macos-arm64 sharedlib llvm": ("aarch64-apple-darwin-gilt-v1", "libprogram.dylib"),
     "web module javascript": ("es-module", "program.mjs"),
     "wasm module wasm": ("wasm", "program.wasm"),
-    "wasm module c": ("wasm32", "program.wasm"),
+    "wasm module c": ("gilt-wasm-v1", "program.wasm"),
 }
 
 
@@ -95,6 +96,8 @@ def artifact_identity(compiler, route, runtime, combined):
         tool = "clang" if backend == "llvm" else cc
         abi = subprocess.check_output([tool, "-dumpmachine"], text=True).strip()
         path = "program"
+    elif compiler == "installed" and target == "web":
+        abi, path = RUNTIME_ABI[route]
     elif runtime and route in RUNTIME_ABI:
         abi, path = RUNTIME_ABI[route]
     else:
@@ -114,7 +117,7 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
     expected.update(execution="not-run", translation_validation="not-run")
     if validate:
         expected.update(translation_validation="passed", inputs_checked=256)
-    if compiler == "production" and not runtime:
+    if not runtime:
         if report["certificate_replay"] != "not-run":
             raise ValueError("unexpected certificate_replay")
         expected["certificate_replay"] = "not-run"
@@ -125,6 +128,9 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
         raise ValueError(f"missing {path}")
     for item in report["artifacts"]:
         for field, value in expected.items():
+            if (field == "abi" and compiler == "installed" and not runtime
+                    and route == "native exe c" and field not in item):
+                continue
             if item[field] != value:
                 raise ValueError(f"{field}: expected {value}, got {item[field]}")
     return {"source_proof": proof, "path": path, "certificate_replay": "not-run", **expected}
@@ -141,9 +147,9 @@ def case(compiler, command, scalar, expected, **fields):
                 translation_validation="not-run", matches=False) | fields
 
 
-def run(work, *argv, data=""):
+def run(work, *argv, data="", **env):
     return subprocess.run(argv, cwd=work, input=data, capture_output=True, text=True,
-                          timeout=60, env=dict(os.environ, HOME=str(work), TMPDIR=str(work)))
+                          timeout=60, env=dict(os.environ, HOME=str(work), TMPDIR=str(work), **env))
 
 
 def type_rejection(compiler, status, scalar, error):
@@ -240,6 +246,45 @@ def inputs(root, scalar="u8", guarded=False):
 
 
 BUILD = "build probe.gilt --baseline base.json"
+MODULE_ERROR = "use --target web or --target wasm with --emit module and no native backend"
+
+
+def driver_replay(tool, producer):
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        inputs(root, "bool")
+        with open(producer, "rb") as binary:
+            digest = hashlib.file_digest(binary, "sha256").hexdigest()
+        run(root, producer, "obligation", "probe.gilt", "--function", "identity",
+            "--baseline", "base.json", "--generate", "certificate", "--json").check_returncode()
+        for scalar, out in (("bool", "release"), ("u8", "refused")):
+            inputs(root, scalar)
+            before = snapshot(root)
+            command = f"{BUILD} --target native --require-replay certificate --out {out}"
+            result = run(root, tool, *command.split(), GILT_REPLAY_PRODUCER_SHA256=digest)
+            row = case("installed", command, scalar, "published" if scalar == "bool" else "rejected",
+                       target="native", exit=result.returncode, stdout=result.stdout, stderr=result.stderr)
+            if scalar == "u8":
+                reason = "gilt obligation: unsupported function: expected call-free Boolean expressions within replay limits"
+                unchanged = before == snapshot(root)
+                row.update(unchanged=unchanged, reason=reason,
+                           matches=unchanged and result.returncode == 1 and result.stderr.strip() == reason)
+                if row["matches"]:
+                    row["certificate_replay"] = "failed"
+            elif result.returncode == 0:
+                report = json.loads((root / out / "build.json").read_text())
+                artifact, = report["artifacts"]
+                replay = report["replay"]
+                row.update(source_proof=report["source_proof"]["status"],
+                           certificate_replay=report["certificate_replay"], path=artifact["path"],
+                           execution=artifact["execution"], translation_validation=artifact["translation_validation"])
+                row["matches"] = (row["source_proof"] == row["certificate_replay"] == "passed"
+                                  and replay["compiler_sha256"] == digest and replay["status"] == "replayed"
+                                  and replay["certificate_replay"] == artifact["certificate_replay"] == "passed"
+                                  and artifact["target"] == "native" and artifact["backend"] == "c"
+                                  and row["execution"] == row["translation_validation"] == "not-run"
+                                  and row["path"] == "program" and (root / out / "program").stat().st_size > 0)
+            yield row
 
 
 def rejected(compiler, tool, flags, reason, scalar="u8", guarded=False, out="candidate",
@@ -299,6 +344,11 @@ def execute(out, route, runtime, scalar, compiler):
               "i32": (-2147483648, 2147483647), "i64": (-9223372036854775808, 9223372036854775807)}
     minimum, maximum = bounds.get(scalar, (0, 255))
     if route.startswith("native exe"):
+        if compiler == "installed" and route == "native exe c" and not runtime:
+            with (out / "program").open("rb") as binary:
+                header = binary.read(20)
+            if header[:6] != b"\x7fELF\x02\x01" or header[18:] != b"\x3e\x00":
+                raise ValueError("expected an x86-64 ELF executable")
         result = run(out, "./program", data="" if runtime else f"0 {minimum}\n0 {maximum}\n")
         expected = "73\n" if runtime else f"{minimum}\n{maximum}\n"
     elif route in ("native sharedlib llvm", "native object direct"):
@@ -359,7 +409,7 @@ for value in (0, 255):
 """)
         expected = ""
     elif route.startswith("web "):
-        suffix = "n" if compiler == "installed" or scalar in ("i64", "u64") else ""
+        suffix = "n" if scalar in ("i64", "u64") else ""
         result = run(out, "node", "--input-type=module", "-e",
                      "import assert from 'node:assert/strict';"
                      "import {identity} from './program.mjs';"
@@ -446,7 +496,7 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
             yield output
 
 
-def matrix(compiler, tool):
+def matrix(compiler, tool, producer=None):
     with tempfile.TemporaryDirectory() as work:
         listing = run(work, tool, "build", "--list-targets")
     listing.check_returncode()
@@ -456,7 +506,7 @@ def matrix(compiler, tool):
         if status == "unsupported":
             target, emit = route.split()
             yield rejected(compiler, tool, f"--target {target} --emit {emit}",
-                           f"unsupported target {target} with --emit {emit}")
+                           MODULE_ERROR if compiler == "installed" else f"unsupported target {target} with --emit {emit}")
         elif status == "missing":
             yield case(compiler, "build --list-targets", "u8", "published",
                        route=route, target=route.split()[0], error="missing tools",
@@ -467,7 +517,7 @@ def matrix(compiler, tool):
         if compiler == "installed" and route not in INSTALLED_ALL:
             emit = route.split()[-1]
             yield rejected(compiler, tool, f"--target {route}",
-                           f"unsupported target all with --emit {emit}")
+                           "[--emit exe|object|module]")
         else:
             yield from publish(compiler, tool, route)
     for backend in ("c", "direct"):
@@ -496,12 +546,11 @@ def matrix(compiler, tool):
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
         conflict = "build output must be a new directory"
     else:
-        yield rejected(compiler, tool, mixed + " --backend c", "unsupported backend c for web,wasm")
+        yield rejected(compiler, tool, mixed + " --backend c", MODULE_ERROR)
         yield rejected(compiler, tool, "--target native --require-translation-validation",
                        "translation validation requires one native direct executable")
-        yield rejected(compiler, tool, "--target native --require-replay certificate",
-                       "unknown build option --require-replay")
-        conflict = "output already exists"
+        yield from driver_replay(tool, producer)
+        conflict = "cannot publish build to a new directory"
     yield rejected(compiler, tool, mixed, conflict, out="release")
 
 
@@ -516,7 +565,7 @@ def main():
         for compiler in ("production", "installed"):
             tool = getattr(args, compiler).resolve()
             try:
-                rows.extend(matrix(compiler, tool))
+                rows.extend(matrix(compiler, tool, args.production.resolve()))
             except (ValueError, IndexError, KeyError, OSError, subprocess.SubprocessError) as error:
                 rows.append(dict(compiler=compiler, matches=False, error=str(error)))
         json.dump(rows, output, indent=2)
