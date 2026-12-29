@@ -2,7 +2,9 @@ use gilt::syntax::{Expr, Kind, Program, Type};
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
+mod strings;
 mod values;
+use strings::Helper;
 use values::layout;
 
 fn uint(bytes: &mut Vec<u8>, mut n: usize) {
@@ -69,6 +71,7 @@ struct Code<'a> {
     bindings: BTreeMap<String, usize>,
     params: usize,
     locals: Vec<u8>,
+    literals: &'a mut Vec<u8>,
 }
 
 impl Code<'_> {
@@ -93,6 +96,22 @@ impl Code<'_> {
         let t = e.ty.unwrap();
         match &e.kind {
             Kind::Record(record) => self.record(out, record),
+            Kind::Field(input, field) if input.ty == Some(Type::String) => {
+                let slot = self.save(out, input);
+                if field.name == "scalar_count" {
+                    local(out, slot);
+                    local(out, slot);
+                    local(out, slot + 1);
+                    out.push(0x6a);
+                    constant(out, true, u64::MAX);
+                    Helper::Scan.call(out, self.program.functions.len());
+                    out.push(0x21);
+                    uint(out, slot + 1);
+                    out.push(0x1a);
+                }
+                local(out, slot + 1);
+                out.push(0xad);
+            }
             Kind::Field(input, field) => {
                 let slot = self.save(out, input);
                 let Type::Record(id) = input.ty.unwrap() else {
@@ -215,8 +234,31 @@ impl Code<'_> {
                 }
                 out.push(if ty(t) == 0x7e { 0x7d } else { 0x6b });
             }
-            Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
             Kind::Decimal(..) => unreachable!("f32 cannot be exported"),
+            Kind::String(s) => {
+                constant(out, false, (strings::LITERALS + self.literals.len()) as u64);
+                constant(out, false, s.len() as u64);
+                self.literals.extend(s.as_bytes());
+            }
+            Kind::Slice(s, start, count) => {
+                self.emit(out, s);
+                self.emit(out, start);
+                self.emit(out, count);
+                Helper::Slice.call(out, self.program.functions.len());
+            }
+            Kind::Binary(op, a, b) if a.ty == Some(Type::String) => {
+                self.emit(out, a);
+                self.emit(out, b);
+                let helper = if op == "+" {
+                    Helper::Join
+                } else {
+                    Helper::Equal
+                };
+                helper.call(out, self.program.functions.len());
+                if op == "!=" {
+                    out.push(0x45);
+                }
+            }
             Kind::Convert(_, _, a) => {
                 self.emit(out, a);
                 extend(out, a.ty.unwrap());
@@ -395,32 +437,23 @@ fn wasm_exports_reject_f32() {
     }
 }
 
-#[test]
-fn wasm_exports_reject_strings_even_in_boolean_expressions() {
-    for source in [
-        "fn label(x: string) -> string { x }",
-        r#"fn same() -> bool { "a" == "b" }"#,
-        r#"fn measure() -> u64 { "😀".scalar_count }"#,
-        r#"fn bytes() -> u64 { ("λ" + "😀").slice(1, 1).utf8_bytes }"#,
-    ] {
-        let mut program = gilt::syntax::parse(source).unwrap();
-        gilt::engine::typecheck(&mut program).unwrap();
-        for export in [emit, emit_runtime] {
-            let error = export(&program).unwrap_err();
-            assert!(error.contains("`string`"), "{error}");
-        }
-    }
-}
-
 fn module(p: &Program, checked: bool) -> Result<Vec<u8>, String> {
     values::validate(p)?;
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     let mut sections: [Vec<u8>; 4] = Default::default();
     let [types, functions, exports, code] = &mut sections;
     let mut blocks = Vec::new();
-    for section in [&mut *functions, &mut *exports, &mut *code] {
-        uint(section, p.functions.len());
-    }
+    let mut literals = Vec::new();
+    let strings = p.first_string.is_some();
+    let n = p.functions.len();
+    let count = if strings {
+        2 * n + strings::HELPERS.len()
+    } else {
+        n
+    };
+    uint(functions, count);
+    uint(code, count);
+    uint(exports, if strings { n + 2 } else { n });
     for (i, f) in p.functions.iter().enumerate() {
         if !f.requires.is_empty() {
             return Err(format!(
@@ -446,7 +479,14 @@ fn module(p: &Program, checked: bool) -> Result<Vec<u8>, String> {
         uint(functions, i);
         blob(exports, f.name.as_bytes());
         exports.push(0);
-        uint(exports, i);
+        uint(
+            exports,
+            if strings {
+                n + strings::HELPERS.len() + i
+            } else {
+                i
+            },
+        );
         let mut body = Vec::new();
         let mut ctx = Code {
             program: p,
@@ -455,11 +495,14 @@ fn module(p: &Program, checked: bool) -> Result<Vec<u8>, String> {
             params,
             bindings: BTreeMap::new(),
             locals: Vec::new(),
+            literals: &mut literals,
         };
         let mut j = 0;
         for (name, t) in &f.params {
             ctx.bindings.insert(name.clone(), j);
-            values::validate_input(p, &mut body, j, *t);
+            if *t != Type::String {
+                values::validate_input(p, &mut body, j, *t);
+            }
             j += layout(p, *t).len();
         }
         if let Some(t) = gilt::engine::tail(f) {
@@ -501,16 +544,29 @@ fn module(p: &Program, checked: bool) -> Result<Vec<u8>, String> {
         blob(code, &function);
     }
     let mut signatures = Vec::new();
-    uint(&mut signatures, p.functions.len() + blocks.len());
+    let helper_type = n + blocks.len();
+    uint(
+        &mut signatures,
+        helper_type + if strings { strings::HELPERS.len() } else { 0 },
+    );
     signatures.append(types);
     for slots in blocks {
         signatures.extend([0x60, 0]);
         blob(&mut signatures, &slots);
     }
     *types = signatures;
+    if strings {
+        strings::append(p, helper_type, &mut sections);
+    }
     for (id, section) in [1, 3, 7, 10].into_iter().zip(sections) {
+        if strings && id == 7 {
+            strings::memory(&mut module, literals.len())?;
+        }
         module.push(id);
         blob(&mut module, &section);
+    }
+    if !literals.is_empty() {
+        strings::data(&mut module, &literals);
     }
     Ok(module)
 }

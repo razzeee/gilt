@@ -4,8 +4,23 @@ use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 pub(super) fn validate(p: &Program) -> Result<(), String> {
-    p.reject_strings("Wasm export").map_err(|d| d.message)?;
     p.reject_f32("Wasm export").map_err(|d| d.message)?;
+    if p.first_string.is_some() {
+        for f in &p.functions {
+            if matches!(f.name.as_str(), "memory" | "gilt_release") {
+                return Err(format!("Wasm string export reserves `{}`", f.name));
+            }
+        }
+        if p.records
+            .iter()
+            .any(|r| r.fields.iter().any(|f| f.value == Type::String))
+            || p.enums
+                .iter()
+                .any(|e| e.variants.iter().any(|v| v.payload == Some(Type::String)))
+        {
+            return Err("Wasm does not support nested `string` fields".into());
+        }
+    }
     if let Some(r) = p.records.iter().find(|r| r.fields.is_empty()) {
         return Err(format!(
             "Wasm export does not support empty record `{}`",
@@ -54,6 +69,7 @@ pub(super) fn layout(p: &Program, t: Type) -> Vec<u8> {
                     }
                 }
             }
+            Type::String => out.extend([0x7f, 0x7f]),
             Type::Option(_) | Type::Result(..) => out.extend([0x7f, ty(t)]),
             _ => out.push(ty(t)),
         }

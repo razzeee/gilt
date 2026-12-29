@@ -88,7 +88,7 @@ fn lower(
     Ok(code(entry.symbol, store, entry.statuses))
 }
 
-const TAGGED_HEADER: &str = "#ifndef GILT_V1_TAGGED_DEFINED
+pub(super) const TAGGED_HEADER: &str = "#ifndef GILT_V1_TAGGED_DEFINED
 #define GILT_V1_TAGGED_DEFINED
 #define GILT_V1_NONE 0
 #define GILT_V1_SOME 1
@@ -99,18 +99,18 @@ const TAGGED_HEADER: &str = "#ifndef GILT_V1_TAGGED_DEFINED
  * Use 0 or 1 for bool. Extend the selected integer to 64 bits with
  * sign extension for signed types and zero extension for unsigned types.
  * Pass input by value and caller-owned writable output. Invalid input or NULL
- * returns GILT_V1_INVALID_ARGUMENT without writing. Success copies the value
+ * returns GILT_V1_INVALID_ARGUMENT without writing. Success writes the result
  * and returns GILT_V1_OK. The function never retains the pointer. */
 typedef struct { uint8_t tag; uint8_t padding[7]; uint64_t payload; } gilt_tagged_v1;
 #endif
 ";
 
-struct PayloadRange {
-    bias: u64,
-    limit: u64,
+pub(super) struct PayloadRange {
+    pub bias: u64,
+    pub limit: u64,
 }
 
-fn payload_range(ty: Option<Type>) -> PayloadRange {
+pub(super) fn payload_range(ty: Option<Type>) -> PayloadRange {
     let (bias, limit) = match ty {
         None => (0, 0),
         Some(Type::Bool) => (0, 1),

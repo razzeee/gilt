@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Native and browser hosts decode independently authored records and produce deterministic output with exact wide integer values.
-- [ ] Reject escaped duplicate keys, invalid text, wrong fields and protected schema edits. Give the failing field path without exposing the full input.
+- [x] Native and browser hosts decode independently authored records and produce deterministic output with exact wide integer values.
+- [x] Reject escaped duplicate keys, invalid text, wrong fields and protected schema edits. Give the failing field path without exposing the full input.

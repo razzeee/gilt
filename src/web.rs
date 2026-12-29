@@ -3,6 +3,7 @@ use crate::{
     Diagnostic, engine,
     syntax::{self, Expr, Kind, Program, Type},
 };
+mod native_json;
 mod values;
 
 pub struct Compiled {
@@ -103,8 +104,8 @@ pub fn lower(program: &Program) -> String {
     out
 }
 
-fn expression(e: &Expr, checked: bool) -> String {
-    let js = |e: &Expr| expression(e, checked);
+fn expression(e: &Expr, checked: bool, budget: &str) -> String {
+    let js = |e: &Expr| expression(e, checked, budget);
     let bounded = |value: String, ty: Type| {
         format!(
             "arithmetic({value}, {}n, {}n)",
@@ -127,6 +128,14 @@ fn expression(e: &Expr, checked: bool) -> String {
                 ),
                 None => format!("({{{fields}}})"),
             }
+        }
+        Kind::Field(input, field) if input.ty == Some(Type::String) => {
+            let measure = match field.name.as_str() {
+                "scalar_count" => "scalarCount",
+                "utf8_bytes" => "utf8Bytes",
+                _ => unreachable!(),
+            };
+            format!("{measure}({})", js(input))
         }
         Kind::Field(input, field) => format!("({}).{}", js(input), field.name),
         Kind::Number(n) => format!("{n}n"),
@@ -162,8 +171,16 @@ fn expression(e: &Expr, checked: bool) -> String {
                 negated
             }
         }
-        Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
         Kind::Decimal(..) => unreachable!("f32 cannot be exported"),
+        Kind::String(s) => serde_json::to_string(s).unwrap(),
+        Kind::Slice(input, start, count) => {
+            format!(
+                "scalarSlice(reserve, {}, {}, {})",
+                js(input),
+                js(start),
+                js(count)
+            )
+        }
         Kind::Convert(ty, _, a) => bounded(js(a), *ty),
         Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
             format!(
@@ -172,6 +189,9 @@ fn expression(e: &Expr, checked: bool) -> String {
                 js(a),
                 js(b)
             )
+        }
+        Kind::Binary(_, a, b) if e.ty == Some(Type::String) => {
+            format!("concatStrings(reserve, {}, {})", js(a), js(b))
         }
         Kind::Binary(op, a, b) if checked && matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
             bounded(format!("{} {op} {}", js(a), js(b)), e.ty.unwrap())
@@ -188,7 +208,7 @@ fn expression(e: &Expr, checked: bool) -> String {
         ),
         Kind::If(c, a, b) => format!("({} ? {} : {})", js(c), js(a), js(b)),
         Kind::Call(n, args) => format!(
-            "g_{n}({})",
+            "g_{n}({budget}{})",
             args.iter().map(js).collect::<Vec<_>>().join(", ")
         ),
     }
@@ -207,6 +227,8 @@ fn domain(name: &str, ty: Type) -> String {
         )
     } else if ty == Type::Bool {
         format!("typeof {name} === 'boolean'")
+    } else if ty == Type::String {
+        format!("isScalarString({name})")
     } else {
         format!(
             "typeof {name} === 'bigint' && {name} >= {}n && {name} <= {}n",
@@ -223,11 +245,16 @@ pub fn emit(program: &Program) -> Result<String, Diagnostic> {
 
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
     program.reject_f32("JavaScript export")?;
-    program.reject_strings("JavaScript export")?;
-    let js = |e: &Expr| expression(e, true);
     let _emit = crate::profile::span("web.emit");
     let mut out = String::new();
     values::helpers(program, &mut out);
+    let (budget, fresh) = if program.first_string.is_some() {
+        out.push_str(include_str!("web/string.js"));
+        ("reserve, ", "stringBudget(), ")
+    } else {
+        ("", "")
+    };
+    let js = |e: &Expr| expression(e, true, budget);
     out.push_str("function arithmetic(x,min,max) { if (x < min || x > max) throw new RangeError('arithmetic overflow'); return x; }\n");
     for f in &program.functions {
         let params = f
@@ -242,9 +269,9 @@ pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
             .map(|(n, t)| values::boundary(&format!("v_{n}"), *t, "readNumber"))
             .collect::<Vec<_>>()
             .join(", ");
-        let call = values::boundary(&format!("g_{}({args})", f.name), f.returns, "Number");
+        let call = values::boundary(&format!("g_{}({fresh}{args})", f.name), f.returns, "Number");
         out.push_str(&format!(
-            "function f_{}({params}) {{ return {call}; }}\nfunction g_{}({params}) {{\n",
+            "function f_{}({params}) {{ return {call}; }}\nfunction g_{}({budget}{params}) {{\n",
             f.name, f.name
         ));
         for (n, t) in &f.params {
@@ -266,7 +293,7 @@ pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
         for e in &f.requires {
             out.push_str(&format!(
                 "  if (!({})) throw new RangeError('precondition: {}');\n",
-                expression(e, false),
+                expression(e, false, budget),
                 f.name
             ));
         }
@@ -309,7 +336,7 @@ pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
         for e in &f.ensures {
             out.push_str(&format!(
                 "  if (!({})) throw new Error('postcondition: {}');\n",
-                expression(e, false),
+                expression(e, false, budget),
                 f.name
             ));
         }
@@ -385,34 +412,21 @@ impl<'a> ViewTokens<'a> {
 fn string_binding(it: &mut ViewTokens<'_>, name: &str) -> Result<String, String> {
     let operation = it.next().ok_or("expected string operation")?;
     let (params, arity, strings, body) = match operation {
-        "concat" => ("left, right", 2, "left, right", "return left + right;"),
-        "equal" => ("left, right", 2, "left, right", "return left === right;"),
-        "length" => (
-            "text",
-            1,
-            "text",
-            r#"let count = 0;
-  for (const scalar of text) count++;
-  return BigInt(count);"#,
+        "concat" => (
+            "left, right",
+            2,
+            "left, right",
+            "return concatStrings(stringBudget(), left, right);",
         ),
+        "equal" => ("left, right", 2, "left, right", "return left === right;"),
+        "length" => ("text", 1, "text", "return scalarCount(text);"),
         "slice" => (
             "text, start, end",
             3,
             "text",
             r#"if (typeof start !== 'bigint' || typeof end !== 'bigint')
     throw new TypeError('expected bigint scalar indices');
-  if (start < 0n || end < start || end > text.length)
-    throw new RangeError('invalid scalar range');
-  const from = Number(start), to = Number(end);
-  let index = 0, offset = 0, first = 0;
-  for (const scalar of text) {
-    if (index === to) break;
-    offset += scalar.length;
-    index++;
-    if (index === from) first = offset;
-  }
-  if (index !== to) throw new RangeError('invalid scalar range');
-  return text.slice(first, offset);"#,
+  return scalarSlice(stringBudget(), text, start, end - start);"#,
         ),
         _ => {
             return Err(format!("unknown string operation `{operation}`"));
@@ -611,12 +625,42 @@ pub fn parse_view_module<'a>(
     source: &'a str,
     web_only: bool,
 ) -> Result<ViewModule<'a>, Diagnostic> {
+    parse_bindings(
+        program,
+        source,
+        if web_only {
+            BindingTarget::Web
+        } else {
+            BindingTarget::Mixed
+        },
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BindingTarget {
+    Web,
+    Mixed,
+    NativeJson,
+}
+
+pub fn native_json_module<'a>(
+    program: &Program,
+    source: &'a str,
+) -> Result<ViewModule<'a>, Diagnostic> {
+    parse_bindings(program, source, BindingTarget::NativeJson)
+}
+
+fn parse_bindings<'a>(
+    program: &Program,
+    source: &'a str,
+    target: BindingTarget,
+) -> Result<ViewModule<'a>, Diagnostic> {
     let tokens = syntax::tokenize(source, false, true)?;
     let mut it = ViewTokens {
         tokens: tokens.into_iter(),
         current: syntax::Token { text: "", start: 0 },
     };
-    declarations(program, &mut it, web_only).map_err(|message| {
+    declarations(program, &mut it, target).map_err(|message| {
         let token = it.current;
         Diagnostic::new(
             "syntax",
@@ -630,7 +674,7 @@ pub fn parse_view_module<'a>(
 fn declarations<'a>(
     program: &Program,
     it: &mut ViewTokens<'a>,
-    web_only: bool,
+    target: BindingTarget,
 ) -> Result<ViewModule<'a>, String> {
     let mut names: std::collections::BTreeSet<_> =
         program.functions.iter().map(|f| f.name.as_str()).collect();
@@ -642,6 +686,9 @@ fn declarations<'a>(
     let mut has_events = false;
     while it.peek() != Some("") {
         let declaration = it.next();
+        if target == BindingTarget::NativeJson && declaration != Some("json") {
+            return Err("native C bindings require flat json declarations".into());
+        }
         if !matches!(declaration, Some("view" | "string" | "json")) {
             return Err("expected view, string or json declaration".into());
         }
@@ -653,26 +700,32 @@ fn declarations<'a>(
             return Err("expected a unique view name and `=`".into());
         }
         if declaration == Some("json") {
-            if !web_only {
+            if target == BindingTarget::Mixed {
                 return Err("json bindings require web only".to_owned());
             }
             let schema = json_fields(it, 0)?;
             if it.next() != Some(";") {
                 return Err("expected `;` after json record".to_owned());
             }
-            if json_exports.is_empty() {
-                output.push_str(include_str!("web/json.js"));
+            if target == BindingTarget::NativeJson {
+                if schema.0.iter().any(|(_, field)| field.kind == "list") {
+                    return Err("native C bindings require flat json records".into());
+                }
+            } else {
+                if json_exports.is_empty() {
+                    output.push_str(include_str!("web/json.js"));
+                }
+                let encoded = serde_json::to_value(&schema).unwrap();
+                output.push_str(&format!(
+                    "const json_{name} = jsonDecoder('{name}', {encoded});\nexport {{ json_{name} as {name} }};\n"
+                ));
             }
             json_exports.push(name);
-            let encoded = serde_json::to_value(&schema).unwrap();
-            output.push_str(&format!(
-                "const json_{name} = jsonDecoder('{name}', {encoded});\nexport {{ json_{name} as {name} }};\n"
-            ));
             json_schemas.insert(name.to_owned(), schema);
             continue;
         }
         if declaration == Some("string") {
-            if !web_only {
+            if target != BindingTarget::Web {
                 return Err("string bindings require web only".to_owned());
             }
             string_exports.push(name);
@@ -680,7 +733,7 @@ fn declarations<'a>(
             continue;
         }
         if it.next_if_eq("{").is_some() {
-            if !web_only {
+            if target != BindingTarget::Web {
                 return Err("form views require web only".to_owned());
             }
             let (factory, schema) = form_binding(it, &json_schemas)?;
@@ -699,10 +752,10 @@ fn declarations<'a>(
         }
         output.push_str(&policy_binding(program, it, name)?);
     }
-    if output.is_empty() {
+    if output.is_empty() && json_exports.is_empty() {
         return Err("expected at least one view".into());
     }
-    if has_form || !string_exports.is_empty() {
+    if program.first_string.is_none() && (has_form || !string_exports.is_empty()) {
         output.push_str(include_str!("web/string.js"));
     }
     Ok(ViewModule {

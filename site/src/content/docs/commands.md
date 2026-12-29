@@ -288,6 +288,30 @@ two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
 strings is unbounded.
 
+To copy a label through Wasm, save `fn copy(s: string) -> string { s }`
+as `copy.gilt`. Review the baseline before building.
+
+```sh
+gilt baseline copy.gilt --out copy.json
+cat copy.json
+gilt build copy.gilt --baseline copy.json --target wasm --out wasm
+node --input-type=module <<'JS'
+import {readFileSync} from 'node:fs';
+const {instance} = await WebAssembly.instantiate(readFileSync('wasm/program.wasm'));
+const {memory, copy, gilt_release} = instance.exports;
+const input = new Uint8Array(memory.buffer, 0, 1048576);
+const bytes = new TextEncoder().encode('😀');
+input.set(bytes);
+const [offset, length] = copy(0, bytes.length);
+input.fill(0);
+console.log(new TextDecoder().decode(new Uint8Array(memory.buffer, offset, length)));
+gilt_release(offset);
+JS
+```
+
+This prints `😀` after clearing the input. The module borrows the first
+1 MiB for input and returns a separate copy. Release each result once.
+
 Save this function as `clip.gilt` and run `gilt prove clip.gilt --json`.
 
 ```gilt
@@ -333,6 +357,21 @@ verify that the pointer spans the declared length. Release each successful
 string result before reusing its slot. Malformed UTF-8 returns 1. Allocation
 failure or exceeding the 1 MiB call budget returns 2. Invalid slices return
 3. Failures leave the result untouched.
+
+Review the baseline before building the JavaScript module:
+
+```sh
+gilt baseline clip.gilt --out clip.json
+cat clip.json
+gilt build clip.gilt --baseline clip.json --target web --out app
+node --input-type=module -e 'import {clip} from "./app/program.mjs"; console.log(clip("😀abc", 1n, 2n))'
+```
+
+This prints `ab`. The emoji occupies one scalar and two UTF-16 code units.
+Pass both the start and the count as `BigInt`. A lone surrogate in a
+JavaScript argument raises `TypeError`. Each call can produce up to 1 MiB
+of UTF-8 across all slices and concatenations, including nested calls.
+Exceeding that limit raises `RangeError` and returns no result.
 
 ## Verify against a reviewed revision
 
@@ -775,6 +814,30 @@ second/gilt prove examples/unions.gilt
 The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
+
+On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
+lengths above 255. The guard keeps the conversion within the byte range.
+
+```gilt
+fn packet(length: u16) -> u8
+    ensures result == if length > 255 { 0 } else { length };
+{
+    if length <= 255 { convert<u8>(length) } else { 0 }
+}
+```
+
+```sh
+cp reviewed.gilt packet.gilt
+second/gilt check packet.gilt
+second/gilt prove packet.gilt --baseline reviewed.gilt
+second/gilt build packet.gilt --baseline reviewed.gilt --backend direct --out packet-app
+printf '0 255\n0 256\n0 65535\n' | packet-app/program
+```
+
+`check` tries all 65,536 lengths. Each input line starts with the function
+index `0`. The program prints `255`, `0` and `0` on separate lines.
+Replace the body in `packet.gilt` with `{ convert<u8>(length) }` and rerun
+`check`. The first failing length is 256.
 
 To check a Unicode label policy, keep the reviewed file separate from the
 copy you edit:
@@ -1259,7 +1322,8 @@ contract for every byte. LLVM executables accept `bool`, `u8`, `u16`,
 `u32`, `u64`, `i8`, `i16`, `i32` and `i64` parameters and results
 without `requires` or `decreases`. Bodies can use calls, `if`,
 comparisons, `!`, short-circuit `&&` and `||`, checked arithmetic,
-signed negation and `convert<T>`. Tagged values are unsupported.
+signed negation and `convert<T>`. For tagged values, build a
+[shared library](#pass-tagged-values-from-c).
 
 ```sh
 echo 'fn adjust(x: i8, delta: i8) -> i16 ensures result == x + delta; { convert<i16>(x) + convert<i16>(delta) }' > adjust.gilt
@@ -3182,7 +3246,7 @@ retains no pointers and leaves the output unchanged on error.
 
 ## Pass tagged values from C
 
-The production compiler supports tagged identity functions in Linux x86-64
+The direct backend supports tagged identity functions in Linux x86-64
 objects, static archives and shared libraries. The body must return its
 single `Option` or `Result` argument unchanged. Omit `requires`.
 
@@ -3201,7 +3265,7 @@ signed values and zero-extend unsigned values to 64 bits. For example,
 `Result<i8, u8>` accepts `UINT64_MAX` for `Ok(-1)` and 255 for `Err(255)`.
 Swapping the tags makes both inputs invalid.
 Pass a pointer to a writable, caller-owned struct. The function retains
-no pointer. Success returns `GILT_V1_OK` and copies all 16 bytes. A null
+no pointer. Success returns `GILT_V1_OK` and writes all 16 bytes. A null
 pointer or invalid field returns `GILT_V1_INVALID_ARGUMENT` and leaves
 the output unchanged.
 
@@ -3226,6 +3290,21 @@ cc -Imaybe-lib maybe.c maybe-lib/program.o -o maybe
 
 Exit status 0 confirms that the call preserved `Ok(-1)` and rejected the
 same bits as an unsigned byte without overwriting the first result.
+
+On Linux x86-64, Clang 15 or newer can build the same example as an LLVM
+shared library. Reuse the C caller above:
+
+```sh
+gilt build maybe.gilt --baseline maybe.json --backend llvm --emit sharedlib --out maybe-llvm
+cc -Imaybe-llvm maybe.c maybe-llvm/libprogram.so -o maybe-shared
+./maybe-shared
+```
+
+The LLVM library also accepts a `match` on the single argument. Each arm
+must return a constructor with a bound payload, a literal or no payload.
+For example, `match x { Ok(n) => Err(n), Err(b) => Ok(b) }` changes
+`Result<i8, u8>` to `Result<u8, i8>` and preserves the payload bits.
+Omit `requires` and `decreases`.
 
 ## Link a rebuilt compiler's object
 
