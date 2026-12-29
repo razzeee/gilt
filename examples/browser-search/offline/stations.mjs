@@ -1,25 +1,83 @@
 import {bind, canSearch, count, decodePage, field, initial, render, submitState} from './app/program.mjs';
 import {createSearch} from './lifecycle.mjs';
+import {createPairSearch} from './pair-controller.mjs';
 
-function localSource() {
-  const stations = [
-    {title: 'Tokyo / 東京', id: '18446744073709551615'},
-    {title: 'Kyoto / 京都', id: '2'},
-    {title: 'Shin-Osaka / 新大阪', id: '3'}
-  ];
-  let malformed = true;
-  return (query, {success}) => {
-    const key = query.toLowerCase();
-    const results = stations.filter(row => row.title.toLowerCase().includes(key));
-    if (key === 'kyoto' && malformed) {
-      malformed = false;
-      results[0] = {...results[0], id: '02'};
+function paired(sources) {
+  if (sources.length !== 2) throw new RangeError('expected two station sources');
+  const requests = [sources[0], sources[1]];
+  let deliver;
+  const pair = createPairSearch(pages => {
+    const results = pages.flat().map(({title, id}) => ({title, id: String(id)}));
+    deliver(JSON.stringify({results}));
+  });
+  return (query, {success, failure, signal}) => {
+    const ticket = pair.start();
+    deliver = success;
+    const queue = [];
+    const pending = new Set();
+    let timer;
+    function stop() {
+      pair.cancel(ticket);
+      clearTimeout(timer);
+      queue.length = 0;
+      for (const child of pending) child.abort();
     }
-    setTimeout(() => success(JSON.stringify({results})), 1500);
+    signal.addEventListener('abort', stop, {once: true});
+    function processNext() {
+      const {source, text, error} = queue.shift();
+      let results;
+      try {
+        if (error) throw error;
+        results = decodePage(text).results;
+      } catch (reason) {
+        if (pair.reply(ticket, source, null)) {
+          stop();
+          failure(reason);
+        }
+        return;
+      }
+      pair.reply(ticket, source, results);
+      if (queue.length) timer = setTimeout(processNext, 1);
+    }
+    requests.forEach((request, index) => {
+      if (signal.aborted) return;
+      const child = new AbortController();
+      pending.add(child);
+      function enqueue(reply) {
+        if (!pending.delete(child) || signal.aborted || child.signal.aborted) return;
+        queue.push({source: BigInt(index + 1), ...reply});
+        if (queue.length === 1) timer = setTimeout(processNext, 1);
+      }
+      try {
+        request(query, {
+          signal: child.signal, success: text => enqueue({text}), failure: error => enqueue({error})
+        });
+      } catch (error) {
+        enqueue({error});
+      }
+    });
   };
 }
 
-export function mount(root, request = localSource()) {
+function localSource(stations) {
+  let malformed = true;
+  return (query, {success, signal}) => {
+    const key = query.toLowerCase();
+    const results = stations.filter(row => row.title.toLowerCase().includes(key));
+    if (key === 'kyoto' && results.length && malformed) {
+      malformed = false;
+      results[0] = {...results[0], id: '02'};
+    }
+    const timer = setTimeout(() => success(JSON.stringify({results})), 1500);
+    signal.addEventListener('abort', () => clearTimeout(timer), {once: true});
+  };
+}
+
+export function mount(root, request = [
+  localSource([{title: 'Tokyo / 東京', id: '18446744073709551615'}]),
+  localSource([{title: 'Kyoto / 京都', id: '2'}, {title: 'Shin-Osaka / 新大阪', id: '3'}])
+]) {
+  if (Array.isArray(request)) request = paired(request);
   const nodes = Object.fromEntries(
     ['query', 'search', 'submit', 'stop', 'retry', 'notice', 'results']
       .map(id => [id, root.getElementById(id)])
