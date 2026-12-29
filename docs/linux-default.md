@@ -110,6 +110,20 @@ build manifests and output streams. Exit 0 requires both native and web
 callers to return all 256 bytes on both stages. The runner must establish
 which backend built each stage. This report grants no promotion credit.
 
+### Check project creation
+
+```sh
+python3 scripts/release_init.py --c "$C_STAGE/gilt-driver" \
+  --direct "$DIRECT_STAGE/gilt-driver" > release-init.json
+```
+
+The six `init` forms cover the default edition and `--edition 1` with
+human, JSON and JSONL output. Each runs in the current directory and with
+an explicit path. Exit 0 requires both stages to create the expected
+project and reject an existing `gilt.json` without changing it. The runner
+must establish which backend built each stage. The report leaves the
+promotion decision unchanged.
+
 ### Remaining evidence
 
 Production commands, targets and rejections still lack passing comparisons.
