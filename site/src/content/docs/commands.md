@@ -2612,6 +2612,8 @@ toward the limit. Each worker takes the oldest pending child when it
 finishes or yields. Output from different children can interleave.
 Recording or replaying a trace uses the single-worker schedule.
 
+Workers park sends to a full channel and return to the pool. A receive
+can dispatch queued sends on its channel before taking the oldest item.
 Waiting sends occupy queue slots without tying up workers. Other children
 can run while sends wait. The parent can receive or close a channel even
 when the queue is full. If it joins a pending child first, it must wait

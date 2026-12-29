@@ -835,7 +835,9 @@ For native parallel execution, compile with
 The limit includes the caller and accepts 1 through 64. The default is
 1. With multiple workers, joining a pending child or leaving a scope
 runs all pending siblings in that scope before the parent resumes.
-Child output can interleave. Waiting sends use no worker. After a
+Child output can interleave. Workers park sends to full channels and
+return to the pool. Receive can dispatch queued sends on that channel
+without running unrelated children. After a
 failure, running siblings stop at yield or return before the parent
 releases inputs. Recording and replay use one worker.
 
