@@ -745,6 +745,26 @@ fn boolean(value: Value, expr: &Expr) -> Result<bool, Diagnostic> {
     }
 }
 
+fn check_payload(expr: &Expr, ty: Type, value: &Value) -> Result<(), Diagnostic> {
+    match (ty, value) {
+        (Type::Bool, Value::Bool(_)) => Ok(()),
+        (_, Value::Number(n)) if ty.is_integer() => {
+            if n < &ty.minimum() || n > &ty.maximum().unwrap() {
+                return Err(error(
+                    expr,
+                    "argument-range",
+                    format!("payload outside {ty}"),
+                ));
+            }
+            Ok(())
+        }
+        (_, _) if ty.scalar().is_some() => {
+            Err(error(expr, "type", format!("expected {ty} payload")))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn eval_example(
     expr: &Expr,
     program: &Program,
@@ -819,15 +839,7 @@ impl Budget {
                 let value = if let Some(inner) = payload {
                     let v = self.eval(inner, env, program, spec)?;
                     let ty = case.payload(expr.ty.unwrap()).unwrap();
-                    if let Value::Number(n) = &v
-                        && (n < &ty.minimum() || n > &ty.maximum().unwrap())
-                    {
-                        return Err(error(
-                            inner,
-                            "argument-range",
-                            format!("payload outside {ty}"),
-                        ));
-                    }
+                    check_payload(inner, ty, &v)?;
                     Some(Box::new(v))
                 } else {
                     None
@@ -838,9 +850,20 @@ impl Budget {
                 let Value::Tagged(case, payload) = self.eval(input, env, program, spec)? else {
                     return Err(error(input, "type", "expected tagged value"));
                 };
+                let ty = input.ty.unwrap();
+                if ty.variants(&program.enums).nth(case.tag()).as_ref() != Some(&case)
+                    || case.payload(ty).is_some() != payload.is_some()
+                {
+                    return Err(error(
+                        input,
+                        "type",
+                        format!("invalid match input `{case}`"),
+                    ));
+                }
                 let arm = &arms[case.tag()];
                 let mut local = env.clone();
                 if let (Some(name), Some(v)) = (&arm.binding, payload) {
+                    check_payload(input, arm.payload.unwrap(), &v)?;
                     local.insert(name.clone(), *v);
                 }
                 self.eval(&arm.body, &local, program, spec)

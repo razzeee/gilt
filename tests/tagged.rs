@@ -40,6 +40,127 @@ fn unions_enumerate_by_case_and_preserve_identifiers() {
 }
 
 #[test]
+fn match_checks_the_selected_integer_payload_before_binding() {
+    use engine::Value::{Bool, Number, Tagged};
+    use syntax::Case::{Err, Ok, Some as Present};
+
+    let source = "fn read(x:Result<i16,u16>)->bool {
+        match x { Err(n) => n == 65535, Ok(n) => n == -32768 }
+    }";
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let read = |case, value: Option<engine::Value>| {
+        let mut env = engine::Env::from([("x".into(), Tagged(case, value.map(Box::new)))]);
+        engine::execute(&program.functions[0], &mut env, &program)
+    };
+    assert_eq!(read(Ok, Some(Number((-32768).into()))).unwrap(), Bool(true));
+    assert_eq!(read(Err, Some(Number(65535.into()))).unwrap(), Bool(true));
+    for (case, payload, code) in [
+        (Ok, Some(Number(32768.into())), "argument-range"),
+        (Err, Some(Number((-1).into())), "argument-range"),
+        (Present, Some(Number(1.into())), "type"),
+        (Ok, None, "type"),
+        (Err, Some(Bool(false)), "type"),
+    ] {
+        let error = read(case, payload).unwrap_err();
+        assert_eq!(error.code, code);
+        assert_eq!(&source[error.start..error.end], "x");
+    }
+}
+
+#[test]
+fn wide_constructors_use_the_selected_cases_range() {
+    for (bits, low, high) in [
+        (16, "-32768", "65535"),
+        (32, "-2147483648", "4294967295"),
+        (64, "-9223372036854775808", "18446744073709551615"),
+    ] {
+        let source = format!(
+            "fn read(ok:bool)->Result<i{bits},u{bits}> {{
+                if ok {{ Ok({low}) }} else {{ Err({high}) }}
+            }}
+            fn signed(x:Result<i{bits},u{bits}>)->Option<i{bits}> {{
+                match x {{ Err(n) => None, Ok(n) => Some(n) }}
+            }}
+            test negative {{ match signed(read(true)) {{ None => false, Some(n) => n == {low} }} }}
+            test positive {{ match read(false) {{ Ok(n) => false, Err(n) => n == {high} }} }}"
+        );
+        let report = gilt::examples(&source);
+        assert_eq!(report.tests_passed, 2, "{report:?}");
+        for (case, valid, invalid) in [("Ok", low, high), ("Err", high, low)] {
+            let bad = source.replace(&format!("{case}({valid})"), &format!("{case}({invalid})"));
+            let report = gilt::examples(&bad);
+            let error = &report.diagnostics[0];
+            assert_eq!(error.code, "type");
+            assert_eq!(&bad[error.start..error.end], invalid);
+        }
+    }
+}
+
+#[test]
+fn wide_union_limits_include_every_case_before_filtering() {
+    for (ty, count) in [("Option<u16>", 65537), ("Result<i16,u16>", 131072)] {
+        let source = format!("fn read(x:{ty})->bool requires false; {{true}}");
+        let report = gilt::check(&source, false);
+        assert_eq!(report.diagnostics[0].code, "verification-limit");
+        assert_eq!(report.functions[0].status, "inconclusive");
+        assert_eq!(report.functions[0].total_inputs, count);
+        assert_eq!(report.functions[0].admitted_inputs, 0);
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn mixed_result_review_protects_payload_order_and_replays_each_case() {
+    let source = "fn read(x:Result<i64,u64>)->Result<i64,u64>
+        ensures match x {
+            Ok(n) => match result { Ok(v) => v == n, Err(v) => false },
+            Err(n) => match result { Ok(v) => false, Err(v) => v == n }
+        };
+        { match x { Err(b) => Err(b), Ok(a) => Ok(a) } }";
+    let review =
+        serde_json::to_string(&gilt::baseline::snapshot(&syntax::parse(source).unwrap())).unwrap();
+    let solver = symbolic::solver_path();
+    let prove = |candidate: &str| symbolic::prove(candidate, Some(&review), &solver).report;
+    let report = prove(source);
+    assert_eq!(report.status, "passed", "{report:?}");
+    let swapped = source.replace("i64,u64", "u64,i64");
+    assert_eq!(prove(&swapped).diagnostics[0].code, "contract-changed");
+    let contract = &source[source.find("match x").unwrap()..source.find(';').unwrap()];
+    for (original, faulty, case, payload) in [
+        (
+            "Ok(a)",
+            "if a == 0 { Err(0) } else { Ok(a) }",
+            "Ok",
+            serde_json::json!(0),
+        ),
+        (
+            "Ok(a)",
+            "if a == -9223372036854775808 { Ok(0) } else { Ok(a) }",
+            "Ok",
+            serde_json::json!(i64::MIN),
+        ),
+        (
+            "Err(b)",
+            "if b == 18446744073709551615 { Err(0) } else { Err(b) }",
+            "Err",
+            serde_json::json!(u64::MAX),
+        ),
+    ] {
+        let candidate = source.replace(&format!("=> {original}"), &format!("=> {faulty}"));
+        let report = prove(&candidate);
+        assert!(report.functions[0].counterexample_replayed, "{report:?}");
+        let error = &report.diagnostics[0];
+        assert_eq!(
+            serde_json::to_value(&error.counterexample).unwrap()["x"],
+            serde_json::json!({"case":case,"payload":payload})
+        );
+        assert_eq!(error.code, "postcondition");
+        assert_eq!(&candidate[error.start..error.end], contract);
+    }
+}
+
+#[test]
 fn reject_incomplete_matches_and_ill_typed_dead_code() {
     for bad in [
         "fn f(x:Option<u8>)->u8 { match x { None => 1 } }",
