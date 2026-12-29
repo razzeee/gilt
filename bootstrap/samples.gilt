@@ -549,6 +549,10 @@ program {
                         value[n] = value[copy-1]; tag[n] = tag[copy-1]; big[n] = big[copy-1];
                     }
                     if code == 33 { value[n] = value[a] == 0; }
+                    if code == 264 {
+                        ok = big[a] == 0 && value[a] <= limit[n];
+                        value[n] = value[a];
+                    }
                     if degree[n] == 2 && code != 2 && code != 9766 && code != 31868 && (code < 261 || code > 263) {
                         let x = value[a];
                         let y = value[b];
@@ -1035,6 +1039,9 @@ program {
                     if call { write("call to "); } else { write("precondition of "); }
                 }
                 if issue == 5 {
+                    if op[r] == 264 {
+                        write("cannot convert "); write(value[r]); write(" to `u8`: expected 0 to 255");
+                    }
                     if op[r] == 47 || op[r] == 37 {
                         write("the divisor in `"); write(lhs[id]); write(" "); emit(op[r]);
                         write(" 0` is zero");
@@ -1050,9 +1057,11 @@ program {
                                 }
                             }
                             write(", but `");
-                            if limit[r] == maximum { write("u64"); } else { write("u8"); }
+                            if limit[r] == maximum { write("u64"); } else {
+                                if limit[r] == 65535 { write("u16"); } else { write("u8"); }
+                            }
                             write("` can only hold values from 0 to "); write(limit[r]);
-                        } else { write("arithmetic error"); }
+                        } else { if op[r] != 264 { write("arithmetic error"); } }
                     }
                 }
                 if issue < 5 {
@@ -1064,7 +1073,7 @@ program {
                     while i < stop[name_id] { emit(data[i]); i = i+1; }
                     emit(96);
                     if issue == 1 {
-                        if unsupported[id] { write(" has a tagged input; exhaustive check supports bool and u8 inputs"); }
+                        if unsupported[id] { write(" has a tagged input; exhaustive check supports bool, u8 and u16 inputs"); }
                         else { write(" exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"); }
                     }
                     if issue == 2 { write(" admits no inputs; refusing vacuous verification"); }

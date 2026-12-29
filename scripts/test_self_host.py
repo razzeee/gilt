@@ -4251,6 +4251,65 @@ test uint64 {boolean(byte(2)<3)}"""
                                 for key in ("functions", "status", "solver_queries"):
                                     self.assertEqual(report[key], expected[key])
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_installed_packet_length(self):
+        guarded = "if length <= 255 { convert<u8>(length) } else { 0 }"
+        reviewed = ("fn packet(length: u16) -> u8\n"
+                    "    ensures result == if length > 255 { 0 } else { length };\n"
+                    f"{{ {guarded} }}\n")
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        env = self.direct_env()
+        env.pop("CC", None)
+        checked = run(self.tool, "check", self.source, "--json", env=env, check=True)
+        self.assertEqual(json.loads(checked.stdout)["functions"][0]["admitted_inputs"], 65536)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        run(*prove, env=env, check=True)
+        self.build(("--backend", "direct"), env=env, check=True)
+        program = self.out / "program"
+        self.assertEqual(run(program, input="0 0\n0 1\n0 254\n0 255\n0 256\n0 65535\n", check=True).stdout,
+                         "0\n1\n254\n255\n0\n0\n")
+        invalid = run(program, input="0 65536\n")
+        self.assertEqual((invalid.returncode, invalid.stdout), (4, ""))
+
+        conversion = "convert<u8>(length)"
+        bad = reviewed.replace(guarded, conversion)
+        self.source.write_text(bad)
+        failed = run(self.tool, "check", self.source, "--json", env=env)
+        self.assertEqual(failed.returncode, 1)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"length": 256})
+        self.assertEqual(bad[error["start"]:error["end"]], conversion)
+        self.assertIn("u8", error["message"])
+        rejected = run(*prove, env=env)
+        self.assertEqual(rejected.returncode, 1)
+        report = json.loads(rejected.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"])
+        witness, = report["diagnostics"]
+        self.assertEqual(witness["expression"], conversion)
+        self.assertGreater(int(witness["counterexample"]["length"]), 255)
+        shutil.rmtree(self.out)
+        self.assertNotEqual(self.build(("--backend", "direct"), env=env).returncode, 0)
+        self.assertFalse(self.out.exists())
+        length = error["counterexample"]["length"]
+        self.source.write_text(bad + f"test replay {{ packet({length}) == 0 }}\n")
+        replay = run(self.tool, "samples", self.source, env=env)
+        self.assertNotEqual(replay.returncode, 0)
+        self.assertIn("replay", replay.stderr)
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_installed_narrowing_requires_a_proof_even_without_postconditions(self):
+        self.source.write_text("fn packet(length: uint16) -> byte { convert<byte>(length) }\n")
+        failed = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(failed.returncode, 1)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["expression"], "convert<byte>(length)")
+        self.assertGreater(int(error["counterexample"]["length"]), 255)
+        run(self.tool, "fmt", self.source, check=True)
+        self.assertIn("fn packet(length: u16) -> u8", self.source.read_text())
+        self.assertIn("convert<u8>(length)", self.source.read_text())
+
     def test_installed_counterexample(self):
         reviewed = (f"fn balance(n:u64)->u64 requires n=={MAX}; "
                     "ensures result<=n; ensures result==n; {n}")

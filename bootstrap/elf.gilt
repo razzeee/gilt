@@ -451,7 +451,8 @@ program {
                     if tagged {
                         if operand < 64 {
                             let bound = operand;
-                            if operand == 8 { bound = 255; }
+                            if operand == 8 || operand == 16 { bound = 255; }
+                            if operand == 16 { image[pc+4] = 255; }
                             image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = bound; pc = pc+7;
                             image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
                         }
@@ -567,6 +568,7 @@ program {
                     if operand < 64 {
                         let maximum = 255;
                         if operand == 1 { maximum = 1; }
+                        if operand == 16 { image[pc+4] = 255; }
                         image[pc] = 72; image[pc+1] = 129; image[pc+2] = 251; image[pc+3] = maximum; pc = pc+7;
                         image[pc] = 15; image[pc+1] = above; branch[pc+2] = invalid; pc = pc+6;
                     }
@@ -869,7 +871,8 @@ program {
                         }
                         image[pc] = 15; image[pc+1] = below; branch[pc+2] = trap; pc = pc+6;
                         if operand == 0 { operand = width; }
-                        if operand == 8 {
+                        if operand == 8 || operand == 16 {
+                            if operand == 16 { image[pc+3] = 255; }
                             image[pc] = 72; image[pc+1] = 61; image[pc+2] = 255; pc = pc+6;
                             image[pc] = 15; image[pc+1] = above; branch[pc+2] = trap; pc = pc+6;
                         }

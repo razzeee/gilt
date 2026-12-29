@@ -800,6 +800,30 @@ The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
+lengths above 255. The guard keeps the conversion within the byte range.
+
+```gilt
+fn packet(length: u16) -> u8
+    ensures result == if length > 255 { 0 } else { length };
+{
+    if length <= 255 { convert<u8>(length) } else { 0 }
+}
+```
+
+```sh
+cp reviewed.gilt packet.gilt
+second/gilt check packet.gilt
+second/gilt prove packet.gilt --baseline reviewed.gilt
+second/gilt build packet.gilt --baseline reviewed.gilt --backend direct --out packet-app
+printf '0 255\n0 256\n0 65535\n' | packet-app/program
+```
+
+`check` tries all 65,536 lengths. Each input line starts with the function
+index `0`. The program prints `255`, `0` and `0` on separate lines.
+Replace the body in `packet.gilt` with `{ convert<u8>(length) }` and rerun
+`check`. The first failing length is 256.
+
 To check a Unicode label policy, keep the reviewed file separate from the
 copy you edit:
 
