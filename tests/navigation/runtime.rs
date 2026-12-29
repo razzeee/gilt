@@ -3,6 +3,22 @@ use super::{Value, json, request};
 const URI: &str = "file:///loop.gilt";
 
 #[test]
+fn legacy_runtime_path_blocks_borrow_diagnostics_and_hover() {
+    let uri = "file:///packet.proof";
+    let source =
+        "program { bytes data[2]; slice shared h = data[0,1] { data[0] = 2; print(h[0]); } }";
+    let messages = super::responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        json!({"id":1,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":16}}}),
+    ]);
+    super::assert_rename(
+        &messages[0]["params"]["diagnostics"][0]["message"],
+        "/packet.proof",
+    );
+    super::assert_rename(&messages[1]["error"]["message"], "/packet.proof");
+}
+
+#[test]
 fn runtime_diagnostic_after_a_non_bmp_character_uses_utf16_columns() {
     let source = "program { print(\"📦\"); ☃ }";
     let error = gilt::runtime::emit(source).unwrap_err();
@@ -30,15 +46,14 @@ fn live_borrow_marks_the_same_owner_in_the_compiler_and_editor() {
             "cannot write to `data`: shared slice `h` borrowed at byte {borrow} is used again at byte {later}"
         )
     );
-    for uri in ["file:///packet.gilt", "file:///packet.proof"] {
-        let messages = super::responses([
-            json!({"method":"initialize","id":0}),
-            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
-        ]);
-        let diagnostic = &messages.last().unwrap()["params"]["diagnostics"][0];
-        assert_eq!(diagnostic["data"], json!(error));
-        assert_eq!(diagnostic["range"], location(1, 2, 4)["range"]);
-    }
+    let uri = "file:///packet.gilt";
+    let messages = super::responses([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+    ]);
+    let diagnostic = &messages.last().unwrap()["params"]["diagnostics"][0];
+    assert_eq!(diagnostic["data"], json!(error));
+    assert_eq!(diagnostic["range"], location(1, 2, 4)["range"]);
 }
 
 fn navigate(source: &str, queries: &[(&str, usize, usize)]) -> Vec<Value> {

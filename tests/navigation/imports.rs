@@ -2,6 +2,39 @@ use super::{json, request};
 use std::fs;
 
 #[test]
+fn legacy_module_blocks_local_navigation_and_verification_until_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = format!("file://{}/b.gilt", root.display());
+    let manifest = format!("file://{}/modules.json", root.display());
+    let modules = r#"[{"file":"a.proof"},{"file":"b.gilt","imports":[0]}]"#;
+    fs::write(root.join("modules.json"), modules).unwrap();
+    fs::write(root.join("a.gilt"), "fn f()->bool{true}").unwrap();
+    let messages = super::responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn g()->bool{f()}"}}}),
+        json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
+        json!({"id":2,"method":"gilt/verify","params":{"textDocument":{"uri":uri,"version":1}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":manifest,"version":1,"text":modules.replace("a.proof","a.gilt")}}}),
+        json!({"id":3,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":13}}}),
+    ]);
+    super::assert_rename(
+        &messages[0]["params"]["diagnostics"][0]["message"],
+        "a.proof",
+    );
+    super::assert_rename(&messages[1]["error"]["message"], "a.proof");
+    assert_eq!(messages[2]["result"]["status"], "blocked");
+    super::assert_rename(
+        &messages[2]["result"]["diagnostics"][0]["message"],
+        "a.proof",
+    );
+    assert_eq!(messages[3]["params"]["diagnostics"], json!([]));
+    assert_eq!(
+        messages[4]["result"]["uri"],
+        format!("file://{}/a.gilt", root.display())
+    );
+}
+
+#[test]
 fn manifest_edits_refresh_callers_without_gilt_diagnostics_on_json() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
