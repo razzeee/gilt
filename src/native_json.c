@@ -1,7 +1,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-enum { JSON_LIMIT = 1048576 };
+enum { JSON_LIMIT = 1048576, JSON_ITEM_BYTES = 64 * JSON_LIMIT };
 
 static gilt_json_error json_error(const char *path, const char *reason) {
     gilt_json_error error = {.reason = reason};
@@ -9,15 +9,33 @@ static gilt_json_error json_error(const char *path, const char *reason) {
     return error;
 }
 
-typedef struct {
-    const char *path;
+typedef struct JsonField {
+    const char *key;
     size_t offset;
-    enum { JSON_STRING, JSON_BOOL, JSON_U8, JSON_U64 } type;
+    enum { JSON_STRING, JSON_BOOL, JSON_U8, JSON_U64, JSON_LIST } type;
     unsigned optional, nullable, limit;
+    const struct JsonField *fields;
+    size_t stride;
 } JsonField;
 
+typedef struct JsonAllocation {
+    void *data;
+    struct JsonAllocation *next;
+} JsonAllocation;
+
+static void json_free(JsonAllocation *block) {
+    while (block) {
+        JsonAllocation *next = block->next;
+        free(block->data);
+        free(block);
+        block = next;
+    }
+}
+
 typedef struct {
-    uint8_t *p, *end;
+    uint8_t *p, *end, *start;
+    JsonAllocation *blocks;
+    size_t remaining;
 } JsonInput;
 
 static void json_space(JsonInput *in) {
@@ -100,14 +118,12 @@ static int json_integer(gilt_utf8 digits, uint64_t *value) {
 }
 
 static int json_value(JsonInput *in, const JsonField *field, gilt_json_field *value) {
-    if (field->nullable && json_take(in, "null")) {
-        value->state = GILT_NULL;
-        return 1;
-    }
     value->state = GILT_VALUE;
     json_space(in);
     gilt_utf8 digits;
     switch (field->type) {
+    case JSON_LIST:
+        return 0;
     case JSON_STRING:
         return json_string(in, &value->text) && scalar_count(value->text) <= field->limit;
     case JSON_BOOL:
@@ -124,55 +140,102 @@ static int json_value(JsonInput *in, const JsonField *field, gilt_json_field *va
     return 0;
 }
 
-static gilt_json_error json_read(const JsonField *fields, gilt_utf8 input, void *record, gilt_utf8 *storage) {
+static gilt_json_error json_record(JsonInput *in, const JsonField *fields, void *record, const char *parent);
+
+static gilt_json_error json_list(JsonInput *in, const JsonField *f, gilt_json_field *value, const char *path) {
+    if (!json_take(in, "[")) return json_error(path, "expected list");
+    value->state = GILT_VALUE;
+    if (json_take(in, "]")) return (gilt_json_error){0};
+    JsonAllocation *block = NULL;
+    size_t capacity = 0;
+    do {
+        char item[sizeof(((gilt_json_error *)0)->path)];
+        snprintf(item, sizeof item, "%s[%llu]", path, (unsigned long long)value->len);
+        if (value->len >= f->limit) return json_error(item, "item limit exceeded");
+        if (!block) {
+            if (in->remaining < sizeof *block) return json_error(item, "allocation limit");
+            block = calloc(1, sizeof *block);
+            if (!block) return json_error(item, "allocation failed");
+            in->remaining -= sizeof *block;
+            block->next = in->blocks;
+            in->blocks = block;
+        }
+        if (value->len == capacity) {
+            size_t next = capacity ? 2 * capacity : 1;
+            if (next > f->limit) next = f->limit;
+            if (next - capacity > in->remaining / f->stride) return json_error(item, "allocation limit");
+            void *data = realloc(block->data, next * f->stride);
+            if (!data) return json_error(item, "allocation failed");
+            in->remaining -= (next - capacity) * f->stride;
+            block->data = value->items = data;
+            capacity = next;
+        }
+        void *row = (uint8_t *)value->items + value->len * f->stride;
+        memset(row, 0, f->stride);
+        gilt_json_error error = json_record(in, f->fields, row, item);
+        if (error.reason) return error;
+        value->len++;
+    } while (json_take(in, ","));
+    if (!json_take(in, "]")) return json_error(path, "expected end of list");
+    return (gilt_json_error){0};
+}
+
+static gilt_json_error json_record(JsonInput *in, const JsonField *fields, void *record, const char *parent) {
+    char path[sizeof(((gilt_json_error *)0)->path)];
+    if (!json_take(in, "{")) return json_error(parent, "expected JSON object");
+    if (!json_take(in, "}")) {
+        for (;;) {
+            json_space(in);
+            size_t start = in->p - in->start;
+            gilt_utf8 key;
+            if (!json_string(in, &key)) return json_error(parent, "invalid field name");
+            const JsonField *f = fields;
+            while (f->key && (strlen(f->key) != key.len || memcmp(f->key, key.data, key.len))) f++;
+            if (!f->key) {
+                snprintf(path, sizeof path, "%s[@%zu:%td]", parent, start, in->p - in->start);
+                return json_error(path, "unknown field");
+            }
+            snprintf(path, sizeof path, "%s.%s", parent, f->key);
+            gilt_json_field *value = (void *)((uint8_t *)record + f->offset);
+            if (value->state != GILT_MISSING) return json_error(path, "duplicate field");
+            if (!json_take(in, ":")) return json_error(path, "expected colon");
+            if (f->nullable && json_take(in, "null")) value->state = GILT_NULL;
+            else if (f->type == JSON_LIST) {
+                gilt_json_error error = json_list(in, f, value, path);
+                if (error.reason) return error;
+            } else if (!json_value(in, f, value)) return json_error(path, "invalid value");
+            if (json_take(in, "}")) break;
+            if (!json_take(in, ",")) return json_error(path, "invalid field terminator");
+        }
+    }
+    for (const JsonField *f = fields; f->key; f++) {
+        gilt_json_field *value = (void *)((uint8_t *)record + f->offset);
+        if (!f->optional && value->state == GILT_MISSING) {
+            snprintf(path, sizeof path, "%s.%s", parent, f->key);
+            return json_error(path, "missing field");
+        }
+    }
+    return (gilt_json_error){0};
+}
+
+static gilt_json_error json_read(const JsonField *fields, gilt_utf8 input, void *record,
+                                 gilt_utf8 *storage, void **allocations) {
     if (!input.data || !input.len || input.len > JSON_LIMIT)
         return json_error("$", "invalid input size");
     uint8_t *data = malloc(input.len);
     if (!data) return json_error("$", "allocation failed");
     memcpy(data, input.data, input.len);
-    JsonInput in = {data, data + input.len};
-    gilt_json_error error = json_error("$", "expected JSON object");
-    if (!json_take(&in, "{")) goto failed;
-    if (!json_take(&in, "}")) {
-        for (;;) {
-            json_space(&in);
-            size_t start = in.p - data;
-            error = json_error("$", "invalid field name");
-            gilt_utf8 key;
-            if (!json_string(&in, &key)) goto failed;
-            const JsonField *f = fields;
-            while (f->path && (strlen(f->path + 2) != key.len || memcmp(f->path + 2, key.data, key.len))) f++;
-            if (!f->path) {
-                snprintf(error.path, sizeof error.path, "$[@%zu:%td]", start, in.p - data);
-                error.reason = "unknown field";
-                goto failed;
-            }
-            error = json_error(f->path, "duplicate field");
-            gilt_json_field *value = (void *)((uint8_t *)record + f->offset);
-            if (value->state != GILT_MISSING) goto failed;
-            error.reason = "invalid value";
-            if (!json_take(&in, ":") || !json_value(&in, f, value)) goto failed;
-            if (json_take(&in, "}")) break;
-            error.reason = "invalid field terminator";
-            if (!json_take(&in, ",")) goto failed;
-        }
-    }
+    JsonInput in = {data, data + input.len, data, NULL, JSON_ITEM_BYTES};
+    gilt_json_error error = json_record(&in, fields, record, "$");
     json_space(&in);
-    if (in.p != in.end) {
-        error = json_error("$", "trailing input");
-        goto failed;
+    if (!error.reason && in.p != in.end) error = json_error("$", "trailing input");
+    if (error.reason) {
+        json_free(in.blocks);
+        free(data);
+    } else {
+        *storage = (gilt_utf8){data, input.len};
+        *allocations = in.blocks;
     }
-    for (const JsonField *f = fields; f->path; f++) {
-        gilt_json_field *value = (void *)((uint8_t *)record + f->offset);
-        if (!f->optional && value->state == GILT_MISSING) {
-            error = json_error(f->path, "missing field");
-            goto failed;
-        }
-    }
-    *storage = (gilt_utf8){data, input.len};
-    return (gilt_json_error){0};
-failed:
-    free(data);
     return error;
 }
 
@@ -214,41 +277,63 @@ static int json_quote(JsonOutput *out, gilt_utf8 text) {
     return json_append(out, "\"", 1);
 }
 
-static gilt_json_error json_write(const JsonField *fields, const void *record, gilt_utf8 *result) {
-    JsonOutput out = {0};
-    const char *path = "$";
-    if (!json_append(&out, "{", 1)) goto limit;
-    for (const JsonField *f = fields; f->path; f++) {
+static gilt_json_error json_write_record(JsonOutput *out, const JsonField *fields,
+                                         const void *record, const char *parent) {
+    char path[sizeof(((gilt_json_error *)0)->path)];
+    snprintf(path, sizeof path, "%s", parent);
+    if (!json_append(out, "{", 1)) goto limit;
+    size_t start = out->len;
+    for (const JsonField *f = fields; f->key; f++) {
         const gilt_json_field *value = (const void *)((const uint8_t *)record + f->offset);
         if (value->state == GILT_MISSING && f->optional) continue;
-        path = f->path;
-        if (!json_append(&out, out.len == 1 ? "\"" : ",\"", out.len == 1 ? 1 : 2) ||
-            !json_append(&out, path + 2, strlen(path + 2)) || !json_append(&out, "\":", 2)) goto limit;
+        snprintf(path, sizeof path, "%s.%s", parent, f->key);
+        if (!json_append(out, out->len == start ? "\"" : ",\"", out->len == start ? 1 : 2) ||
+            !json_append(out, f->key, strlen(f->key)) || !json_append(out, "\":", 2)) goto limit;
         if (value->state == GILT_NULL && f->nullable) {
-            if (!json_append(&out, "null", 4)) goto limit;
+            if (!json_append(out, "null", 4)) goto limit;
         } else if (value->state != GILT_VALUE) goto invalid;
-        else if (f->type == JSON_STRING) {
+        else if (f->type == JSON_LIST) {
+            if (value->len > f->limit) {
+                snprintf(path, sizeof path, "%s.%s[%u]", parent, f->key, f->limit);
+                return json_error(path, "item limit exceeded");
+            }
+            if (value->len && !value->items) goto invalid;
+            if (!json_append(out, "[", 1)) goto limit;
+            for (size_t i = 0; i < value->len; i++) {
+                snprintf(path, sizeof path, "%s.%s[%zu]", parent, f->key, i);
+                if (i && !json_append(out, ",", 1)) goto limit;
+                const void *row = (const uint8_t *)value->items + i * f->stride;
+                gilt_json_error error = json_write_record(out, f->fields, row, path);
+                if (error.reason) return error;
+            }
+            if (!json_append(out, "]", 1)) goto limit;
+        } else if (f->type == JSON_STRING) {
             if (value->text.len > JSON_LIMIT || !valid_utf8(value->text) ||
                 scalar_count(value->text) > f->limit) goto invalid;
-            if (!json_quote(&out, value->text)) goto limit;
+            if (!json_quote(out, value->text)) goto limit;
         } else if (f->type == JSON_BOOL) {
             if (value->number > 1) goto invalid;
-            if (!json_append(&out, value->number ? "true" : "false", value->number ? 4 : 5)) goto limit;
+            if (!json_append(out, value->number ? "true" : "false", value->number ? 4 : 5)) goto limit;
         } else {
             if (f->type == JSON_U8 && value->number > 255) goto invalid;
             char digits[23];
             int n = snprintf(digits, sizeof digits, f->type == JSON_U64 ? "\"%llu\"" : "%llu",
                              (unsigned long long)value->number);
-            if (!json_append(&out, digits, n)) goto limit;
+            if (!json_append(out, digits, n)) goto limit;
         }
     }
-    if (!json_append(&out, "}", 1)) goto limit;
-    *result = (gilt_utf8){out.data, out.len};
+    if (!json_append(out, "}", 1)) goto limit;
     return (gilt_json_error){0};
 invalid:
-    free(out.data);
     return json_error(path, "invalid value");
 limit:
-    free(out.data);
     return json_error(path, "output limit or allocation failure");
+}
+
+static gilt_json_error json_write(const JsonField *fields, const void *record, gilt_utf8 *result) {
+    JsonOutput out = {0};
+    gilt_json_error error = json_write_record(&out, fields, record, "$");
+    if (error.reason) free(out.data);
+    else *result = (gilt_utf8){out.data, out.len};
+    return error;
 }

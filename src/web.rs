@@ -687,7 +687,7 @@ fn declarations<'a>(
     while it.peek() != Some("") {
         let declaration = it.next();
         if target == BindingTarget::NativeJson && declaration != Some("json") {
-            return Err("native C bindings require flat json declarations".into());
+            return Err("native C bindings require json declarations".into());
         }
         if !matches!(declaration, Some("view" | "string" | "json")) {
             return Err("expected view, string or json declaration".into());
@@ -707,11 +707,7 @@ fn declarations<'a>(
             if it.next() != Some(";") {
                 return Err("expected `;` after json record".to_owned());
             }
-            if target == BindingTarget::NativeJson {
-                if schema.0.iter().any(|(_, field)| field.kind == "list") {
-                    return Err("native C bindings require flat json records".into());
-                }
-            } else {
+            if target != BindingTarget::NativeJson {
                 if json_exports.is_empty() {
                     output.push_str(include_str!("web/json.js"));
                 }
