@@ -355,7 +355,9 @@ runtime map mutation, allocation, larger inventories or generic collections.
 To protect a reviewed runtime program, keep an independent copy and run
 `gilt runtime candidate.gilt --verify --baseline reviewed.gilt`. Append
 `--out app` to build after verification. Both inputs are runtime sources.
-Only assignment values without `arg` calls may change. The compiler compares
+Only assignment values without `arg` calls may change. Assignments that
+can determine slice selection or bounds must also match the review, including
+indirect inputs and writes to arrays used in those expressions. The compiler compares
 all other tokens, including assertions, loop guards, invariants, measures,
 array indices, declarations and output expressions. A passing proof covers
 the assertions on paths that reach them. It does not establish that every

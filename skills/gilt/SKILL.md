@@ -1307,6 +1307,8 @@ After the last use, you can borrow the same range again inside the block.
 `slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
 to `header`. A shared parent allows only shared slices.
 
+Keep assignments that determine slice selection or bounds unchanged under
+`--baseline`, including indirect inputs through scalars and arrays.
 In native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
 evaluates only the chosen range. If overlap depends on the choice, the
 program checks the selected buffer and range on entry. Keep both owners

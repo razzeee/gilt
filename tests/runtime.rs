@@ -1256,6 +1256,37 @@ fn loop_writes_through_selected_slices_invalidate_both_buffers() {
 }
 
 #[test]
+fn reviewed_selection_protects_reaching_assignments() {
+    let reviewed = "program { bytes a[1]; bytes b[1]; a[0]=65; b[0]=66;
+        let first=0; first=1;
+        slice shared h=if first { a[0,1] } else { b[0,1] } { emit(h[0]); }
+    }";
+    for source in [
+        reviewed.to_owned(),
+        reviewed.replace("first=1;", "let x=0; x=1; first=x;"),
+        reviewed.replace("first=1;", "let x=0; x=1; if x { first=2; }"),
+        reviewed.replace("first=1;", "bytes x[1]; x[0]=1; first=x[0];"),
+    ] {
+        let changed = source.replace("=1;", "=0;");
+        let error = gilt::runtime::verify_against(&changed, &source).unwrap_err();
+        assert_eq!(error.code, "contract-changed");
+        assert_eq!(error.start, source.find("=1;").unwrap() + 1);
+        assert_eq!(&changed[error.start..error.end], "0");
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn reviewed_selection_allows_unrelated_and_overwritten_assignments() {
+    let reviewed = "program { bytes a[1]; bytes b[1]; a[0]=65;
+        let first=0; first=2; first=1;
+        slice shared h=if first { a[0,1] } else { b[0,1] } { emit(h[0]); }
+    }";
+    let changed = reviewed.replace("=65", "=66").replace("=2", "=0");
+    gilt::runtime::verify_against(&changed, reviewed).unwrap();
+}
+
+#[test]
 fn selected_slice_guard_is_protected_by_the_original_review() {
     let reviewed = "program { bytes a[2]; bytes b[2];
         slice s=a[0,1] {

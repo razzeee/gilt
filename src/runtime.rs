@@ -10,6 +10,7 @@ pub mod bounded;
 mod emitter;
 mod lists;
 mod proof;
+mod review;
 mod tasks;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
 
@@ -633,6 +634,7 @@ fn protected_tokens<'a>(source: &'a str, program: &Block) -> Parsed<Vec<Token<'a
     }
     let mut starts = BTreeSet::new();
     assignments(program, &mut starts);
+    review::protect_selection(program, &mut starts);
     let mut tokens = tokenize(source, false, true)?;
     for start in starts {
         let index = tokens.partition_point(|t| t.start < start);
@@ -698,7 +700,7 @@ fn reviewed_program(source: &str, reviewed: &str) -> Parsed<Block> {
         if a.text != b.text {
             return Err(Diagnostic::new(
                 "contract-changed",
-                "runtime baseline permits changes only to assignment values; restore the reviewed program structure and contracts",
+                "runtime baseline permits changes only to assignment values independent of inputs and slice selection; restore the reviewed program structure and contracts",
                 a.start,
                 a.start + a.text.len(),
             ));
