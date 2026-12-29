@@ -49,8 +49,14 @@ fn modules(root: &Path, open: &Open) -> Result<Option<Vec<Module>>, String> {
     };
     match workspace_manifest::parse(manifest.as_bytes()) {
         Ok(modules) => Ok(Some(modules)),
-        Err(error) if error.is::<serde_json::Error>() => Ok(None),
-        Err(error) => Err(error.to_string()),
+        Err(_) => {
+            if let Ok(entries) = serde_json::from_str::<Vec<Module>>(&manifest) {
+                for entry in entries {
+                    crate::validate_source_path(Path::new(&entry.file))?;
+                }
+            }
+            Ok(None)
+        }
     }
 }
 

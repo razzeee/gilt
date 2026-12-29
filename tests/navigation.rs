@@ -613,7 +613,26 @@ fn assert_rename(message: &Value, path: &str) {
 
 #[test]
 fn legacy_buffers_report_the_decoded_path_until_renamed() {
-    let old = "file:///bad%20name%2Eproof";
+    for old in [
+        "file:///bad%20name%2Eproof",
+        "file://localhost/bad%20name%2Eproof",
+        "file://LOCAL%68OST/bad%20name%2Eproof",
+    ] {
+        check_legacy_rename(old);
+    }
+}
+
+#[test]
+fn remote_file_authorities_do_not_resolve_to_local_paths() {
+    let uri = "file://localhost.example/bad.proof";
+    let results = request([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn remote()->bool{true}"}}}),
+        json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
+    ]);
+    assert_eq!(results[0][0]["name"], "remote");
+}
+
+fn check_legacy_rename(old: &str) {
     let new = "file:///fixed.gilt";
     let messages = responses([
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":old,"version":1,"text":"program { assert(0); }"}}}),
@@ -677,8 +696,12 @@ fn responses(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
         let body = message.to_string();
         input.extend(format!("Content-Length: {}\r\n\r\n{body}", body.len()).bytes());
     }
+    serve(&input[..])
+}
+
+fn serve(input: impl std::io::BufRead) -> Vec<Value> {
     let mut output = Vec::new();
-    gilt::lsp::serve(&input[..], &mut output).unwrap();
+    gilt::lsp::serve(input, &mut output).unwrap();
     let output = String::from_utf8(output).unwrap();
     output
         .split("Content-Length: ")

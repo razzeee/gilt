@@ -53,6 +53,17 @@ pub(super) fn update(
 ) -> io::Result<()> {
     let mut changed = Vec::new();
     match method {
+        "workspace/didChangeWatchedFiles" => {
+            proofs.workspace_changed(output, method, params)?;
+            for change in params["changes"].as_array().into_iter().flatten() {
+                if let Some(uri) = change["uri"].as_str()
+                    && let Some(path) = file_path(uri)
+                    && path.file_name().is_some_and(|name| name == "modules.json")
+                {
+                    changed.push(uri);
+                }
+            }
+        }
         "textDocument/didOpen" | "textDocument/didChange" => {
             let document = &params["textDocument"];
             let Some(uri) = document["uri"].as_str() else {
