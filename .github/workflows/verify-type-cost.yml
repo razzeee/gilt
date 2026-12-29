@@ -1,0 +1,81 @@
+name: Verify Split type costs
+
+on:
+  push:
+    branches: [verify/gilt-remaining]
+
+permissions:
+  contents: read
+
+jobs:
+  type-cost:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: 1.101.0
+      GILT_ROOT: ${{ github.workspace }}
+      GILT_TYPE_COMPILER: ${{ github.workspace }}/target/release/gilt
+      GILT_COST_COMPILER: ${{ github.workspace }}/target/release/gilt
+      SPLIT_REVISION: 556368f6406acd1554fe14bdef44ee12376d18b3
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: razzeee/language-benchmarks
+          ref: ${{ env.SPLIT_REVISION }}
+          path: split
+          persist-credentials: false
+      - name: Verify the checkout and prepare the toolchain
+        run: |
+          test "$(uname -sm)" = "Linux x86_64"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C split rev-parse HEAD)" = "$SPLIT_REVISION"
+          git diff --exit-code HEAD --quiet
+          git -C split diff --exit-code HEAD --quiet
+          echo "gilt $GITHUB_SHA Split $SPLIT_REVISION image $ImageVersion"
+          lscpu | grep -E '^(Architecture|Model name|CPU\(s\)|Hypervisor vendor):'
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          rustc -Vv
+          cargo -V
+          cd "$RUNNER_TEMP"
+          archive=z3-4.16.0-x64-glibc-2.39
+          curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-4.16.0/$archive.zip" -o z3.zip
+          echo '7288c49a5bd6dbafd7b0b0d1f65956b91672da24b08f09242919af159be3418e  z3.zip' | sha256sum -c -
+          unzip -q z3.zip
+          echo "GILT_Z3=$PWD/$archive/bin/z3" >> "$GITHUB_ENV"
+          echo "$PWD/$archive/bin" >> "$GITHUB_PATH"
+          mkdir toolchain
+          ln -s /usr/bin/gcc-13 toolchain/gcc
+          ln -s /usr/bin/gcc-13 toolchain/cc
+          echo "$PWD/toolchain" >> "$GITHUB_PATH"
+      - name: Build the release compiler
+        run: |
+          test "$(gcc -dumpversion)" = 13
+          test "$(cc -dumpversion)" = 13
+          gcc --version
+          "$GILT_Z3" -version
+          cargo build --locked --release --bin gilt --quiet
+          "$GILT_TYPE_COMPILER" --version
+          sha256sum target/release/gilt tests/native_strings.c
+          git diff --exit-code HEAD --quiet
+      - name: Require all 17 Split controls
+        working-directory: split
+        run: |
+          python3 - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.loadTestsFromNames(["test_integer_cost", "test_type_cost"])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if result.testsRun != 17 or result.skipped or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+      - name: Warm up and measure fresh paired rounds
+        working-directory: split
+        run: |
+          export PYTHONPATH="$PWD"
+          python3 -u ../.github/type_session.py
+          python3 ../.github/test_type_session.py "$RUNNER_TEMP/type-first.json"
+          git diff --exit-code HEAD --quiet
+          git -C .. diff --exit-code HEAD --quiet
