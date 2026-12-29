@@ -629,22 +629,9 @@ pub(crate) fn execute(
             let bindings = web::view_module(&program, source, targets.len() == 1)
                 .map_err(|error| format!("{path}: {error}"))?;
             if let Some(reviewed) = reviewed_schemas {
-                for (name, schema) in &reviewed {
-                    if bindings.json_schemas.get(name) != Some(schema) {
-                        return Err(format!(
-                            "{path}: contract-changed: JSON decoder `{name}` changed or missing"
-                        )
-                        .into());
-                    }
-                }
-                for name in bindings.json_schemas.keys() {
-                    if !reviewed.contains_key(name) {
-                        return Err(format!(
-                            "{path}: contract-changed: added JSON decoder `{name}`"
-                        )
-                        .into());
-                    }
-                }
+                bindings
+                    .check_json_schemas(&reviewed)
+                    .map_err(|detail| format!("{path}: contract-changed: {detail}"))?;
             }
             if !bindings.string_exports.is_empty() {
                 report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);

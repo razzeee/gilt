@@ -56,6 +56,10 @@ buttons. At 320 pixels it uses only the keyboard. In both runs, tabbing
 to Cancel and letting the response arrive should return focus to Station
 name. If Search has focus, it should keep it.
 
+The replay also completes two searches in reverse order, repeats replies
+and submits or remounts during a focus change. It checks request and
+listener counts and verifies that a failed remount keeps the prior view.
+
 The check fails on an incorrect control name, focus, result list, status
 message or horizontal overflow. It checks the text and polite live region
 in Chromium's accessibility tree. It cannot verify what a screen reader

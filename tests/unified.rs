@@ -1,5 +1,6 @@
 use gilt::{audit, check, engine, syntax, web};
 use serde_json::Value;
+mod browser;
 use std::{
     fs,
     io::Write,
@@ -102,18 +103,22 @@ fn browser_json_rejects_malformed_declarations_before_emission() {
     assert!(web::view_module(&program, "json decode = { id: u64 };", false).is_err());
 }
 
-#[test]
-#[ignore = "requires Z3"]
-fn browser_review_preserves_response_shapes_and_transition_contracts() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    let run = |args: &[&str]| {
+fn gilt_in(dir: &Path) -> impl Fn(&[&str]) -> std::process::Output + '_ {
+    move |args| {
         Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(dir)
             .args(args)
             .output()
             .unwrap()
-    };
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn browser_review_preserves_response_shapes_and_transition_contracts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let run = gilt_in(dir);
     let policy = "fn accept(ticket:u8, current:u8)->bool ensures result == (ticket == current); { ticket == current }";
     let view = "json page = { hits: list(3, { id: u64, title: optional nullable string(8) }) };";
     fs::write(dir.join("policy.gilt"), policy).unwrap();
@@ -143,14 +148,73 @@ fn browser_review_preserves_response_shapes_and_transition_contracts() {
         run(&args)
     };
     let bindings = ["--view", "view.gilt"];
-    for (before, after) in [
-        ("u64", "u8"),
-        ("id:", "key:"),
-        ("list(3", "list(4"),
-        ("string(8)", "string(9)"),
-        ("optional ", ""),
-        ("nullable ", ""),
-        ("page", "other"),
+    for (invalid, token) in [
+        ("json page = { id: number };", "number"),
+        ("json first = { ok: bool };\njson page = { id: @ };", "@"),
+    ] {
+        fs::write(dir.join("view.gilt"), invalid).unwrap();
+        let start = invalid.find(token).unwrap();
+        let end = start + token.len();
+        let mut args = vec![
+            "baseline",
+            "policy.gilt",
+            "--view",
+            "view.gilt",
+            "--out",
+            "bad",
+        ];
+        let human = run(&args);
+        assert_eq!(human.status.code(), Some(1), "{human:?}");
+        let text = String::from_utf8_lossy(&human.stdout);
+        assert!(
+            text.contains("view.gilt:") && text.contains(token),
+            "{text}"
+        );
+        assert!(!dir.join("bad").exists());
+        args.push("--json");
+        let json = run(&args);
+        assert_eq!(json.status.code(), Some(1), "{json:?}");
+        let report: Value = serde_json::from_slice(&json.stdout).unwrap();
+        assert_eq!(report["status"], "failed");
+        let diagnostic = &report["diagnostics"][0];
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("view.gilt")
+        );
+        assert_eq!(diagnostic["start"], start);
+        assert_eq!(diagnostic["end"], end);
+        assert!(!dir.join("bad").exists());
+        let failed = build(&bindings);
+        assert!(!failed.status.success());
+        let error = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            error.contains("view.gilt") && error.contains(&format!("byte {start}..{end}")),
+            "{error}"
+        );
+        assert!(!dir.join("app").exists());
+    }
+    for (before, after, detail) in [
+        ("u64", "u8", "page.hits[].id.type: expected u64, found u8"),
+        ("id:", "key:", "page.hits[].id: missing field"),
+        ("list(3", "list(4", "page.hits.limit: expected 3, found 4"),
+        (
+            "string(8)",
+            "string(9)",
+            "page.hits[].title.limit: expected 8, found 9",
+        ),
+        (
+            "optional ",
+            "",
+            "page.hits[].title.optional: expected true, found false",
+        ),
+        (
+            "nullable ",
+            "",
+            "page.hits[].title.nullable: expected true, found false",
+        ),
+        ("page", "other", "missing JSON decoder `page`"),
     ] {
         fs::write(dir.join("view.gilt"), view.replace(before, after)).unwrap();
         let rejected = build(&bindings);
@@ -160,6 +224,7 @@ fn browser_review_preserves_response_shapes_and_transition_contracts() {
             error.contains("contract-changed") && error.contains("view.gilt"),
             "{error}"
         );
+        assert!(error.contains(detail), "{error}");
         assert_eq!(fs::read(dir.join("base")).unwrap(), trusted);
         assert!(!dir.join("app").exists());
     }
@@ -194,21 +259,7 @@ fn browser_json_decodes_exact_immutable_records() {
     )
     .unwrap();
     let out = temp.path().join("app");
-    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args([
-            "build",
-            "examples/transfer.proof",
-            "--baseline",
-            "examples/transfer.contracts.json",
-            "--target",
-            "web",
-        ])
-        .arg("--view")
-        .arg(view)
-        .arg("--out")
-        .arg(&out)
-        .output()
-        .unwrap();
+    let build = browser::build(&view, &out).output().unwrap();
     assert!(build.status.success(), "{build:?}");
     let manifest: Value =
         serde_json::from_slice(&fs::read(out.join("build.json")).unwrap()).unwrap();
@@ -216,11 +267,8 @@ fn browser_json_decodes_exact_immutable_records() {
         manifest["runtime_only_json"],
         serde_json::json!(["decodeHit", "decodePage"])
     );
-    let result = Command::new("node")
-        .current_dir(out)
-        .args([
-            "--input-type=module",
-            "-e",
+    let result = browser::node(&out)
+        .arg(
             r#"
             import assert from 'node:assert/strict';
             import {decodeHit, decodePage} from './program.mjs';
@@ -287,7 +335,7 @@ fn browser_json_decodes_exact_immutable_records() {
                                text.replace('東京', '\\x41'), text.replace('}', ',}')])
               reject(bad);
         "#,
-        ])
+        )
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
@@ -301,20 +349,8 @@ fn browser_strings_preserve_scalar_sequences() {
     fs::write(&view, "string join = concat;\nstring same = equal;").unwrap();
     let out = temp.path().join("app");
     let build = |targets: &[&str], output: &Path| {
-        Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .args([
-                "build",
-                "examples/transfer.proof",
-                "--baseline",
-                "examples/transfer.contracts.json",
-                "--target",
-                "web",
-            ])
+        browser::build(&view, output)
             .args(targets)
-            .arg("--view")
-            .arg(&view)
-            .arg("--out")
-            .arg(output)
             .output()
             .unwrap()
     };
@@ -331,11 +367,8 @@ fn browser_strings_preserve_scalar_sequences() {
         manifest["runtime_only_strings"],
         serde_json::json!(["join", "same"])
     );
-    let result = Command::new("node")
-        .current_dir(out)
-        .args([
-            "--input-type=module",
-            "-e",
+    let result = browser::node(&out)
+        .arg(
             r#"
             import assert from 'node:assert/strict';
             import {join, same} from './program.mjs';
@@ -355,7 +388,7 @@ fn browser_strings_preserve_scalar_sequences() {
                 assert.throws(() => op('x', 'y', 'z'), TypeError);
             }
         "#,
-        ])
+        )
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
@@ -365,13 +398,7 @@ fn browser_strings_preserve_scalar_sequences() {
 #[ignore = "requires Z3 and Node"]
 fn browser_string_length_drives_a_proved_policy() {
     let temp = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(temp.path())
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let run = gilt_in(temp.path());
     let policy = "fn fits(n:u64)->bool ensures result == (n <= 2); { n < 3 }";
     let file = temp.path().join("policy.gilt");
     fs::write(&file, policy).unwrap();
@@ -417,11 +444,8 @@ fn browser_string_length_drives_a_proved_policy() {
     fs::write(&file, policy).unwrap();
     let built = build();
     assert!(built.status.success(), "{built:?}");
-    let result = Command::new("node")
-        .current_dir(temp.path())
-        .args([
-            "--input-type=module",
-            "-e",
+    let result = browser::node(temp.path())
+        .arg(
             r#"
             import assert from 'node:assert/strict';
             import {count, fits, part} from './app/program.mjs';
@@ -444,7 +468,7 @@ fn browser_string_length_drives_a_proved_policy() {
             assert.throws(() => part(text, 0, 1), TypeError);
             assert.throws(() => part(text, 0n), TypeError);
         "#,
-        ])
+        )
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
