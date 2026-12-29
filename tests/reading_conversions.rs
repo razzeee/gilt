@@ -24,22 +24,36 @@ fn byte_guards_exclude_exactly_the_first_invalid_readings() {
             (0, "< 256.0", "<= 256.0", Value::F32(0x43800000)),
             (1, "> -129.0", ">= -129.0", Value::F64(0xc060200000000000)),
             (1, "< 128.0", "<= 128.0", Value::F64(0x4060000000000000)),
+            (2, "> -129.0", ">= -129.0", Value::F32(0xc3010000)),
+            (2, "< 128.0", "<= 128.0", Value::F32(0x43000000)),
+            (3, "> -1.0", ">= -1.0", Value::F64(0xbff0000000000000)),
+            (3, "< 256.0", "<= 256.0", Value::F64(0x4070000000000000)),
         ] {
             let mut broken = GUARDED.to_owned();
-            let start = broken.rfind(guard).unwrap();
+            let (body, _) = broken.match_indices("if x.is_finite").nth(index).unwrap();
+            let start = body + broken[body..].find(guard).unwrap();
             broken.replace_range(start..start + guard.len(), weak);
-            let failure = verifier.prove(&broken, Some(&review)).report;
-            assert!(
-                failure.functions[index].counterexample_replayed,
-                "{failure:?}"
-            );
-            let error = &failure.diagnostics[0];
-            assert_eq!(error.code, "conversion-range");
-            assert_eq!(
-                &broken[error.start..error.end],
-                ["convert<u8>(x)", "convert<i8>(x)"][index]
-            );
-            assert_eq!(error.counterexample.as_ref().unwrap()["x"], bits);
+            let shifted = format!("\n{broken}");
+            for (candidate, cached) in [(&broken, false), (&shifted, true)] {
+                let failure = verifier.prove(candidate, Some(&review)).report;
+                assert_eq!(failure.status, "failed", "{failure:?}");
+                if cached {
+                    assert!(failure.cache_hits > 0);
+                    assert_eq!(failure.solver_queries, 1, "{failure:?}");
+                }
+                assert!(
+                    failure.functions[index].counterexample_replayed,
+                    "{failure:?}"
+                );
+                let error = &failure.diagnostics[0];
+                assert_eq!(error.code, "conversion-range");
+                let conversion = match index {
+                    0 | 3 => "convert<u8>(x)",
+                    _ => "convert<i8>(x)",
+                };
+                assert_eq!(&candidate[error.start..error.end], conversion);
+                assert_eq!(error.counterexample.as_ref().unwrap()["x"], bits);
+            }
         }
     }
 }

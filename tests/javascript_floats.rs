@@ -59,6 +59,34 @@ fn unsupported_rounding_stops_module_loading() {
 
 #[test]
 #[ignore = "requires Node and Z3"]
+fn verified_web_module_guards_byte_conversions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("readings.gilt"),
+        include_str!("fixtures/guarded_readings.gilt"),
+    )
+    .unwrap();
+    let gilt = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    gilt("baseline readings.gilt --out reviewed.json");
+    let build = gilt("build readings.gilt --baseline reviewed.json --target web --out app --json");
+    let report: serde_json::Value = serde_json::from_slice(&build).unwrap();
+    assert_eq!(report["source_proof"]["status"], "passed", "{report}");
+    node(
+        &dir.path().join("app"),
+        include_str!("fixtures/guarded_readings.mjs"),
+    );
+}
+
+#[test]
+#[ignore = "requires Node and Z3"]
 fn published_threshold_rounds_in_the_body_and_contract() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

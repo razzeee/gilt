@@ -533,7 +533,9 @@ fn guarded_and_unchecked_readings_obey_byte_limits() {
     let source = concat!(
         include_str!("../tests/fixtures/guarded_readings.gilt"),
         "fn raw32(x: f32) -> u8 { convert<u8>(x) }
-         fn raw64(x: f64) -> i8 { convert<i8>(x) }"
+         fn raw64(x: f64) -> i8 { convert<i8>(x) }
+         fn raw_signed32(x: f32) -> i8 { convert<i8>(x) }
+         fn raw_unsigned64(x: f64) -> u8 { convert<u8>(x) }"
     );
     let mut program = gilt::syntax::parse(source).unwrap();
     gilt::engine::validate(&mut program).unwrap();
@@ -554,6 +556,7 @@ fn guarded_and_unchecked_readings_obey_byte_limits() {
             "--input-type=module",
             "-e",
             include_str!("../tests/fixtures/guarded_readings.mjs"),
+            "cross-target",
         ])
         .output()
         .unwrap();
