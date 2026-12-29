@@ -557,7 +557,7 @@ program {
         }
         if labels {
             if diagnose { print("0 0 unsupported string operation"); }
-            assert((js || wasm || direct || object || arg_is(3,"c") || single || format || contracts || proof) == 0);
+            assert((js || wasm || direct || object || single || format || contracts || proof) == 0);
         }
         let param_count = 0;
         let pos = 0;
@@ -884,7 +884,7 @@ program {
             if js || native {
                 if js { write("function f"); }
                 if native {
-                    if test { write("static "); }
+                    if test || labels { write("static "); }
                     if wasm && test == 0 {
                         write("__attribute__((export_name("); emit(34);
                         j = text[label];
@@ -895,7 +895,8 @@ program {
                         if result_type/4 == 3 || result_type%4 == 3 { write("WidePair "); } else { write("Pair "); }
                     } else {
                         if result_type < 20 { write("long long "); }
-                        else { if result_type == wide { write("U "); } else { write("unsigned "); } }
+                        else { if result_type == string_type { write("gilt_utf8 "); }
+                        else { if result_type == wide { write("U "); } else { write("unsigned "); } } }
                     }
                     write("f");
                 }
@@ -912,7 +913,8 @@ program {
                             if t/4 == 3 || t%4 == 3 { write("WidePair "); } else { write("Pair "); }
                         } else {
                             if t < 20 { write("long long "); }
-                            else { if t == wide { write("U "); } else { write("unsigned "); } }
+                            else { if t == string_type { write("gilt_utf8 "); }
+                            else { if t == wide { write("U "); } else { write("unsigned "); } } }
                         }
                     }
                     write("a"); write(j);
@@ -926,7 +928,7 @@ program {
                 print("){");
                 j = 0;
                 while j < count {
-                    if second[begin+j] > 0 {
+                    if params[begin+j] < 16 {
                         if js {
                             write("a"); write(j); write("=pair(a"); write(j); write(",");
                             write(limits[begin+j]); write("n,"); write(second[begin+j]); print("n);");
@@ -942,7 +944,7 @@ program {
                         if native && params[begin+j] < 20 {
                             write("if(a"); write(j); write("<-"); write(limits[begin+j]); write("LL-1||a");
                             write(j); write(">"); write(limits[begin+j]); print("LL)__builtin_trap();");
-                        } else { if native && params[begin+j] != wide {
+                        } else { if native && params[begin+j] != wide && params[begin+j] != string_type {
                             write("if(a"); write(j); write(">"); write(limits[begin+j]); print(")__builtin_trap();");
                         } }
                     }
@@ -1032,7 +1034,7 @@ program {
                     if smt {
                         if locate { write("(ite (not (holds "); } else { write("(b9766 "); }
                     }
-                    if js { write("if(!("); }
+                    if js || (native && labels && condition) { write("if(!("); }
                 }
                 let nodes = 1;
                 let self_call = 0;
@@ -1705,7 +1707,7 @@ program {
                         if body { print(""); print("}"); } else { print(";"); }
                     } else { emit(34); }
                 }
-                if smt || js || (native && body) {
+                if smt || js || (native && (body || (labels && condition))) {
                     n = 0;
                     cursor[0] = 0;
                     if omit { n = nodes; }
@@ -1756,7 +1758,8 @@ program {
                                 if native { write("m"); write(index[n]); write(".payload"); }
                             }
                             if op == result_kw { write("result"); }
-                            if op == 257 {
+                            if native && op == 257 { write("literal"); write(token[n]); }
+                            if smt && op == 257 {
                                 let p = token[n];
                                 write("(literal (seq.++ emptyText");
                                 j = 0;
@@ -1771,6 +1774,7 @@ program {
                                 if native && ty[n] >= 16 && ty[n] < 20 { write("(__int128)"); }
                                 write(literal[n]);
                                 if suffix[n] {
+                                    assert(native == 0);
                                     let p = suffix[n];
                                     while p < text[token[n]+1] { emit(byte(p)); p = p+1; }
                                 }
@@ -1822,12 +1826,22 @@ program {
                                         if arithmetic { write(" "); write(limit); }
                                     } else {
                                         if arithmetic {
-                                            if native && ty[n] >= 16 && ty[n] < 20 { write("signed_"); }
-                                            write("calc("); write(op); write(","); write(limit);
-                                            if js { write("n"); } else { write("ULL"); }
-                                            write(",");
+                                            if native && condition {
+                                                assert(op == 43);
+                                                write("((unsigned __int128)");
+                                            } else {
+                                                if native && ty[n] >= 16 && ty[n] < 20 { write("signed_"); }
+                                                write("calc("); write(op); write(","); write(limit);
+                                                if js { write("n"); } else { write("ULL"); }
+                                                write(",");
+                                            }
                                         } else {
                                             if loop_root { write("if"); }
+                                            if op == 258 { write("scalar_count"); }
+                                            if op == 260 { write("text_slice"); }
+                                            if op == 261 { write("text_equal"); }
+                                            if op == 262 { write("!text_equal"); }
+                                            if op == 263 { write("text_concat"); }
                                             write("(");
                                             if op == 33 { write("!"); }
                                         }
@@ -1848,7 +1862,10 @@ program {
                             }
                             if smt { write(" "); } else {
                                 if part > 0 {
-                                    if (op == 2 && update == 0) || arithmetic { write(","); }
+                                    if condition && native && arithmetic { write("+"); }
+                                    else {
+                                        if (op == 2 && update == 0) || arithmetic || (op >= 260 && op <= 263) { write(","); }
+                                    }
                                     if op == if_kw {
                                         if loop_root {
                                             if part == 1 { write("){"); } else { write(";}else{"); }
@@ -1905,6 +1922,7 @@ program {
                                 if native { write(";})"); }
                             }
                             if op != 3 && op != 4 && loop_root == 0 && update == 0 && (degree[n] > 0 || op == 2) { write(")"); }
+                            if native && op == 259 { write(".len"); }
                             n = parent[n];
                             if n < nodes && self_call > 0 && n == self_call && smt == 0 { print(";"); }
                         }
@@ -1948,7 +1966,9 @@ program {
                         }
                     }
                     if smt == 0 {
-                        if body { print(";"); } else { print("))throw new RangeError('contract');"); }
+                        if body { print(";"); } else {
+                            if native { print("))trap();"); } else { print("))throw new RangeError('contract');"); }
+                        }
                     }
                 }
                 clause = clause+1;
@@ -2058,7 +2078,36 @@ program {
             }
             if native {
                 print("}");
-                if test == 0 && wasm == 0 {
+                if test == 0 && labels && result_type == string_type {
+                    write("int32_t gilt_c_v1_");
+                    j = text[label];
+                    while j < text[label+1] { emit(byte(j)); j = j+1; }
+                    write("(");
+                    j = 0;
+                    while j < count {
+                        let t = params[begin+j];
+                        assert(t == string_type || t == wide);
+                        if t == string_type { write("gilt_utf8 "); } else { write("uint64_t "); }
+                        write("a"); write(j); write(",");
+                        j = j+1;
+                    }
+                    print("gilt_utf8 *out){if(!out)return 1;");
+                    j = 0;
+                    while j < count {
+                        if params[begin+j] == string_type { write("if(!valid_utf8(a"); write(j); print("))return 1;"); }
+                        j = j+1;
+                    }
+                    print("switch(setjmp(failure)){case 0:break;case 2:clear_text();return 2;default:clear_text();return 3;}");
+                    write("*out=own_text(f"); write(id); write("(");
+                    j = 0;
+                    while j < count {
+                        if j { write(","); }
+                        write("a"); write(j);
+                        j = j+1;
+                    }
+                    print("));clear_text();return 0;}");
+                }
+                if test == 0 && wasm == 0 && labels == 0 {
                     write("#define gilt_");
                     j = text[label];
                     while j < text[label+1] { emit(byte(j)); j = j+1; }
@@ -2191,6 +2240,32 @@ program {
                     emit_expected = arg_is(3,"expected");
                     locations = arg_is(3,"locations");
                     native = arg_is(3,"c") || wasm;
+                    if native && labels {
+                        let p = 0;
+                        while p < tokens {
+                            if word[p] == 257 {
+                                write("static const uint8_t bytes"); write(p); write("[]={");
+                                let i = 0;
+                                while i < chars[p] {
+                                    let cp = points[decoded[p]+i];
+                                    if cp < 128 { write(cp); } else {
+                                        if cp < 2048 { write(192+cp/64); } else {
+                                            if cp < 65536 { write(224+cp/4096); } else {
+                                                write(240+cp/262144); write(","); write(128+cp/4096%64);
+                                            }
+                                            write(","); write(128+cp/64%64);
+                                        }
+                                        write(","); write(128+cp%64);
+                                    }
+                                    write(","); i = i+1;
+                                }
+                                print("0};");
+                                write("static const gilt_utf8 literal"); write(p); write("={bytes"); write(p);
+                                write(",sizeof bytes"); write(p); print("-1};");
+                            }
+                            p = p+1;
+                        }
+                    }
                 }
             }
         }
@@ -2208,14 +2283,22 @@ program {
         }
         if contracts { print("}}"); }
         if native && wasm == 0 {
+            if labels { print("#ifndef GILT_LIBRARY"); }
             print("int main(void){");
+            if labels { print("if(setjmp(failure)){clear_text();return 3;}"); }
             let i = 0;
             while i < seq {
-                if is_test[i] { write("if(!f"); write(i); print("())return 3;"); }
+                if is_test[i] {
+                    write("if(!f"); write(i);
+                    if labels { print("())trap();clear_text();"); } else { print("())return 3;"); }
+                }
                 i = i+1;
             }
+            if labels { print("return getchar()==EOF&&!ferror(stdin)?0:4;}"); print("#endif"); }
+        }
+        if native && wasm == 0 && labels == 0 {
             print("__int128 id;while(number(&id,0,UINT64_MAX)){switch(id){");
-            i = 0;
+            let i = 0;
             while i < total {
                 let f = entry[i];
                 write("case "); write(i); print(":{");
