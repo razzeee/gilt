@@ -10,6 +10,38 @@ fn runtime_review_rejects_an_increased_array_bound() {
 }
 
 #[test]
+fn shadowed_conversion_accepts_the_original_review() {
+    let source =
+        "record u16 { v: bool } fn f(x: u8) -> u8 ensures convert<uint16>(x) <= 255; { x }";
+    let review = r#"{"schema_version":1,"semantics":"proof-pure-unsigned-v2","functions":{
+        "f":{"parameters":[["x","u8"]],"returns":"u8","requires":[],
+             "ensures":["(convert<uint16>(x) <= 255)"]}}}"#;
+    baseline::compare(&syntax::parse(source).unwrap(), review).unwrap();
+    let changed = syntax::parse(&source.replace("uint16", "uint32")).unwrap();
+    assert_eq!(
+        baseline::compare(&changed, review).unwrap_err().code,
+        "contract-changed"
+    );
+}
+
+#[test]
+fn pinned_conversion_accepts_the_original_definition() {
+    let source = "record u16 { v: bool }
+        fn small(x: u8) -> bool { convert<uint16>(x) <= 255 }
+        fn f(x: u8) -> u8 ensures small(x); { x }";
+    let review = r#"{"schema_version":2,"semantics":"proof-pure-unsigned-v2","functions":{
+        "small":{"parameters":[["x","u8"]],"returns":"bool","requires":[],"ensures":[]},
+        "f":{"parameters":[["x","u8"]],"returns":"u8","requires":[],"ensures":["small(x)"]}},
+        "definitions":{"small":"(convert<uint16>(x) <= 255)"}}"#;
+    baseline::compare(&syntax::parse(source).unwrap(), review).unwrap();
+    let changed = syntax::parse(&source.replace("uint16", "uint32")).unwrap();
+    assert_eq!(
+        baseline::compare(&changed, review).unwrap_err().code,
+        "dependency-changed"
+    );
+}
+
+#[test]
 fn reviewed_conversions_ignore_unrelated_type_names() {
     let original = "fn f(x: u8) -> u8 ensures convert<uint16>(x) == x; { x }";
     let review =

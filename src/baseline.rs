@@ -164,7 +164,8 @@ impl Contract {
             (&function.ensures, &self.ensures),
         ] {
             for (index, clause) in clauses.iter().enumerate() {
-                if expected.get(index) != Some(&clause.reviewed()) {
+                let prior = expected.get(index);
+                if prior != Some(&clause.reviewed(prior)) {
                     return clause.start..clause.end;
                 }
             }
@@ -309,6 +310,10 @@ impl Baseline {
 }
 
 pub fn snapshot(program: &Program) -> Baseline {
+    snapshot_for_review(program, None)
+}
+
+fn snapshot_for_review(program: &Program, prior: Option<&Baseline>) -> Baseline {
     let mut typed;
     let program = if !program.enums.is_empty()
         && program
@@ -335,6 +340,7 @@ pub fn snapshot(program: &Program) -> Baseline {
             .functions
             .iter()
             .map(|f| {
+                let expected = prior.and_then(|b| b.functions.get(&f.name));
                 let layouts = layouts(program, f.params.iter().map(|p| p.1).chain([f.returns]));
                 (
                     f.name.clone(),
@@ -346,8 +352,18 @@ pub fn snapshot(program: &Program) -> Baseline {
                             .collect(),
                         returns: reviewed_name(program, f.returns, &layouts),
                         layouts,
-                        requires: f.requires.iter().map(|e| e.reviewed()).collect(),
-                        ensures: f.ensures.iter().map(|e| e.reviewed()).collect(),
+                        requires: f
+                            .requires
+                            .iter()
+                            .enumerate()
+                            .map(|(i, e)| e.reviewed(expected.and_then(|c| c.requires.get(i))))
+                            .collect(),
+                        ensures: f
+                            .ensures
+                            .iter()
+                            .enumerate()
+                            .map(|(i, e)| e.reviewed(expected.and_then(|c| c.ensures.get(i))))
+                            .collect(),
                         decreases: f.decreases.clone(),
                     },
                 )
@@ -450,7 +466,7 @@ fn definitions(
                 tail.call.end,
             ));
         }
-        let body = function.body.reviewed();
+        let body = function.body.reviewed(reviewed.and_then(|b| b.get(name)));
         if reviewed.is_some_and(|expected| expected.get(name) != Some(&body)) {
             return Err(Diagnostic::new(
                 "dependency-changed",
@@ -501,7 +517,7 @@ pub fn compare(program: &Program, text: &str) -> Result<(), Diagnostic> {
             span.end,
         ));
     }
-    let current = snapshot(program);
+    let current = snapshot_for_review(program, Some(&baseline));
     let pinned = baseline
         .definitions
         .as_ref()

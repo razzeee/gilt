@@ -1461,8 +1461,12 @@ impl Display for Expr {
 }
 
 impl Expr {
-    pub(crate) fn reviewed(&self) -> String {
-        ExpressionText(self, true).to_string()
+    pub(crate) fn reviewed(&self, prior: Option<&String>) -> String {
+        let canonical = ExpressionText(self, true).to_string();
+        if prior.is_some_and(|text| *text != canonical) {
+            return self.to_string();
+        }
+        canonical
     }
 }
 
