@@ -620,7 +620,7 @@ digits, no sign and no leading zeroes. The decoder returns a `number` for
 The example prints `true`. The returned record is frozen. The manifest lists
 these decoders under `runtime_only_json`. The solver does not verify decoding.
 
-To share a flat record with a Linux x86-64 C caller, save just the `decodeHit`
+To share a record with a Linux x86-64 C caller, save just the `decodeHit`
 declaration in `hit.gilt`. Use the `fits` policy above. Create the baseline
 once on the approved revision and keep it outside the candidate's control.
 
@@ -652,8 +652,8 @@ Read `field_id.number` as `uint64_t` and `field_title.text` as borrowed
 UTF-8. Each field's `state` is `GILT_VALUE`, `GILT_NULL` or `GILT_MISSING`.
 Pass the record pointer and an empty `gilt_utf8` output pointer to
 `gilt_json_encode_decodeHit`. Both calls leave outputs unchanged on failure.
-Release the encoded output and the record's `storage` separately with
-`gilt_utf8_release`. The native bindings file accepts only flat `json`
+Release the encoded output with `gilt_utf8_release` and the decoded record
+with `gilt_json_release_decodeHit`. The native bindings file accepts only `json`
 declarations and requires a baseline created with `--view`.
 
 Use `list` to bound the number of records and `string` with a limit to
@@ -686,6 +686,17 @@ console.log(Object.hasOwn(results[0], "title"), results[1].title, results[2].tit
 This prints `false null 0`. `optional` allows an absent field. `nullable`
 allows an explicit `null`. Use both in that order to allow either. An empty
 string or list stays empty. The decoder freezes each list and record.
+`decodePage.encode({results: [{}, {title: null}, {title: ""}]})` produces
+the same compact JSON as the input above.
+
+In C, check `page.field_results.state` before reading the list. For
+`GILT_VALUE`, `page.field_results.len` counts records. Use
+`const gilt_json_item_decodePage_results *rows = page.field_results.items;`
+and read `rows[i].field_title` for each index below that count. Item type
+names join the decoder and list field names with underscores. Choose distinct
+names so two paths never produce the same type name. List storage belongs
+to the decoded page. Call `gilt_json_release_decodePage(&page)` once after
+the last use. Native decoding limits list allocations to 64 MiB per input.
 
 Limits range from 1 through 1048576. A declaration can nest up to four
 lists. The decoder accepts at most 1048576 UTF-8 bytes, including whitespace.
@@ -1127,7 +1138,7 @@ Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
 ## Choose the check
 
-For dynamic storage in the Cargo compiler's ordinary C runtime, declare
+For dynamic storage in the Cargo compiler's ordinary native runtime, declare
 `budget(8);` once at program scope. Use `buffer b[2,8] { print(b[1]); }
 else { print("refused"); }` for two zeroed bytes with capacity eight.
 The budget covers all live buffer capacities. Index and slice by length.
@@ -1140,7 +1151,17 @@ for three more bytes. `append(b,42) {} else { return; }` adds one byte.
 Growth charges both allocations during the copy. On refusal, `len(b)`,
 `capacity(b)` and the bytes stay unchanged. `truncate(b,1);` keeps at most
 one byte without reducing capacity.
-Use fixed buffers for `--verify` and `--backend direct`.
+Run `gilt runtime examples/packet_reuse.gilt --backend c --out reply`
+and `./reply/program 1 17 42 91 8 9 0 | od -An -tu1`. Expect `42 17 59 0`.
+The reader retries with one padding byte after the budget refuses nine.
+On Linux x86-64, `--backend direct` also runs this reader. It supports
+conditional slices of fixed and growable buffers. Use fixed `bytes` for
+`--verify`. Use C for nested views, slice reassignment, `copy` and
+`truncate`. Direct builds require literal argument positions in slice
+bounds and conditions, including through `let` bindings. Use C for `arg(i)`
+in those expressions. The installed standalone runtime accepts fixed `u64` arrays
+on both backends. It rejects `bytes`, `slice`, `budget` and `--verify`.
+These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
 --backend c --out inventory` with the Cargo compiler. Declare a record
@@ -1197,7 +1218,8 @@ after closing any derived slices. The new owner must be in scope when
 `s` opens. `--verify` checks the selected ranges of fixed byte arrays
 under each branch condition. It rejects slice reassignment and dynamic
 allocation. Keep the condition and both ranges in the reviewed baseline.
-Replay numeric inputs from a failed proof with an ordinary build.
+For a failed range proof before the first loop, replay the reported
+numeric inputs with an ordinary build.
 If one arm borrows from a slice and the other
 from its buffer, reading the result alone does not keep the slice live
 on the buffer arm. To replay a range error, use the reported numeric

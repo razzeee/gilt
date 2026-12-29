@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Reuse packet storage safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Follow the documented packet example with each advertised compiler and check both legacy and current source extensions.
-- [ ] Compare compiler and editor locations for a conflicting write after multibyte text. Unsupported routes identify the operation.
+- [x] Follow the documented packet example with each advertised compiler and check both legacy and current source extensions.
+- [x] Compare compiler and editor locations for a conflicting write after multibyte text. Unsupported routes identify the operation.
