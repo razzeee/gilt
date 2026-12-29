@@ -161,6 +161,7 @@ fn encoder(program: &Program) -> Encoder<'_> {
         mode: ProofMode::Inline,
         assumptions: Vec::new(),
         callees: Default::default(),
+        strings: Default::default(),
     }
 }
 

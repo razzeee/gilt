@@ -1,7 +1,120 @@
 use gilt::{
     engine::{self, Env, Value},
+    symbolic::{Verifier, prove, solver_path},
     syntax,
 };
+
+#[test]
+fn guarded_label_slices_preserve_scalar_and_byte_limits() {
+    let source = r#"
+        fn label(s: string, start: u64, n: u64) -> string
+            requires s.utf8_bytes <= 32 && start + n <= s.scalar_count;
+            ensures result.scalar_count == n && result.utf8_bytes <= 32;
+            ensures n <= result.utf8_bytes && result.utf8_bytes <= 4 * n;
+        { s.slice(start, n) }
+        fn sample() -> u64 ensures result == 6; { ("a😀" + "é").slice(1, 2).utf8_bytes }
+    "#;
+    for mut verifier in [
+        Verifier::new(&solver_path()),
+        Verifier::modular(&solver_path()),
+    ] {
+        let run = verifier.prove(source, None);
+        assert_eq!(run.report.status, "passed", "{:?}", run.report);
+        assert!(run.report.trust.iter().any(|s| s.contains("memory")));
+    }
+}
+
+#[test]
+fn removing_the_scalar_guard_replays_the_admitted_label_at_the_slice() {
+    let source = r#"
+        fn label(s: string) -> string
+            requires s.scalar_count == 2 && s.utf8_bytes == 5;
+            requires s.slice(0, 1).utf8_bytes == 4;
+        { if s.scalar_count >= 3 { s.slice(1, 2) } else { "" } }
+    "#;
+    let broken = source.replace(
+        r#"if s.scalar_count >= 3 { s.slice(1, 2) } else { "" }"#,
+        "s.slice(1, 2)",
+    );
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let review = serde_json::to_string(&gilt::baseline::snapshot(&program)).unwrap();
+    for mut verifier in [
+        Verifier::new(&solver_path()),
+        Verifier::modular(&solver_path()),
+    ] {
+        let run = verifier.prove(source, Some(&review));
+        assert_eq!(run.report.status, "passed", "{:?}", run.report);
+        let failure = verifier.prove(&broken, Some(&review)).report;
+        assert!(failure.functions[0].counterexample_replayed, "{failure:?}");
+        let error = &failure.diagnostics[0];
+        assert_eq!(error.code, "slice-bounds");
+        assert_eq!(&broken[error.start..error.end], "s.slice(1, 2)");
+        assert!(error.message.contains("1..3"));
+        let inputs = error.counterexample.as_ref().unwrap();
+        assert!(engine::admitted(&program.functions[0], inputs, &program).unwrap());
+        let Value::String(label) = &inputs["s"] else {
+            panic!()
+        };
+        assert_eq!(label.len(), 5);
+        assert_eq!(label.chars().count(), 2);
+        assert_eq!(label.chars().next().unwrap().len_utf8(), 4);
+    }
+}
+
+#[test]
+fn reviewed_byte_limit_rejects_a_unit_change_and_rechecks_edited_bodies() {
+    let source = "fn size(s: string) -> u64 requires s.utf8_bytes <= 4; ensures result == s.utf8_bytes; { s.utf8_bytes }";
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let review = serde_json::to_string(&gilt::baseline::snapshot(&program)).unwrap();
+    let mut verifier = Verifier::new(&solver_path());
+    let first = verifier.prove(source, Some(&review));
+    assert_eq!(first.report.status, "passed", "{:?}", first.report);
+    let change = source.replacen("utf8_bytes", "scalar_count", 1);
+    let rejected = verifier.prove(&change, Some(&review));
+    assert_eq!(rejected.report.diagnostics[0].code, "contract-changed");
+    let edited = source.replace("{ s.utf8_bytes }", "{ s.scalar_count }");
+    for candidate in [&edited, &format!("\n{edited}")] {
+        let reused = verifier.prove(candidate, Some(&review)).report;
+        let clean = prove(candidate, Some(&review), &solver_path()).report;
+        assert!(reused.cache_hits > 0);
+        assert!(reused.functions[0].counterexample_replayed);
+        assert_eq!(reused.query_sha256, clean.query_sha256);
+        assert_eq!(reused.source_sha256, gilt::baseline::hash(candidate));
+        assert_eq!(
+            serde_json::to_value(reused.diagnostics).unwrap(),
+            serde_json::to_value(clean.diagnostics).unwrap()
+        );
+    }
+}
+
+#[test]
+fn modular_admission_uses_concrete_string_lengths_and_consistent_prefixes() {
+    let source = r#"
+        fn size(s: string) -> u64 { s.utf8_bytes }
+        fn bad(s: string) -> bool
+            requires s.scalar_count == 2 && size(s) == 5;
+            requires s.slice(0, 1).utf8_bytes == 4 && s.slice(1, 1).utf8_bytes == 4;
+        { true }
+    "#;
+    let run = Verifier::modular(&solver_path()).prove(source, None);
+    assert_eq!(
+        run.report.diagnostics[0].code, "vacuous-contract",
+        "{:?}",
+        run.report
+    );
+}
+
+#[test]
+fn overflowing_slice_bounds_replay_even_when_the_label_is_empty() {
+    let source = "fn bad(s: string) -> string requires s.scalar_count == 0; { s.slice(18446744073709551615, 1) }";
+    let run = prove(source, None, &solver_path());
+    assert!(run.report.functions[0].counterexample_replayed);
+    let error = &run.report.diagnostics[0];
+    assert_eq!(error.code, "slice-bounds");
+    assert!(error.message.contains("overflows"));
+}
 
 #[test]
 fn joined_labels_slice_whole_scalars_and_keep_their_inputs() {
@@ -56,7 +169,7 @@ fn slice_bounds_require_u64_and_a_string_receiver() {
 }
 
 #[test]
-fn numeric_results_do_not_hide_strings_from_proof_or_export() {
+fn numeric_results_do_not_hide_strings_from_export() {
     for body in [
         r#""😀".scalar_count"#,
         r#"("λ" + "😀").slice(1, 1).utf8_bytes"#,
@@ -72,8 +185,6 @@ fn numeric_results_do_not_hide_strings_from_proof_or_export() {
         for emit in [gilt::web::emit, gilt::web::emit_runtime] {
             assert_eq!(emit(&program).unwrap_err().code, "unsupported");
         }
-        let proof = gilt::symbolic::prove(&source, None, "unused");
-        assert_eq!(proof.report.diagnostics[0].code, "unsupported");
     }
 }
 
@@ -530,4 +641,7 @@ fn unrestricted_strings_leave_exhaustive_verification_incomplete() {
     assert_eq!(gilt::web::emit(&program).unwrap_err().code, "unsupported");
     let proof = gilt::symbolic::prove(source, None, "unused");
     assert_eq!(proof.report.diagnostics[0].code, "unsupported");
+    let error = &proof.report.diagnostics[0];
+    assert!(error.message.contains("content"));
+    assert_eq!(&source[error.start..error.end], r#"string == "λ""#);
 }
