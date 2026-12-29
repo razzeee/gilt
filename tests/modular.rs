@@ -12,8 +12,8 @@ fn modular(source: &str) -> symbolic::ProofRun {
 #[ignore = "requires Z3; CI runs with --include-ignored"]
 fn transfer_and_recovery_prove_using_published_contracts() {
     for source in [
-        include_str!("../examples/transfer.proof"),
-        include_str!("../examples/recovery.proof"),
+        include_str!("../examples/transfer.gilt"),
+        include_str!("../examples/recovery.gilt"),
     ] {
         let run = modular(source);
         assert_eq!(run.report.status, "passed", "{:?}", run.report.diagnostics);

@@ -397,7 +397,7 @@ fn verifies_only_the_requested_open_revision() {
     );
     client.verify(2, 0);
     assert_eq!(client.receive()["error"]["code"], -32801);
-    let update = client.change(2, include_str!("../examples/broken.proof"));
+    let update = client.change(2, include_str!("../examples/broken.gilt"));
     assert_eq!(update["params"]["diagnostics"], json!([]));
     client.send(json!({"method":"gilt/verify","id":3,"params":{"textDocument":{"uri":URI,"version":2},"proofMode":"modular"}}));
     let failure = client.receive();

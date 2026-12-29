@@ -183,7 +183,7 @@ fn packet_length_matches_checked_byte_conversion_for_every_length() {
 #[ignore = "requires Z3; set GILT_TEST_CVC5 to compare cvc5 models"]
 fn replay_solver_models_at_integer_boundaries() {
     for (source, expected) in [
-        (include_str!("../../examples/broken.proof"), 255),
+        (include_str!("../../examples/broken.gilt"), 255),
         (
             "fn identity(x:u64)->u64 ensures result==x; {if x==18446744073709551615 {0} else {x}}",
             u64::MAX,

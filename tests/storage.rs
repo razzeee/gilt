@@ -238,7 +238,7 @@ fn storage_policy_agrees_with_proved_recovery_model_at_boundaries() {
         engine::{self, Value},
         syntax,
     };
-    let mut program = syntax::parse(include_str!("../examples/recovery.proof")).unwrap();
+    let mut program = syntax::parse(include_str!("../examples/recovery.gilt")).unwrap();
     engine::validate(&mut program).unwrap();
     for sender in [0, 1, 30, 100, u64::MAX] {
         for recipient in [0, 1, 20, u64::MAX - 1, u64::MAX] {

@@ -5,7 +5,7 @@ pub fn build(view: &Path, out: &Path) -> Command {
     command
         .args([
             "build",
-            "examples/transfer.proof",
+            "examples/transfer.gilt",
             "--baseline",
             "examples/transfer.contracts.json",
             "--target",

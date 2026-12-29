@@ -84,7 +84,7 @@ the saved admission query from 901 to 964 bytes. In a separate preview of
 `<`, `>` and `<=`, the compiler reported five solver queries and zero cache
 hits. Replay rejected `>` without a proof.
 
-On [transfer](../examples/transfer.proof), adding zero to the debit
+On [transfer](../examples/transfer.gilt), adding zero to the debit
 subtraction changed both the `debit` and `transfer_laws` admission queries.
 The four original admission files totaled 63,135 bytes in inline mode and
 1,536 bytes in modular mode. Both proofs passed. These sizes count saved
