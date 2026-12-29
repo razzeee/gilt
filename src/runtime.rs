@@ -106,9 +106,10 @@ impl Expr {
 
 struct Block {
     imports: Vec<&'static str>,
+    legacy: BTreeSet<&'static str>,
     streams: BTreeMap<&'static str, usize>,
     helpers: Vec<Block>,
-    output_call: Option<usize>,
+    output_call: Option<(usize, bool)>,
     clock_call: Option<usize>,
     list_io: Option<(usize, usize)>,
     code: String,
@@ -449,12 +450,13 @@ enum StdinFormat {
 struct Parser<'a> {
     imports: Vec<&'static str>,
     stdin_format: Option<StdinFormat>,
+    legacy: BTreeSet<&'static str>,
     streams: BTreeMap<&'static str, usize>,
     transfers: BTreeMap<String, &'static str>,
     helper_ids: BTreeMap<String, usize>,
     helpers: Vec<Block>,
     in_helper: bool,
-    output_call: Option<usize>,
+    output_call: Option<(usize, bool)>,
     clock_call: Option<usize>,
     list_io: Option<(usize, usize)>,
     wall_clock: bool,
@@ -514,6 +516,7 @@ pub struct Compilation {
 impl Block {
     fn required_services(&self) -> Vec<&'static str> {
         let mut services = self.streams.keys().copied().collect::<BTreeSet<_>>();
+        services.extend(self.legacy.iter().copied());
         if self.clock_call.is_some() {
             services.insert("clock");
         }
@@ -554,13 +557,9 @@ impl Block {
                 at + "clock".len(),
             ));
         }
-        if let Some(at) = self.output_call {
+        if let Some((at, helper)) = self.output_call {
             let message = if target == "direct" {
-                if !self
-                    .helpers
-                    .iter()
-                    .any(|helper| helper.output_call == Some(at))
-                {
+                if !helper {
                     return Ok(());
                 }
                 "`direct` cannot call runtime helpers; use the native C backend".to_owned()
@@ -747,6 +746,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         imports: Vec::new(),
         streams: BTreeMap::new(),
         stdin_format: None,
+        legacy: BTreeSet::new(),
         transfers: BTreeMap::new(),
         helper_ids: BTreeMap::new(),
         helpers: Vec::new(),
@@ -1057,8 +1057,21 @@ impl Parser<'_> {
         self.bytes = outer_bytes;
         self.depth -= 1;
         Ok(Block {
-            imports: self.imports.clone(),
-            streams: self.streams.clone(),
+            imports: if self.depth == 0 {
+                std::mem::take(&mut self.imports)
+            } else {
+                Vec::new()
+            },
+            legacy: if self.depth == 0 {
+                std::mem::take(&mut self.legacy)
+            } else {
+                BTreeSet::new()
+            },
+            streams: if self.depth == 0 {
+                std::mem::take(&mut self.streams)
+            } else {
+                BTreeMap::new()
+            },
             helpers: Vec::new(),
             output_call: self.output_call,
             clock_call: self.clock_call,
@@ -1329,7 +1342,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if let Some(id) = helper {
             self.i += 3;
             self.expect(";")?;
-            self.output_call = self.output_call.or(self.helpers[id].output_call);
+            self.output_call = self.helpers[id].output_call.or(self.output_call);
             return Ok((format!("helper_{id}(sink);"), Step::Call(id)));
         }
         if self.peek() == "output" && self.tokens[self.i + 1].text == "." {
@@ -1342,9 +1355,22 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if !matches!(self.peek(), "print" | "write") {
                 return Err(self.error("expected `output.print` or `output.write`"));
             }
-            self.output_call.get_or_insert(at);
+            self.output_call.get_or_insert((at, self.in_helper));
         } else if self.in_helper && !matches!(self.peek(), "assert" | "if") {
             return Err(self.error("expected output, assertion, if or a call to an earlier helper"));
+        } else if !self.imports.is_empty() {
+            match self.peek() {
+                "files" | "lines" | "matching" | "document" => {
+                    self.legacy.insert("file_read");
+                }
+                "print" | "write" | "hex" | "emit" | "path" | "json_emit" | "write_lists" => {
+                    self.output_call.get_or_insert((at, false));
+                }
+                "read_lists" => {
+                    self.legacy.insert("stdin");
+                }
+                _ => {}
+            }
         }
         let op = self.peek().to_owned();
         if op == "record" && !self.vars.contains_key(&op) {

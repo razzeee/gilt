@@ -7,7 +7,7 @@ use std::{
 fn utf8_reader(body: &str) -> tempfile::TempDir {
     let source = format!("program {{ import std.v1.stream; let points[64]; {body} }}");
     let program = gilt::runtime::compile(&source, false, None).unwrap();
-    assert_eq!(program.required_services, ["stdin"]);
+    assert_eq!(program.required_services, ["stdin", "stdout"]);
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.c"), program.code).unwrap();
     assert!(

@@ -881,6 +881,14 @@ target. For a browser, build the pure policy with `--target web --view`
 and pass the input bytes from JavaScript. See `examples/reading` for an
 offline comparison. The installed self-hosted compiler lacks `--view`.
 
+For a runtime-only build, keep an independently reviewed `build.json` and
+use `gilt runtime app.gilt --review trusted/build.json --out candidate`.
+This pins the exact source, compiler, backend, ABI, verification mode,
+baseline, imports, services and reported I/O limits before publication.
+It does not prove host behavior. Mixed programs include legacy readers and
+writers in the service report and check stdout before executing statements.
+The limits describe compiler-built executables only.
+
 When compiling generated C, set `GILT_IO_HANDLES`, `GILT_IO_ALLOCATIONS`,
 `GILT_IO_PENDING_BYTES` or `GILT_IO_TRANSFERS` to cap file and HTTP requests.
 Each call reserves its resources until cleanup. HTTP reserves the sum of

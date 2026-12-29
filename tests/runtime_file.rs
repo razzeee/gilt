@@ -446,7 +446,7 @@ fn read_only_files_distinguish_eof_at_the_limit_from_overflow() {
     )
     .unwrap();
     assert_eq!(program.imports, ["std.v1.file"]);
-    assert_eq!(program.required_services, ["file_read"]);
+    assert_eq!(program.required_services, ["file_read", "stdout"]);
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.c"), program.code).unwrap();
     assert!(

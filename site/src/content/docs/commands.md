@@ -2264,6 +2264,14 @@ between a browser and a native host. The browser supplies bytes to the
 policy adapter. Use the Cargo compiler for both builds because the
 installed self-hosted compiler lacks `--view`.
 
+After reviewing `config.gilt` and the resulting `config/build.json`, keep
+that report separate. Run `gilt runtime config.gilt --review config/build.json
+--out checked-config` to check the exact source, compiler, ABI, backend,
+proof settings, services and I/O limits before publishing another executable.
+Changing the read limit or switching to replacement requires a new review.
+The check does not prove file behavior. The reported limits apply to the
+compiler-built executable, not to a separate compilation of the C source.
+
 The `file_read` service opens one regular file read-only, fills at most
 the requested number of bytes and checks for one extra byte at the limit.
 It closes the descriptor before returning. The host resolves paths and

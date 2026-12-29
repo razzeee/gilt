@@ -4,6 +4,62 @@ use std::{
 };
 
 #[test]
+fn host_review_pins_effects_and_limits_without_claiming_a_proof() {
+    let edited = tempfile::tempdir().unwrap();
+    let clean = tempfile::tempdir().unwrap();
+    let source = "program { import std.v1.file; bytes data[8]; let r=file.read(1,data,4); }";
+    let review = edited.path().join("prior/build.json");
+    let build = |dir: &tempfile::TempDir, source: &str, flags: &[&str], out: &str| {
+        fs::write(dir.path().join("app.gilt"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(["runtime", "app.gilt", "--out", out])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    assert!(build(&edited, source, &[], "prior").status.success());
+    let flags = ["--review", review.to_str().unwrap()];
+    let ok = build(&edited, source, &flags, "accepted");
+    assert!(ok.status.success(), "{ok:?}");
+    let report: serde_json::Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(report["evidence_kind"], "runtime-checks-only");
+    assert_eq!(report["io_limits"]["handles"], 2);
+    assert_eq!(
+        report["review_sha256"],
+        gilt::baseline::hash(&fs::read_to_string(&review).unwrap())
+    );
+    for candidate in [
+        source.replace("read", "replace"),
+        source.replace(",4", ",8"),
+    ] {
+        let bad = build(&edited, &candidate, &flags, "new");
+        assert_eq!(bad, build(&clean, &candidate, &flags, "new"));
+        assert!(!bad.status.success());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("runtime review"));
+        assert!(!edited.path().join("new").exists());
+    }
+    let proof = build(&edited, source, &["--verify", flags[0], flags[1]], "new");
+    assert!(String::from_utf8_lossy(&proof.stdout).contains("runtime-proof"));
+}
+
+#[test]
+fn mixed_services_include_legacy_io_at_startup() {
+    let body = "import std.v1.clock; assert(0); let t=clock.wall_ns(); print(t); lines(1) {}";
+    let compiled = gilt::runtime::compile(&format!("program {{ {body} }}"), false, None).unwrap();
+    assert_eq!(compiled.required_services, ["clock", "file_read", "stdout"]);
+    let tmp = compile(body);
+    let result = Command::new(tmp.path().join("out/program"))
+        .stdout(fs::File::open(tmp.path().join("app.gilt")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(
+        result.stderr,
+        b"gilt: std.v1.output requires writable stdout\n"
+    );
+}
+
+#[test]
 fn versioned_output_cannot_enter_pure_sources() {
     let tmp = tempfile::tempdir().unwrap();
     let run = |args: &[&str], source| {
