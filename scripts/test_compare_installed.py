@@ -53,6 +53,33 @@ class Coverage(unittest.TestCase):
                    "stdout": f"{error}{detail}\ncheck: invalid\n"}
             self.assertEqual(workflows.matches([row], [step]), detail == code + message + hint)
 
+    def test_unknown_project_flag_requires_structured_code_and_final_summary(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["reject invalid arguments"][1]
+        result = {"phase": "command", "id": "check", "status": "error", "code": "unsupported-option",
+                  "detail": "invalid project arguments; use --edition 1 and see gilt --help for supported options"}
+        for flag in ("--json", "--jsonl"):
+            with self.subTest(flag=flag):
+                command = f"check . --unknown {flag}"
+                selected = [step for step in steps if step.command == command]
+                argv = ["gilt", *command.split()]
+                summary = {"schema_version": 2, "event": "summary", "command": "check",
+                           "status": "invalid", "exit": 2, "rerun": argv}
+                row = {"argv": argv, "exit": 2, "stderr": "", "unchanged": True}
+                for missing in (None, "code", "detail"):
+                    report = {key: value for key, value in result.items() if key != missing}
+                    if flag == "--json":
+                        output = json.dumps(summary | {"results": [report]})
+                    else:
+                        event = json.dumps({"schema_version": 2, "event": "result", "result": report})
+                        self.assertFalse(workflows.matches([row | {"stdout": event}], selected))
+                        output = event + "\n" + json.dumps(summary)
+                    observed = row | {"stdout": output}
+                    self.assertEqual(workflows.matches([observed], selected), missing is None)
+                    if missing is None:
+                        for change in ({"exit": 1}, {"stderr": "error"}, {"unchanged": False}):
+                            self.assertFalse(workflows.matches([observed | change], selected))
+
     def test_installed_rejections_require_the_requested_capability_code(self):
         workflows = comparison.installed_workflows
         cases = workflows.reviewed()

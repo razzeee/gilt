@@ -563,11 +563,12 @@ def reviewed(producer=""):
          "gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]\n"),
     ):
         cases["reject " + entry] = ("standalone", [Step(command, inputs, 2, stderr=error, unchanged=True)])
-    command = "check . --unknown"
     message = "invalid project arguments; use --edition 1 and see gilt --help for supported options"
-    output = project_output(command, [{"phase": "command", "id": "check", "status": "error",
-                                       "code": "unsupported-option", "detail": message}], 2)
-    cases["reject invalid arguments"][1].append(Step(command, installed_builds.PROJECT, 2, output, unchanged=True))
+    result = {"phase": "command", "id": "check", "status": "error", "code": "unsupported-option", "detail": message}
+    for suffix in ("", " --json", " --jsonl"):
+        command = "check . --unknown" + suffix
+        cases["reject invalid arguments"][1].append(
+            Step(command, installed_builds.PROJECT, 2, project_output(command, [result], 2), unchanged=True))
     return cases | {
         "interrupted publication": ("standalone", [
             Step(build + " --target native --target web --out app", inputs, -signal.SIGTERM, unchanged=True),
