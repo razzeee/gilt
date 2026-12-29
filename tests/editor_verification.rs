@@ -10,6 +10,23 @@ use std::{
 const URI: &str = "file:///unsaved.gilt";
 const SOURCE: &str = "fn identity(x:u64)->u64 ensures result == x; {x}";
 
+#[test]
+fn reading_program_requires_the_file_import_at_the_first_read() {
+    let mut client = Client::open(Command::new(env!("CARGO_BIN_EXE_gilt")));
+    let source = include_str!("../examples/reading/io.gilt");
+    let missing = source.replace("import std.v1.file;", "");
+    let diagnostics = client.change(2, &missing);
+    let error = &diagnostics["params"]["diagnostics"][0];
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("import std.v1.file;")
+    );
+    assert_eq!(error["data"]["start"], missing.find("file.read").unwrap());
+    assert_eq!(client.change(3, source)["params"]["diagnostics"], json!([]));
+}
+
 fn project() -> (tempfile::TempDir, String, String) {
     let dir = tempfile::tempdir().unwrap();
     assert!(

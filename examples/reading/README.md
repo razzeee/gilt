@@ -1,15 +1,55 @@
 # Check a local reading
 
 Use the Cargo build of gilt on Linux x86-64 with Z3, GCC, libcurl development
-files, GNU coreutils and Python 3. The installed self-hosted compiler lacks
-the reviewed JSON shared library build. Set `GILT` to the Cargo binary if
-`gilt` on your path is the installed compiler.
+files, GNU coreutils, Python 3, Node.js and `prlimit`. The installed
+self-hosted compiler can build scalar web modules but lacks `--view` for
+the reviewed JSON bindings. Use the Cargo compiler for both adapters.
 
-From the repository root, run the offline fixture with `prlimit` available:
+From the repository root, with Cargo dependencies cached, run:
 
 ```sh
-GILT=target/debug/gilt python3 -I tests/reading.py
+cargo build --locked --offline --bin gilt
+export GILT="$PWD/target/debug/gilt"
+"$GILT" --help
+python3 -I tests/reading.py
 ```
+
+Check the help for `--target web`, `--view FILE` and `std.v1.file`.
+If you set `CARGO_TARGET_DIR`, use its `debug/gilt` instead. The tests
+run the web module in Node and start an IPv4 loopback server for the
+native application. They compare the reports byte for byte and check
+that neither adapter accepts a malformed reading.
+
+## Browser
+
+Build the web module and try the adapter offline:
+
+```sh
+web=$(mktemp -d)
+sh examples/reading/build-web.sh "$web/app"
+(cd "$web/app" && node --input-type=module -e '
+  import {makeReport} from "./browser.mjs";
+  const utf8 = new TextEncoder();
+  console.log(makeReport(utf8.encode(`{"limit":"42"}`),
+                         utf8.encode(`{"label":"east","value":"42"}`)))')
+```
+
+In a browser, import `makeReport` from the same module. Pass two
+`Uint8Array` values with the original UTF-8 bytes. The browser host
+supplies the configuration and response. `makeReport` returns
+`{"accepted":true,"label":"east","value":"42"}` for this example.
+Invalid input throws `TypeError`. The adapter makes no requests and
+writes no files. Keep `browser.sha256` and `build-web.sh` with the
+reviewed policy baseline.
+
+`io.gilt` requires native services. `build --target web` and
+`runtime --emit module` report `runtime-target` at `file.read`.
+The Cargo compiler's `gilt lsp` checks the program without selecting a
+target. Remove `import std.v1.file;` to see the missing import at
+`file.read`. Restore it to clear the error. Run the build to check target
+support.
+
+## Native
 
 To try a single reading, run this in one terminal:
 

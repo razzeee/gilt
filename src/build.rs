@@ -554,7 +554,20 @@ pub(crate) fn execute(
         }
         (false, report)
     };
-    let source = match crate::read_source(Path::new(file))? {
+    let source = crate::read_source(Path::new(file))?.and_then(|source| {
+        if targets.contains(&"web")
+            && source.contains("program")
+            && let Some(diagnostic) = gilt::runtime::unsupported_output(&source, "web")
+        {
+            return Err(Box::new(gilt::InvalidSource {
+                sha256: baseline::hash(&source),
+                prefix: source,
+                diagnostic,
+            }));
+        }
+        Ok(source)
+    });
+    let source = match source {
         Ok(source) => source,
         Err(error) => {
             let proof = symbolic::ProofReport::source_error(

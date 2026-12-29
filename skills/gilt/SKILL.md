@@ -826,6 +826,13 @@ selects the path. The call closes the file before returning. Use the first
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
 
+`std.v1.file` needs the native C runtime. The Cargo compiler reports
+`runtime-target` at the file call for `build --target web` and
+`runtime --emit module`. `gilt lsp` checks the import without choosing a
+target. For a browser, build the pure policy with `--target web --view`
+and pass the input bytes from JavaScript. See `examples/reading` for an
+offline comparison. The installed self-hosted compiler lacks `--view`.
+
 When compiling generated C, set `GILT_IO_HANDLES`, `GILT_IO_ALLOCATIONS`,
 `GILT_IO_PENDING_BYTES` or `GILT_IO_TRANSFERS` to cap file and HTTP requests.
 Each call reserves its resources until cleanup. HTTP reserves the sum of
