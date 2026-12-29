@@ -301,7 +301,9 @@ tools and `/proc/self/fd` for anonymous files.
 Run `second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json`
 to check the reviewed contracts and prove the file with Z3. Set `GILT_Z3`
 to the solver executable if `z3` is absent from `PATH`. The launcher needs
-glibc 2.36 or later for `pidfd_open` and `posix_spawn_file_actions_addclosefrom_np`.
+glibc 2.36 or later and a kernel that allows `pidfd_open` for solver
+timeouts. JSON proof reports use `/usr/bin/sha256sum` to hash the input
+snapshots and the SMT batches sent to Z3.
 When upgrading an older installation, rebuild through C first so the direct
 stage inherits the new launcher.
 

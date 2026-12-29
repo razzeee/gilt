@@ -605,7 +605,14 @@ program {
         }
         if index != arg(3) || index < 3 || reviewed >= index { problem = 1; }
         if problem == 0 {
-            if arg_is(1,"start") { print("regular copied"); }
+            if arg_is(1,"start") {
+                if reviewed { write("review inputs "); write(reviewed); print(" 8"); }
+                else { print("regular copied"); }
+            }
+            if arg_is(1,"inputs") {
+                if ok { print("run scanned 1 0 scan $0 0 0"); }
+                else { if arg_is(2,"2") { error = 1; } else { problem = 2; } }
+            }
             if arg_is(1,"tokens") && ok {
                 write("run expected 12 0 pure $2 $1 expected 0 "); print(budgets[0]);
             }
@@ -613,18 +620,15 @@ program {
                 if ok == 0 {
                     write("run traceProof 3 0 pure $2 $1 diagnose 0 "); print(budgets[0]);
                 } else {
-                    if reviewed { write("review reviewed "); write(reviewed); print(" 3"); }
+                    if reviewed {
+                        if json { print("run decodedReview 4 0 baseline $8 decode contracts"); }
+                        else { print("run scanReview 4 0 scan $8 0 0"); }
+                    }
                     else { print("resource scalar 13 scalar.smt2"); }
                 }
             }
-            if arg_is(1,"reviewed") {
-                if ok {
-                    if json { print("run decodedReview 4 0 baseline $3 decode contracts"); }
-                    else { print("run scanReview 4 0 scan $3 0 0"); }
-                } else { problem = 2; }
-            }
             if arg_is(1,"scanReview") {
-                if ok { print("run reviewTokens 9 0 project tokens $3 $4"); } else { problem = 2; }
+                if ok { print("run reviewTokens 9 0 project tokens $8 $4"); } else { problem = 2; }
             }
             if arg_is(1,"reviewTokens") {
                 if ok { write("run trusted 10 0 pure $9 $4 baseline 0 "); print(budgets[0]); }
@@ -795,10 +799,11 @@ program {
             }
             if arg_is(1,"changed") || arg_is(1,"traceProof") {
                 if arg_is(1,"changed") && ok == 0 { problem = 3; } else {
-                    print("run location 23 0 response last $3");
+                    if arg_is(1,"traceProof") { print("run invalidSource 23 0 response last $3"); }
+                    else { print("run location 23 0 response last $3"); }
                 }
             }
-            if arg_is(1,"location") {
+            if arg_is(1,"location") || arg_is(1,"invalidSource") {
                 if ok { diagnose = 3; } else { problem = 3; }
             }
             if diagnose {
@@ -816,7 +821,10 @@ program {
                     }
                 }
                 if diagnose == 2 { print("store confirmed 24"); }
-                else { print("store diagnostic 24"); }
+                else {
+                    if arg_is(1,"invalidSource") { print("store invalidDiagnostic 24"); }
+                    else { print("store diagnostic 24"); }
+                }
                 write(lo); write(" "); print(hi);
                 let i = 0;
                 if diagnose == 3 {
@@ -843,17 +851,66 @@ program {
                 while i < size { emit(path[i]); i = i+1; }
                 emit(10);
             }
-            if arg_is(1,"diagnostic") || arg_is(1,"confirmed") {
-                write("run proofFailed 4 0 response diagnostic ");
+            if arg_is(1,"diagnostic") || arg_is(1,"confirmed") || arg_is(1,"invalidDiagnostic") {
+                if arg_is(1,"invalidDiagnostic") { write("run proofInvalid "); }
+                else { write("run proofFailed "); }
+                write("4 0 response diagnostic ");
                 if mode { write("json "); } else { write("human "); }
                 if arg_is(1,"confirmed") { print("0 0 $24 $0 confirmed $19"); }
                 else { print("0 0 $24 $0 proof 0"); }
             }
-            if arg_is(1,"proofPassed") || arg_is(1,"proofFailed") {
+            let completed = arg_is(1,"proofPassed") || arg_is(1,"proofFailed");
+            let solved = 0;
+            let model = 0;
+            let failed = 0;
+            if mode && (completed || arg_is(1,"version") || arg_is(1,"summary") ||
+                        arg_is(1,"digests") || arg_is(1,"proofReport")) {
+                lines(20) { solved = 1; }
+                lines(25) { model = 1; }
+                lines(30) { failed = 1; }
+                if completed {
+                    if ok {
+                        if solved { print("external version 6 10 10 GILT_Z3 z3 -version"); }
+                        else { print("digests digests 11 0 8"); }
+                    } else { problem = 3; }
+                }
+                if arg_is(1,"version") {
+                    if ok { write("run summary 15 0 pure $2 $1 proof-summary 0 "); print(budgets[0]); }
+                    else { problem = 4; }
+                }
+                if arg_is(1,"summary") {
+                    if ok {
+                        write("digests digests 11 0");
+                        if reviewed { write(" 8"); }
+                        write(" 13");
+                        if model { write(" 17"); }
+                        emit(10);
+                    } else { problem = 3; }
+                }
+                if arg_is(1,"digests") {
+                    if ok {
+                        write("run proofReport 3 0 response proof-report $4 $11 ");
+                        if solved { write("$10 $15 "); } else { write("$6 $6 "); }
+                        write("$14 "); write(arg(13)); write(" "); write(reviewed); write(" "); write(model); print(" $12");
+                    } else { problem = 9; }
+                }
+                if arg_is(1,"proofReport") {
+                    if ok {
+                        write("report "); print(failed);
+                        lines(15) {
+                            let i = 0;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            emit(10);
+                        }
+                    } else { problem = 3; }
+                }
+            }
+            if (completed && mode == 0) || arg_is(1,"proofInvalid") {
                 if ok {
                     if arg_is(1,"proofPassed") { print("report 0"); }
                     else {
-                        if mode { print("report 2"); } else { print("exit 2"); }
+                        if mode { write("report "); } else { write("exit "); }
+                        if arg_is(1,"proofFailed") { print(1); } else { print(2); }
                     }
                     lines(7) {
                         let i = 0;
@@ -874,14 +931,17 @@ program {
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
             if problem == 3 { write("incomplete proof"); }
             if problem == 4 {
-                if arg_is(2,"124") { write("solver timeout"); } else {
-                    if arg_is(2,"127") { write("missing Z3 executable"); } else { write("solver failed"); }
+                if arg_is(2,"125") { write("pidfd_open unavailable: cannot monitor solver on this kernel"); } else {
+                    if arg_is(2,"124") { write("solver timeout"); } else {
+                        if arg_is(2,"127") { write("missing Z3 executable"); } else { write("solver failed"); }
+                    }
                 }
             }
             if problem == 5 { write("unexpected solver response"); }
             if problem == 6 { write("incomplete proof: cannot confirm witness"); }
             if problem == 7 { write("solver returned unknown"); }
             if problem == 8 { write("incomplete induction"); }
+            if problem == 9 { write("cannot hash proof inputs with /usr/bin/sha256sum"); }
             if mode && problem >= 3 { emit(34); write("}]}"); }
             emit(10);
         }

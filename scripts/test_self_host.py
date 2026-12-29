@@ -326,8 +326,10 @@ class SelfHost(unittest.TestCase):
         proof = run(driver, "prove", *args, **context, check=True)
         self.assertIn("passed: 15 solver checks", proof.stdout)
         structured = run(driver, "prove", *args, "--json", **context, check=True)
-        self.assertEqual(json.loads(structured.stdout),
-                         {"status": "passed", "solver_checks": 15, "diagnostics": []})
+        report = json.loads(structured.stdout)
+        self.assertEqual((report["status"], report["solver_checks"], report["diagnostics"]),
+                         ("passed", 15, []))
+        self.assertEqual(report["tests_passed"], 7)
         samples = run(driver, "samples", source, **context, check=True)
         self.assertIn("examples passed: 7", samples.stdout)
         build = (driver, "build", *args, "--backend", "direct", "--out")
@@ -2478,17 +2480,20 @@ process.on('beforeExit', () => {
         self.assertEqual(baseline.read_bytes(), reviewed.read_bytes())
         baseline.write_text(original.replace('"returns"', r'"ret\u0075rns"'))
         run(*prove, env=env, check=True)
+        for changed in (original.replace("amount <=", "amount <", 1),
+                        original.replace(': 1,', ': 1, "extra": 1,'),
+                        original.replace('"sender",', '"amount",', 1)):
+            baseline.write_text(changed)
+            self.assertEqual(run(*prove, env=env).returncode, 1)
+            self.assertEqual(baseline.read_bytes(), changed.encode())
         for invalid in (
-            original.replace("amount <=", "amount <", 1),
             original.replace('"returns":', r'"ret\u0075rns":"u8","returns":', 1),
             original.replace('"schema_version": 1', '"schema_version": 1.00000000000000001'),
             original.replace(': 1,', ': 1e0,'),
             original.replace(': 1,', ': 01,'),
-            original.replace(': 1,', ': 1, "extra": 1,'),
             original.replace('"requires": []', '"requires": [1,]', 1),
             original.replace('"requires": []', '"requires": {"x":}', 1),
             original.replace('"credit":', r'"cr\u0065dit": {}, "credit":'),
-            original.replace('"sender",', '"amount",', 1),
             original + '{}',
             original[:-3],
         ):
@@ -2508,7 +2513,7 @@ process.on('beforeExit', () => {
                           original.replace(b"transfer_laws(0, 0, 0, true)", b"true")):
             self.source.write_bytes(candidate)
             failed = run(*prove, env=env)
-            self.assertEqual(failed.returncode, 2)
+            self.assertEqual(failed.returncode, 1)
             self.assertIn("contract or test changed", failed.stderr)
             self.assertEqual(self.trusted.read_bytes(), original)
 
@@ -2611,7 +2616,7 @@ test uint64 {boolean(byte(2)<3)}"""
         for reviewed in (source, source.with_suffix(".contracts.json")):
             with self.subTest(reviewed=reviewed):
                 result = run(self.tool, "prove", self.source, "--baseline", reviewed, "--json")
-                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.returncode, 1)
                 error, = json.loads(result.stdout)["diagnostics"]
                 self.assertEqual(error["source"], str(self.source))
                 self.assertEqual(error["expression"], "(result < sender)")
@@ -2906,6 +2911,67 @@ test uint64 {boolean(byte(2)<3)}"""
         run(self.tool, "runtime", self.source, "--backend", "direct", "--out", self.out, check=True)
         self.assertEqual(run(self.out / "program", check=True).stdout, "73\n")
 
+    def test_proof_keeps_opened_inputs(self):
+        stage = self.work / "stage"
+        stage.mkdir()
+        for tool in self.tool.parent.iterdir():
+            if tool.name in ("gilt-driver", "scalar.smt2"):
+                shutil.copy(tool, stage)
+            elif tool.name != "scan":
+                (stage / tool.name).symlink_to(tool)
+        scan = stage / "scan"
+        scan.write_text('#!/bin/sh\nif [ -e replacement ]; then\n'
+                        '  mv replacement input.gilt && mv substitute reviewed.gilt || exit 1\n'
+                        'fi\nexec "$SCAN" "$@"\n')
+        scan.chmod(0o700)
+        reviewed = "fn keep(x:u8)->u8 ensures result==x; {x}"
+        weaker = reviewed.replace("result==x", "true")
+        for candidate, substitute, passed in [(weaker, weaker, False), (reviewed, weaker, True)]:
+            self.source.write_text(candidate)
+            self.trusted.write_text(reviewed)
+            (self.work / "replacement").write_text(weaker)
+            (self.work / "substitute").write_text(substitute)
+            result = run(stage / "gilt-driver", "prove", self.source, "--baseline", self.trusted,
+                         "--json", cwd=self.work, env=dict(os.environ, SCAN=str(self.tool.parent / "scan")))
+            self.assertEqual(self.trusted.read_text(), substitute)
+            self.assertEqual(result.returncode == 0, passed, result)
+            if not passed:
+                self.assertIn("contract or test changed", result.stdout)
+        self.trusted.unlink()
+        self.trusted.hardlink_to(self.source)
+        rejected = run(stage / "gilt-driver", "prove", self.source, "--baseline", self.trusted,
+                       cwd=self.work)
+        self.assertIn("separate", rejected.stderr)
+
+    def test_compare_inline_proof_report(self):
+        source = ROOT / "examples/transfer.proof"
+        baseline = source.with_suffix(".contracts.json")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -in ]; then\n'
+                          '  cat > "$QUERY"\n  exec "$REAL" "$@" < "$QUERY"\n'
+                          'fi\nexec "$REAL" "$@"\n')
+        solver.chmod(0o700)
+        query = self.work / "query"
+        env = dict(os.environ, GILT_Z3=str(solver), QUERY=str(query),
+                   REAL=os.getenv("GILT_Z3", "z3"))
+        for path, options, status in [(source, ("--baseline", baseline), 0),
+                                      (ROOT / "examples/broken.proof", (), 1)]:
+            args = ("prove", path, *options, "--json")
+            reference = run(self.reference(), *args)
+            actual = run(self.tool.with_name("gilt-driver"), *args, env=env)
+            self.assertEqual(reference.returncode, status, reference)
+            self.assertEqual(actual.returncode, status, actual)
+            expected = json.loads(reference.stdout)
+            report = json.loads(actual.stdout)
+            self.assertLessEqual(expected.keys(), report.keys())
+            for key in ("schema_version", "semantics", "source_sha256", "baseline_sha256",
+                        "solver", "status", "functions", "tests_passed", "solver_queries",
+                        "cache_hits", "proof_mode"):
+                self.assertEqual(report[key], expected[key], key)
+            self.assertGreater(report["elapsed_ms"], 0)
+            self.assertIn(hashlib.sha256(query.read_bytes()).hexdigest(), report["query_sha256"].values())
+            self.assertNotIn("Rust compiler", str(report["trust"]))
+
     def test_single_file_proof(self):
         reviewed = "fn keep(x:u8)->u8 requires x>=254; ensures result==x; {x}"
         self.trusted.write_text(reviewed)
@@ -2918,7 +2984,7 @@ test uint64 {boolean(byte(2)<3)}"""
                 candidate = reviewed.replace("{x}", "{" + body + "}")
                 self.source.write_text(candidate)
                 result = run(*args, **context)
-                self.assertEqual(result.returncode, 2 if expression else 0, result)
+                self.assertEqual(result.returncode, 1 if expression else 0, result)
                 report = json.loads(result.stdout)
                 if expression:
                     error, = report["diagnostics"]
@@ -2926,30 +2992,47 @@ test uint64 {boolean(byte(2)<3)}"""
                     self.assertEqual(error["expression"], expression)
                     self.assertEqual(error["start"], candidate.index(expression))
                 else:
-                    self.assertEqual(report, {"status": "passed", "diagnostics": [], "solver_checks": 2})
+                    self.assertEqual((report["status"], report["diagnostics"], report["solver_checks"]),
+                                     ("passed", [], 2))
+                    self.assertEqual(report["source_sha256"], hashlib.sha256(candidate.encode()).hexdigest())
+                    self.assertEqual(report["baseline_sha256"], hashlib.sha256(reviewed.encode()).hexdigest())
             self.source.write_text(reviewed.replace("result==x", "true").replace("{x}", "{0}"))
             changed = run(*args, **context)
-            self.assertEqual(changed.returncode, 2)
+            self.assertEqual(changed.returncode, 1)
             self.assertIn("contract or test changed", json.loads(changed.stdout)["diagnostics"][0]["message"])
             self.assertEqual(self.trusted.read_text(), reviewed)
             self.assertEqual(run(tool, "prove", self.source, "--baseline", self.source,
                                  **context).returncode, 2)
             self.source.write_text("fn empty(x:u8)->u8 requires x!=x; {x}")
             rejected = run(tool, "prove", self.source, "--json", **context)
-            self.assertEqual(rejected.returncode, 2)
+            self.assertEqual(rejected.returncode, 1)
             error, = json.loads(rejected.stdout)["diagnostics"]
             self.assertIn("admission", error["message"])
             self.assertNotIn("counterexample", error)
             failed = run(tool, "prove", ROOT / "examples/broken.proof", **context)
-            self.assertEqual(failed.returncode, 2)
+            self.assertEqual(failed.returncode, 1)
             self.assertIn("bytes 58..65: (x + 1)", failed.stderr)
             self.assertIn("x=255", failed.stderr)
+
+    def test_proof_without_pidfd(self):
+        shim = self.work / "kernel.so"
+        run(os.getenv("CC", "gcc"), "-shared", "-fPIC", "-x", "c", "-", "-o", shim,
+            input="#include <errno.h>\nint pidfd_open(int p, unsigned f) { errno = ENOSYS; return -1; }",
+            check=True)
+        self.source.write_text("fn keep(x:u8)->u8 {x}")
+        result = run(self.tool.with_name("gilt-driver"), "prove", self.source, "--json",
+                     env=dict(self.direct_env(), LD_PRELOAD=str(shim)))
+        self.assertEqual(result.returncode, 2)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertIn("pidfd_open", report["diagnostics"][0]["message"])
 
     def test_single_file_incomplete_proof(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}")
         solver = self.work / "solver"
         solver.write_text(
             "#!/bin/sh\n"
+            "if [ \"$1\" = -version ]; then echo 'Z3 version test'; exit 0; fi\n"
             "while read -r line; do\n"
             "  case $line in '(get-value (x0))') printf '%s' \"$MODEL\"; exit 0;; esac\n"
             "done\n"
@@ -2961,11 +3044,12 @@ test uint64 {boolean(byte(2)<3)}"""
                            GILT_Z3=str(solver), REPLY="sat\nsat\n", STATUS="0",
                            MODEL="sat\nsat\n((x0 255))\n")
             confirmed = run(tool, "prove", self.source, "--json", cwd=self.work, env=context)
-            self.assertEqual(confirmed.returncode, 2)
+            self.assertEqual(confirmed.returncode, 1)
             self.assertEqual(json.loads(confirmed.stdout)["diagnostics"][0]["counterexample"],
                              {"x": "255"})
             for reason, reply, model, status in [
                 ("missing", "", "", 0),
+                ("solver failed", "", "", 1),
                 ("timeout", "sat\nunsat\n", "", 124),
                 ("unknown", "sat\nunknown\n", "", 0),
                 ("unexpected", "sat\nunsat", "", 0),
@@ -2994,7 +3078,7 @@ test uint64 {boolean(byte(2)<3)}"""
         self.source.write_text(candidate)
         args = ("prove", self.source, "--baseline", self.trusted)
         failed = run(self.tool, *args, "--json")
-        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.returncode, 1)
         error, = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(error["source"], str(self.source))
         self.assertEqual(error["function"], "balance")
@@ -3492,7 +3576,7 @@ test uint64 {boolean(byte(2)<3)}"""
         self.assertFalse(self.out.exists())
         self.assertIn("baseline mismatch at declaration 1: expected fn flip, found fn same", failed.stderr)
         failed = run(self.tool, "prove", *mismatch, "--json")
-        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.returncode, 1)
         error, = json.loads(failed.stdout)["diagnostics"]
         self.assertIn("expected fn flip, found fn same", error["message"])
         self.assertEqual(error["expression"], "fn same(x:bool)->bool")
@@ -3529,11 +3613,10 @@ test uint64 {boolean(byte(2)<3)}"""
                 tool = self.tool if compiler == "standalone" else self.reference()
                 run(tool, "prove", self.source, "--baseline", reviewed, check=True)
                 failed = run(tool, "prove", self.source, "--baseline", reordered)
+                self.assertEqual(failed.returncode, 1)
                 if compiler == "standalone":
-                    self.assertEqual(failed.returncode, 2)
                     self.assertIn("contract changed", failed.stderr)
                 else:
-                    self.assertEqual(failed.returncode, 1)
                     self.assertIn("contract-changed", failed.stdout)
                 self.assertEqual(reviewed.read_bytes(), snapshot)
                 self.assertEqual(reordered.read_bytes(), other)
@@ -3568,7 +3651,7 @@ test uint64 {boolean(byte(2)<3)}"""
         run(self.tool, *args, check=True)
         self.source.write_text(reviewed.replace("{x}", "{0}"))
         failed = run(self.tool, *args)
-        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.returncode, 1)
         error, = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(error["function"], "keep")
         self.assertEqual(error["expression"], "result==x")

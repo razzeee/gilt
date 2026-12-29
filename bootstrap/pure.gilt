@@ -17,6 +17,7 @@ program {
     let diagnose_format = syntax || arg_is(3,"diagnose-fmt");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || diagnose_format || arg_is(3,"workspace");
     let proof = arg_is(3,"proof");
+    let summary = arg_is(3,"proof-summary");
     let modular = arg_is(3,"modular");
     let admission = arg_is(3,"admission");
     let concrete = arg_is(3,"concrete");
@@ -25,7 +26,7 @@ program {
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
     let check = arg_is(3,"check") || arg_is(3,"tests") || exhaustive || identities || format || contracts;
-    assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review);
+    assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review || summary);
     let budget = arg(5);
     let size = 0;
     let text[];
@@ -1766,6 +1767,64 @@ program {
                     root = root+1;
                 }
                 resolved = 1;
+                if summary {
+                    let rows[];
+                    let dependencies[];
+                    let row = 0;
+                    let k = 0;
+                    while k < seq {
+                        let f = order[k];
+                        rows[f] = row;
+                        row = row+2-is_test[f];
+                        k = k+1;
+                    }
+                    k = 0;
+                    while k < seq {
+                        write(rows[k]);
+                        if is_test[k] == 0 {
+                            let name = header_at[k]+1;
+                            let p = text[name];
+                            emit(32);
+                            while p < text[name+1] { emit(byte(p)); p = p+1; }
+                            let deps = 0;
+                            let i = pre_at[k];
+                            while i < close[body_at[k]] {
+                                if calls[i] {
+                                    let dep = header_at[calls[i]-1]+1;
+                                    let slot = 0;
+                                    let earlier = 0;
+                                    while slot < deps && dependencies[slot] != dep && earlier == 0 {
+                                        let other = dependencies[slot];
+                                        let a = text[dep];
+                                        let b = text[other];
+                                        while a < text[dep+1] && b < text[other+1] && byte(a) == byte(b) {
+                                            a = a+1; b = b+1;
+                                        }
+                                        earlier = a == text[dep+1] || (b < text[other+1] && byte(a) < byte(b));
+                                        if earlier == 0 { slot = slot+1; }
+                                    }
+                                    if slot == deps || earlier {
+                                        let t = deps;
+                                        while t > slot { dependencies[t] = dependencies[t-1]; t = t-1; }
+                                        dependencies[slot] = dep;
+                                        deps = deps+1;
+                                    }
+                                }
+                                i = i+1;
+                            }
+                            i = 0;
+                            while i < deps {
+                                name = dependencies[i];
+                                p = text[name];
+                                emit(32);
+                                while p < text[name+1] { emit(byte(p)); p = p+1; }
+                                i = i+1;
+                            }
+                        }
+                        emit(10);
+                        k = k+1;
+                    }
+                }
                 if single {
                     let target = arg(4);
                     needed[target] = 1;
