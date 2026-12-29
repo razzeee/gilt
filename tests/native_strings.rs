@@ -14,8 +14,13 @@ fn owned_utf8_survives_input_release_and_failed_requests() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{tool} {args}: {output:?}");
-        if tool == "./tracked" {
-            print!("{}", String::from_utf8_lossy(&output.stdout));
+        if tool == "./caller" || tool == "./tracked" {
+            let report = output.stdout.strip_prefix("x\0😀".as_bytes()).unwrap();
+            if tool == "./tracked" {
+                print!("{}", String::from_utf8_lossy(report));
+            } else {
+                assert!(report.is_empty());
+            }
         }
     };
     fs::write(
@@ -43,7 +48,7 @@ fn owned_utf8_survives_input_release_and_failed_requests() {
         fn prefix(s: string, n: u64) -> string
             requires s.utf8_bytes <= 1048576 && n <= s.scalar_count;
             ensures result.scalar_count == n;
-        { (s + "x").slice(0, n) }
+        { ("x" + s).slice(0, n) }
         fn join(s: string) -> string
             requires s.utf8_bytes <= 1048576;
             ensures result.utf8_bytes == s.utf8_bytes + 2;

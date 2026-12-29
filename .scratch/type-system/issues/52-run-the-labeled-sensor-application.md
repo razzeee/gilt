@@ -6,7 +6,7 @@
 
 **Blocked by:** 34: Run native floating-point policies; 35: Run browser floating-point policies; 43: Return owned native strings; 44: Exchange labels with JavaScript
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run the same reviewed label and reading policy on native and browser targets using short, overlong, nonfinite and rounding-sensitive inputs.
-- [ ] Mutate the length unit and finite guard separately. Both faults fail under fixed expectations. Record proof and adapter execution separately.
+- [x] Run the same reviewed label and reading policy on native and browser targets using short, overlong, nonfinite and rounding-sensitive inputs.
+- [x] Mutate the length unit and finite guard separately. Both faults fail under fixed expectations. Record proof and adapter execution separately.

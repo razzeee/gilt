@@ -55,32 +55,39 @@ def assert_no_connection(server):
     assert not select.select([server], [], [], 0)[0]
 
 
-def stalled_handshake():
+def stalled_handshakes(control, expected_error):
     with socket.create_server(("127.0.0.1", 0)) as server:
         server.settimeout(3)
         url = f"https://127.0.0.1:{server.getsockname()[1]}/reading"
         start = time.monotonic()
         with subprocess.Popen(
-            ["./app", url, "4", "256", "250", "5000000000"],
+            ["./app", url, "4", "256", "250", "5000000000", control],
+            pass_fds=(server.fileno(),),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ) as client:
-            sock, _ = server.accept()
-            with sock:
-                sock.settimeout(3)
-                assert sock.recv(1) == b"\x16"
-                while sock.recv(4096):
-                    pass
-                elapsed = time.monotonic() - start
-                assert 0.15 <= elapsed < 2.5, elapsed
+            for _ in range(2):
+                sock, _ = server.accept()
+                with sock:
+                    sock.settimeout(3)
+                    assert sock.recv(1) == b"\x16"
+                    while sock.recv(4096):
+                        pass
+                    elapsed = time.monotonic() - start
+                    assert 0.15 <= elapsed < 2.5, elapsed
+                    start = time.monotonic()
             stdout, stderr = client.communicate(timeout=3)
-            assert client.returncode == 0 and not stderr, (client.returncode, stderr)
-            assert list(map(int, stdout.split())) == [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+            assert client.returncode == int(bool(expected_error)), (client.returncode, stderr)
+            assert stderr == expected_error, stderr
+            timeout = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+            assert list(map(int, stdout.split())) == timeout * 2, stdout
             assert_no_connection(server)
 
 
 os.mkdir("empty")
 trusted = identity("trusted", "127.0.0.1")
-stalled_handshake()
+stalled_handshakes("hold-budget", b"I/O budget changed\n")
+stalled_handshakes("hold-fd", b"descriptor count changed\n")
+stalled_handshakes("normal", b"")
 ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
 assert fetch(trusted, ok) == [1, 200, 2, 0, 0, 0, 0, 0, 79, 75, 0, 0, 0]
 
