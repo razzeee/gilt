@@ -430,11 +430,29 @@ precisions. Tagged payloads and recursive signatures remain unsupported.
 
 Wasm exports use `f32` and `f64` parameters and results. A JavaScript host
 passes a `Number`; Wasm rounds it to the parameter precision on entry.
-For JSON, use the same hexadecimal bits as counterexamples. Negative zero,
-positive infinity and negative infinity are `0x80000000`, `0x7f800000`
-and `0xff800000` for `f32`, or `0x8000000000000000`, `0x7ff0000000000000`
+
+`gilt build --target web` exports scalar `f32` and `f64` as JavaScript
+`Number` values. An `f32` argument must already be representable in
+binary32. Use `Math.fround` to round a reading before the call. The module
+checks host arithmetic at import and reports unsupported execution if
+rounding or subnormal handling fails.
+
+Each binary32 operation rounds with `Math.fround`, including division.
+For two binary32 significands, the normalized quotient has a denominator
+below 2²⁴. A distinct binary32 midpoint has denominator 2²⁴, so the gap
+exceeds 2⁻⁴⁸, larger than the binary64 rounding error. Subnormal results
+have coarser spacing. An exact tie stays exact until the binary32 rounding.
+
+For JSON, use the same `type` and `bits` fields as counterexamples. Write
+the number with `DataView.setFloat32` or `setFloat64` in big-endian order
+and encode the bytes as `0x` followed by 8 or 16 hexadecimal digits.
+For example, `{"type":"f32","bits":"0x80000000"}` is negative zero.
+Its `f64` encoding is `0x8000000000000000`. Positive and negative infinity
+are `0x7f800000` and `0xff800000` for `f32`, or `0x7ff0000000000000`
 and `0xfff0000000000000` for `f64`. A NaN has all exponent bits set and a
 nonzero fraction.
+Serializing a JavaScript number directly loses the sign of zero and turns
+infinities and NaNs into `null`.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between

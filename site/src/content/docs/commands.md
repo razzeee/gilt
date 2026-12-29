@@ -358,6 +358,18 @@ JS
 The host prints `0 1 0`. Wasm uses `f32` and `f64` for readings and
 returns an `i32` for a boolean decision.
 
+Build the same policy for JavaScript with the reviewed contract:
+
+```sh
+gilt build threshold.gilt --baseline threshold.json --target web --out browser
+node --input-type=module -e 'import {crosses} from "./browser/program.mjs"; console.log(crosses(16777216), crosses(16777218))'
+```
+
+The module prints `false true`. JavaScript callers pass `Number` values
+for both precisions. Use `Math.fround` before passing an `f32` reading
+that needs rounding. The module rejects an inexact `f32` argument and
+checks the host's rounding behavior when imported.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:
