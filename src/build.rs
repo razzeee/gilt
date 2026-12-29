@@ -153,6 +153,7 @@ fn list_targets() {
         println!("native object direct available linux-x86_64");
         println!("native staticlib direct available linux-x86_64");
         println!("native sharedlib direct available linux-x86_64");
+        println!("native sharedlib c {} gcc", status("gcc"));
     } else {
         let platform = host(std::env::consts::OS, std::env::consts::ARCH);
         if platform != "unknown" {
@@ -384,8 +385,10 @@ pub(crate) fn plan<'a>(
         .collect();
     let uses_llvm = targets.iter().any(|target| llvm_shared(target));
     let llvm_library = targets.iter().all(|target| llvm_shared(target));
+    let c_library = shared && targets == ["native"] && backend == Some("c");
     if let Some(kind) = library
         && !uses_llvm
+        && !c_library
         && backend.is_some_and(|name| name != "direct")
     {
         return Err(format!(
@@ -396,6 +399,7 @@ pub(crate) fn plan<'a>(
     if let Some(name) = backend
         && !targets.iter().all(|target| match *target {
             "web" | "wasm" => false,
+            "native" if c_library => true,
             "native" if library.is_none() => {
                 matches!(name, "c" | "llvm") || (local_x86 && name == "direct")
             }
@@ -606,7 +610,7 @@ pub(crate) fn execute(
         contracts,
         &solver,
         symbolic::BuildOptions {
-            native_c: targets == ["native"] && backend == "c" && library.is_none(),
+            native_c: targets == ["native"] && backend == "c",
             cache_key: &format!(
                 "{selection}:{backend}:{library:?}:{validation:?}:{}",
                 baseline::hash(&protected)
@@ -665,7 +669,24 @@ pub(crate) fn execute(
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if library == Some("sharedlib") && targets.contains(&"native") {
+    if library == Some("sharedlib") && backend == "c" {
+        let (source, header) = native::emit_library(&program)?;
+        let path = dir.join("program.c");
+        let log = dir.join("compiler.log");
+        fs::write(&path, source)?;
+        fs::write(dir.join("program.h"), header)?;
+        native::compile_library(&path, &dir.join("libprogram.so"), &log)
+            .map_err(|e| format!("{e}: {}", fs::read_to_string(&log).unwrap_or_default()))?;
+        for file in ["libprogram.so", "program.h"] {
+            artifacts.push(evidence::artifact(
+                &dir,
+                file,
+                "native",
+                "c",
+                "x86_64-linux-sysv-gilt-c-v1",
+            )?);
+        }
+    } else if library == Some("sharedlib") && targets.contains(&"native") {
         artifacts.extend(object::sharedlib(&program, &dir)?);
     } else if library == Some("staticlib") {
         artifacts.extend(staticlib::build(&program, &dir)?);

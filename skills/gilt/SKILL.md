@@ -282,14 +282,14 @@ apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
 the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Only production
-native C executables support `u16`. Compiled targets reject `u32`.
+native C builds support `u16`. Compiled targets reject `u32`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
 Conversions check the destination range in contracts too. Production native
-C executables support conversions between `u8`, `u16` and `u64`. Run
+C builds support conversions among `u8`, `u16`, `u64` and signed integers. Run
 `gilt native-check examples/packet_length.gilt --out packet-check` to compare
 the compiled replies with the interpreter for all 65,536 lengths.
 
@@ -304,8 +304,11 @@ Division truncates toward zero. Guard `x / y` with
 `requires y != 0 && (x != -128 || y != -1);`. For `x % y`, only exclude
 zero divisors. `-128 % -1` yields zero.
 `gilt prove` checks that each evaluated `i8` operation stays within range.
-Contracts can compute `-x` even when `x` is -128. Compiled targets reject
-signed integers and unary minus.
+Contracts can compute `-x` even when `x` is -128. Use `--backend c` for
+signed native executables. On Linux x86-64, add `--emit sharedlib` for
+scalar functions. Use `program.h` and pass signed arguments as `int64_t`.
+The caller must satisfy preconditions. Check for status 0 before reading
+the result.
 
 Use `string` for immutable Unicode text in pure signatures. The name
 `string` remains available for functions and variables. Run `gilt samples`

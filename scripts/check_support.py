@@ -39,6 +39,7 @@ ABI = {
     "native object direct": ("x86_64-linux-sysv-gilt-v1", "program.o"),
     "native staticlib direct": ("x86_64-linux-sysv-gilt-v1", "libprogram.a"),
     "native sharedlib direct": ("x86_64-linux-sysv-gilt-v1", "libprogram.so"),
+    "native sharedlib c": ("x86_64-linux-sysv-gilt-c-v1", "libprogram.so"),
     "linux-arm64 exe direct": ("aarch64-linux", "program"),
     "linux-arm64 object direct": ("aarch64-linux-aapcs64-gilt-v1", "program.o"),
     "linux-arm64 sharedlib direct": ("aarch64-linux-aapcs64-gilt-v1", "libprogram.so"),
@@ -259,10 +260,24 @@ def build_flags(route):
 
 
 def execute(out, route, runtime, scalar="u8"):
+    bounds = {"u16": (0, 65535), "i8": (-128, 127), "i16": (-32768, 32767),
+              "i32": (-2147483648, 2147483647), "i64": (-9223372036854775808, 9223372036854775807)}
+    minimum, maximum = bounds.get(scalar, (0, 255))
     if route.startswith("native exe"):
-        maximum = 65535 if scalar == "u16" else 255
-        result = run(out, "./program", data="" if runtime else f"0 0\n0 {maximum}\n")
-        expected = "73\n" if runtime else f"0\n{maximum}\n"
+        result = run(out, "./program", data="" if runtime else f"0 {minimum}\n0 {maximum}\n")
+        expected = "73\n" if runtime else f"{minimum}\n{maximum}\n"
+    elif route == "native sharedlib c" and not runtime:
+        result = run(out, sys.executable, "-c", f"""
+import ctypes as c
+identity = c.CDLL("./libprogram.so").gilt_c_v1_identity
+word = c.c_int64 if {minimum} < 0 else c.c_uint64
+identity.argtypes = [word, c.POINTER(word)]
+for value in ({minimum}, {maximum}):
+    output = word(1)
+    if identity(value, c.byref(output)) or output.value != value:
+        raise SystemExit(1)
+""")
+        expected = ""
     elif route == "native sharedlib c":
         result = run(out, sys.executable, "-c", """
 import ctypes as c
@@ -375,7 +390,9 @@ def matrix(compiler, tool):
             yield rejected(compiler, tool, f"--emit {emit}", "expected --out OUTPUT", runtime=True)
     mixed = "--target web --target wasm"
     if compiler == "production":
-        yield from publish(compiler, tool, "native exe c", scalar="u16")
+        for scalar in ("u16", "i8", "i16", "i32", "i64"):
+            for route in ("native exe c", "native sharedlib c"):
+                yield from publish(compiler, tool, route, scalar=scalar)
         for flags in ("--target web", "--target wasm", "--target native --target web",
                       "--target native --backend llvm", "--target native --backend direct"):
             yield rejected(compiler, tool, flags,
