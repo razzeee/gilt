@@ -200,7 +200,10 @@ class Coverage(unittest.TestCase):
     def test_installed_help_limits_replay_to_one_source(self):
         workflows = comparison.installed_workflows
         steps = workflows.reviewed()["--help"][1]
-        usage = """gilt bootstrap [STAGE] OUTPUT
+        usage = """gilt --version
+gilt -V
+gilt skills
+gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt init [PATH]
 gilt samples SOURCE
@@ -296,6 +299,16 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
         row = {"argv": ["gilt", *fault.command.split()], "exit": 2, "stdout": "", "unchanged": True,
                "stderr": "gilt: translation validation failed\n{}\n"}
         self.assertFalse(comparison.installed_workflows.matches([row], [fault]))
+
+    def test_translation_fault_runs_the_selected_package_launcher(self):
+        workflows = comparison.installed_workflows
+        fault, _ = workflows.reviewed()["build FILE --require-translation-validation"][1]
+        with tempfile.TemporaryDirectory() as work:
+            tool = Path(work) / "gilt"
+            tool.write_text("#!/bin/sh\necho packaged\nexit 2\n")
+            tool.chmod(0o700)
+            row, = workflows.observe(tool, [fault])
+            self.assertEqual(row.get("stdout"), "packaged\n", row.get("error"))
 
     def test_translation_fault_inputs_replay_after_workspace_removal(self):
         workflows = comparison.installed_workflows

@@ -8,8 +8,52 @@ python3 -m unittest discover -s scripts -p test_release_policy.py
 
 The cases exercise [the release decisions](../scripts/release_policy.py)
 with synthetic evidence. They confer no rights to share or sign files.
-The [existing Linux archive and manifest review](../scripts/linux_notices.py)
-still applies before transfer.
+The [Linux reference archive review](../scripts/linux_notices.py) still
+applies to the Rust package. The C trial requires separate approval.
+
+## Check redistribution of a C trial
+
+Human approval is pending. Keep the trial private, including CI artifacts.
+The [inventory](trial-inventory.json) describes one version of gilt. The
+seed, runtime, examples and rebuild files share its declared grant. The
+host supplies glibc and the listed tools. The archives contain no separate
+dependency packages. `flattened` files lose their directory prefix in the
+binary archive. The build appends `native_io_suffix` and the contents of
+`native_strings.h` and `native_strings.c` to `native_io.c`.
+
+Before any public transfer, including an expiring upload:
+
+1. Have the designated reviewer check the grant, notices, build inputs,
+   linked code and source obligations. Resolve all questions first.
+   The approval is a detached OpenSSH signature over the exact inventory
+   bytes in namespace `gilt-redistribution-approved-v1`. Administrators
+   must supply an independent allowed signers file with an exact principal
+   and public key for each authorized human. Remove revoked keys.
+2. Verify the [offline rebuild](rebuild-trial.md) against the intended
+   revision. Check the diff for embedded third-party code, static libraries,
+   new notices and changes to terms. ELF dependency names cannot establish
+   those facts. Require a new inventory and approval for any change of
+   scope. Obtain the authenticated `matching_source` result for these exact
+   bytes only after checking all source obligations.
+3. In the trusted workflow call
+   [`require_transfer`](../scripts/trial_review.py) with the policy, binary
+   and source paths, that result, reviewer principal, allowed signers path
+   and signature path. It checks both archives, the manifest, the project
+   grant and every executable's dynamic dependencies. Stop on any error.
+   Transfer only the immutable files identified by the returned inventory
+   result. Offer the source and manifest with the binary at no extra charge.
+   Repeat for each transfer. Release signing still requires qualification.
+
+Exercise the gate privately with `ssh-keygen` and `readelf` on `PATH`.
+Set `trial` and `source` to the archive paths and `revision` to the
+expected full Git commit. The tests use a disposable key and simulated
+workflow evidence. They grant no distribution rights.
+
+```sh
+GILT_TRIAL_ARCHIVE="$trial" GILT_TRIAL_SOURCE="$source" \
+  GILT_TRIAL_REVISION="$revision" \
+  python3 -m unittest discover -s scripts -p test_trial_review.py
+```
 
 ## What the caller must verify
 
@@ -48,6 +92,117 @@ the trusted workflow. A failed decision raises `ValueError`. Stop on any error.
    reachable from it. The tag cannot replace human review.
 4. `require_publication` also requires `provenance` to pass offline
    verification of GitHub artifact attestations for the tested bytes.
+
+## Verify a trial offline
+
+The release workflow must attest all tested files together with GitHub
+Actions OIDC and GitHub artifact attestations. It needs no stored signing
+key. Use one SLSA provenance v1 statement with a distinct basename and
+SHA-256 for each subject: the binary archive, its `.json` manifest, the
+matching source archive and each additional release file, including the
+inventory, checksums and release notes. Keep the bundle separate.
+
+Use a trusted checkout, Python 3.11 or later and GitHub CLI with offline
+attestation support. The local tests use `gh` 2.101.0. Provision the trusted
+root JSONL file and its expected SHA-256 through a trusted channel before
+going offline. Obtain the expected publisher, repository, workflow path,
+full commit, version and target independently of the download. Never use
+the fixture root for a release.
+
+Keep the files in a private directory. Before extraction or execution, run:
+
+```sh
+trial() {
+  python3 scripts/verify_release.py "$archive" "$source" \
+    --bundle "$bundle" --root "$root" --root-sha256 "$root_sha256" \
+    --publisher "$owner" --repository "$owner/$repo" \
+    --workflow .github/workflows/release.yml --revision "$commit" \
+    --version "$version" --target x86_64-unknown-linux-gnu \
+    --asset inventory.json --asset SHA256SUMS --asset release-notes.md "$@"
+}
+trial
+```
+
+Use the approved workflow path and list each additional subject with
+`--asset`. The verifier expects the signing workflow in the same repository
+at `refs/tags/vVERSION` and checks both source and signer revisions.
+It checks the manifest's version, host, revision, C route and archive
+digest. It prints a JSON map of verified filenames to SHA-256 digests.
+Stop on any error. Use only those exact bytes for installation. A checksum
+beside the download cannot authenticate it. The signing policy separately
+checks tag protection, maintainer authority and reachability from `main`.
+
+Run the local rehearsal on Linux with user namespaces enabled:
+
+```sh
+unshare -Urn python3 -m unittest discover -s scripts -p test_verify_release.py
+```
+
+The fixture uses a local certificate authority and an OpenSSL timestamp
+over a test signature. The archives contain opaque test bytes. This
+exercise checks the offline decision. Real GitHub signing and verification
+remain pending.
+
+## Install and select a trial
+
+On GNU/Linux x86-64, use the function above with a private directory you
+own. Keep each download and its independent verification inputs for later
+switches. Every operation repeats offline verification.
+
+```sh
+prefix=$(mktemp -d "$HOME/gilt-trials.XXXXXXXX") || exit 1
+compiler=$(trial --prefix "$prefix") || exit 1
+"$compiler" --version
+```
+
+This extracts one version without running it or changing `PATH`. Use the
+printed executable path to try it directly. Leave cache variables unset
+for direct runs. To select it for calls through `"$prefix/gilt"`, run:
+
+```sh
+trial --prefix "$prefix" --activate && "$prefix/gilt" --version
+```
+
+The installer checks installed files and runs the version check and seven
+transfer examples in a temporary directory before replacing the link.
+These examples do not prove the contracts. The launcher separates existing
+`GILT_NATIVE_CACHE` and `GILT_PROOF_CACHE` directories by archive digest.
+
+For a second version, set the download and verification variables for that
+version and reuse the same prefix. Extract it first, then activate it.
+To roll back, restore the previous version's inputs and repeat `--activate`.
+To remove an inactive version, select its inputs and run
+`trial --prefix "$prefix" --remove`. The installer refuses to remove the
+active version or a directory with changed or extra files.
+
+## Reference checks
+
+Ordinary pushes and pull requests run the C seed, smoke and standalone
+tests. Invoke [Rust reference](../.github/workflows/reference.yml) separately
+for every release and host default promotion. The native platform workflows
+still run on `native-builds` and by manual dispatch.
+
+The reference workflow builds both compilers at the same revision. To
+repeat the comparison locally with a fresh output directory, run:
+
+```sh
+cargo build --locked --bin gilt
+scripts/dev build ./stage
+python3 scripts/check_reference.py target/debug/gilt ./stage/gilt-driver
+```
+
+Both compilers must match the reviewed results for the repaired identity,
+every byte witness, arithmetic failures, a vacuous contract and input limits.
+The alpha exception `unsupported exhaustive domain` covers only exhaustive
+checking of `Option<u8>` identity. Rust verifies 257 inputs. The standalone
+compiler must report `unsupported-domain` and an inconclusive function.
+
+Only record `rust_reference` as passed after the entire workflow succeeds.
+Repeat the comparison with the installed candidate. Bind its `differences`
+to the `compatibility` result as a tuple. A checkout run alone cannot
+qualify an archive. Before default promotion, call `require_promotion_checks`
+with fresh results for that host and candidate. It rejects every difference,
+including the alpha exception. These checks do not authorize a default change.
 
 ## Pending external prerequisites
 

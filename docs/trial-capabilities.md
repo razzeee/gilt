@@ -7,7 +7,18 @@ extra tools. It makes no claim about a particular installation. Run
 siblings together. See [the standalone workflow](profiling.md#standalone-compiler)
 for build and relocation instructions.
 
+## Try the selected compiler offline
+
+Use the full path to the standalone executable for `gilt` in these examples.
+Run `gilt --version` to identify it, `gilt --help` for the synopsis and
+`gilt skills` for the [standalone skill](../skills/gilt-standalone/SKILL.md).
+Save its example as `keep.gilt`. Run `gilt samples keep.gilt` for one
+example and `gilt check keep.gilt --json` for all 256 inputs. These commands
+need no checkout, solver or development tools.
+
 ## Choosing a check
+
+With the repository examples available, run:
 
 ```sh
 gilt check examples/transfer.gilt --edition 1 --json
@@ -96,6 +107,9 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | Request | Formats | Tools and inputs | Scope | Limits |
 | --- | --- | --- | --- | --- |
 | `--help` | human | none | none | Also -h. Use --help after init, check, test, verify, workspace or build for the same synopsis. |
+| `--version` | human | none | none | Print the compiler version. |
+| `-V` | human | none | none | Same as --version. |
+| `skills` | human | none | none | Print the standalone guide and offline example. |
 | `init [PATH]` | human, json, jsonl | none | none | Create an edition 1 project with sample contracts and trusted examples. |
 | `check FILE` | human, json | none | exhaustive | Put the file first. Skip named examples. |
 | `test FILE` | human, json | none | exhaustive and examples | Put the file first. Passing examples cannot complete an inconclusive check. |
@@ -148,7 +162,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 
 | Code | Unsupported requests |
 | --- | --- |
-| `unsupported-command` | `help`, `--version`, `-V`, `skills`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history`, `--cli-version 2 check`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify` |
+| `unsupported-command` | `help`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history`, `--cli-version 2 check`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify` |
 | `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `runtime --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
 | `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c` |

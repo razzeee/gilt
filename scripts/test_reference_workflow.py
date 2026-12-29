@@ -1,0 +1,100 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import check_reference
+
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+
+
+class ReferenceWorkflow(unittest.TestCase):
+    def test_qualification_exercises_project_proof_and_executable_controls(self):
+        steps = [step for _, group in check_reference.cases() for step in group]
+        commands = [step.command for step in steps]
+        self.assertIn("verify . --trusted-ref HEAD^ --json", commands)
+        self.assertIn("test . --failed --jsonl", commands)
+        self.assertIn("prove edit.gilt --baseline trusted.json --json", commands)
+        self.assertIn("prove edit.gilt --modular --baseline trusted.json --json", commands)
+        self.assertEqual({step.outcome for step in steps if hasattr(step, "outcome")},
+                         {"fault", "translation", "invalid", "replay"})
+        for backend in ("c", "direct"):
+            self.assertTrue(any(f"--emit exe --backend {backend}" in command for command in commands))
+
+    def test_exact_tagged_identity_parity_needs_no_exception(self):
+        name = "unsupported exhaustive domain"
+        steps = dict(check_reference.cases())[name]
+        with tempfile.TemporaryDirectory() as work, patch.object(check_reference, "cases", return_value=[(name, steps)]):
+            reference = Path(work) / "reference"
+            standalone = Path(work) / "standalone"
+            for tool in (reference, standalone):
+                tool.write_text("""#!/bin/sh
+echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"passed","tests_passed":0,"diagnostics":[],"functions":[{"name":"opt","status":"verified","admitted_inputs":257,"total_inputs":257}]}'
+""")
+                tool.chmod(0o700)
+            self.assertEqual(check_reference.compare(reference, standalone), (1, ()))
+            standalone.write_text(standalone.read_text().replace("257", "256"))
+            with self.assertRaisesRegex(ValueError, r"stdout.functions\[0\].admitted_inputs: expected 257, actual 256"):
+                check_reference.compare(reference, standalone)
+
+    def test_alpha_difference_requires_the_recorded_refusal(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            script = Path(__file__).with_name("check_reference.py")
+            inventory = root / "bootstrap/capabilities.json"
+            inventory.parent.mkdir()
+            inventory.write_text(json.dumps({"outcomes": {}}))
+            for name in ("VERSION", "Cargo.toml", "Cargo.lock"):
+                (root / name).write_bytes((WORKFLOWS.parents[1] / name).read_bytes())
+            (root / "scripts").mkdir()
+            copy = root / "scripts/check_reference.py"
+            copy.write_bytes(script.read_bytes())
+            command = [sys.executable, copy, "reference", "standalone"]
+            result = subprocess.run(command, env=dict(os.environ, PYTHONPATH=str(script.parent)), cwd=root,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("unsupported exhaustive domain", result.stderr)
+
+    def test_shared_false_success_fails_the_reviewed_contract(self):
+        with tempfile.TemporaryDirectory() as work:
+            tools = [Path(work) / name for name in ("reference", "standalone")]
+            for tool in tools:
+                tool.write_text("""#!/bin/sh
+echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"passed","tests_passed":1,"diagnostics":[],"functions":[{"name":"identity","status":"verified","admitted_inputs":256,"total_inputs":256}]}'
+""")
+                tool.chmod(0o700)
+            result = subprocess.run([sys.executable, Path(__file__).with_name("check_reference.py"), *tools],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("byte witnesses", result.stderr)
+            self.assertIn("production", result.stderr)
+            self.assertIn("installed", result.stderr)
+            self.assertIn("check input.gilt --json", result.stderr)
+            self.assertIn("expected exit 1, actual exit 0", result.stderr)
+            self.assertIn("stdout", result.stderr)
+
+    def test_default_checks_use_the_seed_and_keep_rust_separate(self):
+        ci = (WORKFLOWS / "ci.yml").read_text()
+        self.assertIn("on: [push, pull_request]", ci)
+        for command in ("scripts/dev smoke", "scripts/dev test"):
+            self.assertIn(command, ci)
+        for path in WORKFLOWS.glob("*.yml"):
+            workflow = path.read_text()
+            triggers = workflow.split("jobs:")[0]
+            if "pull_request" in triggers or "push" in triggers and "native-builds" not in triggers:
+                self.assertNotRegex(workflow, r"cargo (build|test|run)|rust-toolchain|scripts/dev compare")
+            elif "native-builds" in triggers:
+                self.assertNotIn("main", triggers)
+        reference = (WORKFLOWS / "reference.yml").read_text()
+        for command in ("workflow_dispatch:", "workflow_call:", "cargo fmt --check",
+                        "cargo clippy --locked --all-targets -- -D warnings",
+                        "cargo test --locked -- --include-ignored",
+                        "--features editor --lib lsp::recovery", "--features editor --test navigation",
+                        "bootstrap/generate.py target/debug/gilt --check", "unittest discover",
+                        "scripts/check_reference.py target/debug/gilt"):
+            self.assertIn(command, reference)

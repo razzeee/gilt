@@ -1,5 +1,8 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import check_trial_capabilities as trial
 
@@ -11,6 +14,22 @@ class TrialCapabilities(unittest.TestCase):
     def test_reviewed_inventory(self):
         trial.check(self.inventory)
         trial.check_guide(self.inventory, trial.GUIDE.read_text())
+
+    def test_guidance_rejects_drift(self):
+        response = trial.RESPONSE.read_text()
+        for before, after in ((trial.read_version(trial.ROOT), "2001.1.0"),
+                              ("Try a file offline", "Old instructions")):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                trial.check_guidance(self.inventory, response.replace(before, after))
+
+    def test_regeneration_rejects_an_unavailable_skill_command(self):
+        with tempfile.TemporaryDirectory() as work:
+            skill = Path(work) / "SKILL.md"
+            skill.write_text(trial.SKILL.read_text().replace("gilt samples keep.gilt", "gilt lint keep.gilt"))
+            with patch.object(trial, "SKILL", skill):
+                response = trial.render_guidance(trial.RESPONSE.read_text())
+                with self.assertRaisesRegex(ValueError, "unavailable standalone skill command: lint"):
+                    trial.check_guidance(self.inventory, response)
 
     def test_regeneration_cannot_change_trial_constraints(self):
         for section, key, wrong in (
@@ -29,6 +48,17 @@ class TrialCapabilities(unittest.TestCase):
                 trial.check_guide(data, trial.render_guide(data))
                 with self.assertRaisesRegex(ValueError, key):
                     trial.check(data)
+
+    def test_regenerated_skill_refuses_unavailable_request_variants(self):
+        with tempfile.TemporaryDirectory() as work:
+            skill = Path(work) / "SKILL.md"
+            original = trial.SKILL.read_text()
+            for request in ("gilt build --emit static", "gilt samples --json", "gilt samples keep.gilt --json"):
+                with self.subTest(request=request), patch.object(trial, "SKILL", skill):
+                    skill.write_text(original + f"\nRun `{request}`.\n")
+                    response = trial.render_guidance(trial.RESPONSE.read_text())
+                    with self.assertRaisesRegex(ValueError, "unavailable"):
+                        trial.check_guidance(self.inventory, response)
 
     def test_host_requirements_cannot_be_removed(self):
         self.inventory["host"] = "Any operating system."

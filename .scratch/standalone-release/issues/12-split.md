@@ -52,4 +52,21 @@ Both comparisons ran on a contended host without a preselected budget or
 trusted approval of idle conditions. For the new receipt, both alpha and
 stable returned `status=inconclusive`, `action=block` and `claims=false`.
 Neither comparison supports a performance claim.
-The separate Rust gilt reference receipt is still missing.
+
+## Rust gilt reference
+
+Split at `2a882a9` validated both standalone receipts against the same
+publication inputs and expected results. All 38 tracked results match
+`08542cb`. Neither receipt contains a Rust gilt reference run.
+
+The existing `--reference` option selects gilt alone. Its untimed preflight
+passed with the Rust gilt 0.1.0 binary, SHA-256
+`6b236f3ac479f4379eaea9271d4a3a161328fc236e3fa3264e3603d2a3bc2bd8`,
+GCC 16.2.1 and Z3 5.5.0. Split verified the compiler and artifact hashes.
+Both clean and edited programs matched all 131,072 expected results.
+The binary's source revision remains unverified.
+
+The separate three-round `rust-reference` receipt is still missing.
+Run `scripts/dev compare --reference PATH_TO_RUST_GILT` in a separate
+timing window. A release decision still requires a preselected budget
+and trusted evidence of idle conditions.

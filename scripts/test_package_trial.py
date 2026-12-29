@@ -1,0 +1,104 @@
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+import package_trial
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = [sys.executable, ROOT / "scripts/package_trial.py"]
+
+
+class TrialInventory(unittest.TestCase):
+    def test_package_records_the_highest_runtime_floor_in_both_fields(self):
+        data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
+        requirements = [{"glibc_min": v, "libraries": ["libc.so.6"]} for v in ("2.38", "2.9", "2.36")]
+        fields = package_trial.runtime_fields(data, requirements)
+        self.assertEqual(fields["runtime"]["glibc_min"], "2.38")
+        self.assertEqual(fields["capabilities"], data | {"host": data["host"].replace("2.36", "2.38")})
+        self.assertIn("glibc 2.36", data["host"])
+
+    def test_only_the_independent_build_can_supply_package_members(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            archive = work / "trial.tar.gz"
+            original = b"C built"
+            entries = {"gilt": dict(type="file", mode=0o755, size=len(original),
+                                    sha256=hashlib.sha256(original).hexdigest())}
+            for name in ("stage/gilt", ".reference", "extra", "gilt"):
+                with self.subTest(name=name):
+                    with tarfile.open(archive, "w:gz") as package:
+                        member = tarfile.TarInfo(f"trial/{name}")
+                        member.mode = 0o755
+                        member.size = len(original)
+                        package.addfile(member, io.BytesIO(b"changed"))
+                    with self.assertRaisesRegex(SystemExit, "unexpected entry|sha256 mismatch"):
+                        package_trial.verify(archive, {"entries": entries})
+
+    def test_build_paths_in_support_files_block_packaging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "trial"
+            root.mkdir()
+            (root / "baseline").write_bytes(b"debug=/home/builder/checkout")
+            with self.assertRaisesRegex(SystemExit, "baseline: machine path"):
+                package_trial.check_paths(root / "baseline")
+
+
+@unittest.skipUnless(os.environ.get("GILT_TEST_PACKAGE"), "requires two C builds")
+class TrialPackage(unittest.TestCase):
+    def test_relocated_trial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            output = work / "private"
+            subprocess.run([*PACKAGE, "write", output], cwd=work, check=True)
+            archive, = output.glob("*.tar.gz")
+            manifest = json.loads(Path(f"{archive}.json").read_bytes())
+            version = (ROOT / "VERSION").read_text().strip()
+            self.assertEqual(manifest["version"], version)
+            self.assertEqual(output.stat().st_mode & 0o777, 0o700)
+            with tarfile.open(archive) as package:
+                package.extractall(work, filter="data")
+            trial = (work / archive.name.removesuffix(".tar.gz")).rename(work / "moved trial")
+            independent = work / "launcher"
+            subprocess.run(["gcc", "-std=c11", "-O2", "-s", ROOT / "bootstrap/driver.c",
+                            "-o", independent], check=True)
+            self.assertEqual(independent.read_bytes(), (trial / "gilt").read_bytes())
+            executables = [p for p in trial.iterdir() if p.is_file() and os.access(p, os.X_OK)]
+            symbols = subprocess.check_output(["readelf", "-V", *executables], text=True)
+            versions = [line.split("GLIBC_")[1].split()[0] for line in symbols.splitlines()
+                        if "Name: GLIBC_" in line and "Flags: none" in line]
+            floor = max(versions, key=lambda v: list(map(int, v.split("."))))
+            self.assertEqual(manifest["runtime"]["glibc_min"], floor)
+            data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
+            self.assertEqual(manifest["capabilities"], data | {"host": data["host"].replace("2.36", floor)})
+            self.assertFalse((trial / "stage").exists())
+            trap = work / "gilt"
+            trap.write_text("#!/bin/sh\n: > called\nexit 99\n")
+            trap.chmod(0o755)
+
+            def run(*args, status=0):
+                result = subprocess.run([trial / "gilt", *args], cwd=work, env={"PATH": directory},
+                                        capture_output=True, text=True)
+                self.assertFalse((work / "called").exists())
+                self.assertEqual(result.returncode, status, result)
+                return result.stdout
+
+            self.assertEqual(run("--version"), f"gilt {version}\n")
+            self.assertIn("samples", run("--help"))
+            self.assertEqual(run("skills"), (ROOT / "skills/gilt-standalone/SKILL.md").read_text())
+            run("samples", trial / "examples/transfer.gilt")
+            run("check", trial / "examples/transfer.gilt", "--edition", "1", "--json")
+            run("lint", status=2)
+            subprocess.run([*PACKAGE, "check", output], cwd=work, check=True)
+            for key in ("runtime", "capabilities", "entries", "version", "revision"):
+                with self.subTest(key=key):
+                    Path(f"{archive}.json").write_bytes(package_trial.encode(manifest | {key: None}))
+                    with self.assertRaisesRegex(ValueError, "manifest differs"):
+                        package_trial.verify(archive, manifest)

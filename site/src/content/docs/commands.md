@@ -1008,6 +1008,9 @@ directories for the compiler stages:
 ```sh
 bootstrap/gilt bootstrap first
 first/gilt-driver rebuild second
+second/gilt-driver --version
+second/gilt-driver --help
+second/gilt-driver skills
 second/gilt-driver prove examples/unions.gilt
 ```
 
@@ -1018,7 +1021,10 @@ The archive's top-level `gilt` remains the production compiler.
 On GNU/Linux x86-64, you can also
 [install a signed archive with `--trial`](https://github.com/razzeee/gilt/blob/main/docs/development.md#try-the-standalone-linux-compiler).
 Use the printed `stage/gilt-driver` path in place of `second/gilt-driver`.
-Run the archive's top-level `gilt skills` for bundled guidance. Return to
+The stage prints its version, help and skill offline. Save the skill's
+example as `keep.gilt` and run `second/gilt-driver check keep.gilt --json`.
+Expect 256 verified inputs without Z3. See the [trial commands and limits](https://github.com/razzeee/gilt/blob/main/docs/trial-capabilities.md)
+for tool requirements. Return to
 the previous compiler by calling its original path. The trial leaves the
 default launcher and projects unchanged.
 

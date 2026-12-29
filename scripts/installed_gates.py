@@ -117,7 +117,7 @@ def faulty_emitter(tool, root, inputs):
     stage.mkdir()
     inputs["stage_copies"] = {}
     for path in Path(tool).parent.iterdir():
-        if path.is_file() and path.name != "gilt":
+        if path.is_file() and (path.name != "gilt" or path == Path(tool)):
             target = stage / ("elf.original" if path.name == "elf" else path.name)
             shutil.copy(path, target)
             inputs["stage_copies"][str(target.relative_to(root))] = path.name
