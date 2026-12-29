@@ -118,6 +118,35 @@ static int load(const char *path, int output) {
     return load_limit(path, output, (size_t)-1);
 }
 
+static int resolve_paths(const char *base, int request, int output, int read_file) {
+    const char *slash = strrchr(base, '/');
+    size_t prefix = slash ? (size_t)(slash + 1 - base) : 0;
+    FILE *input = fdopen(dup(request), "r");
+    if (!input || ftruncate(output, 0) || lseek(output, 0, SEEK_SET) < 0)
+        fail("cannot resolve paths");
+    char name[PATH_MAX], path[PATH_MAX], resolved[PATH_MAX];
+    int code = 0;
+    while (fgets(name, sizeof name, input)) {
+        size_t n = strcspn(name, "\n");
+        if (!n || !name[n]) { code = 2; break; }
+        name[n] = 0;
+        if (snprintf(path, sizeof path, "%.*s%s", name[0] == '/' ? 0 : (int)prefix,
+                     base, name) >= (int)sizeof path || !realpath(path, resolved) ||
+            strchr(resolved, '\n')) {
+            code = 2;
+            break;
+        }
+        if (read_file) {
+            code = load(resolved, output);
+            break;
+        }
+        if (dprintf(output, "%s\n", resolved) < 0) fail("cannot store path");
+    }
+    if (ferror(input)) code = 2;
+    fclose(input);
+    return code;
+}
+
 static int ancestors(const char *path, const char *manifest, const char *boundary,
                      char *selection, char *parent, int output) {
     struct stat st;
@@ -497,7 +526,7 @@ int main(int argc, char **argv) {
             return code;
         }
         int index, other, offset, artifact = -1;
-        size_t limit;
+        size_t limit, end;
         char variable[64];
         int regular = sscanf(line, "regular %31s", state) == 1;
         unsigned timeout;
@@ -505,6 +534,38 @@ int main(int argc, char **argv) {
         int fields = sscanf(line, "phase %31s %15s %u", state, phase, &timeout);
         if (sscanf(line, "dispatch %31s %31s", program, state) == 2) {
             code = 0;
+        } else if (sscanf(line, "resolve %31s %d %d", state, &index, &other) == 3 ||
+                   sscanf(line, "loadPath %31s %d %d", state, &index, &other) == 3) {
+            if (index < 0 || index >= argc || other < 0 || other >= buffers)
+                fail("invalid path arguments");
+            code = resolve_paths(index ? argv[index] : "", request, files[other], line[0] == 'l');
+        } else if (sscanf(line, "splice %31s %d %d %zu %zu %d", state, &index, &other,
+                          &limit, &end, &offset) == 6) {
+            if (index < 0 || index >= buffers || other < 0 || other >= buffers ||
+                index == other || offset < 2 || offset >= argc || end < limit)
+                fail("invalid splice");
+            const char *text = argv[offset];
+            text += strspn(text, " \t\r\n");
+            size_t len = strlen(text);
+            while (len && strchr(" \t\r\n", text[len-1])) len--;
+            int in = files[index], out = files[other];
+            if (lseek(in, 0, SEEK_SET) < 0 || ftruncate(out, 0) || lseek(out, 0, SEEK_SET) < 0 ||
+                copy_limit(in, out, limit) || lseek(in, 0, SEEK_CUR) != (off_t)limit ||
+                write(out, text, len) != (ssize_t)len || lseek(in, end, SEEK_SET) < 0 ||
+                copy(in, out)) fail("cannot splice input");
+            snprintf(bytes, sizeof bytes, "%zu", limit + len);
+            code = 0;
+        } else if (sscanf(line, "reply %31s %d", state, &index) == 2) {
+            if (index < 0 || index >= buffers || copy(request, STDOUT_FILENO) ||
+                ftruncate(files[index], 0) || lseek(files[index], 0, SEEK_SET) < 0)
+                fail("cannot send reply");
+            char *text = NULL;
+            size_t size = 0;
+            ssize_t len = getline(&text, &size, stdin);
+            if (ferror(stdin) || (len >= 0 && write(files[index], text, len) != len))
+                fail("cannot read input");
+            free(text);
+            code = len < 0;
         } else if (fields >= 2) {
             deadline = fields == 3 ? milliseconds() + timeout : 0;
             driver[14] = phase;
@@ -737,10 +798,16 @@ int main(int argc, char **argv) {
             if (sscanf(line, "run %31s %d %u %n", state, &slot, &seconds, &offset) != 3 ||
                 slot < 1 || slot >= buffers) fail("invalid process request");
             char *args[16] = {0};
+            char literal[256];
             int i = 0;
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
                 if (i == 15) fail("too many tool arguments");
-                if (*s == '$') {
+                if (!strcmp(s, "@")) {
+                    ssize_t len = read(request, literal, sizeof literal);
+                    if (len < 0 || len >= (ssize_t)sizeof literal) fail("invalid literal");
+                    literal[len] = 0;
+                    s = literal;
+                } else if (*s == '$') {
                     if (sscanf(s+1, "%d", &index) != 1 || index < 0 || index >= buffers)
                         fail("invalid buffer");
                     s = paths[index];
