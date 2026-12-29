@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -25,19 +26,22 @@ SOURCE = """fn identity(x: u8) -> u8
 { x }
 """
 TOOLS = ("z3", "gcc", "as", "ld", "clang", "node")
+LIBC = "libc development files"
 BUILDS = {
-    "c": ("native", {
+    "c": ("native", "native", ("--backend", "c"), None, {
         "gcc": ("missing gcc",),
         "as": ("cannot execute 'as'", "No such file or directory"),
         "ld": ("cannot find 'ld'",),
+        LIBC: ("stdio.h", "No such file or directory"),
     }),
-    "llvm": ("native", {
+    "llvm": ("native", "native", ("--backend", "llvm"), None, {
         "clang": ("missing clang",),
         "ld": ("unable to execute command", "No such file or directory", "linker command failed"),
+        LIBC: ("crti.o", "-lc", "linker command failed"),
     }),
-    "direct": ("linux-x86_64", {}),
-    "javascript": ("web", {}),
-    "wasm": ("wasm", {}),
+    "direct": ("linux-x86_64", "native", ("--backend", "direct"), None, {}),
+    "javascript": ("web", "web", (), "mjs", {}),
+    "wasm": ("wasm", "wasm", (), "wasm", {}),
 }
 MODULE_TEST = """
 import {readFileSync} from 'node:fs';
@@ -60,15 +64,25 @@ def check(root, work, missing):
             path = shutil.which(tool)
             if not path:
                 raise SystemExit(f"Offline check requires {tool} on PATH")
-            (tools / tool).symlink_to(Path(path).absolute())
+            executable = Path(path).absolute()
+            if missing == LIBC and tool in ("gcc", "clang"):
+                sysroot = home / "sysroot"
+                sysroot.mkdir(exist_ok=True)
+                command = shlex.join([str(executable), f"--sysroot={sysroot}"])
+                (tools / tool).write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+                (tools / tool).chmod(0o700)
+            else:
+                (tools / tool).symlink_to(executable)
     env = {"HOME": home, "TMPDIR": home, "PATH": str(tools), "LC_ALL": "C"}
     if "LD_LIBRARY_PATH" in os.environ:
         env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
 
-    def run(*args, status=0, contains=(), stdin=""):
+    def run(*args, status=0, contains=(), stdin="", operation=None):
         result = subprocess.run(args, cwd=work, env=env, input=stdin, text=True,
                                 capture_output=True, timeout=30)
         output = result.stdout + result.stderr
+        if operation and not re.search(rf"^gilt: {operation}\b", result.stderr, re.M):
+            raise SystemExit(f"{case}: missing {operation} diagnostic:\n{output}")
         if result.returncode != status or any(
             not re.search(rf"(?<!\w){re.escape(text)}(?!\w)", output) for text in contains
         ):
@@ -96,25 +110,22 @@ def check(root, work, missing):
             run(gilt, "prove", good, *baseline, contains=("identity: verified", "Z3 version"))
             run(gilt, "prove", bad, *baseline, status=1,
                 contains=("error[postcondition]", 'counterexample: {"x":255}'))
-        for backend, (target, failures) in BUILDS.items():
+        for backend, (target, operation, options, module_type, failures) in BUILDS.items():
             out = f"{case}/{backend}-{extension}"
-            args = [gilt, "build", good, *baseline, "--target", target, "--out", out]
-            if backend in ("c", "llvm", "direct"):
-                args.extend(["--backend", backend])
+            args = [gilt, "build", good, *baseline, "--target", target, "--out", out, *options]
             if missing == "z3" or missing in failures:
                 reasons = ("verification missing z3",) if missing == "z3" else failures[missing]
-                operation = "native" if target == "linux-x86_64" else target
-                error = run(*args, status=2, contains=(operation, *reasons))
-                if error:
-                    raise SystemExit(f"{case}: unexpected build output: {error}")
+                unexpected_stdout = run(*args, status=2, operation=operation, contains=reasons)
+                if unexpected_stdout:
+                    raise SystemExit(f"{case}: unexpected build output: {unexpected_stdout}")
                 if os.path.lexists(work / out):
                     raise SystemExit(f"Failed build left {out}")
                 continue
             artifacts = json.loads(run(*args))["artifacts"]
             if len(artifacts) != 1 or artifacts[0]["backend"] != backend:
                 raise SystemExit(f"{case}: expected {backend}, got {artifacts}")
-            if target in ("web", "wasm"):
-                module = f"{out}/program." + ("mjs" if target == "web" else "wasm")
+            if module_type:
+                module = f"{out}/program.{module_type}"
                 if not (work / module).is_file():
                     raise SystemExit(f"Missing {module}")
                 try:
@@ -144,7 +155,7 @@ def main():
             (work / f"identity.{extension}").write_text(SOURCE)
             broken = SOURCE.replace("{ x }", "{ if (x == 255) { 0 } else { x } }")
             (work / f"broken.{extension}").write_text(broken)
-        for missing in (None, *TOOLS):
+        for missing in (None, *TOOLS, LIBC):
             original = {p: p.read_bytes() for p in work.rglob("*")
                         if not p.is_symlink() and p.is_file()}
             case = check(root, work, missing)

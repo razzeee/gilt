@@ -8,8 +8,12 @@ die() {
 require_tool() {
     command -v "$2" >/dev/null 2>&1 || die "$1: missing $2"
 }
-require_tool "${1:-startup}" dirname
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+compare() {
+    cmp "$1" "$2" || {
+        [ "$?" = 1 ] || die "C bootstrap: cmp failed for $1 and $2"
+        die "$3"
+    }
+}
 usage() {
     echo "gilt bootstrap [STAGE] OUTPUT"
 }
@@ -39,7 +43,6 @@ compile() {
     "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -DGILT_TABLES -include "$runtime" "$translation" -o "$3"
 }
 bootstrap_c() {
-    require_tool "C bootstrap" sed
     if [ "$#" = 0 ]; then
         "${CC:-gcc}" -std=c11 -O2 -s -DGILT_FILES -include "$runtime" -x c "$root/compiler.in" -o "$tmp/seed"
         set -- "$tmp/seed"
@@ -49,7 +52,7 @@ bootstrap_c() {
     compile "$1" "$dir/compiler.gilt" "$tmp/first"
     compile "$tmp/first" "$dir/compiler.gilt" "$dir/compiler"
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
-    cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
+    compare "$tmp/code.c" "$tmp/next.c" "compiler did not reproduce its C"
     "${CC:-gcc}" -std=c11 -O2 -s "$dir/driver.c" -o "$dir/gilt-driver"
     for tool in project scan rules tables pure elf lower baseline samples response report projects imperative preview editor rebuild modular driver; do
         code=$dir/$tool.gilt
@@ -66,7 +69,7 @@ bootstrap_c() {
         fi
         compile "$dir/compiler" "$code" "$dir/$tool" "$tables"
         "$tmp/first" "$code" c > "$tmp/first.c"
-        cmp "$tmp/first.c" "$tmp/code.c" || die "different translations of $tool"
+        compare "$tmp/first.c" "$tmp/code.c" "different translations of $tool"
     done
 }
 bootstrap() {
@@ -92,7 +95,7 @@ static _Noreturn void trap(void) { longjmp(failure, 1); }'
         } >> "$dir/native_io.c"
     fi
     bootstrap_c "$@"
-    cmp "$root/compiler.in" "$tmp/next.c" || die "stale compiler seed"
+    compare "$root/compiler.in" "$tmp/next.c" "stale compiler seed"
     cp "$tmp/next.c" "$dir/compiler.in"
     for src in lexer.proof identifier.proof operator.gilt precedence.gilt punctuation.gilt; do
         cp "$root/$src" "$dir/"
@@ -108,7 +111,7 @@ static _Noreturn void trap(void) { longjmp(failure, 1); }'
     "$dir/tables" "$tmp/answers" operators > "$dir/operator_pairs.in"
     "$dir/tables" "$tmp/answers" precedence > "$dir/precedence.in"
     for table in scan byte_classes operator_pairs precedence; do
-        cmp "$root/$table.in" "$dir/$table.in" || die "stale $table"
+        compare "$root/$table.in" "$dir/$table.in" "stale $table"
     done
     "$dir/gilt-driver" prove "$tmp/input"
     publish
@@ -125,6 +128,13 @@ trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
 case ${1:-} in
     bootstrap)
+        for tool in dirname mktemp mkdir rm cp cat sed cmp mv "${GILT_Z3:-z3}"; do
+            require_tool "C bootstrap" "$tool"
+        done
+        if [ "${CC:-gcc}" = gcc ]; then
+            for tool in gcc as ld; do require_tool "C bootstrap" "$tool"; done
+        fi
+        root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
         case "$#" in
             2) stage "$2"; bootstrap ;;
             3) value STAGE "$2"; stage "$3"; bootstrap "$2" ;;

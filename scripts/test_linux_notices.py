@@ -14,26 +14,41 @@ SCRIPT = Path(__file__).with_name("linux_notices.py").resolve()
 
 
 class PackageWorkflow(unittest.TestCase):
+    def setUp(self):
+        self.workflow = (SCRIPT.parents[1] / ".github/workflows/package.yml").read_text()
+        self.jobs = {}
+        for job, body in re.findall(r"^  (\w+):\n(.*?)(?=^  \w+:|\Z)",
+                                    self.workflow.partition("\njobs:\n")[2], re.M | re.S):
+            header, *steps = body.split("\n      - ")
+            self.jobs[job] = header.splitlines(), steps
+
+    def test_separately_reviewed_rebuild_is_compared_before_release(self):
+        self.assertIn("      rebuild_review:", self.workflow.splitlines())
+        _, steps = self.jobs["compare"]
+        compare, = [i for i, step in enumerate(steps)
+                    if step.strip() == "run: python3 scripts/compare_linux.py first/*.tar.gz rebuilt/*.tar.gz"]
+        self.assertIn("REVIEW: ${{ inputs.review }}", steps[compare + 1])
+        self.assertIn("actions/upload-artifact@", steps[compare + 2])
+
     def test_no_artifact_transfer_without_review(self):
-        workflow = (SCRIPT.parents[1] / ".github/workflows/package.yml").read_text()
-        jobs = dict(re.findall(r"^  (\w+):\n(.*?)(?=^  \w+:|\Z)",
-                               workflow.split("\njobs:\n")[1], re.M | re.S))
         guard = "if: inputs.review != ''"
-        self.assertIn("    " + guard, jobs["compare"].split("    steps:")[0].splitlines())
-        self.assertIn("    needs: [package, rebuild]", jobs["compare"].splitlines())
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 3)
+        header, _ = self.jobs["compare"]
+        self.assertIn("    " + guard, header)
+        self.assertIn("    needs: [package, rebuild]", header)
+        self.assertEqual(self.workflow.count("actions/upload-artifact@"), 3)
+        self.assertNotIn("continue-on-error", self.workflow)
         for job, directory in [("package", "first"), ("rebuild", "rebuilt"), ("compare", "first")]:
             with self.subTest(job=job):
-                steps = jobs[job].split("\n      - ")
+                _, steps = self.jobs[job]
                 upload, = [i for i, step in enumerate(steps) if "actions/upload-artifact@" in step]
                 check = steps[upload - 1]
                 if job != "compare":
                     self.assertIn("        " + guard, steps[upload].splitlines())
                     self.assertEqual(check.splitlines()[0], guard)
-                self.assertIn("REVIEW: ${{ inputs.review }}", check)
+                review = "inputs.rebuild_review || inputs.review" if job == "rebuild" else "inputs.review"
+                self.assertIn("REVIEW: ${{ " + review + " }}", check)
                 self.assertIn(f'run: python3 scripts/linux_notices.py check {directory}/*.tar.gz '
                               '/dev/stdin <<< "$REVIEW"', check)
-                self.assertNotIn("continue-on-error", jobs[job])
 
 
 class LinuxNotices(unittest.TestCase):
@@ -63,6 +78,34 @@ class LinuxNotices(unittest.TestCase):
                            '[dev-dependencies]\ntestonly={path="testonly"}\n')
         (self.work / "library/NOTICE").write_text("fixture attribution")
         subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.work, check=True)
+        self.git("init", "-q")
+        self.git("add", "Cargo.toml", "LICENSE-MIT", "LICENSE-APACHE")
+        self.commit()
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.work, check=True)
+
+    def commit(self):
+        self.git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "--no-gpg-sign", "-qm", "Fixture")
+
+    def test_only_committed_project_notices_can_enter_archive(self):
+        self.git("rm", "--cached", "-q", "LICENSE-MIT")
+        self.commit()
+        (self.work / "dist").mkdir()
+        self.write()
+        report = json.loads((self.root / "licenses.txt").read_bytes())
+        self.assertNotIn("LICENSE-MIT", report["project"]["notices"])
+        self.check(self.pack(), "LICENSE-MIT")
+
+    def test_local_changes_cannot_replace_committed_notices(self):
+        grant = self.work / "LICENSE-MIT"
+        original = grant.read_text()
+        grant.write_text("changed")
+        self.git("add", grant)
+        self.write()
+        report = json.loads((self.root / "licenses.txt").read_bytes())
+        self.assertEqual(report["project"]["notices"]["LICENSE-MIT"], original)
 
     def command(self, *args):
         return subprocess.run(
@@ -110,7 +153,8 @@ class LinuxNotices(unittest.TestCase):
             self.assertIn(error, result.stderr)
 
     def test_project_declaration_alone_cannot_authorize_distribution(self):
-        (self.work / "LICENSE-MIT").unlink()
+        self.git("rm", "-q", "LICENSE-MIT")
+        self.commit()
         self.write()
         self.check(self.pack(), "LICENSE-MIT")
 

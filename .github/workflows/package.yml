@@ -7,6 +7,10 @@ on:
         description: Human redistribution review (JSON). Leave blank to test without uploading.
         type: string
         required: false
+      rebuild_review:
+        description: Separate review JSON for a different independent digest. Defaults to review.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -77,7 +81,7 @@ jobs:
           cp -r dist "$GITHUB_WORKSPACE/rebuilt"
       - if: inputs.review != ''
         env:
-          REVIEW: ${{ inputs.review }}
+          REVIEW: ${{ inputs.rebuild_review || inputs.review }}
         run: python3 scripts/linux_notices.py check rebuilt/*.tar.gz /dev/stdin <<< "$REVIEW"
       - uses: actions/upload-artifact@v4
         if: inputs.review != ''

@@ -181,6 +181,9 @@ a fixed contract. A broken implementation must fail at 255. It checks the
 requested backends and executable results, then repeats without each of
 `z3`, `gcc`, `as`, `ld`, `clang` and `node` on the private path. Missing
 Node prevents execution of the modules but leaves both builds available.
+One more run gives GCC and Clang an empty sysroot. The C build must report
+the missing libc header and the LLVM build must report missing startup
+objects and libc at link time. Direct, web and Wasm builds must still run.
 The script checks for partial builds and compares earlier output bytes.
 It does not disable networking or hide system libraries. A run on a build
 machine cannot qualify a clean host.
@@ -191,8 +194,9 @@ Copy `release_hosts.py`, `verify_linux.py`, `linux_manifest.py` and both
 check scripts in this section from a trusted checkout. Bring the archive,
 signed manifest and independently trusted allowed signers file. Set
 `ARCHIVE` to the archive path and `REVISION` to the expected full commit ID.
-On a clean, disconnected GNU/Linux x86-64 machine with the prerequisites
-for both checks, run:
+Before disconnecting the clean GNU/Linux x86-64 machine, install OpenSSH
+with `ssh-keygen -Y verify` support, Python 3.11 or later, the tools in the
+table and Bash, GNU tar, gzip, diffutils and grep. Disconnect and run:
 
 ```sh
 hosts() {
@@ -236,8 +240,9 @@ bash check-linux-archive.sh --bootstrap-only gilt-0.1.0-x86_64-unknown-linux-gnu
 ```
 
 The script removes the production compiler from its temporary extraction.
-It checks that bootstrap reports a missing `response.gilt` and a missing
-`sed` separately. It builds the first stage from the C seed, removes the
+It builds the first stage from the C seed and removes `response.gilt` and
+each seed tool in turn. The seed must name each missing tool and leave the
+first stage unchanged. The script removes the
 extraction and rebuilds with the installed compiler. It compares bytes
 and permissions across two C stages and two direct stages. Each stage
 regenerates and checks the scanner tables. The script also changes a table

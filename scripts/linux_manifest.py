@@ -67,6 +67,12 @@ def runtime(binary, host):
     }
 
 
+def cargo_features(host):
+    features = output("cargo", "tree", "--locked", "--target", host, "--depth", "0",
+                      "--edges", "normal,build", "--prefix", "none", "--format", "{f}")
+    return sorted(features.split(",")) if features else []
+
+
 def identity(archive, root):
     package = tomllib.loads(Path("Cargo.toml").read_text())["package"]
     host = re.search(r"^host: (\S+)", output("rustc", "-vV"), re.M)[1]
@@ -85,7 +91,7 @@ def identity(archive, root):
         "rustc": output("rustc", "--version"),
         "cargo": output("cargo", "--version"),
         "lock_sha256": digest(Path("Cargo.lock")),
-        "cargo_features": package.get("features", {}).get("default", []),
+        "cargo_features": cargo_features(host),
         "runtime": runtime(root / "gilt", host),
         "prerequisites": {
             "help_skills_samples": [],
