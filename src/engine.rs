@@ -491,12 +491,15 @@ pub struct Tail<'a> {
     pub measure: usize,
 }
 
-pub fn tail(f: &Function) -> Option<Tail<'_>> {
+fn unsigned_measure(f: &Function) -> Option<usize> {
     let name = f.decreases.as_ref()?;
-    let measure = f
-        .params
+    f.params
         .iter()
-        .position(|(n, t)| n == name && matches!(t, Type::U8 | Type::U64))?;
+        .position(|(n, t)| n == name && t.is_unsigned())
+}
+
+pub fn tail(f: &Function) -> Option<Tail<'_>> {
+    let measure = unsigned_measure(f)?;
     if let Kind::If(guard, yes, no) = &f.body.kind {
         for (when, call, base) in [(true, yes, no), (false, no, yes)] {
             if let Kind::Call(callee, args) = &call.kind
@@ -521,10 +524,18 @@ fn validate_tail(f: &Function) -> Result<(), Diagnostic> {
         return Ok(());
     }
     let Some(t) = tail(f) else {
+        if unsigned_measure(f).is_none() {
+            return Err(Diagnostic::new(
+                "unsupported",
+                "decreases needs an unsigned integer parameter",
+                f.decreases_start,
+                f.header_end,
+            ));
+        }
         return Err(error(
             &f.body,
             "unsupported",
-            "decreases needs a u8 or u64 parameter and a direct self call in one branch of the outer if",
+            "decreases needs a direct self call in one branch of the outer if",
         ));
     };
     if f.params.iter().any(|(_, ty)| ty.tagged()) || f.returns.tagged() {
@@ -745,6 +756,26 @@ fn boolean(value: Value, expr: &Expr) -> Result<bool, Diagnostic> {
     }
 }
 
+fn check_payload(expr: &Expr, ty: Type, value: &Value) -> Result<(), Diagnostic> {
+    match (ty, value) {
+        (Type::Bool, Value::Bool(_)) => Ok(()),
+        (_, Value::Number(n)) if ty.is_integer() => {
+            if n < &ty.minimum() || n > &ty.maximum().unwrap() {
+                return Err(error(
+                    expr,
+                    "argument-range",
+                    format!("payload outside {ty}"),
+                ));
+            }
+            Ok(())
+        }
+        (_, _) if ty.scalar().is_some() => {
+            Err(error(expr, "type", format!("expected {ty} payload")))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn eval_example(
     expr: &Expr,
     program: &Program,
@@ -819,15 +850,7 @@ impl Budget {
                 let value = if let Some(inner) = payload {
                     let v = self.eval(inner, env, program, spec)?;
                     let ty = case.payload(expr.ty.unwrap()).unwrap();
-                    if let Value::Number(n) = &v
-                        && (n < &ty.minimum() || n > &ty.maximum().unwrap())
-                    {
-                        return Err(error(
-                            inner,
-                            "argument-range",
-                            format!("payload outside {ty}"),
-                        ));
-                    }
+                    check_payload(inner, ty, &v)?;
                     Some(Box::new(v))
                 } else {
                     None
@@ -838,9 +861,20 @@ impl Budget {
                 let Value::Tagged(case, payload) = self.eval(input, env, program, spec)? else {
                     return Err(error(input, "type", "expected tagged value"));
                 };
+                let ty = input.ty.unwrap();
+                if ty.variants(&program.enums).nth(case.tag()).as_ref() != Some(&case)
+                    || case.payload(ty).is_some() != payload.is_some()
+                {
+                    return Err(error(
+                        input,
+                        "type",
+                        format!("invalid match input `{case}`"),
+                    ));
+                }
                 let arm = &arms[case.tag()];
                 let mut local = env.clone();
                 if let (Some(name), Some(v)) = (&arm.binding, payload) {
+                    check_payload(input, arm.payload.unwrap(), &v)?;
                     local.insert(name.clone(), *v);
                 }
                 self.eval(&arm.body, &local, program, spec)
