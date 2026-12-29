@@ -42,6 +42,24 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "timeout"):
             trial.check(self.inventory)
 
+    def test_translation_refusal_requires_zero_checked_inputs_and_bounded_objects(self):
+        check = self.inventory["build_checks"]["--require-translation-validation"]
+        limits = check["limits"]
+        for required, wrong in (
+            ("exit 1", "exit 2"),
+            ("one UTF-8 JSON object", "a JSON value"),
+            ("unique keys", "duplicate keys"),
+            ("at most 128 fields per object", "at most 129 fields per object"),
+            ('top-level `translation_validation` to `"unsupported"`', 'any `translation_validation` to `"failed"`'),
+            ("Omit `inputs_checked` or set it to integer zero", "Allow nonzero `inputs_checked`"),
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, limits)
+                check["limits"] = limits.replace(required, wrong)
+                trial.check_guide(self.inventory, trial.render_guide(self.inventory))
+                with self.assertRaisesRegex(ValueError, "limits"):
+                    trial.check(self.inventory)
+
     def test_regenerated_guide_cannot_strengthen_existing_scopes(self):
         for section, request, claim in (
             ("operations", "verify [PATH]", "modular proof"),
@@ -195,6 +213,11 @@ class TrialCapabilities(unittest.TestCase):
             ("unsupported exhaustive domain", "exit", 2),
             ("Boolean translation input", "exit", 1),
             ("Boolean translation input", "status", "failed"),
+            ("valid translation refusal", "exit", 1),
+            ("valid translation refusal", "translation_validation", "failed"),
+            ("malformed translation refusal", "status", "invalid"),
+            ("malformed translation refusal", "code", "unsupported-proof"),
+            ("malformed translation refusal", "translation_validation", "unsupported"),
             ("translation timeout", "status", "failed"),
             ("build missing C compiler or Node.js", "status", "failed"),
             ("unsupported replay function", "status", "failed"),

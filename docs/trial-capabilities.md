@@ -77,6 +77,10 @@ target passes its checks. Source proof does not verify generated code.
 Request replay or translation validation explicitly and inspect each
 result separately. Each timeout option requires its corresponding check.
 
+When the translation checker exits 1, the build exits 2. Read `checker_output`
+for the checker's response. If it violates the refusal format in the build
+checks table, the build reports `failed` without a diagnostic code.
+
 Run `python3 scripts/check_trial_capabilities.py` to check this guide.
 Use `--write-guide` to update the guide after reviewing the inventory.
 
@@ -138,7 +142,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | Check | Timeout | Requirements | Scope | Limits |
 | --- | --- | --- | --- | --- |
 | `--require-replay FILE` | `--replay-timeout-ms` | GILT_REPLAY_PRODUCER_SHA256, sha256sum | fresh certificate replay after source proof | One source with one call-free Boolean function. Use the obligation replay limits. If set, GILT_REPLAY_CHECKER must be an absolute path to identical driver bytes. |
-| `--require-translation-validation` | `--translation-timeout-ms` | GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker | simulate all 256 inputs of one total u8 function returning u8 or bool | One native direct executable only. This check does not execute the program. |
+| `--require-translation-validation` | `--translation-timeout-ms` | GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker | simulate all 256 inputs of one total u8 function returning u8 or bool | One native direct executable only. This check does not execute the program. To refuse validation, the checker must write one UTF-8 JSON object to stdout and exit 1. Use unique keys and at most 128 fields per object, including nested objects. Set the top-level `translation_validation` to `"unsupported"`. Omit `inputs_checked` or set it to integer zero at the top level. |
 
 ## Diagnostics
 
@@ -152,43 +156,45 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | `unsupported-proof` | `preview --prove`, `verify --modular`, `verify.proof other than required`, `unsupported runtime verification`, `runtime verification without obligations`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `multi-file replay`, `arithmetic budget exhausted` |
 
-| Request or result | Status | Function status | Exit | Code | `certificate_replay` |
-| --- | --- | --- | --- | --- | --- |
-| unsupported request by default | invalid |  | 2 | see above |  |
-| exhaustive domain above 65536 | failed | inconclusive | 1 | verification-limit |  |
-| unsupported exhaustive domain | failed | inconclusive | 1 | unsupported-domain |  |
-| prove Z3 version timeout | incomplete |  | 2 | proof-incomplete |  |
-| prove inline timeout or unknown | incomplete |  | 2 | proof-inconclusive |  |
-| prove modular timeout or unknown | incomplete |  | 2 | incomplete |  |
-| prove missing Z3 | incomplete |  | 2 | missing-dependency |  |
-| prove inline missing sha256sum | incomplete |  | 2 | missing-dependency |  |
-| prove inline hash error | incomplete |  | 2 | incomplete |  |
-| prove inline hash timeout | incomplete |  | 2 | proof-incomplete |  |
-| verify missing Z3 | incomplete |  | 3 | missing-dependency |  |
-| verify.proof other than required | invalid |  | 2 | unsupported-proof |  |
-| build missing C compiler or Node.js | incomplete |  | 2 | missing-dependency |  |
-| runtime --json | invalid |  | 2 | unsupported-option |  |
-| unsupported runtime verification | invalid |  | 2 | unsupported-proof |  |
-| runtime verification without obligations | invalid |  | 2 | unsupported-proof |  |
-| runtime solver timeout or unknown | incomplete |  | 2 | proof-incomplete |  |
-| runtime malformed solver response | incomplete |  | 2 | proof-incomplete |  |
-| runtime model extraction failure | incomplete |  | 2 | proof-incomplete |  |
-| runtime missing or unexecutable Z3 | incomplete |  | 2 | missing-dependency |  |
-| runtime missing or unexecutable C compiler | incomplete |  | 2 | missing-dependency |  |
-| runtime missing or unexecutable sha256sum | incomplete |  | 2 | missing-dependency |  |
-| runtime hash timeout | incomplete |  | 2 | proof-incomplete |  |
-| runtime other hash error | incomplete |  | 2 | proof-incomplete |  |
-| multi-file replay | invalid |  | 2 | unsupported-limit |  |
-| check arithmetic budget exhausted | incomplete |  | 2 | unsupported-limit |  |
-| unsupported translation route | invalid |  | 2 | unsupported-proof |  |
-| Boolean translation input | invalid |  | 2 | unsupported-proof |  |
-| string content reasoning | invalid |  | 2 | unsupported-proof |  |
-| unsupported replay function | invalid |  | 1 | unsupported-proof | failed |
-| replay missing sha256sum | incomplete |  | 1 | missing-dependency | failed |
-| replay hash timeout before deadline | incomplete |  | 1 | proof-incomplete | failed |
-| replay hash error before deadline | failed |  | 1 | none | failed |
-| replay timeout | incomplete |  | 1 | proof-incomplete | failed |
-| translation timeout | incomplete |  | 2 | proof-incomplete |  |
+| Request or result | Status | Function status | Exit | Code | `certificate_replay` | `translation_validation` |
+| --- | --- | --- | --- | --- | --- | --- |
+| unsupported request by default | invalid |  | 2 | see above |  |  |
+| exhaustive domain above 65536 | failed | inconclusive | 1 | verification-limit |  |  |
+| unsupported exhaustive domain | failed | inconclusive | 1 | unsupported-domain |  |  |
+| prove Z3 version timeout | incomplete |  | 2 | proof-incomplete |  |  |
+| prove inline timeout or unknown | incomplete |  | 2 | proof-inconclusive |  |  |
+| prove modular timeout or unknown | incomplete |  | 2 | incomplete |  |  |
+| prove missing Z3 | incomplete |  | 2 | missing-dependency |  |  |
+| prove inline missing sha256sum | incomplete |  | 2 | missing-dependency |  |  |
+| prove inline hash error | incomplete |  | 2 | incomplete |  |  |
+| prove inline hash timeout | incomplete |  | 2 | proof-incomplete |  |  |
+| verify missing Z3 | incomplete |  | 3 | missing-dependency |  |  |
+| verify.proof other than required | invalid |  | 2 | unsupported-proof |  |  |
+| build missing C compiler or Node.js | incomplete |  | 2 | missing-dependency |  |  |
+| runtime --json | invalid |  | 2 | unsupported-option |  |  |
+| unsupported runtime verification | invalid |  | 2 | unsupported-proof |  |  |
+| runtime verification without obligations | invalid |  | 2 | unsupported-proof |  |  |
+| runtime solver timeout or unknown | incomplete |  | 2 | proof-incomplete |  |  |
+| runtime malformed solver response | incomplete |  | 2 | proof-incomplete |  |  |
+| runtime model extraction failure | incomplete |  | 2 | proof-incomplete |  |  |
+| runtime missing or unexecutable Z3 | incomplete |  | 2 | missing-dependency |  |  |
+| runtime missing or unexecutable C compiler | incomplete |  | 2 | missing-dependency |  |  |
+| runtime missing or unexecutable sha256sum | incomplete |  | 2 | missing-dependency |  |  |
+| runtime hash timeout | incomplete |  | 2 | proof-incomplete |  |  |
+| runtime other hash error | incomplete |  | 2 | proof-incomplete |  |  |
+| multi-file replay | invalid |  | 2 | unsupported-limit |  |  |
+| check arithmetic budget exhausted | incomplete |  | 2 | unsupported-limit |  |  |
+| unsupported translation route | invalid |  | 2 | unsupported-proof |  |  |
+| Boolean translation input | invalid |  | 2 | unsupported-proof |  |  |
+| valid translation refusal | invalid |  | 2 | unsupported-proof |  | unsupported |
+| malformed translation refusal | failed |  | 2 | none |  | failed |
+| string content reasoning | invalid |  | 2 | unsupported-proof |  |  |
+| unsupported replay function | invalid |  | 1 | unsupported-proof | failed |  |
+| replay missing sha256sum | incomplete |  | 1 | missing-dependency | failed |  |
+| replay hash timeout before deadline | incomplete |  | 1 | proof-incomplete | failed |  |
+| replay hash error before deadline | failed |  | 1 | none | failed |  |
+| replay timeout | incomplete |  | 1 | proof-incomplete | failed |  |
+| translation timeout | incomplete |  | 2 | proof-incomplete |  |  |
 
 - `missing-dependency`: Install the required tool or configure its path before retrying.
 - `proof-incomplete`: The Z3 version check, hashing, replay or translation validation timed out. Runtime verification also uses this code for solver timeouts, unknown answers, malformed responses, failed model extraction and other hash errors.
