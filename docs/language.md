@@ -15,6 +15,17 @@ when the short spelling would match a layout in the same review. Changing only t
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
+In both source extensions, the language server highlights type annotations
+and conversion destinations. Hover shows the source spelling and canonical
+type, plus the integer range, floating-point precision or meaning of `string`.
+In `fn echo(string: string) -> string { string }`, the first and last
+`string` refer to the parameter. Formatting preserves both.
+
+The [packet and temperature examples](../site/src/content/docs/commands.md#choose-type-checking-or-exhaustive-checking)
+use `gilt exhaustive` and `gilt prove`. The packet accepts every `u16`
+length and returns `None` above 255. The temperature precondition admits
+only pairs of `i8` values whose sum lies between -128 and 127 inclusive.
+
 Pure functions accept and return `i8`, `i16`, `i32`, `i64`, `u8`, `u16`,
 `u32`, `u64`, `bool`, `f32`, `f64`, `string`, `Option<T>` and `Result<T, E>`. A signed integer
 with N bits ranges from `-2^(N-1)` through `2^(N-1) - 1`. For example, `i64` holds
@@ -427,6 +438,33 @@ input precision and hexadecimal bits. Replay preserves the sign of zero.
 For NaNs, only the classification is guaranteed. The [native C runner and
 shared library](native-validation.md#floating-point-calls) support both
 precisions. Tagged payloads and recursive signatures remain unsupported.
+
+Wasm exports use `f32` and `f64` parameters and results. A JavaScript host
+passes a `Number`; Wasm rounds it to the parameter precision on entry.
+
+`gilt build --target web` exports scalar `f32` and `f64` as JavaScript
+`Number` values. An `f32` argument must already be representable in
+binary32. Use `Math.fround` to round a reading before the call. The module
+checks host arithmetic at import. It reports `unsupported binary32 rounding`
+if `Math.fround` loses the sign of negative zero or fails the rounding or
+subnormal checks.
+
+Each binary32 operation rounds with `Math.fround`, including division.
+For two binary32 significands, the normalized quotient has a denominator
+below 2²⁴. A distinct binary32 midpoint has denominator 2²⁴, so the gap
+exceeds 2⁻⁴⁸, larger than the binary64 rounding error. Subnormal results
+have coarser spacing. An exact tie stays exact until the binary32 rounding.
+
+For JSON, use the same `type` and `bits` fields as counterexamples. Write
+the number with `DataView.setFloat32` or `setFloat64` in big-endian order
+and encode the bytes as `0x` followed by 8 or 16 hexadecimal digits.
+For example, `{"type":"f32","bits":"0x80000000"}` is negative zero.
+Its `f64` encoding is `0x8000000000000000`. Positive and negative infinity
+are `0x7f800000` and `0xff800000` for `f32`, or `0x7ff0000000000000`
+and `0xfff0000000000000` for `f64`. A NaN has all exponent bits set and a
+nonzero fraction.
+Serializing a JavaScript number directly loses the sign of zero and turns
+infinities and NaNs into `null`.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between

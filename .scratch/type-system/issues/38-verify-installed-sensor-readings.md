@@ -6,7 +6,7 @@
 
 **Blocked by:** 30: Prove a rounded f32 threshold
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The installed compiler proves and runs the binary32 policy on independent threshold vectors.
-- [ ] Removing the finite guard fails under the original review. Unsupported operations identify their source and block required proof.
+- [x] The installed compiler proves and runs the binary32 policy on independent threshold vectors.
+- [x] Removing the finite guard fails under the original review. Unsupported operations identify their source and block required proof.

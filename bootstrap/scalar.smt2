@@ -78,6 +78,13 @@
 (define-fun b8509 ((x R) (y R)) R (pred (distinct (val x) (val y)) (both x y) (facts x y)))
 (define-fun b60 ((x R) (y R)) R (pred (< (val x) (val y)) (both x y) (facts x y)))
 (define-fun b62 ((x R) (y R)) R (pred (> (val x) (val y)) (both x y) (facts x y)))
+(define-fun reading ((x R)) Float32 ((_ to_fp 8 24) ((_ int2bv 32) (val x))))
+(define-fun b266 ((x R)) R
+  (pred (not (or (fp.isInfinite (reading x)) (fp.isNaN (reading x)))) (safe x) (given x)))
+(define-fun b267 ((x R) (y R)) R
+  (let ((s (fp.add RNE (reading x) (reading y))))
+    (mk (bv2int (ite (fp.isNaN s) #x7fc00000 (fp.to_ieee_bv s))) (both x y) true true (facts x y))))
+(define-fun b268 ((x R) (y R)) R (pred (fp.gt (reading x) (reading y)) (both x y) (facts x y)))
 (define-fun b15421 ((x R) (y R)) R (pred (<= (val x) (val y)) (both x y) (facts x y)))
 (define-fun b15933 ((x R) (y R)) R (pred (>= (val x) (val y)) (both x y) (facts x y)))
 (define-fun checked ((m Int) (v Int) (ok Bool) (assumptions Bool)) R

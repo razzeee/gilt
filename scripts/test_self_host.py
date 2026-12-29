@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import platform
+import select
 from pathlib import Path
 import shutil
 import signal
@@ -207,7 +208,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1300,6 +1301,177 @@ process.on('beforeExit', () => {
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
+    def test_installed_editor(self):
+        uri = self.work.as_uri() + "/café📦.gilt"
+        incomplete = '// café 📦 "text"\nfn answer() -> u8 {'
+        repaired = incomplete + " 42 }"
+
+        def session(broken, encoding=None):
+            wire_uri = json.dumps(uri, ensure_ascii=encoding is not None)
+            alternate_uri = json.dumps(uri, ensure_ascii=encoding is None).replace("/", r"\/")
+            with subprocess.Popen([self.tool, "lsp"], cwd=self.work, env={"PATH": ""},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0) as server:
+                def send(method, params=None, request=None, *, escape_uri=False):
+                    message = dict(jsonrpc="2.0", method=method, params=params)
+                    if request is not None:
+                        message["id"] = request
+                    body = json.dumps(message, ensure_ascii=encoding is not None)
+                    if broken:
+                        if '"range"' in body:
+                            body = body.replace('"range"', r'"r\u0061nge"')
+                        else:
+                            body = body.replace('"method"', r'"meth\u006Fd"')
+                            body = body.replace('"textDocument/', r'"textDocument\/')
+                            body = body.replace('"version"', r'"v\u0065rsion"')
+                            body = body.replace('"utf-16"', r'"utf-\u00316"')
+                    if escape_uri:
+                        body = body.replace(wire_uri, alternate_uri)
+                    body = body.encode()
+                    header = f"Content-Length: {len(body)}\r\n\r\n".encode()
+                    for part in (header[:4], header[4:-1], header[-1:], body[:7], body[7:]):
+                        server.stdin.write(part)
+
+                def receive(*, escaped_uri=False):
+                    def read(n):
+                        data = bytearray()
+                        while len(data) < n:
+                            self.assertTrue(select.select([server.stdout], [], [], 5)[0],
+                                            "language server did not reply")
+                            chunk = server.stdout.read(n - len(data))
+                            self.assertTrue(chunk, "language server closed stdout")
+                            data.extend(chunk)
+                        return data
+
+                    header = bytearray()
+                    while not header.endswith(b"\r\n\r\n"):
+                        header.extend(read(1))
+                    self.assertTrue(header.startswith(b"Content-Length: "))
+                    body = read(int(header.split(b":")[1]))
+                    if escaped_uri:
+                        self.assertIn(alternate_uri.encode(), body)
+                    reply = json.loads(body)
+                    self.assertEqual(reply["jsonrpc"], "2.0")
+                    return reply
+
+                try:
+                    capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
+                    if encoding == "utf-16":
+                        capabilities["general"]["positionEncodings"].append("utf-8")
+                    send("initialize", {"capabilities": capabilities}, "one")
+                    reply = receive()
+                    self.assertEqual(reply["id"], "one")
+                    self.assertEqual(reply["result"]["serverInfo"]["name"], "gilt")
+                    caps = reply["result"]["capabilities"]
+                    self.assertEqual(caps["positionEncoding"], encoding or "utf-16")
+                    self.assertEqual(caps["textDocumentSync"], {"openClose": True, "change": 1})
+                    send("initialized", {})
+                    document = dict(uri=uri, version=-2147483648 if broken else 2, languageId="gilt",
+                                    text=incomplete if broken else repaired)
+                    send("textDocument/didOpen", {"textDocument": document})
+                    if broken:
+                        failure = receive()
+                        self.assertEqual(failure["method"], "textDocument/publishDiagnostics")
+                        params = failure["params"]
+                        self.assertEqual((params["uri"], params["version"]), (uri, -2147483648))
+                        error, = params["diagnostics"]
+                        self.assertEqual(error["code"], "syntax")
+                        point = {"line": 1, "character": 19}
+                        self.assertEqual(error["range"], {"start": point, "end": point})
+                        self.assertEqual(error["message"], "expected expression")
+                        end = len(incomplete.encode())
+                        self.assertEqual(error["data"], dict(start=end, end=end, code="syntax",
+                                                             message="expected expression"))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -1},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                        self.assertEqual(receive()["params"], dict(uri=uri, version=-1, diagnostics=[]))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -2},
+                            "contentChanges": [{"text": incomplete}],
+                        })
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": 2},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                    clean = receive()
+                    self.assertEqual(clean["method"], "textDocument/publishDiagnostics")
+                    self.assertEqual(clean["params"], dict(uri=uri, version=2, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": incomplete}],
+                    }, escape_uri=True)
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}}, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"], dict(uri=uri, diagnostics=[]))
+                    document.update(version=1, text="fn wide(x: u64) -> u64 { missing }")
+                    send("textDocument/didOpen", {"textDocument": document})
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["code"], "name")
+                    self.assertEqual(error["data"]["message"], "unknown variable `missing`")
+                    self.assertIn("Help:", error["message"])
+                    prefix = '"café📦" '
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": prefix + "@"}],
+                    })
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["message"], "unexpected character")
+                    column = {"utf-16": len(prefix) + 1, "utf-8": len(prefix.encode()),
+                              "utf-32": len(prefix)}[encoding or "utf-16"]
+                    self.assertEqual(error["range"], {
+                        "start": {"line": 0, "character": column},
+                        "end": {"line": 0, "character": column + 1},
+                    })
+                    point = {"line": 0, "character": 0}
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 4},
+                        "contentChanges": [{"range": {"start": point, "end": point}, "text": repaired}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 3},
+                        "contentChanges": [{"text": "fn answer() -> u8 { true }"}],
+                    })
+                    params = receive()["params"]
+                    self.assertEqual(params["version"], 3)
+                    error, = params["diagnostics"]
+                    self.assertEqual(error["code"], "type")
+                    self.assertEqual(error["message"], "expression does not match its required type")
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483647},
+                        "contentChanges": [{"text": repaired}],
+                    }, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"],
+                                     dict(uri=uri, version=2147483647, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483646},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("shutdown", request=0)
+                    self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}})
+                    send("initialize", {}, "late")
+                    rejected = receive()
+                    self.assertEqual(rejected["id"], "late")
+                    self.assertEqual(rejected["error"]["code"], -32600)
+                    send("exit")
+                    self.assertEqual(server.wait(timeout=5), 0)
+                    self.assertTrue(select.select([server.stdout], [], [], 2)[0])
+                    self.assertEqual(server.stdout.read(1), b"")
+                    return clean
+                finally:
+                    if server.poll() is None:
+                        server.kill()
+
+        self.assertEqual(session(True), session(False))
+        self.assertEqual(session(True, "utf-8"), session(False, "utf-8"))
+        self.assertEqual(session(True, "utf-16"), session(False, "utf-16"))
+        self.assertEqual(session(True, "utf-32"), session(False, "utf-32"))
+
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
                      *targets, "--out", self.out, cwd=self.work, **kwargs)
@@ -1420,6 +1592,94 @@ process.on('beforeExit', () => {
         inputs = error["counterexample"]
         self.assertLessEqual(len(inputs["s"].encode()), 32)
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
+
+    def test_installed_rounded_threshold(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        report = json.loads(run(*prove, check=True).stdout)
+        function, = report["functions"]
+        self.assertEqual((function["non_vacuity"], function["counterexample_query"]), ("sat", "unsat"))
+        run(*prove, "--modular", check=True)
+        self.build(("--target", "native"), check=True)
+        vectors = [
+            (0x4B7FFFFF, 0), (0x4B800000, 0), (0x4B800001, 1),
+            (0x7F7FFFFF, 1), (0x7F800000, 0), (0xFF800000, 0),
+            (0x7FC00001, 0), (0xFFC00001, 0), (0x80000000, 0), (1, 0),
+        ]
+        records = "".join(f"0 {bits}\n" for bits, _ in vectors)
+        result = run(self.out / "program", input=records, check=True)
+        self.assertEqual(result.stdout, "".join(f"{expected}\n" for _, expected in vectors))
+        broken = reviewed.replace("x.is_finite && x +", "x +")
+        self.source.write_text(broken)
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error, = report["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x7f800000"}})
+        clause = "result == (x.is_finite && x > 16777216.0)"
+        self.assertEqual(broken[error["start"]:error["end"]], clause)
+        human = run(*prove[:-1])
+        self.assertIn("x=f32:0x7f800000", human.stderr)
+        self.source.write_text(reviewed.replace("x + 1.0", "x + 2.0"))
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x4b800000"}})
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_installed_decreases_requires_unsigned_integer(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases x; "
+                  "{if n>0 && x>1.0 {down(n-1,1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = source.index("x;")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+1, "x"))
+        self.assertIn("decreases needs an unsigned integer parameter", error["message"])
+        native = ("--target", "native")
+        failed = self.build(native)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("decreases needs an unsigned integer parameter", failed.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_installed_unsigned_measure_with_f32_argument(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases n; "
+                  "{if n>0 {down(n-1,x+1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        self.build(("--target", "native"), check=True)
+        result = run(self.out / "program", input="0 3 0\n", check=True)
+        self.assertEqual(result.stdout, "0\n")
+
+    def test_installed_rounded_threshold_unsupported(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        candidate = "// °C\n" + reviewed.replace("x + 1.0", "x % 1.0")
+        self.source.write_text(candidate)
+        result = run(self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = candidate.encode().index(b"x % 1.0")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+7, "x % 1.0"))
+        self.assertIn("unsupported f32", error["message"])
+        self.assertNotEqual(self.build(("--target", "native")).returncode, 0)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        targets = [("--target", "web"), ("--backend", "direct")]
+        if not MISSING:
+            targets.append(("--target", "wasm"))
+        for flags in targets:
+            result = self.build(flags)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("f32", result.stderr)
+            self.assertFalse(self.out.exists())
 
     def test_installed_label_guard_replay(self):
         reviewed = (ROOT / "tests/fixtures/label-guard.gilt").read_text()

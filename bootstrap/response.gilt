@@ -361,13 +361,31 @@ program {
                         let negative = arguments && i+4 < end && byte(i) == 40 && byte(i+1) == 45 && byte(i+2) == 32 && byte(end-1) == 41;
                         if negative { emit(45); i = i+3; end = end-1; }
                         assert(replay || (i < end && (i+1 == end || byte(i) != 48)));
+                        let float = arguments == 0 && names[name] == 64;
                         if arguments == 0 {
                             data[used] = 32; used = used+1;
+                            if float { name = name+1; }
                             while name < size && names[name] != 32 {
                                 data[used] = names[name]; used = used+1; name = name+1;
                             }
                             name = name+1;
                             data[used] = 61; used = used+1;
+                        }
+                        if float {
+                            let bits = 0;
+                            while i < end {
+                                assert(byte(i) >= 48 && byte(i) <= 57);
+                                bits = bits*10+(byte(i)-48);
+                                assert(bits <= 4294967295);
+                                i = i+1;
+                            }
+                            data[used] = 64;
+                            used = used+9;
+                            let j = 1;
+                            while j <= 8 {
+                                data[used-j] = 48+bits%16+39*(bits%16 >= 10);
+                                bits = bits/16; j = j+1;
+                            }
                         }
                         while i < end {
                             let c = byte(i);
@@ -597,6 +615,7 @@ program {
         }
         while field {
             let i = start[field];
+            let float = 0;
             let limit = size;
             if field < 6 { limit = start[field+1]; }
             if human == 0 && (field != 4 || i < limit) { emit(34); }
@@ -617,9 +636,19 @@ program {
             }
             while i < limit {
                 let c = text[i];
+                if field == 4 && c == 61 && i+1 < limit && text[i+1] == 64 {
+                    if human { write("=f32:0x"); } else {
+                        emit(34); write(":{"); emit(34); write("type"); emit(34); emit(58);
+                        emit(34); write("f32"); emit(34); emit(44); emit(34); write("bits"); emit(34);
+                        emit(58); emit(34); write("0x");
+                        float = 1;
+                    }
+                    i = i+2; c = text[i];
+                }
                 if field == 4 && c == 58 { c = 32; } else {
                     if field == 4 && human == 0 && (c == 61 || c == 32) {
                         emit(34);
+                        if float { emit(125); float = 0; }
                         if c == 61 { emit(58); } else { emit(44); }
                         c = 34;
                     } else {
@@ -646,6 +675,7 @@ program {
                 if replayed || insufficient || incomplete { write("; callers blocked"); }
             }
             if human == 0 && (field != 4 || i != start[field]) { emit(34); }
+            if float { emit(125); }
             if field == 5 {
                 if human { write(": "); } else { emit(44); emit(34); write("message"); emit(34); emit(58); }
                 field = 1;
