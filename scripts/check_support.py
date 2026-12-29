@@ -10,7 +10,8 @@ import tempfile
 from compare_installed import CHECKS, TARGETS, observe
 
 
-INSTALLED = {"native exe c", "native exe direct", "web module javascript", "wasm module c"}
+INSTALLED = {"native exe c", "native exe direct", "native object direct",
+             "web module javascript", "wasm module c"}
 UNSUPPORTED = {"native module", "web exe", "wasm exe"}
 EXES = ("native exe c", "linux-arm64 exe direct", "macos-arm64 exe direct",
         "macos-x86_64 exe direct", "windows-x86_64 exe direct", "windows-arm64 exe direct")
@@ -28,6 +29,7 @@ INSTALLED_ALL = {
     "all": ("native exe c", "web module javascript", "wasm module c"),
     "all --emit exe": ("native exe c",),
     "all --emit module": ("web module javascript", "wasm module c"),
+    "all --emit object": ("native object direct",),
 }
 RUNTIME_ABI = {
     "web module javascript": ("gilt-js-v2", "program.mjs"),
@@ -39,6 +41,7 @@ ABI = {
     "native object direct": ("x86_64-linux-sysv-gilt-v1", "program.o"),
     "native staticlib direct": ("x86_64-linux-sysv-gilt-v1", "libprogram.a"),
     "native sharedlib direct": ("x86_64-linux-sysv-gilt-v1", "libprogram.so"),
+    "native sharedlib llvm": ("x86_64-linux-sysv-gilt-v1", "libprogram.so"),
     "native sharedlib c": ("x86_64-linux-sysv-gilt-c-v1", "libprogram.so"),
     "linux-arm64 exe direct": ("aarch64-linux", "program"),
     "linux-arm64 object direct": ("aarch64-linux-aapcs64-gilt-v1", "program.o"),
@@ -79,11 +82,12 @@ def advertised(compiler, listing):
     return routes
 
 
-def requires_validation(compiler, route, runtime):
-    return compiler == "production" and route == "native exe direct" and not runtime
+def requires_validation(compiler, route, runtime, scalar):
+    return (compiler == "production" and route == "native exe direct"
+            and not runtime and scalar == "u8")
 
 
-def evidence(compiler, route, report, runtime=False, combined=False):
+def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"):
     target, _, backend = route.split()
     if route in ("native exe c", "native exe llvm"):
         cc = os.environ.get("CC", "gcc") if compiler == "installed" else "gcc"
@@ -97,7 +101,7 @@ def evidence(compiler, route, report, runtime=False, combined=False):
     if combined and target not in ("native", "web", "wasm"):
         path = f"{target}/{path}"
     proof = (report["source_proof"] or {}).get("status", "not-run")
-    validate = requires_validation(compiler, route, runtime)
+    validate = requires_validation(compiler, route, runtime, scalar)
     if proof != ("not-run" if runtime else "passed") or report["executables_validated"] is not validate:
         raise ValueError("unexpected source proof or validation")
     expected = dict(target=target, backend=backend, abi=abi, execution="not-run",
@@ -108,7 +112,10 @@ def evidence(compiler, route, report, runtime=False, combined=False):
         if report["certificate_replay"] != "not-run":
             raise ValueError("unexpected certificate_replay")
         expected["certificate_replay"] = "not-run"
-    if path not in [item["path"] for item in report["artifacts"]]:
+    paths = [item["path"] for item in report["artifacts"]]
+    if route in ("native sharedlib llvm", "native object direct") and sorted(paths) != sorted([path, "program.h"]):
+        raise ValueError(f"expected {path} and program.h, got {paths}")
+    if path not in paths:
         raise ValueError(f"missing {path}")
     for item in report["artifacts"]:
         for field, value in expected.items():
@@ -134,14 +141,17 @@ def run(work, *argv, data=""):
 
 
 def type_rejection(compiler, status, scalar, error):
-    start = len("fn identity(x: ")
-    if (error["start"], error["end"]) != (start, start + len(scalar)):
+    expression = "result == x"
+    start = IDENTITY.replace("u8", scalar).index(expression)
+    if scalar != "string" or (error["start"], error["end"]) != (start, start + len(expression)):
         return False
     if compiler == "production":
-        return (scalar == "string" and status == 1 and error.get("code") == "unsupported"
-                and error["message"] == f"symbolic verification does not support `{scalar}`")
-    return (status == 2 and "code" not in error and error["message"] == "invalid parameter type"
-            and error["expression"] == scalar)
+        return (status == 1 and error.get("code") == "unsupported"
+                and error["message"] == "symbolic verification supports string lengths and bounds, "
+                "but not string content comparisons")
+    return (status == 2 and "code" not in error
+            and error["message"] == "unsupported string content reasoning"
+            and error["expression"] == expression)
 
 
 def source_cases(compiler, tool):
@@ -151,10 +161,9 @@ def source_cases(compiler, tool):
         yield case(compiler, command, "u8", outcome, **result)
     for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
                    "f32", "f64", "string"):
-        supported = scalar in ("bool", "u8", "u64", "f32", "f64") or (
-            compiler == "production" and scalar in ("u16", "u32", "i8", "i16", "i32", "i64"))
+        supported = scalar != "string"
         source = IDENTITY.replace("u8", scalar)
-        if supported and scalar in ("f32", "f64"):
+        if scalar in ("f32", "f64"):
             fixture = "threshold.gilt" if scalar == "f32" else "threshold64.gilt"
             source = (Path(__file__).resolve().parents[1] / "tests/fixtures" / fixture).read_text()
         with tempfile.TemporaryDirectory() as work:
@@ -204,11 +213,16 @@ def snapshot(root):
 
 def inputs(root, scalar="u8", guarded=False):
     source = IDENTITY.replace("u8", scalar)
+    ensures = "(result == x)"
+    if scalar == "Option<u8>":
+        ensures = ("match x { None => match result { None => true, Some(v) => false }, "
+                   "Some(n) => match result { None => false, Some(v) => (n == v) } }")
+        source = source.replace("result == x", ensures)
     if guarded:
         source = source.replace("ensures", "requires x < 10; ensures")
     (root / "probe.gilt").write_text(source)
     contract = {"parameters": [["x", scalar]], "returns": scalar,
-                "requires": ["(x < 10)"] if guarded else [], "ensures": ["(result == x)"]}
+                "requires": ["(x < 10)"] if guarded else [], "ensures": [ensures]}
     (root / "base.json").write_text(json.dumps({
         "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
         "functions": {"identity": contract}}))
@@ -236,13 +250,22 @@ def rejected(compiler, tool, flags, reason, scalar="u8", guarded=False, out="can
         matches = result.returncode == 2 and reason in result.stderr
         if guarded:
             matches &= "targets: web,wasm" in result.stderr
-        if scalar == "u16":
+        proof = "unreported" if guarded else "not-run"
+        validation = "not-run"
+        if "--require-translation-validation" in flags and scalar == "u16":
+            report = json.loads(result.stdout)
+            artifact, = report["artifacts"]
+            proof = report["source_proof"]["status"]
+            validation = artifact["translation_validation"]
+            matches = (result.returncode == 1 and proof == "passed" and validation == "unsupported"
+                       and artifact["inputs_checked"] == 0 and artifact["reason"] == reason)
+        elif scalar == "u16":
             error = json.loads(result.stdout)["diagnostics"][0]
             matches = (result.returncode == 1 and error["code"] == "unsupported"
                        and reason in error["message"] and (error["start"], error["end"]) == (15, 18))
         return case(compiler, command, scalar, "rejected", exit=result.returncode,
                     dialect="runtime" if runtime else "pure",
-                    source_proof="unreported" if guarded else "not-run",
+                    source_proof=proof, translation_validation=validation,
                     target=re.findall(r"--target (\S+)", flags), reason=reason,
                     stdout=result.stdout, stderr=result.stderr, unchanged=unchanged,
                     matches=matches and unchanged)
@@ -266,6 +289,30 @@ def execute(out, route, runtime, scalar, compiler):
     if route.startswith("native exe"):
         result = run(out, "./program", data="" if runtime else f"0 {minimum}\n0 {maximum}\n")
         expected = "73\n" if runtime else f"{minimum}\n{maximum}\n"
+    elif route in ("native sharedlib llvm", "native object direct"):
+        if route == "native sharedlib llvm":
+            body = """
+    if (gilt_abi_version() != 1) return 1;
+    for (int i = -1; i < 256; ++i) {
+        gilt_tagged_v1 input = {i >= 0, {0}, i < 0 ? 0 : i};
+        gilt_tagged_v1 output = {2, {0}, 256};
+        if (gilt_v1_identity(input, &output) || memcmp(&input, &output, sizeof input)) return 2;
+    }
+"""
+        else:
+            body = """
+    for (int i = 0; i < 256; ++i) {
+        uint8_t output = 255 - i;
+        if (gilt_v1_identity(i, &output) || output != i) return 1;
+    }
+"""
+        client = '#include "program.h"\n#include <string.h>\nint main(void) {\n' + body + "}\n"
+        result = run(out, "gcc", "-std=c11", "-Werror", "-x", "c", "-", "-x", "none",
+                     "./" + ABI[route][1], "-o", "client", data=client)
+        if result.returncode:
+            raise ValueError(result.stderr)
+        result = run(out, "./client")
+        expected = ""
     elif route == "native sharedlib c" and not runtime:
         result = run(out, sys.executable, "-c", f"""
 import ctypes as c
@@ -302,7 +349,7 @@ for value in (0, 255):
         result = run(out, "node", "-e",
                      "const bytes=require('fs').readFileSync('program.wasm');"
                      "const {identity}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;"
-                     "if(identity(0)!==0 || identity(255)!==255) process.exit(1)")
+                     f"if(identity(0)!==0 || identity({maximum})!=={maximum}) process.exit(1)")
         expected = ""
     else:
         return "not-run"
@@ -310,6 +357,8 @@ for value in (0, 255):
 
 
 def publish(compiler, tool, route, runtime=False, scalar="u8"):
+    if route == "native sharedlib llvm":
+        scalar = "Option<u8>"
     if route in ALL:
         command = f"{BUILD} --target {route} --out release"
         outputs = INSTALLED_ALL[route] if compiler == "installed" else ALL[route]
@@ -323,7 +372,7 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
     else:
         flags, resolved = build_flags(route)
         outputs = (resolved,)
-        if requires_validation(compiler, resolved, runtime):
+        if requires_validation(compiler, resolved, runtime, scalar):
             flags += " --require-translation-validation"
         command = f"{BUILD} {flags} --out release"
     row = case(compiler, command, scalar, "published",
@@ -350,7 +399,7 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
                 target = resolved.split()[0]
                 group = [a for a in artifacts if a["target"] == target]
                 checked = evidence(compiler, resolved, dict(report, artifacts=group),
-                                   runtime, route in ALL)
+                                   runtime, route in ALL, scalar)
                 if not (out / checked["path"]).stat().st_size:
                     raise ValueError(f"empty artifact: {checked['path']}")
                 checked["execution"] = execute(out, resolved, runtime, scalar, compiler)
@@ -389,7 +438,9 @@ def matrix(compiler, tool):
         if compiler == "production":
             yield from publish(compiler, tool, emit, runtime=True)
         else:
-            yield rejected(compiler, tool, f"--emit {emit}", "expected --out OUTPUT", runtime=True)
+            yield rejected(compiler, tool, f"--emit {emit}",
+                           "expected runtime SOURCE [--verify [--baseline FILE]] "
+                           "[--backend c|direct] [--out OUTPUT]", runtime=True)
     mixed = "--target web --target wasm"
     if compiler == "production":
         for scalar in ("u16", "u32", "u64", "i8", "i16", "i32", "i64"):
@@ -397,10 +448,13 @@ def matrix(compiler, tool):
                 yield from publish(compiler, tool, route, scalar=scalar)
         for scalar in ("u16", "u32", "u64", "i8", "i16", "i32", "i64"):
             yield from publish(compiler, tool, "web module javascript", scalar=scalar)
-        for flags in ("--target wasm", "--target native --target web",
-                      "--target native --backend llvm", "--target native --backend direct"):
-            yield rejected(compiler, tool, flags,
-                           "code generation does not support `u16`", scalar="u16")
+        for route in ("wasm module wasm", "native exe llvm", "native exe direct"):
+            yield from publish(compiler, tool, route, scalar="u16")
+        yield rejected(compiler, tool, "--target native --target web",
+                       "code generation does not support `u16`", scalar="u16")
+        yield rejected(compiler, tool, "--target native --backend direct --require-translation-validation",
+                       "expected one function with one u8 or 1 to 16 u64 arguments "
+                       "and a matching integer or bool result", scalar="u16")
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
         conflict = "build output must be a new directory"
     else:

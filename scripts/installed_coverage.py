@@ -117,6 +117,8 @@ def check_for(group, entry, task):
     if group == "rejections" or entry.startswith("reject "):
         return f"{task} Require a nonzero exit, the reviewed diagnostic and no new or overwritten output."
     if group == "targets":
+        if entry == "native sharedlib llvm":
+            return "Link an Option<u8> identity client. Check None and all 256 Some payloads."
         if entry.startswith("all"):
             return f"Build byte identity for {entry}. Compare the complete artifact list with the pinned target matrix."
         if "lib" in entry or "object" in entry:
@@ -295,7 +297,7 @@ def follow_up():
         project(task, f"--cli-version 2 {name} [PATH]", options)
 
     targets = {"linux-x86_64 alias native", "native exe c", "native exe llvm", "native sharedlib c",
-               "windows-x86_64 sharedlib llvm", "macos-arm64 sharedlib llvm",
+               "native sharedlib llvm", "windows-x86_64 sharedlib llvm", "macos-arm64 sharedlib llvm",
                "web module javascript", "wasm module wasm", "all"}
     for emit in ("exe", "module", "object", "staticlib", "sharedlib"):
         targets.add(f"all --emit {emit}")
