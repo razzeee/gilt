@@ -44,6 +44,15 @@ fn expression(
     names: &BTreeMap<String, String>,
 ) -> Result<String, String> {
     Ok(match &expr.kind {
+        Kind::Field(input, field) if input.ty.is_some_and(Type::is_float) => {
+            let test = match field.name.as_str() {
+                "is_finite" => "isfinite",
+                "is_infinite" => "isinf",
+                "is_nan" => "isnan",
+                _ => return Err("unsupported native floating-point classification".into()),
+            };
+            format!("(!!{test}({}))", expression(input, program, names)?)
+        }
         Kind::Field(input, field) if input.ty == Some(Type::String) => {
             let value = expression(input, program, names)?;
             match field.name.as_str() {
@@ -88,11 +97,18 @@ fn expression(
             )
         }
         Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
+        Kind::Neg(a) if expr.ty.is_some_and(Type::is_float) => {
+            format!("(-{})", expression(a, program, names)?)
+        }
         Kind::Neg(a) => checked(
             expr.ty.unwrap(),
             format!("-(__int128){}", expression(a, program, names)?),
         ),
-        Kind::Decimal(..) => return Err("unsupported floating-point literal".into()),
+        Kind::Decimal(_, bits) => match expr.ty {
+            Some(Type::F32) => format!("from_f32(UINT32_C({bits}))"),
+            Some(Type::F64) => format!("from_f64(UINT64_C({bits}))"),
+            _ => return Err("untyped floating-point literal".into()),
+        },
         Kind::String(text) => {
             let bytes: String = text.bytes().map(|b| format!("\\x{b:02x}")).collect();
             format!(
@@ -106,6 +122,14 @@ fn expression(
             expression(start, program, names)?,
             expression(count, program, names)?
         ),
+        Kind::Convert(ty, _, operand)
+            if ty.is_float() || operand.ty.is_some_and(Type::is_float) =>
+        {
+            let source = operand.ty.ok_or("untyped native conversion")?;
+            return Err(format!(
+                "unsupported native conversion from `{source}` to `{ty}`"
+            ));
+        }
         Kind::Convert(ty, _, operand) => checked(*ty, expression(operand, program, names)?),
         Kind::If(c, a, b) => format!(
             "({} ? {} : {})",
@@ -139,7 +163,12 @@ fn expression(
                 }
             } else if let Some(arithmetic_op) = Arithmetic::parse(op) {
                 let ty = expr.ty.ok_or("untyped native arithmetic")?;
-                if ty.is_signed() {
+                if ty.is_float() {
+                    if op == "%" {
+                        return Err("unsupported native floating-point remainder".into());
+                    }
+                    format!("({left} {op} {right})")
+                } else if ty.is_signed() {
                     let right = if matches!(op.as_str(), "/" | "%") {
                         format!("divisor({right})")
                     } else {
@@ -159,7 +188,11 @@ fn expression(
 }
 
 fn c_type(t: Type) -> &'static str {
-    if t == Type::String {
+    if t == Type::F32 {
+        "float"
+    } else if t == Type::F64 {
+        "double"
+    } else if t == Type::String {
         "gilt_utf8"
     } else if t.cases().is_some() {
         "Tagged"
@@ -211,7 +244,7 @@ pub(crate) fn check_integers(program: &Program, operation: &str) -> Result<(), c
 }
 
 pub(crate) fn check_library(program: &Program, operation: &str) -> Result<(), crate::Diagnostic> {
-    program.check_integer_sites(
+    program.check_integer_widths(
         operation,
         &[Type::U16, Type::I8, Type::I16, Type::I32, Type::I64],
         true,
@@ -225,6 +258,9 @@ fn functions(program: &Program, mut c: String) -> Result<String, String> {
         .map_err(|d| d.message)?;
     let _emit = profile::span("native.emit");
     c.push_str(include_str!("native_arithmetic.c"));
+    if program.first_f32.is_some() || program.first_f64.is_some() {
+        c.push_str(include_str!("native_float.c"));
+    }
     for (i, f) in program.functions.iter().enumerate() {
         c.push_str(&format!(
             "static {} f{i}({});\n",
@@ -306,6 +342,10 @@ pub fn emit_library(program: &Program) -> Result<(String, String), String> {
         c.push_str(&header);
         c.push_str(include_str!("native_strings.c"));
     }
+    let floats = program.first_f32.is_some() || program.first_f64.is_some();
+    if floats {
+        c.push_str("#include <xmmintrin.h>\n");
+    }
     let mut c = functions(program, c)?;
     for (i, f) in program.functions.iter().enumerate() {
         if f.returns.cases().is_some() || f.params.iter().any(|(_, t)| t.cases().is_some()) {
@@ -323,6 +363,9 @@ pub fn emit_library(program: &Program) -> Result<(String, String), String> {
         }
         let mut signature = format!("int32_t gilt_c_v1_{}(", f.name);
         let mut checks = String::new();
+        if floats {
+            checks.push_str("if((_mm_getcsr() & 0xffc0) != _MM_MASK_MASK) return 1;\n");
+        }
         let mut args = Vec::new();
         for (j, (_, ty)) in f.params.iter().enumerate() {
             signature.push_str(&format!("{} a{j}, ", c_type(*ty)));
@@ -334,7 +377,7 @@ pub fn emit_library(program: &Program) -> Result<(String, String), String> {
             if ty.is_signed() && *ty != Type::I64 {
                 checks.push_str(&format!("if(a{j}<{}) return 1;\n", minimum(Some(*ty))));
             }
-            if !matches!(ty, Type::I64 | Type::U64) {
+            if !ty.is_float() && !matches!(ty, Type::I64 | Type::U64) {
                 checks.push_str(&format!("if(a{j}>{}) return 1;\n", limit(Some(*ty))));
             }
         }
@@ -371,10 +414,21 @@ pub fn emit(program: &Program) -> Result<String, String> {
         ),
     )?;
     c.push_str(include_str!("native_io.c"));
+    if program.first_f32.is_some() || program.first_f64.is_some() {
+        c.push_str(include_str!("native_float_io.c"));
+    }
     c.push_str("int main(void) { __int128 f; while(number(&f,0,UINT64_MAX)) { __int128 result; switch(f) {\n");
     for (i, f) in program.functions.iter().enumerate() {
         c.push_str(&format!("case {i}: {{\n"));
         for (j, (_, ty)) in f.params.iter().enumerate() {
+            if ty.is_float() {
+                let width = if *ty == Type::F32 { 32 } else { 64 };
+                c.push_str(&format!(
+                    "{} a{j}=from_f{width}(read_bits({width}));\n",
+                    c_type(*ty)
+                ));
+                continue;
+            }
             if let Some([(_, a), (_, b)]) = ty.cases() {
                 c.push_str(&format!("Tagged a{j}; if(!number(&a{j}.tag,0,1) || !number(&a{j}.payload,a{j}.tag ? {} : {},a{j}.tag ? {} : {})) return 4;\n",minimum(b),minimum(a),limit(b),limit(a)));
                 continue;
@@ -392,7 +446,10 @@ pub fn emit(program: &Program) -> Result<String, String> {
             .map(|j| format!("a{j}"))
             .collect::<Vec<_>>()
             .join(",");
-        if f.returns.cases().is_some() {
+        if f.returns.is_float() {
+            let width = if f.returns == Type::F32 { 32 } else { 64 };
+            c.push_str(&format!("answer_f{width}(f{i}({args})); continue; }}\n"));
+        } else if f.returns.cases().is_some() {
             c.push_str(&format!("Tagged r=f{i}({args}); putchar_unlocked('0'+r.tag); putchar_unlocked(' '); result=r.payload; break; }}\n"));
         } else {
             c.push_str(&format!("result=f{i}({args}); break; }}\n"));
@@ -483,7 +540,22 @@ fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Res
 fn wire(value: &Value) -> String {
     match value {
         Value::String(_) => unreachable!("strings have no native representation"),
-        Value::F32(_) | Value::F64(_) => unreachable!("floats cannot be exported"),
+        Value::F32(bits) => {
+            let bits = if f32::from_bits(*bits).is_nan() {
+                0x7fc00000
+            } else {
+                *bits
+            };
+            format!(r#"{{"type":"f32","bits":"0x{bits:08x}"}}"#)
+        }
+        Value::F64(bits) => {
+            let bits = if f64::from_bits(*bits).is_nan() {
+                0x7ff8000000000000
+            } else {
+                *bits
+            };
+            format!(r#"{{"type":"f64","bits":"0x{bits:016x}"}}"#)
+        }
         Value::Record(..) => unreachable!("records have no native representation"),
         Value::Bool(v) => u8::from(*v).to_string(),
         Value::Number(n) => n.to_string(),

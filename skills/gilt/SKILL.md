@@ -296,7 +296,8 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 Each operation rounds to binary64 with ties to even. Keep both operands
 at the same precision. Use `gilt prove` to check a contract over all
 binary64 inputs. A failure reports the input bits as 16 hexadecimal
-digits. Exports do not support `f64`.
+digits. The native C runner accepts `{"type":"f64","bits":"0x4340000000000000"}`
+for `9007199254740992.0`. The C shared library uses `double`.
 
 ## Check a single-precision reading
 
@@ -316,8 +317,10 @@ Division by zero can produce infinity or NaN. Guard comparisons with
 Use `gilt prove` for the full input domain. It checks binary32 rounding in
 bodies and contracts. Read the `type` and `bits` fields of a counterexample
 to distinguish the two signs of zero. Compare NaNs by classification.
-Full-domain enumeration, exports and the standalone compiler do not
-support `f32`.
+The native C runner accepts `{"type":"f32","bits":"0x80000000"}` for
+negative zero. Use compact JSON with eight lowercase hex digits for `f32`
+and sixteen for `f64`, including infinities and NaNs. The C shared library
+uses `float` for `f32`. Full-domain enumeration remains unsupported.
 
 ## Run a named record example
 

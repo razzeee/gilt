@@ -411,8 +411,9 @@ Use `gilt samples` for concrete calls. The full input domain exceeds the
 exhaustive limit. `gilt prove` checks binary32 and binary64 operations in bodies and
 contracts, including each rounding step. A counterexample reports the
 input precision and hexadecimal bits. Replay preserves the sign of zero.
-For NaNs, only the classification is guaranteed. Tagged payloads, recursive
-signatures and exports remain unsupported for both precisions.
+For NaNs, only the classification is guaranteed. The [native C runner and
+shared library](native-validation.md#floating-point-calls) support both
+precisions. Tagged payloads and recursive signatures remain unsupported.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between
