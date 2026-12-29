@@ -47,6 +47,52 @@ fn nested_float_conversions_cannot_reach_integer_proofs_or_exports() {
 }
 
 #[test]
+fn induction_cannot_prove_that_float_round_trips_preserve_integer_state() {
+    for (state, float, initial, rounded) in [
+        ("u32", "f32", "16777217", "16777216"),
+        ("i32", "f32", "-16777217", "-16777216"),
+        ("u64", "f64", "9007199254740993", "9007199254740992"),
+        ("i64", "f64", "-9007199254740993", "-9007199254740992"),
+    ] {
+        let source = format!(
+            "fn initial(s: {state}) -> bool {{ s == {initial} }}
+             fn invariant(s: {state}) -> bool {{ s == {initial} }}
+             fn admitted(s: {state}, e: bool) -> bool {{ true }}
+             fn step(s: {state}, e: bool) -> {state} {{ convert<{state}>(convert<{float}>(s)) }}
+             test rounding {{ step({initial}, true) == {rounded} }}"
+        );
+        let examples = gilt::examples(&source);
+        assert_eq!(examples.status, "passed", "{source}: {examples:?}");
+        assert_eq!(examples.tests_passed, 1);
+        let report = gilt::symbolic::induction::prove(&source);
+        assert_eq!(
+            report.initial, "passed",
+            "{source}: {:?}",
+            report.diagnostic
+        );
+        assert_eq!(report.step, "incomplete", "{source}");
+        assert_eq!(report.status, "incomplete");
+        let error = report.diagnostic.unwrap();
+        assert_eq!(error.code, "proof-inconclusive");
+        assert!(error.message.contains("floating-point conversion"));
+    }
+}
+
+#[test]
+fn induction_preserves_exact_integer_round_trips() {
+    for intermediate in ["i16", "u16", "i32", "u32", "i64", "u64"] {
+        let source = format!(
+            "fn initial(s: u8) -> bool {{ s == 255 }}
+             fn invariant(s: u8) -> bool {{ s == 255 }}
+             fn admitted(s: u8, e: bool) -> bool {{ true }}
+             fn step(s: u8, e: bool) -> u8 {{ convert<u8>(convert<{intermediate}>(s)) }}"
+        );
+        let report = gilt::symbolic::induction::prove(&source);
+        assert_eq!(report.status, "passed", "{source}: {:?}", report.diagnostic);
+    }
+}
+
+#[test]
 fn proofs_reject_float_operands_in_contract_conversions() {
     let source = "fn reading(x: f32) -> bool ensures result == (convert<i8>(x) == 0); { false }";
     let proof = gilt::symbolic::prove(source, None, "unused");
