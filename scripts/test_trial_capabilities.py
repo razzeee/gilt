@@ -12,6 +12,36 @@ class TrialCapabilities(unittest.TestCase):
         trial.check(self.inventory)
         trial.check_guide(self.inventory, trial.GUIDE.read_text())
 
+    def test_regeneration_cannot_change_trial_constraints(self):
+        for section, key, wrong in (
+            ("exhaustive", "types", [*self.inventory["exhaustive"]["types"], "u64"]),
+            ("exhaustive", "inputs_before_preconditions", 65537),
+            ("timeout_ms", "minimum", -1),
+            ("timeout_ms", "maximum", 60001),
+            ("timeout_ms", "default", 0),
+            ("diagnostics", "proof-incomplete", "The proof succeeded."),
+            ("budgets", "GILT_TOKEN_BYTES", "Unlimited."),
+            ("build_options", "--optimize", ["yes"]),
+        ):
+            with self.subTest(section=section, key=key):
+                data = json.loads(trial.INVENTORY.read_text())
+                data[section][key] = wrong
+                trial.check_guide(data, trial.render_guide(data))
+                with self.assertRaisesRegex(ValueError, key):
+                    trial.check(data)
+
+    def test_host_requirements_cannot_be_removed(self):
+        self.inventory["host"] = "Any operating system."
+        with self.assertRaisesRegex(ValueError, "host"):
+            trial.check(self.inventory)
+
+    def test_build_checks_cannot_swap_timeout_flags(self):
+        replay = self.inventory["build_checks"]["--require-replay FILE"]
+        translation = self.inventory["build_checks"]["--require-translation-validation"]
+        replay["timeout"], translation["timeout"] = translation["timeout"], replay["timeout"]
+        with self.assertRaisesRegex(ValueError, "timeout"):
+            trial.check(self.inventory)
+
     def test_regenerated_guide_cannot_strengthen_existing_scopes(self):
         for section, request, claim in (
             ("operations", "verify [PATH]", "modular proof"),
@@ -70,6 +100,27 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "replay timeout"):
             trial.check(self.inventory)
 
+    def test_hash_failures_depend_on_the_phase_and_cause(self):
+        for request, status, exit_status, code in (
+            ("prove inline missing sha256sum", "incomplete", 2, "missing-dependency"),
+            ("prove inline hash error or timeout", "incomplete", 2, "incomplete"),
+            ("replay missing sha256sum", "incomplete", 1, "missing-dependency"),
+            ("replay hash error before deadline", "failed", 1, None),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                row = data["outcomes"].get(request)
+                self.assertIsNotNone(row)
+                self.assertEqual((row["status"], row["exit"], row.get("code")), (status, exit_status, code))
+                if request.startswith("replay"):
+                    self.assertEqual(row["certificate_replay"], "failed")
+                    row["certificate_replay"] = "passed"
+                else:
+                    row["code"] = "proof-inconclusive"
+                trial.check_guide(data, trial.render_guide(data))
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
     def test_version_timeout_precedes_inline_solver_checks(self):
         timeout = self.inventory["outcomes"]["prove Z3 version timeout"]
         self.assertEqual(timeout, {"status": "incomplete", "exit": 2, "code": "proof-incomplete"})
@@ -88,6 +139,9 @@ class TrialCapabilities(unittest.TestCase):
             ("build missing C compiler or Node.js", "status", "failed"),
             ("unsupported replay function", "status", "failed"),
             ("replay timeout", "status", "failed"),
+            ("replay missing sha256sum", "exit", True),
+            ("replay missing sha256sum", "code", "proof-incomplete"),
+            ("replay hash error before deadline", "code", "missing-dependency"),
             ("string content reasoning", "status", "incomplete"),
             ("prove modular timeout or unknown", "code", "proof-inconclusive"),
             ("prove missing Z3", "status", "invalid"),

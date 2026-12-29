@@ -59,9 +59,10 @@ Where to find a JSON diagnostic code:
   failures and standalone `obligation` replay failures.
 - For a build, read `source_proof.diagnostics[].code` for source proof
   errors and `replay.code` for replay errors. An unsupported replay function
-  sets `status` and `replay.status` to `invalid`. A replay timeout sets both
-  to `incomplete`. Both exit 1. The separate `certificate_replay` field
-  reports `failed` in either case.
+  sets `status` and `replay.status` to `invalid`. A replay timeout or missing
+  `sha256sum` during replay sets both to `incomplete`. If the hash command
+  fails or times out before the replay deadline, both report `failed` without
+  a code. All these cases exit 1 and set `certificate_replay` to `failed`.
 - For projects, read `results[].code` next to `detail` or
   `results[].diagnostic.code` for a nested diagnostic. In a JSONL diagnostic
   event, read `result.diagnostic.code`.
@@ -287,20 +288,62 @@ def check_unsupported(data):
         exact(code, data["unsupported"][code], requests)
 
 
+def check_constraints(data):
+    host = ("GNU/Linux x86-64, glibc 2.36 or later, /proc/self/exe and /proc/self/fd. "
+            "Solver and hash timeouts need pidfd_open.")
+    if data["host"] != host:
+        raise ValueError(f"expected host: {host}")
+    constraints = {
+        "exhaustive": {
+            "types": ["bool", "u8", "i8", "u16", "i16"],
+            "inputs_before_preconditions": 65536,
+        },
+        "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},
+        "budgets": {
+            "GILT_TOKEN_BYTES": "Positive byte limit for token text.",
+            "GILT_ARITHMETIC_WORDS": "Positive word limit for mathematical integers during example execution.",
+        },
+        "diagnostics": {
+            "missing-dependency": "Install the required tool or configure its path before retrying.",
+            "proof-incomplete": "The Z3 version check, replay or translation validation timed out.",
+            "proof-inconclusive": (
+                "An inline timeout or unknown answer leaves the proof incomplete. "
+                "Project proofs also use this code for undecided obligations."
+            ),
+            "incomplete": "The modular solver timed out or answered unknown, or hashing failed during inline proof.",
+            "contract-insufficient": "The caller needs a stronger callee guarantee.",
+            "verification-limit": "The input count exceeds the exhaustive limit.",
+            "unsupported-domain": "The exhaustive checker cannot enumerate this type.",
+            "legacy-source": "Rename the file to use the .gilt extension.",
+        },
+    }
+    for section, fields in constraints.items():
+        exact(section, data[section], fields)
+        for key, expected in fields.items():
+            actual = data[section][key]
+            if type(actual) is not type(expected) or actual != expected:
+                raise ValueError(f"{section}.{key}: expected {expected}")
+
+
 def check(data):
-    if data["schema_version"] != 1:
+    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
         raise ValueError("unknown capability schema")
+    check_constraints(data)
     check_unsupported(data)
     required = {flag for flags in compare_installed.REQUIRED for flag in flags.split()
                 if flag in installed_coverage.OPTIONS}
     checks = data["build_checks"]
     exact("required build checks", [flag for name, row in checks.items()
                                     for flag in (name.split()[0], row["timeout"])], required)
+    for name, row in checks.items():
+        if f"{name} {row['timeout']} N" not in compare_installed.REQUIRED:
+            raise ValueError(f"{name}: unexpected timeout flag {row['timeout']}")
     check_operations(data)
     exact("build routes", data["routes"], check_support.INSTALLED)
     check_requirements(data)
     check_limits(data)
     options = data["build_options"]
+    exact("build options", options, ("--target", "--emit", "--backend"))
     targets = {route.split()[0] for route in check_support.INSTALLED}
     exact("targets", options["--target"], targets | {"all"})
     exact("emits", options["--emit"], {route.split()[1] for route in check_support.INSTALLED})
@@ -333,14 +376,21 @@ def check_outcomes(outcomes):
         ("replay timeout", "proof-incomplete", 1),
         ("translation timeout", "proof-incomplete", 2),
         ("prove missing Z3", "missing-dependency", 2),
+        ("prove inline missing sha256sum", "missing-dependency", 2),
+        ("prove inline hash error or timeout", "incomplete", 2),
+        ("replay missing sha256sum", "missing-dependency", 1),
         ("verify missing Z3", "missing-dependency", 3),
         ("build missing C compiler or Node.js", "missing-dependency", 2),
         ("check arithmetic budget exhausted", "unsupported-limit", 2),
     ):
         expected[request] = {"status": "incomplete", "exit": exit_status, "code": code}
+    expected["replay hash error before deadline"] = {"status": "failed", "exit": 1, "code": None}
+    for request in ("unsupported replay function", "replay missing sha256sum",
+                    "replay hash error before deadline", "replay timeout"):
+        expected[request]["certificate_replay"] = "failed"
     exact("outcomes", outcomes, expected)
     for request, row in expected.items():
-        if outcomes[request] != row:
+        if outcomes[request] != row or type(outcomes[request]["exit"]) is not int:
             raise ValueError(f"{request}: expected {row}")
 
 
@@ -390,8 +440,9 @@ def tables(data):
     yield from table(["Code", "Unsupported requests"], (
         (f"`{code}`", ", ".join(f"`{item}`" for item in items))
         for code, items in data["unsupported"].items()))
-    yield from table(["Request or result", "Status", "Function status", "Exit", "Code"], (
-        (name, row["status"], row.get("function_status", ""), str(row["exit"]), row.get("code", "see above"))
+    yield from table(["Request or result", "Status", "Function status", "Exit", "Code", "`certificate_replay`"], (
+        (name, row["status"], row.get("function_status", ""), str(row["exit"]),
+         row.get("code", "see above") or "none", row.get("certificate_replay", ""))
         for name, row in data["outcomes"].items()))
     for code, detail in data["diagnostics"].items():
         yield f"- `{code}`: {detail}"
