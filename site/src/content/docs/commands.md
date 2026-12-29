@@ -1213,6 +1213,11 @@ comparisons, `if`, `!`, `&&` and `||`. Use simple comparisons in
 `requires`. The compiler checks each
 caller against the callee's preconditions.
 
+For scalar programs that use only `bool`, `u8` and `u64` without conversions,
+mix `u8` and `u64` only in a single function without `requires`. The direct
+backend rejects mixed widths in this subset when functions call each other
+or the mixed function has a precondition.
+
 ```sh
 cat > echo.gilt <<'EOF'
 fn second(x: u8, y: u8) -> u8 requires y > 0; ensures result == y; { y }
@@ -2079,14 +2084,47 @@ and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
 `4` for a limit, `5` for a failed request and `6` for a request timeout.
 Expiry of the enclosing scope stops the program after cleanup.
 
-The native C backend uses one host thread per admitted GET and requires
-thread-safe libcurl with asynchronous DNS. The earlier request or scope
-deadline applies. Cancellation asks libcurl to stop at a progress callback.
+The native C backend requires thread-safe libcurl with asynchronous DNS.
+Scoped GETs use a separate pool of up to `GILT_TASK_WORKERS` host threads.
+The pool accepts up to `GILT_TASK_QUEUE` waiting requests in arrival order.
+A full queue returns `4`. The earlier request or scope deadline applies
+even while queued. Cancellation removes a queued request or asks libcurl
+to stop a running request at a progress callback.
 The server can already have received the GET. The runtime never retries it.
-Join and scope exit wait for the host thread and libcurl cleanup before
-releasing storage and the `GILT_IO_TRANSFERS` slot. The default is one
+Join and scope exit release storage and the `GILT_IO_TRANSFERS` slot
+only after the request stops and libcurl finishes cleanup. The default is one
 outstanding request. Each request also needs one handle, one allocation
 and room for both byte limits in the pending I/O budget.
+
+### Verify a split on either input
+
+Use the Cargo compiler with the C backend. Save this as `split.gilt`:
+
+```gilt
+program {
+    bytes a[8]; bytes b[8]; a[0]=65; b[0]=66;
+    let flag=arg(1); let n=arg(2);
+    if n>0 && n<8 {
+        slice header=if flag { a[0,n] } else { b[0,n] } {
+            slice tail=if flag { a[n,8-n] } else { b[n,8-n] } {
+                tail[0]=header[0];
+                emit(tail[0]);
+            }
+        }
+    }
+}
+```
+
+```sh
+gilt runtime split.gilt --verify --out split
+./split/program 1 1
+./split/program 0 7
+```
+
+The first run prints `A` and the second prints `B`. For either input,
+the guard keeps both ranges nonempty and inside the selected array.
+The verifier checks that the header and tail do not overlap. The
+executable still checks the ranges at runtime.
 
 ### Limit byte buffer storage
 
@@ -3030,29 +3068,36 @@ The struct occupies 16 bytes with 8-byte alignment.
 | 8 | `uint64_t payload` | Zero for `None`, otherwise the selected payload |
 
 `Ok` selects the first `Result` type and `Err` selects the second.
-Use 0 or 1 for `bool`, 0 through 255 for `u8` and any `uint64_t` for `u64`.
+Use 0 or 1 for `bool`. For 8, 16, 32 and 64-bit integers, sign-extend
+signed values and zero-extend unsigned values to 64 bits. For example,
+`Result<i8, u8>` accepts `UINT64_MAX` for `Ok(-1)` and 255 for `Err(255)`.
+Swapping the tags makes both inputs invalid.
 Pass a pointer to a writable, caller-owned struct. The function retains
 no pointer. Success returns `GILT_V1_OK` and copies all 16 bytes. A null
 pointer or invalid field returns `GILT_V1_INVALID_ARGUMENT` and leaves
 the output unchanged.
 
 ```sh
-echo 'fn maybe(x: Option<u64>) -> Option<u64> { x }' > maybe.gilt
+echo 'fn maybe(x: Result<i8, u8>) -> Result<i8, u8> { x }' > maybe.gilt
 gilt baseline maybe.gilt --out maybe.json
 gilt build maybe.gilt --baseline maybe.json --emit object --out maybe-lib
 cat > maybe.c <<'EOF'
 #include "program.h"
 int main(void) {
-    gilt_tagged_v1 input = {GILT_V1_SOME, {0}, UINT64_MAX}, out = {0};
-    return gilt_v1_maybe(input, &out) != GILT_V1_OK ||
-           out.tag != GILT_V1_SOME || out.payload != UINT64_MAX;
+    gilt_tagged_v1 input = {GILT_V1_OK_TAG, {0}, UINT64_MAX}, out = {0};
+    if (gilt_v1_maybe(input, &out) != GILT_V1_OK ||
+        out.tag != GILT_V1_OK_TAG || out.payload != UINT64_MAX) return 1;
+    input.tag = GILT_V1_ERR;
+    return gilt_v1_maybe(input, &out) != GILT_V1_INVALID_ARGUMENT ||
+           out.tag != GILT_V1_OK_TAG || out.payload != UINT64_MAX;
 }
 EOF
 cc -Imaybe-lib maybe.c maybe-lib/program.o -o maybe
 ./maybe
 ```
 
-Exit status 0 confirms that `Some` preserved the maximum `u64` value.
+Exit status 0 confirms that the call preserved `Ok(-1)` and rejected the
+same bits as an unsigned byte without overwriting the first result.
 
 ## Call a Linux ARM64 library
 

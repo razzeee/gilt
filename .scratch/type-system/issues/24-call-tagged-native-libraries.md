@@ -6,7 +6,7 @@
 
 **Blocked by:** 15: Match mixed integer payloads; 19: Build signed native calculations
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent C caller distinguishes identical payload bits in different cases and checks legacy layouts.
-- [ ] Reject invalid tags, nonzero empty payloads and values outside the selected arm's range.
+- [x] An independent C caller distinguishes identical payload bits in different cases and checks legacy layouts.
+- [x] Reject invalid tags, nonzero empty payloads and values outside the selected arm's range.

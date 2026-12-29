@@ -65,8 +65,17 @@ slice on the same buffer. Both owners stay protected
 until the last use. Inside the block, `s = b[0,1];` replaces the borrow.
 After a branch, the compiler checks every range that can reach the next
 use. A replacement owner must already be in scope when `s` opens. Close
-any slices derived from `s` before reassigning it. Selection and
-reassignment are outside the `--verify` subset.
+any slices derived from `s` before reassigning it. `--verify` supports
+selection between slices of fixed byte arrays. It checks bounds on each
+reachable arm and separation for conflicting slices of the same owner. The emitted
+C keeps its range checks. Slice reassignment and dynamic allocation remain
+outside the proof. A bounds proof assumes the buffers exist.
+
+The runtime baseline protects the selection condition and both ranges.
+For a failed range or separation check in straight-line code or a branch
+before the first loop in `program`, the verifier can report numeric inputs
+such as `arg(1)=0 arg(2)=1`. Run the ordinary build with `0 1` to replay
+that input.
 
 If one arm borrows from a slice and the other borrows from its buffer,
 reading the result alone does not keep the earlier slice live on the
