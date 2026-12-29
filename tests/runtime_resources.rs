@@ -15,7 +15,7 @@ fn file_and_http_requests_release_their_budgets() {
     let source = format!(
         "#define GILT_STREAM_FILE_READ\n#define GILT_STREAM_FILE_REPLACE\n\
          #define GILT_STREAM_HTTP\n#define GILT_MONOTONIC_CLOCK\n\
-         #define GILT_IO_PENDING_BYTES 42\n#define GILT_IO_TRANSFERS 1\n\
+         #define GILT_IO_PENDING_BYTES 42\n\
          {}\n{}\nreturn exercise();\n}}\n",
         include_str!("fixtures/resource_host.c"),
         include_str!("../src/runtime.c").replace(
@@ -32,16 +32,18 @@ fn file_and_http_requests_release_their_budgets() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
-    for (handles, allocations) in [(0, 1), (1, 1), (2, 0), (2, 1)] {
+    for (handles, allocations, transfers) in [(0, 1, 1), (1, 1, 1), (2, 0, 1), (2, 1, 2), (2, 1, 1)]
+    {
         let build = Command::new("gcc")
             .current_dir(&dir)
             .arg(format!("-DGILT_IO_HANDLES={handles}"))
             .arg(format!("-DGILT_IO_ALLOCATIONS={allocations}"))
+            .arg(format!("-DGILT_IO_TRANSFERS={transfers}"))
             .args(["app.c", "-lcurl"])
             .status()
             .unwrap();
         assert!(build.success());
-        if (handles, allocations) == (2, 1) {
+        if (handles, allocations, transfers) == (2, 1, 1) {
             break;
         }
         let result = Command::new("./a.out")

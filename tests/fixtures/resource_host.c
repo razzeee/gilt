@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -13,6 +14,15 @@ static int file=-1,stage=-1;
 static void *allocation;
 static CURL *easy;
 static int initial_fds;
+enum Failure { NONE, FILE_CLOSE, STAGE_SYNC, STAGE_CLOSE, PUBLISH, DIR_SYNC, DIR_CLOSE };
+static enum Failure failure;
+
+static int fail_operation(enum Failure operation) {
+    if(failure!=operation) return 0;
+    failure=NONE;
+    errno=EIO;
+    return 1;
+}
 
 static int descriptors(void) {
     DIR *dir=opendir("/proc/self/fd");
@@ -56,12 +66,21 @@ static int host_mkstemp(char *path) {
 }
 static int host_close(int fd) {
     assert(fd>=0);
+    enum Failure operation=fd==stage?STAGE_CLOSE:allocation?DIR_CLOSE:FILE_CLOSE;
     if(fd==stage) stage=-1;
     else {
         assert(fd==file);
         file=-1;
     }
-    return close(fd);
+    assert(!close(fd));
+    return fail_operation(operation)?-1:0;
+}
+static int host_fsync(int fd) {
+    assert(fd==stage || fd==file);
+    return fail_operation(fd==stage?STAGE_SYNC:DIR_SYNC)?-1:fsync(fd);
+}
+static int host_rename(const char *src,const char *dst) {
+    return fail_operation(PUBLISH)?-1:rename(src,dst);
 }
 static int host_fstat(int fd,struct stat *st) {
     return fault()?-1:fstat(fd,st);
@@ -106,6 +125,8 @@ static CURLcode host_perform(CURL *handle) {
 #define open host_open
 #define mkstemp host_mkstemp
 #define close host_close
+#define fsync host_fsync
+#define rename host_rename
 #define fstat host_fstat
 #define read host_read
 #define write host_write
