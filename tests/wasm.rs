@@ -1,6 +1,78 @@
 use std::{fs, process::Command};
 
 #[test]
+fn runtime_modules_check_signed_division_and_remainder() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("input.gilt"),
+        "fn quotient(x:i64,y:i64)->i64 { x / y }
+         fn remainder(x:i64,y:i64)->i64 { x % y }",
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(d.path())
+        .args(["runtime", "input.gilt", "--emit", "module", "--out", "out"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let host = r#"
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import * as js from './out/program.mjs';
+const {instance} = await WebAssembly.instantiate(readFileSync('out/program.wasm'));
+const min = -(1n << 63n);
+for (const [p, trap] of [[js, RangeError], [instance.exports, WebAssembly.RuntimeError]]) {
+    for (const x of [min, min + 1n, -7n, 7n, -min - 1n]) {
+        for (const y of [-3n, -1n, 1n, 3n]) {
+            if (x === min && y === -1n) assert.throws(() => p.quotient(x, y), trap);
+            else assert.equal(p.quotient(x, y), x / y);
+            assert.equal(p.remainder(x, y), x % y);
+        }
+        assert.throws(() => p.quotient(x, 0n), trap);
+        assert.throws(() => p.remainder(x, 0n), trap);
+    }
+}
+"#;
+    assert!(
+        Command::new("node")
+            .current_dir(d.path())
+            .args(["--input-type=module", "-e", host])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn wasm_integer_carriers_preserve_declared_ranges() {
+    let d = tempfile::tempdir().unwrap();
+    let source = include_str!("fixtures/wasm_integers.gilt");
+    fs::write(d.path().join("input.gilt"), source).unwrap();
+    let reviewed = gilt::syntax::parse(source).unwrap();
+    fs::write(
+        d.path().join("reviewed.json"),
+        serde_json::to_vec(&gilt::baseline::snapshot(&reviewed)).unwrap(),
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(d.path())
+        .args(
+            "build input.gilt --baseline reviewed.json --target wasm --out out".split_whitespace(),
+        )
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    assert!(
+        Command::new("node")
+            .current_dir(d.path())
+            .args(["-e", include_str!("fixtures/wasm_integers.cjs")])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
 fn wasm_exports_checked_scalar_functions() {
     let d = tempfile::tempdir().unwrap();
     let src = "fn same(a:u8,b:u8)->bool { a == b }

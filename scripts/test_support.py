@@ -24,8 +24,17 @@ class Support(unittest.TestCase):
             self.assertEqual(len({r["target"] for r in outputs}), count, command)
         exports = {(r["abi"], r["execution"]) for r in rows
                    if r["command"].startswith("runtime probe.gilt --emit ") and r["matches"]}
-        self.assertEqual(exports, {("gilt-js-v1", "passed"), ("gilt-wasm-v1", "passed"),
-                                   ("x86_64-linux-sysv-gilt-v2", "passed")})
+        self.assertEqual(exports, {("gilt-js-v2", "passed"), ("gilt-wasm-v1", "passed"),
+                                    ("x86_64-linux-sysv-gilt-v2", "passed")})
+
+    def test_runtime_javascript_requires_the_number_byte_abi(self):
+        artifact = dict(target="web", backend="javascript", abi="gilt-js-v2",
+                        path="program.mjs", execution="not-run", translation_validation="not-run")
+        report = dict(source_proof=None, executables_validated=False, artifacts=[artifact])
+        check_support.evidence("production", "web module javascript", report, runtime=True)
+        artifact["abi"] = "gilt-js-v1"
+        with self.assertRaisesRegex(ValueError, "abi"):
+            check_support.evidence("production", "web module javascript", report, runtime=True)
 
     def test_unrelated_errors_at_the_parameter_are_not_type_rejections(self):
         for compiler, status, scalar, diagnostic in (

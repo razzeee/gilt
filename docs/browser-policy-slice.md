@@ -58,8 +58,8 @@ no-clobber persistence. This is atomic artifact publication, not an implemented
 multi-edit/browser deployment transaction. The existing chunk tooling still operates
 on `.proof` sources; `.vts` chunks are not implemented.
 
-All integer arguments/results are JavaScript `bigint`, including `u8`. Boundary
-checks reject Numbers, negative values and out-of-domain BigInts. Requires and
+JavaScript callers pass and receive `number` for `u8` and `bigint` for `u64`.
+Boundary checks reject fractions, wrong types and out-of-range values. Requires and
 ensures checks also remain in emitted code. No floating point or implicit coercion
 is allowed. Division/remainder are rejected pending matching specification-integer
 rounding semantics. Runtime checks do not replace the proof gate.

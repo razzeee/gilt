@@ -1,10 +1,10 @@
-use super::{Code, Expr, Program, Type, check, constant, local, ty, uint};
+use super::{Code, Expr, Program, Type, check, constant, extend, local, trap_if, ty, uint};
 use gilt::syntax::RecordExpr;
+use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 pub(super) fn validate(p: &Program) -> Result<(), String> {
-    p.reject_uncompiled_integers("Wasm export")
-        .map_err(|d| d.message)?;
+    p.reject_strings("Wasm export").map_err(|d| d.message)?;
     if let Some(r) = p.records.iter().find(|r| r.fields.is_empty()) {
         return Err(format!(
             "Wasm export does not support empty record `{}`",
@@ -97,16 +97,95 @@ pub(super) fn validate_input(p: &Program, out: &mut Vec<u8>, mut input_slot: usi
         check(out, input_slot + 1, ty(t) == 0x7e, a);
         out.push(0x0b);
     } else {
-        check(out, input_slot, false, Some(t));
+        check(out, input_slot, ty(t) == 0x7e, Some(t));
     }
 }
 
 impl Code<'_> {
+    fn save_i64(&mut self, out: &mut Vec<u8>) -> usize {
+        let slot = self.params + self.locals.len();
+        self.locals.push(0x7e);
+        out.push(0x21);
+        uint(out, slot);
+        slot
+    }
+
+    pub(super) fn check_conversion(&mut self, out: &mut Vec<u8>, from: Type, to: Type) {
+        let value = self.save_i64(out);
+        if from.minimum() < to.minimum() {
+            local(out, value);
+            constant(out, true, to.minimum().to_i64().unwrap() as u64);
+            out.push(0x53);
+            trap_if(out);
+        }
+        if from.maximum() > to.maximum() {
+            local(out, value);
+            constant(out, true, to.maximum().unwrap().to_u64().unwrap());
+            out.push(if from.is_signed() { 0x55 } else { 0x56 });
+            trap_if(out);
+        }
+        local(out, value);
+    }
+
+    fn signed_arithmetic(
+        &mut self,
+        out: &mut Vec<u8>,
+        op: &str,
+        left: usize,
+        right: usize,
+        t: Type,
+    ) {
+        local(out, left);
+        extend(out, t);
+        local(out, right);
+        extend(out, t);
+        out.push(match op {
+            "+" => 0x7c,
+            "-" => 0x7d,
+            "*" => 0x7e,
+            "/" => 0x7f,
+            _ => unreachable!(),
+        });
+        let result = self.save_i64(out);
+        if t != Type::I64 {
+            check(out, result, true, Some(t));
+            local(out, result);
+            out.push(0xa7);
+            return;
+        }
+        if op == "*" {
+            local(out, right);
+            out.extend([0x50, 0x04, 0x40, 0x05]);
+            local(out, result);
+            local(out, right);
+            out.push(0x7f);
+            local(out, left);
+            out.push(0x52);
+            trap_if(out);
+            out.push(0x0b);
+        } else {
+            local(out, result);
+            local(out, left);
+            out.push(0x85);
+            local(out, if op == "+" { result } else { left });
+            local(out, right);
+            out.extend([0x85, 0x83]);
+            constant(out, true, 0);
+            out.push(0x53);
+            trap_if(out);
+        }
+        local(out, result);
+    }
+
     pub(super) fn arithmetic(&mut self, out: &mut Vec<u8>, op: &str, a: &Expr, b: &Expr) {
         let left = self.save(out, a);
         let right = self.save(out, b);
-        let wide = a.ty == Some(Type::U64);
-        let max = if wide { u64::MAX } else { 255 };
+        let t = a.ty.unwrap();
+        if t.is_signed() {
+            return self.signed_arithmetic(out, op, left, right, t);
+        }
+        let wide = t == Type::U64;
+        let max = t.maximum().unwrap().to_u64().unwrap();
         let opcode = match op {
             "-" => {
                 local(out, right);
