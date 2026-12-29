@@ -1384,7 +1384,8 @@ program {
                 }
                 parent[0] = nodes;
                 if tail && body && declarations == 0 { assert(self_call > 0); }
-                while n > 0 {
+                let mismatch = 0;
+                while n > 0 && mismatch == 0 {
                     n = n-1;
                     if diagnose {
                         write(first[left[n]]); write(" "); write(last[right[n]-1]);
@@ -1437,11 +1438,23 @@ program {
                         if t == decimal && (u == f32 || u == f64) { t = u; }
                         if u == decimal && (t == f32 || t == f64) { u = t; }
                         assert(t != decimal || op == if_kw || op == 43);
-                        assert(t == u || (t == 0 && (u == small || u == short || u == wide || (u >= 16 && u <= 20))) ||
-                               (u == 0 && (t == small || t == short || t == wide || (t >= 16 && t <= 20))));
+                        let lhs_int = t == small || t == short || t == wide || (t >= 16 && t <= 20);
+                        let rhs_int = u == small || u == short || u == wide || (u >= 16 && u <= 20);
+                        let ctx = 0;
+                        if op == if_kw || op == 4 { ctx = context[n]; }
+                        if ctx == small || ctx == short || ctx == wide || (ctx >= 16 && ctx <= 20) {
+                            if lhs_int && t != ctx { mismatch = base; }
+                            if mismatch == 0 && rhs_int && u != ctx { mismatch = base+1; }
+                        } else {
+                            if t != u && lhs_int && rhs_int { mismatch = base+1; ctx = t; }
+                        }
+                        if mismatch { want[mismatch] = ctx; }
+                        else {
+                            assert(t == u || (t == 0 && rhs_int) || (u == 0 && lhs_int));
+                        }
                         if t == 0 { t = u; }
                         ty[n] = t;
-                        if op != if_kw && op != 4 {
+                        if mismatch == 0 && op != if_kw && op != 4 {
                             if t == f32 || t == f64 {
                                 if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" unsupported f32 or f64 operation"); }
                                 assert(op == 43 || op == 62);
@@ -1469,6 +1482,7 @@ program {
                 }
                 want[0] = boolean;
                 if body { want[0] = result_type; }
+                n = mismatch;
                 while n < nodes {
                     let t = ty[n];
                     if diagnose {
@@ -1499,7 +1513,7 @@ program {
                     if want[n] != 0 {
                         let matches = t == want[n] || (t == 0 && (want[n] == small || want[n] == short || want[n] == wide ||
                                       (want[n] >= 16 && want[n] <= 20)));
-                        if diagnose && n == 0 && matches == 0 {
+                        if diagnose && matches == 0 {
                             write(first[left[n]]); emit(32); write(last[right[n]-1]);
                             write(" expected `");
                             let side = 0;

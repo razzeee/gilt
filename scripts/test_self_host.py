@@ -3453,14 +3453,39 @@ process.on('beforeExit', () => {
                 ("i8", "u32", "0..=4294967295"),
                 ("u8", "i64", "-9223372036854775808..=9223372036854775807"),
                 ("u8", "u64", "0..=18446744073709551615")]:
-            self.source.write_text(f"fn f(x:{actual})->{expected} {{x}}")
-            for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
-                with self.subTest(tool=tool, expected=expected):
+            source = f"fn f(x:{actual})->{expected} {{x}}"
+            self.check_project_conversion(source, "x", actual, expected, bounds)
+
+    def test_project_mixed_width_operands(self):
+        for expected, actual, bounds, body, operand in [
+                ("u8", "u16", "0..=255", "x==y", "y"),
+                ("i16", "u8", "-32768..=32767", "x < y + 1", "y + 1"),
+                ("u32", "i8", "0..=4294967295", "x + y == 0", "y"),
+                ("u64", "u8", "0..=18446744073709551615", "if true {x} else {y} == 0", "y")]:
+            source = f"fn f(x:{expected},y:{actual})->bool {{{body}}}"
+            self.check_project_conversion(source, operand, actual, expected, bounds)
+
+    def test_project_nested_conversion_context(self):
+        for source, operand in [
+                ("fn f(x:u8,y:i32)->i32 {if true {x} else {y}}", "x"),
+                ("fn f(x:u8)->i32 {if true {x} else {0}}", "x"),
+                ("fn f(x:Option<u8>)->i32 {match x {Some(v)=>v, None=>0}}", "v"),
+                ("fn g(y:i32)->bool {true} fn f(x:u8)->bool {g(x + 1)}", "x + 1"),
+                ("fn f(x:u8,y:i32)->bool {y != (x + 1)}", "(x + 1)")]:
+            self.check_project_conversion(source, operand, "u8", "i32", "-2147483648..=2147483647")
+
+    def check_project_conversion(self, source, operand, actual, expected, bounds):
+        with self.subTest(source=source):
+            self.source.write_text(source)
+            start = source.rindex(operand)
+            for tool in (self.reference(), self.tool.with_name("gilt-driver"), self.tool):
+                with self.subTest(tool=tool):
                     result = run(tool, "check", self.source, "--edition", "1", "--json", cwd=self.work)
                     self.assertEqual(result.returncode, 1, result)
                     error, types = json.loads(result.stdout)["results"]
                     self.assertEqual(error["diagnostic"], {
-                        "code": "type", "start": 17, "end": 18, "counterexample": None,
+                        "code": "type", "start": start, "end": start + len(operand),
+                        "counterexample": None,
                         "message": f"expected `{expected}`, found `{actual}`; use "
                                    f"`convert<{expected}>(value)` for values in {bounds}"})
                     self.assertEqual(types["status"], "failed")
