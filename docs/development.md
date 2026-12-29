@@ -20,6 +20,39 @@ and `CARGO_TARGET_DIR` to absolute paths on a writable filesystem.
 The release directory comes first on `PATH`. By default, temporary files
 go under the Cargo target directory in `tmp/`.
 
+### Prepare a compiler version
+
+Choose the release month when preparing the first alpha. Write
+`YYYY.M.0-alpha.1` on one line in `VERSION`. Use a four-digit year and a
+month from 1 to 12. Omit leading zeroes. Increase the alpha number for
+each new alpha. Remove the suffix for the stable release. Increase the
+patch number for each subsequent fix in that month. Start again at patch
+zero when preparing a release for a new month.
+
+The optional suffix is `-label.N`. Use lowercase ASCII letters for the
+label and a positive integer without leading zeroes for `N`. Copy the
+version into the `gilt` package entries in `Cargo.toml` and `Cargo.lock`.
+Check all three files before committing them together:
+
+```sh
+python3 scripts/compiler_version.py
+```
+
+The check prints the compiler version if the files agree. The reference
+build rejects a mismatch with `Cargo.toml`. Rebuilds use the committed
+version regardless of the build date. A release leaves the language
+edition, CLI compatibility version and artifact ABI unchanged.
+
+After committing the version, run this separate reference check with Rust:
+
+```sh
+python3 scripts/check_reference_version.py
+```
+
+It builds `gilt` twice in separate temporary directories with
+`SOURCE_DATE_EPOCH` set to dates in different years. Both executables must
+print the committed version for `--version`.
+
 ### Parallel worktrees
 
 `GILT_ROOT` names the active checkout. `GILT_MAIN_ROOT` names the primary
@@ -201,10 +234,11 @@ apply to the single-file examples in this check.
 
 Copy `scripts/check_linux_offline.py` to a clean host with Python 3.11 or
 later and the production tools above on `PATH`. Disconnect the network.
-Pass the version directory from a verified installation or extraction:
+Set `version` to the compiler version in the verified manifest. Pass the
+version directory from the installation or extraction:
 
 ```sh
-python3 check_linux_offline.py "$HOME/gilt versions/gilt-0.1.0-x86_64-unknown-linux-gnu"
+python3 check_linux_offline.py "$HOME/gilt versions/gilt-$version-x86_64-unknown-linux-gnu"
 ```
 
 The script uses temporary homes and tool directories. It runs the packaged
@@ -318,9 +352,10 @@ Passing this check does not change the default compiler.
 To check a verified GNU/Linux x86-64 archive without a checkout, copy
 `scripts/check-linux-archive.sh` to the host. Install the standalone
 prerequisites above plus Bash, GNU tar, gzip, diffutils and grep.
+Set `version` to the compiler version in the verified manifest.
 
 ```sh
-bash check-linux-archive.sh --bootstrap-only gilt-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+bash check-linux-archive.sh --bootstrap-only "gilt-$version-x86_64-unknown-linux-gnu.tar.gz"
 ```
 
 The script removes the production compiler from its temporary extraction.

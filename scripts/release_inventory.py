@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 import compare_installed
+from compiler_version import reference_version
 import installed_coverage
 
 
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_REVISION = "00c98953767549dbf133ae5fb34121e8273cddfd"
 SOURCE_PATHS = ("src", "skills/gilt/SKILL.md", "Cargo.toml", "Cargo.lock", "build.rs",
                 "vendor", "bootstrap/elf.gilt", "bootstrap/precedence.in", "bootstrap/scan.in",
-                "docs/language.md")
+                "docs/language.md", "VERSION")
 PINNED_CHECKS = "86877f023ec3539d386892931726cd368c10984830623e30f155cbffdb3b805b"
 WEB = (
     "Build release_integers.gilt. Call signed and unsigned identities with Number through 32 bits and BigInt "
@@ -201,16 +202,34 @@ def expectation(change, observation):
             "stages": {"c": "untested", "direct": "untested"}}
 
 
-def source_identity():
-    def git(*args):
-        return subprocess.check_output(["git", *args], cwd=ROOT)
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
 
+
+def checkout_sources():
     revision = git("rev-parse", "HEAD").decode().strip()
-    tree = git("ls-tree", revision, *SOURCE_PATHS)
-    if (tree != git("ls-tree", SOURCE_REVISION, *SOURCE_PATHS)
-            or git("status", "--porcelain", "--", *SOURCE_PATHS)):
+    if git("status", "--porcelain", "--untracked-files=all", "--", *SOURCE_PATHS):
+        raise ValueError("production sources differ from the committed checkout")
+    return revision, git("ls-tree", revision, *SOURCE_PATHS)
+
+
+def source_identity():
+    revision, tree = checkout_sources()
+    if tree != git("ls-tree", SOURCE_REVISION, *SOURCE_PATHS):
         raise ValueError(f"production sources differ from {SOURCE_REVISION}")
     return {"revision": revision, "source_revision": SOURCE_REVISION,
+            "source_sha256": hashlib.sha256(tree).hexdigest()}
+
+
+def trial_source_identity():
+    revision, tree = checkout_sources()
+    if len(tree.splitlines()) != len(SOURCE_PATHS):
+        raise ValueError("missing committed trial source inputs")
+    for name in ("VERSION", "Cargo.toml", "Cargo.lock"):
+        path = ROOT / name
+        if path.is_symlink() or path.read_bytes() != git("show", f"{revision}:{name}"):
+            raise ValueError(f"{name} differs from the committed trial input")
+    return {"revision": revision, "compiler_version": reference_version(ROOT),
             "source_sha256": hashlib.sha256(tree).hexdigest()}
 
 

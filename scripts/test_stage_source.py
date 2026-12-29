@@ -44,20 +44,20 @@ class StageSource(unittest.TestCase):
         sources = (ROOT / "scripts/compiler-sources.txt").read_text().splitlines()
         for name in sources + ["build.rs", "LICENSE", "scripts/package-linux.sh", "scripts/linux_manifest.py",
                                "scripts/linux_notices.py", "scripts/verify_linux.py", "examples/unions.gilt",
-                               "skills/gilt/SKILL.md"]:
+                               "skills/gilt/SKILL.md", "scripts/compiler_version.py"]:
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, path)
+        (self.repo / "VERSION").write_text("2027.2.3\n")
         (self.repo / "Cargo.toml").write_text(
-            '[package]\nname="gilt"\nversion="1.2.3"\nlicense="GPL-3.0-only"\nedition="2024"\n'
+            '[package]\nname="gilt"\nversion="2027.2.3"\nlicense="GPL-3.0-only"\nedition="2024"\n'
             'autolib=false\n[profile.release]\npanic="abort"\n')
         (self.repo / "src/main.rs").write_text(
             '#![no_std]\n#![no_main]\n#[link(name="c")]\n'
             'unsafe extern "C" { fn puts(s: *const u8) -> i32; }\n'
             '#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }\n'
             '#[unsafe(no_mangle)] pub extern "C" fn main() -> i32 {\n'
-            '    unsafe { puts(b"gilt 1.2.3\\0".as_ptr()); } 0\n}\n')
-        (self.repo / "build.rs").write_text("fn main() {}\n")
+            '    unsafe { puts(b"gilt 2027.2.3\\0".as_ptr()); } 0\n}\n')
         (self.repo / "evidence").write_text("private trial")
         self.run_in_repo("git", "init")
         self.package()
@@ -70,7 +70,7 @@ class StageSource(unittest.TestCase):
                          "commit", "-m", "fixture")
         result = self.run_in_repo("bash", "scripts/package-linux.sh", base / "dist", check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.archive = base / "dist" / f"gilt-1.2.3-{HOST}.tar.gz"
+        self.archive = base / "dist" / f"gilt-2027.2.3-{HOST}.tar.gz"
         self.manifest = Path(f"{self.archive}.json")
         self.output = base / "source"
 
@@ -117,7 +117,8 @@ class StageSource(unittest.TestCase):
         report = json.loads((self.output / "SOURCE.json").read_bytes())
         self.assertEqual(report["archive_sha256"], digest(self.archive))
         self.assertEqual(report["manifest_sha256"], digest(self.manifest))
-        for name in ("LICENSE", "src/main.rs", "src/native_strings.h", "bootstrap/scan.in",
+        for name in ("VERSION", "scripts/compiler_version.py", "LICENSE", "src/main.rs",
+                     "src/native_strings.h", "bootstrap/scan.in",
                      "bootstrap/generate.py", "scripts/verify_linux.py", "skills/gilt/SKILL.md"):
             self.assertEqual(digest(self.output / name), digest(self.repo / name))
         self.assertTrue(os.access(self.output / "bootstrap/gilt", os.X_OK))
@@ -155,7 +156,7 @@ class StageSource(unittest.TestCase):
         expected = json.loads(self.manifest.read_bytes())["entries"]["gilt"]["sha256"]
         self.assertIn(expected, result.stdout)
         source = self.repo / "src/main.rs"
-        source.write_text(source.read_text().replace("1.2.3", "1.2.4"))
+        source.write_text(source.read_text().replace("2027.2.3", "2027.2.4"))
         self.run_in_repo("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
                          "commit", "-am", "change compiler")
         manifest = json.loads(self.manifest.read_bytes())
@@ -185,7 +186,7 @@ class StageSource(unittest.TestCase):
         shutil.rmtree(self.archive.parent)
         self.package()
         with tarfile.open(self.archive) as tar:
-            binary = tar.extractfile(f"gilt-1.2.3-{HOST}/gilt").read()
+            binary = tar.extractfile(f"gilt-2027.2.3-{HOST}/gilt").read()
             self.assertTrue(b"/cargo/registry/" in binary and b"/byteorder-1.5.0/" in binary)
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)

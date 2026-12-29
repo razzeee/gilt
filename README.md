@@ -230,7 +230,7 @@ paths. Allow space for a private copy of the archive and its unpacked files.
 It runs the staged compiler with `--version` before moving the directory
 into place. This step requires `renameat2` with no replacement support.
 An existing version directory stops the install. Run the compiler at the
-printed path, such as `"$prefix/gilt-0.1.0-x86_64-unknown-linux-gnu/gilt"`.
+path the installer prints.
 The installer leaves `PATH` and shell configuration unchanged.
 
 To try the standalone compiler alongside that version, see

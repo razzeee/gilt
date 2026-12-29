@@ -20,7 +20,7 @@ reviewed expectations and fresh runs.
 
 ### Compare the release inventory
 
-Run these commands in a clean checkout before collecting new results:
+Run these commands in a clean checkout with the historical production inputs:
 
 ```sh
 python3 scripts/release_inventory.py > release-inventory.json
@@ -35,6 +35,13 @@ The release expectations stayed the same. A scripts-only commit can reuse
 the same source identity. Generate a new inventory for that commit.
 The check rejects a report from another checkout revision or a change
 to the production inputs.
+
+The current trial adds `VERSION` and changes the Cargo metadata and build
+script. The historical inventory rejects these inputs. Trial comparisons
+record the checkout revision, compiler version and a digest of the protected
+inputs including `VERSION`. They require clean inputs and matching committed
+versions in `VERSION`, `Cargo.toml` and `Cargo.lock`. This identifies the
+trial without extending the historical review to it.
 
 Each command, target and rejection has an unchanged, revised, new or
 superseded expectation. Superseded rows point to their replacements.

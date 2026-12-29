@@ -37,6 +37,10 @@ fn proved_wasm_has_no_execution_or_translation_validation() {
     assert_eq!(report["baseline_sha256"], digest(baseline));
     assert_eq!(report["source_proof"]["status"], "passed");
     assert_eq!(report["compiler_sha256"], digest(GILT));
+    assert_eq!(
+        report["compiler"],
+        format!("gilt {}", include_str!("../VERSION").trim_end())
+    );
     assert_eq!(report["artifacts"].as_array().unwrap().len(), 1);
     let wasm = &report["artifacts"][0];
     assert_eq!(wasm["target"], "wasm");

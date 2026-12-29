@@ -13,7 +13,70 @@ import installed_builds
 import release_inventory
 
 
-class ReleaseInventory(unittest.TestCase):
+class SourceIdentity(unittest.TestCase):
+    def test_trial_identity_covers_committed_inputs_without_historical_approval(self):
+        paths = ("src", "skills/gilt/SKILL.md", "Cargo.toml", "Cargo.lock", "build.rs",
+                 "vendor", "bootstrap/elf.gilt", "bootstrap/precedence.in", "bootstrap/scan.in",
+                 "docs/language.md", "VERSION")
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=release_inventory.ROOT)
+
+        revision = git("rev-parse", "HEAD").decode().strip()
+        identity = release_inventory.trial_source_identity()
+        self.assertEqual(identity["revision"], revision)
+        self.assertEqual(identity["compiler_version"], git("show", "HEAD:VERSION").decode().strip())
+        self.assertEqual(identity["source_sha256"], hashlib.sha256(
+            git("ls-tree", revision, *paths)).hexdigest())
+        self.assertNotIn("source_revision", identity)
+        with self.assertRaisesRegex(ValueError, "production sources differ"):
+            release_inventory.inventory()
+
+    def test_trial_rejects_dirty_inputs_and_committed_version_conflicts(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                *args], cwd=root, check=True)
+
+            git("init", "-q")
+            inputs = []
+            for name in release_inventory.SOURCE_PATHS:
+                path = root / name
+                if name in ("src", "vendor"):
+                    path /= "input"
+                inputs.append(path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((release_inventory.ROOT / name).read_bytes()
+                                 if name in ("Cargo.toml", "Cargo.lock", "VERSION") else b"input")
+            git("add", ".")
+            git("commit", "-qm", "Trial inputs")
+            with patch.object(release_inventory, "ROOT", root):
+                release_inventory.trial_source_identity()
+                for path in inputs:
+                    with self.subTest(path=path):
+                        path.write_bytes(b"dirty")
+                        with self.assertRaisesRegex(ValueError, "production sources differ"):
+                            release_inventory.trial_source_identity()
+                        git("restore", path)
+                lock = root / "Cargo.lock"
+                lock.write_text('[[package]]\nname = "gilt"\nversion = "2001.1.0"\n')
+                git("commit", "-qam", "Conflicting committed lockfile")
+                with self.assertRaisesRegex(ValueError, "Cargo.lock"):
+                    release_inventory.trial_source_identity()
+                git("restore", "--source=HEAD^", "Cargo.lock")
+                version = root / "VERSION"
+                original = version.read_bytes()
+                version.write_text("2001.1.0\n")
+                git("commit", "-qam", "Conflicting committed version")
+                with self.assertRaisesRegex(ValueError, "Cargo.toml"):
+                    release_inventory.trial_source_identity()
+                git("update-index", "--assume-unchanged", "VERSION")
+                version.write_bytes(original)
+                with self.assertRaisesRegex(ValueError, "VERSION"):
+                    release_inventory.trial_source_identity()
+
     def test_scanner_inputs_are_protected_but_script_edits_are_allowed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -47,12 +110,34 @@ class ReleaseInventory(unittest.TestCase):
                         release_inventory.source_identity()
                     git("revert", "--no-edit", "HEAD")
 
+
+class HistoricalInventory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        root = Path(work.name)
+        subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout",
+                        release_inventory.ROOT, root], check=True)
+        subprocess.run(["git", "reset", "-q", release_inventory.SOURCE_REVISION], cwd=root, check=True)
+        paths = [path for path in release_inventory.SOURCE_PATHS if path != "VERSION"]
+        subprocess.run(["git", "checkout", "--", *paths], cwd=root, check=True)
+        cls.enterClassContext(patch.object(release_inventory, "ROOT", root))
+
+    def test_added_version_invalidates_historical_inventory(self):
+        version = release_inventory.ROOT / "VERSION"
+        self.addCleanup(version.unlink)
+        version.write_text("2027.1.0\n")
+        with self.assertRaisesRegex(ValueError, "production sources differ"):
+            release_inventory.inventory()
+
     def test_validate_only_current_unexecuted_inventory(self):
         report = json.loads(json.dumps(release_inventory.inventory()))
         release_inventory.validate(report)
         self.assertEqual(report["source_revision"], "00c98953767549dbf133ae5fb34121e8273cddfd")
-        self.assertEqual(report["revision"], subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True).strip())
+        self.assertEqual(report["revision"], report["source_revision"])
+        self.assertEqual(report["source_sha256"],
+                         "df1044af21ef375d2b182fc77d5ab55bb0871cf08ae4cbc41e6901398f0a2b7d")
         for key in ("source_revision", "revision", "source_sha256", "pinned_revision"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release_inventory.validate({**report, key: "3ba8704b"})
@@ -164,6 +249,8 @@ class ReleaseInventory(unittest.TestCase):
         self.assertIn("build native and web with u32", rows["rejections"])
         self.assertIn("runtime --verify with std.v1.output", rows["production"])
 
+
+class ReleaseInventory(unittest.TestCase):
     def test_release_byte_report_requires_both_combined_builds_and_callers(self):
         def stage(name, fault=""):
             directory = root / name
