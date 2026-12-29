@@ -491,12 +491,15 @@ pub struct Tail<'a> {
     pub measure: usize,
 }
 
-pub fn tail(f: &Function) -> Option<Tail<'_>> {
+fn unsigned_measure(f: &Function) -> Option<usize> {
     let name = f.decreases.as_ref()?;
-    let measure = f
-        .params
+    f.params
         .iter()
-        .position(|(n, t)| n == name && matches!(t, Type::U8 | Type::U64))?;
+        .position(|(n, t)| n == name && t.is_unsigned())
+}
+
+pub fn tail(f: &Function) -> Option<Tail<'_>> {
+    let measure = unsigned_measure(f)?;
     if let Kind::If(guard, yes, no) = &f.body.kind {
         for (when, call, base) in [(true, yes, no), (false, no, yes)] {
             if let Kind::Call(callee, args) = &call.kind
@@ -521,10 +524,18 @@ fn validate_tail(f: &Function) -> Result<(), Diagnostic> {
         return Ok(());
     }
     let Some(t) = tail(f) else {
+        if unsigned_measure(f).is_none() {
+            return Err(Diagnostic::new(
+                "unsupported",
+                "decreases needs an unsigned integer parameter",
+                f.decreases_start,
+                f.header_end,
+            ));
+        }
         return Err(error(
             &f.body,
             "unsupported",
-            "decreases needs a u8 or u64 parameter and a direct self call in one branch of the outer if",
+            "decreases needs a direct self call in one branch of the outer if",
         ));
     };
     if f.params.iter().any(|(_, ty)| ty.tagged()) || f.returns.tagged() {
