@@ -675,6 +675,12 @@ selects the path. The call closes the file before returning. Use the first
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
 
+When compiling generated C, set `GILT_IO_HANDLES`, `GILT_IO_ALLOCATIONS`,
+`GILT_IO_PENDING_BYTES` or `GILT_IO_TRANSFERS` to cap file and HTTP requests.
+Each call reserves its resources until cleanup. HTTP reserves the sum of
+the header and decoded body limits. An unavailable reservation returns
+`.size_limit` with zero progress. The limits exclude libcurl internals.
+
 After validation, bind `let r = file.replace(1,data,n);` to publish the
 first `n` bytes or use `file.create(1,data,n)` to reject an existing name
 with `.exists`. Use a trusted local directory with atomic rename, hard

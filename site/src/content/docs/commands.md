@@ -1715,6 +1715,31 @@ It closes the descriptor before returning. The host resolves paths and
 symbolic links with the process's permissions. The call provides no
 sandbox or snapshot of concurrent writes.
 
+The native C runtime reserves resources before it starts a file or HTTP
+transfer. If the reservation fails, the call returns `size_limit` with
+zero bytes transferred. To try a smaller budget with the example above:
+
+```sh
+gcc -DGILT_IO_PENDING_BYTES=3 config/program.c -o config/small
+printf abcd > config/settings
+./config/small config/settings
+```
+
+This prints `12` before opening the file. The four-byte request exceeds
+the three-byte budget even if the file is empty.
+
+| C build setting | Default | What each call reserves |
+| --- | --- | --- |
+| `GILT_IO_HANDLES` | 2 | One file descriptor for a read, two for staged output, or one HTTP client handle |
+| `GILT_IO_ALLOCATIONS` | 1 | One staging path for output or one client object for HTTP |
+| `GILT_IO_PENDING_BYTES` | `UINT64_MAX` | The requested file byte count or the sum of the HTTP header and decoded body limits |
+| `GILT_IO_TRANSFERS` | 1 | One slot until the operation finishes cleanup |
+
+These settings cover resources owned by the file and HTTP services.
+They exclude caller buffers, standard streams and allocations and sockets
+internal to libcurl. A failed operation releases its reservation before
+returning.
+
 Use the first `count` bytes only after checking `ok`. On failure, `count`
 and `offset` give the number of bytes copied. The flags `open`, `read`
 and `close` identify the first operation that failed. Other errors include
