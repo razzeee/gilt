@@ -800,6 +800,11 @@ The first runtime error cancels pending and suspended children. The
 program reports the error and each outcome in spawn order on stderr,
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
+The direct backend and both standalone runtime backends reject task
+scopes before publication. `gilt lsp` marks a repeated join at the second
+handle. Reuse the first result. For browser search, use the event loop
+adapter and pure policies in `examples/browser-search`. The native demo
+uses a separate HTTP pool. See its README for both checks.
 
 Compile generated C with `gcc -DGILT_TASK_QUEUE=2 out/program.c -o limited`
 to allow two pending children or waiting sends in total. `GILT_TASK_LIMIT`

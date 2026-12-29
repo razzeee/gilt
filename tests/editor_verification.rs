@@ -255,6 +255,24 @@ impl Client {
     }
 }
 
+#[test]
+fn repeated_join_marks_the_second_handle_until_repaired() {
+    let mut client = Client::open(Command::new(env!("CARGO_BIN_EXE_gilt")));
+    let source = "program { scope { spawn h(x = 1) { return x; } let n = join(h);\n\
+                  let m = join(h); } }";
+    let publication = client.change(2, source);
+    let diagnostics = publication["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0]["code"], "runtime");
+    assert_eq!(diagnostics[0]["message"], "task handle already joined");
+    assert_eq!(
+        diagnostics[0]["range"],
+        json!({"start":{"line":1,"character":13},"end":{"line":1,"character":14}})
+    );
+    let repaired = client.change(3, &source.replace("let m = join(h);", "print(n);"));
+    assert_eq!(repaired["params"]["diagnostics"], json!([]));
+}
+
 fn replay(source: &str, mode: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("saved example.gilt");

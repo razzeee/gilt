@@ -1144,6 +1144,22 @@ process.on('beforeExit', () => {
             self.assertTrue((self.out / "program.wasm").is_file())
         return result
 
+    def test_task_scopes_are_rejected_before_publication(self):
+        self.source.write_text("program { scope { spawn h(x = 1) { return x; } } }")
+        backends = ["c"]
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            backends.append("direct")
+        for backend in backends:
+            for source in (self.source, ROOT / "examples/browser-search/native.gilt"):
+                with self.subTest(backend=backend, source=source):
+                    result = run(self.tool, "runtime", source, "--backend", backend,
+                                 "--out", self.out)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertFalse(self.out.exists())
+                    if backend == "direct":
+                        token = "scope" if source == self.source else "import"
+                        self.assertIn(f": {token}", result.stderr)
+
     def test_installed_collection_examples_are_rejected_before_publication(self):
         backends = ["c"]
         if platform.system() == "Linux" and platform.machine() == "x86_64":
