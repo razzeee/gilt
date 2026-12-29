@@ -205,6 +205,11 @@ the Git root defines edition 1. Its `sources` and `benchmarks` list
 relative paths. Each `.gilt` file is a separate pure program.
 Use `gilt workspace` for modules with imports.
 
+If an explicit source path or project discovery finds a `.proof` file,
+gilt rejects the command before reporting any source results. Rename the
+file to `.gilt`, update references to that source and rerun the full
+command. Keep `verify.proof` and the reviewed JSON contract values intact.
+
 - `gilt check` checks types. `gilt test` runs examples. Neither proves
   contracts. An explicit file keeps the original exhaustive `check` and
   `test` behavior and JSON v1. Use `--edition 1` for project semantics

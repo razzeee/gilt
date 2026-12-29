@@ -17,6 +17,34 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Check source paths
+
+Use `.gilt` for every source. To see how gilt handles an old filename,
+run these commands in a new directory:
+
+```sh
+gilt init demo
+cd demo
+echo 'fn broken(x: u8) -> u8 ensures result == x; { 0 }' > src/broken.proof
+gilt check src/broken.proof
+gilt check --jsonl
+```
+
+Both checks exit with a nonzero status, identify `src/broken.proof` and
+tell you to rename it to `.gilt`. Project discovery stops before reporting
+any results for `src/main.gilt`. The same error applies if the old file
+is the only source.
+
+```sh
+mv src/broken.proof src/broken.gilt
+gilt check
+gilt check src/broken.gilt
+```
+
+The project type check passes. The file check finds a contract violation:
+for `x = 1`, the function returns `0`. If `gilt.json` names the file
+directly, update its path. Keep the `verify.proof` policy unchanged.
+
 ## Format integer types
 
 Save `fn echo(byte: uint8) -> byte { byte }` as `echo.gilt`. Run

@@ -716,15 +716,26 @@ int main(int argc, char **argv) {
     snprintf(count, sizeof count, "%d", argc);
     char **driver = calloc(argc + buffers + 5, sizeof *driver);
     if (!driver) fail("cannot allocate arguments");
+    int arguments = memfd_create("arguments", 0);
+    if (arguments < 0) fail("cannot allocate arguments");
+    char argument_path[32];
+    descriptor_path(argument_path, arguments);
     char program[32] = "driver";
     char *fixed[] = {program, state, status, count, argc > 1 ? argv[1] : "",
-                     paths[5], paths[0], paths[4], argc > 3 ? argv[3] : "", paths[1], bytes,
+                     paths[5], paths[0], paths[4], argument_path, paths[1], bytes,
                      paths[7], paths[9], "0", "0", paths[3]};
     memcpy(driver, fixed, sizeof fixed);
     for (int i = 10; i < buffers; i++) driver[i+6] = paths[i];
     for (int i = 2; i < argc; i++) {
         driver[i+buffers+4] = argv[i];
         if (dprintf(files[7], "%s\n", argv[i]) < 0) fail("cannot store arguments");
+        const char *part = argv[i], *newline;
+        while ((newline = strchr(part, '\n'))) {
+            if (dprintf(arguments, "%.*s%c", (int)(newline - part), part, 0) < 0)
+                fail("cannot store argument");
+            part = newline + 1;
+        }
+        if (dprintf(arguments, "%s\n", part) < 0) fail("cannot store argument");
     }
     int request = memfd_create("request", MFD_CLOEXEC);
     if (request < 0) fail("cannot allocate request");
