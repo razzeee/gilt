@@ -1226,6 +1226,8 @@ Runtime checks remain.
   with signed or unsigned 8, 16, 32 and 64-bit integers and `bool`.
   Combine nested calls with `convert<T>`, checked arithmetic, comparisons,
   `if`, `!`, `&&` and `||`. Use simple comparisons in `requires`.
+  In scalar programs with only `bool`, `u8` and `u64` and no conversions,
+  mix `u8` and `u64` only in a single function without `requires`.
   Pass decimal values in the declared range. Only signed inputs accept
   a minus sign. A malformed or incomplete call exits with status 4.
   Arithmetic and conversion failures exit with status 3.
@@ -1337,8 +1339,10 @@ Runtime checks remain.
   single `Option` or `Result` argument unchanged without `requires`. Pass
   `gilt_tagged_v1` by value and a writable `gilt_tagged_v1 *` for output.
   Set the tag to 0 for `None` or `Ok`, 1 for `Some` or `Err`. Zero all
-  seven padding bytes. The `uint64_t` payload must fit the selected type
-  and must be zero for `None`. Invalid values return 1 without a write.
+  seven padding bytes. Set the `uint64_t` payload to zero for `None` and
+  0 or 1 for `bool`. For the selected 8, 16, 32 or 64-bit integer type,
+  sign-extend signed values and zero-extend unsigned values to 64 bits.
+  Invalid values return 1 without a write.
 - Use `--target linux-arm64 --emit object` or `--emit sharedlib` with the
   production compiler for the same byte and boolean functions on Linux
   ARM64. Both use AAPCS64. They also accept `u64 -> u64` functions that
