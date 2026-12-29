@@ -1650,6 +1650,55 @@ and `close` identify the first operation that failed. Other errors include
 `interrupted`, `timeout` and `host_error`. File reads follow the same
 execution and verification restrictions as standard stream calls.
 
+### Create or replace a report
+
+Save this as `report.gilt` and use the native C backend. Validate the
+report before calling `file.replace`. This example writes `OK` and a
+newline to the path in argument 1.
+
+```gilt
+program {
+    import std.v1.file;
+    bytes data[3];
+    data[0] = 79; data[1] = 75; data[2] = 10;
+    let r = file.replace(1,data,3);
+    if r.ok { print(r.count); return; }
+    if r.uncertain { print(11); return; }
+    print(10);
+}
+```
+
+```sh
+gilt runtime report.gilt --out report
+printf old > report/latest
+./report/program report/latest
+cat report/latest
+```
+
+The program prints `3` and `cat` prints `OK`. The `file_replace` service
+can also publish a new file. To require an unused name, call
+`file.create(1,data,3)` instead. The `file_create` service returns
+`exists` if another file already has that name.
+
+Both calls check the length against the array, write to a private file
+in the destination directory, sync it and close it. Short writes continue
+until complete. `count` and `offset` measure bytes staged, even on failure.
+Check `open`, `write`, `flush`, `close` or `commit` for the failed operation.
+An interruption or `zero_progress` stops the write. Before publication,
+failure leaves the previous report intact. The example prints `10` in
+that case.
+
+Use a trusted, stable directory on a local POSIX filesystem that supports
+atomic rename for replacement, hard links for creation and directory
+`fsync`. Replacement changes the directory entry, including a final
+symlink, and does not preserve old permissions. The runtime syncs the
+directory after publication. If cleanup, directory sync or directory close
+fails then, `uncertain` means the new bytes became visible but crash
+durability is unconfirmed. The example prints `11`. Inspect the file
+before retrying. A crash or failed cleanup can leave a staging file.
+Both calls have the same execution and verification restrictions as
+`file.read`.
+
 ### Use one monotonic deadline
 
 Use the Cargo compiler and the native C backend. This program gives two

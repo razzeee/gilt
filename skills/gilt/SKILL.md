@@ -656,6 +656,16 @@ selects the path. The call closes the file before returning. Use the first
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
 
+After validation, bind `let r = file.replace(1,data,n);` to publish the
+first `n` bytes or use `file.create(1,data,n)` to reject an existing name
+with `.exists`. Use a trusted local directory with atomic rename, hard
+links and directory sync. Both calls stage, sync and close before
+publication. Check `.ok` first. If `.uncertain` holds, the report became
+visible but crash durability is uncertain. Inspect it before retrying.
+Other failures preserve the old report. `.count` measures staged bytes.
+Check `.open`, `.write`, `.flush`, `.close` or `.commit` for the failure.
+File operations exclude task recording and replay.
+
 For native C programs, declare `import std.v1.clock;` alongside other
 imports. Bind each reading with `let`: `let now = clock.wall_ns();` gives
 unsigned Unix nanoseconds. `clock.monotonic_ns()` uses a separate host

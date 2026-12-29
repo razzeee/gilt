@@ -494,6 +494,12 @@ impl Proof {
                         "clock readings are outside the verified numeric subset",
                     ));
                 }
+                Step::FileOutput => {
+                    return Err(diagnostic(
+                        *at,
+                        "file output is outside the verified numeric subset",
+                    ));
+                }
                 Step::File | Step::Lines(..) => {
                     return Err(diagnostic(
                         *at,
