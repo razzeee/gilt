@@ -101,6 +101,7 @@ program {
     assert(field == 0);
     text[tokens] = size;
     let total_tokens = tokens;
+    if file_error { first[tokens] = arg(4); last[tokens] = arg(4); }
     tokens = 0;
     let prefix[4096];
     let prefix_size = 0;

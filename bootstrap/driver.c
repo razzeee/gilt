@@ -315,6 +315,13 @@ static int run(const char *root, char **args, int output, unsigned seconds) {
     return WEXITSTATUS(status);
 }
 
+static int source_size(int fd, char *bytes, size_t capacity) {
+    struct stat st;
+    if (fstat(fd, &st)) return 2;
+    snprintf(bytes, capacity, "%lld", (long long)st.st_size);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     char root[PATH_MAX];
     ssize_t length = readlink("/proc/self/exe", root, sizeof root);
@@ -417,6 +424,7 @@ int main(int argc, char **argv) {
                     dprintf(files[9], "%s\n", path + prefix + (prefix > 1)) < 0)
                     fail("cannot store source path");
                 code = load(path, files[0]);
+                if (!code) code = source_size(files[0], bytes, sizeof bytes);
             }
         } else if (sscanf(line, "separate %31s %d", state, &index) == 2) {
             if (index < 0 || index >= buffers) fail("invalid path buffer");
@@ -460,10 +468,7 @@ int main(int argc, char **argv) {
             code = fd < 0 || (regular && (fstat(fd, &st) || !S_ISREG(st.st_mode))) ||
                    copy(fd, files[0]) ? 2 : 0;
             if (fd >= 0) close(fd);
-            if (!code) {
-                if (fstat(files[0], &st)) code = 2;
-                else snprintf(bytes, sizeof bytes, "%lld", (long long)st.st_size);
-            }
+            if (!code) code = source_size(files[0], bytes, sizeof bytes);
         } else if (sscanf(line, "compare %31s %d %d", state, &index, &other) == 3) {
             if (index < 0 || index >= buffers || other < 0 || other >= buffers)
                 fail("invalid comparison");

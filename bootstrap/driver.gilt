@@ -309,8 +309,8 @@ program {
                 } else {
                     if failed == 0 && arg_is(2,"2") {
                         write("run trace 3 0 pure $2 $1 ");
-                        if test { write("diagnose-file "); } else { write("diagnose "); }
-                        write("0 "); print(budgets[0]);
+                        if test { write("diagnose-file "); write(arg(10)); } else { write("diagnose 0"); }
+                        write(" "); print(budgets[0]);
                     } else { problem = 8; }
                 } }
             }
@@ -651,7 +651,7 @@ program {
             if arg_is(2,"2") {
                 if format { write("run diagnosed 4 0 pure $2 $1 syntax-fmt 0 "); }
                 else {
-                    if test && exhaustive { write("run diagnosed 4 0 pure $2 $1 diagnose-file 0 "); }
+                    if test && exhaustive { write("run diagnosed 4 0 pure $2 $1 diagnose-file "); write(arg(10)); write(" "); }
                     else { write("run diagnosed 4 0 pure $2 $1 diagnose 0 "); }
                 }
                 print(budgets[0]);

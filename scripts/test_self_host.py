@@ -2157,6 +2157,24 @@ process.on('beforeExit', () => {
         self.assertEqual((limited.returncode, limited.stdout), (2, ""))
         self.assertIn("token storage exhausted", limited.stderr)
 
+    def test_file_test_eof_stream(self):
+        for suffix in [".gilt", ".proof"]:
+            path = self.source.with_suffix(suffix)
+            for ending, offset, line, column in [("", 15, 1, 16), ("\n", 16, 2, 1)]:
+                path.write_text("test bad { true" + ending)
+                for tool in (self.tool, self.tool.with_name("gilt-driver")):
+                    for args in [(), ("--filter", "bad")]:
+                        with self.subTest(path=path, ending=ending, tool=tool, args=args):
+                            stream = run(tool, "test", path.name, *args, "--jsonl", cwd=self.work)
+                            self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                            events = list(map(json.loads, stream.stdout.splitlines()))
+                            self.assertEqual(events[-1]["exit"], 1)
+                            error = events[0]["result"]
+                            self.assertEqual(error["diagnostic"], {
+                                "code": "syntax", "message": "expected `}`", "start": offset,
+                                "end": offset, "counterexample": None})
+                            self.assertEqual((error["line"], error["column"]), (line, column))
+
     def test_exhaustive_runtime_evidence(self):
         source = ("fn flip(x:bool)->bool ensures result == x; {if x {false} else {true}}\n"
                   "test branch { flip(true) }\ntest overflow { 255 + 1 == 0 }\n")
@@ -2187,6 +2205,31 @@ process.on('beforeExit', () => {
                 text = run(*command, *args, cwd=self.work, env=env)
                 self.assertIn(f"1 | {source.splitlines()[0]}\n  | {' ' * source.index('result')}^^^^^^^^^^^", text.stdout)
                 self.assertIn(f"guard {guard}..{guard+1} was true; branch {guard+3}..{guard+8} returned false", text.stdout)
+
+    def test_file_test_u64_arithmetic(self):
+        for expression, argument, value in [
+                ("x - 1", 0, -1),
+                ("x + 1", MAX, 18446744073709551616),
+                ("x * x", MAX, 340282366920938463426481119284349108225)]:
+            source = f"fn dec(x:u64)->u64 {{ {expression} }} test bad {{ dec({argument}) == 0 }}"
+            message = (f"this expression evaluates to {value}, but `u64` can only hold values "
+                       "from 0 to 18446744073709551615")
+            diagnostic = {"code": "arithmetic", "message": message,
+                          "start": 21, "end": 26, "counterexample": None}
+            for suffix in [".gilt", ".proof"]:
+                path = self.source.with_suffix(suffix)
+                path.write_text(source)
+                for tool in (self.tool, self.tool.with_name("gilt-driver")):
+                    with self.subTest(expression=expression, path=path, tool=tool):
+                        command = (tool, "test", path.name, "--filter", "bad")
+                        result = run(*command, "--json", cwd=self.work)
+                        self.assertEqual((result.returncode, result.stderr), (1, ""))
+                        self.assertEqual(json.loads(result.stdout)["results"][0]["diagnostic"], diagnostic)
+                        stream = run(*command, "--jsonl", cwd=self.work)
+                        self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                        events = list(map(json.loads, stream.stdout.splitlines()))
+                        self.assertEqual(events[0]["result"]["diagnostic"], diagnostic)
+                        self.assertEqual(events[-1]["exit"], 1)
 
     def test_exhaustive_named_failures(self):
         source = ("fn positive(x:u8)->bool requires x>0; {true}\n"
