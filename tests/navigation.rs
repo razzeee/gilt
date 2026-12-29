@@ -34,6 +34,95 @@ fn integer_alias_hover_distinguishes_types_from_bindings() {
 }
 
 #[test]
+fn type_spellings_remain_navigable_as_parameter_names() {
+    for extension in ["gilt", "proof"] {
+        let uri = format!("file:///echo.{extension}");
+        for (name, short, detail) in [
+            ("uint16", "u16", "uint16: u16 (0 through 65535)"),
+            ("uint32", "u32", "uint32: u32 (0 through 4294967295)"),
+            ("int8", "i8", "int8: i8 (-128 through 127)"),
+            ("int16", "i16", "int16: i16 (-32768 through 32767)"),
+            (
+                "int32",
+                "i32",
+                "int32: i32 (-2147483648 through 2147483647)",
+            ),
+            (
+                "int64",
+                "i64",
+                "int64: i64 (-9223372036854775808 through 9223372036854775807)",
+            ),
+            ("float32", "f32", "float32: f32 (IEEE 754 binary32)"),
+            ("float64", "f64", "float64: f64 (IEEE 754 binary64)"),
+            ("string", "string", "string (immutable Unicode text)"),
+        ] {
+            let source = format!("fn echo({name}: {name}) -> {name} {{ {name} }}");
+            let parameter = source.find(name).unwrap();
+            let ty = source.find(": ").unwrap() + 2;
+            let ret = source.find("-> ").unwrap() + 3;
+            let body = source.rfind(name).unwrap();
+            let range = |start: usize| json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+name.len()}});
+            let results = request([
+                json!({"method":"initialize","id":0}),
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+                json!({"method":"textDocument/hover","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":ty}}}),
+                json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":body}}}),
+                json!({"method":"textDocument/definition","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":body}}}),
+                json!({"method":"textDocument/semanticTokens/full","id":4,"params":{"textDocument":{"uri":uri}}}),
+                json!({"method":"textDocument/formatting","id":5,"params":{"textDocument":{"uri":uri}}}),
+            ]);
+            assert_eq!(results[1]["contents"]["value"], detail);
+            assert_eq!(results[1]["range"], range(ty));
+            assert_eq!(results[2]["contents"]["value"], format!("{name}: {short}"));
+            assert_eq!(results[3]["range"], range(parameter));
+            assert_eq!(
+                results[4]["data"],
+                json!([0, ty, name.len(), 0, 0, 0, ret - ty, name.len(), 0, 0])
+            );
+            let formatted = results[5][0]["newText"].as_str().unwrap();
+            assert_eq!(
+                formatted,
+                format!("fn echo({name}: {short}) -> {short}\n{{\n    {name}\n}}\n")
+            );
+            assert_eq!(gilt::syntax::format(formatted).unwrap(), formatted);
+        }
+    }
+}
+
+#[test]
+fn type_errors_select_the_original_expression_after_alias_edits() {
+    for extension in ["gilt", "proof"] {
+        let uri = format!("file:///check.{extension}");
+        for (alias, short) in [
+            ("uint32", "u32"),
+            ("int16", "i16"),
+            ("float32", "f32"),
+            ("float64", "f64"),
+            ("string", "string"),
+        ] {
+            let source = format!("fn check(x: u8, {alias}: {short}) -> bool {{ true }}");
+            let edited = format!("fn check(x: uint8, {alias}: {alias}) -> bool {{ {alias} }}");
+            let start = edited.rfind(alias).unwrap();
+            let messages = responses([
+                json!({"method":"initialize","id":0}),
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+                json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]}}),
+            ]);
+            let diagnostic = &messages.last().unwrap()["params"]["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "type");
+            assert_eq!(
+                diagnostic["message"],
+                format!("expected `bool`, found `{short}`")
+            );
+            assert_eq!(
+                diagnostic["range"],
+                json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+alias.len()}})
+            );
+        }
+    }
+}
+
+#[test]
 fn integer_alias_edits_shift_navigation_highlights_and_diagnostics() {
     let uri = "file:///length.proof";
     let source = "fn size(x: u8, byte: u8) -> u8 { byte }";

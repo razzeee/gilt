@@ -283,6 +283,44 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Check packet lengths and temperature adjustments
+
+Save this as `packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> Option<u8>
+    ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+{
+    if (length <= 255) { Some(convert<u8>(length)) } else { None }
+}
+```
+
+Run `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`. All 65,536
+lengths are valid inputs. The result changes from `Some(255)` at 255 to
+`None` at 256. Calling `convert<u8>` without the guard fails at 256.
+
+Save this as `adjust.gilt`:
+
+```gilt
+fn adjust(reading: i8, delta: i8) -> i8
+    requires reading + delta >= -128 && reading + delta <= 127;
+    ensures result == reading + delta;
+{
+    reading + delta
+}
+```
+
+Run `gilt exhaustive adjust.gilt` and `gilt prove adjust.gilt`. The
+precondition admits 49,152 of 65,536 pairs. Adding 1 to -128 gives -127.
+The guard excludes -128 plus -1. The contract can compute -129, but
+the body must stay within the signed byte range.
+
+In `.gilt` and `.proof` files, `gilt fmt` shortens `uint16`, `int8`,
+`float32` and `float64` to `u16`, `i8`, `f32` and `f64` when those
+names are free in the type scope. It keeps identifiers and `string`
+unchanged. Hover over the type to see its range, precision or text
+representation. Use `gilt fmt FILE --check` to check without writing.
+
 ## Convert a reading
 
 Run `gilt samples reading.gilt`:

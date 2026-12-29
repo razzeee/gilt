@@ -706,8 +706,15 @@ solver could not decide. Neither result proves the contract.
 Use definition, references and hover for functions, parameters and match
 bindings. In `fn size(byte: uint8) -> u8 { byte }`, hover over `uint8` to
 see `u8` and its range of 0 through 255. Go to definition on the final
-`byte` to find the parameter. Editors with semantic highlighting can
-distinguish scalar types from identifiers with the same spelling.
+`byte` to find the parameter.
+
+Try `fn echo(float64: float64) -> float64 { float64 }` in a `.gilt` or
+`.proof` file. Hover over the type after the colon to see `float64: f64`
+and IEEE 754 binary64. `gilt fmt` shortens both type annotations to `f64`
+and keeps the parameter name. Replace all four occurrences with `string`.
+Hover now describes immutable Unicode text. Editors with semantic
+highlighting mark only the two type annotations. Go to definition on
+the last `string` to find the first one.
 
 In a `program`, you can inspect locals, arrays and byte slices.
 Hover distinguishes a buffer owner from a borrow. The editor proof request
