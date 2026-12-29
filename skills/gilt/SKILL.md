@@ -38,8 +38,10 @@ Use `second/gilt-driver test demo --list` to find example IDs.
 still runs the trusted examples for each selected file. Retry failures
 with `second/gilt-driver test demo --failed` after a completed run.
 Use `second/gilt` for other commands. Each sample run checks only
-the calls those examples make. Use the production compiler for exhaustive
-single-file checks. The standalone formatter refuses files with comments.
+the calls those examples make. `second/gilt-driver check demo/src/main.gilt --json`
+enumerates `bool` and `u8` inputs without running named examples. The limit
+is 65,536 combinations per function before preconditions. Treat `inconclusive`
+as incomplete. The standalone formatter refuses files with comments.
 In an edition 1 project, run the installed stage's `gilt check --json`
 to check each source separately. With `--jsonl`, require a final summary
 with exit 0. Use `second/gilt check examples/transfer.proof --edition 1`
