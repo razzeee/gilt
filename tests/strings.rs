@@ -78,6 +78,55 @@ fn numeric_results_do_not_hide_strings_from_proof_or_export() {
 }
 
 #[test]
+fn exhaustive_inputs_share_the_string_budget_with_their_preconditions() {
+    let source = format!(
+        r#"
+        fn chunk() -> string {{ "{}" }}
+        fn label() -> string
+            requires (chunk() + chunk()).utf8_bytes == 614400;
+        {{ chunk() + chunk() }}
+        "#,
+        "x".repeat(300 * 1024)
+    );
+    let report = gilt::check(&source, false);
+    let label = &report.functions[1];
+    assert_eq!(label.admitted_inputs, 1);
+    assert_eq!(label.status, "inconclusive");
+    let error = &report.diagnostics[0];
+    assert_eq!(error.code, "execution-limit");
+    assert_eq!(error.start, source.rfind("chunk() + chunk()").unwrap());
+}
+
+#[test]
+fn exhausted_postconditions_leave_no_string_result() {
+    let source = r#"
+        fn label(a: string) -> string
+            ensures result.slice(0, 1) == "x";
+        { a + a }
+    "#;
+    let mut program = syntax::parse(source).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let mut env = Env::from([("a".into(), Value::String("x".repeat(512 * 1024)))]);
+    let error = engine::execute(&program.functions[0], &mut env, &program).unwrap_err();
+    assert_eq!(error.code, "execution-limit");
+    assert_eq!(&source[error.start..error.end], "result.slice(0, 1)");
+    assert!(!env.contains_key("result"));
+}
+
+#[test]
+fn slice_remains_a_function_parameter_and_field_name() {
+    let source = r#"
+        record Label { slice: u64 }
+        fn slice(slice: Label) -> string { "x😀".slice(slice.slice, 1) }
+        test field { slice(Label { slice: 1 }) == "😀" }
+    "#;
+    for text in [source.to_owned(), syntax::format(source).unwrap()] {
+        let report = gilt::examples(&text);
+        assert_eq!(report.tests_passed, 1, "{report:?}");
+    }
+}
+
+#[test]
 fn string_results_share_a_byte_budget_across_calls() {
     let source = r#"
         fn join(a: string) -> string { a + a }

@@ -332,10 +332,11 @@ at `s.scalar_count` succeeds. A start or end past the last boundary or
 an overflow in `start + count` fails with `slice-bounds`.
 
 Each join or slice returns independent text. The caller can release its
-inputs immediately. Dropping the result releases its storage. One interpreter
-evaluation, including nested calls, can produce up to 1 MiB of UTF-8 bytes
-across all joins and slices. The interpreter checks the size before allocating
-each result and reports `execution-limit` if it would exceed the budget.
+inputs immediately. Dropping the result releases its storage. For each input,
+the preconditions, body, postconditions and nested calls share a 1 MiB budget
+for UTF-8 bytes produced by joins and slices. The interpreter checks the size
+before allocating each result. Exceeding the budget reports `execution-limit`
+and leaves exhaustive verification inconclusive.
 
 Use `gilt samples` for string inputs. Exhaustive checking reports an
 incomplete result because their domain is unbounded, even with a

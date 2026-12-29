@@ -318,7 +318,8 @@ Unicode scalars and `s.utf8_bytes` for UTF-8 bytes. Both return `u64` and
 count embedded zeroes. Join strings with `a + b`. Use `s.slice(start, count)`
 with a zero-based scalar index and scalar count, both `u64`. An empty slice
 at the end succeeds. Overflow and out-of-range slices fail. Joins and slices
-share a 1 MiB result budget per evaluation. Use `\"`, `\\`, `\n`,
+share a 1 MiB result budget per evaluation, including preconditions,
+postconditions and nested calls. Use `\"`, `\\`, `\n`,
 `\r`, `\t` and `\0` inside quotes. String inputs make `gilt exhaustive`
 incomplete. Proof and compiled targets reject strings.
 

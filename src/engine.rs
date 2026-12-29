@@ -1191,6 +1191,7 @@ impl Budget {
         }
         self.check_result(function, env, program, &value)
             .map_err(|mut failure| {
+                env.remove("result");
                 if let Some((guard, condition)) = branch
                     && failure.code == "postcondition"
                     && failure.branch.is_none()
@@ -1311,13 +1312,16 @@ pub fn verify(program: &Program, report: &mut Report) {
                     remaining /= radix;
                 }
             }
-            let outcome = admitted(function, &env, program).and_then(|allowed| {
-                if allowed {
-                    result.admitted_inputs += 1;
-                    execute(function, &mut env, program)?;
-                }
-                Ok(())
-            });
+            let mut budget = Budget::new();
+            let outcome = budget
+                .admitted(function, &env, program)
+                .and_then(|allowed| {
+                    if allowed {
+                        result.admitted_inputs += 1;
+                        budget.execute(function, &mut env, program)?;
+                    }
+                    Ok(())
+                });
             if let Err(mut diagnostic) = outcome {
                 if diagnostic.code == "execution-limit" {
                     result.status = "inconclusive";
