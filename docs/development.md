@@ -312,9 +312,9 @@ stages can still share a compiler bug.
 ### Compare an installed stage
 
 Use the GNU/Linux x86-64 production compiler built at
-`3ba8704bca6c9e6160d8b2c20406d68f8b2422aa`. Record its SHA-256 digest at
-build time and keep it with the trusted build record. The comparison checks
-that digest. The binary's version string alone cannot establish its revision.
+`3ba8704bca6c9e6160d8b2c20406d68f8b2422aa`. The comparison requires the
+SHA-256 digest from the historical build record:
+`638931288c89ede46b7f767a7728421ce7565f605b08a93ea67085fbf04b2a52`.
 Point `STAGE` at a relocated installation and `GILT_REFERENCE` at the
 production binary. Use Python 3.11 or later and a new report path.
 
@@ -322,6 +322,11 @@ production binary. Use Python 3.11 or later and a new report path.
 python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt-driver" \
   --sha256 "$PRODUCTION_SHA256" --out comparison.json
 ```
+
+For a regression against a local build, add `--current-checkout` and pass
+that build's digest. The report sets `reference_kind` to `current_checkout`
+and leaves `production_revision` null. The Linux default check rejects it.
+For both installed routes, use the [trial comparison runner](trial-comparison.md).
 
 Each comparison runs with its own temporary working directory, home and input
 copy. Both inherit the tool search path. The boundary file type-checks, but its

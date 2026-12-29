@@ -765,7 +765,7 @@ print({step.stdout!r}, end="")
                         shell.touch()
                     result = subprocess.run(
                         [sys.executable, comparison.__file__, driver, driver, "--sha256", digest,
-                         "--require", "shell_retirement", "--out", f"report-{dangling}"],
+                         "--current-checkout", "--require", "shell_retirement", "--out", f"report-{dangling}"],
                         cwd=root, capture_output=True, text=True,
                     )
                     shell.unlink()
@@ -787,7 +787,7 @@ print({step.stdout!r}, end="")
             for gate in ("", "shell_retirement", "default_promotion"):
                 output = root / (gate or "comparison")
                 args = [sys.executable, comparison.__file__, tool, tool, "--sha256", digest,
-                        "--out", output]
+                        "--current-checkout", "--out", output]
                 if gate:
                     args.extend(["--require", gate])
                 result = subprocess.run(args, cwd=root, capture_output=True)

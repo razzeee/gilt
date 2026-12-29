@@ -7092,15 +7092,17 @@ test minimum { remainder(-128, -1) == 0 }
         with reference.open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
         rejected = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                       driver, "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
+                       driver, "--current-checkout", "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("SHA-256 mismatch", rejected.stderr)
         self.assertFalse(self.out.exists())
         result = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                     driver, "--sha256", digest, "--out", self.out, cwd=self.work)
+                     driver, "--current-checkout", "--sha256", digest, "--out", self.out, cwd=self.work)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(self.out.read_text())
         self.assertEqual(report["production_sha256"], digest)
+        self.assertIsNone(report["production_revision"])
+        self.assertEqual(report["reference_kind"], "current_checkout")
         self.assertIn("if x == 255 { 0 }", report["input"])
         cases = report["cases"]
         self.assertEqual(cases["check boundary.gilt --edition 1 --json"]["status"], "passing")

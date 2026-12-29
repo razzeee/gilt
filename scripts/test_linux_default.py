@@ -11,7 +11,7 @@ import compare_installed
 import linux_default
 
 
-def web_report(driver="/c/gilt-driver", stage="c" * 64):
+def web_report(driver="/c/gilt-driver", stage="c" * 64, digest="a" * 64):
     builds = compare_installed.installed_builds
     entry = "web module javascript"
     changed, missing, step = compare_installed.installed_workflows.reviewed()[entry][1]
@@ -56,9 +56,9 @@ def web_report(driver="/c/gilt-driver", stage="c" * 64):
                                    stdout=stdout, stderr=refusal.stderr if installed else refusal.reference[2]))
         rows[role].append(row)
     workflows = {entry: rows}
-    return dict(production_revision=compare_installed.REVISION, production_sha256="a" * 64,
+    return dict(production_revision=compare_installed.REVISION, production_sha256=digest,
                 input=compare_installed.SOURCE, cases={}, workflows=workflows,
-                **compare_installed.audit({}, workflows, "a" * 64))
+                **compare_installed.audit({}, workflows, digest))
 
 
 class LinuxDefault(unittest.TestCase):
@@ -318,7 +318,7 @@ class LinuxDefault(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             result = subprocess.run(
                 [sys.executable, Path(__file__).with_name("linux_default.py"), work,
-                 "--sha256", "a" * 64], text=True, capture_output=True)
+                 "--sha256", compare_installed.PRODUCTION_SHA256], text=True, capture_output=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         decision = json.loads(result.stdout)
         self.assertEqual(decision["decision"], "NO SWITCH")
@@ -331,6 +331,7 @@ class LinuxDefault(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             script = Path(__file__).with_name("linux_default.py")
+            digest = compare_installed.PRODUCTION_SHA256
             revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=script.parent,
                                                text=True).strip()
             jobs = {}
@@ -343,7 +344,7 @@ class LinuxDefault(unittest.TestCase):
             def run():
                 raw = json.dumps(record).encode()
                 (root / "results.json").write_bytes(raw)
-                result = subprocess.run([sys.executable, script, root, "--sha256", "a" * 64,
+                result = subprocess.run([sys.executable, script, root, "--sha256", digest,
                                          "--archive-sha256", "b" * 64,
                                          "--record-sha256", hashlib.sha256(raw).hexdigest()],
                                         text=True, capture_output=True)
@@ -353,7 +354,7 @@ class LinuxDefault(unittest.TestCase):
                 return decision["blockers"]
 
             for backend in ("c", "direct"):
-                raw = json.dumps(web_report(), indent=len(backend)).encode()
+                raw = json.dumps(web_report(digest=digest), indent=len(backend)).encode()
                 (root / f"{backend}.json").write_bytes(raw)
                 jobs[backend] = dict(status="passed", sha256=hashlib.sha256(raw).hexdigest(),
                                      backend=backend, shell_absent=True, driver=f"/{backend}/gilt-driver",
@@ -365,7 +366,7 @@ class LinuxDefault(unittest.TestCase):
                 self.assertIn("standalone", reports[name]["shell_retirement"])
                 self.assertEqual(reports[name]["default_promotion"]["targets"]["web module javascript"],
                                  "incompatible")
-            raw = json.dumps(web_report("/direct/gilt-driver", "d" * 64)).encode()
+            raw = json.dumps(web_report("/direct/gilt-driver", "d" * 64, digest)).encode()
             (root / "direct.json").write_bytes(raw)
             self.assertIn("direct", run())
             jobs["direct"]["sha256"] = hashlib.sha256(raw).hexdigest()
