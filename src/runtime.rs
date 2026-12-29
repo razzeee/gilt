@@ -1331,6 +1331,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "spawn" && !matches!(self.tokens[self.i + 1].text, "=" | "[") {
             return self.spawn_task();
         }
+        if op == "http" && !self.vars.contains_key("http") && self.tokens[self.i + 1].text == "." {
+            return self.scoped_get();
+        }
         if matches!(op.as_str(), "channel" | "send")
             && !matches!(self.tokens[self.i + 1].text, "=" | "[")
         {

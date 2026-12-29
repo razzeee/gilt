@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run both completion orders in a real browser while input and cancel remain responsive. Check listener disposal and bounded work per turn.
-- [ ] Deliver callbacks after abort and after remount. No old group may publish or trigger duplicate requests.
+- [x] Run both completion orders in a real browser while input and cancel remain responsive. Check listener disposal and bounded work per turn.
+- [x] Deliver callbacks after abort and after remount. No old group may publish or trigger duplicate requests.

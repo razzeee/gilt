@@ -25,6 +25,13 @@ fn channels_reject_invalid_bounds_and_duplicate_ownership() {
             "a",
             "shared",
         ),
+        (
+            "spawn first(x=share(a)) { return x[0]; }
+             spawn second(Some(y)=Some(share(a))) { yield; return y[0]; }
+             let done=join(first); a[0]=1;",
+            "a",
+            "shared",
+        ),
         ("channel q[1]; } scope { close(q);", "q", "channel"),
     ] {
         let source = format!(
@@ -88,6 +95,190 @@ fn compile(source: &str, limits: &[&str]) -> tempfile::TempDir {
 
 fn run(capacity: usize, schedule: &str) -> Vec<u8> {
     replay(&build(capacity, schedule), 0).stdout
+}
+
+fn run_workers(dir: &tempfile::TempDir, status: i32) -> std::process::Output {
+    let output = Command::new("timeout")
+        .arg("3")
+        .arg(dir.path().join("channel"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(status), "{output:?}");
+    output
+}
+
+#[test]
+fn native_workers_overlap_independent_nested_transfers_and_restore_the_budget() {
+    let source = "program {
+        budget(3);
+        buffer a[1,1] { buffer b[1,1] { buffer c[1,1] {
+            scope {
+                spawn left(Pair { first: x, second: Some(y) } =
+                           Pair { first: move(a), second: Some(move(b)) }) {
+                    x[0] = 3; y[0] = 4; write(x[0]); return x[0] + y[0];
+                }
+                spawn right(z=move(c)) { z[0] = 8; write(z[0]); return z[0]; }
+                spawn third(p=4) { write(p); return p; }
+                spawn fourth(q=5) { write(q); return q; }
+                let l = join(left); let r = join(right);
+                let t = join(third); let f = join(fourth); print(l + r);
+            }
+        } else { assert(0); } } else { assert(0); } } else { assert(0); }
+        buffer all[3,3] { print(10 + len(all)); } else { assert(0); }
+    }";
+    let dir = tempfile::tempdir().unwrap();
+    let c = dir.path().join("workers.c");
+    let exe = dir.path().join("workers");
+    let probe = r#"
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdarg.h>
+static pthread_barrier_t gate;
+static void setup(void) { pthread_barrier_init(&gate,NULL,GILT_TASK_WORKERS); }
+int __wrap_fprintf(FILE *sink,const char *format,...) {
+    static pthread_once_t once=PTHREAD_ONCE_INIT;
+    if(sink!=stdout) abort();
+    pthread_once(&once,setup);
+    va_list args;
+    va_start(args,format);
+    unsigned long long value=va_arg(args,unsigned long long);
+    va_end(args);
+    if(value<10) {
+        static _Thread_local int seen;
+        static atomic_int threads;
+        if(!seen && atomic_fetch_add(&threads,1)>=GILT_TASK_WORKERS) abort();
+        seen=1;
+        pthread_barrier_wait(&gate);
+        int result=printf(format,value);
+        pthread_barrier_wait(&gate);
+        return result;
+    }
+    return printf(format,value);
+}
+"#;
+    fs::write(&c, gilt::runtime::emit(source).unwrap() + probe).unwrap();
+    for workers in [1, 2] {
+        assert!(
+            Command::new("gcc")
+                .args(["-pthread", "-Wl,--wrap=fprintf"])
+                .arg(format!("-DGILT_TASK_WORKERS={workers}"))
+                .arg(&c)
+                .arg("-o")
+                .arg(&exe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let output = Command::new("timeout").arg("3").arg(&exe).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(matches!(&output.stdout[..2], b"38" | b"83"));
+        assert!(matches!(&output.stdout[2..4], b"45" | b"54"));
+        assert_eq!(&output.stdout[4..], b"15\n13\n");
+    }
+}
+
+#[test]
+fn native_workers_leave_room_for_receive_and_cleanup_at_queue_capacity() {
+    for workers in ["-DGILT_TASK_WORKERS=1", "-DGILT_TASK_WORKERS=2"] {
+        let dir = build_with(
+            1,
+            "send first(q,move(a)); send second(q,move(b)); send third(q,move(c));
+             spawn reader(x=share(d)) { yield; return x[0]; }
+             spawn other(y=share(d)) { yield; return y[0]; }
+             let left = join(reader); let right = join(other); print(left + right);
+             let queued = poll(second); assert(queued == 0);
+             let behind = poll(third); assert(behind == 0);
+             spawn check_left(n=left) { assert(n == 74); return n; }
+             spawn check_right(m=right) { assert(m == 74); return m; }
+             let value = receive(q,out); assert(value == 1); print(out[0]);
+             let accepted = poll(second); print(accepted);
+             let waiting = poll(third); print(waiting);
+             let next = receive(q,out); assert(next == 1); print(out[0]);
+             let awake = poll(third); assert(awake == 1);
+             close(q);
+             let last = receive(q,out); assert(last == 1); print(out[0]);
+             let end = receive(q,out); assert(end == 2);
+             d[0] = 1;",
+            &[
+                workers,
+                "-pthread",
+                "-DGILT_TASK_QUEUE=4",
+                "-DGILT_TASK_LIMIT=4",
+            ],
+        );
+        let output = run_workers(&dir, 0);
+        assert_eq!(output.stdout, b"148\n17\n1\n0\n93\n51\n5\n");
+        assert_eq!(replay(&dir, 0).stdout, output.stdout);
+    }
+}
+
+#[test]
+fn native_workers_release_every_transfer_before_reporting_one_failure() {
+    let dir = build_with(
+        1,
+        "send first(q,move(a)); send second(q,move(b));
+         spawn left(x=move(c)) { write(x[0]); return x[0]; }
+         spawn right(y=move(d)) { write(y[0]); return y[0]; }",
+        &[
+            "-pthread",
+            "-DGILT_TASK_WORKERS=2",
+            "-DGILT_TASK_LIMIT=3",
+            "-DGILT_TASK_QUEUE=3",
+            "-DGILT_TASK_BYTES=5",
+            "tests/fixtures/worker_failures.c",
+            "-Wl,--wrap=fprintf,--wrap=free",
+        ],
+    );
+    let output = run_workers(&dir, 2);
+    assert!(output.stdout.is_empty());
+    let outcomes = output
+        .stderr
+        .strip_prefix(b"gilt: write failed\ntask 0: succeeded\ntask 1: cancelled\n")
+        .unwrap();
+    assert!(matches!(
+        outcomes,
+        b"task 2: failed\ntask 3: cancelled\n" | b"task 2: cancelled\ntask 3: failed\n"
+    ));
+}
+
+#[test]
+fn native_workers_expire_both_children_at_the_earliest_nested_deadline() {
+    for (outer, inner, outcome) in [(20, 10, "cancelled"), (10, 20, "expired")] {
+        let dir = compile(
+            &format!(
+                "program {{
+                    import std.v1.clock;
+                    let parent = clock.deadline_ns({outer});
+                    let child = clock.deadline_ns({inner});
+                    scope(parent) {{
+                        spawn pending(x=0) {{ assert(x); return x; }}
+                        scope(child) {{
+                            spawn left(x=1) {{ yield; assert(0); return x; }}
+                            spawn right(y=2) {{ yield; assert(0); return y; }}
+                        }}
+                    }}
+                }}"
+            ),
+            &[
+                "-pthread",
+                "-DGILT_TASK_WORKERS=2",
+                "-DGILT_TASK_DEPTH=2",
+                "-DGILT_TASK_LIMIT=3",
+                "-DGILT_TASK_QUEUE=3",
+                "tests/fixtures/worker_clock.c",
+                "-Wl,--wrap=pthread_create,--wrap=clock_gettime",
+            ],
+        );
+        let output = run_workers(&dir, 2);
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            output.stderr,
+            format!(
+                "gilt: deadline expired\ntask 0: {outcome}\ntask 1: expired\ntask 2: expired\n"
+            )
+            .as_bytes()
+        );
+    }
 }
 
 fn replay(dir: &tempfile::TempDir, status: i32) -> std::process::Output {

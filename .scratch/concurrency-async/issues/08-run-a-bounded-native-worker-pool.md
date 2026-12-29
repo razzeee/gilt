@@ -6,7 +6,7 @@
 
 **Blocked by:** 07: Bound cooperative scheduling; 05: Check nested task captures
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare allowed results for one and multiple workers, including nested ownership transfers and bounded worker counts.
-- [ ] Saturate workers with senders and verify that receivers and cleanup still finish without conflicting writes.
+- [x] Compare allowed results for one and multiple workers, including nested ownership transfers and bounded worker counts.
+- [x] Saturate workers with senders and verify that receivers and cleanup still finish without conflicting writes.
