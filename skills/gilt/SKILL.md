@@ -345,7 +345,12 @@ with `requires start + count <= s.scalar_count;`. Each scalar occupies
 one to four UTF-8 bytes. Check `s.utf8_bytes` for a byte limit. Proof
 does not guarantee memory availability or the interpreter's allocation
 budget. Replay stays inconclusive if the input strings exceed 1 MiB in total.
-Use examples for content comparisons. Compiled targets reject strings.
+Use examples for content comparisons. For a native C shared library, pass
+`gilt_utf8` with a readable byte pointer and UTF-8 byte length. Inputs are
+borrowed during the call. On success, release each owned string result
+with `gilt_utf8_release(&result)`. Status 1 includes malformed UTF-8,
+2 means allocation failure or the 1 MiB call limit, and 3 includes a
+slice outside the string. Failures leave the output unchanged.
 
 Use `Option<T>` for `None` or `Some(value)` and `Result<T, E>` for `Ok(value)`
 or `Err(error)`. For native ABI v1 use `bool`, `u8` or `u64` payloads.
