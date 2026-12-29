@@ -6,8 +6,8 @@
 
 **Blocked by:** 13: Verify a reviewed project; 15: Build a native executable
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Build by exact project source ID and check recorded digests for the manifest, contracts, trusted examples and selected sources.
-- [ ] Break an unselected source and confirm the project build fails without publication.
-- [ ] Reject an unlisted source and changed trusted inputs. Restore the project and run the output.
+- [x] Build by exact project source ID and check recorded digests for the manifest, contracts, trusted examples and selected sources.
+- [x] Break an unselected source and confirm the project build fails without publication.
+- [x] Reject an unlisted source and changed trusted inputs. Restore the project and run the output.
