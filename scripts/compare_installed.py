@@ -13,6 +13,7 @@ import installed_workflows
 
 
 REVISION = "3ba8704bca6c9e6160d8b2c20406d68f8b2422aa"
+PRODUCTION_SHA256 = "638931288c89ede46b7f767a7728421ce7565f605b08a93ea67085fbf04b2a52"
 REQUIRED = tuple(" ".join(filter(None, (replay, validation)))
                  for replay in ("", "--require-replay FILE", "--require-replay FILE --replay-timeout-ms N")
                  for validation in ("", "--require-translation-validation",
@@ -370,7 +371,8 @@ def exit_status(report, required):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=f"Compare against gilt {REVISION}")
+    parser = argparse.ArgumentParser(description=f"Compare against gilt {REVISION} or a local build")
+    parser.add_argument("--current-checkout", action="store_true", help="run a local regression only")
     parser.add_argument("production", type=Path)
     parser.add_argument("installed", type=Path)
     parser.add_argument("--sha256", required=True, help="trusted production binary digest")
@@ -383,7 +385,7 @@ def main():
     installed = args.installed.resolve()
     with production.open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
-    if digest != args.sha256:
+    if digest != args.sha256 or (not args.current_checkout and digest != PRODUCTION_SHA256):
         parser.error("production SHA-256 mismatch")
     shell = installed.with_name("gilt")
     if args.require == "shell_retirement" and os.path.lexists(shell):
@@ -406,8 +408,10 @@ def main():
                 continue
             workflows[entry] = {tool: installed_workflows.observe(binaries[tool], steps, tool, production)
                                 for tool in installed_workflows.tools(group)}
-    report = {"production_revision": REVISION, "production_sha256": digest,
-            "input": SOURCE, "cases": cases, "workflows": workflows, **audit(cases, workflows, digest)}
+    report = {"production_revision": None if args.current_checkout else REVISION, "production_sha256": digest,
+              "input": SOURCE, "cases": cases, "workflows": workflows, **audit(cases, workflows, digest)}
+    if args.current_checkout:
+        report["reference_kind"] = "current_checkout"
     with args.out.open("x") as output:
         json.dump(report, output, indent=2)
         output.write("\n")
