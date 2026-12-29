@@ -252,8 +252,8 @@ impl Output {
     fn read_source(&mut self, file: &Path, name: &str) -> Result<Option<String>> {
         match super::read_source(file)? {
             Ok(source) => Ok(Some(source)),
-            Err((prefix, diagnostic)) => {
-                self.diagnostic(name, &prefix, &diagnostic, false);
+            Err(error) => {
+                self.diagnostic(name, &error.prefix, &error.diagnostic, false);
                 Ok(None)
             }
         }

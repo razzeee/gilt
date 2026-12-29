@@ -27,6 +27,71 @@ fn pure_strings_preserve_scalars_across_calls_and_branches() {
 }
 
 #[test]
+fn string_contracts_reject_wrong_arguments_and_results() {
+    for (contract, body, code, span) in [
+        (
+            r#"requires x == "é";"#,
+            "x",
+            "precondition",
+            r#"label("e\u{301}")"#,
+        ),
+        (
+            "ensures result == x;",
+            r#""é""#,
+            "postcondition",
+            "result == x",
+        ),
+    ] {
+        let source = format!(
+            r#"fn label(x: string) -> string {contract} {{ {body} }}
+               test wrong {{ label("e\u{{301}}") != "" }}"#
+        );
+        let report = gilt::examples(&source);
+        assert_eq!(report.status, "failed", "{report:?}");
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, code, "{error:?}");
+        assert_eq!(&source[error.start..error.end], span);
+    }
+}
+
+#[test]
+fn string_names_keep_their_declared_meanings() {
+    for source in [
+        "record string { value: bool }
+         fn keep(x: string) -> string { x }
+         test keep { keep(string { value: true }).value }",
+        "enum string { On, Off }
+         fn keep(x: string) -> string { x }
+         test keep { keep(On) == On }",
+        r#"fn id<string>(x: string) -> string { x }
+           fn text(x: string) -> string { x }
+           test keep { id<bool>(true) && text("λ") == "λ" }"#,
+        "fn string(x: Option<bool>) -> bool {
+             match x { Some(string) => string, None => false }
+         }
+         test string { string(Some(true)) && !string(None) }",
+    ] {
+        for text in [source.to_owned(), syntax::format(source).unwrap()] {
+            let report = gilt::examples(&text);
+            assert_eq!(report.tests_passed, 1, "{text}: {report:?}");
+        }
+    }
+}
+
+#[test]
+fn native_export_rejects_strings_even_in_boolean_expressions() {
+    for source in [
+        "fn label(x: string) -> string { x }",
+        r#"fn same() -> bool { "a" == "b" }"#,
+    ] {
+        let mut program = syntax::parse(source).unwrap();
+        engine::typecheck(&mut program).unwrap();
+        let error = gilt::native::emit(&program).unwrap_err();
+        assert!(error.contains("`string`"), "{error}");
+    }
+}
+
+#[test]
 fn malformed_strings_point_to_the_original_bytes() {
     for escape in [
         r"\q",
@@ -70,6 +135,42 @@ fn malformed_strings_point_to_the_original_bytes() {
     assert!(report["results"].as_array().unwrap().iter().any(|r| {
         r["diagnostic"]["start"] == prefix.len() && r["diagnostic"]["end"] == prefix.len() + 1
     }));
+}
+
+#[test]
+fn malformed_utf8_stops_proof_build_and_lint_at_the_invalid_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = "fn label() -> string {\n  \"😀";
+    let bytes = [prefix.as_bytes(), b"\xf0\x9f"].concat();
+    std::fs::write(dir.path().join("bad.gilt"), &bytes).unwrap();
+    std::fs::write(dir.path().join("review.json"), "{}").unwrap();
+    for args in [
+        "prove bad.gilt --json",
+        "baseline bad.gilt --out snapshot --json",
+        "build bad.gilt --baseline review.json --target wasm --out app",
+        "lint bad.gilt --deny-comments --json",
+        "lint bad.gilt --deny-implementation-comments --json",
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}: {output:?}");
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{args}: {output:?}"));
+        let error = &report["diagnostics"][0];
+        assert_eq!(error["code"], "syntax", "{report}");
+        assert_eq!(error["start"], prefix.len());
+        assert_eq!(error["end"], bytes.len());
+        assert!(error["message"].as_str().unwrap().contains("UTF-8"));
+        if !args.starts_with("lint") {
+            assert_eq!(report["source_sha256"], gilt::baseline::hash(&bytes));
+            assert_eq!(report["solver_queries"], 0);
+        }
+    }
+    assert!(!dir.path().join("snapshot").exists());
+    assert!(!dir.path().join("app").exists());
 }
 
 #[test]

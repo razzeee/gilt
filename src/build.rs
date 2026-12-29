@@ -537,7 +537,24 @@ pub(crate) fn execute(
     if out.is_symlink() || out.try_exists()? {
         return Err("build output must be a new directory".into());
     }
-    let source = fs::read_to_string(file)?;
+    let source = match crate::read_source(Path::new(file))? {
+        Ok(source) => source,
+        Err(error) => {
+            let proof = symbolic::ProofReport::source_error(
+                error.sha256,
+                symbolic::ProofMode::Inline,
+                error.diagnostic,
+            );
+            proof_result(&error.prefix, &proof);
+            return Ok((
+                false,
+                serde_json::json!({
+                    "target": selection, "targets": targets, "source_sha256": proof.source_sha256,
+                    "source_proof": proof, "executables_validated": false
+                }),
+            ));
+        }
+    };
     if view.is_some() && (file.ends_with(".vts") || !targets.contains(&"web")) {
         return Err("--view requires a scalar web build".into());
     }

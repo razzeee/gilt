@@ -16,7 +16,13 @@ use std::{
     time::Instant,
 };
 
-fn read_source(path: &Path) -> io::Result<Result<String, (String, gilt::Diagnostic)>> {
+struct InvalidSource {
+    prefix: String,
+    diagnostic: gilt::Diagnostic,
+    sha256: String,
+}
+
+fn read_source(path: &Path) -> io::Result<Result<String, InvalidSource>> {
     Ok(String::from_utf8(fs::read(path)?).map_err(|error| {
         let utf8 = error.utf8_error();
         let start = utf8.valid_up_to();
@@ -24,11 +30,13 @@ fn read_source(path: &Path) -> io::Result<Result<String, (String, gilt::Diagnost
             .error_len()
             .map_or(error.as_bytes().len(), |len| start + len);
         let mut bytes = error.into_bytes();
+        let sha256 = baseline::hash(&bytes);
         bytes.truncate(start);
-        (
-            String::from_utf8(bytes).unwrap(),
-            gilt::Diagnostic::new("syntax", "invalid UTF-8 in source", start, end),
-        )
+        InvalidSource {
+            prefix: String::from_utf8(bytes).unwrap(),
+            diagnostic: gilt::Diagnostic::new("syntax", "invalid UTF-8 in source", start, end),
+            sha256,
+        }
     }))
 }
 
@@ -69,7 +77,24 @@ fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if args[0] == "baseline" && output.is_none() {
         return Err("baseline requires --out <new-file>".into());
     }
-    let source = fs::read_to_string(file)?;
+    let source = match read_source(Path::new(file))? {
+        Ok(source) => source,
+        Err(error) => {
+            if json {
+                let mode = if modular {
+                    symbolic::ProofMode::Modular
+                } else {
+                    symbolic::ProofMode::Inline
+                };
+                let report =
+                    symbolic::ProofReport::source_error(error.sha256, mode, error.diagnostic);
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                show_diagnostic(file, &error.prefix, &error.diagnostic, "error");
+            }
+            return Ok(false);
+        }
+    };
     let protected = baseline_file.map(fs::read_to_string).transpose()?;
     let mut verifier = if modular {
         symbolic::Verifier::modular(&symbolic::solver_path())
@@ -748,13 +773,13 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     }
     let source = match read_source(Path::new(&args[1]))? {
         Ok(source) => source,
-        Err((prefix, diagnostic)) => {
+        Err(error) => {
             let mut report = Report::default();
             if command == "samples" {
                 report.evidence_kind = "examples-only";
             }
-            report.fail(diagnostic);
-            emit(&report, flag == Some("--json"), &args[1], &prefix);
+            report.fail(error.diagnostic);
+            emit(&report, flag == Some("--json"), &args[1], &error.prefix);
             return Ok(false);
         }
     };

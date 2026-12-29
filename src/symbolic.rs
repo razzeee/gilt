@@ -352,6 +352,41 @@ pub struct ProofReport {
     pub proof_mode: ProofMode,
 }
 
+impl ProofReport {
+    fn new(source_sha256: String, protected: Option<&str>, mode: ProofMode) -> Self {
+        Self {
+            schema_version: 1,
+            semantics: baseline::SEMANTICS,
+            source_sha256,
+            baseline_sha256: protected.map(baseline::hash),
+            solver: String::new(),
+            status: "passed",
+            functions: Vec::new(),
+            diagnostics: Vec::new(),
+            tests_passed: 0,
+            query_sha256: BTreeMap::new(),
+            trust: vec![
+                "parser, type checker, interpreter, and SMT translation",
+                "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
+                "Rust compiler, dependencies, host execution environment",
+                "baseline provenance and enforcement supplied by the caller",
+            ],
+            solver_queries: 0,
+            cache_hits: 0,
+            elapsed_ms: 0.0,
+            proof_mode: mode,
+        }
+    }
+
+    pub fn source_error(source_sha256: String, mode: ProofMode, diagnostic: Diagnostic) -> Self {
+        Self {
+            status: "failed",
+            diagnostics: vec![diagnostic],
+            ..Self::new(source_sha256, None, mode)
+        }
+    }
+}
+
 pub struct ProofRun {
     pub(crate) counterexample_owners: BTreeMap<usize, String>,
     pub report: ProofReport,
@@ -870,28 +905,7 @@ fn prove_cached(
 ) -> ProofRun {
     let mut run = ProofRun {
         counterexample_owners: BTreeMap::new(),
-        report: ProofReport {
-            schema_version: 1,
-            semantics: baseline::SEMANTICS,
-            source_sha256: baseline::hash(source),
-            baseline_sha256: protected.map(baseline::hash),
-            solver: String::new(),
-            status: "passed",
-            functions: Vec::new(),
-            diagnostics: Vec::new(),
-            tests_passed: 0,
-            query_sha256: BTreeMap::new(),
-            trust: vec![
-                "parser, type checker, interpreter, and SMT translation",
-                "Z3's satisfiability/unsatisfiability answers (no independent proof kernel)",
-                "Rust compiler, dependencies, host execution environment",
-                "baseline provenance and enforcement supplied by the caller",
-            ],
-            solver_queries: 0,
-            cache_hits: 0,
-            elapsed_ms: 0.0,
-            proof_mode: mode,
-        },
+        report: ProofReport::new(baseline::hash(source), protected, mode),
         queries: BTreeMap::new(),
     };
     let mut program = match crate::syntax::parse(source) {

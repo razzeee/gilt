@@ -9,17 +9,22 @@ pub struct Comments {
     pub misplaced: Vec<Diagnostic>,
 }
 
-fn runtime(source: &str) -> bool {
-    source
+fn scan(
+    source: &str,
+    comment: impl FnMut(std::ops::Range<usize>),
+) -> Result<Vec<syntax::Token<'_>>, Diagnostic> {
+    let first = source
         .lines()
         .map(str::trim_start)
         .find(|line| !line.is_empty() && !line.starts_with("//"))
-        .is_some_and(|line| line.starts_with("program"))
+        .and_then(|line| line.split(|c: char| c.is_whitespace() || c == '/').next());
+    let pure = matches!(first, Some("fn" | "test" | "record" | "enum"));
+    syntax::scan(source, false, !pure, comment)
 }
 
 pub fn collect(source: &str) -> Result<Comments, Diagnostic> {
     let mut ranges = Vec::new();
-    let tokens = syntax::scan(source, false, runtime(source), |range| ranges.push(range))?;
+    let tokens = scan(source, |range| ranges.push(range))?;
     let mut result = Comments::default();
     let mut index = 0;
     let mut depth = 0usize;
@@ -129,7 +134,7 @@ pub fn violations(
     fn select(source: &str, all: bool) -> Result<Vec<Diagnostic>, Diagnostic> {
         if all {
             let mut issues = Vec::new();
-            syntax::scan(source, false, runtime(source), |r| {
+            scan(source, |r| {
                 issues.push(Diagnostic::new(
                     "comment-forbidden",
                     "this project forbids source comments",
