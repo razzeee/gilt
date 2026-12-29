@@ -68,6 +68,7 @@ class LinuxNotices(unittest.TestCase):
         self.work = Path(temp.name)
         self.root = self.work / "candidate"
         self.archive = self.work / "candidate.tar.gz"
+        self.manifest = Path(f"{self.archive}.json")
         (self.root / "bootstrap").mkdir(parents=True)
         (self.root / "bootstrap/runtime.c").touch()
         (self.root / "bootstrap/gilt").touch()
@@ -149,8 +150,11 @@ class LinuxNotices(unittest.TestCase):
     def pack(self):
         with tarfile.open(self.archive, "w:gz") as archive:
             archive.add(self.root, arcname=self.root.name)
+        archive_digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.manifest.write_text(json.dumps({"archive_sha256": archive_digest}))
         return {
-            "archive_sha256": hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+            "archive_sha256": archive_digest,
+            "manifest_sha256": hashlib.sha256(self.manifest.read_bytes()).hexdigest(),
             "reviewer": "test fixture",
             "decision": "approved",
             "project_license": "GPL-3.0-only",
@@ -159,7 +163,7 @@ class LinuxNotices(unittest.TestCase):
 
     def check(self, review, error=None):
         record = self.work / "review.json"
-        record.write_text(json.dumps(review))
+        record.write_text(review if isinstance(review, str) else json.dumps(review))
         result = self.command("check", self.archive, record)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -214,6 +218,35 @@ class LinuxNotices(unittest.TestCase):
             with self.subTest(field=field):
                 self.check(review | {field: value}, field)
         self.check({}, "reviewer")
+
+    def test_review_requires_exact_manifest_for_archive(self):
+        self.write()
+        review = self.pack()
+        self.check(review)
+        digest = review.pop("manifest_sha256")
+        self.check(review, "manifest_sha256")
+        review["manifest_sha256"] = digest
+        self.manifest.write_bytes(self.manifest.read_bytes() + b"\n")
+        self.check(review, "manifest_sha256")
+        self.manifest.write_text(json.dumps({"archive_sha256": "0" * 64}))
+        review["manifest_sha256"] = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        self.check(review, "archive_sha256")
+        self.manifest.unlink()
+        self.check(review, "candidate.tar.gz.json")
+
+    def test_review_and_manifest_reject_ambiguous_json(self):
+        self.write()
+        review = self.pack()
+        original = self.manifest.read_text()
+        for field in ('"archive_sha256":"wrong"', '"extra":{"a":1,"a":2}',
+                      '"extra":NaN', '"extra":Infinity', '"extra":-Infinity'):
+            with self.subTest(field=field, document="review"):
+                self.check("{" + field + "," + json.dumps(review)[1:], "Cannot read human review")
+            with self.subTest(field=field, document="manifest"):
+                self.manifest.write_text("{" + field + "," + original[1:])
+                digest = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+                self.check(review | {"manifest_sha256": digest}, "Cannot read manifest")
+                self.manifest.write_text(original)
 
     def test_removed_notices_fail_even_with_updated_digest(self):
         self.write()

@@ -90,18 +90,41 @@ def inventory(files, runtime):
     return report
 
 
+def strict_json(raw):
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"Duplicate JSON field: {key}")
+            fields[key] = value
+        return fields
+
+    def invalid_number(value):
+        raise ValueError(f"Invalid JSON number: {value}")
+
+    return json.loads(raw, object_pairs_hook=unique_fields, parse_constant=invalid_number)
+
+
 def check_review(path, archive, report):
     try:
-        review = json.loads(path.read_bytes())
+        review = strict_json(path.read_bytes())
     except (OSError, ValueError) as error:
         raise SystemExit(f"Cannot read human review: {error}") from error
     reviewer = review.get("reviewer") if isinstance(review, dict) else None
     if not isinstance(reviewer, str) or not reviewer.strip():
         raise SystemExit("Human review requires a named reviewer")
     archive_digest = digest(archive)
+    try:
+        raw = Path(f"{archive}.json").read_bytes()
+        manifest = strict_json(raw)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Cannot read manifest: {error}") from error
+    if not isinstance(manifest, dict) or manifest.get("archive_sha256") != archive_digest:
+        raise SystemExit("Manifest: missing or invalid archive_sha256")
     expected = {
         "decision": "approved",
         "archive_sha256": archive_digest,
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
         "project_license": report["project"]["license"],
         "unresolved": [],
     }
