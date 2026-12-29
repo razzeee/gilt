@@ -54,6 +54,7 @@ COMMANDS = {
     "check FILE --json (arithmetic)": (), "check FILE --json (byte witnesses)": (),
     "check FILE --json (domains)": (), "check FILE --json (project)": (),
     "test FILE": ("--json",), "samples FILE": ("--json",), "bench FILE": ("--json",),
+    "test FILE --json (passing example)": (), "test FILE --json (repaired identity)": (),
     "fmt FILE": ("--check",),
     "lint FILE": ("--json", "--deny-comments", "--deny-implementation-comments",
                   "--changed-since REF", "--"),
@@ -197,6 +198,8 @@ SOURCE = """fn identity(x: u8) -> u8
 {
     if x == 255 { 0 } else { x }
 }
+
+test typical { identity(7) == 7 }
 """
 CHECKS = {
     "check boundary.gilt --edition 1 --json": (0, {
@@ -219,17 +222,20 @@ CHECKS = {
         }],
     }),
 }
+CHECKS["test boundary.gilt --json"] = (1, dict(CHECKS["check boundary.gilt --json"][1], tests_passed=1))
 
 
 REVIEWED = {
     "check boundary.gilt --edition 1 --json": ("check FILE --edition 1 --json", "07"),
     "check boundary.gilt --json": ("check FILE --json", "09"),
+    "test boundary.gilt --json": ("test FILE --json", "10"),
 }
 SHARED = {
     "check --json FILE", "check FILE (repaired identity)", "check FILE --json (arithmetic)",
     "check FILE --json (byte witnesses)", "check FILE --json (domains)", "check FILE --json (project)",
     "unsupported exhaustive domain",
     "test FILE", "test FILE --json", "unsupported or incomplete required translation",
+    "test FILE --json (passing example)", "test FILE --json (repaired identity)",
     "build FILE --translation-timeout-ms N", "build FILE --replay-timeout-ms N",
     "timeout without required check", "stale or invalid replay", "multi-file replay",
     "prove FILE --modular --json", "prove FILE --baseline FILE --json",
