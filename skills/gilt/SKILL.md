@@ -678,6 +678,12 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
 
+Destructure inline records and single-payload variants at spawn:
+`spawn h(Some(Item { data: x, add: n }) = Some(Item { data: move(packet), add: 2 })) { return x[0] + n; }`.
+Match each constructor and field by name. Use fresh bindings and apply
+`move` or `share` to each buffer separately. The same ownership and
+borrow checks apply at every depth.
+
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
 deadline. A nested scope must supply or inherit a deadline. The earliest
