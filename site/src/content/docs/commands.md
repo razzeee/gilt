@@ -2055,6 +2055,17 @@ The argument index must be a positive integer literal. A missing argument
 or path returns `missing`. A limit larger than the fixed byte array returns
 `size_limit` before the runtime opens the file.
 
+Run `gilt runtime config.gilt --emit module --out web-config` to check
+the target restriction. Expect `runtime-target` at `file.read` and no
+output directory. `gilt build --target web` also rejects native file
+calls. The editor checks imports without selecting a target. Removing
+`import std.v1.file;` makes `gilt lsp` flag the first file call.
+
+The `examples/reading` application shares a policy and JSON schemas
+between a browser and a native host. The browser supplies bytes to the
+policy adapter. Use the Cargo compiler for both builds because the
+installed self-hosted compiler lacks `--view`.
+
 The `file_read` service opens one regular file read-only, fills at most
 the requested number of bytes and checks for one extra byte at the limit.
 It closes the descriptor before returning. The host resolves paths and
