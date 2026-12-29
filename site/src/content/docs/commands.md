@@ -275,7 +275,22 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 Binary64 represents the first sum exactly. The second sum lies halfway
 between two representable values and rounds down to the even neighbor.
 `gilt fmt` shortens `float64` to `f64`. Mixing `f32` and `f64` in a sum
-is a type error. `gilt prove` does not support `f64`.
+is a type error.
+
+Save this as `threshold64.gilt` and run `gilt prove threshold64.gilt --json`:
+
+```gilt
+fn crosses(x: f64) -> bool
+    ensures result == (x.is_finite && x > 9007199254740992.0);
+{
+    x.is_finite && x + 1.0 > 9007199254740992.0
+}
+```
+
+The proof checks that adding one leaves the decision unchanged for every
+binary64 input. Change `1.0` to `2.0` and run the proof again. The input
+`{"type":"f64","bits":"0x4340000000000000"}` is exactly the threshold.
+Adding two takes it above the threshold.
 
 ## Check single-precision rounding
 

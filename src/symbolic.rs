@@ -110,6 +110,7 @@ fn sort(ty: Type) -> &'static str {
     match ty {
         Type::Bool => "Bool",
         Type::F32 => "(_ FloatingPoint 8 24)",
+        Type::F64 => "(_ FloatingPoint 11 53)",
         _ => "Int",
     }
 }
@@ -159,7 +160,11 @@ impl Encoder<'_> {
             Kind::Record(record) => self.record(record, env, spec)?,
             Kind::String(text) => return self.literal(text),
             Kind::Decimal(_, bits) => Term {
-                value: format!("((_ to_fp 8 24) #x{bits:08x})"),
+                value: match expr.ty {
+                    Some(Type::F32) => format!("((_ to_fp 8 24) #x{bits:08x})"),
+                    Some(Type::F64) => format!("((_ to_fp 11 53) #x{bits:016x})"),
+                    _ => return Err("unresolved decimal precision".into()),
+                },
                 safe: "true".into(),
             },
             Kind::Slice(input, start, count) => {
@@ -168,13 +173,13 @@ impl Encoder<'_> {
                 let count = self.term(count, env, spec)?;
                 return self.slice(input, start, count);
             }
-            Kind::Field(input, field) if input.ty == Some(Type::F32) => {
+            Kind::Field(input, field) if input.ty.is_some_and(Type::is_float) => {
                 let Term { value, safe } = self.term(input, env, spec)?;
                 let value = match field.name.as_str() {
                     "is_finite" => format!("(not (or (fp.isInfinite {value}) (fp.isNaN {value})))"),
                     "is_infinite" => format!("(fp.isInfinite {value})"),
                     "is_nan" => format!("(fp.isNaN {value})"),
-                    _ => return Err("unsupported f32 classification".into()),
+                    _ => return Err("unsupported floating-point classification".into()),
                 };
                 Term { value, safe }
             }
@@ -218,13 +223,16 @@ impl Encoder<'_> {
                 }
             }
             Kind::Convert(destination, _, inner) => {
+                if destination.is_float() || inner.ty.is_some_and(Type::is_float) {
+                    return Err("unsupported floating-point conversion".into());
+                }
                 let inner = self.term(inner, env, spec)?;
                 Term {
                     safe: and([inner.safe, range(&inner.value, *destination)]),
                     value: inner.value,
                 }
             }
-            Kind::Neg(inner) if expr.ty == Some(Type::F32) => {
+            Kind::Neg(inner) if expr.ty.is_some_and(Type::is_float) => {
                 let inner = self.term(inner, env, spec)?;
                 Term {
                     value: format!("(fp.neg {})", inner.value),
@@ -253,7 +261,7 @@ impl Encoder<'_> {
                     safe: and([c.safe, format!("(ite {} {} {})", c.value, a.safe, b.safe)]),
                 }
             }
-            Kind::Binary(op, a, b) if a.ty == Some(Type::F32) => {
+            Kind::Binary(op, a, b) if a.ty.is_some_and(Type::is_float) => {
                 let a = self.term(a, env, spec)?;
                 let b = self.term(b, env, spec)?;
                 let operation = match op.as_str() {
@@ -266,7 +274,7 @@ impl Encoder<'_> {
                     "<=" => "fp.leq",
                     ">" => "fp.gt",
                     ">=" => "fp.geq",
-                    _ => return Err(format!("unsupported f32 operator `{op}`")),
+                    _ => return Err(format!("unsupported floating-point operator `{op}`")),
                 };
                 let mut value = format!("({operation} {} {})", a.value, b.value);
                 if op == "!=" {
@@ -728,12 +736,17 @@ fn decode_model(program: &Program, output: &str, params: &[(String, Type)]) -> R
         let raw = tokens.next().ok_or("missing model value")?;
         let value = if *ty == Type::String {
             Value::String(strings::witness(i, raw, &mut tokens, &mut replay_bytes)?)
-        } else if *ty == Type::F32 {
+        } else if ty.is_float() {
+            let digits = if *ty == Type::F32 { 8 } else { 16 };
             let hex = raw
                 .strip_prefix("#x")
-                .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-                .ok_or("invalid f32 model bits")?;
-            Value::F32(u32::from_str_radix(hex, 16).map_err(|_| "invalid f32 model bits")?)
+                .filter(|s| s.len() == digits && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or("invalid floating-point model bits")?;
+            if *ty == Type::F32 {
+                Value::F32(u32::from_str_radix(hex, 16).map_err(|_| "invalid f32 model bits")?)
+            } else {
+                Value::F64(u64::from_str_radix(hex, 16).map_err(|_| "invalid f64 model bits")?)
+            }
         } else if *ty == Type::Bool {
             Value::Bool(match raw {
                 "true" => true,
@@ -799,9 +812,14 @@ fn encode_queries(
     let mut domains = Vec::new();
     for (i, (name, ty)) in function.params.iter().enumerate() {
         let symbol = format!("p{i}");
-        if *ty == Type::F32 {
-            declarations.push_str(&format!("(declare-const {symbol} (_ BitVec 32))\n"));
-            env.insert(name.clone(), format!("((_ to_fp 8 24) {symbol})"));
+        if ty.is_float() {
+            let (width, format) = if *ty == Type::F32 {
+                (32, "8 24")
+            } else {
+                (64, "11 53")
+            };
+            declarations.push_str(&format!("(declare-const {symbol} (_ BitVec {width}))\n"));
+            env.insert(name.clone(), format!("((_ to_fp {format}) {symbol})"));
             continue;
         }
         declarations.push_str(&format!("(declare-const {symbol} {})\n", sort(*ty)));
@@ -1110,7 +1128,6 @@ fn prove_cached(
     };
     if let Err(e) = engine::typecheck(&mut program)
         .and_then(|_| program.require_non_generic_functions("symbolic verification"))
-        .and_then(|_| program.reject_f64("symbolic verification"))
     {
         run.fail(e);
         return run;
