@@ -4,8 +4,8 @@
 
 **Compiler version**:
 The calendar version shared by both compilers and their release artifacts.
-It uses `YYYY.M.PATCH` with an optional prerelease suffix, such as
-`2026.12.0-alpha.1`. Rebuilding a revision preserves its version. Releases
+It uses `YYYY.M.PATCH` with an optional prerelease suffix such as
+`-alpha.1`. Rebuilding a revision preserves its version. Releases
 happen when ready. The date implies no change to the language edition,
 CLI version or artifact ABI.
 

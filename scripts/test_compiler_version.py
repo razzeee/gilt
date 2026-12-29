@@ -4,8 +4,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from compiler_version import reference_version
+import check_reference_version
 import linux_manifest
 import stage_source
 
@@ -29,6 +31,24 @@ class CompilerVersion(unittest.TestCase):
     def test_checkout(self):
         result = subprocess.run([sys.executable, CHECK], cwd=ROOT, capture_output=True, check=True)
         self.assertEqual(result.stdout, (ROOT / "VERSION").read_bytes())
+
+    def test_rebuild_rejects_changed_identifiers(self):
+        help_report = {"defaults": {"edition": 1}, "legacy_file_schema": 1}
+        check = {"schema_version": 2}
+        web = {"target": "web", "abi": "gilt-js-v2"}
+        wasm = {"target": "wasm", "abi": "gilt-wasm-v1"}
+        modules = {"artifacts": [web, wasm]}
+        check_reference_version.check_identifiers(help_report, check, modules)
+        for report, field, wrong in (
+            (help_report["defaults"], "edition", 2),
+            (help_report, "legacy_file_schema", 2),
+            (check, "schema_version", 3),
+            (web, "abi", "gilt-js-v3"),
+            (wasm, "abi", "gilt-wasm-v2"),
+        ):
+            with self.subTest(field=field, wrong=wrong), patch.dict(report, {field: wrong}):
+                with self.assertRaisesRegex(ValueError, str(wrong)):
+                    check_reference_version.check_identifiers(help_report, check, modules)
 
     def test_prepared_release_versions(self):
         for version in ("2026.12.0-alpha.1", "2026.12.0-rc.2", "2026.12.0", "2026.12.1",
