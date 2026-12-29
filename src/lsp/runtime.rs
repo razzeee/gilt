@@ -81,8 +81,16 @@ pub(super) fn request(
     let mut pending = None;
     let mut index = None;
     let mut sites = Vec::new();
-    for (i, token) in tokens.iter().enumerate() {
+    let mut walk = tokens.iter().enumerate();
+    while let Some((i, token)) = walk.next() {
         match token.text {
+            "record" | "enum"
+                if scopes.len() == 1
+                    && matches!(tokens[i - 1].text, "{" | "}" | ";")
+                    && tokens.get(i + 2).is_some_and(|t| t.text == "{") =>
+            {
+                walk.find(|(_, t)| t.text == "}")?;
+            }
             "{" => {
                 scopes.push(active);
                 if let Some((i, Binding::Block)) = pending.take() {
@@ -109,9 +117,9 @@ pub(super) fn request(
                 let next = tokens[i + 1].text;
                 if next == "("
                     || (next == "." && tokens.get(i + 3).is_some_and(|t| t.text == "("))
-                    || matches!(prev, "." | "by" | "record")
+                    || matches!(prev, "." | "by")
                     || (prev == "<" && i >= 2 && matches!(tokens[i - 2].text, "list" | "map"))
-                    || (next == "{" && prev == ",")
+                    || (next == "{" && tokens.get(i + 3).is_some_and(|t| t.text == ":"))
                     || (next == ":" && matches!(prev, "{" | ","))
                     || (prev == "slice" && name == "shared" && next != "=")
                 {

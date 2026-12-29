@@ -96,6 +96,49 @@ map<Item> index[1] by count { print(stock[0].count); }
 }
 
 #[test]
+fn local_rename_preserves_record_field_types() {
+    let source = "program {
+let u8 = 1;
+record Item { count: u8 }
+budget(8);
+list<Item> rows[1] {
+append(rows, Item { count: u8 }) {} else { return; }
+write_lists(rows);
+}
+}";
+    let edits = rename(source, 1, 4, "u64");
+    assert_eq!(
+        edits[2]["documentChanges"][0]["edits"],
+        json!([
+            {"range":location(1,4,2)["range"],"newText":"u64"},
+            {"range":location(5,27,2)["range"],"newText":"u64"}
+        ])
+    );
+    assert!(rename(source, 2, 21, "u64")[1].is_null());
+}
+
+#[test]
+fn local_rename_preserves_type_names_in_declarations_and_constructors() {
+    let source = "program {
+let Item = 1;
+record Item { count: u64 }
+enum Choice { One(Item) }
+let value = Item { count: Item };
+if Item { print(Item); }
+}";
+    let edits = rename(source, 1, 4, "amount");
+    assert_eq!(
+        edits[2]["documentChanges"][0]["edits"],
+        json!([
+            {"range":location(1,4,4)["range"],"newText":"amount"},
+            {"range":location(4,26,4)["range"],"newText":"amount"},
+            {"range":location(5,3,4)["range"],"newText":"amount"},
+            {"range":location(5,16,4)["range"],"newText":"amount"}
+        ])
+    );
+}
+
+#[test]
 fn collection_owners_and_snapshot_receivers_resolve_in_their_blocks() {
     let source = "program {
 record Item { count: u8 }
