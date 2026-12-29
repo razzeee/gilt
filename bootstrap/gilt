@@ -1260,6 +1260,11 @@ case ${1:-} in
         fi
         ;;
     prove)
+        for opt do
+            if [ "$opt" = --modular ]; then modular=1; fi
+        done
+        [ -n "$modular" ] || exec "$root/gilt-driver" "$@"
+        modular=
         reviewed= recheck=
         value SOURCE "${2:-}"
         source=$2

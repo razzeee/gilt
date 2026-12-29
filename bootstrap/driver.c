@@ -4,13 +4,17 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <poll.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/pidfd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static void fail(const char *operation) {
@@ -304,6 +308,35 @@ static int replace(const char *source, int original, int formatted) {
     return 0;
 }
 
+static int external(char **args, int input, int output, unsigned seconds) {
+    int errors = memfd_create("errors", MFD_CLOEXEC);
+    posix_spawn_file_actions_t actions;
+    if (errors < 0 || lseek(input, 0, SEEK_SET) < 0 ||
+        posix_spawn_file_actions_init(&actions) ||
+        posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) ||
+        posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) ||
+        posix_spawn_file_actions_adddup2(&actions, errors, STDERR_FILENO) ||
+        posix_spawn_file_actions_addclosefrom_np(&actions, 3))
+        fail("cannot prepare external command");
+    pid_t pid;
+    int rc = posix_spawnp(&pid, args[0], &actions, NULL, args, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (!rc) {
+        struct pollfd child = {.fd = pidfd_open(pid, 0), .events = POLLIN};
+        int ready = child.fd < 0 ? -1 : poll(&child, 1, seconds * 1000);
+        if (ready <= 0) kill(pid, SIGKILL);
+        if (child.fd >= 0) close(child.fd);
+        int status;
+        if (waitpid(pid, &status, 0) < 0) fail("cannot wait for external command");
+        if (child.fd < 0) rc = 125;
+        else if (!ready || (WIFEXITED(status) && WEXITSTATUS(status) == 124)) rc = 124;
+        else if (ready < 0 || !WIFEXITED(status) || WEXITSTATUS(status) ||
+                 lseek(errors, 0, SEEK_END) != 0) rc = 1;
+    } else rc = rc == ENOENT ? 127 : 126;
+    close(errors);
+    return rc;
+}
+
 static int run(const char *root, char **args, int output, unsigned seconds) {
     char path[PATH_MAX];
     if (snprintf(path, sizeof path, "%s/%s", root, args[0]) >= (int)sizeof path)
@@ -331,6 +364,8 @@ static int run(const char *root, char **args, int output, unsigned seconds) {
 }
 
 int main(int argc, char **argv) {
+    struct timespec started;
+    if (clock_gettime(CLOCK_MONOTONIC, &started)) fail("cannot read clock");
     char root[PATH_MAX];
     ssize_t length = readlink("/proc/self/exe", root, sizeof root);
     if (length <= 0 || length == (ssize_t)sizeof root) fail("cannot locate installation");
@@ -357,7 +392,7 @@ int main(int argc, char **argv) {
             fail("cannot store environment");
     }
     if (dprintf(files[5], "%s\n", source) < 0) fail("cannot store argument");
-    char count[16], status[16] = "0", state[32] = "start", bytes[32] = "0";
+    char count[16], status[16] = "0", state[32] = "start", bytes[32] = "0", elapsed[32];
     snprintf(count, sizeof count, "%d", argc);
     char **driver = calloc(argc + buffers + 5, sizeof *driver);
     if (!driver) fail("cannot allocate arguments");
@@ -391,11 +426,61 @@ int main(int argc, char **argv) {
             if (copy(request, code && !report ? STDERR_FILENO : STDOUT_FILENO)) fail("write failed");
             return code;
         }
-        int index, other;
+        int index, other, offset;
         size_t limit;
         char variable[64];
         int regular = sscanf(line, "regular %31s", state) == 1;
-        if (sscanf(line, "ancestors %31s %d %31s %31s", state, &index, manifest, boundary) == 4) {
+        unsigned timeout;
+        char name[64], fallback[64], option[64];
+        if (sscanf(line, "external %31s %d %d %u %63s %63s %63s", state, &index, &other,
+                   &timeout, name, fallback, option) == 7) {
+            if (index < 0 || index >= buffers || other < 0 || other >= buffers || index == other ||
+                ftruncate(files[other], 0) || lseek(files[other], 0, SEEK_SET) < 0)
+                fail("invalid external command");
+            char *tool = getenv(name);
+            char *args[] = {tool && *tool ? tool : fallback, option, NULL};
+            code = external(args, files[index], files[other], timeout);
+        } else if (sscanf(line, "digests %31s %d %n", state, &other, &offset) == 2) {
+            if (other < 0 || other >= buffers ||
+                ftruncate(files[other], 0) || lseek(files[other], 0, SEEK_SET) < 0)
+                fail("invalid digest request");
+            char *args[] = {"/usr/bin/sha256sum", "-", NULL};
+            code = 0;
+            for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
+                if (sscanf(s, "%d", &index) != 1 || index < 0 || index >= buffers || index == other)
+                    fail("invalid digest input");
+                code = external(args, files[index], files[other], 10);
+                if (code) break;
+            }
+            struct timespec now;
+            if (clock_gettime(CLOCK_MONOTONIC, &now)) fail("cannot read clock");
+            snprintf(elapsed, sizeof elapsed, "%lld", (long long)(now.tv_sec - started.tv_sec) * 1000 +
+                     (now.tv_nsec - started.tv_nsec) / 1000000);
+            driver[13] = elapsed;
+        } else if (sscanf(line, "resource %31s %d %63s", state, &index, name) == 3) {
+            char path[PATH_MAX];
+            if (index < 0 || index >= buffers ||
+                snprintf(path, sizeof path, "%s/%s", root, name) >= (int)sizeof path)
+                fail("invalid resource");
+            code = load(path, files[index]);
+        } else if (sscanf(line, "review %31s %d %d", state, &index, &other) == 3) {
+            if (index < 2 || index >= argc || other < 0 || other >= buffers)
+                fail("invalid review request");
+            int flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW;
+            int candidate = open(source, flags);
+            int baseline = open(argv[index], flags);
+            struct stat a, b;
+            code = 2;
+            if (candidate >= 0 && !fstat(candidate, &a) && S_ISREG(a.st_mode)) {
+                code = 3;
+                if (baseline >= 0 && !fstat(baseline, &b) && S_ISREG(b.st_mode) &&
+                    (a.st_dev != b.st_dev || a.st_ino != b.st_ino) &&
+                    !copy(baseline, files[other]))
+                    code = copy(candidate, files[0]) ? 2 : 0;
+            }
+            if (candidate >= 0) close(candidate);
+            if (baseline >= 0) close(baseline);
+        } else if (sscanf(line, "ancestors %31s %d %31s %31s", state, &index, manifest, boundary) == 4) {
             if (index < 0 || index >= argc) fail("invalid path argument");
             code = ancestors(index ? argv[index] : ".", manifest, boundary, selection, parent, files[1]);
         } else if (sscanf(line, "manifest %31s %d", state, &index) == 2) {
@@ -503,7 +588,7 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "replace %31s", state) == 1) {
             code = replace(source, files[0], files[3]);
         } else {
-            int slot, offset;
+            int slot;
             unsigned seconds;
             if (sscanf(line, "run %31s %d %u %n", state, &slot, &seconds, &offset) != 3 ||
                 slot < 1 || slot >= buffers) fail("invalid process request");
