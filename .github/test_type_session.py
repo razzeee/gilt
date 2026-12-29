@@ -1,0 +1,72 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+
+import type_cost as split
+from type_session import contention, interval, receipt, validate
+
+
+class Receipt(unittest.TestCase):
+    def test_receipt(self):
+        data = json.loads(raw.read_bytes())
+        lines = list(receipt(data, raw))
+        self.assertLess(max(map(len, lines)), 1500)
+        self.assertEqual(sum(line.startswith("sample ") for line in lines), 570)
+        self.assertEqual(sum(line.startswith("comparison ") for line in lines), 42)
+        self.assertNotIn(str(raw.parent.resolve()), "".join(lines))
+        self.assertIn("functions_reused", "".join(lines))
+
+    def test_complete_session(self):
+        data = json.loads(raw.read_bytes())
+        compiler = data["tools"]["gilt"]["sha256"]
+        validate(data, 5, compiler)
+        for field in ("output_sha256", "compiler_sha256", "source_sha256"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate(data | {
+                    "samples": [data["samples"][0] | {field: "wrong"}, *data["samples"][1:]]
+                }, 5, compiler)
+        with self.assertRaises(ValueError):
+            validate(data | {"failures": [{}]}, 5, compiler)
+        with self.assertRaises(ValueError):
+            validate(data | {"samples": data["samples"][:-1]}, 5, compiler)
+        with self.assertRaises(ValueError):
+            validate(data | {"comparisons": {}}, 5, compiler)
+        for sample in data["samples"]:
+            if sample["workload"] == "shared-i8" and sample["pass"] == "timed":
+                sample["execution_ns"] = 10**12
+        cases = [split.integer(t) for t in split.WIDTHS]
+        data["comparisons"] = split.comparisons(cases, data["samples"], 5)
+        self.assertIn(("shared-i8", "edit", "timed", "execution_ns"), validate(data, 5, compiler))
+        data["samples"][-1]["allocations"]["retained_bytes"] = 1
+        with self.assertRaises(ValueError):
+            validate(data, 5, compiler)
+
+    def test_idle_limits(self):
+        quiet = dict(cpu_some=0, memory_some=0, io_some=0, steal=0, iowait=0,
+                     swap_pages=0, competing=0, busy=99, available_percent=50)
+        self.assertFalse(contention(quiet, before=False))
+        self.assertTrue(contention(quiet, before=True))
+        for key in quiet.keys() - {"busy"}:
+            with self.subTest(key=key):
+                noisy = quiet | {key: 0 if key == "available_percent" else 10}
+                self.assertTrue(contention(noisy, before=False))
+
+    def test_external_cpu_excludes_the_collector_group(self):
+        import os
+        hz = os.sysconf("SC_CLK_TCK")
+        start = dict(time=0, cpu=[0] * 8, tasks={}, swap=dict(pswpin=0, pswpout=0),
+                     pressure=dict(cpu_some=0, io_some=0, memory_some=0))
+        end = start | dict(time=10, cpu=[900, 0, 0, 1100, 0, 0, 0, 0],
+                           memory=dict(MemAvailable=900, MemTotal=1000, SwapTotal=0, SwapFree=0),
+                           tasks={("12345678", "0"): (42, "gilt", 8 * hz),
+                                  ("12345679", "0"): (43, "other", hz)})
+        stats = interval(start, end, 42)
+        self.assertEqual(stats["reasons"], ["competing"])
+        self.assertEqual(stats["top_other_ticks"], [(hz, "other")])
+        self.assertEqual(stats["competing"], 10)
+
+
+if __name__ == "__main__":
+    raw = Path(sys.argv.pop())
+    unittest.main()
