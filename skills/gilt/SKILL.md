@@ -66,8 +66,12 @@ below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
 with the same bytes as `gilt-driver`. Check `source_proof.diagnostics`
 and `replay.error` in failed JSON build reports.
-C startup runs the examples with empty input. Check `execution` and
-`translation_validation` separately. Both remain `not-run`.
+C startup runs the examples with empty input. For one Linux x86-64 direct
+executable, set `GILT_TRANSLATION_CHECKER` to the absolute path of a reviewed
+production gilt binary. Use `--backend direct --require-translation-validation`
+to check all 256 inputs of a total single-argument `u8` function returning
+`u8` or `bool`. Read `protocol` and `translation_trust` in the artifact.
+`execution` stays `not-run`. The checker simulates one request per process.
 `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver init demo` creates an edition 1 project.
@@ -1505,12 +1509,14 @@ Runtime checks remain.
   Each entry names the target, backend and ABI. A null `baseline_sha256`
   means the build used no reviewed baseline. By default, `execution` and
   `translation_validation` stay at `not-run` even when `source_proof` passes.
-  For standalone builds, `compiler_sha256` covers the stage component
+  When present, standalone `compiler_sha256` covers the stage component
   checksums. `startup: passed` records a native launch with empty input
-  or a module load. `execution` and `translation_validation` stay at
-  `not-run`. Reject an artifact if its digest differs from the trusted
-  report, even if it starts and returns the expected answers. Standalone
-  builds reject `--require-translation-validation` before publication.
+  or a module load. Reject an artifact if its digest differs from the
+  trusted report, even if it starts and returns the expected answers.
+  Standalone builds with required validation accept only a matching
+  `linux-x86-64-u8-v1` report. The default timeout is 10000 ms.
+  `--translation-timeout-ms N` accepts 0 through 60000. Zero expires
+  immediately. A missing checker or unsupported target blocks publication.
 - Add `--require-translation-validation` to a production `build` with
   `--backend direct` to check the staged Linux x86-64 executable before
   publication. All artifacts must pass. `--translation-timeout-ms N` limits

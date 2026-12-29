@@ -1807,23 +1807,42 @@ at the destination. Both `build` and `runtime` look up `sha256sum` on
 the destination's `PATH`.
 
 Standalone `build` and `runtime` write `build.json` with the source,
-baseline and artifact digests. `compiler_sha256` hashes the stage's
-component checksum list.
+baseline and artifact digests. When present, `compiler_sha256` hashes the
+stage's component checksum list.
 `source_proof.status: passed` covers the source under the reviewed contracts.
 Single-file builds include named examples in the source proof.
 `startup: passed` means the native program accepted empty input or Node
 loaded the module. C and web startup run the named examples. Direct startup
 does not execute them. Wasm and `runtime` artifacts skip
-startup. `runtime` also skips source proof. Standalone builds run no
-external application requests or independent translation checks, so `execution` and
-`translation_validation` both read `not-run`. The standalone compiler
-rejects `--require-translation-validation` before publication.
+startup. `runtime` also skips source proof. By default, `execution` and
+`translation_validation` both read `not-run`.
+
+To require independent validation, set `GILT_TRANSLATION_CHECKER` to the
+absolute path of a reviewed production gilt executable. The installed
+driver calls its `validate-translation` command on the staged source and
+executable. The destination needs no Rust toolchain.
 
 ```sh
 echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt
 cp reviewed.gilt single.gilt
-second/gilt build single.gilt --baseline reviewed.gilt --backend direct --out standalone-app
+export GILT_TRANSLATION_CHECKER="$(command -v gilt)"
+second/gilt build single.gilt --baseline reviewed.gilt --backend direct \
+  --require-translation-validation --translation-timeout-ms 10000 --out standalone-app
 ```
+
+This check supports one Linux x86-64 direct executable with one function,
+one `u8` parameter, no preconditions and a `u8` or `bool` result. The driver
+accepts the canonical `linux-x86-64-u8-v1` report only when both digests
+match and all 256 inputs pass without arithmetic traps. The checker simulates
+one decimal request per process, `0 <u8>` followed by LF and EOF. It trusts
+the source parser, type checker, evaluator, instruction decoder and fixed
+I/O routines with successful reads and full writes. See `protocol` and
+`translation_trust` in the artifact. `execution` stays `not-run`.
+
+The timeout defaults to 10000 ms and accepts 0 through 60000. Zero expires
+immediately. A missing checker, timeout, mismatch, incomplete report or
+unsupported target combination blocks publication. For a failed check,
+`--json` includes the checker's output in `checker_output`.
 
 Keep a trusted copy of `standalone-app/build.json`. Copy the `sha256`
 value for `program` into `digest` when prompted. Check the bytes before
