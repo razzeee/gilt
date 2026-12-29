@@ -49,8 +49,43 @@ static CURLcode test_perform(CURL *curl) {
     return curl_easy_perform(curl);
 }
 #define curl_easy_perform test_perform
+#define main run_get
 "#,
-        "",
+        r#"
+#undef main
+#include <dirent.h>
+static int descriptors(void) {
+    DIR *dir=opendir("/proc/self/fd");
+    if(!dir) exit(2);
+    int count=0;
+    errno=0;
+    while(readdir(dir)) count++;
+    if(errno || closedir(dir)) exit(2);
+    return count;
+}
+int main(int argc,char **argv) {
+    if(argc!=7) return run_get(argc,argv);
+    int initial=descriptors();
+    for(int i=0;i<2;i++) {
+        if(run_get(argc,argv)) return 2;
+        if(i==1 && !strcmp(argv[6],"hold-budget") && !reserve_io((IoCost){1,1,260}))
+            return 2;
+        if(i==1 && !strcmp(argv[6],"hold-fd") && dup(STDOUT_FILENO)<0)
+            return 2;
+        if(io_available.handles!=GILT_IO_HANDLES ||
+           io_available.allocations!=GILT_IO_ALLOCATIONS ||
+           io_available.bytes!=GILT_IO_PENDING_BYTES || io_transfers!=GILT_IO_TRANSFERS) {
+            fputs("I/O budget changed\n",stderr);
+            return 1;
+        }
+        if(descriptors()!=initial) {
+            fputs("descriptor count changed\n",stderr);
+            return 1;
+        }
+    }
+    return 0;
+}
+"#,
     );
     let result = Command::new("python3")
         .arg("-I")
