@@ -154,6 +154,7 @@ fn list_targets() {
         println!("native staticlib direct available linux-x86_64");
         println!("native sharedlib direct available linux-x86_64");
         println!("native sharedlib c {} gcc", status("gcc"));
+        println!("native sharedlib llvm {} clang", status("clang"));
     } else {
         let platform = host(std::env::consts::OS, std::env::consts::ARCH);
         if platform != "unknown" {
@@ -385,10 +386,10 @@ pub(crate) fn plan<'a>(
         .collect();
     let uses_llvm = targets.iter().any(|target| llvm_shared(target));
     let llvm_library = targets.iter().all(|target| llvm_shared(target));
-    let c_library = shared && targets == ["native"] && backend == Some("c");
+    let native_library = shared && targets == ["native"] && matches!(backend, Some("c" | "llvm"));
     if let Some(kind) = library
         && !uses_llvm
-        && !c_library
+        && !native_library
         && backend.is_some_and(|name| name != "direct")
     {
         return Err(format!(
@@ -399,7 +400,7 @@ pub(crate) fn plan<'a>(
     if let Some(name) = backend
         && !targets.iter().all(|target| match *target {
             "web" | "wasm" => false,
-            "native" if c_library => true,
+            "native" if native_library => true,
             "native" if library.is_none() => {
                 matches!(name, "c" | "llvm") || (local_x86 && name == "direct")
             }
@@ -524,7 +525,8 @@ pub(crate) fn execute(
                 }
             }
         }
-    } else if backend == "llvm" && !available("clang") {
+    }
+    if backend == "llvm" && targets == ["native"] && !available("clang") {
         return Err("native llvm: missing clang".into());
     }
     if backend == "c" && targets.contains(&"native") && !available("gcc") {
@@ -568,8 +570,9 @@ pub(crate) fn execute(
             return Ok(failed_proof(report, proof.status));
         }
     };
-    if view.is_some() && (file.ends_with(".vts") || !targets.contains(&"web")) {
-        return Err("--view requires a scalar web build".into());
+    let c_library = library == Some("sharedlib") && backend == "c";
+    if view.is_some() && (file.ends_with(".vts") || (!targets.contains(&"web") && !c_library)) {
+        return Err("--view requires a scalar web build or native C shared library".into());
     }
     let view = view
         .map(|path| fs::read_to_string(path).map(|source| (path, source)))
@@ -609,7 +612,7 @@ pub(crate) fn execute(
         (["web"], _, _) => symbolic::BuildTarget::JavaScript,
         (["native"], "c", Some("sharedlib")) => symbolic::BuildTarget::NativeCLibrary,
         (["native"], "c", _) => symbolic::BuildTarget::NativeC,
-        (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
+        (["native"], "llvm", _) => symbolic::BuildTarget::NativeLlvm,
         (["native"], "direct", None) => symbolic::BuildTarget::NativeDirect,
         (["native"], "direct", Some(_)) => symbolic::BuildTarget::NativeLibrary,
         (["wasm"] | ["web", "wasm"], _, None) => symbolic::BuildTarget::Wasm,
@@ -652,33 +655,48 @@ pub(crate) fn execute(
     let temp = tempfile::tempdir_in(parent)?;
     let dir = temp.path().canonicalize()?;
     let mut artifacts = Vec::new();
+    let bindings = if let Some((path, source)) = &view {
+        let bindings = if c_library {
+            if reviewed_schemas.is_none() {
+                return Err("native JSON requires a baseline created with --view".into());
+            }
+            web::native_json_module(&program, source)
+        } else {
+            web::parse_view_module(&program, source, targets.len() == 1)
+        }
+        .map_err(|e| format!("{path}: {} at byte {}..{}", e.message, e.start, e.end))?;
+        if let Some(reviewed) = reviewed_schemas {
+            bindings
+                .check_json_schemas(&reviewed)
+                .map_err(|detail| format!("{path}: contract-changed: {detail}"))?;
+        }
+        if !bindings.string_exports.is_empty() {
+            report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);
+        }
+        if !bindings.json_exports.is_empty() {
+            report["runtime_only_json"] = serde_json::json!(bindings.json_exports);
+        }
+        Some(bindings)
+    } else {
+        None
+    };
     if targets.contains(&"web") {
         let mut js = match javascript {
             Some(js) => js,
             None => web::emit(&program).map_err(|e| e.message)?,
         };
-        if let Some((path, source)) = &view {
-            let bindings = web::view_module(&program, source, targets.len() == 1)
-                .map_err(|error| format!("{path}: {error}"))?;
-            if let Some(reviewed) = reviewed_schemas {
-                bindings
-                    .check_json_schemas(&reviewed)
-                    .map_err(|detail| format!("{path}: contract-changed: {detail}"))?;
-            }
-            if !bindings.string_exports.is_empty() {
-                report["runtime_only_strings"] = serde_json::json!(bindings.string_exports);
-            }
-            if !bindings.json_exports.is_empty() {
-                report["runtime_only_json"] = serde_json::json!(bindings.json_exports);
-            }
+        if let Some(bindings) = &bindings {
             js.push_str(&bindings.javascript);
         }
         profile::count("web.javascript_bytes", js.len());
         fs::write(dir.join("program.mjs"), js)?;
         artifacts.push(evidence::web(&dir)?);
     }
-    if library == Some("sharedlib") && backend == "c" {
-        let (source, header) = native::emit_library(&program)?;
+    if c_library {
+        let (source, header) = match bindings {
+            Some(bindings) => bindings.emit_json_library(&program)?,
+            None => native::emit_library(&program)?,
+        };
         let path = dir.join("program.c");
         let log = dir.join("compiler.log");
         fs::write(&path, source)?;
@@ -694,6 +712,8 @@ pub(crate) fn execute(
                 "x86_64-linux-sysv-gilt-c-v1",
             )?);
         }
+    } else if library == Some("sharedlib") && targets == ["native"] && backend == "llvm" {
+        artifacts.extend(llvm::sharedlib(&program, &dir)?);
     } else if library == Some("sharedlib") && targets.contains(&"native") {
         artifacts.extend(object::sharedlib(&program, &dir)?);
     } else if library == Some("staticlib") {
