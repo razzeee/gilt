@@ -2680,6 +2680,21 @@ process.on('beforeExit', () => {
             self.assertEqual(self.trusted.read_text(), reviewed)
             shutil.rmtree(self.out)
 
+    def test_runtime_models_are_unconfirmed(self):
+        for program, reason in [
+            ("""program {
+                let x = arg(1);
+                let i = 0;
+                while i < 4 invariant i <= 4; decreases 4 - i; { i = i + 2; }
+            }""", "loop invariant after an iteration"),
+            ("program { let a[2]; let x = arg(1); print(a[x]); }", "array bounds"),
+        ]:
+            self.source.write_text(program)
+            failed = run(self.tool, "runtime", self.source, "--verify")
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn(reason, failed.stderr)
+            self.assertIn("abstract model (not replayed): arg(1)=", failed.stderr)
+
     def test_loop_entry_and_read_bounds(self):
         source = """program {
             let rank16 = 2;

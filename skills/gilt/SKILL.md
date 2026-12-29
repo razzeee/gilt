@@ -1209,6 +1209,9 @@ For a `while` loop, give at least one `invariant` and a `decreases` expression.
 The verifier checks the invariants on entry and after an arbitrary iteration.
 It proves that the u64 measure strictly decreases on every iteration.
 Try `second/gilt-driver runtime examples/array_fill.gilt --verify`.
+Runtime verification labels solver arguments as abstract model values.
+The driver does not run them. A loop invariant can admit states that
+the program never reaches.
 Use literal positive argument positions. The proof assumes valid u64 arguments.
 Append `--out app` to build after verification. Both backends keep runtime
 checks. In `app/build.json`, look for `source_proof.status` set to `passed`
