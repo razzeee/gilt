@@ -14,6 +14,138 @@ import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_project_conflicts_require_malformed_arguments_and_reference_detail(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        message = "invalid project arguments"
+        for entry, reference in (("conflicting test selectors", "choose one of --filter, --exact, --failed"),
+                                 ("--json with --jsonl", "choose one of --json, --jsonl")):
+            step, = cases[entry][1]
+            command = step.command.split()
+            row = {"argv": ["gilt", *command], "exit": 2, "stderr": "", "unchanged": True}
+            unsupported = message + "; use --edition 1 and see gilt --help for supported options"
+            for role, detail in (("installed", message), ("production", reference), (None, unsupported)):
+                code = {"code": "unsupported-option"} if role is None else {}
+                if command[0] == "test":
+                    prefix = "[unsupported-option] " if code else ""
+                    output = f"error  command  test\n{prefix}{detail}\ntest: invalid\n"
+                else:
+                    output = json.dumps({"schema_version": 2, "event": "summary", "command": "check",
+                                         "status": "invalid", "exit": 2, "rerun": row["argv"],
+                                         "results": [{"phase": "command", "id": "check", "status": "error",
+                                                      "detail": detail, **code}]})
+                observed = row | {"stdout": output}
+                for tool in ("installed", "production"):
+                    with self.subTest(entry=entry, detail=detail, tool=tool):
+                        self.assertEqual(workflows.matches([observed], [step], tool), tool == role)
+
+    def test_unknown_project_flag_requires_option_code_and_hint(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["reject invalid arguments"][1]
+        command = "check . --unknown"
+        step, = (step for step in steps if step.command == command)
+        error = "error  command  check\n"
+        message = "invalid project arguments"
+        hint = "; use --edition 1 and see gilt --help for supported options"
+        code = "[unsupported-option] "
+        for detail in (code + message + hint, message, message + hint, code + message):
+            row = {"argv": ["gilt", *command.split()], "exit": 2, "stderr": "", "unchanged": True,
+                   "stdout": f"{error}{detail}\ncheck: invalid\n"}
+            self.assertEqual(workflows.matches([row], [step]), detail == code + message + hint)
+
+    def test_unknown_project_flag_requires_structured_code_and_final_summary(self):
+        workflows = comparison.installed_workflows
+        steps = workflows.reviewed()["reject invalid arguments"][1]
+        result = {"phase": "command", "id": "check", "status": "error", "code": "unsupported-option",
+                  "detail": "invalid project arguments; use --edition 1 and see gilt --help for supported options"}
+        for flag in ("--json", "--jsonl"):
+            with self.subTest(flag=flag):
+                command = f"check . --unknown {flag}"
+                selected = [step for step in steps if step.command == command]
+                argv = ["gilt", *command.split()]
+                summary = {"schema_version": 2, "event": "summary", "command": "check",
+                           "status": "invalid", "exit": 2, "rerun": argv}
+                row = {"argv": argv, "exit": 2, "stderr": "", "unchanged": True}
+                for missing in (None, "code", "detail"):
+                    report = {key: value for key, value in result.items() if key != missing}
+                    if flag == "--json":
+                        output = json.dumps(summary | {"results": [report]})
+                    else:
+                        event = json.dumps({"schema_version": 2, "event": "result", "result": report})
+                        self.assertFalse(workflows.matches([row | {"stdout": event}], selected))
+                        output = event + "\n" + json.dumps(summary)
+                    observed = row | {"stdout": output}
+                    self.assertEqual(workflows.matches([observed], selected), missing is None)
+                    if missing is None:
+                        for change in ({"exit": 1}, {"stderr": "error"}, {"unchanged": False}):
+                            self.assertFalse(workflows.matches([observed | change], selected))
+
+    def test_installed_rejections_require_the_requested_capability_code(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        module = "use --target web or --target wasm with --emit module and no native backend\n"
+        usage = workflows.BUILD_USAGE.removeprefix("gilt: ")
+        for entry, reasons, message in (
+            ("reject unknown command", ["command"], "expected a command. Run gilt --help for usage.\n"),
+            ("reject unsupported target or backend", ["target", "backend"], usage),
+            ("--target both", ["target"], usage),
+            ("web exe", ["emit"], module),
+            ("wasm exe", ["emit"], module),
+            ("native module", ["emit"], module),
+            ("web or wasm with explicit backend", ["backend", "backend"], module),
+        ):
+            with self.subTest(entry=entry):
+                steps = cases[entry][1]
+                rows = [{"argv": ["gilt", *step.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+                         "stderr": f"gilt: invalid [unsupported-{reason}]: {message}"}
+                        for step, reason in zip(steps, reasons, strict=True)]
+                self.assertTrue(workflows.matches(rows, steps))
+                for error in ("gilt: " + message, "gilt: invalid [unsupported-option]: " + message):
+                    self.assertFalse(workflows.matches([rows[0] | {"stderr": error}, *rows[1:]], steps))
+
+    def test_missing_solver_requires_dependency_diagnostic(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        message = "missing Z3 executable; set GILT_Z3 or install z3"
+        for step in (cases["native exe direct"][1][1], cases["baseline FILE --out FILE"][1][2]):
+            row = {"argv": ["gilt", *step.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+                   "stderr": f"gilt: incomplete [missing-dependency]: {message}\n"}
+            self.assertTrue(workflows.matches([row], [step]))
+            self.assertFalse(workflows.matches([row | {"exit": 1}], [step]))
+        project, = cases["build --source FILE --json (missing solver)"][1]
+        main = "src/main.gilt"
+        report = {"schema_version": 2, "event": "summary", "command": "verify", "status": "incomplete",
+                  "exit": 3, "rerun": ["gilt", "verify", "--json"], "results": [
+                      {"phase": "scope", "id": "project", "status": "selected"},
+                      {"phase": "source", "id": main, "status": "selected"},
+                      *({"phase": phase, "id": main, "status": "passed"} for phase in ("fmt", "types", "lint")),
+                      {"phase": "test", "id": main, "status": "passed", "count": 0},
+                      {"phase": "trusted-example", "id": main + "::typical", "status": "passed"},
+                      {"phase": "command", "id": "verify", "status": "error",
+                       "code": "missing-dependency", "detail": "verify: " + message}]}
+        row = {"argv": ["gilt", *project.command.split()], "exit": 3, "stdout": json.dumps(report),
+               "stderr": "", "unchanged": True}
+        self.assertTrue(workflows.matches([row], [project]))
+        report["results"][-1].pop("code")
+        self.assertFalse(workflows.matches([row | {"stdout": json.dumps(report)}], [project]))
+
+    def test_incomplete_checks_identify_dependency_or_limit(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        cc = "incomplete [missing-dependency]: missing C compiler: set CC or install gcc"
+        for entry, index, error in (
+            ("runtime FILE --backend c", 0, "inc.gilt: " + cc),
+            ("missing tool", 0, cc),
+            ("native exe c", 1, cc),
+            ("web module javascript", 1, "incomplete [missing-dependency]: missing Node.js executable on PATH"),
+            ("check FILE (arithmetic budget exhausted)", 0,
+             "incomplete [unsupported-limit]: exhaustive check incomplete; increase GILT_ARITHMETIC_WORDS"),
+        ):
+            step = cases[entry][1][index]
+            row = {"argv": ["gilt", *step.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+                   "stderr": f"gilt: {error}\n"}
+            self.assertTrue(workflows.matches([row], [step]), entry)
+
     def test_retirement_does_not_clear_a_different_proof_contract(self):
         workflows = comparison.installed_workflows
         entry = "prove FILE --modular --json"
@@ -123,7 +255,14 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
         row = {"argv": ["gilt", *reject.command.split()], "exit": 2, "stdout": "",
                "stderr": workflows.BUILD_USAGE, "unchanged": True}
         self.assertFalse(workflows.matches([row], [reject]))
-        self.assertIn("one replay certificate requires a single source", reject.stdout)
+        detail = "one replay certificate requires a single source"
+        for prefix in ("[unsupported-limit] ", "", "[unsupported-option] "):
+            output = f"selected  scope  project\nerror  command  verify\n{prefix}{detail}\nverify: invalid\n"
+            observed = row | {"stdout": output, "stderr": ""}
+            self.assertEqual(workflows.matches([observed], [reject]), prefix == "[unsupported-limit] ")
+        reference = row | {"argv": "gilt --cli-version 2 build . --out refused --require-replay proof.json".split(),
+                           "stdout": f"error  command  build\n{detail}\nbuild: invalid\n", "stderr": ""}
+        self.assertTrue(workflows.matches([reference], [reject], "production"))
         self.assertEqual([s.outcome for s in steps[:-1]], ["invalid", "replay"])
         self.assertNotEqual(steps[0].files["proof.json"], steps[1].files["proof.json"])
         self.assertNotIn("src/second.gilt", steps[0].files)
@@ -214,6 +353,7 @@ fi
         self.assertFalse(comparison.installed_workflows.matches([row], steps))
 
     def test_required_builds_keep_both_budgets_and_reject_wrong_failures(self):
+        validation = "gilt: invalid [unsupported-proof]: translation validation requires one native direct executable\n"
         entry = ("build FILE --target TARGET ... --require-replay FILE --replay-timeout-ms N "
                  "--require-translation-validation --translation-timeout-ms N")
         steps = comparison.installed_workflows.reviewed()[entry][1]
@@ -228,13 +368,47 @@ fi
             self.assertIn("--replay-timeout-ms " + ("0 " if outcome == "expired" else "9000 "), control.command)
             self.assertFalse(comparison.installed_workflows.matches([{
                 "argv": ["gilt", *control.command.split()], "exit": 2, "stdout": "", "unchanged": True,
-                "stderr": "gilt: translation validation requires one native direct executable\n"}], [control]))
+                "stderr": validation}], [control]))
         row = {"argv": ["gilt", *steps[0].command.split()], "exit": 2, "stdout": "",
-               "stderr": "gilt: translation validation requires one native direct executable\n", "unchanged": True}
+               "stderr": validation, "unchanged": True}
         self.assertTrue(comparison.installed_workflows.matches([row], steps[:1]))
         for change in ({"unchanged": False}, {"stderr": "gilt: expected a command\n"},
                        {"argv": row["argv"][:-2]}):
             self.assertFalse(comparison.installed_workflows.matches([row | change], steps[:1]))
+        for outcome, status, error in (
+            ("expired", 1, "gilt obligation: incomplete [proof-incomplete]: certificate replay timed out\n"),
+            ("deadline", 2, "gilt: incomplete [proof-incomplete]: translation validation timed out\n"),
+            ("integer", 1, "gilt obligation: invalid [unsupported-proof]: unsupported function: "
+                           "expected call-free Boolean expressions within replay limits\n"),
+        ):
+            step = next(step for step in steps if step.outcome == outcome)
+            observed = row | {"argv": ["gilt", *step.command.split()], "exit": status, "stderr": error}
+            self.assertTrue(comparison.installed_workflows.matches([observed], [step]))
+            wrong = observed | {"stderr": error.replace("proof-incomplete", "proof-inconclusive")
+                                               .replace("unsupported-proof", "unsupported-option")}
+            self.assertFalse(comparison.installed_workflows.matches([wrong], [step]))
+
+    def test_boolean_translation_requires_the_refusal_and_checker_evidence(self):
+        workflows = comparison.installed_workflows
+        entry = "build FILE --require-replay FILE --require-translation-validation"
+        step, = (s for s in workflows.reviewed()[entry][1] if s.outcome == "unsupported")
+        header = ("gilt: invalid [unsupported-proof]: translation validation requires "
+                  "one u8 input and a matching result\n")
+        evidence = {"translation_validation": "unsupported", "inputs_checked": 0,
+                    "source_sha256": hashlib.sha256(step.files["identity.gilt"].encode()).hexdigest()}
+        checker = json.dumps(evidence) + "\n"
+        row = {"argv": ["gilt", *step.command.split()], "exit": 2, "stdout": "",
+               "stderr": header + checker, "unchanged": True}
+        for change in ({"exit": 1}, {"stdout": checker},
+                       {"stderr": "gilt: translation validation failed\n" + checker},
+                       {"stderr": header.replace("unsupported-proof", "unsupported-option") + checker},
+                       {"stderr": header + checker + "extra diagnostic\n"},
+                       {"stderr": header + json.dumps(evidence | {"inputs_checked": 1})},
+                       {"stderr": header + json.dumps(evidence | {"source_sha256": "0" * 64})},
+                       {"stderr": header + json.dumps(evidence | {"translation_validation": "failed"})}):
+            with self.subTest(change=change):
+                self.assertFalse(workflows.matches([row | change], [step]))
+        self.assertTrue(workflows.matches([row], [step]))
 
     def test_build_rejections_check_the_specific_compiler_error_and_publication(self):
         steps = comparison.installed_workflows.reviewed()["web exe"][1]
