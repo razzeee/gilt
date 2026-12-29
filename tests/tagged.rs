@@ -40,6 +40,29 @@ fn unions_enumerate_by_case_and_preserve_identifiers() {
 }
 
 #[test]
+fn mixed_result_enumerates_ascending_payloads_in_case_order() {
+    let values = (-128..=127)
+        .map(|n| ("Ok", n))
+        .chain((0..=255).map(|n| ("Err", n)));
+    for (index, (case, payload)) in values.enumerate() {
+        let source = format!(
+            "fn read(x:Result<i8,u8>)->bool ensures result;
+             {{ match x {{ {case}(n) => n != {payload}, {}(n) => true }} }}",
+            if case == "Ok" { "Err" } else { "Ok" }
+        );
+        let report = gilt::check(&source, false);
+        assert_eq!(report.functions[0].total_inputs, 512);
+        assert_eq!(report.functions[0].admitted_inputs, index + 1);
+        let error = &report.diagnostics[0];
+        assert_eq!(error.code, "postcondition");
+        assert_eq!(
+            serde_json::to_value(&error.counterexample).unwrap()["x"],
+            serde_json::json!({"case":case,"payload":payload})
+        );
+    }
+}
+
+#[test]
 fn match_checks_the_selected_integer_payload_before_binding() {
     use engine::Value::{Bool, Number, Tagged};
     use syntax::Case::{Err, Ok, Some as Present};
@@ -124,8 +147,18 @@ fn mixed_result_review_protects_payload_order_and_replays_each_case() {
     let prove = |candidate: &str| symbolic::prove(candidate, Some(&review), &solver).report;
     let report = prove(source);
     assert_eq!(report.status, "passed", "{report:?}");
-    let swapped = source.replace("i64,u64", "u64,i64");
-    assert_eq!(prove(&swapped).diagnostics[0].code, "contract-changed");
+    let flip = source.replace(
+        "Err(b) => Err(b), Ok(a) => Ok(a)",
+        "Err(b) => Ok(b), Ok(a) => Err(a)",
+    );
+    for swapped in [
+        source.replace("i64,u64", "u64,i64"),
+        flip.replace("x:Result<i64,u64>", "x:Result<u64,i64>"),
+        flip.replace("->Result<i64,u64>", "->Result<u64,i64>"),
+    ] {
+        let report = prove(&swapped);
+        assert_eq!(report.diagnostics[0].code, "contract-changed", "{report:?}");
+    }
     let contract = &source[source.find("match x").unwrap()..source.find(';').unwrap()];
     for (original, faulty, case, payload) in [
         (
@@ -139,6 +172,18 @@ fn mixed_result_review_protects_payload_order_and_replays_each_case() {
             "if a == -9223372036854775808 { Ok(0) } else { Ok(a) }",
             "Ok",
             serde_json::json!(i64::MIN),
+        ),
+        (
+            "Ok(a)",
+            "if a == 9223372036854775807 { Ok(0) } else { Ok(a) }",
+            "Ok",
+            serde_json::json!(i64::MAX),
+        ),
+        (
+            "Err(b)",
+            "if b == 0 { Ok(0) } else { Err(b) }",
+            "Err",
+            serde_json::json!(0),
         ),
         (
             "Err(b)",
