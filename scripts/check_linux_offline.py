@@ -45,7 +45,7 @@ const file = process.argv[1];
 const module = file.endsWith('.mjs')
     ? await import('./' + file)
     : (await WebAssembly.instantiate(readFileSync(file))).instance.exports;
-console.log(String(module.identity(file.endsWith('.mjs') ? 255n : 255)));
+console.log(String(module.identity(255)));
 """
 
 

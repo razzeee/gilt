@@ -4,25 +4,19 @@ use gilt::{
 };
 
 #[test]
-fn web_emitters_reject_signed_expressions() {
-    for (source, token) in [
-        ("fn flip(x: i8) -> i8 { -x }", "i8"),
-        (
-            "fn entry() -> bool { below_zero(flip(1)) }
+fn web_emitters_accept_signed_expressions() {
+    for source in [
+        "fn flip(x: i8) -> i8 { -x }",
+        "fn entry() -> bool { below_zero(flip(1)) }
              fn flip(x: int8) -> i8 { -x }
              fn below_zero(x: i8) -> bool { x < 0 }",
-            "int8",
-        ),
-        ("fn id(x: i8) -> i8 { x }", "i8"),
-        ("fn valid() -> bool ensures -1 < 0; { true }", "-"),
+        "fn id(x: i8) -> i8 { x }",
+        "fn valid() -> bool ensures -1 < 0; { true }",
     ] {
         let mut program = syntax::parse(source).unwrap();
         engine::typecheck(&mut program).unwrap();
         for emit in [web::emit, web::emit_runtime] {
-            let error = emit(&program).unwrap_err();
-            assert_eq!(error.code, "unsupported");
-            assert!(error.message.contains("i8"));
-            assert_eq!(&source[error.start..error.end], token);
+            emit(&program).unwrap();
         }
     }
 }

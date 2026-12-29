@@ -376,7 +376,7 @@ for(let x=0;x<256;x++){
         const [tag,v]=answers[i++].split(' ').map(Number);
         const name=d<0?'successor':'quotient';
         const args=d<0?[x]:[x,d];
-        assert.deepEqual(js[name](...args.map(BigInt)),[tag,BigInt(v)]);
+        assert.deepEqual(js[name](...args),[tag,d<0 && tag===0 ? 0n : v]);
         assert.deepEqual(w[name](...args),[tag,v]);
     }
 }
@@ -393,10 +393,10 @@ for(const b of [false,true]){
 assert.deepEqual(w.flags(0,0),[1,-1n]);
 assert.deepEqual(js.flags([0,0n]),[1,2n**64n-1n]);
 assert.equal(w.guarded(0,0),0);
-assert.equal(js.guarded([0,0n]),0n);
+assert.equal(js.guarded([0,0n]),0);
 for(const args of [[2,0],[0,1],[1,256],[1,-1]]){
     assert.throws(()=>w.guarded(...args),WebAssembly.RuntimeError);
-    assert.throws(()=>js.guarded([args[0],BigInt(args[1])]),TypeError);
+    assert.throws(()=>js.guarded(args),TypeError);
 }
 assert.throws(()=>w.convert(1,2n**32n,0n),WebAssembly.RuntimeError);
 for(const x of [[0,-1n],[0,2n**64n],[1,1n],[1],null,[0,0n,0n]])assert.throws(()=>js.convert(x,0n),TypeError);
@@ -482,7 +482,7 @@ let i = 0;
 for (const row of readFileSync('inputs','utf8').trim().split('\n')) {
     const [index, ...args] = row.split(' ').map(Number);
     const name = names[index];
-    if (Number(js[name](...args.map(BigInt))) !== expected[i] || wasm[name](...args) !== expected[i])
+    if (Number(js[name](...args)) !== expected[i] || wasm[name](...args) !== expected[i])
         throw Error(`${name}(${args}) expected ${expected[i]}`);
     i++;
 }

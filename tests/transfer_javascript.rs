@@ -35,6 +35,7 @@ fn javascript_transfer_evidence_matches_the_runtime_module() {
     assert_eq!(evidence["execution"], "passed");
     assert_eq!(evidence["target"], "web");
     assert_eq!(evidence["backend"], "javascript");
+    assert_eq!(evidence["abi"], report["artifacts"][0]["abi"]);
     assert_eq!(evidence["entry_point"], "transfer");
     assert_eq!(
         evidence["artifact_sha256"],
@@ -47,6 +48,17 @@ fn javascript_transfer_evidence_matches_the_runtime_module() {
     assert_eq!(labeled["execution"], "unsupported");
     assert_eq!(labeled["artifact_sha256"], evidence["artifact_sha256"]);
     assert_eq!(labeled["cases_checked"], 8);
+
+    let manifest = dir.join("build.json");
+    let original_manifest = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        original_manifest.replace("gilt-js-v2", "gilt-js-v1"),
+    )
+    .unwrap();
+    let obsolete = check(&module, &[], false);
+    assert_eq!(obsolete["execution"], "failed");
+    fs::write(&manifest, original_manifest).unwrap();
 
     let original = fs::read_to_string(&module).unwrap();
     for (change, field, input) in [

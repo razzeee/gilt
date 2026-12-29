@@ -37,7 +37,7 @@ pub(crate) fn build(
     fs::write(dir.join("program.wasm"), wasm)?;
     fs::write(dir.join("program.mjs"), javascript)?;
     let artifacts = vec![
-        evidence::artifact(dir, "program.mjs", "web", "javascript", "gilt-js-v1")?,
+        evidence::artifact(dir, "program.mjs", "web", "javascript", "gilt-js-v2")?,
         evidence::artifact(dir, "program.wasm", "wasm", "wasm", "gilt-wasm-v1")?,
     ];
     let mut report = json!({"target":"web,wasm","targets":["web","wasm"],"source_sha256":baseline::hash(source),"baseline_sha256":null,"source_proof":null,"evidence_kind":"runtime-checks-only","executables_validated":false});

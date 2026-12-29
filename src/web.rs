@@ -1,4 +1,4 @@
-//! Experimental browser policy frontend. All integers use JavaScript BigInt.
+//! Experimental browser policy frontend.
 use crate::{
     Diagnostic, engine,
     syntax::{self, Expr, Kind, Program, Type},
@@ -105,6 +105,13 @@ pub fn lower(program: &Program) -> String {
 
 fn expression(e: &Expr, checked: bool) -> String {
     let js = |e: &Expr| expression(e, checked);
+    let bounded = |value: String, ty: Type| {
+        format!(
+            "arithmetic({value}, {}n, {}n)",
+            ty.minimum(),
+            ty.maximum().unwrap()
+        )
+    };
     match &e.kind {
         Kind::Record(record) => {
             let fields = record
@@ -147,9 +154,16 @@ fn expression(e: &Expr, checked: bool) -> String {
             )
         }
         Kind::Not(a) => format!("(!{})", js(a)),
-        Kind::Neg(_) => unreachable!("signed expressions cannot be exported"),
+        Kind::Neg(a) => {
+            let negated = format!("(-({}))", js(a));
+            if checked {
+                bounded(negated, e.ty.unwrap())
+            } else {
+                negated
+            }
+        }
         Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
-        Kind::Convert(..) => unreachable!("integer conversions cannot be exported"),
+        Kind::Convert(ty, _, a) => bounded(js(a), *ty),
         Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
             format!(
                 "({}equal({}, {}))",
@@ -158,13 +172,8 @@ fn expression(e: &Expr, checked: bool) -> String {
                 js(b)
             )
         }
-        Kind::Binary(op, a, b) if checked && matches!(op.as_str(), "+" | "-" | "*") => {
-            format!(
-                "arithmetic({} {op} {}, {}n)",
-                js(a),
-                js(b),
-                e.ty.unwrap().maximum().unwrap()
-            )
+        Kind::Binary(op, a, b) if checked && matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
+            bounded(format!("{} {op} {}", js(a), js(b)), e.ty.unwrap())
         }
         Kind::Binary(op, a, b) => format!(
             "({} {} {})",
@@ -178,7 +187,7 @@ fn expression(e: &Expr, checked: bool) -> String {
         ),
         Kind::If(c, a, b) => format!("({} ? {} : {})", js(c), js(a), js(b)),
         Kind::Call(n, args) => format!(
-            "f_{n}({})",
+            "g_{n}({})",
             args.iter().map(js).collect::<Vec<_>>().join(", ")
         ),
     }
@@ -199,7 +208,8 @@ fn domain(name: &str, ty: Type) -> String {
         format!("typeof {name} === 'boolean'")
     } else {
         format!(
-            "typeof {name} === 'bigint' && {name} >= 0n && {name} <= {}n",
+            "typeof {name} === 'bigint' && {name} >= {}n && {name} <= {}n",
+            ty.minimum(),
             ty.maximum().expect("executable integer")
         )
     }
@@ -207,23 +217,16 @@ fn domain(name: &str, ty: Type) -> String {
 
 /// Call only after the full lowered program has passed the protected proof gate.
 pub fn emit(program: &Program) -> Result<String, Diagnostic> {
-    emit_program(program, false)
+    emit_runtime(program)
 }
 
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
-    emit_program(program, true)
-}
-
-fn emit_program(program: &Program, checked: bool) -> Result<String, Diagnostic> {
-    program.reject_uncompiled_integers("JavaScript export")?;
-    let js = |e: &Expr| expression(e, checked);
+    program.reject_strings("JavaScript export")?;
+    let js = |e: &Expr| expression(e, true);
     let _emit = crate::profile::span("web.emit");
-    let mut out =
-        String::from("// Experimental gilt-web output. Integer ABI: bigint, never number.\n");
+    let mut out = String::new();
     values::helpers(program, &mut out);
-    if checked {
-        out.push_str("function arithmetic(x,max) { if (x < 0n || x > max) throw new RangeError('arithmetic overflow'); return x; }\n");
-    }
+    out.push_str("function arithmetic(x,min,max) { if (x < min || x > max) throw new RangeError('arithmetic overflow'); return x; }\n");
     for f in &program.functions {
         let params = f
             .params
@@ -231,12 +234,22 @@ fn emit_program(program: &Program, checked: bool) -> Result<String, Diagnostic> 
             .map(|(n, _)| format!("v_{n}"))
             .collect::<Vec<_>>()
             .join(", ");
-        out.push_str(&format!("function f_{}({params}) {{\n", f.name));
+        let args = f
+            .params
+            .iter()
+            .map(|(n, t)| values::boundary(&format!("v_{n}"), *t, "readNumber"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let call = values::boundary(&format!("g_{}({args})", f.name), f.returns, "Number");
+        out.push_str(&format!(
+            "function f_{}({params}) {{ return {call}; }}\nfunction g_{}({params}) {{\n",
+            f.name, f.name
+        ));
         for (n, t) in &f.params {
             if matches!(t, Type::Record(_) | Type::Enum(_)) {
                 out.push_str(&format!(
                     "  v_{n} = {};\n",
-                    values::copy(&format!("v_{n}"), *t)
+                    values::boundary(&format!("v_{n}"), *t, "identity")
                 ));
                 continue;
             }
@@ -251,7 +264,7 @@ fn emit_program(program: &Program, checked: bool) -> Result<String, Diagnostic> 
         for e in &f.requires {
             out.push_str(&format!(
                 "  if (!({})) throw new RangeError('precondition: {}');\n",
-                js(e),
+                expression(e, false),
                 f.name
             ));
         }
@@ -283,7 +296,7 @@ fn emit_program(program: &Program, checked: bool) -> Result<String, Diagnostic> 
         if composite {
             out.push_str(&format!(
                 "  const v_result = {};\n",
-                values::copy("computed", f.returns)
+                values::boundary("computed", f.returns, "identity")
             ));
         } else {
             out.push_str(&format!(
@@ -294,7 +307,7 @@ fn emit_program(program: &Program, checked: bool) -> Result<String, Diagnostic> 
         for e in &f.ensures {
             out.push_str(&format!(
                 "  if (!({})) throw new Error('postcondition: {}');\n",
-                js(e),
+                expression(e, false),
                 f.name
             ));
         }

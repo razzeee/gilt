@@ -276,10 +276,10 @@ fn views_only_write_typed_dom_properties() {
         import {message,toggle,select} from './view.mjs';
         import assert from 'node:assert/strict';
         const node={setAttribute(k,v){this[k]=v}};
-        message(node,0n);
+        message(node,0);
         assert.equal(node.textContent,'</script>');
-        assert.throws(()=>message(node,2n),RangeError);
-        assert.throws(()=>message(node,1),TypeError);
+        assert.throws(()=>message(node,2),RangeError);
+        assert.throws(()=>message(node,1n),TypeError);
         assert.throws(()=>message(node),TypeError);
         assert.equal(node.textContent,'</script>');
         toggle(node,false); select(node,true);

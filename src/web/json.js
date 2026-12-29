@@ -83,9 +83,12 @@ function jsonDecoder(name, fields) {
         const token = /0|[1-9]\d{0,2}/y;
         token.lastIndex = at;
         const match = token.exec(text);
-        if (match && BigInt(match[0]) <= 255n) {
-          at = token.lastIndex;
-          return BigInt(match[0]);
+        if (match) {
+          const byte = Number(match[0]);
+          if (byte <= 255) {
+            at = token.lastIndex;
+            return byte;
+          }
         }
       }
       if (type === 'u64') {
