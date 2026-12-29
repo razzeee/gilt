@@ -12,6 +12,61 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_pinned_build_rejects_protected_changes_on_the_same_route(self):
+        entry = "build --source FILE --trusted-ref REF --target web --target wasm --emit module --json"
+        reject, build = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertEqual(reject.command, build.command)
+        self.assertNotEqual(reject.files["contracts.json"], build.files["contracts.json"])
+        self.assertEqual(reject.code, 2)
+        self.assertIn("trusted input changed: contracts.json", str(reject.stdout))
+        self.assertTrue(reject.unchanged)
+
+    def test_translation_rejects_an_emitter_fault_before_publication(self):
+        steps = comparison.installed_workflows.reviewed()["build FILE --require-translation-validation"][1]
+        fault = next(step for step in steps if step.outcome == "fault")
+        self.assertIn("213", fault.files["identity.gilt"])
+        row = {"argv": ["gilt", *fault.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+               "stderr": "gilt: translation validation failed\n{}\n"}
+        self.assertFalse(comparison.installed_workflows.matches([row], [fault]))
+
+    def test_retirement_requires_observations_for_every_command(self):
+        workflows = comparison.installed_workflows.reviewed()
+        reviewed = {value[0] for value in comparison.REVIEWED.values()}
+        for group, gaps in comparison.audit({})["blocking"]["shell_retirement"].items():
+            for entry in gaps.keys() - reviewed:
+                self.assertIn(entry, workflows.keys())
+                self.assertEqual(workflows[entry][0], group)
+                self.assertFalse(comparison.installed_workflows.matches([], workflows[entry][1]))
+        steps = workflows["rebuild OUTPUT --backend direct"][1]
+        row = {"argv": ["gilt", "rebuild", "first", "--backend", "direct"], "exit": 0,
+               "stdout": "passed: 16 solver checks\n", "stderr": ""}
+        self.assertFalse(comparison.installed_workflows.matches([row], steps))
+
+    def test_required_builds_keep_both_budgets_and_reject_wrong_failures(self):
+        entry = ("build FILE --target TARGET ... --require-replay FILE --replay-timeout-ms N "
+                 "--require-translation-validation --translation-timeout-ms N")
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertIn("--target native --target web", steps[0].command)
+        self.assertIn("--replay-timeout-ms 9000", steps[0].command)
+        self.assertIn("--translation-timeout-ms 8000", steps[0].command)
+        self.assertTrue(any("--translation-timeout-ms 0" in step.command for step in steps))
+        row = {"argv": ["gilt", *steps[0].command.split()], "exit": 2, "stdout": "",
+               "stderr": "gilt: translation validation requires one native direct executable\n", "unchanged": True}
+        self.assertTrue(comparison.installed_workflows.matches([row], steps[:1]))
+        for change in ({"unchanged": False}, {"stderr": "gilt: expected a command\n"},
+                       {"argv": row["argv"][:-2]}):
+            self.assertFalse(comparison.installed_workflows.matches([row | change], steps[:1]))
+
+    def test_build_rejections_check_the_specific_compiler_error_and_publication(self):
+        steps = comparison.installed_workflows.reviewed()["web exe"][1]
+        step, = steps
+        row = {"argv": ["gilt", *step.command.split()], "exit": 2, "stdout": "", "unchanged": True,
+               "stderr": "gilt: unsupported target web with --emit exe\n"}
+        self.assertTrue(comparison.installed_workflows.matches([row], steps, "production"))
+        for change in ({"unchanged": False}, {"stderr": "gilt: expected --baseline FILE\n"}):
+            self.assertFalse(comparison.installed_workflows.matches([row | change], steps, "production"))
+        self.assertFalse(comparison.installed_workflows.matches([row], steps, "installed"))
+
     def test_byte_abi_rejects_the_other_integer_representation(self):
         import shutil
         if not shutil.which("node"):
@@ -110,7 +165,7 @@ class Coverage(unittest.TestCase):
 
     def test_build_evidence_requires_the_requested_backend_and_every_byte(self):
         entry = "build SOURCE --baseline JSON --target native --backend direct --json"
-        case = comparison.installed_workflows.reviewed()[entry][1][0]
+        reject, case = comparison.installed_workflows.reviewed()[entry][1]
         digest = "a" * 64
         report = {"source_proof": {"status": "passed"}, "executables_validated": False,
                   "source_sha256": hashlib.sha256(case.files["identity.gilt"].encode()).hexdigest(),
@@ -124,9 +179,17 @@ class Coverage(unittest.TestCase):
         row = {"argv": ["gilt", *case.command.split()], "exit": 0, "stdout": json.dumps(report),
                "stderr": "", "manifest": report, "digests": {"program": digest},
                "results": {"native": output}, "unchanged": True}
+        refusal = {"status": "failed", "executables_validated": False, "certificate_replay": "not-run",
+                   "execution": "not-run", "translation_validation": "not-run",
+                   "source_proof": {"status": "failed", "functions": [], "baseline_sha256": report["baseline_sha256"],
+                                    "source_sha256": hashlib.sha256(reject.files["identity.gilt"].encode()).hexdigest(),
+                                    "diagnostics": [{"source": "identity.gilt", "message": "contract changed",
+                                                     "start": 37, "end": 50, "expression": "(result >= x)"}]}}
+        failed = {"argv": row["argv"], "exit": 1, "stdout": json.dumps(refusal), "stderr": "", "unchanged": True}
+        self.assertFalse(comparison.installed_workflows.matches([row], [reject, case]))
         for change in ({}, {"results": {"native": output[:-4]}}, {"digests": {}},
                        {"stdout": "{}"}, {"argv": row["argv"][:-1]}):
-            audit = comparison.audit({}, {entry: {"installed": [row | change]}})
+            audit = comparison.audit({}, {entry: {"installed": [failed, row | change]}})
             inventory = audit["inventory"]["standalone"]
             self.assertEqual(inventory[entry], "failing" if change else "passing")
             self.assertEqual(inventory[entry.replace("direct", "c")], "untested")

@@ -20,6 +20,9 @@ OUTPUT = "".join(f"{i}\n" for i in range(256))
 TREE = {"phase": "trusted-tree", "id": "380bd25280d50046d445727eaf05595f347306e6", "status": "selected"}
 FILES = {"identity.gilt": IDENTITY, "trusted.gilt": IDENTITY}
 SOURCE = "identity.gilt --baseline trusted.gilt"
+SHARED = {"identity.gilt": IDENTITY, "trusted.json": json.dumps(CONTRACT)}
+BUILD = "build identity.gilt --baseline trusted.json"
+RUNTIME = "program { let x = arg(1); assert(x < 255); print(x+1); }\n"
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,25 @@ class Build:
     files: dict
     targets: tuple
     backend: str
+
+
+def shared():
+    for label, flags in (
+        ("build FILE", ""), ("build FILE --baseline FILE", ""), ("build FILE --out DIR", ""),
+        ("build FILE --backend BACKEND", " --backend direct"), ("build FILE --emit KIND", " --emit exe"),
+        ("build FILE --target TARGET", " --target web"),
+        ("build FILE --target TARGET ...", " --target native --target web"),
+        ("native exe c", " --target native --emit exe --backend c"),
+        ("native exe direct", " --target native --emit exe --backend direct"),
+        ("web module javascript", " --target web --emit module"),
+    ):
+        targets = tuple(name for name in ("native", "web") if "--target "+name in flags) or ("native",)
+        case = Build(BUILD+flags+" --out app", SHARED, targets, "direct" if "direct" in flags else "c")
+        yield label, ("production" if label.startswith("build") else "targets", [case])
+    for flag in ("", " --backend c", " --backend direct", " --out DIR"):
+        command = "runtime inc.gilt" + (flag if "backend" in flag else "") + " --out app"
+        case = Build(command, {"inc.gilt": RUNTIME}, ("native",), "direct" if "direct" in flag else "c")
+        yield "runtime FILE"+flag, ("production", [case])
 
 
 def cases():
@@ -92,12 +114,21 @@ def execute(out, target, env, role="installed"):
     return result.stdout
 
 
-def observe(root, case, env, role="installed"):
+def observe(root, case, env, role="installed", boolean=None):
     out = root / "app"
     manifest = json.loads((out / "build.json").read_bytes())
     digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                for path in out.iterdir() if path.name != "build.json"}
-    results = {target: execute(out, target, env, role) for target in case.targets}
+    if boolean:
+        results = {target: boolean(out, target, env) for target in case.targets}
+    elif case.command.startswith("runtime "):
+        results = {}
+        for value in ("0", "254", "255"):
+            result = subprocess.run(["./program", value], cwd=out, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=5)
+            results[value] = [result.returncode, result.stdout, result.stderr]
+    else:
+        results = {target: execute(out, target, env, role) for target in case.targets}
     unchanged = all((root / name).read_bytes() == text.encode() for name, text in case.files.items())
     return dict(manifest=manifest, digests=digests, results=results, unchanged=unchanged)
 
@@ -122,16 +153,76 @@ def human(case):
     return "\n".join([*lines, summary + "; execution and translation validation: not-run\n"])
 
 
-def matches(row, case):
-    if row.get("exit") != 0 or row.get("stderr") != "" or row.get("unchanged") is not True:
+def shared_manifest(row, case, role):
+    production = role == "production"
+    runtime = case.command.startswith("runtime ")
+    manifest = row.get("manifest")
+    if not isinstance(manifest, dict):
         return False
-    if row.get("results") != dict.fromkeys(case.targets, OUTPUT):
+    expected_source = RUNTIME if runtime else IDENTITY
+    if manifest.get("source_sha256") != hashlib.sha256(expected_source.encode()).hexdigest():
+        return False
+    if production:
+        try:
+            if json.loads(row.get("stdout", "")) != manifest:
+                return False
+        except ValueError:
+            return False
+    elif row.get("stdout") != ("" if runtime else human(case)):
+        return False
+    if runtime:
+        if (manifest.get("baseline_sha256", False) is not None or
+                manifest.get("source_proof", False) != (None if production else {"status": "not-run"}) or
+                (production and manifest.get("evidence_kind") != "runtime-checks-only")):
+            return False
+    else:
+        proof = manifest.get("source_proof")
+        if (not isinstance(proof, dict) or proof.get("status") != "passed" or proof.get("diagnostics", []) != []
+                or manifest.get("baseline_sha256") != hashlib.sha256(SHARED["trusted.json"].encode()).hexdigest()
+                or manifest.get("targets") != list(case.targets) or manifest.get("certificate_replay") != "not-run"):
+            return False
+    artifacts = manifest.get("artifacts")
+    if (manifest.get("executables_validated") is not False or not isinstance(artifacts, list)
+            or len(artifacts) != len(case.targets) or not all(isinstance(a, dict) for a in artifacts)):
+        return False
+    for target in case.targets:
+        artifact = next((a for a in artifacts if a.get("target") == target), {})
+        path = PATHS[target]
+        backend = "javascript" if target == "web" else case.backend
+        abi = artifact.get("abi")
+        if (artifact.get("path") != path or artifact.get("sha256") != row["digests"][path]
+                or artifact.get("backend") != backend or artifact.get("execution") != "not-run"
+                or artifact.get("translation_validation") != "not-run"
+                or (backend == "javascript" and abi != "es-module")
+                or (backend == "direct" and abi != "x86_64-linux")
+                or (backend == "c" and not (isinstance(abi, str) and abi.startswith("x86_64-") and "linux" in abi))
+                or (not runtime and artifact.get("certificate_replay") != "not-run")
+                or (not production and (artifact.get("runtime_checks") != "enabled" or artifact.get("startup") != "not-run"))):
+            return False
+    return True
+
+
+def matches(row, case, role="installed"):
+    runtime = case.command.startswith("runtime ")
+    stderr = "targets: "+",".join(case.targets)+"\n" if role == "production" and not runtime else ""
+    if row.get("exit") != 0 or row.get("stderr") != stderr or row.get("unchanged") is not True:
+        return False
+    if runtime:
+        results = row.get("results", {})
+        if (results.get("0") != [0, "1\n", ""] or results.get("254") != [0, "255\n", ""]
+                or results.get("255", [])[:2] != [2, ""]):
+            return False
+    elif row.get("results") != dict.fromkeys(case.targets, OUTPUT):
         return False
     paths = {PATHS[t] for t in case.targets}
-    if "native" in case.targets and case.backend == "c":
+    if "native" in case.targets and case.backend == "c" and (not runtime or role == "production"):
         paths.add("program.c")
+        if role == "production":
+            paths.add("compiler.log")
     if set(row.get("digests", {})) != paths:
         return False
+    if runtime or role == "production":
+        return shared_manifest(row, case, role)
     hashes = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in case.files.items()}
     baseline = next(name for name in hashes if name.startswith(("trusted.", "contracts.")))
     idle = {"execution": "not-run", "certificate_replay": "not-run", "translation_validation": "not-run"}

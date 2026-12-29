@@ -242,11 +242,18 @@ invalid arguments and interruption during web startup after a native
 build. These checks need GCC and Z3. Set `CC` and `GILT_Z3` to select them.
 Run the comparison separately for each relocated installation.
 
-Add `--builds` to include the build matrix. This runs each reviewed file
-and project build in a fresh directory, checks the published files against
-the requested targets and runs each artifact on all 256 byte inputs. Web
-and Wasm require Node. Wasm also needs Clang and `wasm-ld`. Without
-`--builds`, the matrix stays untested and blocks shell retirement.
+Add `--builds` to include the build matrix. The comparison checks the
+published files against the requested targets and runs byte identity on
+all 256 inputs. The pinned revision takes JavaScript `BigInt` arguments
+for bytes. The installed `gilt-js-v2` module takes `Number` arguments.
+Web and Wasm require Node. Wasm also needs Clang and `wasm-ld`. Git
+provides the parent revision for protected project checks.
+
+Set `GILT_PREVIOUS_COMPILER` to the previous installation's `compiler`
+executable for `bootstrap STAGE OUTPUT`. Each bootstrap and rebuild
+comparison builds two generations, compares their files and checks a
+byte identity after relocation. Without `--builds`, these comparisons
+and the build matrix stay untested and block shell retirement.
 
 To run the workflows for a decision, add `--require shell_retirement`
 or `--require default_promotion` to the comparison command. Exit 1 means

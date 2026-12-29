@@ -269,7 +269,7 @@ def matches(result, command, expected_exit, expected_json):
         return False
 
 
-def audit(cases, workflows=None):
+def audit(cases, workflows=None, producer=""):
     scope = inventory()
     tasks = installed_coverage.follow_up()
     for group in scope.keys() | tasks.keys():
@@ -292,7 +292,7 @@ def audit(cases, workflows=None):
                          for tool in ("production", "installed"))
             scope["production"][entry] = "passing" if passed else "failing"
             tests[entry] = {"case": command, "ticket": ticket}
-    reviewed = installed_workflows.reviewed()
+    reviewed = installed_workflows.reviewed(producer)
     if workflows and workflows.keys() - reviewed.keys():
         raise ValueError("review comparison workflows")
     for entry, (group, steps) in reviewed.items():
@@ -305,6 +305,10 @@ def audit(cases, workflows=None):
                      for tool in installed_workflows.tools(group))
         scope[group][entry] = "passing" if passed else "failing"
         tests[entry] = {"commands": [step.command for step in steps], "ticket": "32"}
+        if group != "standalone":
+            reference = [installed_workflows.command_for(step, "production") for step in steps]
+            if reference != tests[entry]["commands"]:
+                tests[entry]["production_commands"] = reference
     checks = {}
     for group, rows in tasks.items():
         for entry, task in rows.items():
@@ -381,15 +385,16 @@ def main():
     workflows = {}
     if args.workflows or args.require or args.builds:
         binaries = {"production": production, "installed": installed}
-        for entry, (group, steps) in installed_workflows.reviewed().items():
+        for entry, (group, steps) in installed_workflows.reviewed(digest).items():
             if group == "standalone" and args.require == "default_promotion":
                 continue
-            if isinstance(steps[0], installed_builds.Build) and not args.builds:
+            if not args.builds and any(isinstance(step, (installed_builds.Build, installed_workflows.Rebuild))
+                                       for step in steps):
                 continue
             workflows[entry] = {tool: installed_workflows.observe(binaries[tool], steps, tool, production)
                                 for tool in installed_workflows.tools(group)}
     report = {"production_revision": REVISION, "production_sha256": digest,
-              "input": SOURCE, "cases": cases, "workflows": workflows, **audit(cases, workflows)}
+            "input": SOURCE, "cases": cases, "workflows": workflows, **audit(cases, workflows, digest)}
     with args.out.open("x") as output:
         json.dump(report, output, indent=2)
         output.write("\n")

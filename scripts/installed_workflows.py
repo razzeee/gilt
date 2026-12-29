@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 import installed_builds
+import installed_gates
 import installed_proofs
 
 
@@ -38,6 +39,12 @@ class Step:
     written: dict = field(default_factory=dict)
     reference: tuple = None
     edits: tuple = ()
+    reference_command: str = ""
+
+
+@dataclass(frozen=True)
+class Rebuild:
+    command: str
 
 
 def tools(group):
@@ -261,6 +268,34 @@ def invalid_builds():
     yield "reject unsupported target or backend", ("standalone", [
         Step(f"build {installed_builds.SOURCE} --{option} unknown --out app", installed_builds.FILES,
              2, stderr=BUILD_USAGE, unchanged=True) for option in ("target", "backend")])
+    module = "gilt: use --target web or --target wasm with --emit module and no native backend\n"
+
+    def reject(flags, error, installed=BUILD_USAGE):
+        return Step(f"{installed_builds.BUILD} {flags} --out app", installed_builds.SHARED, 2, stderr=installed,
+                    unchanged=True, reference=(2, "", f"gilt: {error}\n"))
+
+    for target, emit in (("web", "exe"), ("wasm", "exe"), ("native", "module")):
+        yield target+" "+emit, ("rejections", [reject(f"--target {target} --emit {emit}",
+            f"unsupported target {target} with --emit {emit}", module)])
+    yield "web or wasm with explicit backend", ("rejections", [
+        reject(f"--target {target} --backend direct", f"unsupported target {target} with --backend direct", module)
+        for target in ("web", "wasm")])
+    yield "--target both", ("rejections", [reject("--target both", "--target both was removed; use --target native --target web")])
+    yield "file build without baseline", ("rejections", [Step(
+        "build identity.gilt --out app", installed_builds.SHARED, 2, stderr=BUILD_USAGE, unchanged=True,
+        reference=(2, "", "gilt: expected --baseline FILE\n"))])
+    yield "existing output", ("rejections", [
+        installed_builds.Build(installed_builds.BUILD+" --out app", installed_builds.SHARED, ("native",), "c"),
+        Step(installed_builds.BUILD+" --out app", {"app/sentinel": "old"}, 2, unchanged=True,
+             stderr="gilt: cannot publish build to a new directory\n",
+             reference=(2, "", "targets: native\ngilt: build output must be a new directory\n"))])
+    timeouts = []
+    for name, required in (("replay", "--require-replay"), ("translation", "--require-translation-validation")):
+        flag = "--"+name+"-timeout-ms"
+        step = reject("--target native --backend direct "+flag+" 1", f"{flag} requires {required}")
+        yield f"build FILE {flag} N", ("rejections", [step])
+        timeouts.append(step)
+    yield "timeout without required check", ("rejections", timeouts)
 
 
 def command_cases():
@@ -355,15 +390,62 @@ wasm exe unsupported
         "workspace modules.json", modules, stdout=[good, bad, good], edits=(original.replace("f(", "other("), original))])
 
 
-def reviewed():
+def build_steps(build):
+    if "--trusted-ref" in build.command:
+        files = build.files | {"contracts.json": build.files["contracts.json"].replace("==", ">=")}
+        verify = "verify --trusted-ref HEAD^" + (" --json" if build.command.endswith(" --json") else "")
+        rows = [{"phase": "command", "id": "verify", "status": "error", "detail": "trusted input changed: contracts.json"}]
+        return [Step(build.command, files, 2, project_output(verify, rows, 2), unchanged=True), build]
+    if "--baseline" not in build.command:
+        return [build]
+    changed = installed_builds.IDENTITY.replace("==", ">=")
+    files = build.files | {"identity.gilt": changed}
+    baseline = "trusted.json" if "trusted.json" in files else "trusted.gilt"
+    message = "contract changed" if baseline == "trusted.json" else "contract or test changed"
+    diagnostic = {"source": "identity.gilt", "message": message, "start": 37, "end": 50, "expression": "(result >= x)"}
+
+    def rejected(text):
+        try:
+            data = json.loads(text)
+            proof = data["source_proof"]
+            return (data["status"] == proof["status"] == "failed" and data["executables_validated"] is False
+                    and all(data[key] == "not-run" for key in ("certificate_replay", "execution", "translation_validation"))
+                    and proof["diagnostics"] == [diagnostic] and proof["functions"] == []
+                    and proof["source_sha256"] == installed_gates.digest(changed)
+                    and proof["baseline_sha256"] == installed_gates.digest(files[baseline]))
+        except (ValueError, KeyError, TypeError):
+            return False
+
+    stream = build.command.endswith(" --json")
+    stderr = "" if stream else f"gilt: identity.gilt: {message} at bytes 37..50: (result >= x)\n"
+    return [Step(build.command, files, 1, rejected if stream else "", stderr, unchanged=True), build]
+
+
+def reviewed(producer=""):
     cases = {entry: ("production", steps) for entry, steps in project_cases()}
     cases.update(exhaustive_cases())
     cases.update(verification_cases())
     cases.update(invalid_builds())
     cases.update(installed_proofs.cases(Step))
+    cases.update(installed_builds.shared())
+    cases.update(installed_gates.cases(producer))
+    for entry in ("bootstrap OUTPUT", "bootstrap STAGE OUTPUT", "rebuild OUTPUT",
+                  "rebuild OUTPUT --backend c", "rebuild OUTPUT --backend direct"):
+        command = entry.replace("OUTPUT", "first").replace("STAGE", "previous")
+        cases[entry] = ("standalone", [Rebuild(command)])
+    boolean = installed_gates.boolean(producer)
+    project = installed_builds.PROJECT | {
+        "src/main.gilt": boolean["identity.gilt"], "src/second.gilt": installed_builds.IDENTITY.replace("identity", "other"),
+        "expected.gilt": "test typical { identity(true) }\n", "proof.json": boolean["proof.json"],
+        "contracts.json": json.dumps({"src/main.gilt": json.loads(boolean["trusted.json"]),
+                                     "src/second.gilt": json.loads(json.dumps(installed_builds.CONTRACT).replace("identity", "other"))})}
+    cases["multi-file replay"] = ("rejections", [Step(
+        "build --source src/main.gilt --out app --require-replay proof.json", project, 2, stderr=BUILD_USAGE,
+        unchanged=True, reference_command="--cli-version 2 build . --out app --require-replay proof.json",
+        reference=(2, "error  command  build\none replay certificate requires a single source\nbuild: invalid\n", ""))])
     cases.update(command_cases())
     cases.update({entry: ("production", [step]) for entry, step in file_cases()})
-    cases.update({entry: ("standalone", [build]) for entry, build in installed_builds.cases()})
+    cases.update({entry: ("standalone", build_steps(build)) for entry, build in installed_builds.cases()})
     identity = "fn identity(x:u8)->u8 ensures result==x; {x}\n"
     inputs = {"identity.gilt": identity, "trusted.gilt": identity, "previous/program": "previous"}
     build = "build identity.gilt --baseline trusted.gilt"
@@ -404,14 +486,30 @@ def reviewed():
     }
 
 
+def command_for(step, role):
+    if role == "production" and isinstance(step, installed_gates.Required) and step.outcome == "fault":
+        return "validate-translation identity.gilt faulty"
+    if role == "production" and isinstance(step, Step) and step.reference_command:
+        return step.reference_command
+    return step.command
+
+
 def matches(rows, steps, tool="installed"):
     if len(rows) != len(steps):
         return False
     for row, step in zip(rows, steps):
-        if "error" in row or row.get("argv", [])[1:] != step.command.split():
+        if "error" in row or row.get("argv", [])[1:] != command_for(step, tool).split():
             return False
+        if isinstance(step, Rebuild):
+            if not rebuilt(row, step):
+                return False
+            continue
+        if isinstance(step, installed_gates.Required):
+            if not installed_gates.matches(row, step, tool):
+                return False
+            continue
         if isinstance(step, installed_builds.Build):
-            if not installed_builds.matches(row, step):
+            if not installed_builds.matches(row, step, tool):
                 return False
             continue
         code, expected, stderr = step.reference if tool == "production" and step.reference else (
@@ -453,6 +551,24 @@ def commit(root, env):
         subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, timeout=10)
 
 
+def prepare(root, step, env):
+    def write(files):
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    initialize = "--trusted-ref HEAD^" in step.command and not (root / ".git").exists()
+    if initialize:
+        write(installed_builds.PROJECT)
+        subprocess.run(["git", "init", "-q", "--object-format=sha1"], cwd=root, env=env,
+                       check=True, capture_output=True, timeout=10)
+        commit(root, env)
+    write(step.files)
+    if initialize:
+        commit(root, env)
+
+
 def workspace(argv, root, env, edits):
     with subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as process:
@@ -472,6 +588,62 @@ def workspace(argv, root, env, edits):
         return subprocess.CompletedProcess(argv, process.returncode, b"".join(lines)+out, err)
 
 
+def rebuilt(row, step):
+    generations = row.get("generations", [])
+    if len(generations) != 2 or not row.get("relocated") or row.get("first_removed") is not True:
+        return False
+    expected = step.command.split()
+    for name, run in zip(("first", "second"), generations):
+        if (run.get("argv", [])[1:] != [name if arg == "first" else arg for arg in expected]
+                or run.get("exit") != 0 or run.get("stderr") != "" or run.get("stdout") != "passed: 16 solver checks\n"):
+            return False
+    files = generations[0].get("files", {})
+    if (files != generations[1].get("files") or "gilt" in files
+            or not {"compiler", "gilt-driver", "driver", "lower", "compiler.in", "scan.in"} <= files.keys()):
+        return False
+    bootstrap = Path(__file__).resolve().parents[1] / "bootstrap"
+    for name in ("compiler.in", "scan.in", "byte_classes.in", "operator_pairs.in", "precedence.in"):
+        if files.get(name) != hashlib.sha256((bootstrap/name).read_bytes()).hexdigest():
+            return False
+    probe = row["relocated"]
+    return (probe.get("exit") == 0 and probe.get("stderr") == "" and probe.get("stdout") ==
+            "identity: verified (256 admitted inputs / 256 total)\npassed; 0 tests passed\n")
+
+
+def rebuild(tool, step, root, env):
+    row = {"argv": [str(tool), *step.command.split()], "generations": []}
+
+    def run(argv):
+        result = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=900, text=True)
+        return {"argv": argv, "exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+    try:
+        if "previous" in step.command:
+            previous = os.environ.get("GILT_PREVIOUS_COMPILER")
+            if not previous:
+                raise ValueError("bootstrap STAGE requires GILT_PREVIOUS_COMPILER")
+            shutil.copy(previous, root / "previous")
+        if step.command.endswith("--backend direct"):
+            env["CC"] = str(root / "absent-cc")
+        for name in ("first", "second"):
+            stage = root / name
+            generation = run([str(tool), *step.command.replace("first", name).split()])
+            row["generations"].append(generation)
+            if generation["exit"]:
+                return row
+            generation["files"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in stage.iterdir()}
+            tool = stage / "gilt-driver"
+        shutil.rmtree(root / "first")
+        row["first_removed"] = not (root / "first").exists()
+        (root / "second").rename(root / "moved")
+        (root / "identity.gilt").write_text(installed_builds.IDENTITY)
+        row["relocated"] = run([str(root / "moved/gilt-driver"), "check", "identity.gilt"])
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        row["error"] = str(error)
+    return row
+
+
 def observe(tool, steps, role="installed", production=None):
     rows = []
     with tempfile.TemporaryDirectory() as work:
@@ -481,27 +653,23 @@ def observe(tool, steps, role="installed", production=None):
             if key in os.environ:
                 env[key] = os.environ[key]
         for step in steps:
-            pinned = "--trusted-ref HEAD^" in step.command
-            initialize = pinned and not (root / ".git").exists()
-            if initialize:
-                for name, text in installed_builds.PROJECT.items():
-                    path = root / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(text)
-                subprocess.run(["git", "init", "-q", "--object-format=sha1"], cwd=root, env=env,
-                               check=True, capture_output=True, timeout=10)
-                commit(root, env)
-            for name, text in step.files.items():
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
-            if initialize:
-                commit(root, env)
-            argv = [str(tool), *step.command.split()]
+            if isinstance(step, Rebuild):
+                return [rebuild(tool, step, root, env)]
+            argv = [str(tool), *command_for(step, role).split()]
             row = {"argv": argv}
             rows.append(row)
             build = isinstance(step, installed_builds.Build)
+            gate = isinstance(step, installed_gates.Required)
             try:
+                prepare(root, step, env)
+                if gate:
+                    env["GILT_TRANSLATION_CHECKER"] = str(production)
+                    env["GILT_REPLAY_PRODUCER_SHA256"] = step.producer
+                    if step.outcome == "fault":
+                        if role == "production":
+                            installed_gates.fault_control(tool, root, env)
+                        else:
+                            argv[0] = installed_gates.faulty_emitter(tool, root)
                 if not build and step.code == -signal.SIGTERM:
                     node = root / "node"
                     node.write_text(f"""#!{sys.executable}
@@ -512,7 +680,7 @@ if "identity" in sys.stdin.read():
 """)
                     node.chmod(0o700)
                     env["PATH"] = work + os.pathsep + env["PATH"]
-                if not build and step.unchanged:
+                if gate or (not build and step.unchanged):
                     before = snapshot(root)
                 if not build and step.edits:
                     result = workspace(argv, root, env, step.edits)
@@ -522,7 +690,10 @@ if "identity" in sys.stdin.read():
                 row.update(exit=result.returncode, stdout=result.stdout.decode(), stderr=result.stderr.decode())
                 if build:
                     if not result.returncode:
-                        row.update(installed_builds.observe(root, step, env, role))
+                        boolean = installed_gates.run_boolean if gate and step.outcome == "replay" else None
+                        row.update(installed_builds.observe(root, step, env, role, boolean))
+                    elif gate:
+                        row["unchanged"] = before == snapshot(root)
                     continue
                 if step.code == -signal.SIGTERM:
                     marker = root / "web-started"
@@ -537,7 +708,7 @@ if "identity" in sys.stdin.read():
                 if step.retry is not False:
                     state = root / ".gilt/failed.json"
                     row["retry"] = json.loads(state.read_bytes()) if state.exists() else None
-            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
                 row["error"] = str(error)
                 break
     return rows
