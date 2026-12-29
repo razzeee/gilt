@@ -1,6 +1,8 @@
 program {
     let ticket = 1;
     let current = arg(4);
+    let visibleLeft = arg(5);
+    let visibleRight = arg(6);
     let leftValue = 0;
     let rightValue = 0;
     if arg_is(1, "cancel") {
@@ -44,7 +46,10 @@ program {
         }
     }
     if current == ticket {
-        print(leftValue);
-        print(rightValue);
+        visibleLeft = leftValue;
+        visibleRight = rightValue;
     }
+    print(current == ticket);
+    print(visibleLeft);
+    print(visibleRight);
 }

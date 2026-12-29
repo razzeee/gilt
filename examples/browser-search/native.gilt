@@ -3,64 +3,64 @@ program {
     import std.v1.http;
     import std.v1.stream;
     bytes current[1];
-    let group = 49;
+    let group = 1;
     let visibleLeft = arg(4);
     let visibleRight = arg(5);
     let published = 0;
     budget(4);
     buffer left[1,1] { buffer right[1,1] {
-        buffer a[1,1] { buffer b[1,1] {
-            a[0] = 42;
+        buffer leftReply[1,1] { buffer rightReply[1,1] {
+            leftReply[0] = 42;
             let end = clock.deadline_ns(6000000000);
             let duration = 6000000000;
             if arg_is(3, "timeout") { duration = 1500000000; }
             let limit = clock.deadline_ns(duration);
-            let status = 0;
+            let leftStatus = 0;
+            let rightValue = 255;
             if arg_is(3, "cancel") {
                 scope {
                     http.get first(1,move(left),1,512,1000,limit);
                     http.get second(2,move(right),1,512,1000,end);
-                    let r = join(second,b);
-                    assert(r == 1);
-                    assert(b[0] >= 48);
-                    assert(b[0] <= 57);
+                    let rightStatus = join(second,rightReply);
+                    if rightStatus == 1 && len(rightReply) == 1 && rightReply[0] >= 48 && rightReply[0] <= 57 {
+                        rightValue = rightReply[0] - 48;
+                    }
                     print(2);
-                    print(r);
-                    print(b[0] - 48);
+                    print(rightStatus);
+                    print(rightValue);
                     cancel(first);
-                    let l = join(first,a);
-                    status = l;
+                    let result = join(first,leftReply);
+                    leftStatus = result;
                 }
             } else {
                 scope {
                     http.get first(1,move(left),1,512,1000,limit);
                     http.get second(2,move(right),1,512,1000,end);
-                    let r = join(second,b);
-                    assert(r == 1);
-                    assert(b[0] >= 48);
-                    assert(b[0] <= 57);
+                    let rightStatus = join(second,rightReply);
+                    if rightStatus == 1 && len(rightReply) == 1 && rightReply[0] >= 48 && rightReply[0] <= 57 {
+                        rightValue = rightReply[0] - 48;
+                    }
                     print(2);
-                    print(r);
-                    print(b[0] - 48);
-                    let l = join(first,a);
-                    status = l;
+                    print(rightStatus);
+                    print(rightValue);
+                    let result = join(first,leftReply);
+                    leftStatus = result;
                 }
             }
             let control = stream.read(current,0,1);
             assert(control.count == 1);
             print(1);
-            print(status);
-            if status == 1 {
-                assert(a[0] >= 48);
-                assert(a[0] <= 57);
-                print(a[0] - 48);
-                if current[0] == group {
-                    visibleLeft = a[0] - 48;
-                    visibleRight = b[0] - 48;
+            print(leftStatus);
+            if leftStatus == 1 && len(leftReply) == 1 && leftReply[0] >= 48 && leftReply[0] <= 57 {
+                let leftValue = leftReply[0] - 48;
+                print(leftValue);
+                if current[0] == 48 + group && rightValue <= 9 {
+                    visibleLeft = leftValue;
+                    visibleRight = rightValue;
                     published = 1;
                 }
             } else {
-                print(a[0]);
+                if leftStatus == 1 { print(255); } else { print(leftReply[0]); }
             }
             print(published);
             print(visibleLeft);
