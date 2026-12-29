@@ -58,7 +58,7 @@ pub(super) fn update(
             for change in params["changes"].as_array().into_iter().flatten() {
                 if let Some(uri) = change["uri"].as_str()
                     && let Some(path) = file_path(uri)
-                    && path.file_name().is_some_and(|name| name == "modules.json")
+                    && imports::is_manifest(&path)
                 {
                     changed.push(uri);
                 }

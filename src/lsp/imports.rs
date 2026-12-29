@@ -302,6 +302,13 @@ pub(super) fn signatures(uri: &str, workspace: Option<&Workspace>) -> Option<Sig
     Some(workspace.signatures(index))
 }
 
+pub(super) fn is_manifest(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|s| s.to_str()),
+        Some("modules.json" | "gilt.json")
+    )
+}
+
 pub(super) fn affected<'a>(path: &Path, open: &Open<'a>) -> Vec<&'a str> {
     let under = |root: &Path| {
         open.iter()
@@ -309,10 +316,8 @@ pub(super) fn affected<'a>(path: &Path, open: &Open<'a>) -> Vec<&'a str> {
             .map(|(_, file)| file.uri)
             .collect()
     };
-    if matches!(
-        path.file_name().and_then(|s| s.to_str()),
-        Some("modules.json" | "gilt.json")
-    ) && let Some(root) = path.parent()
+    if is_manifest(path)
+        && let Some(root) = path.parent()
     {
         return under(root);
     }

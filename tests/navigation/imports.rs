@@ -88,30 +88,42 @@ fn watched_manifest_changes_publish_and_clear_legacy_path_diagnostics() {
     let root = dir.path();
     let uri = format!("file://{}/b.gilt", root.display());
     let manifest = root.join("modules.json");
-    let pending = ["a.gilt", "a.proof", "a.gilt"].into_iter().enumerate().map(|(i, file)| {
-        fs::write(&manifest, json!([{"file":file},{"file":"b.gilt"}]).to_string()).unwrap();
-        if i == 0 {
-            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn g()->bool{true}"}}})
-        } else {
-            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":format!("file://{}",manifest.display()),"type":2}]}})
+    let project = root.join("gilt.json");
+    let valid = r#"[{"file":"a.gilt"},{"file":"b.gilt"}]"#;
+    let legacy = r#"[{"file":"a.proof"},{"file":"b.gilt"}]"#;
+    fs::write(&manifest, valid).unwrap();
+    let open = json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn g()->bool{true}"}}});
+    let changes = [
+        (&manifest, 2, Some(legacy)),
+        (&project, 1, Some(r#"{"edition":1,"sources":["src"]}"#)),
+        (&project, 3, None),
+        (&manifest, 2, Some(valid)),
+    ].into_iter().map(|(path, kind, contents)| {
+        match contents {
+            Some(text) => fs::write(path, text).unwrap(),
+            None => fs::remove_file(path).unwrap(),
         }
+        json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":format!("file://{}",path.display()),"type":kind}]}})
     });
     let replies = super::serve(BufReader::new(Messages {
-        pending,
+        pending: std::iter::once(open).chain(changes),
         current: Cursor::default(),
     }));
-    assert_eq!(replies.len(), 3);
+    assert_eq!(replies.len(), 5);
     for reply in &replies {
         assert_eq!(reply["method"], "textDocument/publishDiagnostics");
         assert_eq!(reply["params"]["uri"], uri);
         assert_eq!(reply["params"]["version"], 1);
     }
-    assert_eq!(replies[0]["params"]["diagnostics"], json!([]));
-    super::assert_rename(
-        &replies[1]["params"]["diagnostics"][0]["message"],
-        "a.proof",
-    );
-    assert_eq!(replies[2]["params"]["diagnostics"], json!([]));
+    for i in [0, 2, 4] {
+        assert_eq!(replies[i]["params"]["diagnostics"], json!([]));
+    }
+    for i in [1, 3] {
+        super::assert_rename(
+            &replies[i]["params"]["diagnostics"][0]["message"],
+            "a.proof",
+        );
+    }
 }
 
 #[test]

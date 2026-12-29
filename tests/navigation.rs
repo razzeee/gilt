@@ -614,6 +614,8 @@ fn assert_rename(message: &Value, path: &str) {
 #[test]
 fn legacy_buffers_report_the_decoded_path_until_renamed() {
     for old in [
+        "file:/bad%20name%2Eproof",
+        "FILE:///bad%20name%2Eproof",
         "file:///bad%20name%2Eproof",
         "file://localhost/bad%20name%2Eproof",
         "file://LOCAL%68OST/bad%20name%2Eproof",
@@ -623,13 +625,18 @@ fn legacy_buffers_report_the_decoded_path_until_renamed() {
 }
 
 #[test]
-fn remote_file_authorities_do_not_resolve_to_local_paths() {
-    let uri = "file://localhost.example/bad.proof";
-    let results = request([
-        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn remote()->bool{true}"}}}),
-        json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
-    ]);
-    assert_eq!(results[0][0]["name"], "remote");
+fn remote_and_non_file_buffers_do_not_resolve_to_local_paths() {
+    for uri in [
+        "file://localhost.example/bad.proof",
+        "FILE://remote/bad.proof",
+        "untitled:/bad.proof",
+    ] {
+        let results = request([
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn remote()->bool{true}"}}}),
+            json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
+        ]);
+        assert_eq!(results[0][0]["name"], "remote", "{uri}");
+    }
 }
 
 fn check_legacy_rename(old: &str) {

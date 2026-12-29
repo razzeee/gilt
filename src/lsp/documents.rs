@@ -64,14 +64,19 @@ pub(super) fn by_path(documents: &Documents) -> Option<Open<'_>> {
 }
 
 pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let (authority, path) = rest.split_at(rest.find('/')?);
-    if !authority.is_empty() && !decode(authority)?.eq_ignore_ascii_case("localhost") {
+    let (scheme, rest) = uri.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("file") || !rest.starts_with('/') || rest.contains(['?', '#']) {
         return None;
     }
-    if path.contains(['?', '#']) {
-        return None;
-    }
+    let path = if let Some(rest) = rest.strip_prefix("//") {
+        let (authority, path) = rest.split_at(rest.find('/')?);
+        if !authority.is_empty() && !decode(authority)?.eq_ignore_ascii_case("localhost") {
+            return None;
+        }
+        path
+    } else {
+        rest
+    };
     decode(path).map(PathBuf::from)
 }
 
