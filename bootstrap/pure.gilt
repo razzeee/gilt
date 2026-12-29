@@ -1,6 +1,7 @@
 program {
     let smt = 0;
-    let js = arg_is(3,"js");
+    let module = arg_is(3,"module");
+    let js = arg_is(3,"js") || module;
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
     let object = arg_is(3,"object");
@@ -2029,7 +2030,27 @@ program {
                 if test {
                     write("if(!f"); write(id); print("())throw new Error('test failed');");
                 } else {
-                    write("export {f"); write(id); write(" as ");
+                    if module {
+                        write("const api"); write(id); write("=expose(f"); write(id); write(",[");
+                        j = 0;
+                        while j < count {
+                            write("["); write(limits[begin+j]); write("n,"); write(second[begin+j]); write("n],");
+                            j = j+1;
+                        }
+                        write("],");
+                        if result_type < 16 {
+                            write(bound[result_type/4]); write("n,"); write(bound[result_type%4]); write("n");
+                        } else {
+                            if result_type == small { write(255); }
+                            if result_type == short { write(65535); }
+                            if result_type == wide { write(maximum); }
+                            if result_type == boolean { write(1); }
+                            write("n,0n");
+                        }
+                        print(");");
+                        write("export {api");
+                    } else { write("export {f"); }
+                    write(id); write(" as ");
                     j = text[label];
                     while j < text[label+1] { emit(byte(j)); j = j+1; }
                     print("};");

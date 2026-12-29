@@ -2,6 +2,125 @@
 
 use std::{fs, path::Path, process::Command};
 
+#[test]
+#[ignore = "requires Z3 and Clang"]
+fn llvm_tagged_returns_preserve_case_and_extension_at_both_optimization_levels() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let gilt = env!("CARGO_BIN_EXE_gilt");
+    fs::write(
+        dir.join("reviewed.gilt"),
+        "fn flip(x: Result<i8, u64>) -> Result<u64, i8> { Ok(0) }
+         fn maybe(x: Option<i16>) -> Option<i16> { None }
+         fn flag(x: Option<bool>) -> Result<bool, i16> { Ok(false) }
+         fn mixed(x: Result<i32, u32>) -> Result<i32, u32> { Ok(0) }
+         fn full(x: Result<i64, u64>) -> Result<i64, u64> { Ok(0) }",
+    )
+    .unwrap();
+    run(
+        dir,
+        gilt,
+        &["baseline", "reviewed.gilt", "--out", "trusted.json"],
+    );
+    fs::write(
+        dir.join("policy.gilt"),
+        "fn flip(x: Result<i8, u64>) -> Result<u64, i8> {
+             match x { Err(n) => Ok(n), Ok(b) => Err(b) }
+         }
+         fn maybe(x: Option<i16>) -> Option<i16> {
+             match x { Some(n) => Some(n), None => None }
+         }
+         fn flag(x: Option<bool>) -> Result<bool, i16> {
+             match x { None => Err(-32768), Some(b) => Ok(b) }
+         }
+         fn mixed(x: Result<i32, u32>) -> Result<i32, u32> { x }
+         fn full(x: Result<i64, u64>) -> Result<i64, u64> { x }",
+    )
+    .unwrap();
+    run(
+        dir,
+        gilt,
+        &[
+            "build",
+            "policy.gilt",
+            "--baseline",
+            "trusted.json",
+            "--emit",
+            "sharedlib",
+            "--backend",
+            "llvm",
+            "--out",
+            "lib",
+        ],
+    );
+    fs::write(dir.join("host.c"), r#"#include "lib/program.h"
+#include <string.h>
+typedef gilt_tagged_v1 value;
+_Static_assert(sizeof(value) == 16 && _Alignof(value) == 8, "layout");
+int main(void) {
+    value out = {0};
+    if (gilt_abi_version() != 1) return 1;
+    for (int i = -128; i <= 127; ++i) {
+        if (gilt_v1_flip((value){0,{0},i}, &out)) return 2;
+        if (out.tag != 1) return 3;
+        if (out.payload != (uint64_t)i) return 4;
+    }
+    if (gilt_v1_flip((value){1,{0},UINT64_MAX}, &out) || out.tag || out.payload != UINT64_MAX) return 5;
+    if (gilt_v1_maybe((value){1,{0},INT16_MIN}, &out) || out.tag != 1 || out.payload != (uint64_t)INT16_MIN) return 6;
+    if (gilt_v1_maybe((value){0}, &out) || memcmp(&out, &(value){0}, 16)) return 7;
+    if (gilt_v1_mixed((value){0,{0},INT32_MIN}, &out) || out.tag || out.payload != (uint64_t)INT32_MIN) return 8;
+    if (gilt_v1_mixed((value){1,{0},UINT32_MAX}, &out) || out.tag != 1 || out.payload != UINT32_MAX) return 9;
+    if (gilt_v1_full((value){0,{0},INT64_MIN}, &out) || out.tag || out.payload != (uint64_t)INT64_MIN) return 10;
+    if (gilt_v1_flag((value){0}, &out) || out.tag != 1 || out.payload != (uint64_t)INT16_MIN) return 12;
+    if (gilt_v1_flag((value){1,{0},1}, &out) || out.tag || out.payload != 1) return 13;
+    value sentinel = {17,{1,2,3,4,5,6,7},42};
+    out = sentinel;
+    if (gilt_v1_flip((value){0,{0},255}, &out) != 1 ||
+        gilt_v1_flip((value){1,{1},0}, &out) != 1 ||
+        gilt_v1_flip((value){2}, &out) != 1 ||
+        gilt_v1_mixed((value){1,{0},UINT64_MAX}, &out) != 1 ||
+        gilt_v1_maybe((value){0,{0},1}, &out) != 1 ||
+        gilt_v1_flag((value){1,{0},2}, &out) != 1 ||
+        gilt_v1_full((value){0}, NULL) != 1 || memcmp(&out, &sentinel, 16)) return 11;
+    value good = {1,{0},UINT64_MAX};
+    return gilt_v1_full(good, &out) || memcmp(&good, &out, 16);
+}
+"#).unwrap();
+    run(
+        dir,
+        "clang",
+        &["-std=c11", "host.c", "lib/libprogram.so", "-o", "host"],
+    );
+    run(dir, "./host", &[]);
+    let ir = fs::read_to_string(dir.join("lib/program.ll")).unwrap();
+    for level in ["-O0", "-O2"] {
+        for (variant, expected) in [
+            (ir.clone(), 0),
+            (
+                ir.replacen("store i64 1, ptr %output", "store i64 0, ptr %output", 1),
+                3,
+            ),
+            (ir.replacen("sext i8 ", "zext i8 ", 1), 4),
+        ] {
+            fs::write(dir.join("variant.ll"), variant).unwrap();
+            run(
+                dir,
+                "clang",
+                &[
+                    level,
+                    "-shared",
+                    "-fPIC",
+                    "variant.ll",
+                    "-o",
+                    "lib/libprogram.so",
+                ],
+            );
+            let result = Command::new("./host").current_dir(dir).output().unwrap();
+            assert_eq!(result.status.code(), Some(expected), "{level}: {result:?}");
+        }
+    }
+}
+
 fn run(dir: &Path, tool: &str, args: &[&str]) {
     let output = Command::new(tool)
         .current_dir(dir)
