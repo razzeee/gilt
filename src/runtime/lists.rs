@@ -91,18 +91,18 @@ impl Parser<'_> {
         }
         self.i += 1;
         let name = self.peek().to_owned();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || self.records.contains_key(&name)
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || self.task_type(&name)
         {
             return Err(self.error("expected a fresh record name"));
         }
         self.i += 1;
         self.expect("{")?;
         let mut record = Record::default();
+        let mut fields = BTreeMap::new();
         loop {
             let field = self.peek().to_owned();
             if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                || record.fields.contains_key(&field)
+                || fields.contains_key(&field)
             {
                 return Err(self.error("expected a fresh field name"));
             }
@@ -111,17 +111,24 @@ impl Parser<'_> {
             let width = match self.peek() {
                 "u64" => 8,
                 "u8" => 1,
-                _ => return Err(self.error("list fields require u8 or u64")),
+                ty if self.task_type(ty) => 0,
+                _ => return Err(self.error("unknown record field type")),
             };
+            fields.insert(field.clone(), self.peek().to_owned());
             self.i += 1;
-            record.fields.insert(field, (record.size, width));
-            record.size += width;
+            if width != 0 {
+                record.fields.insert(field, (record.size, width));
+                record.size += width;
+            }
             if !self.eat(",") || self.peek() == "}" {
                 break;
             }
         }
         self.expect("}")?;
-        self.records.insert(name, record);
+        if record.fields.len() == fields.len() {
+            self.records.insert(name.clone(), record);
+        }
+        self.tasks.records.insert(name, fields);
         Ok((String::new(), Step::Buffer))
     }
 

@@ -2,25 +2,82 @@ use super::{
     Access, BTreeMap, BTreeSet, Diagnostic, OwnerAccess, Parsed, Parser, Step, reserved_variable,
 };
 
+#[derive(Clone)]
 struct SharedInput {
     param: String,
     name: String,
     roots: BTreeSet<String>,
     site: usize,
+    exclusive: Option<(String, usize)>,
 }
 
-enum Pattern {
-    Bind(String),
-    Record(String, BTreeMap<String, Pattern>),
-    Variant(String, Box<Pattern>),
+#[derive(Clone)]
+enum Pattern<T> {
+    Bind(T),
+    Record(String, BTreeMap<String, Pattern<T>>),
+    Variant(String, Box<Pattern<T>>),
+}
+
+#[derive(Clone)]
+enum Kind {
+    Scalar,
+    Owned,
+    Shared(SharedInput),
+}
+
+struct Payload {
+    ty: String,
+    shape: Pattern<usize>,
+    kinds: Vec<Kind>,
+}
+
+impl Pattern<usize> {
+    fn offset(&mut self, base: usize, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        match self {
+            Self::Bind(index) => {
+                *index += base;
+                true
+            }
+            Self::Record(_, fields) => fields
+                .values_mut()
+                .all(|field| field.offset(base, depth + 1)),
+            Self::Variant(_, inner) => inner.offset(base, depth + 1),
+        }
+    }
+
+    fn bindings(&self, pattern: Pattern<String>, params: &mut [String]) -> Result<(), String> {
+        match (self, pattern) {
+            (Self::Bind(index), Pattern::Bind(name)) => params[*index] = name,
+            (Self::Record(name, fields), Pattern::Record(other, mut patterns))
+                if *name == other =>
+            {
+                for (field, child) in fields {
+                    let p = patterns
+                        .remove(field)
+                        .ok_or_else(|| format!("missing capture field `{field}`"))?;
+                    child.bindings(p, params)?;
+                }
+                if let Some(extra) = patterns.keys().next() {
+                    return Err(format!("unknown capture field `{extra}`"));
+                }
+            }
+            (Self::Variant(name, inner), Pattern::Variant(other, p)) if *name == other => {
+                inner.bindings(*p, params)?
+            }
+            _ => return Err("task capture constructor does not match the value".to_owned()),
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
 struct Inputs {
     values: Vec<String>,
-    bind: String,
+    kinds: Vec<Kind>,
     clear: String,
-    buffers: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -28,6 +85,10 @@ pub(super) struct Tasks {
     pub(super) functions: String,
     pub(super) handles: BTreeMap<String, (usize, bool)>,
     pending: BTreeMap<usize, Vec<SharedInput>>,
+    pub(super) records: BTreeMap<String, BTreeMap<String, String>>,
+    variants: BTreeMap<String, (String, String)>,
+    payloads: BTreeMap<String, Payload>,
+    building: Vec<SharedInput>,
     depth: Option<usize>,
     base: usize,
     pub(super) timed: bool,
@@ -74,8 +135,22 @@ impl Parser<'_> {
         ))
     }
 
-    fn suspend(&mut self, token: usize) {
+    fn suspend(&mut self, token: usize) -> Parsed<()> {
         let token = &self.tokens[token];
+        for input in self.task_readers() {
+            if let Some((owner, borrow)) = &input.exclusive {
+                let roots = input.roots.iter().cloned().collect::<Vec<_>>().join(", ");
+                return Err(Diagnostic::new(
+                    "runtime",
+                    format!(
+                        "cannot suspend: task capture `{}` at byte {} retains exclusive slice `{owner}` borrowed at byte {borrow} from {roots}",
+                        input.name, input.site
+                    ),
+                    token.start,
+                    token.start + token.text.len(),
+                ));
+            }
+        }
         for view in self.views.values_mut().filter(|v| !v.shared) {
             for origin in &mut view.origins {
                 origin.owner_access.get_or_insert(OwnerAccess {
@@ -85,15 +160,18 @@ impl Parser<'_> {
                 });
             }
         }
+        Ok(())
     }
 
-    pub(super) fn finish_scope(&mut self, code: &mut String) {
+    pub(super) fn finish_scope(&mut self, code: &mut String) -> Parsed<()> {
         if self.tasks.depth == Some(self.depth) {
-            if !self.tasks.pending.split_off(&self.tasks.base).is_empty() {
-                self.suspend(self.i - 1);
+            if self.tasks.pending.range(self.tasks.base..).next().is_some() {
+                self.suspend(self.i - 1)?;
+                self.tasks.pending.split_off(&self.tasks.base);
             }
             code.push_str("drain_tasks();\n");
         }
+        Ok(())
     }
 
     pub(super) fn in_scope(&self) -> bool {
@@ -112,8 +190,27 @@ impl Parser<'_> {
         Ok(name.to_owned())
     }
 
+    fn task_readers(&self) -> impl Iterator<Item = &SharedInput> {
+        let stored = self
+            .tasks
+            .payloads
+            .iter()
+            .filter(|(name, _)| !self.moved.contains_key(*name))
+            .flat_map(|(_, payload)| &payload.kinds)
+            .filter_map(|kind| match kind {
+                Kind::Shared(input) => Some(input),
+                _ => None,
+            });
+        self.tasks
+            .pending
+            .values()
+            .flatten()
+            .chain(stored)
+            .chain(&self.tasks.building)
+    }
+
     pub(super) fn check_task_write(&self, name: &str, at: usize) -> Parsed<()> {
-        for input in self.tasks.pending.values().flatten() {
+        for input in self.task_readers() {
             for root in &input.roots {
                 if root == name
                     || self
@@ -136,13 +233,14 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn shared_input(&mut self, param: String) -> Parsed<(String, SharedInput)> {
+    fn shared_input(&mut self) -> Parsed<(String, SharedInput)> {
         let name = self.peek().to_owned();
         let site = self.tokens[self.i].start;
         if self.list_element(&name).is_some() {
             return Err(self.error("task sharing requires bytes"));
         }
         let mut roots = BTreeSet::from([name.clone()]);
+        let mut exclusive = None;
         let input = if let Some(view) = self.views.get(&name) {
             if !view.shared {
                 let mut message = format!("cannot share exclusive slice `{name}`");
@@ -160,6 +258,10 @@ impl Parser<'_> {
                 return Err(self.error(&message));
             }
             roots = view.roots().cloned().collect();
+            exclusive = self.slice_owners(&name).into_iter().find_map(|owner| {
+                let parent = &self.views[owner];
+                (!parent.shared).then(|| (owner.to_owned(), parent.origins[0].borrow))
+            });
             format!(".data=v_{name}+start_{name},.len=count_{name},.cap=count_{name}")
         } else if self.bytes.contains(&name) {
             format!(".data=v_{name},.len=sizeof v_{name},.cap=sizeof v_{name}")
@@ -172,10 +274,11 @@ impl Parser<'_> {
         Ok((
             input,
             SharedInput {
-                param,
+                param: String::new(),
                 name,
                 roots,
                 site,
+                exclusive,
             },
         ))
     }
@@ -242,7 +345,7 @@ impl Parser<'_> {
         Ok(source)
     }
 
-    fn task_pattern(&mut self, names: &mut BTreeSet<String>) -> Parsed<Pattern> {
+    fn task_pattern(&mut self, names: &mut BTreeSet<String>) -> Parsed<Pattern<String>> {
         self.enter()?;
         let name = self.task_name()?;
         self.i += 1;
@@ -270,6 +373,7 @@ impl Parser<'_> {
             Pattern::Variant(name, Box::new(payload))
         } else {
             if !names.insert(name.clone()) {
+                self.i -= 1;
                 return Err(self.error("duplicate task binding"));
             }
             Pattern::Bind(name)
@@ -278,64 +382,259 @@ impl Parser<'_> {
         Ok(pattern)
     }
 
-    fn task_input(&mut self, pattern: Pattern, inputs: &mut Inputs, slot: usize) -> Parsed<()> {
-        let param = match pattern {
-            Pattern::Record(name, mut fields) => {
-                self.expect(&name)?;
-                self.expect("{")?;
-                loop {
-                    let field = fields
-                        .remove(self.peek())
-                        .ok_or_else(|| self.error("unknown or duplicate capture field"))?;
-                    self.i += 1;
-                    self.expect(":")?;
-                    self.task_input(field, inputs, slot)?;
-                    if !self.eat(",") || self.peek() == "}" {
-                        break;
-                    }
-                }
-                if let Some(field) = fields.keys().next() {
-                    return Err(self.error(&format!("missing capture field `{field}`")));
-                }
-                return self.expect("}");
+    pub(super) fn task_type(&self, name: &str) -> bool {
+        matches!(name, "buffer" | "shared" | "u64" | "u8")
+            || self.tasks.records.contains_key(name)
+            || self.tasks.variants.values().any(|(ty, _)| ty == name)
+    }
+
+    pub(super) fn task_enum(&mut self) -> Parsed<(String, Step)> {
+        if self.depth != 1 {
+            return Err(self.error("declare task enums at program scope"));
+        }
+        self.i += 1;
+        let ty = self.task_name()?;
+        if self.task_type(&ty) {
+            return Err(self.error("expected a fresh enum name"));
+        }
+        self.i += 1;
+        self.expect("{")?;
+        loop {
+            let name = self.task_name()?;
+            if self.tasks.variants.contains_key(&name) || matches!(name.as_str(), "move" | "share")
+            {
+                return Err(self.error("expected a fresh variant name"));
             }
-            Pattern::Variant(name, payload) => {
-                self.expect(&name)?;
-                self.expect("(")?;
-                self.task_input(*payload, inputs, slot)?;
-                return self.expect(")");
+            self.i += 1;
+            self.expect("(")?;
+            let inner = self.peek().to_owned();
+            if !self.task_type(&inner) || inner == ty {
+                return Err(self.error("unknown variant payload type"));
             }
-            Pattern::Bind(param) => param,
-        };
-        let index = inputs.values.len();
-        let value = format!("task->inputs[{index}]");
-        let input = if matches!(self.peek(), "move" | "share")
-            && self.tokens[self.i + 1].text == "("
-        {
-            let share = self.peek() == "share";
-            self.i += 2;
-            let input = if share {
-                let (input, capture) = self.shared_input(param.clone())?;
-                self.tasks.pending.entry(slot).or_default().push(capture);
-                input
-            } else {
-                let source = self.moved_input()?;
-                inputs.clear += &format!("v_{source}=NULL; len_{source}=cap_{source}=0;");
-                format!(".data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining")
-            };
+            self.i += 1;
             self.expect(")")?;
-            let qualifier = if share { "const " } else { "" };
-            inputs.bind += &format!(
-                "{qualifier}uint8_t *v_{param}={value}.data; U len_{param}={value}.len, cap_{param}={value}.cap;"
-            );
-            inputs.buffers.insert(param);
-            input
-        } else {
-            inputs.bind += &format!("U v_{param}={value}.scalar;");
-            format!(".scalar={}", self.expr(1)?)
+            self.tasks.variants.insert(name, (ty.clone(), inner));
+            if !self.eat(",") || self.peek() == "}" {
+                break;
+            }
+        }
+        self.expect("}")?;
+        Ok((String::new(), Step::Task))
+    }
+
+    pub(super) fn is_payload(&self, name: &str) -> bool {
+        self.tasks.payloads.contains_key(name)
+    }
+
+    pub(super) fn payload_constructor(&self) -> bool {
+        if self.peek() != "=" {
+            return false;
+        }
+        let name = self.tokens[self.i + 1].text;
+        (self.tasks.records.contains_key(name) && self.tokens[self.i + 2].text == "{")
+            || (self.tasks.variants.contains_key(name) && self.tokens[self.i + 2].text == "(")
+            || (name == "move"
+                && self.tokens[self.i + 2].text == "("
+                && self.is_payload(self.tokens[self.i + 3].text))
+    }
+
+    pub(super) fn release_payloads(&self, code: &mut String) {
+        for name in self.tasks.payloads.keys() {
+            code.push_str(&format!("release_input(&payload_{name});"));
+        }
+    }
+
+    pub(super) fn finish_payloads(&mut self, outer: &BTreeMap<String, usize>, code: &mut String) {
+        self.tasks.payloads.retain(|name, _| {
+            if outer.contains_key(name) {
+                return true;
+            }
+            code.push_str(&format!("release_input(&payload_{name});"));
+            self.moved.remove(name);
+            false
+        });
+    }
+
+    pub(super) fn task_payload(&mut self, name: String) -> Parsed<(String, Step)> {
+        if self.lines || self.document || self.walking {
+            return Err(self.error("task values cannot be constructed inside input readers"));
+        }
+        self.tasks.used = true;
+        self.expect("=")?;
+        let mut inputs = Inputs::default();
+        let (ty, shape) = self.task_input(None, None, &mut inputs)?;
+        self.expect(";")?;
+        self.tasks.building.clear();
+        self.vars.insert(name.clone(), 0);
+        self.tasks.payloads.insert(
+            name.clone(),
+            Payload {
+                ty,
+                shape,
+                kinds: inputs.kinds,
+            },
+        );
+        Ok((
+            format!(
+                "Task payload_{name}={{.inputs=(TaskInput[]){{{}}},.count={}}}; {}",
+                inputs.values.join(","),
+                inputs.values.len(),
+                inputs.clear
+            ),
+            Step::Task,
+        ))
+    }
+
+    fn task_record(
+        &mut self,
+        name: String,
+        hint: Option<&Pattern<String>>,
+        inputs: &mut Inputs,
+    ) -> Parsed<(String, Pattern<usize>)> {
+        let mut types = self.tasks.records.get(&name).cloned();
+        let fields = match hint {
+            Some(Pattern::Record(_, fields)) => Some(fields),
+            _ => None,
         };
-        inputs.values.push(format!("{{{input}}}"));
-        Ok(())
+        if types.is_none()
+            && (fields.is_none()
+                || self.task_type(&name)
+                || self.tasks.variants.contains_key(&name))
+        {
+            return Err(self.error("expected a declared record"));
+        }
+        self.i += 2;
+        let mut values = BTreeMap::new();
+        while self.peek() != "}" {
+            let field = self.peek().to_owned();
+            let field_ty = types.as_mut().and_then(|t| t.remove(&field));
+            let pattern = fields.and_then(|f| f.get(&field));
+            if values.contains_key(&field)
+                || (types.is_some() && field_ty.is_none())
+                || (fields.is_some() && pattern.is_none())
+            {
+                return Err(self.error("unknown or duplicate capture field"));
+            }
+            self.i += 1;
+            self.expect(":")?;
+            let (_, value) = self.task_input(field_ty.as_deref(), pattern, inputs)?;
+            values.insert(field, value);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        if let Some(field) = types
+            .as_ref()
+            .and_then(|t| t.keys().next())
+            .or_else(|| fields.and_then(|f| f.keys().find(|k| !values.contains_key(*k))))
+        {
+            return Err(self.error(&format!("missing capture field `{field}`")));
+        }
+        self.expect("}")?;
+        Ok((name.clone(), Pattern::Record(name, values)))
+    }
+
+    fn task_input(
+        &mut self,
+        expected: Option<&str>,
+        hint: Option<&Pattern<String>>,
+        inputs: &mut Inputs,
+    ) -> Parsed<(String, Pattern<usize>)> {
+        self.enter()?;
+        let start = self.i;
+        let name = self.peek().to_owned();
+        let next = self.tokens.get(self.i + 1).map(|t| t.text);
+        let (ty, shape) = if next == Some("{") {
+            self.task_record(name, hint, inputs)?
+        } else if next == Some("(")
+            && (self.tasks.variants.contains_key(&name)
+                || matches!(hint, Some(Pattern::Variant(n, _)) if n == &name && !self.task_type(&name)))
+        {
+            let (ty, inner) = self
+                .tasks
+                .variants
+                .get(&name)
+                .cloned()
+                .map_or_else(|| (String::new(), None), |(ty, inner)| (ty, Some(inner)));
+            let pattern = match hint {
+                Some(Pattern::Variant(_, p)) => Some(p.as_ref()),
+                _ => None,
+            };
+            self.i += 2;
+            let (_, child) = self.task_input(inner.as_deref(), pattern, inputs)?;
+            self.expect(")")?;
+            (ty, Pattern::Variant(name, Box::new(child)))
+        } else if name == "move"
+            && next == Some("(")
+            && self.is_payload(self.tokens[self.i + 2].text)
+        {
+            self.i += 2;
+            let source = self.peek().to_owned();
+            if let Some(site) = self.moved.get(&source) {
+                return Err(self.error(&format!("task value `{source}` moved at byte {site}")));
+            }
+            self.moved.insert(source.clone(), self.tokens[self.i].start);
+            self.i += 1;
+            self.expect(")")?;
+            let payload = &self.tasks.payloads[&source];
+            let mut shape = payload.shape.clone();
+            if !shape.offset(inputs.values.len(), self.depth) {
+                return Err(self.error("nesting limit exceeded"));
+            }
+            for (index, kind) in payload.kinds.iter().enumerate() {
+                if let Kind::Shared(input) = kind {
+                    self.tasks.building.push(input.clone());
+                }
+                inputs.kinds.push(kind.clone());
+                inputs
+                    .values
+                    .push(format!("payload_{source}.inputs[{index}]"));
+            }
+            inputs.clear += &format!("payload_{source}.count=0;");
+            (payload.ty.clone(), shape)
+        } else {
+            let (ty, kind, value) = if matches!(name.as_str(), "move" | "share")
+                && next == Some("(")
+            {
+                self.i += 2;
+                let leaf = if name == "share" {
+                    let (input, capture) = self.shared_input()?;
+                    self.tasks.building.push(capture.clone());
+                    ("shared", Kind::Shared(capture), input)
+                } else {
+                    let source = self.moved_input()?;
+                    inputs.clear += &format!("v_{source}=NULL; len_{source}=cap_{source}=0;");
+                    (
+                        "buffer",
+                        Kind::Owned,
+                        format!(
+                            ".data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining"
+                        ),
+                    )
+                };
+                self.expect(")")?;
+                leaf
+            } else {
+                let expr = self.expr(1)?;
+                if expected == Some("u8") {
+                    ("u8", Kind::Scalar, format!(".scalar=checked({expr},256)"))
+                } else {
+                    ("u64", Kind::Scalar, format!(".scalar={expr}"))
+                }
+            };
+            let index = inputs.values.len();
+            inputs.values.push(format!("{{{value}}}"));
+            inputs.kinds.push(kind);
+            (ty.to_owned(), Pattern::Bind(index))
+        };
+        if let Some(expected) = expected
+            && expected != ty
+        {
+            self.i = start;
+            return Err(self.error(&format!("expected task input of type `{expected}`")));
+        }
+        self.depth -= 1;
+        Ok((ty, shape))
     }
 
     pub(super) fn spawn_task(&mut self) -> Parsed<(String, Step)> {
@@ -355,14 +654,41 @@ impl Parser<'_> {
         let pattern = self.task_pattern(&mut names)?;
         self.expect("=")?;
         let mut inputs = Inputs::default();
-        self.tasks.pending.insert(slot, Vec::new());
-        self.task_input(pattern, &mut inputs, slot)?;
+        let start = self.i;
+        let (_, shape) = self.task_input(None, Some(&pattern), &mut inputs)?;
         let Inputs {
             values,
-            bind,
+            kinds,
             clear,
-            buffers,
         } = inputs;
+        let mut params = vec![String::new(); values.len()];
+        if let Err(message) = shape.bindings(pattern, &mut params) {
+            self.i = start;
+            return Err(self.error(&message));
+        }
+        let mut bind = String::new();
+        let mut buffers = BTreeSet::new();
+        self.tasks.building.clear();
+        let pending = self.tasks.pending.entry(slot).or_default();
+        for (index, (param, kind)) in params.into_iter().zip(kinds).enumerate() {
+            let value = format!("task->inputs[{index}]");
+            let qualifier = match kind {
+                Kind::Scalar => {
+                    bind += &format!("U v_{param}={value}.scalar;");
+                    continue;
+                }
+                Kind::Owned => "",
+                Kind::Shared(mut capture) => {
+                    capture.param = param.clone();
+                    pending.push(capture);
+                    "const "
+                }
+            };
+            bind += &format!(
+                "{qualifier}uint8_t *v_{param}={value}.data; U len_{param}={value}.len, cap_{param}={value}.cap;"
+            );
+            buffers.insert(param);
+        }
         self.expect(")")?;
         self.expect("{")?;
         let outer = std::mem::replace(&mut self.vars, names.into_iter().map(|n| (n, 0)).collect());
@@ -442,9 +768,10 @@ impl Parser<'_> {
         self.i += 1;
         self.expect(")")?;
         self.expect(";")?;
-        if self.tasks.pending.remove(&slot).is_some() && operation == "join" {
-            self.suspend(token);
+        if self.tasks.pending.contains_key(&slot) && operation == "join" {
+            self.suspend(token)?;
         }
+        self.tasks.pending.remove(&slot);
         Ok(slot)
     }
 

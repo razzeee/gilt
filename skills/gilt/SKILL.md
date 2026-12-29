@@ -679,11 +679,13 @@ cancelled. Use `share(packet)` for read-only access to a byte buffer,
 `cancel` or scope exit before changing any possible owner. End exclusive
 slice uses before a join or scope exit that can run a child.
 
-Destructure inline records and single-payload variants at spawn:
-`spawn h(Some(Item { data: x, add: n }) = Some(Item { data: move(packet), add: 2 })) { return x[0] + n; }`.
-Match each constructor and field by name. Use fresh bindings and apply
-`move` or `share` to each buffer separately. The same ownership and
-borrow checks apply at every depth.
+For named task inputs, declare `record Item { data: buffer, add: u64 }`
+and `enum Job { Send(Item) }` at program scope. Construct
+`let job = Send(Item { data: move(packet), add: 2 });` before spawning
+`spawn h(Send(Item { data: x, add: n }) = move(job)) { return x[0] + n; }`.
+Use `shared` fields for `share` and `buffer` fields for `move`. Construction
+copies scalar values and starts each borrow or move. Match every constructor
+and field by name with fresh bindings. Inline constructors also work at spawn.
 
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
