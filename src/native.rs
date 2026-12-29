@@ -76,7 +76,7 @@ fn expression(
         }
         Kind::Not(a) => format!("(!{})", expression(a, program, names)?),
         Kind::Neg(_) => return Err("unsupported signed negation".into()),
-        Kind::String(_) => return Err("unsupported string literal".into()),
+        Kind::String(_) | Kind::Slice(..) => return Err("unsupported string expression".into()),
         Kind::Convert(ty, _, operand) => format!(
             "checked_convert({},{})",
             expression(operand, program, names)?,

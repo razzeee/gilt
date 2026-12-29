@@ -312,7 +312,10 @@ Use `string` for immutable Unicode text in pure signatures. The name
 to check calls, branches and contracts on concrete inputs. `"😀"` equals
 `"\u{1F600}"`. Equality does not normalize text. Use `s.scalar_count` for
 Unicode scalars and `s.utf8_bytes` for UTF-8 bytes. Both return `u64` and
-count embedded zeroes. Use `\"`, `\\`, `\n`,
+count embedded zeroes. Join strings with `a + b`. Use `s.slice(start, count)`
+with a zero-based scalar index and scalar count, both `u64`. An empty slice
+at the end succeeds. Overflow and out-of-range slices fail. Joins and slices
+share a 1 MiB result budget per evaluation. Use `\"`, `\\`, `\n`,
 `\r`, `\t` and `\0` inside quotes. String inputs make `gilt exhaustive`
 incomplete. Proof and compiled targets reject strings.
 
