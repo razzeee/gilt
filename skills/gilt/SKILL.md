@@ -60,6 +60,13 @@ examples before publication. Import `web-app/program.mjs` in a separate
 caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
 and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
 with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
+For total functions without `requires`, use `second/gilt-driver build
+FILE --baseline REVIEWED --target wasm --out wasm-app`. Put `clang`,
+`wasm-ld` and Node.js on `PATH`. The installed driver rejects `string`
+signatures. It uses `WebAssembly.validate` before publication.
+Instantiate `wasm-app/program.wasm` separately.
+Pass `bool`, `u8` and `u16` as `i32` and `u64` as `i64`. Pass tagged
+values as two arguments. The driver reports startup as `not-run`.
 For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
 REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
 The direct backend accepts `u8` or `bool` identities and literals of the

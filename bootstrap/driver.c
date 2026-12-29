@@ -348,7 +348,7 @@ static int publish(const char *dest, int *files, char **names, int count) {
     return rc != 0;
 }
 
-static int external(char **args, int input, int output, unsigned timeout_ms, int artifact) {
+static int external(char **args, int input, int output, unsigned timeout_ms, int artifact, int produce) {
     int errors = memfd_create("errors", MFD_CLOEXEC);
     posix_spawn_file_actions_t actions;
     if (errors < 0 || lseek(input, 0, SEEK_SET) < 0 ||
@@ -372,7 +372,7 @@ static int external(char **args, int input, int output, unsigned timeout_ms, int
         if (child.fd < 0) rc = 125;
         else if (!ready || (WIFEXITED(status) && WEXITSTATUS(status) == 124)) rc = 124;
         else if (ready < 0 || !WIFEXITED(status) || WEXITSTATUS(status) ||
-                 lseek(errors, 0, SEEK_END) != 0) rc = 1;
+                 (produce ? lseek(output, 0, SEEK_END) <= 0 : lseek(errors, 0, SEEK_END) != 0)) rc = 1;
     } else rc = rc == ENOENT ? 127 : 126;
     close(errors);
     return rc;
@@ -522,7 +522,9 @@ int main(int argc, char **argv) {
                 n++;
             }
             code = publish(argv[index], inputs, names, n);
-        } else if (sscanf(line, "inspect %31s %d %d %u %d %63s %n", state, &index, &other,
+        } else if (sscanf(line, "produce %31s %d %d %u %63s %n", state,
+                          &index, &other, &timeout, name, &offset) == 5 ||
+                   sscanf(line, "inspect %31s %d %d %u %d %63s %n", state, &index, &other,
                           &timeout, &artifact, name, &offset) == 6 ||
                    sscanf(line, "external %31s %d %d %u %63s %n", state,
                           &index, &other, &timeout, name, &offset) == 5 ||
@@ -559,12 +561,12 @@ int main(int argc, char **argv) {
                 if (input < 0 || executable < 0) fail("cannot open inspection inputs");
                 if (!tool || *tool != '/') code = 127;
                 else if (!timeout) code = 124;
-                else code = external(args, input, files[other], timeout, executable);
+                else code = external(args, input, files[other], timeout, executable, 0);
                 close(input);
                 close(executable);
             } else {
                 code = external(args, files[index], files[other], timeout * 1000,
-                                artifact < 0 ? -1 : files[artifact]);
+                                artifact < 0 ? -1 : files[artifact], !strncmp(line, "produce ", 8));
             }
         } else if (sscanf(line, "digests %31s %d %n", state, &other, &offset) == 2) {
             if (other < 0 || other >= buffers ||
@@ -577,7 +579,7 @@ int main(int argc, char **argv) {
                     fail("invalid digest input");
                 long long remaining = deadline ? deadline - milliseconds() : 10000;
                 if (remaining <= 0) break;
-                code = external(args, files[index], files[other], remaining < 10000 ? remaining : 10000, -1);
+                code = external(args, files[index], files[other], remaining < 10000 ? remaining : 10000, -1, 0);
                 if (code) break;
             }
             struct timespec now;

@@ -1655,6 +1655,29 @@ before publishing `program.mjs` and `build.json` together. The report
 records startup separately. The caller above runs after publication, so
 `execution` and `translation_validation` remain `not-run`.
 
+For Wasm, put `clang` with Wasm multivalue support, `wasm-ld` and Node.js
+on `PATH`. Both compilers reject functions with `requires` and exports
+with more than 1000 parameter slots. The installed driver also rejects
+`string` signatures that `gilt build --target wasm` accepts. It proves
+the source and uses Node's `WebAssembly.validate` to check the linked
+module before publishing `program.wasm` and `build.json`. Validation
+does not run the module. Check the exports in a separate host:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target wasm --out wasm-app --json
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const {instance} = await WebAssembly.instantiate(readFileSync('wasm-app/program.wasm'));
+assert.equal(instance.exports.can_transfer(10n, 0n, 10n, 1), 1);
+assert.equal(instance.exports.can_transfer(10n, 0n, 11n, 1), 0);
+JS
+```
+
+These calls check the balance limit and one amount above it. The build
+report records `startup`, `execution` and `translation_validation` as
+`not-run`. The host calls leave that report unchanged.
+
 On Linux x86-64, use `--backend direct` to build without a C compiler or
 linker. The driver still needs Z3 and `/usr/bin/sha256sum`.
 
