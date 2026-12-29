@@ -49,18 +49,49 @@ pub(super) struct OpenFile<'a> {
     pub document: &'a Document,
 }
 
-pub(super) type Open<'a> = BTreeMap<PathBuf, OpenFile<'a>>;
+#[derive(Default)]
+pub(super) struct Open<'a>(BTreeMap<PathBuf, Vec<OpenFile<'a>>>);
 
-pub(super) fn by_path(documents: &Documents) -> Option<Open<'_>> {
-    let mut open = Open::new();
-    for (uri, document) in documents {
-        if let Some(path) = file_path(uri)
-            && open.insert(path, OpenFile { uri, document }).is_some()
-        {
-            return None;
+impl<'a> Open<'a> {
+    pub fn contains_key(&self, path: &Path) -> bool {
+        self.0.contains_key(path)
+    }
+
+    pub fn has_duplicates(&self) -> bool {
+        self.0.values().any(|files| files.len() > 1)
+    }
+
+    pub fn get(&self, path: &Path) -> Option<OpenFile<'a>> {
+        match self.0.get(path)?.as_slice() {
+            [file] => Some(*file),
+            _ => None,
         }
     }
-    Some(open)
+
+    pub fn uris<'b>(&'b self, path: &Path) -> impl Iterator<Item = &'a str> + use<'a, 'b> {
+        self.0.get(path).into_iter().flatten().map(|file| file.uri)
+    }
+
+    pub fn under(&self, root: &Path) -> Vec<&'a str> {
+        self.0
+            .iter()
+            .filter(|(path, _)| path.starts_with(root))
+            .flat_map(|(_, files)| files.iter().map(|file| file.uri))
+            .collect()
+    }
+}
+
+pub(super) fn by_path(documents: &Documents) -> Open<'_> {
+    let mut open = Open::default();
+    for (uri, document) in documents {
+        if let Some(path) = file_path(uri) {
+            open.0
+                .entry(path)
+                .or_default()
+                .push(OpenFile { uri, document });
+        }
+    }
+    open
 }
 
 pub(super) fn file_path(uri: &str) -> Option<PathBuf> {

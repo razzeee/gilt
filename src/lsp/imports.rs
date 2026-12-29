@@ -33,8 +33,8 @@ fn workspace_root<'a>(path: &'a Path, open: &Open) -> Option<&'a Path> {
 }
 
 fn read(path: &Path, open: &Open) -> Option<String> {
-    if let Some(file) = open.get(path) {
-        return Some(file.document.text.clone());
+    if open.contains_key(path) {
+        return Some(open.get(path)?.document.text.clone());
     }
     let meta = path.metadata().ok()?;
     if !meta.is_file() || meta.len() > DOCUMENT_LIMIT as u64 {
@@ -310,16 +310,10 @@ pub(super) fn is_manifest(path: &Path) -> bool {
 }
 
 pub(super) fn affected<'a>(path: &Path, open: &Open<'a>) -> Vec<&'a str> {
-    let under = |root: &Path| {
-        open.iter()
-            .filter(|(p, _)| p.starts_with(root))
-            .map(|(_, file)| file.uri)
-            .collect()
-    };
     if is_manifest(path)
         && let Some(root) = path.parent()
     {
-        return under(root);
+        return open.under(workspace_root(root, open).unwrap_or(root));
     }
     let Some(root) = workspace_root(path, open) else {
         return Vec::new();
@@ -327,7 +321,7 @@ pub(super) fn affected<'a>(path: &Path, open: &Open<'a>) -> Vec<&'a str> {
     let modules = match modules(root, open) {
         Ok(Some(modules)) => modules,
         Ok(None) => return Vec::new(),
-        Err(_) => return under(root),
+        Err(_) => return open.under(root),
     };
     let Some(provider) = modules.iter().position(|m| root.join(&m.file) == path) else {
         return Vec::new();
@@ -335,7 +329,7 @@ pub(super) fn affected<'a>(path: &Path, open: &Open<'a>) -> Vec<&'a str> {
     modules
         .iter()
         .filter(|m| m.imports.contains(&provider))
-        .filter_map(|m| Some(open.get(&root.join(&m.file))?.uri))
+        .flat_map(|m| open.uris(&root.join(&m.file)))
         .collect()
 }
 

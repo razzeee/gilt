@@ -140,11 +140,12 @@ pub(super) fn update(
         }
         _ => unreachable!(),
     }
-    let open = by_path(documents).unwrap_or_default();
+    let open = by_path(documents);
     let mut affected = BTreeSet::new();
     for uri in changed {
         affected.insert(uri);
         if let Some(path) = file_path(uri) {
+            affected.extend(open.uris(&path));
             affected.extend(imports::affected(&path, &open));
         }
     }

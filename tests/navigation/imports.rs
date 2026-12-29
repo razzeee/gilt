@@ -127,6 +127,78 @@ fn watched_manifest_changes_publish_and_clear_legacy_path_diagnostics() {
 }
 
 #[test]
+fn duplicate_provider_uris_block_verification_without_hiding_other_overlays() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = |name: &str| format!("file://{}/{name}", root.display());
+    let alias = format!("file:{}/a.gilt", root.display());
+    let open = |uri: String, text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}});
+    fs::write(root.join("a.gilt"), "fn f()->bool{true}").unwrap();
+    let replies = super::responses([
+        open(
+            uri("modules.json"),
+            r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]},{"file":"c.gilt"},{"file":"d.gilt","imports":[2]}]"#,
+        ),
+        open(uri("a.gilt"), "fn f()->bool{true}"),
+        open(uri("b.gilt"), "fn g()->bool{f()}"),
+        open(uri("d.gilt"), "fn h()->bool{k()}"),
+        open(alias.clone(), "fn f()->bool{false}"),
+        json!({"id":1,"method":"gilt/verify","params":{"textDocument":{"uri":uri("a.gilt"),"version":1}}}),
+        open(uri("c.gilt"), "fn k()->bool{true}"),
+        json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":uri("d.gilt")},"position":{"line":0,"character":13}}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":alias}}}),
+    ]);
+    let diagnostics = |name: &str| {
+        replies
+            .iter()
+            .filter(|reply| reply["params"]["uri"] == uri(name))
+            .map(|reply| &reply["params"]["diagnostics"])
+            .collect::<Vec<_>>()
+    };
+    let b = diagnostics("b.gilt");
+    assert_eq!(b.len(), 3);
+    assert_eq!(b[0], &json!([]));
+    assert_eq!(b[1][0]["code"], "name");
+    assert_eq!(b[2], &json!([]));
+    let d = diagnostics("d.gilt");
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[0][0]["code"], "name");
+    assert_eq!(d[1], &json!([]));
+    let result = |id: i64| &replies.iter().find(|r| r["id"] == id).unwrap()["result"];
+    assert_eq!(result(1)["status"], "blocked");
+    assert_eq!(result(2)["uri"], uri("c.gilt"));
+}
+
+#[test]
+fn nested_project_refreshes_parent_callers_when_it_opens_and_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("sub/a.gilt"), "fn f()->bool{true}").unwrap();
+    fs::write(
+        root.join("modules.json"),
+        r#"[{"file":"sub/a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
+    )
+    .unwrap();
+    let caller = format!("file://{}/b.gilt", root.display());
+    let project = format!("file://{}/sub/gilt.json", root.display());
+    let replies = super::responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":caller,"version":1,"text":"fn g()->bool{f()}"}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":project,"version":1,"text":r#"{"edition":1,"sources":["a.gilt"]}"#}}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":project}}}),
+    ]);
+    let diagnostics: Vec<_> = replies
+        .iter()
+        .filter(|reply| reply["params"]["uri"] == caller)
+        .map(|reply| &reply["params"]["diagnostics"])
+        .collect();
+    assert_eq!(diagnostics.len(), 3);
+    assert_eq!(diagnostics[0], &json!([]));
+    assert_eq!(diagnostics[1][0]["code"], "name");
+    assert_eq!(diagnostics[2], &json!([]));
+}
+
+#[test]
 fn manifest_edits_refresh_callers_without_gilt_diagnostics_on_json() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

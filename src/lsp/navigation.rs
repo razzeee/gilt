@@ -226,8 +226,6 @@ pub(super) fn respond(
     let params = &message["params"];
     let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
     let open = by_path(documents);
-    let duplicate = open.is_none();
-    let open = open.unwrap_or_default();
     let workspace = match imports::Workspace::for_uri(
         uri,
         &open,
@@ -244,7 +242,7 @@ pub(super) fn respond(
     };
     if matches!(method, "textDocument/prepareRename" | "textDocument/rename")
         && documents.contains_key(uri)
-        && (duplicate || rename::editable(uri, &open).is_none())
+        && (open.has_duplicates() || rename::editable(uri, &open).is_none())
     {
         return send(output, json!({"jsonrpc":"2.0","id":id,"result":null}));
     }
