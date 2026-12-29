@@ -523,6 +523,30 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_runtime_instruction_opcodes(self):
+        elf = self.tool.parent / "elf"
+        words = self.work / "words"
+
+        def emit(mode, *instructions):
+            fields = [mode, 0, len(instructions) // 2, *instructions]
+            words.write_text("\n".join(map(str, fields)) + "\n.\n")
+            return subprocess.run([elf, "0", words], capture_output=True, timeout=10)
+
+        for mode, opcode in itertools.product((200, 221), (18, 37, 108, 200, 221, 230)):
+            with self.subTest(mode=mode, opcode=opcode):
+                result = emit(mode, 12, 42, opcode, 0, 205, 0)
+                self.assertGreater(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+
+        result = emit(221, 12, 0, 33, 1, 12, 99, 34, 2, 35, 1, 12, 42, 35, 2, 205, 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        program = self.work / "program"
+        program.write_bytes(result.stdout)
+        program.chmod(0o700)
+        self.assertEqual(run(program, check=True).stdout, "42\n")
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_direct_runtime_decrease_guard(self):
         stage = self.tool.parent
         events = self.work / "events"

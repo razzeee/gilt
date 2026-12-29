@@ -405,7 +405,10 @@ program {
                     if (operation == runtime)+helper {
                         assert(op > runtime);
                         assert(op < copy_bytes+1);
-                        if op > table { assert(operation == runtime); }
+                        if op > table {
+                            assert(operation == runtime);
+                            assert(op >= array_base);
+                        }
                         if op == assign_slot { op = store_slot; }
                     } else {
                         assert(operation == stream);
