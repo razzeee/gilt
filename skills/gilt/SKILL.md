@@ -858,7 +858,11 @@ program checks the selected buffer and range on entry. Keep both owners
 available until the last use. Reassign with `s = b[0,1];` inside the block
 after closing any derived slices. The new owner must be in scope when
 `s` opens. `--verify` rejects
-selection and reassignment.
+selection and reassignment. If one arm borrows from a slice and the other
+from its buffer, reading the result alone does not keep the slice live
+on the buffer arm. To replay a range error, use the reported numeric
+arguments. The runtime lists positions 1 through 63 read by the current
+thread before the error.
 
 You can write through the owner after
 the last slice use, as in `slice shared h = buf[0,1] { emit(h[0]); buf[0] = 0; }`.

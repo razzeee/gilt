@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -84,13 +85,24 @@ static void bound_failure_output(void) {
        setitimer(ITIMER_REAL,&limit,NULL)) _Exit(2);
 }
 #endif
-static _Noreturn void fail(const char *msg) {
+static _Thread_local U numeric_args;
+static _Noreturn void report_failure(int replay,const char *format,...) {
 #ifdef GILT_TASKS
     if(active_task && active_task->state==RUNNING) active_task->state=FAILED;
     for(size_t i=0;i<task_count;i++) cancel_task(i);
     if(task_scope && task_scope->timed) bound_failure_output();
 #endif
-    fprintf(stderr,"gilt: %s\n",msg);
+    va_list values;
+    va_start(values,format);
+    fputs("gilt: ",stderr);
+    vfprintf(stderr,format,values);
+    va_end(values);
+    if(replay) {
+        for(U i=1;i<64 && i<nargs;i++)
+            if(numeric_args & (1ULL<<i))
+                fprintf(stderr," arg(%llu)=%s",(unsigned long long)i,args[i]);
+    }
+    fputc('\n',stderr);
 #ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
         Task *task=&tasks[i];
@@ -109,6 +121,7 @@ static _Noreturn void fail(const char *msg) {
 #endif
     exit(2);
 }
+static _Noreturn void fail(const char *msg) { report_failure(0,"%s",msg); }
 #ifdef GILT_TASKS
 static U join_task(size_t slot) {
     if(tasks[slot].state!=PENDING) check_deadline();
@@ -220,6 +233,7 @@ static U arg(U i) {
     errno=0;
     U n=strtoull(s,&end,10);
     if(errno || *s<'0' || *s>'9' || *end) fail("expected unsigned argument");
+    if(i<64) numeric_args|=1ULL<<i;
     return n;
 }
 #ifdef GILT_FILES

@@ -55,6 +55,12 @@ use. A replacement owner must already be in scope when `s` opens. Close
 any slices derived from `s` before reassigning it. Selection and
 reassignment are outside the `--verify` subset.
 
+If one arm borrows from a slice and the other borrows from its buffer,
+reading the result alone does not keep the earlier slice live on the
+buffer arm. Reading the earlier slice again can still cause an overlap.
+Runtime range errors show the original buffer, the range and the numeric
+arguments read so far by the current thread at positions 1 through 63.
+
 Save this program as `reuse.gilt` and run
 `gilt runtime reuse.gilt --verify --out reuse` followed by `./reuse/program`.
 It prints `AB`. Moving the write of `66` before the header read causes a

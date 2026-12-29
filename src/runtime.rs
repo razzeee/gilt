@@ -228,6 +228,11 @@ impl View {
     }
 }
 
+struct RangeUse {
+    at: usize,
+    branch: Option<usize>,
+}
+
 struct Parser<'a> {
     imports: &'static [&'static str],
     helper_ids: BTreeMap<String, usize>,
@@ -251,7 +256,7 @@ struct Parser<'a> {
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
     loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
-    range_uses: BTreeMap<(usize, String), usize>,
+    range_uses: BTreeMap<(usize, String), RangeUse>,
     overlap: Option<Diagnostic>,
     recheck: bool,
     reachable: bool,
@@ -1333,7 +1338,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             if op == "slice" {
                 self.expect("=")?;
                 let mut code = format!(
-                    "{{uint8_t *v_{name}; U start_{name}, count_{name}, borrow_{name}; uintptr_t base_{name};"
+                    "{{uint8_t *v_{name}; U start_{name}, count_{name}, borrow_{name}; uintptr_t base_{name}; const char *root_{name};"
                 );
                 let (init, origins, slice) = self.slice_value(&name, shared, at)?;
                 let element = self.list_element(&origins[0].owner).cloned();
@@ -1546,6 +1551,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
     ) -> Parsed<(String, Vec<Origin>, Option<Slice>)> {
         let mut pending = BTreeSet::new();
         let (code, origins, slice, conflict) = if self.eat("if") {
+            let outer_branch = self.branch.replace(self.tokens[self.i - 1].start);
             let condition = self.expr(1)?;
             self.expect("{")?;
             let (yes, a, _, first) = self.slice_range(name, shared, at, &mut pending)?;
@@ -1554,6 +1560,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect("{")?;
             let (no, b, _, second) = self.slice_range(name, shared, at, &mut pending)?;
             self.expect("}")?;
+            self.branch = outer_branch;
             (
                 format!("if({condition}) {yes} else {no}"),
                 vec![a, b],
@@ -1645,6 +1652,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             (Expr::Number(a), Expr::Number(n)) => Some((*a, a + n)),
             _ => None,
         };
+        let root = if parent.is_some() {
+            format!("root_{owner}")
+        } else {
+            format!("\"{owner}\"")
+        };
+        let branch = self
+            .branch
+            .map_or_else(String::new, |site| format!(" (branch at byte {site})"));
         let mut code = format!("{{U start={start}; U count={count};");
         if dynamic || bounds.is_none() || parent.is_some() {
             let limit = if dynamic {
@@ -1655,7 +1670,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 capacity.to_string()
             };
             code += &format!(
-                "if(!count || start>={limit} || count>{limit}-start) fail(\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}`\");"
+                "if(!count || start>={limit} || count>{limit}-start) report_failure(1,\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}` (buffer `%s`){branch} start=%llu count=%llu\",{root},(unsigned long long)start,(unsigned long long)count);"
             );
         }
         if let Some(p) = &parent {
@@ -1681,36 +1696,47 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             if !guard && overlaps == 0 {
                 continue;
             }
-            let Some(later) = self.range_uses.get(&(at, view.clone())) else {
+            let Some(usage) = self.range_uses.get(&(at, view.clone())) else {
                 pending.insert(view.clone());
                 continue;
             };
+            let later = usage.at;
+            let mut context = branch.clone();
+            if later < at {
+                context.push_str(" on the next loop iteration");
+            }
+            if let Some(site) = usage.branch.filter(|site| Some(*site) != self.branch) {
+                context += &format!(" (branch at byte {site})");
+            }
             if overlaps == active.origins.len() {
                 let borrow = active.origins[0].borrow;
+                let mut details = context.clone();
+                for root in &active.origins[0].roots {
+                    if root != &owner {
+                        details += &format!(" (buffer `{root}`)");
+                    }
+                }
                 conflict = Some(Diagnostic::new(
                     "runtime",
                     format!(
-                        "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {borrow} and used again at byte {later}"
+                        "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {borrow} and used again at byte {later}{details}"
                     ),
                     owner_at,
                     range_end,
                 ));
             }
             let message = format!(
-                "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later}"
+                "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later} (buffer `%s`){context}"
             );
             code += &format!(
                 "if((uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
-                    char msg[{}];
-                    snprintf(msg,sizeof msg,\"{message}\",(unsigned long long)borrow_{view});
-                    fail(msg);
-                }}",
-                message.len() + 21
+                    report_failure(1,\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
+                }}"
             );
             disjoint.push(view.clone());
         }
         code += &format!(
-            "v_{name}=v_{owner}; base_{name}=(uintptr_t)v_{owner}; start_{name}=start; count_{name}=count; borrow_{name}={owner_at};}}"
+            "v_{name}=v_{owner}; base_{name}=(uintptr_t)v_{owner}; start_{name}=start; count_{name}=count; borrow_{name}={owner_at}; root_{name}={root};}}"
         );
         let roots = self.views.get(&owner).map_or_else(
             || BTreeSet::from([owner.clone()]),
@@ -1740,31 +1766,42 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if !self.reachable {
             return Ok(());
         }
-        self.use_view_once(name, at, &mut BTreeSet::new())
+        self.use_view_once(name, at, &mut BTreeSet::new(), &mut Vec::new())
     }
     fn use_view_once(
         &mut self,
         name: &str,
         at: usize,
         visited: &mut BTreeSet<String>,
+        derivations: &mut Vec<usize>,
     ) -> Parsed<()> {
         if let Some(view) = self.views.get_mut(name)
             && visited.insert(name.to_owned())
         {
             view.last_use = at;
             for range in std::mem::take(&mut view.pending_ranges) {
+                if derivations.contains(&range) {
+                    view.pending_ranges.insert(range);
+                    continue;
+                }
                 if let std::collections::btree_map::Entry::Vacant(entry) =
                     self.range_uses.entry((range, name.to_owned()))
                 {
-                    entry.insert(at);
+                    entry.insert(RangeUse {
+                        at,
+                        branch: self.branch,
+                    });
                     self.recheck = true;
                 }
             }
             view.check_use(name, false, self.branch)?;
+            let depth = derivations.len();
+            derivations.extend(view.origins.iter().map(|o| o.borrow));
             let owners: BTreeSet<_> = view.origins.iter().map(|o| o.owner.clone()).collect();
             for owner in owners {
-                self.use_view_once(&owner, at, visited)?;
+                self.use_view_once(&owner, at, visited, derivations)?;
             }
+            derivations.truncate(depth);
         }
         Ok(())
     }
