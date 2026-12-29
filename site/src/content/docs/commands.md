@@ -3298,8 +3298,25 @@ The driver pins the guard, declarations, assertions and output expressions.
 Only assignment values without `arg` calls may change. The proof does
 not require the output to stay the same. Omit `--out checked` to print
 the proof report without building. Both backends retain runtime checks,
-so `checked/program bad` exits with status 2. The installed stage rejects
-verification of loops, arrays, file input and string arguments.
+so `checked/program bad` exits with status 2.
+
+To prove a loop over a fixed array, give it one or more `invariant` clauses
+and a `decreases` expression. From the repository root, run:
+
+```sh
+stage/gilt-driver runtime examples/array_fill.gilt --verify --out fill
+fill/program 0 255
+fill/program 256 255
+```
+
+The first call prints `0`. The second prints `256` after filling the last
+element. The proof covers every valid pair of u64 arguments. It checks
+array bounds, the invariants on entry and after each iteration, and a
+strict decrease in `count - i`. A reviewed baseline also pins the loop
+guard, invariants and measure. Ordinary and verified builds check the
+annotations at runtime. The installed stage rejects verification of
+unannotated loops, quantified invariants, growing tables, file input
+and string arguments.
 
 The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
 The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,

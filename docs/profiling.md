@@ -13,7 +13,7 @@ the cost of building an application and the cost of rebuilding its compiler.
 | Pure expressions | [Engine](../src/engine.rs) validates types and interprets examples and finite domains. | [Pure compiler](../bootstrap/pure.gilt) parses and checks expressions for each output mode. |
 | Contracts and proofs | [Baselines](../src/baseline.rs) protect signatures and contracts. [Symbolic verification](../src/symbolic.rs) generates queries and replays counterexamples. | [Driver](../bootstrap/gilt) compares reviewed inputs and requires the expected solver answers. [SMT definitions](../bootstrap/scalar.smt2) encode safety and admission. |
 | Application builds | [Build command](../src/build.rs) proves the source before emitting [C](../src/native.rs), [JavaScript](../src/web.rs) or [Wasm bytes](../src/wasm.rs). | The pure compiler emits C for GCC or Clang and `wasm-ld`. Both compilers use the [ELF emitter](../bootstrap/elf.gilt) for `--backend direct`. Node runs JavaScript examples. |
-| Imperative programs | [Runtime compiler](../src/runtime.rs) emits C. [Numeric verification](../src/runtime/proof.rs) is optional. | The [imperative compiler](../bootstrap/compiler.gilt) translates its own source and compiler tools to C. Its runtime command retains runtime checks only. |
+| Imperative programs | [Runtime compiler](../src/runtime.rs) emits C. [Numeric verification](../src/runtime/proof.rs) is optional. | The [imperative compiler](../bootstrap/compiler.gilt) translates its own source and compiler tools to C. [Runtime lowering](../bootstrap/lower.gilt) generates optional Z3 proofs and keeps loop checks on both native backends. |
 
 For an edit that changes caller behavior, check [workspace invalidation](../src/workspace.rs)
 and [proof previews](../src/preview.rs) separately. Reusing a caller's type
@@ -274,7 +274,7 @@ contract map, trusted examples and all selected sources.
 Run `second/gilt prove examples/transfer.proof --modular` to prove callers
 against callee contracts. Add `--recheck edited.gilt` for a second revision.
 Only those two revisions share cached queries. Use the Rust compiler for
-other project commands, editor commands and runtime loop proofs.
+other project commands, editor commands and quantified loop invariants.
 
 Run the named examples without Node, Z3 or a native toolchain:
 
