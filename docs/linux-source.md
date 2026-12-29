@@ -18,7 +18,8 @@ Keep the archive, its adjacent `.tar.gz.json` manifest and the new source
 directory outside the checkout. For example:
 
 ```sh
-archive=../package/gilt-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+version=$(python3 scripts/compiler_version.py)
+archive=../package/gilt-$version-x86_64-unknown-linux-gnu.tar.gz
 source_dir=../gilt-source
 python3 scripts/stage_source.py "$archive" "$source_dir"
 python3 scripts/stage_source.py --check "$archive" "$source_dir"

@@ -91,7 +91,7 @@ def main():
     for route in linux_default.DRIVERS:
         parser.add_argument("--" + route, type=Path, required=True)
     args = parser.parse_args()
-    report = dict(schema_version=1, decision="NO SWITCH", matches=False, **release_inventory.source_identity(),
+    report = dict(schema_version=1, decision="NO SWITCH", matches=False, **release_inventory.trial_source_identity(),
                   inputs=CASE.files, caller_sha256=hashlib.sha256(CALLER.read_bytes()).hexdigest())
     try:
         node = Path(subprocess.check_output(["node", "-p", "process.execPath"], text=True, timeout=5).strip())
