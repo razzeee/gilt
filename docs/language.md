@@ -167,6 +167,35 @@ editing or moving any possible owner. A move
 transfers the list and its item limit to a binding of the same record type.
 Leaving the block releases the storage still owned there.
 
+### Exchange nested lists with a host
+
+`read_lists(a, b) { ... } else { ... }` reads one binary frame through
+EOF on standard input. The arguments fix the outer length and row order.
+Supply one or more distinct list owners of the same record type. Each row
+has its own item limit. Finish using any live slices before reading.
+`write_lists(b, a);` borrows both lists for reading and writes one frame
+to standard output. Neither operation transfers pointers to the host.
+Use serial code outside task scopes in the ordinary native C runtime.
+The direct backend, shared libraries, JavaScript and Wasm modules and
+verified builds do not support list exchange.
+
+The GL1 frame for `record Item { sku: u64, count: u8 }` contains:
+
+1. The exact text `GL1:Item{sku:8,count:1}` followed by one LF byte.
+   Include the record name and each field name and byte width in
+   declaration order, without spaces.
+2. The row count followed by all row lengths in items, each a
+   little-endian `u64`.
+3. Each row in order, with consecutive records in field order. Encode
+   `u8` as one byte and `u64` as eight little-endian bytes without padding.
+
+The reader checks the header, row count, item limits and total storage
+before allocating. Both old and incoming storage count against `budget`.
+On success each row has capacity equal to its new length. Invalid input,
+including truncation or trailing bytes, and allocation failure release
+all temporary rows before `else`. The original owners keep their data,
+capacities and limits. Input already consumed is not restored.
+
 ### Maps with integer keys
 
 Run `gilt runtime examples/inventory-map.gilt --backend c --out inventory`
@@ -190,6 +219,32 @@ receives a read-only copy that survives further edits to the map. A refused
 operation preserves every entry, length and capacity. The item limit, byte
 budget, growth costs and slice rules match lists. A move transfers the limit
 and requires the same record and key field at the destination.
+
+### Running the inventory
+
+```sh
+gilt runtime examples/inventory.gilt --backend c --out stock
+./stock/program 5 add 10 0 add 2 7 decrease 2 8 lookup 10 0 remove 2 0
+```
+
+Pass the request count, then triples of operation, numeric SKU and unsigned
+amount. Use zero for the unused amount in `lookup` and `remove`. `add` accepts
+a new SKU with 0 to 255 units. `increase` and `decrease` adjust an existing
+count within that range. The map holds three SKUs.
+
+Each line gives the result, retained slot count and all `sku:count` pairs:
+
+```text
+added 1 10:0
+added 2 2:7 10:0
+underflow 2 2:7 10:0
+0 2 2:7 10:0
+removed 2 10:0
+```
+
+The rejected decrease leaves both entries intact. Removal frees a slot for
+reuse. These are native C runtime checks. The proof below covers a separate,
+smaller policy.
 
 ### Proving a two-item inventory policy
 

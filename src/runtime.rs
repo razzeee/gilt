@@ -69,6 +69,7 @@ struct Block {
     helpers: Vec<Block>,
     output_call: Option<usize>,
     clock_call: Option<usize>,
+    list_io: Option<(usize, usize)>,
     code: String,
     steps: Vec<(usize, Step)>,
 }
@@ -234,6 +235,7 @@ struct Parser<'a> {
     in_helper: bool,
     output_call: Option<usize>,
     clock_call: Option<usize>,
+    list_io: Option<(usize, usize)>,
     wall_clock: bool,
     monotonic_clock: bool,
     emitter: bool,
@@ -289,6 +291,14 @@ impl Block {
         }
     }
     fn check_service_target(&self, target: &str) -> Parsed<()> {
+        if let Some((start, end)) = self.list_io {
+            return Err(Diagnostic::new(
+                "runtime-target",
+                format!("`{target}` cannot exchange nested lists; use the native C backend"),
+                start,
+                end,
+            ));
+        }
         if let Some(at) = self.clock_call {
             return Err(Diagnostic::new(
                 "runtime-target",
@@ -324,7 +334,9 @@ impl Block {
 }
 
 pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
-    if target == "c" || !(source.contains("output") || source.contains("clock")) {
+    if target == "c"
+        || !(source.contains("output") || source.contains("clock") || source.contains("_lists"))
+    {
         return None;
     }
     parse(source).ok()?.check_service_target(target).err()
@@ -459,6 +471,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         in_helper: false,
         output_call: None,
         clock_call: None,
+        list_io: None,
         wall_clock: false,
         monotonic_clock: false,
         emitter,
@@ -495,8 +508,11 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
 fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
-    if p.uses_json || !p.helpers.is_empty() || p.tasks.used {
+    if p.uses_json || !p.helpers.is_empty() || p.tasks.used || p.list_io.is_some() {
         let mut definitions = String::new();
+        if p.list_io.is_some() {
+            definitions.push_str(include_str!("runtime/lists.c"));
+        }
         if p.uses_json {
             definitions.push_str(include_str!("json.c"));
         }
@@ -711,6 +727,7 @@ impl Parser<'_> {
             helpers: Vec::new(),
             output_call: self.output_call,
             clock_call: self.clock_call,
+            list_io: self.list_io,
             code: code + "}",
             steps,
         })
@@ -956,6 +973,12 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         let op = self.peek().to_owned();
         if op == "record" && !self.vars.contains_key(&op) {
             return self.record();
+        }
+        if matches!(op.as_str(), "read_lists" | "write_lists")
+            && self.tokens[self.i + 1].text == "("
+        {
+            self.list_io.get_or_insert((at, at + op.len()));
+            return self.exchange_lists(&op, at);
         }
         if op == "scope" && matches!(self.tokens[self.i + 1].text, "{" | "(") {
             return self.task_scope();
