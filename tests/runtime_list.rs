@@ -41,13 +41,40 @@ fn host_exchanges_ordered_lists_with_empty_and_full_rows() {
     }
 }
 
+#[test]
+fn host_reads_an_edit_to_decoded_fields() {
+    let app = build(
+        "program {
+            record Item { sku: u64, count: u8 }
+            budget(27);
+            list<Item> a[2] { list<Item> b[1] {
+                read_lists(a,b) {
+                    assert(len(a)==2 && len(b)==1);
+                    assert(a[0].sku==72623859790382856 && a[0].count==7);
+                    assert(a[1].sku==500 && a[1].count==255);
+                    assert(b[0].sku==300 && b[0].count==0);
+                    replace(a,0,Item { sku: a[0].sku, count: a[0].count+1 }) {
+                        write_lists(a,b);
+                    } else { return; }
+                } else { return; }
+            } }
+        }",
+        &[],
+    );
+    let sku = 0x0102_0304_0506_0708;
+    let input = frame(&[&[(sku, 7), (500, 255)], &[(300, 0)]]);
+    let expected = frame(&[&[(sku, 8), (500, 255)], &[(300, 0)]]);
+    assert_eq!(exchange(&app, &input), expected);
+}
+
 const REPLACE_ROWS: &str = "program {
     record Item { sku: u64, count: u8 }
     budget(36);
     list<Item> a[18446744073709551615] { list<Item> b[1] {
         append(a,Item { sku: 1, count: 2 }) {} else { return; }
         append(b,Item { sku: 3, count: 4 }) {} else { return; }
-        read_lists(a,b) {} else {
+        read_lists(a,b) { print(1); } else {
+            print(0);
             assert(len(a)==1 && len(b)==1 && capacity(a)==1 && capacity(b)==1);
         }
         buffer spare[18,18] { write_lists(a,b); } else { return; }
@@ -58,9 +85,9 @@ const REPLACE_ROWS: &str = "program {
 #[test]
 fn rejected_frames_preserve_both_owners_and_their_budget() {
     let app = build(REPLACE_ROWS, &[]);
-    let old = frame(&[&[(1, 2)], &[(3, 4)]]);
+    let old = [b"0\n".as_slice(), &frame(&[&[(1, 2)], &[(3, 4)]])].concat();
     let input = frame(&[&[(5, 6)], &[(7, 8)]]);
-    assert_eq!(exchange(&app, &input), input);
+    assert_eq!(exchange(&app, &input), [b"1\n".as_slice(), &input].concat());
     let mut overflow = input.clone();
     let first = b"GL1:Item{sku:8,count:1}\n".len() + 8;
     overflow[first..first + 8].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -115,23 +142,48 @@ fn second_row_allocation_failure_frees_the_first_before_else() {
     );
     assert_eq!(
         exchange(&app, &frame(&[&[(5, 6)], &[(7, 8)]])),
-        frame(&[&[(1, 2)], &[(3, 4)]])
+        [b"0\n".as_slice(), &frame(&[&[(1, 2)], &[(3, 4)]])].concat()
     );
 }
 
 #[test]
-fn list_exchange_requires_distinct_available_owners_of_one_type() {
-    for (body, message) in [
-        ("read_lists(a,a) {} else {}", "distinct"),
-        ("write_lists(a,b);", "same record type"),
-        ("write_lists(a,m);", "typed list owner"),
-        ("let c = move(a); write_lists(a);", "moved at byte"),
+fn list_exchange_errors_point_to_the_invalid_token() {
+    for (body, token, message) in [
+        ("read_lists() {} else {}", ")", "buffer owner"),
+        ("write_lists();", ")", "buffer owner"),
+        ("read_lists(a) {} return;", "return", "expected `else`"),
+        ("read_lists(a,a) {} else {}", "a", "distinct"),
+        ("write_lists(a,b);", "b", "same record type"),
+        ("write_lists(a,m);", "m", "typed list owner"),
+        ("let c = move(a); write_lists(a);", "a", "moved at byte"),
+        (
+            "scope { read_lists(a) {} else {} }",
+            "read_lists",
+            "serial execution",
+        ),
+        (
+            "scope { write_lists(a); }",
+            "write_lists",
+            "serial execution",
+        ),
+        (
+            "files(1,2) { read_lists(a) {} else {} }",
+            "read_lists",
+            "serial execution",
+        ),
+        (
+            "files(1,2) { write_lists(a); }",
+            "write_lists",
+            "serial execution",
+        ),
         (
             "slice shared s = a[0,1] { read_lists(a) {} else {} print(s[0].n); }",
+            "a",
             "cannot resize",
         ),
         (
             "slice s = a[0,1] { write_lists(a); print(s[0].n); }",
+            "a",
             "cannot read",
         ),
     ] {
@@ -141,6 +193,27 @@ fn list_exchange_requires_distinct_available_owners_of_one_type() {
         );
         let error = gilt::runtime::emit(&source).unwrap_err();
         assert!(error.message.contains(message), "{body}: {error:?}");
+        let start = source.rfind(token).unwrap();
+        assert_eq!(
+            (error.start, error.end),
+            (start, start + token.len()),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_targets_highlight_the_first_list_operation() {
+    for (body, op) in [
+        ("read_lists(a) { write_lists(a); } else {}", "read_lists"),
+        ("write_lists(a);", "write_lists"),
+    ] {
+        let source = format!(
+            "program {{ record Item {{ n: u8 }} budget(1); list<Item> a[1] {{ {body} }} }}"
+        );
+        let error = gilt::runtime::unsupported_output(&source, "module").unwrap();
+        assert_eq!(error.code, "runtime-target");
+        assert_eq!(&source[error.start..error.end], op);
     }
 }
 
@@ -148,10 +221,12 @@ fn list_exchange_requires_distinct_available_owners_of_one_type() {
 fn unsupported_list_exports_publish_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("app");
-    for flags in [
-        ["--emit", "module"],
-        ["--emit", "sharedlib"],
-        ["--backend", "direct"],
+    let unsupported = "cannot exchange nested lists";
+    for (flags, message) in [
+        (&["--emit", "module"][..], unsupported),
+        (&["--emit", "sharedlib"][..], unsupported),
+        (&["--backend", "direct"][..], unsupported),
+        (&["--verify"][..], "runtime-proof"),
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .args(["runtime", "examples/inventory-lists.gilt"])
@@ -160,9 +235,9 @@ fn unsupported_list_exports_publish_nothing() {
             .arg(&out)
             .output()
             .unwrap();
-        assert!(!result.status.success());
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
         assert!(
-            String::from_utf8_lossy(&result.stdout).contains("cannot exchange nested lists"),
+            String::from_utf8_lossy(&result.stdout).contains(message),
             "{result:?}"
         );
         assert!(!out.exists());
