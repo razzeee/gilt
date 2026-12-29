@@ -398,6 +398,39 @@ fn replay_preserves_expiry_child_failure_and_invalid_readings() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn closed_reader_fails_in_child_before_scope_cleanup() {
+    let prints = "output.print(123456789);".repeat(900);
+    let dir = compile_with_clock(&format!(
+        "let now=clock.monotonic_ns(); scope {{ spawn writer(x=1) {{ {prints} return x; }} spawn sibling(x=2) {{ return x; }} }}"
+    ));
+    let c = dir.path().join("app.c");
+    fs::write(
+        &c,
+        format!(
+            "#define GILT_TASK_BATCH 1024\n{}",
+            fs::read_to_string(&c).unwrap()
+        ),
+    )
+    .unwrap();
+    build_trace(&dir, 2048);
+    for recording in [false, true] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut command = Command::new(dir.path().join("trace"));
+        command.env("UNAVAILABLE_CLOCK", "ticks");
+        if recording {
+            command.env("GILT_TASK_RECORD", dir.path().join("broken.trace"));
+        }
+        let result = command.stdout(writer).output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert_eq!(
+            result.stderr,
+            b"gilt: write failed\ntask 0: failed\ntask 1: cancelled\n"
+        );
+    }
+}
+
+#[test]
 fn recording_cannot_use_the_trace_as_closed_stdout() {
     let dir = compile_with_clock(
         "let now = clock.monotonic_ns();

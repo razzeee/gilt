@@ -358,11 +358,14 @@ typedef struct Task {
     Channel *channel;
 #ifdef GILT_STREAM_HTTP
     struct HostGet *host;
+    int unjoined_get;
 #endif
 } Task;
 #ifdef GILT_STREAM_HTTP
 static void cancel_get(Task *task);
+static void request_get_stop(Task *task);
 static void finish_get(Task *task);
+static void drain_get(Task *task);
 #endif
 typedef struct TaskScope {
     struct TaskScope *parent;
@@ -530,6 +533,10 @@ static _Noreturn void stop_worker(const char *message,TaskScope *expired) {
         pool->failure=message;
         pool->expired=expired;
         if(!expired && active_task) active_task->state=FAILED;
+#ifdef GILT_STREAM_HTTP
+        for(size_t i=0;i<pool->end;i++)
+            if(pool->slots[i].host) request_get_stop(&pool->slots[i]);
+#endif
     }
     pthread_mutex_unlock(&pool->lock);
     longjmp(worker_exit,1);
@@ -790,16 +797,17 @@ static void yield_task(void) {
     trace_event("wake",task_ids[active_task-tasks]);
 }
 static void drain_tasks(void) {
+#ifdef GILT_STREAM_HTTP
+    for(size_t i=task_scope->base;i<task_count;i++)
+        if(tasks[i].unjoined_get && !tasks[i].host) drain_get(&tasks[i]);
+#endif
     for(size_t i=task_scope->base;i<task_count;i++) run_task(i);
     check_deadline();
     for(size_t i=task_scope->base;i<task_count;i++) {
         Task *task=&tasks[i];
         if(task->channel && task->state==RUNNING) decide_send(task,CHANNEL_CLOSED);
 #ifdef GILT_STREAM_HTTP
-        if(task->host) {
-            finish_get(task);
-            check_deadline();
-        }
+        if(task->host) drain_get(task);
 #endif
         release_input(task);
     }
@@ -1547,7 +1555,7 @@ int main(int argc,char **argv) {
     if(setvbuf(stdin,NULL,_IONBF,0)) fail("cannot disable stdin buffering");
 #endif
 #endif
-#ifdef GILT_STREAM_OUTPUT
+#if defined(GILT_STREAM_OUTPUT) || defined(GILT_TASKS)
     if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");
 #endif
 #ifdef GILT_STREAM_STDOUT

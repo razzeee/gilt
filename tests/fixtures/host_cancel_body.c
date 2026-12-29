@@ -27,7 +27,7 @@
     if(cancel_requested) {
         assert(!atexit(check_failure_cleanup));
         assert(!pthread_barrier_init(&workers,NULL,2));
-        spawn_task((Task){.run=fail_together,.state=PENDING});
+        spawn_task((Task){.run=fail_together,.state=PENDING,.result=1});
         spawn_task((Task){.run=fail_together,.state=PENDING});
         drain_tasks();
         abort();

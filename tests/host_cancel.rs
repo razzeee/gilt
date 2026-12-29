@@ -26,6 +26,38 @@ const PROGRAM: &str = "program {
 }";
 
 #[test]
+fn unobserved_get_errors_cancel_pending_work() {
+    for (connect, reason, outcome) in [
+        (0, "HTTP request timed out", "expired"),
+        (500, "HTTP request failed", "failed"),
+    ] {
+        let source = format!(
+            "program {{
+            import std.v1.clock; import std.v1.http;
+            budget(1); buffer data[1,1] {{
+                let end=clock.deadline_ns(3000000000);
+                scope {{
+                    http.get h(1,move(data),1,256,{connect},end);
+                    spawn other(x=1) {{ assert(0); return x; }}
+                }}
+            }} else {{ assert(0); }}
+        }}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("app.c");
+        let app = dir.path().join("app");
+        fs::write(&c, gilt::runtime::emit(&source).unwrap()).unwrap();
+        gilt::native::compile_runtime(&c, &app, &dir.path().join("log")).unwrap();
+        let result = Command::new(app).arg("invalid").output().unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            format!("gilt: {reason}\ntask 0: {outcome}\ntask 1: cancelled\n")
+        );
+    }
+}
+
+#[test]
 fn scoped_get_moves_storage_and_never_publishes_after_cancel() {
     let program = gilt::runtime::compile(PROGRAM, false, None).unwrap();
     assert!(program.required_services.contains(&"http"));

@@ -2161,6 +2161,10 @@ The request owns `data` until cleanup. Only a successful join replaces
 and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
 `4` for a limit, `5` for a failed request and `6` for a request timeout.
 Expiry of the enclosing scope stops the program after cleanup.
+Join handles the request result. At scope exit the runtime checks immediate
+GET refusals before dispatching pending children. A limit or
+failed request reports `failed` and a request timeout reports `expired`.
+Either cancels unfinished siblings and exits with status 2.
 
 The native C backend requires thread-safe libcurl with asynchronous DNS.
 Scoped GETs use a separate pool of up to `GILT_TASK_WORKERS` host threads.

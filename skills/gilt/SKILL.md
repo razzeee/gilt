@@ -773,7 +773,10 @@ pending cleanup `3`, limit `4`, failure `5` or timeout `6`.
 `cancel(h);` blocks publication even if the response is ready. It cannot
 undo a GET the server received. `let r = join(h,out);` waits for cleanup
 and replaces the byte buffer `out` only on success `1`. Other results
-are `3` through `6`. Scope exit waits for unjoined requests. Each request
+are `3` through `6`. Join handles the result. Scope exit waits for unjoined
+requests. An unjoined limit or failure
+reports `failed`, a timeout reports `expired`, and both cancel siblings.
+Each request
 holds a `GILT_IO_TRANSFERS` slot until cleanup. The default is one.
 Scoped GETs share a separate host pool with up to `GILT_TASK_WORKERS`
 workers and `GILT_TASK_QUEUE` waiting requests. To overlap two GETs, set

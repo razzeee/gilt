@@ -194,11 +194,14 @@ static int dispatch_get(HostGet *get) {
     pthread_mutex_unlock(&get_pool.lock);
     return GET_PENDING;
 }
-static void cancel_get(Task *task) {
+static void request_get_stop(Task *task) {
     atomic_store(&task->host->cancelled,1);
     pthread_mutex_lock(&get_pool.lock);
     withdraw_get(task->host,CURLE_ABORTED_BY_CALLBACK);
     pthread_mutex_unlock(&get_pool.lock);
+}
+static void cancel_get(Task *task) {
+    request_get_stop(task);
     task->result=GET_CANCELLED;
     if(task->state==RUNNING) task->state=CANCELLED;
 }
@@ -239,7 +242,14 @@ static void finish_get(Task *task) {
         task->inputs->len=get->request.result.t_count;
         task->result=GET_OK;
     }
-    task->state=SUCCEEDED;
+    task->state=task->result==GET_OK?SUCCEEDED:task->result==GET_TIMEOUT?EXPIRED:FAILED;
+}
+static void drain_get(Task *task) {
+    if(task->host) finish_get(task);
+    check_deadline();
+    if(task->state==EXPIRED) fail("HTTP request timed out");
+    if(task->state==FAILED)
+        fail(task->result==GET_LIMIT?"HTTP request limit exceeded":"HTTP request failed");
 }
 static U poll_get(size_t slot) {
     check_deadline();
@@ -257,6 +267,7 @@ static U join_get(size_t slot,uint8_t **data,U *len,U *cap) {
     Task *task=&tasks[slot];
     if(task->host) finish_get(task);
     check_deadline();
+    task->unjoined_get=0;
     if(task->result==GET_OK) take_buffer(task,data,len,cap);
     else release_input(task);
     return task->result;
@@ -265,7 +276,7 @@ static void start_get(TaskInput *input,U index,U body,U headers,U connect_ms,U e
     check_deadline();
     if(task_scope->timed && task_scope->deadline<end) end=task_scope->deadline;
     U ms=remaining_ns(end)/1000000;
-    Task candidate={.inputs=input,.count=1,.state=SUCCEEDED,.result=GET_LIMIT};
+    Task candidate={.inputs=input,.count=1,.state=FAILED,.result=GET_LIMIT,.unjoined_get=1};
     const char *error=admission_error(&candidate,0);
     HostGet *get=&gets_by_slot[task_count];
     register_task(candidate);
@@ -274,6 +285,7 @@ static void start_get(TaskInput *input,U index,U body,U headers,U connect_ms,U e
     if(error || body>input->cap || connect_ms>LONG_MAX || ms>LONG_MAX ||
        __builtin_add_overflow(body,headers,&cost.bytes)) goto rejected;
     if(!ms || !connect_ms) {
+        task->state=EXPIRED;
         task->result=GET_TIMEOUT;
         goto rejected;
     }
