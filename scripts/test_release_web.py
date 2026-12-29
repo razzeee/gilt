@@ -143,9 +143,26 @@ fi
         report = self.compare(PATH=str(tools))
         self.assertIsNone(report["node"]["exit"])
         self.assertEqual(set(report["stages"]), {"c", "direct"})
-        for stage in report["stages"].values():
-            self.assertEqual(stage["cases"][MODULE]["build"]["exit"], 0)
-            self.assertIn("skipped", stage["cases"][MODULE]["caller"])
+        self.assert_builds_without_node(report)
+
+    def test_malformed_node_path_keeps_both_stages_build_evidence(self):
+        node = self.root / "node"
+        node.write_text("#!/bin/sh\nprintf '%b\\n' \"$PROBE_PATH\"\n")
+        node.chmod(0o700)
+        for path in (r"/bad\000path", str(self.c.parent / "module")):
+            with self.subTest(path=path):
+                report = self.compare(PATH=f"{self.root}:{os.environ['PATH']}", PROBE_PATH=path)
+                self.assertEqual(report["node"]["stdout"], path.replace(r"\000", "\0") + "\n")
+                self.assert_builds_without_node(report)
+
+    def assert_builds_without_node(self, report):
+        for route in ("c", "direct"):
+            stage = report["stages"][route]
+            for row in (stage["cases"][FULL], stage["cases"][MODULE], stage["diagnostic"]):
+                self.assertEqual(row["build"]["exit"], 0)
+                self.assertEqual(row["manifest"]["compiler_sha256"], stage["stage_sha256"])
+                self.assertEqual(row["caller"]["skipped"], "Node unavailable")
+                self.assertFalse(row["matches"])
 
     def test_explicit_module_rejects_stale_outputs_and_changed_inputs(self):
         for fault in (
@@ -159,6 +176,37 @@ fi
                 self.assertTrue(cases[FULL]["matches"])
                 self.assertFalse(cases[MODULE]["matches"])
                 self.assertIn("skipped", cases[MODULE]["caller"])
+
+    def test_invalid_outputs_keep_readable_build_evidence(self):
+        module = hashlib.sha256((self.direct.parent / "module").read_bytes()).hexdigest()
+        for fault, keep_module in (("mkdir app/extra", True),
+                                   ('ln -sf "$stage/module" app/program.mjs', False)):
+            with self.subTest(fault=fault):
+                (self.direct.parent / "fault").write_text(fault + "\n")
+                row = self.compare()["stages"]["direct"]["cases"][FULL]
+                self.assertFalse(row["matches"])
+                self.assertIn("skipped", row["caller"])
+                self.assertEqual(row["manifest"]["artifacts"][0]["sha256"], module)
+                expected = {"build.json": hashlib.sha256(row["manifest_raw"].encode()).hexdigest()}
+                if keep_module:
+                    expected["program.mjs"] = module
+                self.assertEqual(row["digests"], expected)
+
+    def test_invalid_caller_output_keeps_remaining_digests(self):
+        module = self.direct.parent / "module"
+        original = module.read_text()
+        for name in ("extra", "program.mjs"):
+            with self.subTest(name=name):
+                module.write_text(original + f"""
+import fs from "node:fs";
+fs.rmSync("{name}", {{force: true}});
+fs.symlinkSync("build.json", "{name}");
+""")
+                row = self.compare()["stages"]["direct"]["cases"][MODULE]
+                self.assertEqual(row["caller"]["exit"], 0)
+                self.assertFalse(row["matches"])
+                self.assertEqual(row["after"], {k: v for k, v in row["digests"].items() if k != name})
+                self.assertIn(name, row["error"])
 
     def test_manifest_binds_exact_files_stage_and_proof(self):
         path = self.direct.parent / "manifest"

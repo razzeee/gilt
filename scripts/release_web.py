@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -44,11 +45,20 @@ def outputs(out):
     if out.is_symlink() or not out.is_dir():
         raise ValueError("Missing build directory")
     files = {}
+    manifest = None
+    errors = []
     for path in out.iterdir():
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"Expected regular output: {path.name}")
-        files[path.name] = digest(path.read_bytes())
-    return files
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise ValueError(f"Expected regular output: {path.name}")
+            data = path.read_bytes()
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
+            continue
+        files[path.name] = digest(data)
+        if path.name == "build.json":
+            manifest = data
+    return files, manifest, errors
 
 
 def snapshot(path):
@@ -94,13 +104,14 @@ def observe(stage, flags, report, node, diagnostic=False):
                     *flags, "--out", "app"]
             build = row["build"] = run(argv, root, env)
             row["inputs_unchanged"] = unchanged(root, files)
-            row["digests"] = outputs(out) if os.path.lexists(out) else {}
-            if "build.json" in row["digests"]:
-                raw = (out / "build.json").read_bytes()
+            row["digests"], raw, errors = outputs(out) if os.path.lexists(out) else ({}, None, [])
+            if raw is not None:
                 row["manifest_raw"] = raw.decode(errors="surrogateescape")
                 parsed = linux_default.parse_json(raw)
                 canonical = json.dumps(parsed, sort_keys=True, allow_nan=False)
                 row["manifest"] = parsed
+            if errors:
+                raise ValueError("; ".join(errors))
             if build["exit"] != 0 or build["stderr"] or build["stdout"] != SUMMARY:
                 raise ValueError("Unexpected web build result")
             if row["digests"].keys() != {"program.mjs", "build.json"}:
@@ -118,8 +129,10 @@ def observe(stage, flags, report, node, diagnostic=False):
                 raise ValueError("Caller changed")
             mode = ["--subset"] if diagnostic else []
             result = row["caller"] = run([str(node), str(CALLER), *mode, "program.mjs", "--report"], out, env)
-            row["after"] = outputs(out)
+            row["after"], _, errors = outputs(out)
             row["inputs_unchanged"] = unchanged(root, files)
+            if errors:
+                raise ValueError("; ".join(errors))
             names = " ".join("id_" + t for t in (SUBSET if diagnostic else TYPES))
             if result["exit"] != 0 or result["stderr"] or result["stdout"] != names + "\n":
                 raise ValueError("Unexpected Node caller result")
@@ -146,8 +159,12 @@ def main():
     before = {route: snapshot(path) for route, path in paths.items()}
     report = dict(schema_version=1, decision="NO SWITCH", matches=False, stages={})
     probe = report["node"] = run(["node", "-p", "process.execPath"], Path.cwd(), os.environ)
-    node = Path(probe["stdout"].strip())
-    if probe["exit"] != 0 or probe["stderr"] or not node.is_absolute() or not node.is_file():
+    try:
+        node = Path(probe["stdout"].strip())
+        if (probe["exit"] != 0 or probe["stderr"] or not node.is_absolute()
+                or not node.is_file() or not os.access(node, os.X_OK)):
+            node = None
+    except (OSError, ValueError):
         node = None
     try:
         report["inputs"] = inputs(TYPES, CALLER.with_suffix(".gilt").read_bytes().decode())
