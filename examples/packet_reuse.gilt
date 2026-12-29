@@ -1,0 +1,34 @@
+program {
+    budget(11);
+    buffer left[2,3] {
+        left[0] = arg(2);
+        left[1] = arg(3);
+        buffer right[2,3] {
+            right[0] = arg(4);
+            right[1] = arg(5);
+            let first = arg(1);
+            slice shared header = if first { left[0,2] } else { right[0,2] } {
+                let kind = header[0];
+                let id = header[1];
+                if first { right = move(left); }
+                append(right,(kind + id) % 256) {} else { return; }
+                let padding = arg(6);
+                reserve(right,padding) {} else {
+                    reserve(right,1) { padding = 1; } else { padding = 0; }
+                }
+                while padding {
+                    append(right,0) {} else { return; }
+                    padding = padding - 1;
+                }
+                if arg(7) { return; }
+                emit(right[1]);
+                emit(right[0]);
+                let i = 2;
+                while i < len(right) {
+                    emit(right[i]);
+                    i = i + 1;
+                }
+            }
+        } else { return; }
+    } else { return; }
+}
