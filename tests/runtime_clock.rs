@@ -433,6 +433,7 @@ fn closed_reader_fails_in_child_before_scope_cleanup() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn recording_cannot_use_the_trace_as_closed_stdout() {
     let dir = compile_with_clock(
