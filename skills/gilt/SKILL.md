@@ -133,7 +133,7 @@ and `scope` IDs in `verification.results` for `src/main.gilt` and `project`.
 Use `project_inputs` to check the digests of the manifest, contract map,
 trusted examples and all verified sources.
 Project builds also accept `--trusted-ref REF`.
-Use the Cargo build for other project commands and `runtime --verify`.
+Use the Cargo build for other project commands and loop proofs.
 
 Use `second/gilt prove examples/broken.proof --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
@@ -1096,9 +1096,13 @@ For the bootstrap language, run `second/gilt-driver runtime bootstrap/compiler.g
 --backend c --out compiler` or choose `--backend direct` on Linux x86-64.
 Run `compiler/program bootstrap/compiler.gilt c` to print the C translation.
 Both backends support fixed u64 arrays, file input and raw byte output.
-The installed driver rejects `bytes` buffers and `--verify`. In `build.json`,
-`runtime_checks: enabled` describes the executable. `source_proof.status`
-and `execution` stay `not-run`.
+With Z3, run `second/gilt-driver runtime main.gilt --verify --baseline reviewed.gilt`
+to check scalar assignments, arithmetic and assertions through `if` and `else`.
+Use literal positive argument positions. The proof assumes valid u64 arguments.
+Append `--out app` to build after verification. Both backends keep runtime
+checks. In `app/build.json`, look for `source_proof.status` set to `passed`
+and the reviewed file's `baseline_sha256`. `execution` stays `not-run`.
+Without `--verify`, `source_proof.status` also stays `not-run`.
 Standalone pure builds and direct runtime builds accept more than 64 KiB
 of token text. Reviewed JSON can also exceed 64 KiB. Token and expression
 tables grow on demand. Set `GILT_TOKEN_BYTES` to cap pure and runtime token
@@ -1246,7 +1250,8 @@ conditional slices of fixed and growable buffers. Use fixed `bytes` for
 `truncate`. Direct builds require literal argument positions in slice
 bounds and conditions, including through `let` bindings. Use C for `arg(i)`
 in those expressions. The installed standalone runtime accepts fixed `u64` arrays
-on both backends. It rejects `bytes`, `slice`, `budget` and `--verify`.
+on both backends. It rejects `bytes`, `slice` and `budget`. Its `--verify`
+mode excludes arrays, loops, file input and string arguments.
 These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
