@@ -1840,7 +1840,41 @@ process.on('beforeExit', () => {
         self.assertNotEqual(*hashes)
 
     def test_project_build(self):
-        run(self.reference(), "init", cwd=self.work, check=True)
+        self.check_project_build(self.tool, self.reference())
+
+    def test_driver_project_build(self):
+        driver = self.tool.with_name("gilt-driver")
+        self.check_project_build(driver, driver)
+
+    def test_driver_project_build_trusted_ref(self):
+        driver = self.tool.with_name("gilt-driver")
+        run(driver, "init", cwd=self.work, check=True)
+        run("git", "init", "-q", cwd=self.work, check=True)
+        run("git", "add", ".", cwd=self.work, check=True)
+        run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Reviewed project",
+            cwd=self.work, check=True)
+        tree = run("git", "rev-parse", "HEAD^{tree}", cwd=self.work, check=True).stdout.strip()
+        args = (driver, "build", "--trusted-ref", "HEAD", "--out", self.out,
+                "--json", "--backend", "direct", "--source", "src/main.gilt")
+        for name in ("gilt.json", "contracts.json", "expected.gilt"):
+            path = self.work / name
+            reviewed = path.read_bytes()
+            path.write_bytes(reviewed + b"\n")
+            failed = run(*args, cwd=self.work)
+            self.assertEqual(failed.returncode, 2, failed)
+            self.assertIn(f"trusted input changed: {name}", failed.stdout)
+            self.assertFalse(self.out.exists())
+            path.write_bytes(reviewed)
+        result = run(*args, cwd=self.work, check=True)
+        verification = json.loads(result.stdout)["verification"]
+        self.assertIn({"phase": "trusted-tree", "id": tree, "status": "selected"},
+                      verification["results"])
+        self.assertEqual(verification["rerun"], ["gilt", "verify", "--trusted-ref", "HEAD", "--json"])
+        self.assertEqual(run(self.out / "program", input="0 7\n", check=True).stdout, "1\n")
+
+    def check_project_build(self, tool, verifier):
+        run(verifier, "init", cwd=self.work, check=True)
         sibling = self.work / "src/main.gilt"
         entry = self.work / "src/answer.proof"
         entry.write_text("fn answer(x: u8) -> u8\n    ensures (result == x);\n{\n    x\n}\n")
@@ -1856,9 +1890,9 @@ process.on('beforeExit', () => {
                        "requires": [], "ensures": ["(result == x)"]}})
         contracts.write_text(json.dumps(reviewed))
         protected = contracts.read_bytes()
-        args = (self.tool, "build", "--source", "src/answer.proof", "--backend", "direct",
+        args = (tool, "build", "--source", "src/answer.proof", "--backend", "direct",
                 "--json", "--out")
-        run(self.reference(), "verify", cwd=self.work, check=True)
+        run(verifier, "verify", cwd=self.work, check=True)
         result = run(*args, self.out, cwd=entry.parent, check=True)
         report = json.loads(result.stdout)
         self.assertEqual(report, json.loads((self.out / "build.json").read_text()))
@@ -1877,8 +1911,9 @@ process.on('beforeExit', () => {
         program = self.out / "program"
         self.assertEqual(run(program, input="0 42\n", check=True).stdout, "42\n")
         previous = program.read_bytes()
+        previous_report = (self.out / "build.json").read_bytes()
         sibling.write_text(sibling.read_text().replace("{\n    (x == 7)", "{\n    (x >= 7)"))
-        self.assertEqual(run(self.reference(), "verify", cwd=self.work).returncode, 1)
+        self.assertEqual(run(verifier, "verify", cwd=self.work).returncode, 1)
         fresh = self.work / "fresh"
         failed = run(*args, fresh, cwd=self.work)
         self.assertEqual(failed.returncode, 1, failed.stderr)
@@ -1887,22 +1922,31 @@ process.on('beforeExit', () => {
         self.assertFalse(fresh.exists())
         self.assertNotEqual(run(*args, self.out, cwd=self.work).returncode, 0)
         self.assertEqual(program.read_bytes(), previous)
+        self.assertEqual((self.out / "build.json").read_bytes(), previous_report)
         self.assertEqual(contracts.read_bytes(), protected)
 
     def test_project_build_selection(self):
-        run(self.reference(), "init", cwd=self.work, check=True)
+        self.check_project_build_selection(self.tool, self.reference())
+
+    def test_driver_project_build_selection(self):
+        driver = self.tool.with_name("gilt-driver")
+        self.check_project_build_selection(driver, driver)
+
+    def check_project_build_selection(self, tool, verifier):
+        run(verifier, "init", cwd=self.work, check=True)
         main = "src/main.gilt"
         self.source.write_bytes((self.work / main).read_bytes())
         for args in [(), ("--source", "src"), ("--source", self.source.name),
-                     ("--source", "../src/main.gilt"), ("--source", main, "--source", main),
+                     ("--source", "../src/main.gilt"), ("--source", "./src/main.gilt"),
+                     ("--source", main, "--source", main),
                      ("--source", main, "--baseline", "contracts.json"),
                      ("--source", main, "--trusted-ref", "missing"),
                      (main, "--source", main)]:
             with self.subTest(args=args):
-                result = run(self.tool, "build", *args, "--out", self.out, cwd=self.work)
+                result = run(tool, "build", *args, "--out", self.out, cwd=self.work)
                 self.assertEqual(result.returncode, 2, result.stdout)
                 self.assertFalse(self.out.exists())
-        result = run(self.tool, "build", "--source", main, "--out", self.out, "--json",
+        result = run(tool, "build", "--source", main, "--out", self.out, "--json",
                      cwd=self.work, env=dict(os.environ, GILT_Z3="missing-z3"))
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "incomplete")

@@ -435,7 +435,7 @@ int main(int argc, char **argv) {
         if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd)
             fail("cannot initialize standard streams");
     }
-    enum { buffers = 32 };
+    enum { buffers = 35 };
     int files[buffers];
     char paths[buffers][32];
     for (int i = 0; i < buffers; i++) {
