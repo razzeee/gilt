@@ -51,8 +51,9 @@ checks empty input. Run named examples separately with `gilt-driver samples`.
 For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate
-caller. Use `gilt-js-v2` values: booleans, Numbers for `u8`, BigInts for
-`u64` and `[tag, payload]` for `Option` and `Result`. Use `[0, 0n]` for `None`.
+caller. Use `gilt-js-v2` values: booleans, Numbers for `u8` and `u16`,
+and BigInts for `u64`. Pass `Option` and `Result` as `[tag, payload]`
+with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
 For one Linux x86-64 export, use `second/gilt-driver build FILE --baseline
 REVIEWED --emit object --out lib`. Link `lib/program.o` using `lib/program.h`.
 The direct backend accepts `u8` or `bool` identities and literals of the

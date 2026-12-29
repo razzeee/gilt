@@ -1956,7 +1956,13 @@ program {
                         write("],");
                         if result_type < 16 {
                             write(bound[result_type/4]); write("n,"); write(bound[result_type%4]); write("n");
-                        } else { if result_type == small { write("255n,0n"); } else { write("0n,0n"); } }
+                        } else {
+                            if result_type == small { write(255); }
+                            if result_type == short { write(65535); }
+                            if result_type == wide { write(maximum); }
+                            if result_type == boolean { write(1); }
+                            write("n,0n");
+                        }
                         print(");");
                         write("export {api");
                     } else { write("export {f"); }

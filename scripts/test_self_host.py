@@ -2728,6 +2728,55 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
         self.assertIn("cannot publish", json.loads(failed.stdout)["error"])
         self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
 
+    def test_driver_web_integers(self):
+        reviewed = """fn echo(x:u16)->uint16 {x}
+fn packet(x:uint16)->byte {if x<=255 {convert<uint8>(x)} else {0}}
+fn octet(x:byte)->uint8 {x}
+fn large(x:uint64)->u64 {x}
+test maximum {echo(65535)==65535}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        run(self.tool.with_name("gilt-driver"), "build", self.source, "--baseline",
+            self.trusted, "--target", "web", "--out", self.out, cwd=self.work, check=True)
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {echo, packet, octet, large} from './program.mjs';
+            assert.equal(echo(65535), 65535);
+            assert.equal(echo(0), 0);
+            assert.equal(packet(255), 255);
+            assert.equal(packet(256), 0);
+            assert.equal(octet(255), 255);
+            assert.equal(large(18446744073709551615n), 18446744073709551615n);
+            for (const x of [-1, 65536, 65535n, 0.5, NaN, Infinity, '1', true, null]) {
+                assert.throws(() => echo(x));
+                assert.throws(() => packet(x));
+            }
+            for (const x of [256, 255n, -1, 1.5]) assert.throws(() => octet(x));
+            for (const x of [1, -1n, 2n**64n, '1']) assert.throws(() => large(x));
+        """, cwd=self.out, check=True)
+
+    def test_driver_web_unsupported_interfaces(self):
+        for ty, expression in (("i32", "i32"), ("u32", "u32"), ("Option<u16>", "u16"),
+                               ("Result<u8,uint16>", "uint16"), ("string", None)):
+            with self.subTest(ty=ty):
+                reviewed = f"fn echo(x:{ty})->{ty} {{x}}"
+                self.trusted.write_text(reviewed)
+                self.source.write_text(reviewed)
+                failed = run(self.tool.with_name("gilt-driver"), "build", self.source,
+                             "--baseline", self.trusted, "--target", "web", "--out", self.out,
+                             "--json", cwd=self.work)
+                self.assertEqual(failed.returncode, 2, failed)
+                report = json.loads(failed.stdout)
+                if expression:
+                    self.assertEqual(report["source_proof"]["status"], "failed")
+                    diagnostic, = report["source_proof"]["diagnostics"]
+                    self.assertEqual(diagnostic["expression"], expression)
+                else:
+                    self.assertIn("unsupported web interface", report["error"])
+                    self.assertEqual(report["startup"], "not-run")
+                self.assertFalse(self.out.exists())
+
     def test_driver_web_required_checks(self):
         reviewed = "fn echo(x:u8)->u8 ensures result==x; {x} test zero {echo(0)==0}"
         self.trusted.write_text(reviewed)
@@ -2738,13 +2787,6 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
         self.assertEqual(failed.returncode, 1, failed)
         self.assertEqual(json.loads(failed.stdout)["source_proof"]["status"], "failed")
         self.assertFalse(self.out.exists())
-        self.source.write_text("fn echo(x:i32)->i32 {x}")
-        self.trusted.write_bytes(self.source.read_bytes())
-        failed = run(*args, cwd=self.work)
-        self.assertEqual(failed.returncode, 2, failed)
-        self.assertNotEqual(json.loads(failed.stdout)["source_proof"]["status"], "passed")
-        self.assertFalse(self.out.exists())
-        self.trusted.write_text(reviewed)
         self.source.write_text(reviewed)
         for flags in (("--emit", "exe"), ("--emit", "object"), ("--backend", "c"),
                       ("--backend", "direct"), ("--require-translation-validation",)):

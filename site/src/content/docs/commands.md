@@ -1559,8 +1559,10 @@ JS
 ```
 
 The caller prints `true` and `false`. The driver uses `gilt-js-v2` for
-`bool`, `u8`, `u64` and their `Option` and `Result` pairs. Pass a Boolean,
-a Number for a byte and a BigInt for a `u64`. Use `[0, 0n]` for `None`.
+arguments and return values. Use a Boolean for `bool`, a Number for `u8`
+or `u16` and a BigInt for `u64`. The aliases `byte`, `uint8`, `uint16`
+and `uint64` follow the same rules. The installed driver accepts `Option`
+and `Result` pairs with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
 The driver proves the source and runs the module's named examples in Node
 before publishing `program.mjs` and `build.json` together. The report
 records startup separately. The caller above runs after publication, so
