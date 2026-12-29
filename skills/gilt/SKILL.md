@@ -885,8 +885,13 @@ For cooperative task tests, compile the generated C with
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
 Replay checks runtime failure reasons. Recording and replay reject file and
-document input, `std.v1.stream` operations, `read_lists` and `write_lists`
+document input, live `std.v1.http`, `std.v1.stream`, `read_lists` and `write_lists`
 before opening the trace or running the program.
+For scoped GET tests only, supply `GILT_TASK_HTTP` in both modes. Use
+argument strings as response bodies. Script logical task IDs followed by
+`s` for success, `t` for timeout, `f` for failure, `l` for limit or `a`
+for release acknowledgement. For example, `1s1a0a` delivers task 1 and
+acknowledges both tasks after the program cancels task 0. No request runs.
 Task values and output bytes stay out of the trace. Replay reports the
 first divergent event or rejects a trace that filled its buffer with status 3.
 

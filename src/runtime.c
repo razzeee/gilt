@@ -395,7 +395,12 @@ static void release_input(Task *task) {
 #ifdef GILT_TASK_TRACE
 static _Noreturn void trace_error(const char *message) {
 #ifdef GILT_TASKS
-    for(size_t i=0;i<task_count;i++) release_input(&tasks[i]);
+    for(size_t i=0;i<task_count;i++) {
+#ifdef GILT_STREAM_HTTP
+        tasks[i].host=NULL;
+#endif
+        release_input(&tasks[i]);
+    }
 #endif
     bound_failure_output(3);
     fprintf(stderr,"gilt: %s\n",message);
@@ -409,6 +414,9 @@ static char events[GILT_TASK_TRACE][64];
 static size_t event_count, cursor;
 static FILE *recording;
 static int replaying;
+#ifdef GILT_STREAM_HTTP
+static const char *http_script;
+#endif
 static U task_ids[64], next_task_id;
 static int event_value(const char *line,const char *kind,U limit,U *result) {
     size_t n=strlen(kind);
@@ -426,7 +434,8 @@ static const char *expected_event(void) {
     if(!strncmp(line,"failure ",8)) return "a recorded failure";
     static const char *const kinds[]={
         "spawn","run","yield","wake","failed","cancelled","expired","succeeded",
-        "deadline","tick","wall","wait","sent","received","close","closed","withdrawn"
+        "deadline","tick","wall","wait","sent","received","close","closed","withdrawn",
+        "ready","timeout","transport","limit","ack"
     };
     static const char *const completions[]={"stdout","number","hex","byte","text","flush"};
     U value;
@@ -445,6 +454,9 @@ static _Noreturn void diverged(const char *actual) {
     trace_error(message);
 }
 static void finish_trace(void) {
+#ifdef GILT_STREAM_HTTP
+    if(http_script && *http_script) trace_error("unused HTTP script events");
+#endif
     if(replaying) {
         if(cursor<event_count) diverged("end");
         return;
@@ -1542,7 +1554,7 @@ int main(int argc,char **argv) {
 #ifdef GILT_TASK_TRACE
     const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
     if(path || script) {
-#if defined(GILT_STREAM_HTTP)
+#if defined(GILT_STREAM_HTTP) && (defined(GILT_SERIAL_HTTP) || !defined(GILT_TASKS))
         trace_error("task tracing does not support std.v1.http");
 #elif defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");
@@ -1553,6 +1565,10 @@ int main(int argc,char **argv) {
 #elif defined(GILT_LIST_IO)
         trace_error("task tracing does not support list exchange");
 #elif defined(GILT_TASKS)
+#ifdef GILT_STREAM_HTTP
+        http_script=getenv("GILT_TASK_HTTP");
+        if(!http_script) trace_error("task tracing does not support std.v1.http");
+#endif
         start_trace(path,script);
 #else
         trace_error("task tracing requires a task scope");

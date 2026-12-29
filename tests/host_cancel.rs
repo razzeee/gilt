@@ -58,6 +58,110 @@ fn unobserved_get_errors_cancel_pending_work() {
 }
 
 #[test]
+fn scoped_http_trace_replays_completions_without_live_io() {
+    let source = "program {
+        import std.v1.clock; import std.v1.http;
+        budget(3);
+        buffer a[1,1] { buffer b[1,1] { buffer out[1,1] {
+            let end=clock.deadline_ns(3000000000);
+            scope {
+                http.get left(1,move(a),1,256,500,end);
+                http.get right(2,move(b),1,256,500,end);
+                let ready=poll(right); assert(ready==2);
+                cancel(left);
+                let good=join(right,out); assert(good==1); assert(out[0]==88);
+                let stopped=join(left,out); assert(stopped==3);
+            }
+            print(out[0]);
+        } else { assert(0); } } else { assert(0); } } else { assert(0); }
+    }";
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    for (name, program) in [
+        ("cancel", source.to_string()),
+        (
+            "timeout",
+            source
+                .replace("cancel(left);", "")
+                .replace("stopped==3", "stopped==6"),
+        ),
+    ] {
+        fs::write(
+            dir.path().join("app.c"),
+            gilt::runtime::emit(&program).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            Command::new("gcc")
+                .current_dir(dir.path())
+                .args([
+                    "app.c",
+                    "-DGILT_TASK_TRACE=64",
+                    "-DGILT_IO_TRANSFERS=2",
+                    "-DGILT_IO_ALLOCATIONS=2",
+                    "-pthread",
+                    "-lcurl"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let run = |mode: &str, script: Option<&str>| {
+            let mut command = Command::new(dir.path().join("a.out"));
+            command
+                .current_dir(dir.path())
+                .args([url.as_str(), "X"])
+                .env(mode, name);
+            if let Some(script) = script {
+                command.env("GILT_TASK_HTTP", script);
+            }
+            command.output().unwrap()
+        };
+        for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
+            let rejected = run(mode, None);
+            assert_eq!(rejected.status.code(), Some(3));
+            assert_eq!(
+                rejected.stderr,
+                b"gilt: task tracing does not support std.v1.http\n"
+            );
+            assert!(!dir.path().join(name).exists());
+        }
+        let script = if name == "cancel" {
+            "1s1a0a"
+        } else {
+            "1s0t1a0a"
+        };
+        let record = run("GILT_TASK_RECORD", Some(script));
+        assert!(record.status.success(), "{record:?}");
+        assert_eq!(record.stdout, b"88\n");
+        let trace = fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(!trace.contains('X') && !trace.contains(&url));
+        assert!(trace.contains(if name == "cancel" {
+            "cancelled 0"
+        } else {
+            "expired 0"
+        }));
+        assert!(trace.contains("ack 1") && trace.contains("ack 0"));
+        let replay = run("GILT_TASK_REPLAY", Some(script));
+        assert!(
+            replay.status.success() && replay.stdout.is_empty(),
+            "{replay:?}"
+        );
+        for changed in ["1f1a0a", "1s0a1a"] {
+            let mismatch = run("GILT_TASK_REPLAY", Some(changed));
+            assert_eq!(mismatch.status.code(), Some(3));
+            assert!(
+                String::from_utf8_lossy(&mismatch.stderr).contains("diverged at event"),
+                "{mismatch:?}"
+            );
+        }
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    }
+}
+
+#[test]
 fn scoped_get_moves_storage_and_never_publishes_after_cancel() {
     let program = gilt::runtime::compile(PROGRAM, false, None).unwrap();
     assert!(program.required_services.contains(&"http"));

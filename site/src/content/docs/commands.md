@@ -2686,9 +2686,26 @@ limit or batch size only if it changes a recorded event, such as a send
 decision or a yield.
 
 Tracing requires a task scope. Recording and replay reject programs that
-read files or documents, call `std.v1.stream` operations, or use `read_lists`
+read files or documents, use live `std.v1.http`, call `std.v1.stream`, or use `read_lists`
 or `write_lists`, even outside a task scope. The runtime checks for these
 operations before it opens a trace or runs any statements.
+
+For scoped GETs, supply a script in both modes. With the cancellation
+example above, build and run:
+
+```sh
+gcc -DGILT_TASK_TRACE=256 fetch/program.c -pthread -lcurl -o fetch-trace
+GILT_TASK_HTTP=0a GILT_TASK_RECORD=get.trace ./fetch-trace OK
+GILT_TASK_HTTP=0a GILT_TASK_REPLAY=get.trace ./fetch-trace OK
+```
+
+The argument supplies the response body instead of a URL. No network
+request runs. `0a` acknowledges release after cancellation. A poll can
+advance one event. Join and cleanup advance until acknowledgement.
+Use a task ID followed by `s` for success, `t` for timeout, `f` for
+transport failure or `l` for a limit. For example, `1s0t1a0a` completes
+task 1 first, times out task 0, then acknowledges both. Serial GETs
+remain unsupported. Keep payloads separate from the trace.
 Replay checks each scheduling decision and reports the first
 mismatch by event number, starting at one. Trace errors exit with status 3.
 On a timed failure, the runtime saves the trace before printing diagnostics.
