@@ -10,6 +10,7 @@ fn run() -> Result<(), String> {
     {
         return Err("usage: gilt-web baseline SOURCE | gilt-web build SOURCE TRUSTED_BASELINE NEW_OUTPUT.mjs".into());
     }
+    gilt::validate_source_path(Path::new(&args[1]))?;
     let source = fs::read_to_string(&args[1]).map_err(|e| e.to_string())?;
     profile::count("web.source_bytes", source.len());
     let frontend = profile::span("web.frontend");

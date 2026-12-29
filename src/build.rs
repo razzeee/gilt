@@ -331,6 +331,10 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
             return Err(format!("invalid or repeated {flag}"));
         }
     }
+    gilt::validate_source_path(Path::new(file))?;
+    if let Some(path) = view {
+        gilt::validate_source_path(Path::new(path))?;
+    }
     let plan = plan(
         host,
         requested,

@@ -123,6 +123,7 @@ pub(super) fn dispatch(args: &[String]) -> ExitCode {
         let build = if policy.build { BUILD_FLAGS } else { "" };
         let allowed = format!("--cli-version {} {build}", policy.flags);
         let opts = Options::parse(&options, &allowed)?;
+        opts.validate_sources(cmd)?;
         if cmd == "verify" && build.split_whitespace().any(|flag| opts.has(flag)) {
             if !opts.has("--out")
                 || !(opts.has("--require-replay") || opts.has("--require-translation-validation"))

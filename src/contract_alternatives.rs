@@ -154,8 +154,8 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if args.len() != 3 + usize::from(json) || args[1] != "--examples" {
         return Err("expected contract-alternatives FILE --examples FILE [--json]".into());
     }
-    let (source, source_error) = crate::review_input(&args[0])?;
-    let (examples, example_error) = crate::review_input(&args[2])?;
+    let [(source, source_error), (examples, example_error)] =
+        crate::review_pair(&args[0], &args[2])?;
     let result = match (source_error, example_error) {
         (Some(d), _) => Err(Located::from(d)),
         (_, Some(d)) => Err(Located::example(d)),
