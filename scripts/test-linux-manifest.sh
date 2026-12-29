@@ -179,5 +179,17 @@ mv "$work/unions.gilt" "$root/"
 printf '#!/bin/sh\necho "gilt 999.0.0"\n' > "$root/gilt"
 reject "gilt: sha256"
 cp "$archive" "$candidate"
+reject_write "readelf: Error:"
+gcc -x c -o "$root/gilt" - <<'C'
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
+    if (argc != 2 || strcmp(argv[1], "--version") != 0)
+        return 1;
+    puts("gilt 999.0.0");
+    return 0;
+}
+C
 reject_write "gilt --version: expected gilt "
 grep -F "got gilt 999.0.0" "$work/error"
