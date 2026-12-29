@@ -88,6 +88,7 @@ pub(super) struct Tasks {
     pub(super) records: BTreeMap<String, BTreeMap<String, String>>,
     variants: BTreeMap<String, (String, String)>,
     payloads: BTreeMap<String, Payload>,
+    pub(super) live_payloads: BTreeSet<String>,
     building: Vec<SharedInput>,
     depth: Option<usize>,
     base: usize,
@@ -163,12 +164,17 @@ impl Parser<'_> {
         Ok(())
     }
 
+    pub(super) fn check_drain(&mut self, base: usize, token: usize) -> Parsed<()> {
+        if self.tasks.pending.range(base..).next().is_some() {
+            self.suspend(token)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn finish_scope(&mut self, code: &mut String) -> Parsed<()> {
         if self.tasks.depth == Some(self.depth) {
-            if self.tasks.pending.range(self.tasks.base..).next().is_some() {
-                self.suspend(self.i - 1)?;
-                self.tasks.pending.split_off(&self.tasks.base);
-            }
+            self.check_drain(self.tasks.base, self.i - 1)?;
+            self.tasks.pending.split_off(&self.tasks.base);
             code.push_str("drain_tasks();\n");
         }
         Ok(())
@@ -193,10 +199,9 @@ impl Parser<'_> {
     fn task_readers(&self) -> impl Iterator<Item = &SharedInput> {
         let stored = self
             .tasks
-            .payloads
+            .live_payloads
             .iter()
-            .filter(|(name, _)| !self.moved.contains_key(*name))
-            .flat_map(|(_, payload)| &payload.kinds)
+            .flat_map(|name| &self.tasks.payloads[name].kinds)
             .filter_map(|kind| match kind {
                 Kind::Shared(input) => Some(input),
                 _ => None,
@@ -348,6 +353,9 @@ impl Parser<'_> {
     fn task_pattern(&mut self, names: &mut BTreeSet<String>) -> Parsed<Pattern<String>> {
         self.enter()?;
         let name = self.task_name()?;
+        if matches!(name.as_str(), "move" | "share") && self.tokens[self.i + 1].text == "(" {
+            return Err(self.error("transfer operations cannot be variant patterns"));
+        }
         self.i += 1;
         let pattern = if self.eat("{") {
             let mut fields = BTreeMap::new();
@@ -451,6 +459,7 @@ impl Parser<'_> {
             }
             code.push_str(&format!("release_input(&payload_{name});"));
             self.moved.remove(name);
+            self.tasks.live_payloads.remove(name);
             false
         });
     }
@@ -466,6 +475,7 @@ impl Parser<'_> {
         self.expect(";")?;
         self.tasks.building.clear();
         self.vars.insert(name.clone(), 0);
+        self.tasks.live_payloads.insert(name.clone());
         self.tasks.payloads.insert(
             name.clone(),
             Payload {
@@ -574,6 +584,7 @@ impl Parser<'_> {
                 return Err(self.error(&format!("task value `{source}` moved at byte {site}")));
             }
             self.moved.insert(source.clone(), self.tokens[self.i].start);
+            self.tasks.live_payloads.remove(&source);
             self.i += 1;
             self.expect(")")?;
             let payload = &self.tasks.payloads[&source];

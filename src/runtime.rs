@@ -785,6 +785,7 @@ impl Parser<'_> {
         self.enter_loop(at);
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
         let body = self.block()?;
         if self.reachable
@@ -800,6 +801,7 @@ impl Parser<'_> {
             ));
         }
         self.moved = moved;
+        self.tasks.live_payloads = live_payloads;
         for (name, view) in &mut self.views {
             if !self.reachable {
                 view.clone_from(&entry[name]);
@@ -828,6 +830,7 @@ impl Parser<'_> {
     ) -> Parsed<(Block, Option<Block>)> {
         let entry = self.views.clone();
         let moved = self.moved.clone();
+        let live_payloads = self.tasks.live_payloads.clone();
         let outer_branch = self.branch.replace(at);
         let reachable = self.reachable;
         if let Some(Binding::Buffer(name)) = binding {
@@ -849,6 +852,7 @@ impl Parser<'_> {
         let then_reachable = std::mem::replace(&mut self.reachable, reachable);
         let then_views = std::mem::replace(&mut self.views, entry);
         let then_moved = std::mem::replace(&mut self.moved, moved);
+        let then_live = std::mem::replace(&mut self.tasks.live_payloads, live_payloads);
         let no = if self.eat("else") {
             Some(self.block()?)
         } else {
@@ -856,9 +860,11 @@ impl Parser<'_> {
         };
         if !self.reachable {
             self.moved.clear();
+            self.tasks.live_payloads.clear();
         }
         if then_reachable {
             self.moved.extend(then_moved);
+            self.tasks.live_payloads.extend(then_live);
         }
         for (name, view) in &mut self.views {
             let other = &then_views[name];
@@ -1059,6 +1065,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             if self.captured.is_some() {
                 return Err(self.error("cannot return from parallel files"));
             }
+            self.check_drain(0, self.i)?;
             self.i += 2;
             self.reachable = false;
             for origin in self.views.values_mut().flat_map(|v| &mut v.origins) {

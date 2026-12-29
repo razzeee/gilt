@@ -84,6 +84,8 @@ fn task_patterns_check_declared_constructors_fields_and_bindings() {
         ("Send(Pair { a: x, b: y, c: z })", "move(job)"),
         ("Job { a: x }", "Job { a: 1 }"),
         ("Pair(x)", "Pair(1)"),
+        ("move(x)", "move(1)"),
+        ("share(x)", "share(1)"),
     ] {
         let source = format!(
             "program {{
@@ -125,6 +127,73 @@ fn stored_shared_reborrow_cannot_keep_an_exclusive_slice_live_across_join() {
         &format!("byte {}", source.find("tail)").unwrap()),
     ] {
         assert!(err.message.contains(detail), "{err:?}");
+    }
+}
+
+#[test]
+fn return_before_cancellation_checks_pending_reborrows() {
+    let source = "program {
+        bytes packet[1];
+        slice window = packet[0,1] {
+            slice shared tail = window[0,1] {
+                scope {
+                    spawn reader(Read(data) = Read(share(tail))) { return data[0]; }
+                    if arg(1) { return; }
+                    cancel(reader);
+                }
+            }
+        }
+    }";
+    let err = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(err.start, source.find("return;").unwrap());
+    assert_eq!(&source[err.start..err.end], "return");
+    for detail in [
+        "packet",
+        "window",
+        "tail",
+        &format!("byte {}", source.find("slice window").unwrap()),
+        &format!("byte {}", source.find("tail)").unwrap()),
+    ] {
+        assert!(err.message.contains(detail), "{err:?}");
+    }
+    gilt::runtime::emit(&source.replace("if arg(1) { return; }", "")).unwrap();
+}
+
+#[test]
+fn a_payload_retained_on_any_reachable_path_keeps_its_reader() {
+    let source = |branch: &str, action: &str| {
+        format!(
+            "program {{
+            enum Job {{ Read(shared) }}
+            bytes packet[1];
+            let job = Read(share(packet));
+            {branch}
+            {action}
+        }}"
+        )
+    };
+    let take = "let consumed = move(job);";
+    let write = "packet[0] = 1;";
+    for branch in [
+        format!("if arg(1) {{ {take} }}"),
+        format!("if arg(1) {{}} else {{ {take} }}"),
+        format!("while arg(1) {{ {take} return; }}"),
+    ] {
+        let program = source(&branch, write);
+        let err = gilt::runtime::emit(&program).unwrap_err();
+        assert_eq!(err.start, program.find(write).unwrap());
+        let capture = program.find("packet)").unwrap();
+        assert!(
+            err.message.contains(&format!("`packet` at byte {capture}")),
+            "{err:?}"
+        );
+    }
+    let program = source(&format!("if arg(1) {{ {take} }}"), "let again = move(job);");
+    let err = gilt::runtime::emit(&program).unwrap_err();
+    assert!(err.message.contains("`job` moved"), "{err:?}");
+    for other in [take, "return;"] {
+        let branch = format!("if arg(1) {{ {take} }} else {{ {other} }}");
+        gilt::runtime::emit(&source(&branch, write)).unwrap();
     }
 }
 
@@ -194,7 +263,9 @@ fn multiple_moved_inputs_are_released_on_cancel_failure_and_drain() {
                     spawn h(Pair {{ a: x, b: y }} = move(pair)) {{ {child} return x[0]; }}
                     {action}
                 }}
-                buffer reused[3,3] {{}} else {{ assert(0); }}
+                buffer reused[3,3] {{
+                    buffer extra[1,1] {{ assert(0); }} else {{}}
+                }} else {{ assert(0); }}
             }} else {{ assert(0); }} }} else {{ assert(0); }}"
         ));
         assert_eq!(result.stdout, output);
