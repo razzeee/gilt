@@ -369,6 +369,7 @@ static void request_get_stop(Task *task);
 static void finish_get(Task *task);
 static void drain_get(Task *task);
 static int get_ready(Task *task);
+static void check_get_failures(void);
 #endif
 typedef struct TaskScope {
     struct TaskScope *parent;
@@ -609,6 +610,9 @@ static void run_pool(Channel *receiving) {
     for(size_t i=task_scope->base;i<task_count;i++)
         if(tasks[i].state==PENDING && (!receiving || tasks[i].channel==receiving)) pending++;
     if(pending<2) return;
+#ifdef GILT_STREAM_HTTP
+    if(receiving) check_get_failures();
+#endif
     TaskPool batch={.lock=PTHREAD_MUTEX_INITIALIZER,.scope=task_scope,
                     .slots=tasks,.next=task_scope->base,.end=task_count,.receiving=receiving};
     pthread_t workers[(GILT_TASK_WORKERS)-1];
@@ -808,6 +812,9 @@ static void cancel_task(size_t slot) {
 }
 static void run_task(size_t slot) {
     Task *task=&tasks[slot];
+#ifdef GILT_STREAM_HTTP
+    if(task->state==PENDING) check_get_failures();
+#endif
 #if (GILT_TASK_WORKERS)>1
     if(task->state==PENDING) run_pool(NULL);
 #endif

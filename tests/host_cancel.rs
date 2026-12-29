@@ -27,9 +27,15 @@ const PROGRAM: &str = "program {
 
 #[test]
 fn unobserved_get_errors_cancel_pending_work() {
-    for (connect, reason, outcome) in [
-        (0, "HTTP request timed out", "expired"),
-        (500, "HTTP request failed", "failed"),
+    for (connect, reason, outcome, join) in [
+        (0, "HTTP request timed out", "expired", ""),
+        (500, "HTTP request failed", "failed", ""),
+        (
+            500,
+            "HTTP request failed",
+            "failed",
+            "let value=join(other);",
+        ),
     ] {
         let source = format!(
             "program {{
@@ -39,6 +45,8 @@ fn unobserved_get_errors_cancel_pending_work() {
                 scope {{
                     http.get h(1,move(data),1,256,{connect},end);
                     spawn other(x=1) {{ assert(0); return x; }}
+                    spawn pending(x=2) {{ return x; }}
+                    {join}
                 }}
             }} else {{ assert(0); }}
         }}"
@@ -46,28 +54,37 @@ fn unobserved_get_errors_cancel_pending_work() {
         let dir = tempfile::tempdir().unwrap();
         let c = dir.path().join("app.c");
         let app = dir.path().join("app");
-        fs::write(&c, gilt::runtime::emit(&source).unwrap()).unwrap();
-        gilt::native::compile_runtime(&c, &app, &dir.path().join("log")).unwrap();
-        let result = Command::new(app).arg("invalid").output().unwrap();
-        assert_eq!(result.status.code(), Some(2));
-        assert_eq!(
-            String::from_utf8(result.stderr).unwrap(),
-            format!("gilt: {reason}\ntask 0: {outcome}\ntask 1: cancelled\n")
-        );
+        let emitted = gilt::runtime::emit(&source).unwrap();
+        for workers in [1, 2] {
+            fs::write(
+                &c,
+                format!("#define GILT_TASK_WORKERS {workers}\n{emitted}"),
+            )
+            .unwrap();
+            gilt::native::compile_runtime(&c, &app, &dir.path().join("log")).unwrap();
+            let result = Command::new(&app).arg("invalid").output().unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            assert_eq!(
+                String::from_utf8(result.stderr).unwrap(),
+                format!(
+                    "gilt: {reason}\ntask 0: {outcome}\ntask 1: cancelled\ntask 2: cancelled\n"
+                )
+            );
+        }
     }
 }
 
 #[test]
 fn ready_get_failure_precedes_a_later_sibling_failure() {
-    let dir = tempfile::tempdir().unwrap();
-    for (observe, reason, sibling) in [
-        ("", "HTTP request failed", "cancelled"),
-        (
-            "let status=join(h,out); assert(status==5);",
-            "assertion failed: assert(0)",
-            "failed",
-        ),
+    let handle = "let status=join(h,out); assert(status==5);";
+    let dispatch = "let value=join(other);";
+    for (observe, join, reason, sibling) in [
+        ("", "", "HTTP request failed", "cancelled"),
+        ("", dispatch, "HTTP request failed", "cancelled"),
+        (handle, "", "assertion failed: assert(0)", "failed"),
+        (handle, dispatch, "assertion failed: assert(0)", "failed"),
     ] {
+        let dir = tempfile::tempdir().unwrap();
         let source = format!(
             "program {{
             import std.v1.clock; import std.v1.http;
@@ -78,6 +95,7 @@ fn ready_get_failure_precedes_a_later_sibling_failure() {
                     let ready=poll(h); assert(ready==2);
                     {observe}
                     spawn other(x=1) {{ assert(0); return x; }}
+                    {join}
                 }}
             }} else {{ assert(0); }} }} else {{ assert(0); }}
         }}"

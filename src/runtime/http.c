@@ -115,6 +115,7 @@ typedef struct HostGet {
     U end;
     atomic_int cancelled,done;
     CURLcode code;
+    long status;
 #ifdef GILT_TASK_TRACE
     U payload,completion;
 #endif
@@ -175,7 +176,10 @@ static void perform_get(HostGet *get) {
         U ms=now<get->end?(get->end-now)/1000000:0;
         if(!ms) get->code=CURLE_OPERATION_TIMEDOUT;
         else if(ms<=LONG_MAX && !curl_easy_setopt(get->curl,CURLOPT_TIMEOUT_MS,(long)ms) &&
-                !atomic_load(&get->cancelled)) get->code=curl_easy_perform(get->curl);
+                !atomic_load(&get->cancelled)) {
+            get->code=curl_easy_perform(get->curl);
+            curl_easy_getinfo(get->curl,CURLINFO_RESPONSE_CODE,&get->status);
+        }
     }
 }
 static struct {
@@ -251,6 +255,15 @@ static void cancel_get(Task *task) {
         trace_event("cancelled",task_ids[task-tasks]);
     }
 }
+static U completed_get_result(HostGet *get) {
+#ifdef GILT_TASK_TRACE
+    if(http_script) return get->completion;
+#endif
+    if(get->code==CURLE_OPERATION_TIMEDOUT || !remaining_ns(get->end)) return GET_TIMEOUT;
+    if(get->request.result.t_size_limit) return GET_LIMIT;
+    if(get->code!=CURLE_OK || get->status<200 || get->status>=300) return GET_FAILED;
+    return GET_OK;
+}
 static void finish_get(Task *task) {
     HostGet *get=task->host;
 #ifdef GILT_TASK_TRACE
@@ -286,22 +299,14 @@ static void finish_get(Task *task) {
         while(get_pool.started)
             if(pthread_join(get_pool.workers[--get_pool.started],NULL)) _Exit(2);
     }
-    long status=0;
-    curl_easy_getinfo(get->curl,CURLINFO_RESPONSE_CODE,&status);
     curl_easy_cleanup(get->curl);
     curl_global_cleanup();
     release_io(get->cost);
     task->host=NULL;
     if(task->state!=RUNNING) return;
     check_deadline();
-    if(get->code==CURLE_OPERATION_TIMEDOUT || !remaining_ns(get->end))
-        task->result=GET_TIMEOUT;
-    else if(get->request.result.t_size_limit) task->result=GET_LIMIT;
-    else if(get->code!=CURLE_OK || status<200 || status>=300) task->result=GET_FAILED;
-    else {
-        task->inputs->len=get->request.result.t_count;
-        task->result=GET_OK;
-    }
+    task->result=completed_get_result(get);
+    if(task->result==GET_OK) task->inputs->len=get->request.result.t_count;
     get_outcome(task);
 }
 static int get_ready(Task *task) {
@@ -317,6 +322,15 @@ static void drain_get(Task *task) {
     if(task->state==EXPIRED) fail("HTTP request timed out");
     if(task->state==FAILED)
         fail(task->result==GET_LIMIT?"HTTP request limit exceeded":"HTTP request failed");
+}
+static void check_get_failures(void) {
+    for(size_t i=task_scope->base;i<task_count;i++) {
+        Task *task=&tasks[i];
+        if(!task->unjoined_get) continue;
+        if(task->state==FAILED || task->state==EXPIRED ||
+           (task->state==RUNNING && get_ready(task) && completed_get_result(task->host)!=GET_OK))
+            drain_get(task);
+    }
 }
 static U poll_get(size_t slot) {
     check_deadline();
