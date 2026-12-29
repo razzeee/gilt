@@ -5,6 +5,7 @@ python3 bootstrap/generate.py --from-c-seed --check
 GILT_REQUIRE_WASM=1 python3 -m unittest -v \
     scripts.test_bootstrap_cycle \
     scripts.test_self_host.SelfHost.test_fixed_point_and_runtime \
+    scripts.test_self_host.SelfHost.test_trial_stage_inputs \
     scripts.test_self_host.SelfHost.test_scanner_rules_without_compiler \
     scripts.test_self_host.SelfHost.test_direct_stage \
     scripts.test_self_host.SelfHost.test_driver_help_and_targets \

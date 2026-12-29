@@ -2821,6 +2821,56 @@ process.on('beforeExit', () => {
         self.assertIn("unsupported", failed.stderr)
         self.assertFalse(self.out.exists())
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_trial_stage_inputs(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from linux_manifest import BOOTSTRAP_FILES, digest
+            from release_hosts import check_stage_inputs
+
+        bootstrap = self.work / "bootstrap"
+        bootstrap.mkdir()
+        entries = {}
+        for name in BOOTSTRAP_FILES:
+            source = ROOT / "bootstrap" / name
+            if not source.exists():
+                source = ROOT / "src" / name
+            shutil.copyfile(source, bootstrap / name)
+            entries[f"bootstrap/{name}"] = {"sha256": digest(source)}
+
+        stage = shutil.copytree(self.root / "first", self.work / "stage")
+        self.assertEqual(check_stage_inputs(stage, bootstrap, entries),
+                         check_stage_inputs(self.tool.parent, bootstrap, entries))
+        for path in stage.iterdir():
+            if f"bootstrap/{path.name}" in entries:
+                with self.subTest(input=path.name):
+                    data = path.read_bytes()
+                    path.write_bytes(data + b"x")
+                    with self.assertRaisesRegex(ValueError, path.name):
+                        check_stage_inputs(stage, bootstrap, entries)
+                    path.write_bytes(data)
+
+        io = stage / "native_io.c"
+        original = io.read_bytes()
+        io.write_bytes(original.replace(b"longjmp(failure, 1)", b"longjmp(failure, 2)"))
+        with self.assertRaisesRegex(ValueError, "native_io.c"):
+            check_stage_inputs(stage, bootstrap, entries)
+        for name in ("native_io.c", "native_strings.h", "native_strings.c"):
+            part = bootstrap / name
+            data = part.read_bytes()
+            with self.subTest(name=name):
+                io.write_bytes(original.replace(data, data + b"x"))
+                with self.assertRaisesRegex(ValueError, "native_io.c"):
+                    check_stage_inputs(stage, bootstrap, entries)
+                part.write_bytes(data + b"x")
+                with self.assertRaisesRegex(ValueError, name):
+                    check_stage_inputs(stage, bootstrap, entries)
+                part.write_bytes(data)
+        io.write_bytes((bootstrap / "native_io.c").read_bytes())
+        with self.assertRaisesRegex(ValueError, "native_io.c"):
+            check_stage_inputs(stage, bootstrap, entries)
+
     def test_fixed_point_and_runtime(self):
         def contents(path):
             return {f.name: f.read_bytes() for f in path.iterdir()}

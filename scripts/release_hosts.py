@@ -130,6 +130,27 @@ def stage_files(stage):
     return files
 
 
+def check_stage_inputs(stage, bootstrap, entries):
+    def verified(name):
+        data = (bootstrap / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != entries[f"bootstrap/{name}"]["sha256"]:
+            raise ValueError(f"{name}: bootstrap input differs from signed manifest")
+        return data
+
+    io = (verified("native_io.c")
+          + b"#include <setjmp.h>\n"
+            b"static _Thread_local jmp_buf failure;\n"
+            b"static _Noreturn void trap(void) { longjmp(failure, 1); }\n"
+          + verified("native_strings.h") + verified("native_strings.c"))
+    expected = {name: entries[f"bootstrap/{name}"]["sha256"] for name in STAGE_INPUTS}
+    expected["native_io.c"] = hashlib.sha256(io).hexdigest()
+    original = stage_files(stage)
+    for filename, checksum in expected.items():
+        if original[filename] != checksum:
+            raise ValueError(f"{filename}: stage input differs from signed manifest")
+    return original
+
+
 def check_source_edit(stage, original, cwd, env, expected_digest):
     from trial_stages import installation_digest
 
@@ -247,10 +268,7 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
         output = invoke(*install, "--trial")
         if not output.endswith(os.fsencode(driver) + b"\n") or snapshot() != before:
             raise ValueError("unexpected published driver or changed installation")
-        original = stage_files(stage)
-        for filename in STAGE_INPUTS:
-            if original[filename] != metadata["entries"][f"bootstrap/{filename}"]["sha256"]:
-                raise ValueError(f"{filename}: stage input differs from signed manifest")
+        original = check_stage_inputs(stage, previous / "bootstrap", metadata["entries"])
         run[step] = "passed"
 
         step = "targets"

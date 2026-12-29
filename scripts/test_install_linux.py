@@ -268,6 +268,10 @@ for file in bootstrap/*; do
     case "$file" in bootstrap/gilt|bootstrap/native_strings.*) continue ;; esac
     cp "$file" "$2/"
 done
+echo '#include <setjmp.h>
+static _Thread_local jmp_buf failure;
+static _Noreturn void trap(void) { longjmp(failure, 1); }' >> "$2/native_io.c"
+cat bootstrap/native_strings.h bootstrap/native_strings.c >> "$2/native_io.c"
 gcc -DPREFIX="\\"${PWD%/*/*}\\"" -x c -o "$2/gilt-driver" - <<'EOF'
 #include <stdlib.h>
 #include <unistd.h>
