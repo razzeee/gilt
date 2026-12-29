@@ -271,7 +271,7 @@ one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
 The joined label starts with `x`. The slice skips it and keeps the next
 two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
-strings is unbounded. Compiled targets reject strings.
+strings is unbounded.
 
 Save this function as `clip.gilt` and run `gilt prove clip.gilt --json`.
 
@@ -288,6 +288,19 @@ For example, `"😀"` has four bytes but only one scalar. The verifier
 replays a failing input and reports the slice's source range. Proof does
 not guarantee host memory or the interpreter's allocation budget. Use
 `gilt samples` for comparisons of string contents.
+
+Review the baseline before building the JavaScript module:
+
+```sh
+gilt baseline clip.gilt --out clip.json
+cat clip.json
+gilt build clip.gilt --baseline clip.json --target web --out app
+node --input-type=module -e 'import {clip} from "./app/program.mjs"; console.log(clip("😀abc", 1n, 2n))'
+```
+
+This prints `ab`. The emoji occupies one scalar and two UTF-16 code units.
+Pass both the start and the count as `BigInt`. A lone surrogate in a
+JavaScript argument raises `TypeError`.
 
 ## Verify against a reviewed revision
 

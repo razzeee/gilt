@@ -128,6 +128,14 @@ fn expression(e: &Expr, checked: bool) -> String {
                 None => format!("({{{fields}}})"),
             }
         }
+        Kind::Field(input, field) if input.ty == Some(Type::String) => {
+            let measure = match field.name.as_str() {
+                "scalar_count" => "scalarCount",
+                "utf8_bytes" => "utf8Bytes",
+                _ => unreachable!(),
+            };
+            format!("{measure}({})", js(input))
+        }
         Kind::Field(input, field) => format!("({}).{}", js(input), field.name),
         Kind::Number(n) => format!("{n}n"),
         Kind::Bool(b) => b.to_string(),
@@ -162,7 +170,10 @@ fn expression(e: &Expr, checked: bool) -> String {
                 negated
             }
         }
-        Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
+        Kind::String(s) => serde_json::to_string(s).unwrap(),
+        Kind::Slice(input, start, count) => {
+            format!("scalarSlice({}, {}, {})", js(input), js(start), js(count))
+        }
         Kind::Convert(ty, _, a) => bounded(js(a), *ty),
         Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
             format!(
@@ -172,7 +183,11 @@ fn expression(e: &Expr, checked: bool) -> String {
                 js(b)
             )
         }
-        Kind::Binary(op, a, b) if checked && matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
+        Kind::Binary(op, a, b)
+            if checked
+                && e.ty != Some(Type::String)
+                && matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") =>
+        {
             bounded(format!("{} {op} {}", js(a), js(b)), e.ty.unwrap())
         }
         Kind::Binary(op, a, b) => format!(
@@ -206,6 +221,8 @@ fn domain(name: &str, ty: Type) -> String {
         )
     } else if ty == Type::Bool {
         format!("typeof {name} === 'boolean'")
+    } else if ty == Type::String {
+        format!("isScalarString({name})")
     } else {
         format!(
             "typeof {name} === 'bigint' && {name} >= {}n && {name} <= {}n",
@@ -221,11 +238,13 @@ pub fn emit(program: &Program) -> Result<String, Diagnostic> {
 }
 
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
-    program.reject_strings("JavaScript export")?;
     let js = |e: &Expr| expression(e, true);
     let _emit = crate::profile::span("web.emit");
     let mut out = String::new();
     values::helpers(program, &mut out);
+    if program.first_string.is_some() {
+        out.push_str(include_str!("web/string.js"));
+    }
     out.push_str("function arithmetic(x,min,max) { if (x < min || x > max) throw new RangeError('arithmetic overflow'); return x; }\n");
     for f in &program.functions {
         let params = f
@@ -385,32 +404,14 @@ fn string_binding(it: &mut ViewTokens<'_>, name: &str) -> Result<String, String>
     let (params, arity, strings, body) = match operation {
         "concat" => ("left, right", 2, "left, right", "return left + right;"),
         "equal" => ("left, right", 2, "left, right", "return left === right;"),
-        "length" => (
-            "text",
-            1,
-            "text",
-            r#"let count = 0;
-  for (const scalar of text) count++;
-  return BigInt(count);"#,
-        ),
+        "length" => ("text", 1, "text", "return scalarCount(text);"),
         "slice" => (
             "text, start, end",
             3,
             "text",
             r#"if (typeof start !== 'bigint' || typeof end !== 'bigint')
     throw new TypeError('expected bigint scalar indices');
-  if (start < 0n || end < start || end > text.length)
-    throw new RangeError('invalid scalar range');
-  const from = Number(start), to = Number(end);
-  let index = 0, offset = 0, first = 0;
-  for (const scalar of text) {
-    if (index === to) break;
-    offset += scalar.length;
-    index++;
-    if (index === from) first = offset;
-  }
-  if (index !== to) throw new RangeError('invalid scalar range');
-  return text.slice(first, offset);"#,
+  return scalarSlice(text, start, end - start);"#,
         ),
         _ => {
             return Err(format!("unknown string operation `{operation}`"));
@@ -700,7 +701,7 @@ fn declarations<'a>(
     if output.is_empty() {
         return Err("expected at least one view".into());
     }
-    if has_form || !string_exports.is_empty() {
+    if program.first_string.is_none() && (has_form || !string_exports.is_empty()) {
         output.push_str(include_str!("web/string.js"));
     }
     Ok(ViewModule {

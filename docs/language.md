@@ -378,8 +378,14 @@ same input agree on the byte offset at each scalar boundary. A join must
 fit in `u64` bytes. These checks do not guarantee that the host can allocate
 the result or that evaluation stays within its budget. If the input strings
 for a counterexample exceed 1 MiB in total, replay remains inconclusive.
-Use examples for string equality and inequality. Compiled targets, tagged
-payloads and recursive signatures do not support strings.
+Use examples for string equality and inequality. Tagged payloads and
+recursive signatures do not support strings.
+
+`gilt build --target web` accepts and returns JavaScript strings. A lone
+surrogate raises `TypeError`. Zeroes and combining marks survive unchanged.
+Pass `u64` slice arguments as `BigInt`. The second argument to `s.slice`
+is a scalar count. The browser `string part = slice;` binding takes an
+exclusive scalar end index instead.
 
 Expressions include decimal integer literals, booleans, variables, parentheses,
 `!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,
