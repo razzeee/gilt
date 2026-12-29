@@ -32,6 +32,7 @@ mod composite;
 pub mod induction;
 pub mod obligation;
 pub mod quality;
+mod strings;
 
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,7 @@ struct Term {
     safe: String,
 }
 
+#[derive(Clone)]
 struct Encoder<'a> {
     program: &'a Program,
     induction: Option<&'a str>,
@@ -51,6 +53,7 @@ struct Encoder<'a> {
     mode: ProofMode,
     assumptions: Vec<String>,
     callees: BTreeSet<String>,
+    strings: strings::Labels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -133,8 +136,20 @@ impl Encoder<'_> {
         }
         let result = match &expr.kind {
             Kind::Record(record) => self.record(record, env, spec)?,
-            Kind::String(_) | Kind::Slice(..) => {
-                return Err("symbolic verification does not support `string`".into());
+            Kind::String(text) => return self.literal(text),
+            Kind::Slice(input, start, count) => {
+                let input = self.term(input, env, spec)?;
+                let start = self.term(start, env, spec)?;
+                let count = self.term(count, env, spec)?;
+                return self.slice(input, start, count);
+            }
+            Kind::Field(input, field) if input.ty == Some(Type::String) => {
+                let mut term = self.term(input, env, spec)?;
+                let bytes = self.bytes(&term.value)?;
+                if field.name == "utf8_bytes" {
+                    term.value = bytes;
+                }
+                term
             }
             Kind::Field(input, field) => {
                 let mut term = self.term(input, env, spec)?;
@@ -188,14 +203,23 @@ impl Encoder<'_> {
                 let c = self.term(c, env, spec)?;
                 let a = self.term(a, env, spec)?;
                 let b = self.term(b, env, spec)?;
+                if expr.ty == Some(Type::String) {
+                    return self.choice(c, a, b);
+                }
                 Term {
                     value: format!("(ite {} {} {})", c.value, a.value, b.value),
                     safe: and([c.safe, format!("(ite {} {} {})", c.value, a.safe, b.safe)]),
                 }
             }
             Kind::Binary(op, a, b) => {
+                if a.ty == Some(Type::String) && op != "+" {
+                    return Err(strings::CONTENT.into());
+                }
                 let a = self.term(a, env, spec)?;
                 let b = self.term(b, env, spec)?;
+                if expr.ty == Some(Type::String) {
+                    return self.join(a, b);
+                }
                 let mut safe = vec![a.safe.clone()];
                 safe.push(match op.as_str() {
                     "&&" => format!("(=> {} {})", a.value, b.safe),
@@ -272,7 +296,13 @@ impl Encoder<'_> {
                     } else {
                         format!("({symbol} {})", names.join(" "))
                     };
-                    let value = self.bind(application, function.returns == Type::Bool);
+                    let value = if function.returns == Type::String
+                        || function.params.iter().any(|(_, ty)| *ty == Type::String)
+                    {
+                        self.abstract_result(function.returns)
+                    } else {
+                        self.bind(application, function.returns == Type::Bool)
+                    };
                     let guard = self.bind(and(safety), true);
                     arguments.insert("result".into(), value.clone());
                     let post = self.contracts(&function.ensures, &arguments)?;
@@ -297,6 +327,10 @@ impl Encoder<'_> {
                 }
             }
         };
+        if expr.ty == Some(Type::String) {
+            self.bytes(&result.value)?;
+            return Ok(result);
+        }
         Ok(Term {
             value: self.bind(result.value, expr.ty == Some(Type::Bool)),
             safe: self.bind(result.safe, true),
@@ -577,12 +611,29 @@ fn model(
     query: &str,
     params: &[(String, Type)],
 ) -> Result<(Env, String), String> {
+    model_with_labels(program, solver, query, params, &[])
+}
+
+fn model_with_labels(
+    program: &Program,
+    solver: &Solver,
+    query: &str,
+    params: &[(String, Type)],
+    points: &[usize],
+) -> Result<(Env, String), String> {
     if params.is_empty() {
         return Ok((Env::new(), query.into()));
     }
-    let names = (0..params.len())
-        .map(|i| format!("p{i}"))
-        .collect::<Vec<_>>();
+    let mut names = Vec::new();
+    for (i, (_, ty)) in params.iter().enumerate() {
+        names.push(format!("p{i}"));
+        if *ty == Type::String {
+            names.push(format!("p{i}_bytes"));
+            for j in 0..*points.get(i).ok_or("missing string model layout")? {
+                names.extend([format!("p{i}_x{j}"), format!("p{i}_y{j}")]);
+            }
+        }
+    }
     let query = format!("{query}(get-value ({}))\n", names.join(" "));
     let output = process_parts(solver, &["-in", "-smt2"], &[&query])?;
     Ok((decode_model(program, &output, params)?, query))
@@ -591,17 +642,21 @@ fn model(
 fn decode_model(program: &Program, output: &str, params: &[(String, Type)]) -> Result<Env, String> {
     let mut tokens = output
         .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        .peekable();
     if tokens.next() != Some("sat") {
         return Err("invalid counterexample model".into());
     }
     let mut env = Env::new();
+    let mut replay_bytes = 1 << 20;
     for (i, (name, ty)) in params.iter().enumerate() {
         if tokens.next().ok_or("missing model variable")? != format!("p{i}") {
             return Err("unexpected model variable".into());
         }
         let raw = tokens.next().ok_or("missing model value")?;
-        let value = if *ty == Type::Bool {
+        let value = if *ty == Type::String {
+            Value::String(strings::witness(i, raw, &mut tokens, &mut replay_bytes)?)
+        } else if *ty == Type::Bool {
             Value::Bool(match raw {
                 "true" => true,
                 "false" => false,
@@ -640,6 +695,15 @@ fn queries(
     function: &Function,
     mode: ProofMode,
 ) -> Result<(String, String, usize), String> {
+    encode_queries(program, function, mode, &mut Vec::new())
+}
+
+fn encode_queries(
+    program: &Program,
+    function: &Function,
+    mode: ProofMode,
+    points: &mut Vec<usize>,
+) -> Result<(String, String, usize), String> {
     let _encode = profile::span("proof.encode");
     let mut encoder = Encoder {
         program,
@@ -650,6 +714,7 @@ fn queries(
         mode,
         assumptions: Vec::new(),
         callees: BTreeSet::new(),
+        strings: Default::default(),
     };
     let mut env = BTreeMap::new();
     let mut declarations = String::new();
@@ -660,22 +725,18 @@ fn queries(
             "(declare-const {symbol} {})\n",
             if *ty == Type::Bool { "Bool" } else { "Int" }
         ));
-        domains.push(encoder.bounds(&symbol, *ty)?);
+        if *ty == Type::String {
+            encoder.label_input(&symbol);
+        } else {
+            domains.push(encoder.bounds(&symbol, *ty)?);
+        }
         env.insert(name.clone(), symbol);
     }
     // Non-vacuity must refer to actual implementations, not existential abstract results.
     // Compile only preconditions here, avoiding expansion of the function's entire body.
     let concrete_reachability = if mode == ProofMode::Modular {
-        let mut concrete = Encoder {
-            program,
-            induction: None,
-            definitions: Vec::new(),
-            result_sort: None,
-            nodes: 0,
-            mode: ProofMode::Inline,
-            assumptions: Vec::new(),
-            callees: BTreeSet::new(),
-        };
+        let mut concrete = encoder.clone();
+        concrete.mode = ProofMode::Inline;
         let pre = concrete.contracts(&function.requires, &env)?;
         if !concrete.callees.is_empty() {
             return Err("preconditions cannot depend on a recursive function".into());
@@ -703,6 +764,11 @@ fn queries(
     let body = encoder.term(&function.body, &env, false)?;
     env.insert("result".into(), body.value);
     let post = encoder.contracts(&function.ensures, &env)?;
+    if function.params.iter().any(|(_, ty)| *ty == Type::String) {
+        *points = (0..function.params.len())
+            .map(|i| encoder.strings.point_count(i))
+            .collect();
+    }
     for name in encoder.callees {
         let f = program.functions.iter().find(|f| f.name == name).unwrap();
         let sort = |t: Type| if t == Type::Bool { "Bool" } else { "Int" };
@@ -929,7 +995,6 @@ fn prove_cached(
     };
     if let Err(e) = engine::typecheck(&mut program)
         .and_then(|_| program.require_non_generic_functions("symbolic verification"))
-        .and_then(|_| program.reject_strings("symbolic verification"))
     {
         run.fail(e);
         return run;
@@ -950,6 +1015,13 @@ fn prove_cached(
     {
         run.fail(e);
         return run;
+    }
+    if program.first_string.is_some() {
+        if let Err(error) = strings::check_content(&program) {
+            run.fail(error);
+            return run;
+        }
+        run.report.trust.push("string proofs check lengths and bounds; host memory and evaluation budgets are not guaranteed");
     }
     if program.functions.is_empty() {
         run.fail(Diagnostic::new(
@@ -1043,7 +1115,8 @@ fn prove_cached(
             continue;
         }
         let outcome = (|| -> Result<(), String> {
-            let (reach, failure, shared) = queries(&program, function, mode)?;
+            let mut points = Vec::new();
+            let (reach, failure, shared) = encode_queries(&program, function, mode, &mut points)?;
             let mut solve = || solve_pair(solver, &reach, &failure, shared, cache, &mut run.report);
             let answers = if let Some(store) = &persistent {
                 store
@@ -1065,7 +1138,8 @@ fn prove_cached(
             (result.non_vacuity, result.counterexample_query) = answers?;
             if result.counterexample_query == "sat" {
                 let concrete_failure = if mode == ProofMode::Modular {
-                    let (_, concrete, _) = queries(&program, function, ProofMode::Inline)?;
+                    let (_, concrete, _) =
+                        encode_queries(&program, function, ProofMode::Inline, &mut points)?;
                     let key = format!("{}.concrete-violation.smt2", function.name);
                     run.queries.insert(key.clone(), concrete);
                     let answer = cached_solve(solver, &run.queries[&key], cache, &mut run.report)?;
@@ -1089,11 +1163,12 @@ fn prove_cached(
                 }
                 let (inputs, query) = {
                     let _model = profile::span("proof.model");
-                    model(
+                    model_with_labels(
                         &program,
                         solver,
                         &run.queries[&concrete_failure],
                         &function.params,
+                        &points,
                     )?
                 };
                 run.queries
@@ -1108,7 +1183,7 @@ fn prove_cached(
                     }
                     return Err("solver counterexample did not reproduce in the interpreter".into());
                 };
-                if failure.code == "execution-limit" {
+                if matches!(failure.code.as_str(), "execution-limit" | "allocation") {
                     return Err(failure.message);
                 }
                 run.counterexample_owners
