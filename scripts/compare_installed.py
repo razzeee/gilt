@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 import installed_coverage
+import installed_workflows
 
 
 REVISION = "3ba8704bca6c9e6160d8b2c20406d68f8b2422aa"
@@ -140,7 +141,7 @@ STANDALONE = {
     "wasm module c": (), "all (native web wasm)": (), "all --emit exe (native)": (),
     "all --emit module (web wasm)": (),
     "reject --recheck without --modular": (),
-    "check FILE (arithmetic budget exhausted)": (), "check FILE (unsupported i8)": (),
+    "check FILE (arithmetic budget exhausted)": (), "check FILE (i8 and invalid i7)": (),
     "missing tool": (), "interrupted publication": (),
     "reject invalid arguments": (), "reject repeated option": (),
     "reject unknown command": (), "reject runtime without output": (),
@@ -274,7 +275,7 @@ def matches(result, command, expected_exit, expected_json):
         return False
 
 
-def audit(cases):
+def audit(cases, workflows=None):
     scope = inventory()
     tasks = installed_coverage.follow_up()
     for group in scope.keys() | tasks.keys():
@@ -297,6 +298,15 @@ def audit(cases):
                          for tool in ("production", "installed"))
             scope["production"][entry] = "passing" if passed else "failing"
             tests[entry] = {"case": command, "ticket": ticket}
+    reviewed = installed_workflows.reviewed()
+    for entry, observations in (workflows or {}).items():
+        group, steps = reviewed[entry]
+        if entry not in scope[group] or entry in tests:
+            raise ValueError(f"review workflow: {entry}")
+        passed = all(installed_workflows.matches(observations.get(tool, []), steps)
+                     for tool in installed_workflows.tools(group))
+        scope[group][entry] = "passing" if passed else "failing"
+        tests[entry] = {"commands": [step.command for step in steps], "ticket": "32"}
     checks = {}
     for group, rows in tasks.items():
         for entry, task in rows.items():
@@ -344,7 +354,7 @@ def observe(tool, command, expected_exit, expected_json):
 def exit_status(report, required):
     if required:
         return int(bool(report["blocking"][required]))
-    return int(any(case["status"] == "failing" for case in report["cases"].values()))
+    return int(any("failing" in rows.values() for rows in report["inventory"].values()))
 
 
 def main():
@@ -354,6 +364,7 @@ def main():
     parser.add_argument("--sha256", required=True, help="trusted production binary digest")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--require", choices=("shell_retirement", "default_promotion"))
+    parser.add_argument("--workflows", action="store_true", help="run reviewed installed workflows")
     args = parser.parse_args()
     production = args.production.resolve()
     installed = args.installed.resolve()
@@ -368,8 +379,16 @@ def main():
         passed = reference["matches"] and stage["matches"]
         cases[command] = {"status": "passing" if passed else "failing",
                           "production": reference, "installed": stage}
+    workflows = {}
+    if args.workflows or args.require:
+        binaries = {"production": production, "installed": installed}
+        for entry, (group, steps) in installed_workflows.reviewed().items():
+            if group == "standalone" and args.require == "default_promotion":
+                continue
+            workflows[entry] = {tool: installed_workflows.observe(binaries[tool], steps)
+                                for tool in installed_workflows.tools(group)}
     report = {"production_revision": REVISION, "production_sha256": digest,
-              "input": SOURCE, "cases": cases, **audit(cases)}
+              "input": SOURCE, "cases": cases, "workflows": workflows, **audit(cases, workflows)}
     with args.out.open("x") as output:
         json.dump(report, output, indent=2)
         output.write("\n")

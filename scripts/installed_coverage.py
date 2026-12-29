@@ -8,7 +8,7 @@ FILE_CHECKS = {
     "check --json FILE": "With a broken sibling test, select src/main.gilt. Require only its passing types phase.",
     "check FILE --json (project)": "Select the same src/main.gilt with a broken sibling test. Require exhaustive-verification evidence and exit 0.",
     "check FILE (arithmetic budget exhausted)": "Set GILT_ARITHMETIC_WORDS=1 for byte identity ensuring result+1>x. Require exit 2, empty stdout and an incomplete check diagnostic.",
-    "check FILE (unsupported i8)": "Check fn f(x:i8)->i8 {x}. Require exit 2, empty stdout and an invalid parameter type at bytes 7..9.",
+    "check FILE (i8 and invalid i7)": "Verify signed identity on all 256 i8 inputs. Separately reject i7 with exit 2, empty stdout and an invalid parameter type at bytes 7..9.",
     "unsupported exhaustive domain": "Check Option<u8> identity. Require unsupported-domain and inconclusive status with zero admitted inputs.",
     "build --source FILE --json (missing solver)": "Build src/main.gilt with GILT_Z3=missing-z3. Require exit 3, incomplete JSON status and no output directory.",
 }
@@ -430,7 +430,7 @@ def follow_up():
                  "--emit KIND", "--backend BACKEND", "--out DIR"):
         standalone["build --source FILE " + flag] = "build"
     for entry in FILE_CHECKS:
-        if entry.startswith(("check FILE (arithmetic", "build --source")) or entry.endswith("(unsupported i8)"):
+        if entry.startswith(("check FILE (arithmetic", "build --source", "check FILE (i8 ")):
             standalone[entry] = entry
         elif entry == "unsupported exhaustive domain":
             rejected[entry] = entry

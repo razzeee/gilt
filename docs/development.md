@@ -212,7 +212,7 @@ Point `STAGE` at a relocated installation and `GILT_REFERENCE` at the
 production binary. Use Python 3.11 or later and a new report path.
 
 ```sh
-python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt" \
+python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt-driver" \
   --sha256 "$PRODUCTION_SHA256" --out comparison.json
 ```
 
@@ -235,7 +235,14 @@ installed `gilt --help`. Review changes to the pinned revision and expected
 results independently. Any failing or untested production requirement
 blocks a default switch.
 
-To check the inventory for a decision, add `--require shell_retirement`
+Add `--workflows` to check project selection, retry state and output formats.
+The comparison runs each command separately against both compilers. It
+also checks installed-only behavior such as signed byte enumeration,
+invalid arguments and interruption during web startup after a native
+build. These checks need GCC and Z3. Set `CC` and `GILT_Z3` to select them.
+Run the comparison separately for each relocated installation.
+
+To run the workflows for a decision, add `--require shell_retirement`
 or `--require default_promotion` to the comparison command. Exit 1 means
 that a required case failed or remains untested. `blocking` lists those
 cases for both decisions. Shell retirement covers the shared commands

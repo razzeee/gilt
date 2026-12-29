@@ -175,8 +175,52 @@ class Coverage(unittest.TestCase):
                           "check FILE --json (domains)", "check FILE --json (project)"):
                 self.assertEqual(gate["production"][entry], "untested")
             self.assertEqual(gate["rejections"]["unsupported exhaustive domain"], "untested")
-        for entry in ("check FILE (arithmetic budget exhausted)", "check FILE (unsupported i8)"):
+        for entry in ("check FILE (arithmetic budget exhausted)", "check FILE (i8 and invalid i7)"):
             self.assertEqual(report["blocking"]["shell_retirement"]["standalone"][entry], "untested")
+
+    def test_signed_identity_requires_both_observations(self):
+        entry = "check FILE (i8 and invalid i7)"
+        rows = [
+            {"argv": ["gilt", "check", "signed.gilt"], "exit": 0, "stderr": "",
+             "stdout": "f: verified (256 admitted inputs / 256 total)\npassed; 0 tests passed\n"},
+            {"argv": ["gilt", "check", "invalid.gilt"], "exit": 2, "stdout": "",
+             "stderr": "gilt: invalid.gilt: invalid parameter type at bytes 7..9: i7\n"},
+        ]
+        for observations, status in [(rows, "passing"), (rows[:1], "failing"),
+                                     ([rows[0] | {"stdout": ""}, rows[1]], "failing"),
+                                     ([rows[0], rows[1] | {"exit": 0}], "failing")]:
+            report = comparison.audit({}, {entry: {"installed": observations}})
+            self.assertEqual(report["inventory"]["standalone"][entry], status)
+            self.assertNotIn("standalone", report["blocking"]["default_promotion"])
+
+    def test_interruption_needs_signal_and_unchanged_files(self):
+        entry = "interrupted publication"
+        row = {"argv": ["gilt", "build", "identity.gilt", "--baseline", "trusted.gilt",
+                        "--target", "native", "--target", "web", "--out", "app"],
+               "exit": -15, "stdout": "", "stderr": "", "unchanged": True, "web_started": True}
+        for change in ({}, {"exit": 2}, {"unchanged": False}, {"web_started": False}):
+            report = comparison.audit({}, {entry: {"installed": [row | change]}})
+            self.assertEqual(report["inventory"]["standalone"][entry], "failing" if change else "passing")
+
+    def test_selected_stream_needs_both_compilers_and_unchanged_retry_state(self):
+        entry = "test [PATH] --exact ID --list --show-output --jsonl"
+        args = "test . --exact tests/a.gilt::one --list --show-output --jsonl".split()
+        events = [
+            {"event": "result", "schema_version": 2, "result": {
+                "status": "listed", "phase": "test", "id": "tests/a.gilt::one"}},
+            {"event": "result", "schema_version": 2, "result": {
+                "status": "counted", "phase": "selection", "id": "test", "selected": 1,
+                "filtered": 1, "detail": "1 selected, 1 filtered out"}},
+            {"event": "summary", "schema_version": 2, "command": "test", "exit": 0,
+             "status": "passed", "rerun": ["gilt", *args]},
+        ]
+        row = {"argv": ["gilt", *args], "exit": 0, "stdout": "\n".join(map(json.dumps, events)),
+               "stderr": "", "retry": None}
+        for installed in ([row], [], [row | {"retry": []}], [row | {"stdout": json.dumps(events)}]):
+            report = comparison.audit({}, {entry: {"production": [row], "installed": installed}})
+            for gaps in report["blocking"].values():
+                self.assertEqual(entry in gaps["production"], installed != [row])
+                self.assertEqual(gaps["production"][entry.removesuffix(" --jsonl")], "untested")
 
     def test_driver_workflows_require_separate_evidence(self):
         report = comparison.audit({})

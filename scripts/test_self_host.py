@@ -1430,6 +1430,29 @@ fn check(x:u64)->u64
         self.assertEqual([(a["target"], a["backend"]) for a in report["artifacts"]],
                          [("native", "direct")])
 
+    def test_driver_interrupt_after_native_startup(self):
+        driver = self.tool.with_name("gilt-driver")
+        previous = self.work / "previous"
+        previous.mkdir()
+        (previous / "program").write_bytes(b"previous")
+        self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}\n")
+        self.trusted.write_bytes(self.source.read_bytes())
+        node = self.work / "node"
+        node.write_text(f"""#!{sys.executable}
+import os, signal, sys
+if "identity" in sys.stdin.read():
+    os.kill(os.getppid(), signal.SIGTERM)
+""")
+        node.chmod(0o700)
+        env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}", TMPDIR=str(self.work))
+        before = {p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}
+        result = run(driver, "build", self.source, "--baseline", self.trusted, *NATIVE_WEB,
+                     "--out", self.out, cwd=self.work, env=env)
+        self.assertEqual(result.returncode, -signal.SIGTERM, result)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.work.glob(".gilt.*")))
+        self.assertEqual({p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}, before)
+
     def test_repeated_targets_and_atomic_publication(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         self.trusted.write_bytes(self.source.read_bytes())
@@ -5109,6 +5132,20 @@ test maximum {echo(65535)==65535}
                 ("y-1", {"y": 0}, "this expression evaluates to -1, but `u8` can only hold values from 0 to 255"),
                 ("1/z", {"z": 0}, "the divisor in `1 / 0` is zero"),
             ]])
+
+    def test_exhaustive_signed_identity(self):
+        driver = self.tool.with_name("gilt-driver")
+        for start in range(-128, 128, 32):
+            values = range(start, start + 32)
+            self.source.write_text("fn identity(x:i8)->i8 ensures result==x; {x}\n" + "".join(
+                f"fn except{i+128}(x:i8)->i8 ensures result!={i}; {{x}}\n" for i in values))
+            result = run(driver, "check", self.source, "--json", cwd=self.work, env={"PATH": ""})
+            self.assertEqual((result.returncode, result.stderr), (1, ""))
+            report = json.loads(result.stdout)
+            self.assertEqual(report["functions"][0], {"name": "identity", "status": "verified",
+                                                     "admitted_inputs": 256, "total_inputs": 256})
+            self.assertEqual([row["counterexample"] for row in report["diagnostics"]],
+                             [{"x": i} for i in values])
 
     def test_exhaustive_incomplete(self):
         driver = self.tool.with_name("gilt-driver")
