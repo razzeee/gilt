@@ -336,7 +336,8 @@ to distinguish the two signs of zero. Compare NaNs by classification.
 The native C runner accepts `{"type":"f32","bits":"0x80000000"}` for
 negative zero. Use compact JSON with eight lowercase hex digits for `f32`
 and sixteen for `f64`, including infinities and NaNs. The C shared library
-uses `float` for `f32`. Full-domain enumeration remains unsupported.
+uses `float` for `f32`.
+Full-domain enumeration and the standalone compiler do not support `f32`.
 
 ## Run a named record example
 
@@ -1598,6 +1599,9 @@ Runtime checks remain.
   Before calling, check arity, `Number.isInteger` or `typeof x === "bigint"`
   respectively, and the declared range. Read signed results directly.
   Use `result >>> 0` for `u32` and `BigInt.asUintN(64, result)` for `u64`.
+  For `f32` and `f64`, pass a JavaScript `Number`. Wasm rounds each
+  operation at the declared precision. Compare signed zeros with `Object.is`
+  and test NaNs with `Number.isNaN`.
 - `gilt build FILE --baseline TRUSTED.json --target native --target web --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a

@@ -118,7 +118,7 @@ impl Display for Type {
 }
 
 impl Type {
-    pub(crate) fn is_float(self) -> bool {
+    pub fn is_float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
 

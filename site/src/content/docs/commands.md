@@ -341,6 +341,23 @@ arguments and results. Write eight lowercase hex digits for `f32` and
 sixteen for `f64`. This preserves negative zero and both infinities.
 Compare NaNs by classification.
 
+Build the Wasm module with the same baseline. The Node host checks the
+threshold and the next larger binary32 value. Positive infinity fails
+the finite guard.
+
+```sh
+gilt build threshold.gilt --baseline threshold.json --target wasm --out out
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+const { instance } = await WebAssembly.instantiate(readFileSync('out/program.wasm'));
+const { crosses } = instance.exports;
+console.log(crosses(16777216), crosses(16777218), crosses(Infinity));
+JS
+```
+
+The host prints `0 1 0`. Wasm uses `f32` and `f64` for readings and
+returns an `i32` for a boolean decision.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:
