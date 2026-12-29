@@ -274,7 +274,7 @@ contract map, trusted examples and all selected sources.
 Run `second/gilt prove examples/transfer.proof --modular` to prove callers
 against callee contracts. Add `--recheck edited.gilt` for a second revision.
 Only those two revisions share cached queries. Use the Rust compiler for
-other project commands, editor commands and `runtime --verify`.
+other project commands, editor commands and runtime loop proofs.
 
 Run the named examples without Node, Z3 or a native toolchain:
 

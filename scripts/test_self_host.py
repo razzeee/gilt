@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import platform
+import select
 from pathlib import Path
 import shutil
 import signal
@@ -207,7 +208,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -1300,6 +1301,177 @@ process.on('beforeExit', () => {
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
+    def test_installed_editor(self):
+        uri = self.work.as_uri() + "/café📦.gilt"
+        incomplete = '// café 📦 "text"\nfn answer() -> u8 {'
+        repaired = incomplete + " 42 }"
+
+        def session(broken, encoding=None):
+            wire_uri = json.dumps(uri, ensure_ascii=encoding is not None)
+            alternate_uri = json.dumps(uri, ensure_ascii=encoding is None).replace("/", r"\/")
+            with subprocess.Popen([self.tool, "lsp"], cwd=self.work, env={"PATH": ""},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0) as server:
+                def send(method, params=None, request=None, *, escape_uri=False):
+                    message = dict(jsonrpc="2.0", method=method, params=params)
+                    if request is not None:
+                        message["id"] = request
+                    body = json.dumps(message, ensure_ascii=encoding is not None)
+                    if broken:
+                        if '"range"' in body:
+                            body = body.replace('"range"', r'"r\u0061nge"')
+                        else:
+                            body = body.replace('"method"', r'"meth\u006Fd"')
+                            body = body.replace('"textDocument/', r'"textDocument\/')
+                            body = body.replace('"version"', r'"v\u0065rsion"')
+                            body = body.replace('"utf-16"', r'"utf-\u00316"')
+                    if escape_uri:
+                        body = body.replace(wire_uri, alternate_uri)
+                    body = body.encode()
+                    header = f"Content-Length: {len(body)}\r\n\r\n".encode()
+                    for part in (header[:4], header[4:-1], header[-1:], body[:7], body[7:]):
+                        server.stdin.write(part)
+
+                def receive(*, escaped_uri=False):
+                    def read(n):
+                        data = bytearray()
+                        while len(data) < n:
+                            self.assertTrue(select.select([server.stdout], [], [], 5)[0],
+                                            "language server did not reply")
+                            chunk = server.stdout.read(n - len(data))
+                            self.assertTrue(chunk, "language server closed stdout")
+                            data.extend(chunk)
+                        return data
+
+                    header = bytearray()
+                    while not header.endswith(b"\r\n\r\n"):
+                        header.extend(read(1))
+                    self.assertTrue(header.startswith(b"Content-Length: "))
+                    body = read(int(header.split(b":")[1]))
+                    if escaped_uri:
+                        self.assertIn(alternate_uri.encode(), body)
+                    reply = json.loads(body)
+                    self.assertEqual(reply["jsonrpc"], "2.0")
+                    return reply
+
+                try:
+                    capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
+                    if encoding == "utf-16":
+                        capabilities["general"]["positionEncodings"].append("utf-8")
+                    send("initialize", {"capabilities": capabilities}, "one")
+                    reply = receive()
+                    self.assertEqual(reply["id"], "one")
+                    self.assertEqual(reply["result"]["serverInfo"]["name"], "gilt")
+                    caps = reply["result"]["capabilities"]
+                    self.assertEqual(caps["positionEncoding"], encoding or "utf-16")
+                    self.assertEqual(caps["textDocumentSync"], {"openClose": True, "change": 1})
+                    send("initialized", {})
+                    document = dict(uri=uri, version=-2147483648 if broken else 2, languageId="gilt",
+                                    text=incomplete if broken else repaired)
+                    send("textDocument/didOpen", {"textDocument": document})
+                    if broken:
+                        failure = receive()
+                        self.assertEqual(failure["method"], "textDocument/publishDiagnostics")
+                        params = failure["params"]
+                        self.assertEqual((params["uri"], params["version"]), (uri, -2147483648))
+                        error, = params["diagnostics"]
+                        self.assertEqual(error["code"], "syntax")
+                        point = {"line": 1, "character": 19}
+                        self.assertEqual(error["range"], {"start": point, "end": point})
+                        self.assertEqual(error["message"], "expected expression")
+                        end = len(incomplete.encode())
+                        self.assertEqual(error["data"], dict(start=end, end=end, code="syntax",
+                                                             message="expected expression"))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -1},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                        self.assertEqual(receive()["params"], dict(uri=uri, version=-1, diagnostics=[]))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": -2},
+                            "contentChanges": [{"text": incomplete}],
+                        })
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": uri, "version": 2},
+                            "contentChanges": [{"text": repaired}],
+                        })
+                    clean = receive()
+                    self.assertEqual(clean["method"], "textDocument/publishDiagnostics")
+                    self.assertEqual(clean["params"], dict(uri=uri, version=2, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 1},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": incomplete}],
+                    }, escape_uri=True)
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}}, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"], dict(uri=uri, diagnostics=[]))
+                    document.update(version=1, text="fn wide(x: u64) -> u64 { missing }")
+                    send("textDocument/didOpen", {"textDocument": document})
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["code"], "name")
+                    self.assertEqual(error["data"]["message"], "unknown variable `missing`")
+                    self.assertIn("Help:", error["message"])
+                    prefix = '"café📦" '
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": prefix + "@"}],
+                    })
+                    error, = receive()["params"]["diagnostics"]
+                    self.assertEqual(error["message"], "unexpected character")
+                    column = {"utf-16": len(prefix) + 1, "utf-8": len(prefix.encode()),
+                              "utf-32": len(prefix)}[encoding or "utf-16"]
+                    self.assertEqual(error["range"], {
+                        "start": {"line": 0, "character": column},
+                        "end": {"line": 0, "character": column + 1},
+                    })
+                    point = {"line": 0, "character": 0}
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 4},
+                        "contentChanges": [{"range": {"start": point, "end": point}, "text": repaired}],
+                    })
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 3},
+                        "contentChanges": [{"text": "fn answer() -> u8 { true }"}],
+                    })
+                    params = receive()["params"]
+                    self.assertEqual(params["version"], 3)
+                    error, = params["diagnostics"]
+                    self.assertEqual(error["code"], "type")
+                    self.assertEqual(error["message"], "expression does not match its required type")
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483647},
+                        "contentChanges": [{"text": repaired}],
+                    }, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"],
+                                     dict(uri=uri, version=2147483647, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483646},
+                        "contentChanges": [{"text": incomplete}],
+                    })
+                    send("shutdown", request=0)
+                    self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
+                    send("textDocument/didClose", {"textDocument": {"uri": uri}})
+                    send("initialize", {}, "late")
+                    rejected = receive()
+                    self.assertEqual(rejected["id"], "late")
+                    self.assertEqual(rejected["error"]["code"], -32600)
+                    send("exit")
+                    self.assertEqual(server.wait(timeout=5), 0)
+                    self.assertTrue(select.select([server.stdout], [], [], 2)[0])
+                    self.assertEqual(server.stdout.read(1), b"")
+                    return clean
+                finally:
+                    if server.poll() is None:
+                        server.kill()
+
+        self.assertEqual(session(True), session(False))
+        self.assertEqual(session(True, "utf-8"), session(False, "utf-8"))
+        self.assertEqual(session(True, "utf-16"), session(False, "utf-16"))
+        self.assertEqual(session(True, "utf-32"), session(False, "utf-32"))
+
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
                      *targets, "--out", self.out, cwd=self.work, **kwargs)
@@ -1520,6 +1692,139 @@ process.on('beforeExit', () => {
             self.assertEqual(artifact["sha256"], hashlib.sha256(program.read_bytes()).hexdigest())
             for check in ("startup", "execution", "translation_validation"):
                 self.assertEqual(artifact[check], "not-run")
+
+    def test_runtime_option_values(self):
+        self.source.write_text("program { assert(1); }")
+        for source in ("", "--verify"):
+            with self.subTest(source=source):
+                result = run(self.tool, "runtime", source, "--out", self.out, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(result.stderr, "gilt: expected a value for SOURCE\n")
+                self.assertFalse(self.out.exists())
+        for flag in ("--out", "--backend", "--baseline"):
+            for value in ((), ("",), ("--verify",)):
+                with self.subTest(flag=flag, value=value):
+                    result = run(self.tool, "runtime", self.source, flag, *value, cwd=self.work)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertEqual(result.stderr, f"gilt: expected a value for {flag}\n")
+                    self.assertEqual(set(self.work.iterdir()), {self.source})
+
+    def test_malformed_runtime_options(self):
+        self.source.write_text("program { assert(1); }")
+        for options in [
+            ("--verify", "--verify"),
+            ("--out", self.out, "--out"),
+            ("--backend", "unknown", "--out", self.out),
+            ("--baseline", self.trusted, "--out", self.out),
+            ("--verify", "--unknown"),
+        ]:
+            with self.subTest(options=options):
+                result = run(self.tool, "runtime", self.source, *options, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn("expected runtime SOURCE", result.stderr)
+                self.assertEqual(set(self.work.iterdir()), {self.source})
+
+    def test_reviewed_assignments(self):
+        driver = self.tool.with_name("gilt-driver")
+        reviewed = """program {
+            let x = arg(1);
+            let y = 0;
+            if x < 10 { y = x; } else { y = 10; }
+            assert(y == 10 || y == x + 1);
+            print(y);
+        }"""
+        self.trusted.write_text(reviewed)
+        repaired = reviewed.replace("y = x;", "y = x + 1;")
+        self.source.write_text(repaired)
+        verify = ("--verify", "--baseline", self.trusted)
+        command = (driver, "runtime", self.source)
+        proof = json.loads(run(*command, *verify, check=True).stdout)
+        self.assertEqual(proof["status"], "passed")
+        self.assertEqual(proof["obligations"], 3)
+        self.assertEqual(proof["baseline_sha256"], hashlib.sha256(self.trusted.read_bytes()).hexdigest())
+        for backend in ("c", "direct"):
+            for options in ((), verify):
+                out = self.work / f"{backend}-{len(options)}"
+                run(*command, *options, "--backend", backend, "--out", out, check=True)
+                report = json.loads((out / "build.json").read_bytes())
+                self.assertEqual(report["source_proof"]["status"], "passed" if options else "not-run")
+                if options:
+                    self.assertEqual(report["baseline_sha256"], proof["baseline_sha256"])
+                    self.assertEqual(report["source_proof"], proof)
+                self.assertEqual(report["artifacts"][0]["runtime_checks"], "enabled")
+                program = out / "program"
+                for x, expected in [(0, 1), (8, 9), (9, 10), (MAX, 10)]:
+                    self.assertEqual(run(program, str(x), check=True).stdout, f"{expected}\n")
+                for args in [(), ("bad",), (str(MAX + 1),)]:
+                    failed = run(program, *args)
+                    self.assertEqual((failed.returncode, failed.stdout), (2, ""), failed)
+        for candidate, reason in [
+            (repaired.replace("y = x + 1;", f"y = x + {MAX};"), "overflow"),
+            (reviewed, "assertion"),
+            (repaired.replace("x < 10", "x < 9"), "runtime baseline"),
+            (repaired.replace("y = x + 1;", "y = arg(1) + 1;"), "runtime baseline"),
+            (repaired.replace("let y = 0", "let y = 1"), "runtime baseline"),
+            (repaired.replace("y == 10", "1"), "runtime baseline"),
+        ]:
+            self.source.write_text(candidate)
+            result = run(*command, *verify, "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(reason, result.stderr)
+            if reason == "overflow":
+                self.assertIn(f"at byte {candidate.index('+')}", result.stderr)
+                self.assertRegex(result.stderr, r"arg\(1\)=[1-9]\b")
+            if reason == "assertion":
+                self.assertRegex(result.stderr, r"arg\(1\)=[0-9]\b")
+            self.assertFalse(self.out.exists())
+        self.source.write_text(repaired)
+        same = run(*command, "--verify", "--baseline", self.source)
+        self.assertEqual(same.returncode, 2)
+        self.assertIn("separate", same.stderr)
+
+    def test_runtime_arithmetic_paths(self):
+        command = (self.tool.with_name("gilt-driver"), "runtime", self.source, "--verify")
+        self.source.write_text("""program {
+            let x = arg(1);
+            if x != 0 && 100 / x > 0 {
+                x = (x - 1) * 2;
+                emit(x);
+            } else { print("outside"); }
+            assert(x == 0 || x % 2 < 2);
+        }""")
+        run(*command, "--backend", "direct", "--out", self.out, check=True)
+        program = self.out / "program"
+        for x, expected in [(0, b"outside\n"), (1, b"\0"), (100, b"\xc6"), (MAX, b"outside\n")]:
+            self.assertEqual(subprocess.check_output([program, str(x)]), expected)
+        for expression, message in [("x - 1", "underflow"), ("x * 2", "overflow"),
+                                    ("1 / x", "nonzero divisor"), ("1 % x", "nonzero divisor"),
+                                    ("x", "byte range")]:
+            self.source.write_text(f"program {{ let x = arg(1); emit({expression}); }}")
+            result = run(*command)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(message, result.stderr)
+
+    def test_runtime_requires_complete_proof(self):
+        driver = self.tool.with_name("gilt-driver")
+        command = (driver, "runtime", self.source, "--verify", "--out", self.out)
+        for body in ("let x = arg(arg(1)); assert(x == x);",
+                     "while 1 { assert(1); }", "let a[2]; assert(a[0] == 0);",
+                     "lines(1) { assert(length > 0); }"):
+            self.source.write_text("program { " + body + " }")
+            result = run(*command, env=dict(os.environ, CC="/missing", GILT_Z3="/missing"))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("unsupported runtime verification", result.stderr)
+            self.assertFalse(self.out.exists())
+        self.source.write_text("program { assert(1); assert(2); }")
+        solver = self.work / "solver"
+        for answers in (None, "unsat", "unknown\\nunsat", "unsat\\nunsat\\nunsat"):
+            if answers:
+                solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
+                                  f"else cat >/dev/null; printf '{answers}\\n'; fi\n")
+                solver.chmod(0o700)
+            result = run(*command, env=dict(os.environ, GILT_Z3=str(solver)))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("Z3" if answers is None else "solver", result.stderr)
+            self.assertFalse(self.out.exists())
 
     def test_imperative_diagnostics(self):
         driver = self.tool.with_name("gilt-driver")

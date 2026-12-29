@@ -326,6 +326,38 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
+Restore the finite guard and review the contract before building:
+
+```sh
+gilt baseline threshold.gilt --out threshold.json
+gilt build threshold.gilt --baseline threshold.json --backend c --out app
+printf '%s\n' '0 {"type":"f32","bits":"0x4b800000"}' \
+  '0 {"type":"f32","bits":"0x4b800001"}' | app/program
+```
+
+Function `0` returns `0` at the threshold and `1` at the next larger
+binary32 value. The native runner uses compact JSON for floating-point
+arguments and results. Write eight lowercase hex digits for `f32` and
+sixteen for `f64`. This preserves negative zero and both infinities.
+Compare NaNs by classification.
+
+Build the Wasm module with the same baseline. The Node host checks the
+threshold and the next larger binary32 value. Positive infinity fails
+the finite guard.
+
+```sh
+gilt build threshold.gilt --baseline threshold.json --target wasm --out out
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+const { instance } = await WebAssembly.instantiate(readFileSync('out/program.wasm'));
+const { crosses } = instance.exports;
+console.log(crosses(16777216), crosses(16777218), crosses(Infinity));
+JS
+```
+
+The host prints `0 1 0`. Wasm uses `f32` and `f64` for readings and
+returns an `i32` for a boolean decision.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:
@@ -886,6 +918,13 @@ second/gilt prove examples/unions.gilt
 The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
+
+Set your editor's language server command to `second/gilt lsp` with
+an absolute path to the executable. Open a buffer with
+`fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server
+reports the missing expression and clears the diagnostic on the next
+full-document update. It checks syntax and types for single-file pure
+functions. Use the Cargo compiler for `gilt/verify`.
 
 On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
 lengths above 255. The guard keeps the conversion within the byte range.
@@ -3197,7 +3236,7 @@ cmp bootstrap/compiler.in compiler.c
 
 `cmp` exits with status 0 when the new compiler translates its own source
 to the exact bytes of the reviewed C seed. This checks one translation.
-The standalone command retains runtime checks and skips source proofs.
+This build retains runtime checks and skips source proofs.
 To use the installed driver without the shell, try the same program with
 both backends:
 
@@ -3213,7 +3252,25 @@ Both print `42`. Passing `2` instead exits with status 2 because the array
 has only two elements. Each output directory contains a `build.json` file.
 The artifact records `runtime_checks` as `enabled`. The driver neither runs
 the program nor proves its source, so `execution` and `source_proof.status`
-are `not-run`. The installed driver rejects `--verify`.
+are `not-run`.
+
+With Z3 installed, check a repair against a separate reviewed source:
+
+```sh
+printf '%s\n' 'program { let x = arg(1); if x < 10 { x = x; assert(x > 0); } print(x); }' > reviewed.gilt
+printf '%s\n' 'program { let x = arg(1); if x < 10 { x = x + 1; assert(x > 0); } print(x); }' > repaired.gilt
+stage/gilt-driver runtime repaired.gilt --verify --baseline reviewed.gilt --out checked
+checked/program 0
+```
+
+The program prints `1`. For every valid u64 argument, the guard makes
+the addition safe and the assertion holds whenever the branch runs.
+The driver pins the guard, declarations, assertions and output expressions.
+Only assignment values without `arg` calls may change. The proof does
+not require the output to stay the same. Omit `--out checked` to print
+the proof report without building. Both backends retain runtime checks,
+so `checked/program bad` exits with status 2. The installed stage rejects
+verification of loops, arrays, file input and string arguments.
 
 The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
 The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,

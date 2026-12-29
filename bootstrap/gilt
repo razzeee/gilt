@@ -8,6 +8,12 @@ die() {
 require_tool() {
     command -v "$2" >/dev/null 2>&1 || die "$1: missing $2"
 }
+if [ "${1:-}" = lsp ]; then
+    case "$0" in
+        */*) exec "${0%/*}/gilt-driver" "$@" ;;
+        *) exec ./gilt-driver "$@" ;;
+    esac
+fi
 require_tool "${1:-startup}" dirname
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
@@ -15,6 +21,7 @@ usage() {
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt samples SOURCE
+gilt lsp
 gilt workspace MODULES.json
 gilt preview FILE --function NAME --baseline FILE --expect SHA256 [--workspace MODULES.json] --body EXPR [--body EXPR ...] [--json]
 gilt check [PATH] [--edition 1] [--json | --jsonl]
@@ -27,7 +34,8 @@ gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOU
 gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
 gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
-gilt runtime SOURCE [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE --verify [--baseline FILE]
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
 For offline replay, set GILT_REPLAY_PRODUCER_SHA256 to the reviewed compiler digest.
@@ -209,11 +217,11 @@ bootstrap_c() {
     "$dir/compiler" "$dir/compiler.gilt" c > "$tmp/next.c"
     cmp "$tmp/code.c" "$tmp/next.c" || die "compiler did not reproduce its C"
     "${CC:-gcc}" -std=c11 -O2 -s "$dir/driver.c" -o "$dir/gilt-driver"
-    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative preview driver; do
+    for tool in project scan rules tables pure elf lower baseline samples response report projects imperative preview editor driver; do
         code=$dir/$tool.gilt
         tables=
         case "$tool" in
-            pure|lower|samples|project|elf|response|report|projects|imperative|preview|driver)
+            pure|lower|samples|project|elf|response|report|projects|imperative|preview|editor|driver)
                 sed -E 's/^([[:space:]]*let [a-z_]+)\[\];/\1[65535];/' "$code" > "$tmp/sized"
                 code=$tmp/sized
                 tables=tables ;;
@@ -239,7 +247,7 @@ bootstrap() {
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
-       "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$root/preview.gilt" "$runtime" "$io" "$dir/"
+       "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$root/preview.gilt" "$root/editor.gilt" "$runtime" "$io" "$dir/"
     if [ -f "${runtime%/*}/native_strings.h" ]; then
         {
             echo '#include <setjmp.h>
@@ -251,7 +259,7 @@ static _Noreturn void trap(void) { longjmp(failure, 1); }'
     if [ "$backend" = direct ]; then
         direct_host || die "direct requires Linux x86-64"
         cp "$root/gilt-driver" "$dir/"
-        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative preview driver; do
+        for tool in compiler scan rules tables pure elf lower baseline samples project response report projects imperative preview editor driver; do
             code=$dir/$tool.gilt
             compile_direct "$code" "$dir/$tool" "$dir/$tool.gilt"
         done
