@@ -18,8 +18,12 @@ class BootstrapCycle(unittest.TestCase):
             tools.mkdir()
             previous = root / "previous"
             previous.write_text("keep")
-            for name in "cat cmp cp dirname mkdir mktemp mv rm sed gcc as ld z3".split():
-                (tools / name).symlink_to(shutil.which("false" if name in ("gcc", "z3") else name))
+            for name in "cat cmp cp dirname mkdir mktemp mv rm sed as ld".split():
+                (tools / name).symlink_to(shutil.which(name))
+            for name in ("gcc", "z3"):
+                tool = tools / name
+                tool.write_text("#!/bin/sh\nexit 1\n")
+                tool.chmod(0o700)
             for tool in list(tools.iterdir()):
                 with self.subTest(tool=tool.name):
                     tool.rename(root / "hidden")
