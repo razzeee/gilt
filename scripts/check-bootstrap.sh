@@ -10,5 +10,10 @@ GILT_REQUIRE_WASM=1 python3 -m unittest -v \
     scripts.test_self_host.SelfHost.test_scalar_semantics \
     scripts.test_self_host.SelfHost.test_installed_counterexample \
     scripts.test_self_host.SelfHost.test_installed_rounded_threshold \
+    scripts.test_self_host.SelfHost.test_installed_rounded_threshold64 \
+    scripts.test_self_host.SelfHost.test_installed_reading_conversions \
+    scripts.test_self_host.SelfHost.test_installed_reading_integer_guard \
+    scripts.test_self_host.SelfHost.test_installed_reading_signed_bounds \
+    scripts.test_self_host.SelfHost.test_installed_reading_rejects_float_measure \
     scripts.test_self_host.SelfHost.test_installed_rounded_threshold_unsupported \
     scripts.test_self_host.SelfHost.test_backend_coverage

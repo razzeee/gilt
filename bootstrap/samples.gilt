@@ -476,16 +476,98 @@ program {
                     tag[n] = 0;
                     let copy = 0;
                     if code == 256 || code == 257 { value[n] = id; }
+                    if code == 273 {
+                        let x = value[a]%2147483648;
+                        let e = x/8388608;
+                        let m = x%8388608;
+                        if e == 255 { e = 2047; } else {
+                            if x {
+                                e = e+896;
+                                if e == 896 {
+                                    e = e+1;
+                                    while m < 8388608 { m = m*2; e = e-1; }
+                                    m = m-8388608;
+                                }
+                            }
+                        }
+                        value[n] = (value[a]/2147483648*2048+e)*4503599627370496+m*536870912;
+                    }
+                    if code >= 274 && code <= 276 {
+                        let unit = 8388608;
+                        let sign = 2147483648;
+                        let e = 150;
+                        if code == 276 {
+                            unit = 4503599627370496; sign = 9223372036854775808; e = 1075;
+                        }
+                        let x = value[a];
+                        let negative = minus[a];
+                        let shift = 0;
+                        if code == 274 {
+                            negative = x/9223372036854775808;
+                            x = x%9223372036854775808;
+                            e = x/4503599627370496;
+                            x = x%4503599627370496;
+                            if e == 2047 {
+                                e = 255; x = unit+(x > 0)*4194304;
+                            } else {
+                                ok = e <= 1150;
+                                x = x+4503599627370496;
+                                shift = 29;
+                                if e < 897 { shift = 29+(897-e); e = 1; } else { e = e-896; }
+                            }
+                        } else {
+                            while x && x < unit { x = x*2; e = e-1; }
+                        }
+                        let guard_bit = 0;
+                        let sticky = 0;
+                        while shift || x >= unit*2 {
+                            sticky = sticky || guard_bit;
+                            guard_bit = x%2; x = x/2;
+                            if shift { shift = shift-1; } else { e = e+1; }
+                        }
+                        x = x+(guard_bit && (sticky || x%2));
+                        if code == 274 && e == 254 && x == unit*2 { ok = 0; }
+                        if x == 0 { e = 1; }
+                        value[n] = negative*sign+(e-1)*unit+x;
+                    }
+                    if code == 277 || code == 278 {
+                        let sign = 2147483648;
+                        let unit = 8388608;
+                        let bias = 127;
+                        let point = 150;
+                        if code == 278 {
+                            sign = 9223372036854775808; unit = 4503599627370496;
+                            bias = 1023; point = 1075;
+                        }
+                        let x = value[a]%sign;
+                        let e = x/unit;
+                        ok = e < bias+64;
+                        value[n] = 0;
+                        if ok && e >= bias {
+                            x = x%unit+unit;
+                            while e < point { x = x/2; e = e+1; }
+                            while e > point { x = x*2; e = e-1; }
+                            minus[n] = value[a]/sign;
+                            ok = (signed_node[n] || minus[n] == 0) && x <= limit[n]+minus[n];
+                            value[n] = x;
+                        }
+                    }
                     if code == 266 { value[n] = value[a]%2147483648 < 2139095040; }
-                    if code == 267 || code == 268 {
+                    if code == 270 { value[n] = value[a]%9223372036854775808 < 9218868437227405312; }
+                    if code == 267 || code == 268 || code == 271 || code == 272 {
                         let sign = 2147483648;
                         let infinity = 2139095040;
                         let unit = 8388608;
+                        if code >= 270 {
+                            sign = 9223372036854775808;
+                            infinity = 9218868437227405312;
+                            unit = 4503599627370496;
+                        }
                         let x = value[a]%sign;
                         let y = value[b]%sign;
                         let sx = value[a]/sign;
                         let sy = value[b]/sign;
-                        if code == 268 {
+                        if code == 268 || code == 272 {
                             value[n] = x <= infinity && y <= infinity && (x || y) &&
                                 (sx < sy || (sx == sy && ((sx && x < y) || (sx == 0 && x > y))));
                         } else {
@@ -495,7 +577,7 @@ program {
                             }
                             if x >= infinity {
                                 value[n] = sx*sign+x;
-                                if y == infinity && sx != sy { value[n] = 2143289344; }
+                                if y == infinity && sx != sy { value[n] = infinity+unit/2; }
                             } else {
                                 let e = x/unit;
                                 let exponent = y/unit;
@@ -514,7 +596,7 @@ program {
                                 if x >= unit*16 { x = x/2+(x%4 == 1); e = e+1; }
                                 while e > 1 && x < unit*8 { x = x*2; e = e-1; }
                                 x = x/8+(x%8 > 4 || x%16 == 12);
-                                if e >= 255 { value[n] = sx*sign+infinity; }
+                                if e >= infinity/unit { value[n] = sx*sign+infinity; }
                                 else { value[n] = sx*sign+(e-1)*unit+x; }
                             }
                         }
@@ -817,7 +899,7 @@ program {
             assert(ok == 0 && failure);
             write(lo[failure]); write(" "); write(hi[failure]);
             if op[failure] == 260 { write(" !"); }
-            if op[failure] == 264 { write(" >"); }
+            if op[failure] == 264 || op[failure] == 274 || op[failure] == 277 || op[failure] == 278 { write(" >"); }
             if signed_node[failure] && (op[failure] == 265 || op[failure] == 43 || op[failure] == 45 ||
                op[failure] == 42 || op[failure] == 47 || op[failure] == 37) { write(" +"); }
             emit(10);

@@ -1755,6 +1755,112 @@ process.on('beforeExit', () => {
         self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x4b800000"}})
         self.assertEqual(self.trusted.read_text(), reviewed)
 
+    def test_installed_rounded_threshold64(self):
+        reviewed = (ROOT / "tests/fixtures/threshold64.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        function, = json.loads(run(*prove, check=True).stdout)["functions"]
+        self.assertEqual((function["non_vacuity"], function["counterexample_query"]), ("sat", "unsat"))
+        run(*prove, "--modular", check=True)
+        self.build(("--target", "native"), check=True)
+        vectors = [(0x433FFFFFFFFFFFFF, 0), (0x4340000000000000, 0),
+                   (0x4340000000000001, 1), (0x7FEFFFFFFFFFFFFF, 1),
+                   (0x7FF0000000000000, 0), (0xFFF8000000000001, 0)]
+        records = "".join(f"0 {bits}\n" for bits, _ in vectors)
+        result = run(self.out / "program", input=records, check=True)
+        self.assertEqual(result.stdout, "".join(f"{expected}\n" for _, expected in vectors))
+        self.source.write_text(reviewed.replace("x + 1.0", "x + 2.0"))
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error, = report["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f64", "bits": "0x4340000000000000"}})
+        self.assertIn("x=f64:0x4340000000000000", run(*prove[:-1]).stderr)
+
+    def test_installed_reading_conversions(self):
+        reviewed = """
+            fn widen(x:f32)->f64 {convert<f64>(x)}
+            fn narrow(x:f64)->f32 requires !(x>16777216.0 || 0.0>x); {convert<f32>(x)}
+            fn rounded(x:u64)->f64 {convert<f64>(x)}
+            fn signed(x:i32)->f32 {convert<f32>(x)}
+            fn increment(x:f64)->f64 {x + 1.0}
+        """
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.build(("--target", "native"), check=True)
+        vectors = [(0, 0x80000000, 0x8000000000000000), (0, 1, 0x36A0000000000000),
+                   (0, 0xFF800000, 0xFFF0000000000000), (1, 0x8000000000000000, 0x80000000),
+                   (1, 0x3FF0000010000000, 0x3F800000), (1, 0x3FF0000010000001, 0x3F800001),
+                   (2, 9007199254740993, 0x4340000000000000), (3, -16777219, 0xCB800002),
+                   (4, 0x433FFFFFFFFFFFFF, 0x4340000000000000),
+                   (4, 0x4340000000000000, 0x4340000000000000),
+                   (4, 0x4340000000000001, 0x4340000000000002)]
+        records = "".join(f"{fn} {bits}\n" for fn, bits, _ in vectors)
+        result = run(self.out / "program", input=records, check=True)
+        self.assertEqual(result.stdout, "".join(f"{expected}\n" for _, _, expected in vectors))
+        invalid = run(self.out / "program", input=f"1 {0x47EFFFFFF0000000}\n", cwd=self.work)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.source.write_text("fn narrow(x:f64)->f32 {convert<f32>(x)}")
+        failed = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error, = report["diagnostics"]
+        self.assertEqual(error["code"], "conversion-range")
+        magnitude = int(error["counterexample"]["x"]["bits"], 16) & 0x7FFFFFFFFFFFFFFF
+        self.assertTrue(0x47EFFFFFF0000000 <= magnitude < 0x7FF0000000000000)
+
+    def test_installed_reading_integer_guard(self):
+        reviewed = """fn sample(x:f64)->u8 {
+            if x.is_finite && x > -1.0 && 256.0 > x {convert<u8>(x)} else {0}
+        }"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.build(("--target", "native"), check=True)
+        vectors = [(0xBFEFFFFFFFFFFFFF, 0), (0x406FFFFFFFFFFFFF, 255),
+                   (0x4070000000000000, 0), (0x7FF8000000000001, 0)]
+        records = "".join(f"0 {bits}\n" for bits, _ in vectors)
+        result = run(self.out / "program", input=records, check=True)
+        self.assertEqual(result.stdout, "".join(f"{expected}\n" for _, expected in vectors))
+        for guard in ("x.is_finite && x > -1.0 && 257.0 > x", "!x.is_finite"):
+            broken = reviewed.replace("x.is_finite && x > -1.0 && 256.0 > x", guard)
+            self.source.write_text(broken)
+            failed = run(self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+            self.assertEqual(failed.returncode, 1, failed)
+            report = json.loads(failed.stdout)
+            self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+            error, = report["diagnostics"]
+            self.assertEqual(error["code"], "conversion-range")
+            self.assertEqual(broken[error["start"]:error["end"]], "convert<u8>(x)")
+            reading = error["counterexample"]["x"]
+            self.assertEqual(reading["type"], "f64")
+            bits = int(reading["bits"], 16)
+            if guard.startswith("!"):
+                self.assertEqual(bits & 0x7FF0000000000000, 0x7FF0000000000000)
+            else:
+                self.assertTrue(0x4070000000000000 <= bits < 0x4070100000000000)
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_installed_reading_signed_bounds(self):
+        reviewed = "fn sample(x:f32)->i8 requires x > -129.0 && 128.0 > x; {convert<i8>(x)}"
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.build(("--target", "native"), check=True)
+        records = f"0 {0xC300FFFF}\n0 {0x42FFFFFF}\n"
+        self.assertEqual(run(self.out / "program", input=records, check=True).stdout, "-128\n127\n")
+        for bits in (0xC3010000, 0x43000000, 0x7F800000, 0xFF800000, 0x7FC00001):
+            bad = run(self.out / "program", input=f"0 {bits}\n", cwd=self.work)
+            self.assertNotEqual(bad.returncode, 0, hex(bits))
+
+    def test_installed_reading_rejects_float_measure(self):
+        self.source.write_text("fn down(x:f64)->u8 decreases x; {if x>1.0 {down(1.0)} else {0}}")
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        self.assertIn("decreases needs an unsigned integer parameter", error["message"])
+
     def test_installed_decreases_requires_unsigned_integer(self):
         source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases x; "
                   "{if n>0 && x>1.0 {down(n-1,1.0)} else {0}}")

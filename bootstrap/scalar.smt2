@@ -85,6 +85,32 @@
   (let ((s (fp.add RNE (reading x) (reading y))))
     (mk (bv2int (ite (fp.isNaN s) #x7fc00000 (fp.to_ieee_bv s))) (both x y) true true (facts x y))))
 (define-fun b268 ((x R) (y R)) R (pred (fp.gt (reading x) (reading y)) (both x y) (facts x y)))
+(define-fun doubleReading ((x R)) Float64 ((_ to_fp 11 53) ((_ int2bv 64) (val x))))
+(define-fun b270 ((x R)) R
+  (pred (not (or (fp.isInfinite (doubleReading x)) (fp.isNaN (doubleReading x)))) (safe x) (given x)))
+(define-fun b271 ((x R) (y R)) R
+  (let ((s (fp.add RNE (doubleReading x) (doubleReading y))))
+    (mk (bv2int (ite (fp.isNaN s) #x7ff8000000000000 (fp.to_ieee_bv s))) (both x y) true true (facts x y))))
+(define-fun b272 ((x R) (y R)) R (pred (fp.gt (doubleReading x) (doubleReading y)) (both x y) (facts x y)))
+(define-fun b273 ((x R)) R
+  (let ((v ((_ to_fp 11 53) RNE (reading x))))
+    (mk (bv2int (ite (fp.isNaN v) #x7ff8000000000000 (fp.to_ieee_bv v))) (safe x) true true (given x))))
+(define-fun b274 ((x R)) R
+  (let ((v ((_ to_fp 8 24) RNE (doubleReading x))))
+    (mk (bv2int (ite (fp.isNaN v) #x7fc00000 (fp.to_ieee_bv v)))
+        (and (safe x) (or (fp.isInfinite (doubleReading x)) (not (fp.isInfinite v)))) true true (given x))))
+(define-fun b275 ((x R)) R
+  (mk (bv2int (fp.to_ieee_bv ((_ to_fp 8 24) RNE ((_ int2bv 65) (val x))))) (safe x) true true (given x)))
+(define-fun b276 ((x R)) R
+  (mk (bv2int (fp.to_ieee_bv ((_ to_fp 11 53) RNE ((_ int2bv 65) (val x))))) (safe x) true true (given x)))
+(define-fun truncateReading ((m Int) (x R) (v Float64)) R
+  (let ((lo (ite (inRange (- 1) m) (- (- m) 2) (- 1)))
+        (mag (bv2int ((_ fp.to_ubv 64) RTZ (fp.abs v)))))
+    (mk (ite (fp.isNegative v) (- mag) mag)
+        (and (safe x) (fp.gt v ((_ to_fp 11 53) RTN (to_real lo)))
+             (fp.lt v ((_ to_fp 11 53) RNE (to_real (+ m 1))))) true true (given x))))
+(define-fun b277 ((m Int) (x R)) R (truncateReading m x ((_ to_fp 11 53) RNE (reading x))))
+(define-fun b278 ((m Int) (x R)) R (truncateReading m x (doubleReading x)))
 (define-fun b15421 ((x R) (y R)) R (pred (<= (val x) (val y)) (both x y) (facts x y)))
 (define-fun b15933 ((x R) (y R)) R (pred (>= (val x) (val y)) (both x y) (facts x y)))
 (define-fun checked ((m Int) (v Int) (ok Bool) (assumptions Bool)) R
