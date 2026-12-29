@@ -137,6 +137,12 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
 
 
 IDENTITY = "fn identity(x: u8) -> u8 ensures result == x; { x }\n"
+TAGGED_IDENTITY = """fn identity(x: Option<u8>) -> Option<u8>
+ensures match x {
+    None => match result { None => true, Some(v) => false },
+    Some(n) => match result { None => false, Some(v) => n == v }
+}; { x }
+"""
 RUNTIME_IDENTITY = "fn identity(x: u8) -> u8 { x }\n"
 
 
@@ -234,7 +240,7 @@ def inputs(root, scalar="u8", guarded=False):
     if scalar == "Option<u8>":
         ensures = ("match x { None => match result { None => true, Some(v) => false }, "
                    "Some(n) => match result { None => false, Some(v) => (n == v) } }")
-        source = source.replace("result == x", ensures)
+        source = TAGGED_IDENTITY
     if guarded:
         source = source.replace("ensures", "requires x < 10; ensures")
     (root / "probe.gilt").write_text(source)

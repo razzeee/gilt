@@ -11,6 +11,24 @@ import check_support
 
 
 class Support(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("GILT_PRODUCTION"), "requires a production compiler")
+    def test_tagged_identity_rejects_a_weaker_payload_guarantee(self):
+        tool = Path(os.environ["GILT_PRODUCTION"]).resolve()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            def prove():
+                check_support.inputs(root, "Option<u8>")
+                return check_support.run(root, tool, "prove", "probe.gilt", "--baseline", "base.json")
+
+            prove().check_returncode()
+            trusted = (root / "base.json").read_bytes()
+            weaker = check_support.TAGGED_IDENTITY.replace("n == v", "true")
+            with patch.object(check_support, "TAGGED_IDENTITY", weaker):
+                result = prove()
+            self.assertEqual((root / "base.json").read_bytes(), trusted)
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn("contract-changed", result.stdout)
+
     def test_bad_web_abi_does_not_hide_the_wasm_result(self):
         def publish(root, *args):
             out = root / "release"
