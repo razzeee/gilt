@@ -11,6 +11,108 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_selected_project_test_matrix_is_independent_of_command_generation(self):
+        shell = comparison.audit({})["blocking"]["shell_retirement"]["production"]
+        for edition in ("", " --edition 1"):
+            for selector in ("", " --exact ID", " --filter TEXT", " --failed"):
+                for mode in ("", " --list", " --show-output", " --list --show-output"):
+                    for stream in ("", " --json", " --jsonl"):
+                        entry = f"test [PATH]{edition}{selector}{mode}{stream}"
+                        self.assertEqual(shell[entry], "untested")
+
+    def test_unobserved_inventory_pass_is_invalid(self):
+        scope = comparison.inventory()
+        scope["production"]["test FILE"] = "passing"
+        with patch.object(comparison, "inventory", return_value=scope):
+            with self.assertRaisesRegex(ValueError, "untested"):
+                comparison.audit({})
+
+    def test_follow_ups_identify_the_fixture_and_expected_observation(self):
+        report = comparison.audit({})
+        for group, entry, terms in (
+            ("production", "test [PATH] --exact ID --show-output --jsonl",
+             ("::", "true", "summary")),
+            ("production", "test FILE --json", ("255", "example", "span")),
+            ("production", "prove FILE --modular --json", ("contract-insufficient", "caller")),
+            ("standalone", "prove SOURCE --modular --recheck SOURCE --json", ("clean", "cache")),
+            ("production", "build FILE --target TARGET ... --require-translation-validation",
+             ("second", "publish")),
+            ("targets", "native staticlib direct", ("link", "256")),
+            ("rejections", "web exe", ("--target web", "--emit exe")),
+            ("rejections", "exhaustive domain above 65536", ("131072", "verification-limit")),
+            ("rejections", "conflicting test selectors", ("--exact", "--failed")),
+            ("production", "bench [PATH] --exact ID --json", ("identity", "negation")),
+            ("production", "store DIR read (JSON)", ("balance", "unchanged")),
+        ):
+            task = report["follow_up"][group][entry]
+            for term in terms:
+                self.assertIn(term, report["checks"][task])
+
+    def test_retirement_classification_cannot_silently_drop_or_add_a_case(self):
+        for entry in ("test FILE", "test [PATH] --exact ID --show-output --jsonl",
+                      "native exe direct", "web exe", "verify [PATH] --modular"):
+            with patch.object(comparison, "SHARED", comparison.SHARED ^ {entry}):
+                with self.assertRaisesRegex(ValueError, "retirement"):
+                    comparison.audit({})
+
+    def test_one_outstanding_result_blocks_only_its_decisions(self):
+        scope = comparison.inventory()
+        for rows in scope.values():
+            rows.update(dict.fromkeys(rows, "passing"))
+        empty = {"shell_retirement": {}, "default_promotion": {}}
+        self.assertEqual(comparison.blockers(scope), empty)
+        for group, entry, gates in (
+            ("standalone", "prove SOURCE --modular --recheck SOURCE --json", ["shell_retirement"]),
+            ("production", "verify [PATH] --modular --json", ["default_promotion"]),
+            ("production", "test [PATH] --exact ID --show-output --jsonl", list(empty)),
+            ("targets", "native exe direct", list(empty)),
+            ("rejections", "web exe", list(empty)),
+        ):
+            for status in ("untested", "failing"):
+                scope[group][entry] = status
+                expected = empty | {gate: {group: {entry: status}} for gate in gates}
+                self.assertEqual(comparison.blockers(scope), expected)
+                for gate in empty:
+                    self.assertEqual(comparison.exit_status({"blocking": expected}, gate), int(gate in gates))
+            scope[group][entry] = "passing"
+
+    def test_boundary_comparison_does_not_cover_other_file_checks(self):
+        command = "check boundary.gilt --json"
+        code, result = comparison.CHECKS[command]
+        observation = {"argv": ["gilt", *command.split()], "exit": code,
+                       "stdout": json.dumps(result), "stderr": ""}
+        report = comparison.audit({command: dict.fromkeys(("production", "installed"), observation)})
+        for gate in report["blocking"].values():
+            self.assertNotIn("check FILE --json", gate["production"])
+            for entry in ("check --json FILE", "check FILE (repaired identity)",
+                          "check FILE --json (arithmetic)", "check FILE --json (byte witnesses)",
+                          "check FILE --json (domains)", "check FILE --json (project)"):
+                self.assertEqual(gate["production"][entry], "untested")
+            self.assertEqual(gate["rejections"]["unsupported exhaustive domain"], "untested")
+        for entry in ("check FILE (arithmetic budget exhausted)", "check FILE (unsupported i8)"):
+            self.assertEqual(report["blocking"]["shell_retirement"]["standalone"][entry], "untested")
+
+    def test_driver_workflows_require_separate_evidence(self):
+        report = comparison.audit({})
+        shell = report["blocking"]["shell_retirement"]
+        promotion = report["blocking"]["default_promotion"]
+        for entry in ("test FILE", "test FILE --json", "test [PATH] --exact ID --show-output --jsonl",
+                      "test [PATH] --failed --show-output", "prove FILE --modular --json",
+                      "build FILE --require-translation-validation",
+                      "build FILE --target TARGET ... --require-translation-validation"):
+            self.assertEqual(shell["production"][entry], "untested")
+            self.assertEqual(promotion["production"][entry], "untested")
+        self.assertEqual(shell["standalone"]["prove SOURCE --modular --recheck SOURCE --json"],
+                         "untested")
+        for entry in ("prove SOURCE --baseline SOURCE --json", "prove SOURCE --modular --baseline SOURCE --json",
+                      "prove SOURCE --modular --recheck SOURCE --baseline SOURCE --json"):
+            self.assertEqual(shell["standalone"][entry], "untested")
+        self.assertEqual(shell["production"]["verify [PATH] --edition 1 --trusted-ref REF --jsonl"],
+                         "untested")
+        for obsolete in ("reject exhaustive test FILE", "reject --require-translation-validation",
+                         "reject --require-replay"):
+            self.assertNotIn(obsolete, report["inventory"]["standalone"])
+
     def test_selected_streams_and_build_routes_need_their_own_results(self):
         audit = comparison.audit({})
         shell = audit["blocking"]["shell_retirement"]

@@ -18,7 +18,12 @@ PROJECT = {
     "explain CODE": (),
     "check [PATH]": (),
     "exhaustive [PATH]": (),
-    "test [PATH]": ("--list", "--filter TEXT", "--exact ID", "--failed", "--show-output"),
+    "test [PATH]": tuple(" ".join(filter(None, (edition, selector, listing, output)))
+                         for edition in ("", "--edition 1")
+                         for selector in ("", "--filter TEXT", "--exact ID", "--failed")
+                         for listing in ("", "--list")
+                         for output in ("", "--show-output")
+                         if selector or listing or output),
     "bench [PATH]": ("--list", "--filter TEXT", "--exact ID", "--target interpreter",
                      "--target native", "--target wasm", "--samples N", "--save FILE",
                      "--compare FILE"),
@@ -26,7 +31,7 @@ PROJECT = {
     "lint [PATH]": ("--deny-warnings", "--deny-comments", "--deny-implementation-comments",
                     "--changed-since REF", "--reviewed-comments REF"),
     "verify [PATH]": ("--changed-since REF", "--reviewed-comments REF",
-                      "--trusted-ref REF", "--modular"),
+                      "--trusted-ref REF", "--edition 1 --trusted-ref REF", "--modular"),
     "doc [PATH]": (),
     "induction FILE": (),
 }
@@ -41,11 +46,15 @@ COMMANDS = {
     "--help": (), "--version": (), "-V": (), "help": ("COMMAND", "--json", "COMMAND --json"),
     "skills": (), "lsp (JSON-RPC)": (), "workspace MANIFEST (JSONL)": (),
     "check FILE": ("--json", "--edition 1 --json"),
+    "check --json FILE": (), "check FILE (repaired identity)": (),
+    "check FILE --json (arithmetic)": (), "check FILE --json (byte witnesses)": (),
+    "check FILE --json (domains)": (), "check FILE --json (project)": (),
     "test FILE": ("--json",), "samples FILE": ("--json",), "bench FILE": ("--json",),
     "fmt FILE": ("--check",),
     "lint FILE": ("--json", "--deny-comments", "--deny-implementation-comments",
                   "--changed-since REF", "--"),
-    "prove FILE": ("--baseline FILE", "--emit DIR", "--modular", "--json"),
+    "prove FILE": ("--baseline FILE", "--emit DIR", "--modular", "--json", "--modular --json",
+                   "--baseline FILE --json", "--modular --baseline FILE", "--modular --baseline FILE --json"),
     "baseline FILE": ("--out FILE", "--pin-dependencies", "--modular", "--json"),
     "preview FILE (JSON)": ("--function NAME", "--baseline FILE", "--expect SHA256",
                             "--body EXPR", "--prove", "--no-replay", "--json"),
@@ -63,7 +72,8 @@ COMMANDS = {
     "obligation FILE": ("--function NAME", "--baseline FILE", "--out FILE",
                         "--check FILE", "--generate FILE", "--replay FILE", "--json"),
     "build --list-targets": (),
-    "build FILE": ("--baseline FILE", "--view FILE", "--target TARGET ...", *BUILD),
+    "build FILE": ("--baseline FILE", "--view FILE", "--target TARGET ...",
+                   "--target TARGET ... --require-translation-validation", *BUILD),
     "runtime FILE": ("--verify (JSON)", "--baseline FILE", "--backend c", "--backend direct",
                      "--out DIR", "--emit sharedlib", "--emit module"),
 }
@@ -95,7 +105,8 @@ REJECTIONS = (
     "Windows executable outside unary byte or u64 identity or constant without preconditions",
     "LLVM cross-library outside Boolean or byte identity or constant",
     "generic symbolic proof or export", "workspace import of named enum",
-    "exhaustive domain above 65536", "unsupported symbolic domain", "vacuous precondition",
+    "exhaustive domain above 65536", "unsupported exhaustive domain", "unsupported symbolic domain",
+    "vacuous precondition",
     "unsupported certificate fragment", "examples with multiple files",
     "empty test selection", "unknown edition or CLI version", "--json with --jsonl",
     "conflicting test selectors", "--check with --diff", "conflicting comment policies",
@@ -105,18 +116,19 @@ STANDALONE = {
     "-h": (), "workspace --help": (), "build --help": (),
     "bootstrap OUTPUT": (), "bootstrap STAGE OUTPUT": (),
     "rebuild OUTPUT": ("--backend c", "--backend direct"),
-    "prove SOURCE --modular --recheck SOURCE": (),
+    "prove SOURCE --modular --recheck SOURCE": ("--json", "--baseline SOURCE", "--baseline SOURCE --json"),
     "build --source FILE": ("--trusted-ref REF", "--json", "--target TARGET",
                             "--emit KIND", "--backend BACKEND", "--out DIR"),
     "build SOURCE --json": (),
     "build SOURCE": ("--baseline SOURCE", "--baseline JSON", "--target TARGET ..."),
-    "prove SOURCE --baseline SOURCE": (),
+    "prove SOURCE --baseline SOURCE": ("--json",),
+    "prove SOURCE --modular --baseline SOURCE": ("--json",),
     "build --source FILE --target TARGET ...": (),
     "wasm module c": (), "all (native web wasm)": (), "all --emit exe (native)": (),
     "all --emit module (web wasm)": (),
     "reject --recheck without --modular": (),
-    "reject exhaustive test FILE": (), "reject --require-translation-validation": (),
-    "reject --require-replay": (), "missing tool": (), "interrupted publication": (),
+    "check FILE (arithmetic budget exhausted)": (), "check FILE (unsupported i8)": (),
+    "missing tool": (), "interrupted publication": (),
     "reject invalid arguments": (), "reject repeated option": (),
     "reject unknown command": (), "reject runtime without output": (),
     "reject unsupported target or backend": (),
@@ -180,6 +192,16 @@ REVIEWED = {
     "check boundary.gilt --json": ("check FILE --json", "09"),
 }
 SHARED = {
+    "check --json FILE", "check FILE (repaired identity)", "check FILE --json (arithmetic)",
+    "check FILE --json (byte witnesses)", "check FILE --json (domains)", "check FILE --json (project)",
+    "unsupported exhaustive domain",
+    "test FILE", "test FILE --json", "build FILE --require-translation-validation",
+    "build FILE --target TARGET ... --require-translation-validation",
+    "build FILE --translation-timeout-ms N", "build FILE --require-replay FILE",
+    "build FILE --replay-timeout-ms N", "unsupported or incomplete required translation",
+    "timeout without required check", "stale or invalid replay", "multi-file replay",
+    "prove FILE --modular --json", "prove FILE --baseline FILE --json",
+    "prove FILE --modular --baseline FILE", "prove FILE --modular --baseline FILE --json",
     "check FILE", "check FILE --json", "exhaustive domain above 65536", "vacuous precondition",
     "--help", "samples FILE", "workspace MANIFEST (JSONL)", "fmt FILE", "fmt FILE --check",
     "baseline FILE", "baseline FILE --out FILE", "prove FILE", "prove FILE --baseline FILE",
@@ -189,14 +211,14 @@ SHARED = {
     "build FILE --out DIR", "runtime FILE", "runtime FILE --backend c",
     "runtime FILE --backend direct", "runtime FILE --out DIR",
     "check [PATH]", "test [PATH]", "verify [PATH]", "check FILE --edition 1 --json",
-    "test [PATH] --filter TEXT", "test [PATH] --exact ID", "test [PATH] --list",
-    "test [PATH] --failed", "test [PATH] --show-output", "verify [PATH] --trusted-ref REF",
+    "verify [PATH] --trusted-ref REF", "verify [PATH] --edition 1 --trusted-ref REF",
     "native exe c", "native exe direct", "web module javascript", "native module", "web exe",
     "wasm exe", "existing output", "file build without baseline", "changed protected input",
     "conflicting test selectors", "--json with --jsonl", "empty test selection",
     "web or wasm with explicit backend", "--target both",
 } | {f"{cmd} [PATH] {flag}" for cmd in ("check", "test", "verify")
      for flag in ("--edition 1", "--json", "--jsonl", "--help")}
+SHARED.update(f"test [PATH] {option}" for option in PROJECT["test [PATH]"])
 SHARED |= {f"{name} {fmt}" for name in SHARED if "[PATH] --" in name
            and not name.endswith(("--help", "--json", "--jsonl")) for fmt in ("--json", "--jsonl")}
 
@@ -219,11 +241,14 @@ def audit(cases):
         changed = scope.get(group, {}).keys() ^ tasks.get(group, {}).keys()
         if changed:
             raise ValueError(f"review {group} coverage: {sorted(changed)}")
+        if any(status != "untested" for status in scope[group].values()):
+            raise ValueError(f"{group} coverage must start untested")
     tests = {}
     if CHECKS.keys() != REVIEWED.keys() or cases.keys() - REVIEWED.keys():
         raise ValueError("review comparison commands")
-    if SHARED - set().union(*scope.values()):
-        raise ValueError("review shared commands")
+    retirement = installed_coverage.retirement_cases(tasks)
+    if SHARED != retirement:
+        raise ValueError(f"review retirement coverage: {sorted(SHARED ^ retirement)}")
     for command, (entry, ticket) in REVIEWED.items():
         if entry != command.replace("boundary.gilt", "FILE") or entry not in scope["production"]:
             raise ValueError(f"review comparison entry: {entry}")
@@ -232,6 +257,17 @@ def audit(cases):
                          for tool in ("production", "installed"))
             scope["production"][entry] = "passing" if passed else "failing"
             tests[entry] = {"case": command, "ticket": ticket}
+    checks = {}
+    for group, rows in tasks.items():
+        for entry, task in rows.items():
+            name = f"{group}: {entry}"
+            checks[name] = installed_coverage.check_for(group, entry, task)
+            rows[entry] = name
+    return {"inventory": scope, "reviewed_tests": tests, "blocking": blockers(scope),
+            "follow_up": tasks, "checks": checks}
+
+
+def blockers(scope):
     blocking = {"shell_retirement": {}, "default_promotion": {}}
     for group, rows in scope.items():
         gaps = {name: status for name, status in rows.items() if status != "passing"}
@@ -241,8 +277,7 @@ def audit(cases):
                   if group == "standalone" or name in SHARED}
         if shared:
             blocking["shell_retirement"][group] = shared
-    return {"inventory": scope, "reviewed_tests": tests, "blocking": blocking,
-            "follow_up": tasks, "checks": installed_coverage.CHECKS}
+    return blocking
 
 
 def observe(tool, command, expected_exit, expected_json):
@@ -264,6 +299,12 @@ def observe(tool, command, expected_exit, expected_json):
            "stderr": result.stderr.decode()}
     row["matches"] = matches(row, command, expected_exit, expected_json)
     return row
+
+
+def exit_status(report, required):
+    if required:
+        return int(bool(report["blocking"][required]))
+    return int(any(case["status"] == "failing" for case in report["cases"].values()))
 
 
 def main():
@@ -292,9 +333,7 @@ def main():
     with args.out.open("x") as output:
         json.dump(report, output, indent=2)
         output.write("\n")
-    if args.require:
-        return int(bool(report["blocking"][args.require]))
-    return int(any(case["status"] == "failing" for case in cases.values()))
+    return exit_status(report, args.require)
 
 
 if __name__ == "__main__":

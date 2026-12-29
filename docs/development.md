@@ -246,12 +246,17 @@ C and direct installations.
 
 `reviewed_tests` links each measured entry to its exact comparison and
 ticket. For a gap, look up its group and entry in `follow_up`, then use
-the named test in `checks` with the option or route in that entry.
-For example, `test [PATH] --exact ID --jsonl` needs its own selected
-test IDs and final stream summary. A passing JSON check leaves it open.
+the fixture and expected observations in `checks`. For example,
+`test [PATH] --exact ID --show-output --jsonl` needs the selected test's
+ID, its output and the final stream summary. Running without `--show-output`
+leaves this entry open. The boundary comparison also leaves the repair,
+arithmetic errors and project file selection untested. In a project,
+`check --json FILE` checks types and `check FILE --json` checks every
+input in a supported finite domain.
 Review the inventory and the separate coverage list in
 `scripts/installed_coverage.py` together whenever the command set changes.
-The comparison rejects entries missing from either list.
+The comparison rejects entries missing from either list and disagreements
+about which production cases block shell retirement.
 
 ### Check scalar support before publication
 
