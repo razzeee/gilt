@@ -1666,6 +1666,20 @@ process.on('beforeExit', () => {
         local = dict(line=1, character=15)
         self.assertEqual(request("hover", position=local)["result"]["contents"]["value"], "x: u8")
         self.assertEqual(request("references", position=local)["result"], [dict(uri=uri, range=span(1, 15, 16))])
+        for uri in (uri, uri + ".proof"):
+            for version, ty in enumerate(("f32", "float32", "f64", "float64"), 30):
+                text = f"fn echo(x:{ty})->{ty}{{x}}"
+                self.assertEqual(change(version, text), [], ty)
+                use = dict(line=0, character=text.rindex("x"))
+                self.assertEqual(request("hover", position=use)["result"]["contents"]["value"], f"x: {ty}")
+                self.assertEqual(request("definition", position=use)["result"],
+                                 dict(uri=uri, range=span(0, 8, 9)))
+                short = "f" + ty[-2:]
+                output = formatted(text)
+                self.assertIn(f"fn echo(x: {short}) -> {short}", output)
+                path = self.source.with_suffix(Path(uri).suffix)
+                path.write_text(output)
+                run(self.tool, "fmt", path, "--check", check=True)
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
@@ -1787,6 +1801,43 @@ process.on('beforeExit', () => {
         inputs = error["counterexample"]
         self.assertLessEqual(len(inputs["s"].encode()), 32)
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
+
+    def test_installed_unsupported_scalar_ranges(self):
+        for name in ("b", "longer"):
+            for ty, flags in (("int16", ("--backend", "direct")),
+                              ("uint32", ("--target", "web")),
+                              ("string", ("--target", "web"))):
+                with self.subTest(name=name, ty=ty):
+                    prefix = f"// café 📦\nfn {name}()->u8 {{ 0 }}\n"
+                    source = prefix + f"fn adjust(x: {ty}) -> {ty} {{ x }}"
+                    self.source.write_text(source)
+                    self.trusted.write_text(f"fn {name}()->u8 {{ 1 }}\nfn adjust(x:{ty})->{ty} {{ x }}")
+                    start = source.encode().index(ty.encode())
+                    result = self.build((*flags, "--json"))
+                    self.assertEqual(result.returncode, 2, result)
+                    error, = json.loads(result.stdout)["diagnostics"]
+                    self.assertEqual((error["start"], error["end"], error["expression"]),
+                                     (start, start + len(ty), ty))
+                    self.assertFalse(self.out.exists())
+
+    def test_installed_slice_signs(self):
+        for bounds in ("1, 1", "0 - 1, 1", "1, 0 - 1"):
+            with self.subTest(bounds=bounds):
+                expr = f"result.slice({bounds})"
+                source = f'fn label() -> string ensures {expr}.scalar_count == 1; {{ "ab" }}'
+                self.source.write_text(source + '\ntest example { label() == "ab" }')
+                samples = run(self.tool, "samples", self.source)
+                self.source.write_text(source)
+                proof = run(self.tool, "prove", self.source, "--json")
+                if bounds == "1, 1":
+                    self.assertEqual(samples.returncode, 0, samples)
+                    self.assertEqual(proof.returncode, 0, proof)
+                else:
+                    self.assertEqual(samples.returncode, 1, samples)
+                    self.assertEqual(proof.returncode, 1, proof)
+                    report = json.loads(proof.stdout)
+                    self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+                    self.assertEqual(report["diagnostics"][0]["expression"], expr)
 
     def test_installed_rounded_threshold(self):
         reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
@@ -5222,10 +5273,10 @@ test maximum {echo(65535)==65535}
                     (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
                     (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
                     (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
-                    (b"fn f(x:)->u8{x}", "expected `u8`, `u16`, `u64`, or `bool`",
+                    (b"fn f(x:)->u8{x}", "expected a type",
                      "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
                     (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
-                    (b"fn f()->;", "expected `u8`, `u16`, `u64`, or `bool`",
+                    (b"fn f()->;", "expected a type",
                      "1:9\n1 | fn f()->;\n  |         ^"),
                     (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
                     (b"fn f()->u8{if true {1}}", "expected `else`",
@@ -6924,7 +6975,8 @@ test minimum { remainder(-128, -1) == 0 }
             ("fn f()->u8 {1} fn f()->u8 {2}", "f", "duplicate"),
             ("fn f()->u8 {g(3)} fn g()->u8 {0}", "g(3)", "argument count"),
             ("test t { g() } fn g(x:bool)->bool {x}", "g()", "argument count"),
-            ("fn f()->u8 {g(true)} fn g(x:u8)->u8 {x}", "true", "type mismatch"),
+            ("fn f()->u8 {g(true)} fn g(x:u8)->u8 {x}", "true", "expected `u8`, found `bool`"),
+            ("fn f(x:i16,y:u32)->i16 {x+y}", "y", "expected `i16`, found `u32`"),
             ("fn f()->u8 requires missing(); {1}", "missing()", "unknown function"),
             ("fn f()->u8 {g()} fn g()->u8 {f()}", "f()", "cycle"),
             ("fn f()->bool ensures g(); {true} fn g()->bool {f()}", "f()", "cycle"),

@@ -78,6 +78,8 @@ program {
     let negate = 265;
     let f32 = 21;
     let f64 = 22;
+    let float32_alias = 28829673256661810;
+    let float64_alias = 28829673256662580;
     let finite = 266;
     let fp_add = 267;
     let fp_gt = 268;
@@ -88,8 +90,12 @@ program {
     cap[f32] = 4294967295; cap[f64] = 18446744073709551615;
     cap[16] = 127; cap[17] = 32767; cap[18] = 2147483647;
     cap[19] = 9223372036854775807; cap[20] = 4294967295;
-    let widths[21];
+    let widths[23];
+    widths[f32] = 32; widths[f64] = 64;
     widths[16] = 8; widths[17] = 16; widths[18] = 32; widths[19] = 64; widths[20] = 32;
+    let prefix_letter[23];
+    prefix_letter[16] = 105; prefix_letter[17] = 105; prefix_letter[18] = 105; prefix_letter[19] = 105;
+    prefix_letter[20] = 117; prefix_letter[f32] = 102; prefix_letter[f64] = 102;
     let expanded = 0;
     let wide = 7681588;
     let string_type = 126943972912743;
@@ -324,16 +330,15 @@ program {
             if name == 6894386 || name == 452824675122 { extended[tokens] = 18; }
             if name == 6895156 || name == 452824675892 { extended[tokens] = 19; }
             if name == 7680818 || name == 129095685124914 { extended[tokens] = 20; }
+            if name == 6697778 || name == float32_alias { extended[tokens] = f32; }
+            if name == 6698548 || name == float64_alias { extended[tokens] = f64; }
             if w == 40 && tokens >= 4 && spelling[tokens-4] == convert_kw && word[tokens-3] == 60 && word[tokens-1] == 62 {
                 let dest = extended[tokens-2];
                 let kind = spelling[tokens-2];
                 if kind == small || kind == byte_alias || kind == uint8_alias { dest = small; }
                 if kind == short || kind == uint16_alias { dest = short; }
                 if kind == wide || kind == uint64_alias { dest = wide; }
-                if kind == 6697778 || kind == 6698548 {
-                    dest = f32+(kind == 6698548);
-                    readings = 1;
-                }
+                if dest == f32 || dest == f64 { readings = 1; }
                 if dest {
                     if dest <= 20 { expanded = 1; }
                     word[tokens-4] = narrow;
@@ -415,7 +420,7 @@ program {
                             expected[depth+1] = 60;
                             depth = depth+2;
                         } else {
-                            missing = extended[p] == 0 && w != small && w != wide && w != boolean && label != short && label != 6697778 && label != 6698548 &&
+                            missing = extended[p] == 0 && w != small && w != wide && w != boolean && label != short &&
                                 label != byte_alias && label != uint8_alias && label != uint64_alias && label != uint16_alias;
                         }
                     }
@@ -514,7 +519,7 @@ program {
                         write("!"); write(first[p]); write(" "); write(last[p]);
                         if need == expr { print(" expected expression"); }
                         if need == name_token { print(" expected a non-reserved identifier"); }
-                        if need == type_token { print(" expected `u8`, `u16`, `u64`, or `bool`"); }
+                        if need == type_token { print(" expected a type"); }
                         if need == fn_kw { print(" expected `fn`"); }
                         if need == 40 { print(" expected `(`"); }
                         if need == 41 { print(" expected `)`"); }
@@ -552,9 +557,9 @@ program {
                     if spelling[p] == byte_alias || spelling[p] == uint8_alias { word[p] = small; }
                     if spelling[p] == short || spelling[p] == uint16_alias { word[p] = short; }
                     if spelling[p] == uint64_alias { word[p] = wide; }
-                    if extended[p] { word[p] = extended[p]; expanded = 1; }
-                    if spelling[p] == 6697778 || spelling[p] == 6698548 {
-                        word[p] = f32+(spelling[p] == 6698548); readings = 1;
+                    if extended[p] {
+                        word[p] = extended[p];
+                        if word[p] >= f32 { readings = 1; } else { expanded = 1; }
                     }
                     remaining = remaining-1;
                     if tagged {
@@ -572,20 +577,19 @@ program {
                     p = p+2;
                 }
             }
-            if readings && (js || wasm || direct || object || diagnose_target) && (word[scan] == f32 || word[scan] == f64) {
-                write(first[scan]); write(" "); write(last[scan]); print(" use the native C backend for f32 or f64");
+            if (js || wasm || direct || object || diagnose_target) && word[scan] >= 16 && word[scan] <= f64 {
+                write(first[scan]); write(" "); write(last[scan]);
+                if word[scan] >= f32 { print(" use the native C backend for f32 or f64"); }
+                else { print(" use the native C backend for signed integers and u32"); }
+                assert(0);
+            }
+            if (declared[scan] == string_type || word[scan] == 257) &&
+                (js || wasm || direct || object || diagnose_target || diagnose_format || single || format || contracts || proof) {
+                if wasm { print("!installed Wasm driver does not support string"); }
+                else { write(first[scan]); write(" "); write(last[scan]); print(" unsupported string operation"); }
                 assert(0);
             }
             scan = scan+1;
-        }
-        if expanded && (js || wasm || direct || object) {
-            if direct { print("0 0 use the native C backend for signed integers and u32"); }
-            assert(0);
-        }
-        if labels {
-            if diagnose { print("0 0 unsupported string operation"); }
-            if wasm { print("!installed Wasm driver does not support string"); }
-            assert((js || wasm || direct || object || single || format || contracts || proof) == 0);
         }
         let param_count = 0;
         let pos = 0;
@@ -817,8 +821,8 @@ program {
                         }
                         let stop = j+width[j];
                         while j < stop {
-                            if word[j] >= 16 && word[j] <= 20 {
-                                if word[j] == 20 { write("u"); } else { write("i"); }
+                            if word[j] >= 16 && word[j] <= f64 {
+                                emit(prefix_letter[word[j]]);
                                 write(widths[word[j]]);
                             } else { if word[j] == small { write("u8"); }
                             else { if word[j] == short { write("u16"); }
@@ -847,8 +851,8 @@ program {
                 let stop = pos;
                 if test { stop = close[pos] + 1; }
                 while j < stop {
-                    if word[j] >= 16 && word[j] <= 20 {
-                        if word[j] == 20 { write("u"); } else { write("i"); }
+                    if word[j] >= 16 && word[j] <= f64 {
+                        emit(prefix_letter[word[j]]);
                         write(widths[word[j]]);
                     } else { if word[j] == small { write("u8"); }
                     else { if word[j] == short { write("u16"); }
@@ -1788,13 +1792,11 @@ program {
                             if op == negate { write("-"); if operator[child[n]] != number { write("("); } }
                             if op == narrow || (op >= 273 && op <= 278) {
                                 write("convert<");
-                                if ty[n] == f32 { write("f32"); }
-                                if ty[n] == f64 { write("f64"); }
                                 if ty[n] == small { write("u8"); }
                                 if ty[n] == short { write("u16"); }
                                 if ty[n] == wide { write("u64"); }
-                                if ty[n] <= 20 {
-                                    if ty[n] == 20 { write("u"); } else { write("i"); }
+                                if ty[n] <= f64 {
+                                    emit(prefix_letter[ty[n]]);
                                     write(widths[ty[n]]);
                                 }
                                 write(">(");

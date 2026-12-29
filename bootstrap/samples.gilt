@@ -617,7 +617,8 @@ program {
                         let s = value[a];
                         let offset = value[b];
                         let size = value[b+1];
-                        ok = big[b] == 0 && big[b+1] == 0 && offset <= text_length[s] && size <= text_length[s]-offset;
+                        ok = minus[b] == 0 && minus[b+1] == 0 && big[b] == 0 && big[b+1] == 0 &&
+                            offset <= text_length[s] && size <= text_length[s]-offset;
                         if ok {
                             begin_text[strings] = begin_text[s]+offset;
                             text_length[strings] = size;
