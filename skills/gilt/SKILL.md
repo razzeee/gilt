@@ -27,7 +27,11 @@ and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
-shell. Use `second/gilt-driver prove examples/transfer.proof --baseline
+shell. Run `first/gilt-driver rebuild next` with GCC, GNU sed and Z3 or
+`first/gilt-driver rebuild next --backend direct` with Z3. Both compare
+the seed and scanner tables before publishing. Use `next/gilt-driver`
+in the new directory. It has no shell driver.
+Use `second/gilt-driver prove examples/transfer.proof --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
 The driver replays each counterexample before reporting it. A failed
 proof exits 1, including solver errors and `unknown` answers. Treat
