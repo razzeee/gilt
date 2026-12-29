@@ -99,6 +99,7 @@ enum Step {
     EmitByte(Expr),
     Lines(u64, Block),
     File,
+    FileOutput,
     Clock,
     Task,
     If(Expr, Block, Option<Block>),
@@ -300,7 +301,7 @@ impl Block {
     }
     fn check_service_target(&self, target: &str) -> Parsed<()> {
         if let Some((&service, &at)) = self.streams.iter().min_by_key(|(_, at)| **at) {
-            let module = if service == "file_read" {
+            let module = if service.starts_with("file_") {
                 "file"
             } else {
                 "stream"
@@ -1939,7 +1940,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         let op = self.peek().to_owned();
         let service = match op.as_str() {
             "read" if file => "file_read",
-            _ if file => return Err(self.error("expected `file.read`")),
+            "create" if file => "file_create",
+            "replace" if file => "file_replace",
+            _ if file => {
+                return Err(self.error("expected `file.read`, `file.create` or `file.replace`"));
+            }
             "read" | "close_input" => "stdin",
             "write" | "flush" | "close" => "stdout",
             "write_error" | "flush_error" | "close_error" => "stderr",
@@ -1977,7 +1982,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect(",")?;
             let first = self.expr(1)?;
             if let Some(index) = path {
-                format!("file_read({index}ULL,v_{data},sizeof v_{data},{first})")
+                let args = format!("{index}ULL,v_{data},sizeof v_{data},{first}");
+                match op.as_str() {
+                    "read" => format!("file_read({args})"),
+                    "create" => format!("file_output({args},0)"),
+                    _ => format!("file_output({args},1)"),
+                }
             } else {
                 self.expect(",")?;
                 let size = self.expr(1)?;
@@ -1988,7 +1998,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         self.expect(";")?;
         self.vars.insert(name.clone(), 0);
         self.transfers.insert(name.clone(), module);
-        let step = if file { Step::File } else { Step::Stream };
+        let step = match service {
+            "file_read" => Step::File,
+            "file_create" | "file_replace" => Step::FileOutput,
+            _ => Step::Stream,
+        };
         Ok((format!("Transfer v_{name}={call};"), step))
     }
     fn atom(&mut self) -> Parsed<Expr> {
@@ -2001,10 +2015,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let field = self.peek().to_owned();
             let valid = match field.as_str() {
                 "ok" | "count" | "offset" | "read" | "close" | "permission_denied" | "timeout"
-                | "interrupted" | "host_error" | "size_limit" => true,
-                "open" | "missing" => module == "file",
-                "write" | "flush" | "closed" | "stdin" | "stdout" | "stderr" | "eof"
-                | "zero_progress" => module == "stream",
+                | "interrupted" | "host_error" | "size_limit" | "write" | "flush"
+                | "zero_progress" => true,
+                "open" | "missing" | "exists" | "commit" | "uncertain" => module == "file",
+                "closed" | "stdin" | "stdout" | "stderr" | "eof" => module == "stream",
                 _ => false,
             };
             if !valid {
