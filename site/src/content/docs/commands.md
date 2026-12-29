@@ -1301,6 +1301,25 @@ proof queries and model requests. `solver_checks` on success also counts
 named examples. The first command checks four functions and seven examples.
 Use `second/gilt prove` for `--modular`.
 
+To build and run a native C executable without the shell driver:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --out app --json
+printf '0 10 0 10 1\n0 10 0 11 1\n' | app/program
+```
+
+The program prints `1` and `0`. The sender can transfer the full balance
+but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
+`program`, `program.c` and `build.json` in a new directory after proof and
+startup. Startup runs named examples with empty input. The report keeps
+`execution` and `translation_validation` at `not-run`.
+
+For one call-free Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` to the
+reviewed compiler digest and add `--require-replay proof.json`. The driver
+checks the certificate against the source and baseline it proved before
+compiling. `--replay-timeout-ms` defaults to 10000 and accepts 0 through
+60000. A timeout or mismatch blocks publication.
+
 To format a single `.gilt` or `.proof` file without a shell, run:
 
 ```sh
