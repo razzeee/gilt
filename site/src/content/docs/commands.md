@@ -2063,12 +2063,15 @@ and `3` while cancellation awaits cleanup. Join returns `3` for cancellation,
 `4` for a limit, `5` for a failed request and `6` for a request timeout.
 Expiry of the enclosing scope stops the program after cleanup.
 
-The native C backend uses one host thread per admitted GET and requires
-thread-safe libcurl with asynchronous DNS. The earlier request or scope
-deadline applies. Cancellation asks libcurl to stop at a progress callback.
+The native C backend requires thread-safe libcurl with asynchronous DNS.
+Scoped GETs use a separate pool of up to `GILT_TASK_WORKERS` host threads.
+The pool accepts up to `GILT_TASK_QUEUE` waiting requests in arrival order.
+A full queue returns `4`. The earlier request or scope deadline applies
+even while queued. Cancellation removes a queued request or asks libcurl
+to stop a running request at a progress callback.
 The server can already have received the GET. The runtime never retries it.
-Join and scope exit wait for the host thread and libcurl cleanup before
-releasing storage and the `GILT_IO_TRANSFERS` slot. The default is one
+Join and scope exit release storage and the `GILT_IO_TRANSFERS` slot
+only after the request stops and libcurl finishes cleanup. The default is one
 outstanding request. Each request also needs one handle, one allocation
 and room for both byte limits in the pending I/O budget.
 
