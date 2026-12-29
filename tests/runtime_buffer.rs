@@ -1,8 +1,12 @@
 use std::{fs, process::Command};
 
 fn build(body: &str) -> tempfile::TempDir {
+    build_program(&format!("program {{ {body} }}"))
+}
+
+fn build_program(source: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("app.gilt"), format!("program {{ {body} }}")).unwrap();
+    fs::write(dir.path().join("app.gilt"), source).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir.path())
         .args(["runtime", "app.gilt", "--out", "out"])
@@ -10,6 +14,97 @@ fn build(body: &str) -> tempfile::TempDir {
         .unwrap();
     assert!(result.status.success(), "{result:?}");
     dir
+}
+
+const PACKET_READER: &str = include_str!("../examples/packet_reuse.gilt");
+
+fn copying_reply(first: bool, left: [u8; 2], right: [u8; 2]) -> Vec<u8> {
+    let [kind, id] = if first { left } else { right };
+    vec![id, kind, kind.wrapping_add(id)]
+}
+
+#[test]
+fn selected_packet_reply_matches_a_copying_reader() {
+    let dir = build_program(PACKET_READER);
+    for first in [false, true] {
+        for [a, b, c, d] in [[17, 42, 91, 8], [255, 1, 0, 255]] {
+            let expected = copying_reply(first, [a, b], [c, d]);
+            let run = Command::new(dir.path().join("out/program"))
+                .args([u8::from(first), a, b, c, d, 0, 0].map(|n| n.to_string()))
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(0), "{run:?}");
+            assert_eq!(run.stdout, expected);
+            assert!(run.stderr.is_empty(), "{run:?}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn selected_packet_retries_growth_and_releases_each_allocation_once() {
+    let dir = build_program(PACKET_READER);
+    link_counted(&dir);
+    for first in [false, true] {
+        let reply = copying_reply(first, [17, 42], [91, 8]);
+        for (padding, refuse, early, suffix, counts) in [
+            ("0", "0", false, &[][..], "2 2 2\n"),
+            ("2", "0", false, &[0, 0], "3 3 3\n"),
+            ("2", "3", false, &[0], "4 3 3\n"),
+            ("9", "0", false, &[0], "3 3 3\n"),
+            ("9", "3", false, &[], "3 2 2\n"),
+            ("2", "3", true, &[], "4 3 3\n"),
+            ("2", "1", false, &[], "1 0 0\n"),
+            ("2", "2", false, &[], "2 1 1\n"),
+        ] {
+            let run = Command::new(dir.path().join("counted"))
+                .arg(if first { "1" } else { "0" })
+                .args(["17", "42", "91", "8", padding])
+                .arg(if early { "1" } else { "0" })
+                .env("REFUSE", refuse)
+                .output()
+                .unwrap();
+            let expected = if early || refuse == "1" || refuse == "2" {
+                Vec::new()
+            } else {
+                [reply.as_slice(), suffix].concat()
+            };
+            assert_eq!(run.status.code(), Some(0), "{run:?}");
+            assert_eq!(run.stdout, expected, "{run:?}");
+            assert_eq!(run.stderr, counts.as_bytes(), "{run:?}");
+        }
+    }
+}
+
+#[test]
+fn live_packet_header_blocks_growth_into_spare_capacity_on_either_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    for owner in ["left", "right"] {
+        for operation in ["reserve", "append"] {
+            let source = PACKET_READER.replace(
+                "let id = header[1];",
+                &format!("{operation}({owner},1) {{}} else {{}} let id = header[1];"),
+            );
+            fs::write(dir.path().join("app.gilt"), source).unwrap();
+            for verify in [false, true] {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
+                cmd.current_dir(dir.path())
+                    .args(["runtime", "app.gilt", "--out", "out"]);
+                if verify {
+                    cmd.arg("--verify");
+                }
+                let run = cmd.output().unwrap();
+                assert!(!run.status.success(), "{run:?}");
+                let diagnostic = format!("cannot resize `{owner}`");
+                assert!(
+                    String::from_utf8_lossy(&run.stderr).contains(&diagnostic)
+                        || String::from_utf8_lossy(&run.stdout).contains(&diagnostic),
+                    "{run:?}"
+                );
+                assert!(!dir.path().join("out").exists());
+            }
+        }
+    }
 }
 
 #[test]
