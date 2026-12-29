@@ -171,6 +171,7 @@ fn expression(e: &Expr, checked: bool, budget: &str) -> String {
                 negated
             }
         }
+        Kind::Decimal(..) => unreachable!("f32 cannot be exported"),
         Kind::String(s) => serde_json::to_string(s).unwrap(),
         Kind::Slice(input, start, count) => {
             format!(
@@ -243,6 +244,7 @@ pub fn emit(program: &Program) -> Result<String, Diagnostic> {
 }
 
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
+    program.reject_f32("JavaScript export")?;
     let _emit = crate::profile::span("web.emit");
     let mut out = String::new();
     values::helpers(program, &mut out);
@@ -685,7 +687,7 @@ fn declarations<'a>(
     while it.peek() != Some("") {
         let declaration = it.next();
         if target == BindingTarget::NativeJson && declaration != Some("json") {
-            return Err("native C bindings require flat json declarations".into());
+            return Err("native C bindings require json declarations".into());
         }
         if !matches!(declaration, Some("view" | "string" | "json")) {
             return Err("expected view, string or json declaration".into());
@@ -705,11 +707,7 @@ fn declarations<'a>(
             if it.next() != Some(";") {
                 return Err("expected `;` after json record".to_owned());
             }
-            if target == BindingTarget::NativeJson {
-                if schema.0.iter().any(|(_, field)| field.kind == "list") {
-                    return Err("native C bindings require flat json records".into());
-                }
-            } else {
+            if target != BindingTarget::NativeJson {
                 if json_exports.is_empty() {
                     output.push_str(include_str!("web/json.js"));
                 }

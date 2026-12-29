@@ -16,7 +16,7 @@ spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `i8`, `i16`, `i32`, `i64`, `u8`, `u16`,
-`u32`, `u64`, `bool`, `string`, `Option<T>` and `Result<T, E>`. A signed integer
+`u32`, `u64`, `bool`, `f32`, `string`, `Option<T>` and `Result<T, E>`. A signed integer
 with N bits ranges from `-2^(N-1)` through `2^(N-1) - 1`. For example, `i64` holds
 -9223372036854775808 through 9223372036854775807. Production native C builds
 support signed integers and unary minus. Use `u16` for
@@ -80,8 +80,8 @@ After a branch, the compiler checks every range that can reach the next
 use. A replacement owner must already be in scope when `s` opens. Close
 any slices derived from `s` before reassigning it. `--verify` supports
 selection between slices of fixed byte arrays. It checks bounds on each
-reachable arm and separation for conflicting slices of the same owner. The emitted
-C keeps its range checks. Slice reassignment and dynamic allocation remain
+reachable arm and separation for conflicting slices of the same owner. Both
+native backends keep their range checks. Slice reassignment and dynamic allocation remain
 outside the proof. A bounds proof assumes the buffers exist.
 
 The runtime baseline protects the selection condition and both ranges.
@@ -131,7 +131,7 @@ Run `gilt runtime examples/split_buffer.gilt --verify --out split` and
 The proof checks that the two writes reach adjacent bytes for every split
 that passes the guard. Other inputs skip both borrows.
 
-In the Cargo compiler's ordinary C runtime, `budget(limit);` sets one
+In the Cargo compiler's ordinary native runtime, `budget(limit);` sets one
 program-wide byte limit for dynamic buffers. Declare it at program scope
 before the first allocation. `buffer b[length,capacity] { ... } else { ... }`
 evaluates each size once. The success block owns `b` and can read and write
@@ -141,7 +141,17 @@ capacity exceeds the remaining budget or the allocator refuses the request.
 Block exit and `return;` release the current owner's allocation and restore
 its budget. A terminating trap exits the process without unwinding blocks.
 Parallel file loops cannot create, move or resize buffers. Dynamic buffers require
-an ordinary C build without `--verify` or `--backend direct`.
+an ordinary build without `--verify`.
+
+On Linux x86-64, `--backend direct` supports slices of byte arrays and
+buffers, including a choice between two owners. It supports `budget`,
+creation by length and capacity, `move`, `len`, `capacity`, `append` and
+`reserve`. Use C for slices of slices, slice reassignment, `copy` and
+`truncate`. Direct builds require literal argument positions such as
+`arg(2)` in slice bounds and conditions. This includes arguments read
+through scalar bindings. Use C for computed positions such as `arg(i)`.
+The installed standalone compiler lacks these byte buffer
+operations and runtime proofs.
 
 `let next = move(b);` transfers the allocation to a new owner without
 copying bytes. `b = move(next);` transfers it back. Assigning to an existing
@@ -169,6 +179,34 @@ same owner with its original bytes, length and capacity.
 `buffer other = copy(b) { ... } else { ... }` requests independent storage
 with the same length and capacity. Both capacities count against the budget.
 If the request fails, the `else` block can still use `b`.
+
+### Choose a compiler for packet storage
+
+The production compiler built with Cargo checks ownership in ordinary and
+verified builds. Its C backend supports fixed `bytes`, shared and exclusive
+slices, conditional selection, reassignment and dynamic storage. Use
+`--verify` for fixed ranges and selection. It rejects slice reassignment
+and allocation. On Linux x86-64, both C and direct builds can run the
+packet reader below.
+
+The installed standalone compiler accepts `let a[2];` for a fixed array
+of `u64` values. Neither its C nor its direct runtime accepts `bytes`,
+`slice` or `budget`. Its `runtime` command has no `--verify` option.
+Both compilers accept `.gilt` and legacy `.proof` files.
+
+Run the [packet reader](../examples/packet_reuse.gilt) from the repository
+root with the Cargo compiler:
+
+```sh
+gilt runtime examples/packet_reuse.gilt --backend c --out reply
+./reply/program 1 17 42 91 8 9 0 | od -An -tu1
+```
+
+The reply is `42 17 59 0`. The first argument selects the left header.
+After the last read the program moves its owner, appends the checksum
+and requests nine padding bytes. The eleven-byte budget cannot cover the
+old and new allocations, so the reader retries with one byte of padding.
+Change `1` to `0` to select the right header and get `8 91 99 0`.
 
 ### Bounded lists of records
 
@@ -343,6 +381,19 @@ test zero {
 Bodies contain one expression. `result` names the return value only in
 postconditions. Identifiers are ASCII. Reserved keywords and `result` cannot
 be declaration names. Line comments start with `//` outside quoted text.
+
+In pure function signatures, `f32` and `float32` denote IEEE 754 binary32.
+The formatter uses `f32` unless a declaration shadows it. A decimal literal
+has digits on both sides of the point, an exponent such as `e-3` or `E+5`,
+or both. The compiler rounds directly to binary32, with ties to even.
+A finite literal that rounds to infinity is an error. Integer literals
+retain their integer type.
+
+A parameter, return type or typed operand of `==` or `!=` supplies the
+precision, including through `if` branches. `1.0 == 1e0` alone lacks a
+precision. Use `gilt samples` for concrete calls. The full input domain
+exceeds the exhaustive limit. Floating-point arithmetic, tagged payloads,
+recursive signatures, symbolic proofs and exports are unsupported.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between

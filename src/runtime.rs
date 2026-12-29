@@ -22,6 +22,7 @@ enum Expr {
     ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
     Offset(Box<Expr>, String),
+    Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>),
     Length,
@@ -40,7 +41,7 @@ impl Display for Expr {
     }
 }
 
-struct Recorded<'a>(&'a Expr, Option<&'a BTreeMap<String, usize>>);
+struct Recorded<'a>(&'a Expr, Option<&'a BTreeSet<String>>);
 
 impl Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -52,14 +53,14 @@ impl Expr {
     fn write_c<'a>(
         &'a self,
         f: &mut fmt::Formatter<'_>,
-        inputs: Option<&'a BTreeMap<String, usize>>,
+        inputs: Option<&'a BTreeSet<String>>,
     ) -> fmt::Result {
         let nested = |e: &'a Expr| Recorded(e, inputs);
         match self {
             Self::Transfer(name, field) => write!(f, "v_{name}.t_{field}"),
             Self::Number(n) => write!(f, "{n}ULL"),
-            Self::Var(n) if inputs.is_some_and(|vars| vars.contains_key(n)) => {
-                write!(f, "scalar_input(range_recording,provenance_{n},v_{n})")
+            Self::Var(n) if inputs.is_some_and(|vars| vars.contains(n)) => {
+                write!(f, "scalar_input(range_recording,&provenance_{n},v_{n})")
             }
             Self::Var(n) => write!(f, "v_{n}"),
             Self::Index(n, i, _) | Self::BufferIndex(n, i) => match &**i {
@@ -81,7 +82,7 @@ impl Expr {
             Self::Offset(i, name) => {
                 write!(f, "(start_{name}+checked({},count_{name}))", nested(i))
             }
-            Self::Call(op, a, None) if op == "arg" => {
+            Self::Arg(a, _) => {
                 write!(f, "arg({},range_recording)", nested(a))
             }
             Self::Call(op, a, None) => write!(f, "{op}({})", nested(a)),
@@ -127,6 +128,7 @@ enum Step {
     Init(String, Expr),
     Array(String, usize, bool),
     Buffer,
+    Storage(Box<Storage>),
     ReassignSlice,
     Assign(Expr, Expr, bool),
     Slice(Box<Slice>, Block),
@@ -141,6 +143,13 @@ enum Step {
     Task,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
+}
+
+enum Storage {
+    Budget(Expr),
+    Create(String, Expr, Expr, Block, Block),
+    Move(String, String, bool),
+    Grow(String, Expr, bool, Block, Block),
 }
 
 enum Output {
@@ -165,7 +174,8 @@ struct Slice {
     start: Expr,
     count: Expr,
     capacity: usize,
-    disjoint: Vec<(String, String)>,
+    branch: String,
+    disjoint: Vec<(String, String, String)>,
 }
 
 #[derive(Clone)]
@@ -465,9 +475,8 @@ struct Parser<'a> {
     views: BTreeMap<String, View>,
     borrow_flow: Vec<BorrowFlow>,
     loop_bodies: BTreeMap<usize, Rc<[BorrowFlow]>>,
-    range_inputs: BTreeMap<String, usize>,
-    scalar_inputs: BTreeMap<String, usize>,
-    argument_sites: usize,
+    scalar_inputs: BTreeSet<String>,
+    record_inputs: bool,
     loop_origins: BTreeMap<usize, BTreeMap<String, View>>,
     range_ids: BTreeMap<(usize, String), usize>,
     range_uses: Vec<Vec<RangeUse>>,
@@ -644,12 +653,25 @@ pub fn verify_against(source: &str, reviewed: &str) -> Parsed<(String, serde_jso
     verified(source, Some(reviewed)).map(|(program, report)| (program.code, report))
 }
 
+fn operation_at(source: &str, start: usize) -> &str {
+    let rest = &source[start..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
 fn verified(source: &str, reviewed: Option<&str>) -> Parsed<(Block, serde_json::Value)> {
     let program = match reviewed {
         Some(reference) => reviewed_program(source, reference)?,
         None => parse(source)?,
     };
-    let mut report = proof::verify(&program)?;
+    let mut report = proof::verify(&program).map_err(|mut error| {
+        if error.start != 0 && error.end == error.start + 1 {
+            error.end = error.start + operation_at(source, error.start).len().max(1);
+        }
+        error
+    })?;
     if let Some(reference) = reviewed {
         report["baseline_sha256"] = crate::baseline::hash(reference).into();
     }
@@ -718,11 +740,8 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
 }
 
 fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
-    let argument_sites = if tokens.iter().any(|t| t.text == "slice") {
-        tokens.iter().filter(|t| t.text == "arg").count()
-    } else {
-        0
-    };
+    let record_inputs =
+        tokens.iter().any(|t| t.text == "slice") && tokens.iter().any(|t| t.text == "arg");
     Parser {
         imports: Vec::new(),
         streams: BTreeMap::new(),
@@ -752,9 +771,8 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         views: BTreeMap::new(),
         borrow_flow: Vec::new(),
         loop_bodies: BTreeMap::new(),
-        range_inputs: BTreeMap::new(),
-        scalar_inputs: BTreeMap::new(),
-        argument_sites,
+        scalar_inputs: BTreeSet::new(),
+        record_inputs,
         loop_origins: BTreeMap::new(),
         range_ids: BTreeMap::new(),
         range_uses: Vec::new(),
@@ -1024,7 +1042,7 @@ impl Parser<'_> {
         }
         self.vars = outer;
         self.scalar_inputs
-            .retain(|name, _| self.vars.contains_key(name));
+            .retain(|name| self.vars.contains_key(name));
         self.transfers
             .retain(|name, _| self.vars.contains_key(name));
         self.deadlines.retain(|name| self.vars.contains_key(name));
@@ -1224,7 +1242,10 @@ impl Parser<'_> {
             "v_{name}=v_{source}; len_{name}=len_{source}; cap_{name}=cap_{source};
 v_{source}=NULL; len_{source}=cap_{source}=0;"
         );
-        Ok((code, Step::Buffer))
+        Ok((
+            code,
+            Step::Storage(Box::new(Storage::Move(name, source, fresh))),
+        ))
     }
 
     fn resize_buffer(&mut self, op: lists::Operation, at: usize) -> Parsed<(String, Step)> {
@@ -1272,7 +1293,16 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
 }} else {} }}",
             yes.code, no.code
         );
-        Ok((code, Step::Buffer))
+        Ok((
+            code,
+            Step::Storage(Box::new(Storage::Grow(
+                name,
+                value,
+                op == lists::Operation::Append,
+                yes,
+                no,
+            ))),
+        ))
     }
 
     fn statement(&mut self) -> Parsed<(String, Step)> {
@@ -1361,7 +1391,10 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             self.expect(")")?;
             self.expect(";")?;
             self.budget = true;
-            return Ok((format!("U remaining={limit};"), Step::Buffer));
+            return Ok((
+                format!("U remaining={limit};"),
+                Step::Storage(Box::new(Storage::Budget(limit))),
+            ));
         }
         if op == "return" && self.tokens[self.i + 1].text == ";" {
             if self.captured.is_some() {
@@ -1481,10 +1514,9 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         let mut body = self.block()?;
         self.views.remove(&name);
         self.vars.remove(&name);
-        let slots = self.range_inputs.remove(&name).unwrap().max(1);
         let mut code = format!(
             "{{uint8_t *v_{name}; U start_{name}, count_{name}, borrow_{name}; uintptr_t base_{name}; const char *root_{name};
-                    U positions_{name}[{slots}]; RangeInputs inputs_{name}={{.positions=positions_{name},.capacity={slots}}}; {init}"
+                    RangeInputs inputs_{name} __attribute__((cleanup(release_inputs)))={{0}}; {init}"
         );
         code += &body.code;
         body.code = String::new();
@@ -1695,6 +1727,7 @@ Walk tree=walk({i}ULL);
                     return Err(self
                         .error("buffer creation requires a program budget and serial execution"));
                 }
+                let mut sizes = None;
                 let (len, cap, init) = if self.eat("=") {
                     self.expect("copy")?;
                     self.expect("(")?;
@@ -1717,7 +1750,9 @@ Walk tree=walk({i}ULL);
                     self.expect(",")?;
                     let cap = self.expr(1)?;
                     self.expect("]")?;
-                    (len.to_string(), cap.to_string(), String::new())
+                    let values = (len.to_string(), cap.to_string(), String::new());
+                    sizes = Some((len, cap));
+                    values
                 };
                 let (yes, no) = self.branches(at, Some(Binding::Buffer(&name)))?;
                 let no =
@@ -1735,7 +1770,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
 }} else {} }}",
                     yes.code, no.code
                 );
-                return Ok((code, Step::Buffer));
+                let step = match sizes {
+                    Some((len, cap)) => {
+                        Step::Storage(Box::new(Storage::Create(name, len, cap, yes, no)))
+                    }
+                    None => Step::Buffer,
+                };
+                return Ok((code, step));
             }
             let byte = op == "bytes";
             if byte && self.peek() != "[" {
@@ -1786,23 +1827,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 if self.peek() == "clock" && self.tokens[self.i + 1].text == "." {
                     return self.clock_binding(name);
                 }
-                let begin = self.i;
                 let e = self.expr(1)?;
-                let slots = self.input_slots(begin);
-                let init = if slots == 0 {
+                let init = if !self.record_inputs {
                     format!("U v_{name}={e};")
                 } else {
                     let value = Recorded(&e, Some(&self.scalar_inputs));
-                    let direct = self.tokens[begin..self.i]
-                        .iter()
-                        .filter(|t| t.text == "arg" || self.scalar_inputs.contains_key(t.text))
-                        .count();
-                    let rank = self.scalar_inputs.len();
-                    let init = format!("U v_{name}; RangeInputs *provenance_{name}=&(RangeInputs){{
-                        .positions=(U[{direct}]){{0}},.capacity={direct},.rank={rank},
-                        .sources=(const RangeInputs *[{direct}]){{0}}}};
-                        {{RangeInputs *const range_recording=provenance_{name}; v_{name}={value};}}");
-                    self.scalar_inputs.insert(name.clone(), slots);
+                    let init = format!("U v_{name}; RangeInputs provenance_{name} __attribute__((cleanup(release_inputs)))={{0}};
+                        {{RangeInputs *const range_recording=&provenance_{name}; v_{name}={value};}}");
+                    self.scalar_inputs.insert(name.clone());
                     init
                 };
                 (0, init, Step::Init(name.clone(), e))
@@ -1912,8 +1944,10 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 || matches!(&dst,Expr::Index(n,..) if self.bytes.contains(n));
             let code = if byte {
                 format!("{dst}=checked({e},256);")
-            } else if self.scalar_inputs.contains_key(&op) {
-                format!("{dst}={e}; provenance_{op}=NULL;")
+            } else if self.scalar_inputs.contains(&op) {
+                let value = Recorded(&e, Some(&self.scalar_inputs));
+                format!("{{RangeInputs next_inputs={{0}}; RangeInputs *const range_recording=&next_inputs;
+                    {dst}={value}; release_inputs(&provenance_{op}); provenance_{op}=next_inputs;}}")
             } else {
                 format!("{dst}={e};")
             };
@@ -1929,30 +1963,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             .or_else(|| self.views.get(name)?.element.as_ref())
     }
 
-    fn input_slots(&self, begin: usize) -> usize {
-        if self.argument_sites == 0 {
-            return 0;
-        }
-        self.tokens[begin..self.i]
-            .iter()
-            .map(|t| {
-                if t.text == "arg" {
-                    1
-                } else {
-                    self.scalar_inputs.get(t.text).copied().unwrap_or(0)
-                }
-            })
-            .sum::<usize>()
-            .min(self.argument_sites)
-    }
-
     fn slice_value(
         &mut self,
         name: &str,
         shared: bool,
         at: usize,
     ) -> Parsed<(String, Vec<Origin>, Slice)> {
-        let begin = self.i;
         let mut pending = BTreeMap::new();
         let (code, origins, slice, conflict) = if self.eat("if") {
             let outer_branch = self.branch.replace(self.tokens[self.i - 1].start);
@@ -1978,9 +1994,6 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 self.slice_range(name, shared, at, &mut pending)?;
             (code, vec![origin], slice, conflict)
         };
-        let inputs = self.input_slots(begin);
-        let slots = self.range_inputs.entry(name.into()).or_default();
-        *slots = (*slots).max(inputs);
         let code = format!(
             "{{RangeInputs *const range_recording=&inputs_{name}; range_recording->count=0; {code}}}"
         );
@@ -2227,7 +2240,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later} (buffer `%s`){context}"
                 );
                 let reader = &usage.reader;
-                disjoint.push((view.clone(), reader.clone()));
+                disjoint.push((view.clone(), reader.clone(), message.clone()));
                 code += &format!(
                     "if(inputs_{view}.parent=={inputs} && derived_from(&inputs_{reader},&inputs_{view}) &&
                         (uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
@@ -2278,6 +2291,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 start,
                 count,
                 capacity,
+                branch,
                 disjoint,
             },
             conflict,
@@ -2732,7 +2746,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             self.expect(")")?;
             return Ok(Expr::Call(op, Box::new(Expr::Number(n)), None));
         }
-        if self.eat("arg") || self.eat("byte") || self.eat("arg_is") || self.eat("find") {
+        if self.eat("arg") {
+            let start = self.tokens[self.i - 1].start;
+            self.expect("(")?;
+            let index = self.expr(1)?;
+            self.expect(")")?;
+            let end = self.tokens[self.i - 1].start + 1;
+            return Ok(Expr::Arg(Box::new(index), start..end));
+        }
+        if self.eat("byte") || self.eat("arg_is") || self.eat("find") {
             self.expect("(")?;
             let a = self.expr(1)?;
             let extra = if matches!(op.as_str(), "arg_is" | "find") {

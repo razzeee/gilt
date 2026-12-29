@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Decimal and exponent fixtures round directly to binary32, including a halfway case. Formatting preserves existing identifiers.
-- [ ] Reject ambiguous precision and overflowing finite literals. A full-domain exhaustive request remains incomplete.
+- [x] Decimal and exponent fixtures round directly to binary32, including a halfway case. Formatting preserves existing identifiers.
+- [x] Reject ambiguous precision and overflowing finite literals. A full-domain exhaustive request remains incomplete.

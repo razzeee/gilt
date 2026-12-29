@@ -60,6 +60,7 @@ impl<'a> Node<'a> {
             Kind::Record(_)
             | Kind::Field(..)
             | Kind::Neg(_)
+            | Kind::Decimal(..)
             | Kind::String(_)
             | Kind::Slice(..)
             | Kind::Convert(..) => return None,

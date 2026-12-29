@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** blocked
+**Status:** done
 
-- [ ] Distinguish missing, null and empty values in lists of records and verify exact boundary sizes.
-- [ ] Reject excessive depth, input bytes, item counts and unsupported nonfinite values without leaking partially constructed data.
+- [x] Distinguish missing, null and empty values in lists of records and verify exact boundary sizes.
+- [x] Reject excessive depth, input bytes, item counts and unsupported nonfinite values without leaking partially constructed data.

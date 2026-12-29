@@ -92,6 +92,7 @@ fn expression(
             expr.ty.unwrap(),
             format!("-(__int128){}", expression(a, program, names)?),
         ),
+        Kind::Decimal(..) => return Err("unsupported f32 literal".into()),
         Kind::String(text) => {
             let bytes: String = text.bytes().map(|b| format!("\\x{b:02x}")).collect();
             format!(
@@ -482,6 +483,7 @@ fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Res
 fn wire(value: &Value) -> String {
     match value {
         Value::String(_) => unreachable!("strings have no native representation"),
+        Value::F32(_) => unreachable!("f32 cannot be exported"),
         Value::Record(..) => unreachable!("records have no native representation"),
         Value::Bool(v) => u8::from(*v).to_string(),
         Value::Number(n) => n.to_string(),

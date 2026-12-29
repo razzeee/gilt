@@ -712,6 +712,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             let program = match syntax::parse(&source).and_then(|mut p| {
                 engine::typecheck(&mut p)?;
                 if kind == "module" {
+                    p.reject_f32(kind)?;
                     p.reject_strings(kind)?;
                 } else {
                     p.reject_uncompiled_integers(kind)?;
