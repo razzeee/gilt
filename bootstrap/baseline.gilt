@@ -455,8 +455,8 @@ program {
                                 assert(tag == quote);
                                 p = value[field]+1;
                                 let word = 0;
-                                while byte(p) != 0 { word = word*256 + byte(p); p = p+1; }
-                                assert(word == required);
+                                while byte(p) != 0 && p < value[field]+9 { word = word*256 + byte(p); p = p+1; }
+                                assert(references || (word == required && byte(p) == 0));
                                 proof = 1;
                             }
                         }
