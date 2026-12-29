@@ -18,7 +18,9 @@ program {
     let targets[];
     let targets_count = 0;
     let boolean[];
-    let exhaustive = arg_is(3,"exhaustive");
+    let certificate = arg_is(3,"certificate");
+    let exhaustive = arg_is(3,"exhaustive") || certificate;
+    let mixed[];
     let tests[];
     let start[];
     let stop[];
@@ -49,7 +51,10 @@ program {
             start[f] = row[1]; stop[f] = row[2];
             degree[f] = row[3]; boolean[f] = row[4];
         }
-        if code == 12 { lo[nodes] = row[1]; hi[nodes] = row[2]; }
+        if code == 12 {
+            lo[nodes] = row[1]; hi[nodes] = row[2];
+            if row[3] == 0 { mixed[f] = 1; }
+        }
         if code == 6 {
             f = nodes;
             entry[functions] = f;
@@ -181,6 +186,48 @@ program {
     let project = arg_is(3,"project");
     let name[];
     let prefix = 0;
+    let target = 0;
+    let width = 0;
+    let cases = 1;
+    let witness = 4096;
+    let assignment = 0;
+    let pin[64];
+    let reason = 0;
+    if certificate {
+        count = 0;
+        lines(5) {
+            let j = 0;
+            while j < targets_count {
+                let id = targets[j];
+                let i = 0;
+                while i < length && start[id]+i < stop[id] && byte(i) == data[start[id]+i] { i = i+1; }
+                if i == length && start[id]+i == stop[id] { target = id; count = 1; }
+                j = j+1;
+            }
+        }
+        width = degree[target];
+        if count == 0 || mixed[target] || boolean[target] == 0 || width > 12 { reason = 1; }
+        let j = 0;
+        while j < width && reason == 0 {
+            if bound[operand[target]+j] != 1 || second[operand[target]+j] { reason = 1; }
+            cases = cases*2;
+            j = j+1;
+        }
+        let digits_read = 0;
+        lines(7) {
+            let i = 0;
+            while i < length {
+                let c = byte(i);
+                if digits_read < 64 && ((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
+                    pin[digits_read] = c;
+                } else { reason = 2; }
+                digits_read = digits_read+1; i = i+1;
+            }
+        }
+        if digits_read != 64 && reason == 0 { reason = 2; }
+        if reason { count = 0; }
+        targets[0] = target;
+    }
     if project {
         lines(4) {
             while prefix < length { name[prefix] = byte(prefix); prefix = prefix+1; }
@@ -213,6 +260,7 @@ program {
             let p = operand[test];
             let remaining = iteration;
             let total = 1;
+            assignment = 0;
             while p < operand[test]+degree[test] {
                 let radix = 0;
                 if bound[p] != maximum && second[p] != maximum {
@@ -225,6 +273,7 @@ program {
                 } else {
                     total = total*radix;
                     input[p] = remaining%radix;
+                    if certificate { assignment = assignment*2+input[p]; }
                     remaining = remaining/radix;
                     arg_value[p] = input[p];
                     value[nodes+1+(p-operand[test])] = input[p];
@@ -299,6 +348,7 @@ program {
                 }
                 if exhaustive && n == test && k == body[n] && stepped[n] == 0 && ok && excluded == 0 {
                     admitted[test] = admitted[test]+1;
+                    if certificate && assignment < witness { witness = assignment; }
                 }
                 if k < end[n] { push = clause[n]+1; } else {
                     if stepped[n] && end[n] > body[n]+1 {
@@ -623,7 +673,178 @@ program {
         }
     }
     if project == 0 && frame == 0 { write("examples passed: "); print(passed); }
-    if exhaustive {
+    if certificate && failures { reason = 3; }
+    if certificate { write(reason); write(" "); print(cases); }
+    if certificate && reason == 0 {
+        write("{"); emit(34); write("format"); emit(34); write(":"); emit(34); write("boolean-split-v1"); emit(34);
+        write(","); emit(34); write("obligation"); emit(34); write(":{"); emit(34); write("schema_version"); emit(34); write(":1,");
+        emit(34); write("fragment"); emit(34); write(":"); emit(34); write("boolean"); emit(34);
+        write(","); emit(34); write("semantics"); emit(34); write(":"); emit(34); write("proof-pure-unsigned-v2"); emit(34);
+        write(","); emit(34); write("proof_mode"); emit(34); write(":"); emit(34); write("inline"); emit(34); emit(10);
+        write(","); emit(34); write("producer_sha256"); emit(34); write(":"); emit(34);
+        let i = 0;
+        while i < 64 { emit(pin[i]); i = i+1; }
+        emit(34); emit(10);
+        let field = 0;
+        lines(6) {
+            if field < 2 {
+                write(","); emit(34);
+                if field { write("baseline"); } else { write("source"); }
+                write("_sha256"); emit(34); write(":"); emit(34);
+                i = 0;
+                while i < 64 { emit(byte(i)); i = i+1; }
+                emit(34); emit(10);
+            }
+            field = field+1;
+        }
+        write(","); emit(34); write("function"); emit(34); write(":"); emit(34);
+        i = start[target];
+        while i < stop[target] { emit(data[i]); i = i+1; }
+        emit(34);
+        let query = 0;
+        let binding[];
+        let contract[2];
+        while query < 2 {
+            write(","); emit(34);
+            if query { write("violation"); } else { write("admission"); }
+            emit(34); write(":"); emit(34); write("; proof-pure-unsigned-v2: ");
+            i = start[target];
+            while i < stop[target] { emit(data[i]); i = i+1; }
+            emit(92); write("n(set-logic ALL)"); emit(92); write("n(set-option :timeout 5000)"); emit(92); write("n");
+            i = 0;
+            while i < width {
+                write("(declare-const p"); write(i); write(" Bool)"); emit(92); write("n");
+                i = i+1;
+            }
+            let number = 0;
+            let part = 0;
+            let r = target+1;
+            let returned = 0;
+            contract[0] = 0; contract[1] = 0;
+            while part < end[target] {
+                if part == body[target] {
+                    if part == 0 { emit(92); write("n"); }
+                    write("(assert ");
+                    if width > 1 {
+                        write("(and");
+                        i = 0;
+                        while i < width { write(" true"); i = i+1; }
+                        write(")");
+                    } else { write("true"); }
+                    write(")"); emit(92); write("n");
+                }
+                if query || part < body[target] {
+                    let depth = 1;
+                    stack[0] = r;
+                    cursor[r] = 0;
+                    while depth {
+                        let n = stack[depth-1];
+                        let a = child[n];
+                        if cursor[n] < degree[n] {
+                            let sub = a+cursor[n];
+                            cursor[n] = cursor[n]+1;
+                            stack[depth] = sub; cursor[sub] = 0;
+                            depth = depth+1;
+                        } else {
+                            depth = depth-1;
+                            let code = op[n];
+                            let binary = degree[n] == 2;
+                            write("(define-fun v"); write(number); write(" () Bool ");
+                            if code == 1 { write("p"); write(operand[n]-operand[target]); }
+                            if code == 10 { write("v"); write(returned); }
+                            if code == 256 { if operand[n] { write("true"); } else { write("false"); } }
+                            if code == 33 { write("(not v"); write(binding[a]); write(")"); }
+                            if binary || code == 26982 {
+                                if code == 26982 { write("(ite"); }
+                                if code == 9766 { write("(and"); }
+                                if code == 31868 { write("(or"); }
+                                if code == 15677 { write("(="); }
+                                if code == 8509 { write("(not (="); }
+                                i = 0;
+                                while i < degree[n] { write(" v"); write(binding[a+i]); i = i+1; }
+                                if code == 8509 { write(")"); }
+                                write(")");
+                            }
+                            write(")"); emit(92); write("n");
+                            if binary {
+                                write("(define-fun v"); write(number+1); write(" () Bool v"); write(number); write(")"); emit(92); write("n");
+                                number = number+1;
+                            }
+                            binding[n] = number;
+                            write("(define-fun v"); write(number+1); write(" () Bool ");
+                            if degree[n] == 0 { write("true"); }
+                            if code == 33 { write("v"); write(binding[a]+1); }
+                            if binary || code == 26982 {
+                                write("(and v"); write(binding[a]+1); write(" ");
+                                if code == 26982 { write("(ite v"); write(binding[a]); write(" "); }
+                                if code == 9766 { write("(=> v"); write(binding[a]); write(" "); }
+                                if code == 31868 { write("(=> (not v"); write(binding[a]); write(") "); }
+                                write("v"); write(binding[a+1]+1);
+                                if code == 26982 { write(" v"); write(binding[a+2]+1); }
+                                if code == 26982 || code == 9766 || code == 31868 { write(")"); }
+                                write(")");
+                            }
+                            write(")"); emit(92); write("n");
+                            number = number+2;
+                        }
+                    }
+                    if part == body[target] { returned = binding[r]; } else {
+                        let side = part > body[target];
+                        let prior = contract[side];
+                        write("(define-fun v"); write(number); write(" () Bool (and ");
+                        if prior { write("v"); write(prior-1); } else { write("true"); }
+                        write(" (=> ");
+                        if prior { write("v"); write(prior); } else { write("true"); }
+                        write(" v"); write(binding[r]+1); write(")))"); emit(92); write("n");
+                        write("(define-fun v"); write(number+1); write(" () Bool (and ");
+                        if prior { write("v"); write(prior); } else { write("true"); }
+                        write(" v"); write(binding[r]); write("))"); emit(92); write("n");
+                        contract[side] = number+1;
+                        number = number+2;
+                    }
+                }
+                r = next[r]; part = part+1;
+            }
+            if query { write("(assert (or (not "); } else { write("(assert (and "); }
+            if contract[0] { write("v"); write(contract[0]-1); } else { write("true"); }
+            if query { write(") (and "); } else { write(" "); }
+            if contract[0] { write("v"); write(contract[0]); } else { write("true"); }
+            if query {
+                write(" (not (and v"); write(returned+1);
+                if contract[1] { write(" v"); write(contract[1]-1); write(" v"); write(contract[1]); }
+                else { write(" true true"); }
+                write(")))");
+            }
+            write("))"); emit(92); write("n(check-sat)"); emit(92); write("n"); emit(34); emit(10);
+            query = query+1;
+        }
+        write("},"); emit(34); write("witness"); emit(34); write(":[");
+        let bit = cases;
+        while bit > 1 {
+            if bit != cases { write(","); }
+            bit = bit/2;
+            if (witness/bit)%2 { write("true"); } else { write("false"); }
+        }
+        print("]");
+        write(","); emit(34); write("steps"); emit(34); write(":[");
+        let row_id = 0;
+        while row_id < cases {
+            let cut = 1;
+            let more = 1;
+            while more {
+                if row_id { write(","); }
+                emit(34);
+                bit = cases;
+                while bit > cut { bit = bit/2; write((row_id/bit)%2); }
+                emit(34);
+                more = (row_id/cut)%2;
+                cut = cut*2;
+            }
+            row_id = row_id+1;
+        }
+        print("]}");
+    }
+    if exhaustive && certificate == 0 {
         let json = arg(5);
         print(failures != 0);
         if json {
