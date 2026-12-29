@@ -162,10 +162,17 @@ fn packet_and_temperature_match_every_input_at_both_optimization_levels() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let reviewed = "fn packet(n: u16) -> i16
-        ensures if n <= 255 { result == n } else { result == -1 }; { 0 }
+        ensures if n <= 255 { result == n } else { result == -1 };
+        { if n > 255 { -1 } else { convert<i16>(n) } }
         fn adjust(x: i8, delta: i8) -> i16
         ensures if x + delta < -128 || x + delta > 127 { result == -129 }
-                else { result == x + delta }; { 0 }";
+                else { result == x + delta };
+        {
+            if convert<i16>(x) + convert<i16>(delta) >= -128 &&
+               convert<i16>(x) + convert<i16>(delta) <= 127 {
+                convert<i16>(x) + convert<i16>(delta)
+            } else { -129 }
+        }";
     fs::write(dir.join("reviewed.gilt"), reviewed).unwrap();
     let gilt = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_gilt"))
@@ -176,18 +183,15 @@ fn packet_and_temperature_match_every_input_at_both_optimization_levels() {
     };
     let baseline = gilt(&["baseline", "reviewed.gilt", "--out", "trusted.json"]);
     assert!(baseline.status.success(), "{baseline:?}");
-    let source = reviewed
-        .replacen(
-            "{ 0 }",
-            "{ if n <= 255 { convert<i16>(convert<u8>(n)) } else { -1 } }",
-            1,
-        )
-        .replace(
-            "{ 0 }",
-            "{ if convert<i16>(x) + convert<i16>(delta) < -128 ||
+    let source = "fn packet(n: u16) -> i16
+        ensures if n <= 255 { result == n } else { result == -1 };
+        { if n <= 255 { convert<i16>(convert<u8>(n)) } else { -1 } }
+        fn adjust(x: i8, delta: i8) -> i16
+        ensures if x + delta < -128 || x + delta > 127 { result == -129 }
+                else { result == x + delta };
+        { if convert<i16>(x) + convert<i16>(delta) < -128 ||
             convert<i16>(x) + convert<i16>(delta) > 127 { -129 }
-            else { convert<i16>(x + delta) } }",
-        );
+            else { convert<i16>(x + delta) } }";
     let build = |source: &str| {
         fs::write(dir.join("policy.gilt"), source).unwrap();
         gilt(&[
@@ -222,7 +226,7 @@ fn packet_and_temperature_match_every_input_at_both_optimization_levels() {
         );
         assert!(!app.exists());
     }
-    let good = build(&source);
+    let good = build(source);
     assert!(good.status.success(), "{good:?}");
     compile(&app, "O0");
     let mut input = String::new();
