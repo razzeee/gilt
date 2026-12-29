@@ -299,7 +299,20 @@ second/gilt samples examples/transfer.proof
 second/gilt-driver samples examples/transfer.proof
 ```
 
-On GNU/Linux x86-64, `gilt-driver` runs `samples`, inline `prove`, `fmt`, `init` and project
+On GNU/Linux x86-64, rebuild without the installed shell driver:
+
+```sh
+first/gilt-driver rebuild next
+next/gilt-driver rebuild direct --backend direct
+direct/gilt-driver samples examples/transfer.proof
+```
+
+Both routes check the compiler seed and scanner tables and prove the
+scanner rules with Z3 before publishing a new directory. The default C
+route needs GCC and GNU sed. The direct route reuses the launcher.
+These stages contain `gilt-driver` and omit the `gilt` shell script.
+
+`gilt-driver` runs `samples`, inline `prove`, `fmt`, `init` and project
 `check` and `test` without the shell driver. `second/gilt-driver init demo` creates an
 edition 1 project. `second/gilt-driver check demo --jsonl` checks its source
 types. `second/gilt-driver test demo --exact src/main.gilt::seven` runs

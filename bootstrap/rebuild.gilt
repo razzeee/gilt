@@ -1,0 +1,168 @@
+program {
+    let direct = arg(3) == 5 && arg_is(43,"direct");
+    if arg_is(1,"start") {
+        let valid = arg(3) == 3 || (arg(3) == 5 && arg_is(8,"--backend") && (direct || arg_is(43,"c")));
+        let index = 2;
+        lines(11) {
+            if length == 0 || (index == 2 && byte(0) == 45) { valid = 0; }
+            index = index+1;
+        }
+        if valid == 0 || index != arg(3) {
+            print("exit 2");
+            print("gilt: expected rebuild OUTPUT [--backend c|direct]");
+        } else {
+            print("store tools 10");
+            print("compiler");
+            print("project");
+            print("scan");
+            print("rules");
+            print("tables");
+            print("baseline");
+            print("rebuild");
+            print("pure");
+            print("elf");
+            print("lower");
+            print("samples");
+            print("response");
+            print("report");
+            print("projects");
+            print("imperative");
+            print("preview");
+            print("editor");
+            print("driver");
+        }
+    }
+    if arg_is(1,"tools") {
+        print("stage finished 2");
+        print("copy|runtime.c");
+        print("copy|native_io.c");
+        print("copy|driver.c");
+        print("copy|scalar.h");
+        print("copy|scalar.mjs");
+        print("copy|scalar.smt2");
+        print("copy|integer.gilt");
+        if direct {
+            print("copy|gilt-driver");
+            print("chmod|out/gilt-driver");
+        } else {
+            print("run|-|CC|-std=c11|-O2|-s|out/driver.c|-o|out/gilt-driver");
+        }
+        let budget = 0;
+        let field = 0;
+        lines(5) {
+            if field == 0 {
+                let j = 0;
+                while j < length { budget = budget*10+(byte(j)-48); j = j+1; }
+            }
+            field = field+1;
+        }
+        let tool = 0;
+        lines(16) {
+            let i = 0;
+            write("copy|");
+            while i < length { emit(byte(i)); i = i+1; }
+            print(".gilt");
+            if direct {
+                write("run|events|@scan|out/");
+                i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                print(".gilt|0|1");
+                write("run|text|@project|tokens|out/");
+                i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                print(".gilt|events");
+                write("run|words|@lower|text|events|");
+                print(budget);
+                write("run|out/");
+                i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                print("|@elf|0|words");
+                write("chmod|out/");
+                i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                emit(10);
+            } else {
+                if tool == 0 {
+                    print("run|code.c|@compiler|out/compiler.gilt|c");
+                    print("run|-|CC|-std=c11|-O2|-s|-DGILT_FILES|-DGILT_TABLES|-include|out/runtime.c|code.c|-o|first");
+                    print("run|code.c|./first|out/compiler.gilt|c");
+                } else {
+                    let sized = tool == 1 || tool >= 7;
+                    if sized {
+                        write("run|sized|sed|-E|s/^([[:space:]]*let [a-z_]+)[[][]];/");
+                        emit(92); write("1[65535];/|out/");
+                    } else { write("run|compact|./out/project|compact-stage|out/"); }
+                    i = 0;
+                    while i < length { emit(byte(i)); i = i+1; }
+                    print(".gilt");
+                    if tool == 1 {
+                        print("run|code.c|./out/compiler|sized|c");
+                        print("run|first.c|./first|sized|c");
+                    } else {
+                        if sized { print("run|compact|./out/project|compact-stage|sized"); }
+                        print("run|code.c|./out/compiler|compact|c");
+                        print("run|first.c|./first|compact|c");
+                    }
+                    print("equal|first.c|code.c");
+                    if sized {
+                        write("run|tables.sed|sed|-En|s/^static U (v[0-9]+)[[]65535[]];.*/s@");
+                        emit(92); write("1"); emit(92); emit(92); write("[checked(@(*cell(");
+                        emit(92); emit(92); emit(92); write("&"); emit(92); print("1,@g/p|code.c");
+                        write("run|arrays.c|sed|-E|s/^static U (v[0-9]+)[[]65535[]];.*/Table ");
+                        emit(92); print("1={0};/;s/,65535[)][]]/))/g|code.c");
+                        print("run|tables.c|sed|-f|tables.sed|arrays.c");
+                    }
+                }
+                write("run|-|CC|-std=c11|-O2|-s|-DGILT_FILES|-DGILT_TABLES|-include|out/runtime.c|");
+                if tool == 1 || tool >= 7 { write("tables.c"); } else { write("code.c"); }
+                write("|-o|out/");
+                i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                emit(10);
+            }
+            if tool == 0 {
+                print("run|out/compiler.in|./out/compiler|out/compiler.gilt|c");
+                if direct == 0 { print("equal|code.c|out/compiler.in"); }
+                print("equal|@compiler.in|out/compiler.in");
+            }
+            tool = tool+1;
+        }
+        print("copy|lexer.proof");
+        print("copy|identifier.proof");
+        print("copy|operator.gilt");
+        print("copy|precedence.gilt");
+        print("copy|punctuation.gilt");
+        print("append|input|out/lexer.proof");
+        print("append|input|out/identifier.proof");
+        print("append|input|out/operator.gilt");
+        print("append|input|out/precedence.gilt");
+        print("append|input|out/punctuation.gilt");
+        print("run|out/scan.in|./out/compiler|out/scan.gilt|scanner");
+        print("run|events|./out/scan|input|0|0");
+        print("run|answers|./out/rules|input|events");
+        print("run|out/byte_classes.in|./out/tables|answers|classes");
+        print("run|out/operator_pairs.in|./out/tables|answers|operators");
+        print("run|out/precedence.in|./out/tables|answers|precedence");
+        print("equal|@scan.in|out/scan.in");
+        print("equal|@byte_classes.in|out/byte_classes.in");
+        print("equal|@operator_pairs.in|out/operator_pairs.in");
+        print("equal|@precedence.in|out/precedence.in");
+        print("run|-|./out/gilt-driver|prove|input");
+        print("publish");
+    }
+    if arg_is(1,"finished") {
+        if arg_is(2,"0") { print("exit 0"); }
+        else {
+            print("exit 2");
+            if arg_is(2,"2") { write("gilt: output already exists"); }
+            if arg_is(2,"3") { write("gilt: stale "); }
+            if arg_is(2,"4") { write("gilt: rebuild command failed: "); }
+            if arg_is(2,"1") { write("gilt: cannot stage rebuild inputs or output "); }
+            lines(12) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+            }
+            emit(10);
+        }
+    }
+}
