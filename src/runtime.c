@@ -912,11 +912,8 @@ static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
     return 0;
 }
 static RangeInputs *const range_recording=NULL;
-static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
+static _Noreturn void report_failure(const char *msg,const RangeInputs *first,const RangeInputs *second,const char *format,...) {
 #ifdef GILT_TASKS
-#if (GILT_TASK_WORKERS)>1 || defined(GILT_TASK_TRACE)
-    const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
-#endif
 #if (GILT_TASK_WORKERS)>1
     if(pool) stop_worker(msg,NULL);
 #endif
@@ -947,8 +944,8 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
     va_list values;
     va_start(values,format);
     fputs("gilt: ",stderr);
-    if(first) vfprintf(stderr,format,values);
-    else fputs(format,stderr);
+    if(format) vfprintf(stderr,format,values);
+    else fputs(msg,stderr);
     va_end(values);
 #ifdef GILT_TASKS
     for(size_t i=0;i<task_count;i++) {
@@ -990,7 +987,7 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
 #endif
     exit(2);
 }
-static _Noreturn void fail(const char *msg) { report_failure(NULL,NULL,msg); }
+static _Noreturn void fail(const char *msg) { report_failure(msg,NULL,NULL,NULL); }
 static void output_number(FILE *sink,U value,int hex) {
     if(host_failed(hex?"hex":"number",fprintf(sink,hex?"%016llx":"%llu",(unsigned long long)value)<0))
         fail("write failed");
@@ -1044,19 +1041,21 @@ static void remove_item(uint8_t *data,U index,U new_len,U width) {
     uint8_t *dest=data+index*width;
     memmove(dest,dest+width,(new_len-index)*width);
 }
-static int reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
-    if(extra>UINT64_MAX-len) return 0;
+typedef enum { STORAGE_OK, STORAGE_RANGE, STORAGE_BUDGET, STORAGE_ALLOCATOR } StorageResult;
+static StorageResult reserve_bytes(uint8_t **data,U len,U *cap,U extra,U *remaining) {
+    if(extra>UINT64_MAX-len) return STORAGE_RANGE;
     U need=len+extra;
-    if(need<=*cap) return 1;
-    if(need>*remaining || need>SIZE_MAX) return 0;
+    if(need<=*cap) return STORAGE_OK;
+    if(need>SIZE_MAX) return STORAGE_RANGE;
+    if(need>*remaining) return STORAGE_BUDGET;
     uint8_t *next=calloc(need,1);
-    if(!next) return 0;
+    if(!next) return STORAGE_ALLOCATOR;
     if(len) memcpy(next,*data,len);
     free(*data);
     *remaining=*remaining-need+*cap;
     *data=next;
     *cap=need;
-    return 1;
+    return STORAGE_OK;
 }
 #ifdef GILT_TABLES
 typedef struct { U **pages; size_t count; } Table;
@@ -1180,6 +1179,22 @@ static U scalar_input(RangeInputs *inputs,const RangeInputs *source,U value) {
     for(size_t j=0;j<source->count;j++) record_input(inputs,input_positions(source)[j]);
     return value;
 }
+static U check_access(U i,U length,const char *name,U start,U end,const char *root,U borrow,
+                      const RangeInputs *view,const RangeInputs *index) {
+    if(i<length) return i;
+    if(root) report_failure("index out of range",index,view,"index out of range at bytes %" PRIu64 "..%" PRIu64
+        ": `%s` (buffer `%s` borrowed at byte %" PRIu64 ") index=%" PRIu64 " length=%" PRIu64,
+        start,end,name,root,borrow,i,length);
+    report_failure("index out of range",index,NULL,"index out of range at bytes %" PRIu64 "..%" PRIu64
+        ": `%s` index=%" PRIu64 " length=%" PRIu64,start,end,name,i,length);
+}
+#define checked_index(value,limit,name,start,end,root,borrow,view) __extension__ ({ \
+    RangeInputs *outer_inputs=range_recording; \
+    RangeInputs index_inputs __attribute__((cleanup(release_inputs)))={0}; \
+    RangeInputs *const range_recording=&index_inputs; \
+    U position=(value); \
+    scalar_input(outer_inputs,&index_inputs,check_access(position,limit,name,start,end,root,borrow,view,&index_inputs)); \
+})
 static U arg(U i,RangeInputs *inputs) {
     char *s=args[checked(i,nargs)], *end;
     errno=0;

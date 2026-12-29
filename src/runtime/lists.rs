@@ -57,7 +57,7 @@ struct Item {
 
 fn grow(name: &str, size: usize) -> String {
     format!(
-        "len_{name}<limit_{name} && reserve_bytes(&v_{name},len_{name}*{size},&cap_{name},{size},&remaining)"
+        "len_{name}<limit_{name} && reserve_bytes(&v_{name},len_{name}*{size},&cap_{name},{size},&remaining)==STORAGE_OK"
     )
 }
 

@@ -1,6 +1,45 @@
 use super::*;
 
-type Arguments = Result<BTreeSet<u64>, String>;
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Position {
+    Literal(u64),
+    Computed(usize, usize),
+}
+
+impl Position {
+    pub(super) fn field(self) -> String {
+        match self {
+            Self::Literal(i) => format!("arg{i}"),
+            Self::Computed(start, _) => format!("arg@{start}"),
+        }
+    }
+}
+
+pub(super) type Arguments = BTreeSet<Position>;
+
+fn arguments(values: &BTreeMap<String, Arguments>, expr: &Expr) -> Arguments {
+    match expr {
+        Expr::Var(name) => values.get(name).cloned().unwrap_or_default(),
+        Expr::Arg(i, span) => match **i {
+            Expr::Number(n) => Arguments::from([Position::Literal(n)]),
+            _ => {
+                let mut args = arguments(values, i);
+                args.insert(Position::Computed(span.start, span.end));
+                args
+            }
+        },
+        Expr::Call(_, i, _)
+        | Expr::Index(_, i, _)
+        | Expr::BufferIndex(_, i)
+        | Expr::Offset(i, ..) => arguments(values, i),
+        Expr::Binary(_, a, b) => {
+            let mut args = arguments(values, a);
+            args.extend(arguments(values, b));
+            args
+        }
+        _ => Arguments::new(),
+    }
+}
 
 #[derive(Clone, Default, PartialEq)]
 struct Inputs {
@@ -18,55 +57,25 @@ impl Inputs {
             return;
         }
         for (name, args) in other.values {
-            let current = self
-                .values
-                .entry(name)
-                .or_insert_with(|| Ok(BTreeSet::new()));
-            if let Ok(positions) = current {
-                match args {
-                    Ok(more) => positions.extend(more),
-                    Err(error) => *current = Err(error),
-                }
-            }
+            self.values.entry(name).or_default().extend(args);
         }
     }
 
-    fn arguments(&self, source: &str, expr: &Expr) -> Arguments {
-        match expr {
-            Expr::Var(name) => self
-                .values
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| Ok(BTreeSet::new())),
-            Expr::Arg(i, span) => match **i {
-                Expr::Number(n) => Ok(BTreeSet::from([n])),
-                _ => Err(format!(
-                    "direct: unsupported computed argument in slice at bytes {}..{}: {}",
-                    span.start,
-                    span.end,
-                    &source[span.clone()]
-                )),
-            },
-            Expr::Call(_, i, _)
-            | Expr::Index(_, i, _)
-            | Expr::BufferIndex(_, i)
-            | Expr::Offset(i, ..) => self.arguments(source, i),
-            Expr::Binary(_, a, b) => {
-                let mut args = self.arguments(source, a)?;
-                args.extend(self.arguments(source, b)?);
-                Ok(args)
-            }
-            _ => Ok(BTreeSet::new()),
-        }
-    }
-
-    fn slice(&self, source: &str, slice: &Slice) -> Arguments {
-        let mut args = self.arguments(source, &slice.start)?;
-        args.extend(self.arguments(source, &slice.count)?);
+    fn slice(&self, source: &str, slice: &Slice) -> Result<Arguments, String> {
+        let mut args = arguments(&self.values, &slice.start);
+        args.extend(arguments(&self.values, &slice.count));
         if let Some((condition, other)) = &slice.choice {
-            args.extend(self.arguments(source, condition)?);
-            args.extend(self.arguments(source, &other.start)?);
-            args.extend(self.arguments(source, &other.count)?);
+            args.extend(arguments(&self.values, condition));
+            args.extend(arguments(&self.values, &other.start));
+            args.extend(arguments(&self.values, &other.count));
+        }
+        for &position in &args {
+            if let Position::Computed(start, end) = position {
+                return Err(format!(
+                    "direct: unsupported computed argument in slice at bytes {start}..{end}: {}",
+                    &source[start..end]
+                ));
+            }
         }
         Ok(args)
     }
@@ -74,31 +83,30 @@ impl Inputs {
 
 #[derive(Default)]
 pub(super) struct Replay {
-    pub(super) scalars: BTreeMap<String, BTreeSet<u64>>,
-    pub(super) slices: BTreeMap<usize, Arguments>,
+    pub(super) scalars: BTreeMap<String, Arguments>,
+    pub(super) slices: BTreeMap<usize, Result<Arguments, String>>,
 }
 
 impl Replay {
     pub(super) fn analyze(source: &str, block: &Block) -> Self {
         let mut replay = Self::default();
-        if storage::has_slices(block) {
+        if storage::has_bytes(block) {
             replay.block(source, block, Inputs::default());
         }
         replay
+    }
+
+    pub(super) fn index_arguments(&self, expr: &Expr) -> Arguments {
+        arguments(&self.scalars, expr)
     }
 
     fn block(&mut self, source: &str, block: &Block, mut inputs: Inputs) -> Inputs {
         for (_, step) in &block.steps {
             let (yes, no) = match step {
                 Step::Init(name, value) | Step::Assign(Expr::Var(name), value, false) => {
-                    let args = inputs.arguments(source, value);
-                    if let Ok(positions) = &args
-                        && !positions.is_empty()
-                    {
-                        self.scalars
-                            .entry(name.clone())
-                            .or_default()
-                            .extend(positions);
+                    let args = arguments(&inputs.values, value);
+                    if !args.is_empty() {
+                        self.scalars.entry(name.clone()).or_default().extend(&args);
                     }
                     inputs.values.insert(name.clone(), args);
                     continue;
