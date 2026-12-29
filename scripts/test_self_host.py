@@ -2083,7 +2083,8 @@ process.on('beforeExit', () => {
                 failed = run(*prove)
                 self.assertEqual(failed.returncode, 2, failed)
                 error, = json.loads(failed.stdout)["diagnostics"]
-                self.assertIn("type mismatch", error["message"])
+                self.assertEqual(error["message"], f"expected `{width}`, found `{other}`")
+                self.assertIn(f"convert<{other}>(x)", error["expression"])
 
     def test_installed_rounded_threshold64(self):
         reviewed = (ROOT / "tests/fixtures/threshold64.gilt").read_text()

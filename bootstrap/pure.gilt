@@ -1450,7 +1450,9 @@ program {
                         assert(t != decimal || op == if_kw || op == 43);
                         let lhs_int = t == small || t == short || t == wide || (t >= 16 && t <= 20);
                         let rhs_int = u == small || u == short || u == wide || (u >= 16 && u <= 20);
-                        if t != u && lhs_int && rhs_int { mismatch = base+1; want[mismatch] = t; }
+                        if t != u && (lhs_int || t == f32 || t == f64) && (rhs_int || u == f32 || u == f64) {
+                            mismatch = base+1; want[mismatch] = t;
+                        }
                         else { assert(t == u || (t == 0 && rhs_int) || (u == 0 && lhs_int)); }
                         if t == 0 { t = u; }
                         ty[n] = t;
@@ -1547,10 +1549,8 @@ program {
                                     if part == short { write("u16"); }
                                     if part == wide { write("u64"); }
                                     if part == string_type { write("string"); }
-                                    if part == f32 { write("f32"); }
-                                    if part == f64 { write("f64"); }
-                                    if part >= 16 && part <= 20 {
-                                        if part == 20 { write("u"); } else { write("i"); }
+                                    if part >= 16 && part <= f64 {
+                                        emit(prefix_letter[part]);
                                         write(widths[part]);
                                     }
                                     part = 0;
