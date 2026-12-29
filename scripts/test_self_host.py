@@ -3562,6 +3562,7 @@ test uint64 {boolean(byte(2)<3)}"""
                 ("unexpected", "sat\nunsat", "", 0),
                 ("unexpected", "sat\nsat\ngarbage\n", "", 0),
                 ("unknown", "sat\nsat\n", "sat\nunknown\n", 0),
+                ("confirm", "sat\nsat\n", "bad\nunknown\n", 0),
                 ("confirm", "sat\nsat\n", "sat\nunknown\ngarbage\n", 0),
                 ("confirm", "sat\nsat\n", "sat\nunknown\n((x0 255))\n", 0),
                 ("confirm", "sat\nsat\n", "unsat\nsat\n((x0 255))\n", 0),
@@ -3751,6 +3752,42 @@ test uint64 {boolean(byte(2)<3)}"""
             self.source.write_text(weak.replace("result <= 1", "result == 0"))
             run(tool, "prove", self.source, "--modular", check=True)
 
+    def test_modular_reviewed_caller_edits(self):
+        self.trusted.write_text("fn caller(x:u8)->u8 ensures result==x; { x } "
+                                "fn exact(x:u8)->u8 ensures result==x; { x } "
+                                "fn weak(x:u8)->u8 ensures true; { x }")
+        program = ("fn caller(x:u8)->u8 ensures result==x; { exact(x) } "
+                   "fn exact(x:u8)->u8 ensures result==x; { x } "
+                   "fn weak(x:u8)->u8 ensures true; { x }")
+        self.source.write_text(program)
+        edit = self.work / "edited.gilt"
+        flags = ("--modular", "--baseline", self.trusted, "--json")
+        for candidate, reason in [
+            (program.replace("ensures result==x; { x }", "ensures true; { x }"), "contract or test changed"),
+            (program.replace("exact(x)", "weak(x)"), "contract-insufficient"),
+            (program.replace("exact(x)", "exact(x) + 0"), None),
+        ]:
+            with self.subTest(reason=reason):
+                edit.write_text(candidate)
+                clean = run(self.tool, "prove", edit, *flags)
+                cached = run(self.tool, "prove", self.source, *flags, "--recheck", edit)
+                self.assertEqual(cached.returncode, clean.returncode)
+                report = json.loads(cached.stdout)
+                if reason:
+                    self.assertEqual(clean.returncode, 2)
+                    self.assertEqual(cached.stdout, clean.stdout)
+                    problem, = report["diagnostics"]
+                    self.assertIn(reason, problem["message"])
+                    self.assertNotIn("counterexample", problem)
+                    if reason == "contract-insufficient":
+                        self.assertEqual(problem["function"], "caller")
+                        self.assertEqual(problem["code"], reason)
+                else:
+                    self.assertEqual(clean.returncode, 0)
+                    self.assertGreater(report["cache_hits"], 0)
+                    self.assertEqual(dict(report, cache_hits=0), json.loads(clean.stdout))
+                    self.assertEqual(report["diagnostics"], [])
+
     def test_modular_replay(self):
         program = ("fn caller(x:u64)->u64 ensures result == x; { x } "
                    f"fn pick(x:u64)->u64 ensures true; {{ if x == {MAX} {{ 0 }} else {{ x }} }}")
@@ -3820,7 +3857,8 @@ test uint64 {boolean(byte(2)<3)}"""
         for step, reply, status, error in [
             (2, "sat\n", 1, ""), (3, "unknown\n", 0, ""), (3, "unsat\n", 124, ""),
             (3, "sat\n", 0, "warning"), (3, "unsat", 0, ""), (3, "sat\nsat\n", 0, ""),
-            (4, "", 0, ""), (4, valid, 124, ""), (4, valid, 0, "error"),
+            (4, "", 0, ""), (4, "unknown\n", 0, ""), (4, "bad\nunknown\n", 0, ""),
+            (4, valid, 124, ""), (4, valid, 0, "error"),
             (4, valid[:-1], 0, ""), (4, valid + "extra\n", 0, ""),
             (4, valid.replace("x1", "x0"), 0, ""), (4, "sat\n((x0 255))\n", 0, ""),
             (4, valid.replace("255", "0"), 0, ""), (4, valid.replace("x1 1", "x1 0"), 0, ""),
@@ -3836,6 +3874,14 @@ test uint64 {boolean(byte(2)<3)}"""
                 self.assertEqual(result.returncode, 2)
                 problem = json.loads(result.stdout)["diagnostics"][0]
                 self.assertEqual(problem["code"], "incomplete")
+                if status == 124:
+                    self.assertIn("solver timeout", problem["message"])
+                elif status or error:
+                    self.assertIn("solver failed", problem["message"])
+                elif reply == "unknown\n":
+                    self.assertIn("solver returned unknown", problem["message"])
+                elif reply == "bad\nunknown\n":
+                    self.assertIn("unexpected solver response", problem["message"])
                 self.assertNotIn("counterexample", problem)
                 self.assertEqual(len(log.read_text().splitlines()), step)
 
@@ -3950,6 +3996,8 @@ test uint64 {boolean(byte(2)<3)}"""
         self.assertNotEqual(run(self.reference(), "prove", edit, "--modular").returncode, 0)
 
     def test_modular_incomplete_callee(self):
+        self.trusted.write_text("fn caller(x:u8)->u8 ensures result==x; { x } "
+                                "fn leaf(x:u8)->u8 ensures result==x; { x }")
         program = ("fn caller(x:u8)->u8 ensures result==x; { leaf(x) } "
                    "fn leaf(x:u8)->u8 ensures result==x; { x }")
         self.source.write_text(program)
@@ -3961,15 +4009,29 @@ test uint64 {boolean(byte(2)<3)}"""
             'if grep -q "(b43 " "$QUERY"; then printf "%b" "$REPLY"; exit "$STATUS"; fi\n'
             'exec "$REAL" "$@" < "$QUERY"\n')
         solver.chmod(0o700)
-        for reply, status in [("", 0), ("unknown\n", 0), ("unsat", 0), ("unsat\nsat\n", 0),
-                              ("unsat\n", 124), ("unsat\n", 1)]:
+        flags = ("--modular", "--baseline", self.trusted, "--json")
+        missing = run(self.tool, "prove", edit, *flags, env=dict(os.environ, GILT_Z3="/missing"))
+        self.assertEqual(missing.returncode, 2)
+        problem, = json.loads(missing.stdout)["diagnostics"]
+        self.assertIn("missing Z3 executable", problem["message"])
+        self.assertNotIn("counterexample", problem)
+        for reply, status, reason in [
+            ("", 0, "unexpected solver response"), ("unknown\n", 0, "solver returned unknown"),
+            ("unsat", 0, "unexpected solver response"), ("unsat\nsat\n", 0, "unexpected solver response"),
+            ("wrong\nunknown\n", 0, "unexpected solver response"),
+            ("unsat\n", 124, "solver timeout"), ("unsat\n", 1, "solver failed"),
+        ]:
             with self.subTest(reply=reply, status=status):
                 env = dict(os.environ, GILT_Z3=str(solver), QUERY=str(self.work / "query"),
                            REAL=os.getenv("GILT_Z3", "z3"), REPLY=reply, STATUS=str(status))
-                failed = run(self.tool, "prove", self.source, "--modular", "--recheck", edit,
-                             "--json", env=env)
-                self.assertNotEqual(failed.returncode, 0)
+                failed = run(self.tool, "prove", self.source, *flags, "--recheck", edit, env=env)
+                clean = run(self.tool, "prove", edit, *flags, env=env)
+                self.assertEqual((clean.returncode, failed.returncode), (2, 2))
+                self.assertEqual(clean.stdout, failed.stdout)
                 problem = json.loads(failed.stdout)["diagnostics"][0]
+                self.assertEqual(problem["code"], "incomplete")
+                self.assertIn(reason, problem["message"])
+                self.assertIn("callers blocked", problem["message"])
                 self.assertEqual(problem["function"], "leaf")
                 self.assertEqual(problem["source"], str(edit))
                 self.assertNotIn("counterexample", problem)
