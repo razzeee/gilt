@@ -594,11 +594,12 @@ fn typed(
     spec: bool,
     expected: Type,
 ) -> Result<(), Diagnostic> {
-    if merge(infer(expr, env, program, spec, Some(expected))?, expected) != Some(expected) {
+    let actual = infer(expr, env, program, spec, Some(expected))?;
+    if merge(actual, expected) != Some(expected) {
         return Err(error(
             expr,
             "type",
-            "expression does not match its required type",
+            format!("expected `{expected}`, found `{actual}`"),
         ));
     }
     resolve(expr, expected, program, spec)

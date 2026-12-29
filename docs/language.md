@@ -15,6 +15,17 @@ when the short spelling would match a layout in the same review. Changing only t
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
+In both source extensions, the language server highlights type annotations
+and conversion destinations. Hover shows the source spelling and canonical
+type, plus the integer range, floating-point precision or meaning of `string`.
+In `fn echo(string: string) -> string { string }`, the first and last
+`string` refer to the parameter. Formatting preserves both.
+
+The [packet and temperature examples](../site/src/content/docs/commands.md#choose-type-checking-or-exhaustive-checking)
+use `gilt exhaustive` and `gilt prove`. The packet accepts every `u16`
+length and returns `None` above 255. The temperature precondition admits
+only pairs of `i8` values whose sum lies between -128 and 127 inclusive.
+
 Pure functions accept and return `i8`, `i16`, `i32`, `i64`, `u8`, `u16`,
 `u32`, `u64`, `bool`, `f32`, `f64`, `string`, `Option<T>` and `Result<T, E>`. A signed integer
 with N bits ranges from `-2^(N-1)` through `2^(N-1) - 1`. For example, `i64` holds
