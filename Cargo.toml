@@ -3,7 +3,7 @@ name = "gilt"
 version = "0.1.0"
 edition = "2024"
 default-run = "gilt"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-only"
 description = "gilt compiler for verified native and web programs"
 
 [[bin]]

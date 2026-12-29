@@ -65,6 +65,8 @@ esac
                     package.addfile(member)
                 else:
                     data = compiler if name == "gilt" else b"sample"
+                    if name == "LICENSE":
+                        data = (Path(__file__).resolve().parents[1] / "LICENSE").read_bytes()
                     if name == "bootstrap/gilt" and seed is not None:
                         data = seed
                     member.size = len(data)

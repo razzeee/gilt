@@ -19,7 +19,8 @@ with its own evidence and approval. The tests remove the temporary directory
 when they finish.
 
 The rehearsal cannot qualify a compiler archive or authorize distribution.
-Real distribution still needs the project license grants, human review,
+Real distribution still needs [GPLv3 Corresponding Source and human
+review of the shipped grants and notices](../README.md#package-the-linux-compiler),
 an independent clean build comparison on a separate host, and passing
 package, host and upgrade checks for the actual candidate. A release also
 needs authenticated provenance and separate authorization for the tested
