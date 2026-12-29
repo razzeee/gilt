@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -61,6 +62,41 @@ def web_report(driver="/c/gilt-driver", stage="c" * 64):
 
 
 class LinuxDefault(unittest.TestCase):
+    def test_fault_control_cannot_redirect_ordinary_driver_observations(self):
+        entry = "build FILE --require-translation-validation"
+        fixtures = compare_installed.installed_workflows
+        steps = fixtures.reviewed("a" * 64)[entry][1]
+        observations = {"production": [], "installed": []}
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work) / "stage"
+            stage.mkdir()
+            for name in ("gilt-driver", "elf", "driver", "compiler"):
+                (stage / name).touch()
+            for role, rows in observations.items():
+                for step in steps:
+                    env = dict(HOME=work, TMPDIR=work, PATH="/bin", LC_ALL="C",
+                               GILT_TRANSLATION_CHECKER="/reference", GILT_REPLAY_PRODUCER_SHA256="a" * 64)
+                    inputs = dict(files=dict(step.files), edits=[], outcome=step.outcome, env=env | step.env)
+                    driver = "/reference" if role == "production" else str(stage / "gilt-driver")
+                    if step.outcome == "fault":
+                        if role == "installed":
+                            driver = fixtures.installed_gates.faulty_emitter(driver, Path(work), inputs)
+                        else:
+                            inputs["files_base64"] = {"faulty": base64.b64encode(b"\xb8\xd4\0\0\0").decode()}
+                            inputs["modes"] = {"faulty": 0o644}
+                    rows.append(dict(input=inputs, argv=[driver, *fixtures.command_for(step, role).split()],
+                                     exit=2, stdout="", stderr="failed", unchanged=True))
+        workflows = {entry: observations}
+        report = dict(production_revision=compare_installed.REVISION,
+                      production_sha256="a" * 64, input=compare_installed.SOURCE,
+                      cases={}, workflows=workflows, **compare_installed.audit({}, workflows, "a" * 64))
+        gaps = linux_default.comparison_gaps(report, "a" * 64)
+        self.assertEqual(gaps["shell_retirement"]["production"][entry], "failing")
+        fault, ordinary = observations["installed"]
+        ordinary["argv"][0] = fault["argv"][0]
+        with self.assertRaises(ValueError):
+            linux_default.comparison_gaps(report, "a" * 64)
+
     def test_bigint_consumer_failure_blocks_only_promotion_but_missing_probe_is_invalid(self):
         report = web_report()
         entry = "web module javascript"

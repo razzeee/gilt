@@ -1,4 +1,5 @@
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ import compare_installed as comparison
 
 DRIVERS = ("c", "direct")
 ARTIFACTS = ("bootstrap", "check", "clean_trial", *DRIVERS)
+FAULT_EMITTER_SHA256 = "52347e9814fab8795fec2d6686959dc6be4c483dac29de03e0e58b057f29b26f"
 
 
 def valid_digest(value):
@@ -93,6 +95,25 @@ def check_process(row, argv, extra=()):
         raise ValueError(f"Invalid process result: {argv}")
 
 
+def fault_inputs(inputs, tool, binary):
+    if tool == "production":
+        image = inputs["files_base64"]["faulty"]
+        mode = inputs["modes"]["faulty"]
+        if (type(mode) is not int or not 0 < mode <= 0o777
+                or b"\xb8\xd4\0\0\0" not in base64.b64decode(image, validate=True)):
+            raise ValueError("Invalid production fault control")
+        return {"files_base64": {"faulty": image}, "modes": {"faulty": mode}}
+    copies = inputs["stage_copies"]
+    emitter = inputs["files"]["faulty/elf"]
+    if (binary != "./faulty/gilt-driver" or not {"elf", "driver", "compiler", "gilt-driver"} <= set(copies.values())
+            or any(not name or Path(name).name != name or name in ("..", "gilt") for name in copies.values())
+            or hashlib.sha256(emitter.encode()).hexdigest() != FAULT_EMITTER_SHA256):
+        raise ValueError("Invalid installed fault control")
+    return {"stage_copies": {"faulty/elf.original" if name == "elf" else f"faulty/{name}": name
+                             for name in copies.values()},
+            "modes": {"faulty/elf": 0o700}}
+
+
 def workflow_binary(row, step, tool, stages, parent):
     workflows = comparison.installed_workflows
     inputs = row.get("input")
@@ -150,10 +171,11 @@ def workflow_binary(row, step, tool, stages, parent):
             expected["outcome"] = step.outcome
             if env.get("GILT_REPLAY_PRODUCER_SHA256") != step.producer:
                 raise ValueError("Inconsistent replay producer")
-            if tool == "installed" and step.outcome == "fault":
-                if binary != f"{root}/faulty/gilt-driver":
-                    raise ValueError("Unexpected fault control")
-                binary = None
+            if step.outcome == "fault":
+                expected.update(fault_inputs(inputs, tool, binary))
+                if tool == "installed":
+                    files["faulty/elf"] = inputs["files"]["faulty/elf"]
+                    binary = None
         elif tool == "installed" and step.command.startswith("build "):
             extra.add("stage_sha256")
             if not valid_digest(row.get("stage_sha256")):
