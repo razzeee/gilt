@@ -1868,6 +1868,70 @@ can read and write initialized bytes. The parent needs a new value for
 cancellation and failure release the transferred allocation and restore
 its budget.
 
+### Send a byte buffer through a bounded channel
+
+```sh
+cat > channel.gilt <<'EOF'
+program {
+    budget(2);
+    buffer a[1,1] {
+        buffer b[1,1] {
+            buffer out[0,0] {
+                a[0] = 17;
+                b[0] = 93;
+                scope {
+                    channel q[1];
+                    send first(q, move(a));
+                    send second(q, move(b));
+                    let waiting = poll(second);
+                    assert(waiting == 0);
+                    let one = receive(q, out);
+                    assert(one == 1);
+                    print(out[0]);
+                    close(q);
+                    let two = receive(q, out);
+                    assert(two == 1);
+                    print(out[0]);
+                    let end = receive(q, out);
+                    assert(end == 2);
+                }
+            } else { assert(0); }
+        } else { assert(0); }
+    } else { assert(0); }
+}
+EOF
+gilt runtime channel.gilt --out channel
+./channel/program
+```
+
+The program prints `17` then `93`. The first receive frees a slot and
+accepts the oldest waiting send before the parent can close the channel.
+`receive` replaces `out` only on success. An empty channel returns `0`
+while open and `2` after close. Close rejects waiting and future sends.
+You can still receive accepted buffers in send order.
+
+Write channel operations directly in their declaring task scope. Use a
+literal capacity of 1 through 64. Each send uses one of the scope's child
+slots. The sender owns the moved buffer while it waits. Its
+capacity still counts against the program's byte budget.
+
+The worker checks the deadline before each operation. It decides a send
+when it first accepts the buffer, closes the channel, cancels the sender
+or withdraws the send. Later operations cannot change that decision.
+`poll` reads the result without consuming the handle. Use
+`let result = join(second, out);` once to collect it.
+
+| Result | Meaning | Effect of join |
+| --- | --- | --- |
+| `0` | Pending | Joining now withdraws the send and returns `4`. |
+| `1` | Accepted | The channel owns the buffer. Join leaves `out` unchanged. |
+| `2` | Closed | Join replaces `out` with the rejected buffer. |
+| `3` | Cancelled by `cancel(second);` | Join replaces `out` with the cancelled buffer. |
+| `4` | Failed because the channel was still full at join | Join returns the buffer in `out`. |
+
+Use a live byte buffer as `out`. Replacing it releases its previous
+storage. Scope exit releases any unclaimed buffers and ends pending sends.
+
 ### Set a deadline for child tasks
 
 ```sh

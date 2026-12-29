@@ -407,6 +407,65 @@ fn task_inputs_release_once_on_join_cancel_return_and_failure() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn channel_cleanup_releases_each_accepted_or_waiting_buffer_once() {
+    let dir = build(
+        "budget(2); buffer a[1,1] { buffer b[1,1] { buffer out[0,0] {
+            b[0] = 92;
+            scope {
+                channel q[1];
+                send first(q,move(a));
+                send second(q,move(b));
+                if arg(1) == 1 { return; }
+                assert(arg(1) != 2);
+                cancel(second);
+                cancel(second);
+                let result = join(second,out);
+                assert(result == 3);
+                print(out[0]);
+            }
+        } else { assert(0); } } else { assert(0); } } else { assert(0); }",
+    );
+    count_releases(
+        &dir,
+        &[("0", "0", "92\n", "2 2 2\n"), ("1", "0", "", "2 2 2\n")],
+    );
+    check_failed_transfers(&dir, "2", "assertion failed", "succeeded", "cancelled");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replay_divergence_at_sender_wakeup_releases_both_buffers() {
+    let dir = build(
+        "budget(2); buffer a[1,1] { buffer b[1,1] { buffer out[0,0] {
+            scope {
+                channel q[1];
+                send first(q,move(a));
+                send second(q,move(b));
+                let result = receive(q,out);
+            }
+        } else { assert(0); } } else { assert(0); } } else { assert(0); }",
+    );
+    link_counted_with(&dir, &["-DGILT_TASK_TRACE=64", "-Wl,--wrap=_Exit"]);
+    fs::write(
+        dir.path().join("events"),
+        "spawn 0\nrun 0\nsent 0\nsucceeded 0\nspawn 1\nrun 1\nwait 1\nreceived 0\ncomplete\n",
+    )
+    .unwrap();
+    let run = Command::new(dir.path().join("counted"))
+        .current_dir(dir.path())
+        .env("REFUSE", "0")
+        .env("GILT_TASK_REPLAY", "events")
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(3), "{run:?}");
+    assert_eq!(
+        run.stderr,
+        b"gilt: task trace diverged at event 9: expected end, got wake 1\n2 2 2\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn parent_failure_and_expiry_release_both_transferred_buffers() {
     let dir = build(
         "import std.v1.clock;
