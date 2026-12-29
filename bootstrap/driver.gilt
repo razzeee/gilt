@@ -747,6 +747,8 @@ program {
                 lines(18) { expected[checks] = length; checks = checks+1; }
                 let n = 0;
                 let admission = 0;
+                let prefix[];
+                let saved = 0;
                 lines(20) {
                     let sat = length == 3 && byte(0) == 115 && byte(1) == 97 && byte(2) == 116;
                     let unsat = length == 5 && byte(0) == 117 && byte(1) == 110 && byte(2) == 115 && byte(3) == 97 && byte(4) == 116;
@@ -770,21 +772,30 @@ program {
                                 unresolved = issue;
                             }
                         }
-                        expected[n] = length;
+                        if arg_is(1,"arguments") && row == 0 {
+                            let i = 0;
+                            while i < length { prefix[saved] = byte(i); saved = saved+1; i = i+1; }
+                            expected[n] = saved;
+                        }
                     }
                     n = n+1;
                 }
                 if problem == 0 && (n != checks || (row == 0 && previous == 0)) { problem = 5; }
                 if arg_is(1,"arguments") {
                     n = 0;
+                    let pos = 0;
                     lines(25) {
-                        if n < row {
+                        if n+1 < row {
+                            let i = 0;
+                            while i < length && pos < expected[n] && byte(i) == prefix[pos] {
+                                i = i+1; pos = pos+1;
+                            }
+                            if i != length || pos != expected[n] { problem = 6; }
+                        }
+                        if n+1 == row {
                             if length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
                                 byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110 {
-                                if n+1 == row { unresolved = 1; }
-                                else { if expected[n] != length { problem = 6; } }
-                            } else {
-                                if n+1 < row && length != expected[n] { problem = 6; }
+                                unresolved = 1;
                             }
                         }
                         n = n+1;

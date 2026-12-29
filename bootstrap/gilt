@@ -316,25 +316,40 @@ proof_witness() {
 model() {
     printf '%s\n' "$params" > "$tmp/params" || return 1
     "$root/response" request "$tmp/params" >> "$tmp/model" || return 1
-    timeout 10 "$solver" -in < "$tmp/model" > "$tmp/values" 2> "$tmp/errors" || return 1
-    [ ! -s "$tmp/errors" ] || return 1
+    solver_reply 10 "$tmp/model" "$tmp/values" || return 1
     "$root/project" results "$tmp/values" > "$tmp/normalized" || return 1
     cmp -s "$tmp/values" "$tmp/normalized" || return 1
     "$root/response" "$1" "$tmp/params" "$tmp/values" "$2" > "$3" 2>/dev/null
 }
+solver_reply() {
+    if timeout "$1" "$solver" -in < "$2" > "$3" 2> "$tmp/errors"; then
+        if [ -s "$tmp/errors" ]; then solver_issue=failed; return 1; fi
+        if [ -n "$modular" ] && cmp -s "$tmp/unknown" "$3"; then solver_issue=unknown; return 1; fi
+        solver_issue=malformed
+    else
+        case $? in
+            124) solver_issue=timeout ;;
+            127) solver_issue=missing ;;
+            *) solver_issue=failed ;;
+        esac
+        return 1
+    fi
+}
 solve_modular() {
-    timeout 30 "$solver" -in < "$tmp/query.smt2" > "$tmp/result" 2> "$tmp/errors" &&
-        [ ! -s "$tmp/errors" ]
+    solver_reply 30 "$tmp/query.smt2" "$tmp/result" || return 1
+    if cmp -s "$tmp/sat" "$tmp/result"; then solver_answer=sat
+    elif cmp -s "$tmp/unsat" "$tmp/result"; then solver_answer=unsat
+    else return 1
+    fi
 }
 classify_failure() {
     cp "$root/scalar.smt2" "$tmp/query.smt2"
     pure "$tmp/input" "$tmp/events" concrete "$id" >> "$tmp/query.smt2" ||
         die "cannot translate concrete query for $fn"
     solve_modular || return 0
-    if cmp -s "$tmp/unsat" "$tmp/result"; then
+    if [ "$solver_answer" = unsat ]; then
         diagnostic "$source" "$tmp/input" "$start" "$end" "$fn" "$fn" "" contract-insufficient
     fi
-    cmp -s "$tmp/sat" "$tmp/result" || return 0
     inputs=
     : > "$tmp/args"
     if [ -n "$params" ]; then
@@ -343,6 +358,7 @@ classify_failure() {
     else
         : > "$tmp/params"
     fi
+    solver_issue=replay
     translate samples > "$tmp/examples"
     timeout 10 "$root/samples" "$tmp/input" "$tmp/examples" replay "$id" "$tmp/args" "$arithmetic_words" \
         > "$tmp/span" || return 0
@@ -354,6 +370,7 @@ modular_proof() {
     translate locations > "$tmp/locations"
     echo sat > "$tmp/sat"
     echo unsat > "$tmp/unsat"
+    echo unknown > "$tmp/unknown"
     checks=0 hits=0 tests=0
     while read -r id start end kind fn params; do
         mode=modular answer=unsat
@@ -372,13 +389,15 @@ modular_proof() {
         else
             solved=
             if solve_modular; then
-                if cmp -s "$tmp/$answer" "$tmp/result"; then
+                if [ "$solver_answer" = "$answer" ]; then
                     solved=1
-                elif [ "$answer" = unsat ] && cmp -s "$tmp/sat" "$tmp/result"; then
+                elif [ "$answer" = unsat ]; then
                     classify_failure
+                else
+                    solver_issue=admission
                 fi
             fi
-            [ -n "$solved" ] || diagnostic "$source" "$tmp/input" "$start" "$end" "$kind" "$fn" "" incomplete
+            [ -n "$solved" ] || diagnostic "$source" "$tmp/input" "$start" "$end" "$kind" "$fn" "" incomplete "$solver_issue"
             if [ -n "$recheck" ]; then cp "$tmp/query.smt2" "$cached"; fi
         fi
         checks=$((checks+1))

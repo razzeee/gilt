@@ -281,15 +281,17 @@ One `u16` input uses all 65,536 exhaustive assignments before preconditions
 apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
 the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
-`gilt prove` for the full range of 0 through 4294967295. Compiled targets
-reject `u16` and `u32`.
+`gilt prove` for the full range of 0 through 4294967295. Only production
+native C executables support `u16`. Compiled targets reject `u32`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
-Conversions check the destination range in contracts too. Compiled targets
-do not support them.
+Conversions check the destination range in contracts too. Production native
+C executables support conversions between `u8`, `u16` and `u64`. Run
+`gilt native-check examples/packet_length.gilt --out packet-check` to compare
+the compiled replies with the interpreter for all 65,536 lengths.
 
 The production compiler accepts `i8`, `i16`, `i32` and `i64`, also spelled
 `int8`, `int16`, `int32` and `int64`. `gilt exhaustive` visits one `i16`
@@ -706,10 +708,12 @@ Reuse `let left = clock.remaining_ns(end);` at each stage. The result is
 zero at expiry and thereafter. A clock failure or overflow stops execution
 with status 2.
 
-For a loopback GET, import `std.v1.http` and `std.v1.clock`. With
+For a bounded GET, import `std.v1.http` and `std.v1.clock`. With
 `bytes data[64];` and a deadline `end`, bind
-`let r = http.get(1,data,64,4096,250,end);`. Pass a URL of the form
-`http://127.0.0.1:PORT/path` as argument 1. The limits are decoded body
+`let r = http.get(1,data,64,4096,250,end);`. Pass a trusted `https://` URL
+without embedded credentials as argument 1. Libcurl checks the certificate
+and hostname. A failed check returns `transport_error`. Cleartext requires
+`http://127.0.0.1:PORT/path`. The limits are decoded body
 bytes, header bytes and connection milliseconds. One deadline covers the
 whole call. Use the first `r.count` bytes only on `r.ok`. Check `r.status`
 on `r.status_error`. Other failures include `transport_error`, `invalid_data`,
@@ -1088,7 +1092,9 @@ Runtime checks remain.
   lasts for that command. The stage replays concrete failures before reporting
   inputs. Tagged inputs use the native tag and payload, such as `1 255` for
   `Some(255)`. For `contract-insufficient`, check which guarantee the caller needs.
-  An incomplete proof gives no confirmed input and blocks callers.
+  An incomplete proof gives no confirmed input and blocks callers. Check the
+  message for `unknown`, a timeout, a missing or failed solver, a malformed
+  reply or a replay failure.
 - `gilt test FILE --json` enumerates at most 65,536 inputs per function
   and runs examples. Use `gilt prove` for larger domains. `gilt samples`
   runs examples alone. A passing safety check can still lack a functional

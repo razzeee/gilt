@@ -33,7 +33,13 @@ static size_t http_body(char *ptr,size_t size,size_t n,void *user) {
     request->body-=bytes;
     return bytes;
 }
-static int http_loopback(const char *url) {
+static int http_destination_allowed(const char *url) {
+    const char https[]="https://";
+    if(!strncmp(url,https,sizeof https-1)) {
+        const char *authority=url+sizeof https-1;
+        size_t length=strcspn(authority,"/?#");
+        return length && !memchr(authority,'@',length);
+    }
     const char prefix[]="http://127.0.0.1:";
     if(strncmp(url,prefix,sizeof prefix-1)) return 0;
     const char *p=url+sizeof prefix-1;
@@ -44,7 +50,7 @@ static int http_loopback(const char *url) {
 }
 static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U connect_ms,U end) {
     if(index>=nargs) return (HttpResult){.t_missing=1};
-    if(!http_loopback(args[index])) return (HttpResult){.t_invalid_data=1};
+    if(!http_destination_allowed(args[index])) return (HttpResult){.t_invalid_data=1};
     if(body>capacity || connect_ms>LONG_MAX) return (HttpResult){.t_size_limit=1};
     if(!connect_ms || !remaining_ns(end)) return (HttpResult){.t_timeout=1};
     IoCost cost={1,1,0};
@@ -60,6 +66,9 @@ static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U c
     if(!curl ||
        curl_easy_setopt(curl,CURLOPT_URL,args[index]) ||
        curl_easy_setopt(curl,CURLOPT_PROXY,"") ||
+       curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L) ||
+       curl_easy_setopt(curl,CURLOPT_SSL_VERIFYPEER,1L) ||
+       curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L) ||
        curl_easy_setopt(curl,CURLOPT_HTTP_VERSION,(long)CURL_HTTP_VERSION_1_1) ||
        curl_easy_setopt(curl,CURLOPT_ACCEPT_ENCODING,"gzip") ||
        curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT_MS,(long)connect_ms) ||
