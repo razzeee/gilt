@@ -1,7 +1,7 @@
 # Executed proof: a change-safe transfer policy
 
 The plan in [`PLAN.md`](../PLAN.md) has been executed through its proof-demo gate.
-The implementation is [`examples/transfer.proof`](../examples/transfer.proof).
+The implementation is [`examples/transfer.gilt`](../examples/transfer.gilt).
 The saved positive proof inputs and results are in [`evidence/transfer/`](../evidence/transfer/).
 
 ## The exact theorem
@@ -88,7 +88,7 @@ Follow the solver setup in [`README.md`](../README.md), then:
 
 ```sh
 cargo build --locked
-target/debug/gilt prove examples/transfer.proof \
+target/debug/gilt prove examples/transfer.gilt \
   --baseline examples/transfer.contracts.json --json
 python3 scripts/prove_demo.py --out target/another-transfer-demo
 cargo test --locked -- --include-ignored

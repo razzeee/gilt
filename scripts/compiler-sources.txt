@@ -8,10 +8,10 @@ bootstrap/editor.gilt
 bootstrap/elf.gilt
 bootstrap/generate.py
 bootstrap/gilt
-bootstrap/identifier.proof
+bootstrap/identifier.gilt
 bootstrap/imperative.gilt
 bootstrap/integer.gilt
-bootstrap/lexer.proof
+bootstrap/lexer.gilt
 bootstrap/lower.gilt
 bootstrap/modular.gilt
 bootstrap/operator.gilt

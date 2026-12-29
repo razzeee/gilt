@@ -247,7 +247,7 @@ fn transfer_build_distinguishes_omitted_and_unsupported_replay() {
     let temp = inputs();
     let dir = temp.path();
     run(dir, "--generate", "proof", true);
-    let transfer = include_str!("../examples/transfer.proof")
+    let transfer = include_str!("../examples/transfer.gilt")
         .split_once("\n\n")
         .unwrap()
         .0;

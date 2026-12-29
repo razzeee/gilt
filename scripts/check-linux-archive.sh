@@ -110,7 +110,7 @@ for origin in "${origins[@]}"; do
     if [[ $origin == checkout ]]; then
         source=$work/checkout
         mkdir "$source"
-        git -C "$repo" archive HEAD bootstrap src/runtime.c src/native_io.c src/native_strings.{h,c} examples/transfer.{proof,contracts.json} |
+        git -C "$repo" archive HEAD bootstrap src/runtime.c src/native_io.c src/native_strings.{h,c} examples/transfer.{gilt,contracts.json} |
             tar -xf - -C "$source"
         mv "$source/examples/"transfer.* "$work/"
     fi
@@ -157,7 +157,7 @@ for backend in c direct; do
     compare "checkout-driver-$backend" "archive-driver-$backend"
     for origin in checkout archive; do
         echo "Proving transfer with $origin-$backend"
-        standalone "$origin-$backend/gilt-driver" prove transfer.proof --baseline transfer.contracts.json |
+        standalone "$origin-$backend/gilt-driver" prove transfer.gilt --baseline transfer.contracts.json |
             grep -Fx 'passed: 15 solver checks'
     done
 done

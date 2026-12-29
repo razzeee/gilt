@@ -1,11 +1,14 @@
 # Development setup
 
-Run `scripts/dev` from the checkout. It lists tools, checks the PCRE2 header,
+Run `scripts/dev` or `scripts/dev doctor` from the checkout. It lists tools,
 reports the host and probes the build and temporary directories with a small
 write. Free space describes the filesystem. Check local quotas and storage
 policy before large jobs.
 
-The production compiler emits Wasm directly. Standalone Wasm tests need
+The C seed build and smoke check need Bash, Python 3, GCC, binutils, libc
+development headers, a POSIX shell, GNU coreutils, diffutils, sed and Z3.
+Run `scripts/dev doctor test` to check for Node.js and the extra Wasm tools.
+Standalone Wasm tests need
 Clang with the wasm32 backend and multivalue support, plus `wasm-ld`.
 The diagnostic checks tool discovery. The tests execute the result.
 
@@ -39,26 +42,36 @@ exit stops the command. For example:
 GILT_BUILD_LOCK="$HOME/.gilt-build.lock"
 gilt_preflight() {
     case "$1" in
-        cargo|smoke) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
+        build|test|smoke|compare|cargo) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
     esac
 }
 ```
 
-### Running checks
-
-```sh
-scripts/dev cargo build --locked --bin gilt
-scripts/dev python3 -m unittest -v scripts.test_self_host
-```
-
-Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
-The comparison tests use the debug compiler in the Cargo target directory.
-Set `GILT_REFERENCE` to test a specific production binary.
-
 ### Develop the standalone compiler without Rust
 
-On GNU/Linux x86-64, start at the checkout root. Check the current seed
-and scanner tables before editing:
+On GNU/Linux x86-64, run these commands at the checkout root:
+
+```sh
+scripts/dev doctor
+scripts/dev smoke
+scripts/dev build ./stage
+./stage/gilt-driver --help
+scripts/dev doctor test
+scripts/dev test
+```
+
+`smoke` builds a temporary compiler from the checked-in C seed. It verifies
+an identity function against a reviewed contract and checks that the native
+program returns 0 and 255 at the two `u8` boundaries. A faulty body must
+fail the same contract with `n=255`. Missing Z3 or a failed seed build stops
+the check.
+
+`build` keeps the compiler in a new directory. Without an output argument
+it uses `$CARGO_TARGET_DIR/stage`, normally `target/stage`. Choose a fresh
+directory for each build. `test` runs the full `sh scripts/check-bootstrap.sh`
+suite, including the direct backend and Wasm execution.
+
+Check the current seed and scanner tables before editing:
 
 ```sh
 python3 bootstrap/generate.py --from-c-seed --check
@@ -77,7 +90,7 @@ then rebuild and test:
 
 ```sh
 python3 bootstrap/generate.py --from-c-seed
-sh scripts/check-bootstrap.sh
+scripts/dev test
 ```
 
 The acceptance tests also need a POSIX shell, GNU coreutils, diffutils,
@@ -86,14 +99,32 @@ execution need Node.js. Wasm compilation needs Clang with wasm32 and
 multivalue support and `wasm-ld`. The tests use temporary directories.
 They check a stale byte table, reject a compiler that accepts 65,537
 array elements and repeat the checks after restoring the original files.
-To keep a build, run `bootstrap/gilt bootstrap ./stage` with a new output
-directory. Run `./stage/gilt-driver rebuild next` to rebuild from that
-installation. Both commands prove the scanner rules before publication.
+Run `./stage/gilt-driver rebuild next` to rebuild from the saved stage.
+Both `build` and `rebuild` prove the scanner rules before publication.
 
 CI runs this cycle in the `bootstrap` job without Cargo, Rust or a system
 copy of gilt. The separate `check` job builds the Rust reference, runs the
 comparison tests and checks generation with `python3 bootstrap/generate.py
 target/debug/gilt --check`. Both jobs must pass.
+
+### Reference checks and comparisons
+
+For the Rust reference, check Cargo, Rust, Node.js and the PCRE2 header:
+
+```sh
+scripts/dev doctor reference
+scripts/dev cargo build --locked --bin gilt
+scripts/dev python3 -m unittest -v scripts.test_self_host
+```
+
+Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
+The comparison tests use the debug compiler in the Cargo target directory.
+Set `GILT_REFERENCE` to test a specific reference binary.
+
+Run `scripts/dev compare` for the separate Split comparison of gilt, Blood,
+Rust and C. It forwards arguments to `$SPLIT_ROOT/smoke.py`. Check which
+gilt executable Split builds before reporting results. The reference build
+requires Cargo.
 
 ### Try the standalone Linux compiler
 
@@ -501,7 +532,7 @@ timing or parallel workers.
 With `playwright-core` available to Node and its Chromium installed, run:
 
 ```sh
-gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --target web --view tests/form-events.gilt --out app
 node tests/form-events.cjs app/program.mjs
 ```

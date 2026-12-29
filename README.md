@@ -95,13 +95,13 @@ See [project commands and exit codes](https://razzeee.github.io/gilt/commands/).
 Pure functions support `bool`, `u8`, `u64`, `Option<T>` and `Result<T, E>`.
 Use exhaustive `match` to handle missing values and errors. See
 [runnable examples](examples/unions.gilt) and [calling conventions](docs/union-types.md).
-Use `.gilt` for new files. Existing `.proof` files and baselines still work.
+Use `.gilt` for source files.
 
-From the repository root, build the [transfer policy](examples/transfer.proof)
+From the repository root, build the [transfer policy](examples/transfer.gilt)
 with Z3 and GCC. Use a new output directory. The last command requires Node.
 
 ```sh
-gilt build examples/transfer.proof \
+gilt build examples/transfer.gilt \
   --baseline examples/transfer.contracts.json --target native --target web --out dual
 printf '1 10 0 3 1\n' | ./dual/program
 node --input-type=module -e "import {debit} from './dual/program.mjs'; console.log(debit(10n,0n,3n,true))"
@@ -376,7 +376,7 @@ first/gilt-driver prove unions.gilt
 
 ### Editor and contributor tools
 
-Start `gilt lsp` over standard input and output for `.gilt` and `.proof`
+Start `gilt lsp` over standard input and output for `.gilt`
 files. It provides diagnostics, formatting, hover, symbols, function
 completion, navigation and rename. [Try a repair in Neovim](site/src/content/docs/commands.md#verify-an-edit-in-neovim)
 to check an unsaved body against its project contract. Build with

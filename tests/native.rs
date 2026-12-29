@@ -268,7 +268,7 @@ fn packet_length_native_validation_matches_every_length() {
 fn finite_native_artifact_matches_every_admitted_input() {
     let temp = tempfile::tempdir().unwrap();
     let report = native::validate(
-        include_str!("../examples/native.proof"),
+        include_str!("../examples/native.gilt"),
         &temp.path().join("native"),
         None,
     )

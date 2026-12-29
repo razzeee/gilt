@@ -64,7 +64,7 @@ fn reviewed_conversions_ignore_unrelated_type_names() {
 
 #[test]
 fn legacy_reviews_keep_the_same_json() {
-    let source = include_str!("../examples/transfer.proof");
+    let source = include_str!("../examples/transfer.gilt");
     let expected = include_str!("../examples/transfer.contracts.json");
     let program = syntax::parse(source).unwrap();
     assert_eq!(

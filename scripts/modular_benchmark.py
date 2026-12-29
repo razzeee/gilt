@@ -24,7 +24,7 @@ def main():
     declarations = ["fn f0(x: u64) -> u64 ensures result == x; { x }"]
     for index in range(1, 9):
         declarations.append(f"fn f{index}(x: u64) -> u64 ensures result == x; {{ if f{index-1}(x) == x {{ f{index-1}(x) }} else {{ 0 }} }}")
-    source = output / "call-dag.proof"
+    source = output / "call-dag.gilt"
     source.write_text("\n".join(declarations) + "\n")
     reports = {}
     samples = {"inline": [], "modular": []}
@@ -58,7 +58,7 @@ def main():
             assert replay.stdout.strip() == ("sat" if ".reachable." in name else "unsat")
         summaries.append({"mode": mode, "solver_queries": report["solver_queries"], "query_bytes": query_bytes, "median_process_ms": statistics.median(samples[mode]), "samples_process_ms": samples[mode]})
     # Body-only refactoring must not alter any caller's modular obligations.
-    refactored = output / "refactored.proof"
+    refactored = output / "refactored.gilt"
     refactored.write_text(source.read_text().replace("{ x }", "{ x + 0 }", 1))
     result = subprocess.run([str(executable), "prove", str(refactored), "--modular", "--json"], text=True, capture_output=True, timeout=120)
     assert result.returncode == 0, result.stdout

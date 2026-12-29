@@ -242,10 +242,10 @@ fn unsupported_packet_proof_marks_the_budget_keyword() {
 #[test]
 fn legacy_packet_reader_retries_with_one_padding_byte() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("packet.proof"), PACKET_READER).unwrap();
+    fs::write(dir.path().join("packet.gilt"), PACKET_READER).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir.path())
-        .args(["runtime", "packet.proof", "--backend", "c", "--out", "out"])
+        .args(["runtime", "packet.gilt", "--backend", "c", "--out", "out"])
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
@@ -732,10 +732,10 @@ fn bounded_buffer_rejects_unsupported_builds_before_publication() {
             "unsupported runtime statement",
         ),
     ] {
-        fs::write(dir.path().join("app.proof"), source).unwrap();
+        fs::write(dir.path().join("app.gilt"), source).unwrap();
         let run = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(dir.path())
-            .args(["runtime", "app.proof", "--out", "out"])
+            .args(["runtime", "app.gilt", "--out", "out"])
             .args(flags)
             .output()
             .unwrap();

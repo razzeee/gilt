@@ -29,7 +29,7 @@ def main():
         return report
 
     # Deliberately put independent functions on one line: line-based merge conflicts.
-    original = (root / "examples/transfer.proof").read_text()
+    original = (root / "examples/transfer.gilt").read_text()
     base_text = " ".join(original.splitlines()) + "\n"
     # Locate by the actual formatter's expression spelling, without editing contracts.
     debit_body = original.split("fn debit(", 1)[1].split("\n{\n", 1)[1].split("\n}", 1)[0].strip()

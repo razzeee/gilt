@@ -23,7 +23,7 @@ def main():
     executable = Path(args.proof).resolve()
     output = args.out.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    source = (root / "examples/transfer.proof").read_text()
+    source = (root / "examples/transfer.gilt").read_text()
     baseline = root / "examples/transfer.contracts.json"
     maximum = "18446744073709551615"
     refactored = replace_body(source, "debit", "if !can_transfer(sender, recipient, amount, authorized) { sender } else { sender - amount }")
