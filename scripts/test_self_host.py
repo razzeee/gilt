@@ -1488,14 +1488,18 @@ fn check(x:u64)->u64
         solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
                           "else cat >/dev/null; printf 'sat\\nunknown\\n'; fi\n")
         solver.chmod(0o700)
-        for code, env in [
-            ("fn keep(x:u8)->u8 ensures result==x; {0}", os.environ),
-            ("fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }", os.environ),
-            ("fn keep(x:u8)->u8 ensures result==x; {x}", {"PATH": ""}),
-            ("fn keep(x:u8)->u8 ensures result==x; {x}", dict(os.environ, GILT_Z3=str(solver))),
+        for code, env, status, diagnostic in [
+            ("fn keep(x:u8)->u8 ensures result==x; {0}", os.environ, 1, "counterexample: keep"),
+            ("fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }", os.environ, 1, "failed test: wrong"),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", {"PATH": ""}, 2,
+             "incomplete [missing-dependency]: missing Z3 executable"),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", dict(os.environ, GILT_Z3=str(solver)), 2,
+             "incomplete [proof-inconclusive]: solver returned unknown"),
         ]:
             source.write_text(code)
-            self.assertEqual(run(*args, env=env).returncode, 1)
+            result = run(*args, env=env)
+            self.assertEqual(result.returncode, status, result)
+            self.assertIn(diagnostic, result.stderr)
             self.assertFalse(out.exists())
         run(*args, env=self.direct_env(), check=True)
         original = out.read_bytes()
@@ -3012,7 +3016,8 @@ process.on('beforeExit', () => {
             self.source.write_text("program { print(7); }")
             reject("token storage exhausted at bytes 10..15", GILT_TOKEN_BYTES="8")
             if backend == "c":
-                reject("missing C compiler", CC=str(self.work / "absent"))
+                reject("incomplete [missing-dependency]: missing C compiler: set CC or install gcc",
+                       CC=str(self.work / "absent"))
                 reject("compiler produced no executable", CC="/bin/true")
             run(*command, env=dict(os.environ, GILT_TOKEN_BYTES="18"), check=True)
             self.assertEqual(run(self.out / "program", check=True).stdout, "7\n")
