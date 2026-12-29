@@ -434,6 +434,25 @@ fn channel_cleanup_releases_each_accepted_or_waiting_buffer_once() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn deadline_releases_the_accepted_buffer_and_the_blocked_senders_input() {
+    let dir = build(
+        "import std.v1.clock;
+        budget(2); buffer a[1,1] { buffer b[1,1] {
+            let end = clock.deadline_ns(4);
+            scope(end) {
+                channel q[1];
+                send first(q,move(a));
+                send second(q,move(b));
+                let result = poll(second);
+            }
+        } else { assert(0); } } else { assert(0); }",
+    );
+    link_counted(&dir);
+    check_failed_transfers(&dir, "0", "deadline expired", "succeeded", "expired");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn replay_divergence_at_sender_wakeup_releases_both_buffers() {
     let dir = build(
         "budget(2); buffer a[1,1] { buffer b[1,1] { buffer out[0,0] {

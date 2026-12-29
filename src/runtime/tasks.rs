@@ -348,7 +348,7 @@ impl Parser<'_> {
             self.expect(";")?;
             self.tasks.channels.insert(name.clone(), self.depth);
             return Ok((
-                format!("Channel channel_{name}={{.capacity={capacity}}};"),
+                format!("Channel channel_{name}=new_channel({capacity});"),
                 Step::Task,
             ));
         }

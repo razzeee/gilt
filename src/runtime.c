@@ -140,7 +140,15 @@ static void bound_failure_output(int status);
 #include <inttypes.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
 typedef enum { SEND_PENDING, SENT, CHANNEL_CLOSED, SEND_CANCELLED, SEND_FAILED } SendResult;
-typedef struct { size_t capacity, count; int closed; } Channel;
+typedef struct { size_t capacity, count; int closed; U id; } Channel;
+static Channel new_channel(size_t capacity) {
+    Channel channel={.capacity=capacity};
+#ifdef GILT_TASK_TRACE
+    static U next_channel_id;
+    channel.id=next_channel_id++;
+#endif
+    return channel;
+}
 typedef struct Task {
     U (*run)(struct Task *);
     U input, result;
@@ -202,7 +210,7 @@ static const char *expected_event(void) {
     if(!strncmp(line,"failure ",8)) return "a recorded failure";
     static const char *const kinds[]={
         "spawn","run","yield","wake","failed","cancelled","expired","succeeded",
-        "deadline","tick","wall","wait","sent","received","closed","withdrawn"
+        "deadline","tick","wall","wait","sent","received","close","closed","withdrawn"
     };
     static const char *const completions[]={"stdout","number","hex","byte","text","flush"};
     U value;
@@ -338,6 +346,8 @@ static U poll_send(size_t slot) {
 }
 static void close_channel(Channel *channel) {
     check_deadline();
+    if(channel->closed) return;
+    trace_event("close",channel->id);
     channel->closed=1;
     for(size_t i=task_scope->base;i<task_count;i++)
         if(tasks[i].channel==channel && tasks[i].state==RUNNING)

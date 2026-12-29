@@ -1932,6 +1932,11 @@ or withdraws the send. Later operations cannot change that decision.
 Use a live byte buffer as `out`. Replacing it releases its previous
 storage. Scope exit releases any unclaimed buffers and ends pending sends.
 
+Task traces record the first `close` on each channel, even when no sender
+is waiting. The number in `close 0` identifies the first channel created.
+Replay reports a mismatch if the program skips that close or closes a
+different channel. Record a new trace if an older recording omitted a close.
+
 ### Set a deadline for child tasks
 
 ```sh

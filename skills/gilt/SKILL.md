@@ -697,6 +697,8 @@ buffers until `receive` returns `2`. Use
 `let s = join(h, out);` once to recover a rejected buffer. Joining
 a pending send withdraws it and returns `4`. Acceptance leaves `out`
 unchanged on join. The first decision wins, including `cancel(h);`.
+Task traces record the first `close` on each channel even when no sender
+is waiting. Record a new trace if an older recording omitted a close.
 
 Import `std.v1.clock` and use `let end = clock.deadline_ns(1000000000);`
 then `scope(end) { spawn h(x = 1) { yield; return x; } }` for a one-second
