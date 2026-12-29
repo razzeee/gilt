@@ -356,6 +356,7 @@ at the same precision. Use `gilt prove` to check a contract over all
 binary64 inputs. A failure reports the input bits as 16 hexadecimal
 digits. The native C runner accepts `{"type":"f64","bits":"0x4340000000000000"}`
 for `9007199254740992.0`. The C shared library uses `double`.
+JavaScript exports use `Number` for `f64`.
 
 ## Check a single-precision reading
 
@@ -389,6 +390,11 @@ Use whole decimal literals such as `1.0` up to `16777216.0`. Build with
 bit pattern. The record `0 1266679808` calls function zero at the threshold
 and returns `0`. For tail recursion, use an unsigned integer parameter
 in `decreases`. An `f32` reading cannot be the measure.
+
+For `gilt build --target web`, pass exact binary32 numbers. Round external
+readings with `Math.fround` first. The module checks host rounding on import
+and rounds after each operation. Use `type` and hexadecimal `bits` for JSON
+to preserve negative zero and nonfinite values.
 
 ## Run a named record example
 
