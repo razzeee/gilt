@@ -54,6 +54,13 @@ uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
 On Linux x86-64, add `--backend direct` to build without a C compiler or
 linker. The driver publishes only `program` and `build.json`. Direct startup
 checks empty input. Run named examples separately with `gilt-driver samples`.
+Repeat `--target` to publish a group with `gilt-driver build`. For example,
+`--target native --target web` builds a C executable and a JavaScript module.
+Use `--target all` to include Wasm, or `--target all --emit module` for
+JavaScript and Wasm alone. Omit `--backend` for groups. The driver publishes
+one directory after every target passes its checks. Read each artifact's
+hash and startup status in `build.json`. Required translation validation
+accepts only a single native direct executable.
 For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate
@@ -287,7 +294,9 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 ```
 
 Each operation rounds to binary64 with ties to even. Keep both operands
-at the same precision. `gilt prove` and exports do not support `f64`.
+at the same precision. Use `gilt prove` to check a contract over all
+binary64 inputs. A failure reports the input bits as 16 hexadecimal
+digits. Exports do not support `f64`.
 
 ## Check a single-precision reading
 
@@ -304,8 +313,11 @@ The call supplies the precision. Use a decimal point or exponent for `f32`
 literals. Each `+`, `-`, `*` and `/` rounds to binary32 with ties to even.
 Division by zero can produce infinity or NaN. Guard comparisons with
 `x.is_finite` or check `x.is_infinite` and `x.is_nan` separately.
-Full-domain enumeration, symbolic proofs, exports and the standalone
-compiler do not support `f32`.
+Use `gilt prove` for the full input domain. It checks binary32 rounding in
+bodies and contracts. Read the `type` and `bits` fields of a counterexample
+to distinguish the two signs of zero. Compare NaNs by classification.
+Full-domain enumeration, exports and the standalone compiler do not
+support `f32`.
 
 ## Run a named record example
 
@@ -1061,14 +1073,17 @@ values, checked arithmetic, comparisons, `&&`, `||`, `if`, `while`,
 Ordinary direct builds also support `arg_is` and `lines` with `length`
 and `byte(i)`. Use the C backend for `find` and `emit;`.
 Both modes check arguments, arithmetic, indices and byte values at runtime.
-An installed standalone stage also accepts `runtime SOURCE --backend direct
---out NEW_DIRECTORY` on Linux x86-64 for the bootstrap language, including
-`bootstrap/compiler.gilt`. It supports fixed u64 arrays, file input and raw
-byte output. It does not support `bytes` buffers or `--verify`.
+For the bootstrap language, run `second/gilt-driver runtime bootstrap/compiler.gilt
+--backend c --out compiler` or choose `--backend direct` on Linux x86-64.
+Run `compiler/program bootstrap/compiler.gilt c` to print the C translation.
+Both backends support fixed u64 arrays, file input and raw byte output.
+The installed driver rejects `bytes` buffers and `--verify`. In `build.json`,
+`runtime_checks: enabled` describes the executable. `source_proof.status`
+and `execution` stay `not-run`.
 Standalone pure builds and direct runtime builds accept more than 64 KiB
 of token text. Reviewed JSON can also exceed 64 KiB. Token and expression
-tables grow on demand. Set `GILT_TOKEN_BYTES` to cap token text in either
-route, excluding whitespace and comments. `GILT_ARITHMETIC_WORDS` caps
+tables grow on demand. Set `GILT_TOKEN_BYTES` to cap pure and runtime token
+text on both backends, excluding whitespace and comments. `GILT_ARITHMETIC_WORDS` caps
 mathematical integer storage during example execution. Both limits take
 positive integers. Only the standalone direct runtime accepts `let a[];`
 for a growing zeroed table outside loops.
@@ -1431,10 +1446,10 @@ Runtime checks remain.
   Arithmetic and conversion failures exit with status 3.
   Entry numbers start at zero in declaration order. The build
   needs Z3 and writes an ELF executable without native build tools.
-  A single function with `bool`, `u8` or `u64` parameters and result,
-  without `requires` or conversions, can also make a tail call with
-  `decreases`. Each step evaluates all
-  arguments before replacing any parameter and reuses the same stack space.
+  A single scalar function without `requires` or conversions can make a
+  tail call with `decreases`. Use an unsigned measure. Other parameters
+  and the result can be signed. Each step evaluates all arguments before
+  replacing any parameter and reuses the same stack space.
   Functions can also take and return `Option` and `Result` with `bool`,
   signed or unsigned integer payloads of any supported width.
   Nested `match` arms can use outer bindings.

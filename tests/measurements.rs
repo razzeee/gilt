@@ -89,17 +89,13 @@ fn double_precision_names_remain_identifiers() {
 }
 
 #[test]
-fn double_precision_samples_do_not_claim_proofs_or_exports() {
+fn double_precision_samples_do_not_claim_exhaustive_checks_or_exports() {
     let source = "fn read(x: f64) -> f64 { x }
         test sample { read(5e-324) > 0.0 }";
     let report = gilt::check(source, true);
     assert_eq!(report.tests_passed, 1);
     assert_eq!(report.functions[0].status, "inconclusive");
     assert_eq!(report.diagnostics[0].code, "verification-limit");
-    let proof = gilt::symbolic::prove(source, None, "unused");
-    assert_eq!(proof.report.diagnostics[0].code, "unsupported");
-    assert!(proof.report.diagnostics[0].message.contains("f64"));
-    assert!(proof.queries.is_empty());
     let mut program = syntax::parse(source).unwrap();
     engine::typecheck(&mut program).unwrap();
     assert!(gilt::native::emit(&program).unwrap_err().contains("f64"));
@@ -283,9 +279,6 @@ fn samples_cannot_certify_the_full_f32_domain() {
     assert_eq!(report.functions[0].status, "inconclusive");
     assert_eq!(report.diagnostics[0].code, "verification-limit");
     assert!(report.diagnostics[0].message.contains("gilt samples"));
-    let proof = gilt::symbolic::prove(source, None, "unused");
-    assert_eq!(proof.report.diagnostics[0].code, "unsupported");
-    assert!(proof.queries.is_empty());
     let mut program = syntax::parse(source).unwrap();
     engine::typecheck(&mut program).unwrap();
     assert!(gilt::native::emit(&program).unwrap_err().contains("f32"));

@@ -405,13 +405,14 @@ a NaN with itself. Use `x.is_finite`, `x.is_infinite` and `x.is_nan` to
 classify an `f32` or `f64` in a body, contract or test.
 
 For `f64`, adding `1.0` to `16777216.0` gives `16777217.0`. Adding `1.0`
-to `9007199254740992.0` rounds back to `9007199254740992.0`. Use
-`gilt samples` to run these calls. Full enumeration, symbolic proofs,
-tagged payloads, recursion and exports do not support `f64`.
+to `9007199254740992.0` rounds back to `9007199254740992.0`.
 
 Use `gilt samples` for concrete calls. The full input domain exceeds the
-exhaustive limit. Tagged payloads, recursive signatures, symbolic proofs
-and exports remain unsupported for `f32`.
+exhaustive limit. `gilt prove` checks binary32 and binary64 operations in bodies and
+contracts, including each rounding step. A counterexample reports the
+input precision and hexadecimal bits. Replay preserves the sign of zero.
+For NaNs, only the classification is guaranteed. Tagged payloads, recursive
+signatures and exports remain unsupported for both precisions.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between
