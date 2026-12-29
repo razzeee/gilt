@@ -7,6 +7,17 @@ digests in both proof reports, all four chunk records and the workflow
 benchmark. This checks file identity. See [Proof results](proof-results.md)
 for solver replay.
 
+The [archived README](../evidence/README.md) records how the original
+`proof prove` run used `examples/transfer.proof`. To check the same source
+with the current compiler and the original contract baseline, run:
+
+```sh
+gilt prove examples/transfer.gilt --baseline examples/transfer.contracts.json
+```
+
+This checks the contract with today's tools. Keep the archived solver
+inputs and results unchanged.
+
 Paths below are relative to `evidence/`. Each row identifies one source,
 even when two sources have identical bytes. The historical audit accepts
 either spelling and rejects a directory that contains both. New proof and

@@ -66,6 +66,9 @@ gilt verify
 
 This creates and verifies a starter project. Its `gilt.json` identifies the
 sources, reviewed contracts, independent examples and benchmarks.
+Use `.gilt` for every source file. If project discovery finds a `.proof`
+file, gilt stops before reporting results for any source. Rename the file
+to `.gilt` and update any explicit source paths in `gilt.json`.
 
 | Project command | What it checks or produces |
 | --- | --- |
