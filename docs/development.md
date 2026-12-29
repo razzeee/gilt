@@ -278,10 +278,10 @@ the ABI check and the rejection cases before advertising support.
 | --- | --- | --- | --- |
 | Both | Pure `check --edition 1` | Source | A faulty byte identity type-checks. |
 | Production | Pure `check` | Source | Exhaustive checking finds the failure at 255. The installed stage rejects this command. |
-| Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`. Both reject `u32`, signed integers, `f32`, `f64` and `string` at the parameter type. |
+| Both | Pure `prove` | Source | Boolean, byte and `u64` identities pass. Only production proves `u16`, `u32`, `i8`, `i16`, `i32` and `i64`. Both reject `f32`, `f64` and `string` at the parameter type. |
 | Production | Pure `obligation` | Boolean split certificate | Replay succeeds for `bool` and rejects `u16`. |
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
-| Production | Pure `build` | Native C host triple | Run the `u16` identity at 0 and 65535. |
+| Production | Pure `build --backend c` | Native executable and Linux x86-64 `x86_64-linux-sysv-gilt-c-v1` shared library | Run the `u16`, `i8`, `i16`, `i32` and `i64` identities at both endpoints. |
 | Both | Pure `build --target all` | Each selected target's ABI | Check the default set and `--emit exe` and `--emit module`. Production also publishes objects, static libraries and shared libraries. The installed stage rejects those three requests. |
 | Production | `runtime --emit module` and `runtime --emit sharedlib` | `gilt-js-v1`, `gilt-wasm-v1` and `x86_64-linux-sysv-gilt-v2` | Call each byte identity at 0 and 255. The installed stage rejects both commands. |
 | Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. |

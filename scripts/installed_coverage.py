@@ -294,7 +294,7 @@ def follow_up():
     ):
         project(task, f"--cli-version 2 {name} [PATH]", options)
 
-    targets = {"linux-x86_64 alias native", "native exe c", "native exe llvm",
+    targets = {"linux-x86_64 alias native", "native exe c", "native exe llvm", "native sharedlib c",
                "windows-x86_64 sharedlib llvm", "macos-arm64 sharedlib llvm",
                "web module javascript", "wasm module wasm", "all"}
     for emit in ("exe", "module", "object", "staticlib", "sharedlib"):
