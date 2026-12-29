@@ -17,6 +17,13 @@ previous compiler by its original path left the default launcher, projects
 and contracts unchanged. The trial instructions and bundled command guidance
 are available locally. No trial package has been published.
 
+At `65499f9e`, the local archive matched [the `ae23e8ff` archive](../../release-distribution/issues/03-check-redistribution-notices.md).
+The new manifest had SHA-256
+`ae928e212a5154cc93283fe4639ffb59db5d27e2a77b34670c783ce346422da1`.
+The native trial used a disposable signing key and passed all seven checks,
+including rollback. The host reported `clean=false`, so the trial did not
+qualify as a clean installation.
+
 The [Toolchain run](https://github.com/razzeee/gilt/actions/runs/52540053542)
 passed all 35 Rust-free tests at `cf67991c`. At `4f5800e1`, the
 [package builders](../../release-distribution/issues/04-compare-independent-clean-builds.md)
