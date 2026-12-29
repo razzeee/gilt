@@ -81,9 +81,10 @@ examples and function proofs against the project's reviewed contract map.
 Require project scope and a final summary with exit 0. A file or
 subdirectory covers only a selection. With Git installed, add `--trusted-ref REF`
 to check the manifest, contract map and trusted examples against a reviewed
-commit. From a project created with `gilt init`, run
-`gilt build --source src/main.gilt --backend direct --out app --json`
-on Linux x86-64. Use one project-relative file ID and omit `--baseline`.
+commit. On Linux x86-64, run
+`(cd demo && ../second/gilt-driver build --source src/main.gilt --backend direct --out app --json)`.
+Use an exact project-relative file ID. Omit `--baseline` and `--require-replay`.
+Add `--trusted-ref REF` to pin the reviewed inputs.
 The installed stage verifies the whole project first. Check the `source`
 and `scope` IDs in `verification.results` for `src/main.gilt` and `project`.
 Use `project_inputs` to check the digests of the manifest, contract map,

@@ -1501,6 +1501,22 @@ reviewed project, add `--trusted-ref` with the reviewed commit ID. Check
 the reported tree ID before accepting the result. The driver rejects
 changes to the manifest, contract map or selected trusted examples.
 
+On Linux x86-64, build one program by its exact project-relative ID:
+
+```sh
+(cd demo && ../second/gilt-driver build --source src/main.gilt --backend direct --out app --json)
+printf '0 7\n' | demo/app/program
+```
+
+The program prints `1`. The driver verifies every project source before
+publishing `app`. A failed proof in another file blocks the build and
+leaves any existing output intact. In `app/build.json`, check the `scope`
+and `source` rows in `verification.results`. `project_inputs` lists the
+SHA-256 digests of the manifest, contracts, trusted examples and sources
+that the driver read. Use `--trusted-ref REF` to pin the reviewed inputs.
+Project builds use the manifest contract map and reject `--baseline` and
+`--require-replay`.
+
 Use `second/gilt` for other commands.
 
 `prove` checks signatures and contracts against the JSON snapshot and asks
