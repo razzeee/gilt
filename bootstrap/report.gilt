@@ -69,6 +69,8 @@ program {
         assert(row+2 <= rows);
         let header = line[row];
         let kind = word[header];
+        let encoding = kind == 1970562616;
+        if encoding { kind = failed; }
         let id = field[line[row+1]];
         let end = field[line[row+2]]-1;
         let file = end;
@@ -165,7 +167,9 @@ program {
                         while i+1 < field[cause+1] { emit(text[i]); i = i+1; }
                     } else {
                         if unknown { write("name"); } else {
-                            if reason == 1935892846 || reason == 7311717575798580580 ||
+                            let found = 439956631140;
+                            let mismatch = line[row-1] > span+7 && (word[span+6] == found || word[span+7] == found);
+                            if encoding || reason == 1935892846 || (reason == 7311717575798580580 && mismatch == 0) ||
                                 (reason == 29676327274309988 && text[field[span+5]] == 100) ||
                                 reason == 8461821015207667813 { write("syntax"); } else { write("type"); }
                         }
@@ -281,7 +285,7 @@ program {
                     if human { emit(10); } else { write("}"); }
                 }
                 if human == 0 { write("}}"); }
-                done = kind == issue;
+                done = kind == issue || encoding;
                 event = 0;
             } else {
                 done = 1;

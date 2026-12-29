@@ -90,24 +90,22 @@ for origin in "${origins[@]}"; do
     echo "Comparing C and direct stages from $origin"
     with_cc "$source/bootstrap/gilt" bootstrap stage1
     rm -rf "$work/$origin"
-    with_cc stage1/gilt rebuild stage2 --backend c
-    compare stage1 stage2
-    standalone stage1/gilt rebuild direct1 --backend direct
-    standalone direct1/gilt rebuild direct2 --backend direct
-    compare direct1 direct2
     rm stage1/gilt
-    with_cc stage1/gilt-driver rebuild next-c
+    with_cc stage1/gilt-driver rebuild stage2 --backend c
+    compare stage1 stage2
+    standalone stage1/gilt-driver rebuild direct1 --backend direct
+    standalone direct1/gilt-driver rebuild direct2 --backend direct
+    compare direct1 direct2
+    with_cc stage2/gilt-driver rebuild next-c
     compare stage1 next-c
-    standalone stage1/gilt-driver rebuild next-direct --backend direct
-    mv direct2/gilt saved-driver
+    standalone stage2/gilt-driver rebuild next-direct --backend direct
     compare direct2 next-direct
-    mv saved-driver direct2/gilt
     printf '\n' >> direct1/byte_classes.in
-    if standalone direct1/gilt rebuild rejected --backend direct 2>error; then
+    if standalone direct1/gilt-driver rebuild rejected --backend direct 2>error; then
         echo "Rebuild succeeded with a changed scanner table" >&2
         exit 1
     fi
-    grep -Fx 'gilt: stale byte_classes' error
+    grep -Fx 'gilt: stale byte_classes.in' error
     test ! -e rejected
     mv stage2 "$origin-c"
     mv direct2 "$origin-direct"
@@ -119,14 +117,14 @@ for origin in "${origins[@]}"; do
 done
 
 rm -rf cc
-standalone archive-c/gilt prove unions.gilt
+standalone archive-c/gilt-driver prove unions.gilt
 if [[ -z $repo ]]; then exit 0; fi
 for backend in c direct; do
     compare "checkout-$backend" "archive-$backend"
     compare "checkout-driver-$backend" "archive-driver-$backend"
     for origin in checkout archive; do
         echo "Proving transfer with $origin-$backend"
-        standalone "$origin-$backend/gilt" prove transfer.proof --baseline transfer.contracts.json |
+        standalone "$origin-$backend/gilt-driver" prove transfer.proof --baseline transfer.contracts.json |
             grep -Fx 'passed: 15 solver checks'
     done
 done

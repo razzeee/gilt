@@ -212,7 +212,7 @@ class SelfHost(unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor rebuild driver".split():
+        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor rebuild modular driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -452,6 +452,53 @@ test exhausted { remaining(5,6)==0 }
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_driver_bootstrap(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        (stage / "gilt").unlink(missing_ok=True)
+        (stage / "compiler").unlink()
+        driver = stage / "gilt-driver"
+        missing = run(driver, "bootstrap", "missing", self.out, cwd=self.work)
+        self.assertEqual(missing.returncode, 2, missing)
+        self.assertIn("missing", missing.stderr)
+        self.assertFalse(self.out.exists())
+        run(driver, "bootstrap", self.out, cwd=self.work, check=True)
+        self.check_bootstrap_output()
+
+    def check_bootstrap_output(self):
+        self.assertFalse((self.out / "gilt").exists())
+        self.assertEqual((self.out / "compiler.in").read_bytes(), (ROOT / "bootstrap/compiler.in").read_bytes())
+        run(self.out / "gilt-driver", "--help", env={"PATH": ""}, check=True)
+
+    @unittest.skipUnless(os.environ.get("GILT_PREVIOUS_COMPILER"), "requires a previous installation")
+    def test_driver_previous_compiler(self):
+        previous = self.work / "previous compiler"
+        shutil.copy(Path(os.environ["GILT_PREVIOUS_COMPILER"]).resolve(strict=True), previous)
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        (stage / "gilt").unlink(missing_ok=True)
+        (stage / "compiler").unlink()
+        run(stage / "gilt-driver", "bootstrap", previous.name, self.out, cwd=self.work, check=True)
+        self.check_bootstrap_output()
+
+    def test_driver_failed_compiler_does_not_retry_seed(self):
+        previous = self.work / "failed compiler"
+        previous.write_text("#!/bin/sh\necho previous-failed >&2\nexit 42\n")
+        previous.chmod(0o700)
+        cc = self.work / "cc"
+        cc.write_text('#!/bin/sh\ncase " $* " in *" out/compiler.in "*) echo seed-attempted >&2; exit 42;; esac\n'
+                      'exec "$REAL_CC" "$@"\n')
+        cc.chmod(0o700)
+        env = dict(os.environ, CC=str(cc), REAL_CC=os.environ.get("CC", "gcc"))
+        failed = run(self.tool.with_name("gilt-driver"), "bootstrap", previous.name, self.out,
+                     cwd=self.work, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("previous-failed", failed.stderr)
+        self.assertIn(str(previous), failed.stderr)
+        self.assertNotIn("seed-attempted", failed.stderr)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.work.glob(".gilt.*")))
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_driver_rebuild(self):
         tools = self.work / "tools"
         tools.mkdir()
@@ -506,6 +553,80 @@ test exhausted { remaining(5,6)==0 }
                 samples = run(moved / "gilt-driver", "samples", self.source,
                               cwd=self.work, env=env, check=True)
                 self.assertIn("examples passed: 7", samples.stdout)
+                self.check_driver_streams(moved / "gilt-driver", env)
+
+    def check_driver_streams(self, driver, env):
+        project = driver.parent.with_name(driver.parent.name + " project")
+        run(driver, "init", project, env=env, check=True)
+        for command, edition, stream in itertools.product(
+            ("check", "verify"), ((), ("--edition", "1")), ("--json", "--jsonl"),
+        ):
+            args = (command, *edition, stream)
+            result = run(driver, *args, cwd=project, env=env, check=True)
+            self.assertEqual(result.stderr, "")
+            if stream == "--jsonl":
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                summary = events.pop()
+                rows = [event["result"] for event in events]
+            else:
+                summary = json.loads(result.stdout)
+                rows = summary.pop("results")
+            self.assertEqual(summary, {"schema_version": 2, "command": command, "event": "summary",
+                                       "status": "passed", "exit": 0, "rerun": ["gilt", *args]})
+            self.assertIn("src/main.gilt", [row["id"] for row in rows])
+        project = project / "selection"
+        tests = project / "tests"
+        tests.mkdir(parents=True)
+        (project / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["tests"],
+            "verify": {"proof": "required", "contracts": "contracts.json"},
+        }))
+        (tests / "a.gilt").write_text("test one { true }")
+        second = tests / "b.gilt"
+        second.write_text("test two { false }")
+        one, two = "tests/a.gilt::one", "tests/b.gilt::two"
+        context = {"cwd": project, "env": {"PATH": ""}}
+        failed = run(driver, "test", "--jsonl", **context)
+        self.assertEqual(failed.returncode, 1, failed)
+        events = [json.loads(line) for line in failed.stdout.splitlines()]
+        self.assertEqual(events[-1]["event"], "summary")
+        self.assertEqual(events[-1]["exit"], 1)
+        self.assertEqual(json.loads((project / ".gilt/failed.json").read_text()), [two])
+        second.write_text("test two { true }")
+        for edition, selector, listing, output, stream in itertools.product(
+            ((), ("--edition", "1")), ((), ("--filter", "one"), ("--exact", one), ("--failed",)),
+            ((), ("--list",)), ((), ("--show-output",)), ((), ("--json",), ("--jsonl",)),
+        ):
+            args = ("test", *edition, *selector, *listing, *output, *stream)
+            with self.subTest(stage=driver, args=args):
+                if selector == ("--failed",):
+                    second.write_text("test two { false }")
+                    self.assertEqual(run(driver, "test", **context).returncode, 1)
+                    second.write_text("test two { true }")
+                result = run(driver, *args, **context, check=True)
+                self.assertEqual(result.stderr, "")
+                ids = [two] if selector == ("--failed",) else [one] if selector else [one, two]
+                status = "listed" if listing else "passed"
+                detail = bool(output and not listing)
+                count = f"{len(ids)} selected, {2-len(ids)} filtered out"
+                if not stream:
+                    rows = "".join(f"{status}  test  {name}\n" + "true\n" * detail for name in ids)
+                    self.assertEqual(result.stdout, rows + f"counted  selection  test\n{count}\ntest: passed\n")
+                    continue
+                if stream == ("--jsonl",):
+                    events = [json.loads(line) for line in result.stdout.splitlines()]
+                    summary = events.pop()
+                    self.assertEqual([e["event"] for e in events], ["result"] * (len(ids)+1))
+                    rows = [e["result"] for e in events]
+                else:
+                    summary = json.loads(result.stdout)
+                    rows = summary.pop("results")
+                self.assertEqual(summary, {"schema_version": 2, "command": "test", "event": "summary",
+                                           "status": "passed", "exit": 0, "rerun": ["gilt", *args]})
+                self.assertEqual(rows.pop(), {"phase": "selection", "status": "counted", "id": "test",
+                                              "selected": len(ids), "filtered": 2-len(ids), "detail": count})
+                self.assertEqual(rows, [{"phase": "test", "id": name, "status": status,
+                                         **({"detail": "true"} if detail else {})} for name in ids])
 
     def check_scanner_rules(self, stage):
         events = self.work / "events"
@@ -1223,6 +1344,56 @@ fn check(x:u64)->u64
                     self.assertIn("expected", result.stderr)
                     self.assertEqual(set(self.work.iterdir()), original)
 
+    def test_driver_help_and_targets(self):
+        driver = self.tool.with_name("gilt-driver")
+        env = {"PATH": "", "CC": "absent cc", "GILT_Z3": "absent-z3"}
+        for args in [("-h",), ("--help",), *((name, "--help") for name in
+                     ("workspace", "check", "test", "verify", "build"))]:
+            with self.subTest(args=args):
+                help_text = run(driver, *args, env=env, check=True)
+                self.assertEqual(help_text.stderr, "")
+                for command in ("rebuild", "check", "test", "verify", "workspace", "build"):
+                    self.assertIn(f"gilt {command} ", help_text.stdout)
+        for args in [(), ("oops",), ("build", "--list-targets", "--out", self.out),
+                     ("test", "--json", "--jsonl"), ("check", "--json", "--json")]:
+            result = run(driver, *args, env=env)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertTrue(result.stderr or result.stdout)
+            self.assertFalse(self.out.exists())
+        listing = run(driver, "build", "--list-targets", env=env, check=True).stdout
+        for row in ("verification missing absent-z3", "native exe c missing absent cc",
+                    "native exe direct available x86_64-linux", "web exe unsupported",
+                    "web module javascript missing node", "wasm module c missing clang, missing wasm-ld, missing node"):
+            self.assertIn(row, listing.splitlines())
+        compiler = self.work / "cc"
+        compiler.write_text("#!/bin/sh\nexit 1\n")
+        compiler.chmod(0o700)
+        for name in ("clang", "wasm-ld"):
+            (self.work / name).symlink_to(compiler)
+        listing = run(driver, "build", "--list-targets", env={"PATH": str(self.work), "CC": "cc"},
+                      check=True).stdout
+        self.assertIn("native exe c available cc", listing.splitlines())
+        self.assertIn("wasm module c available clang, available wasm-ld, missing node", listing.splitlines())
+
+    def test_driver_baseline(self):
+        source = self.source.with_suffix(".proof")
+        source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        driver = self.tool.with_name("gilt-driver")
+        out = self.work / "trusted.json"
+        args = (driver, "baseline", source, "--out", out)
+        run(*args, env={"PATH": ""}, check=True)
+        original = out.read_bytes()
+        self.assertIn(b"keep", original)
+        run(driver, "prove", source, "--baseline", out, check=True)
+        source.write_text("fn keep(x:u8)->u8 ensures result==0; {0}")
+        self.assertEqual(run(*args).returncode, 2)
+        self.assertEqual(out.read_bytes(), original)
+        self.assertNotEqual(run(driver, "prove", source, "--baseline", out).returncode, 0)
+        out.unlink()
+        source.write_text("fn broken(")
+        self.assertEqual(run(*args).returncode, 2)
+        self.assertFalse(out.exists())
+
     def test_target_listing_and_build_diagnostics(self):
         env = dict(os.environ, CC="missing-cc", GILT_Z3="missing-z3")
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
@@ -1267,6 +1438,29 @@ fn check(x:u64)->u64
         report = json.loads((self.out / "build.json").read_bytes())
         self.assertEqual([(a["target"], a["backend"]) for a in report["artifacts"]],
                          [("native", "direct")])
+
+    def test_driver_interrupt_after_native_startup(self):
+        driver = self.tool.with_name("gilt-driver")
+        previous = self.work / "previous"
+        previous.mkdir()
+        (previous / "program").write_bytes(b"previous")
+        self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}\n")
+        self.trusted.write_bytes(self.source.read_bytes())
+        node = self.work / "node"
+        node.write_text(f"""#!{sys.executable}
+import os, signal, sys
+if "identity" in sys.stdin.read():
+    os.kill(os.getppid(), signal.SIGTERM)
+""")
+        node.chmod(0o700)
+        env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}", TMPDIR=str(self.work))
+        before = {p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}
+        result = run(driver, "build", self.source, "--baseline", self.trusted, *NATIVE_WEB,
+                     "--out", self.out, cwd=self.work, env=env)
+        self.assertEqual(result.returncode, -signal.SIGTERM, result)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.work.glob(".gilt.*")))
+        self.assertEqual({p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}, before)
 
     def test_repeated_targets_and_atomic_publication(self):
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
@@ -1510,7 +1704,7 @@ process.on('beforeExit', () => {
                     self.assertEqual(params["version"], 3)
                     error, = params["diagnostics"]
                     self.assertEqual(error["code"], "type")
-                    self.assertEqual(error["message"], "expression does not match its required type")
+                    self.assertEqual(error["message"], "expected `u8`, found `bool`")
                     send("textDocument/didChange", {
                         "textDocument": {"uri": uri, "version": 2147483647},
                         "contentChanges": [{"text": repaired}],
@@ -2699,7 +2893,7 @@ process.on('beforeExit', () => {
                 a.write_text(original + "\nfn extra()->bool { true }")
                 check([0], 2, {})
                 a.write_text("fn f(x:u8)->bool { true }")
-                check([0], 3, {"1": "expression does not match its required type", **blocked})
+                check([0], 3, {"1": "expected `u8`, found `bool`", **blocked})
                 a.write_text("fn other(x:u8)->u8 { x }")
                 check([0], 2, missing)
                 check([], 0, missing)
@@ -2856,17 +3050,26 @@ process.on('beforeExit', () => {
 
     def test_project_retry_state(self):
         self.source.write_text("test one { false }")
-        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+        reference = self.reference()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, reference):
             command = [tool, "test", self.source, "--edition", "1", "--json"]
             state = self.work / ".gilt/failed.json"
             state.unlink(missing_ok=True)
             self.assertEqual(run(*command, "--failed", cwd=self.work).returncode, 2)
             self.assertEqual(run(*command, cwd=self.work).returncode, 1)
             self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
+            if os.geteuid() != 0:
+                self.source.chmod(0)
+                try:
+                    incomplete = run(*command, cwd=self.work)
+                finally:
+                    self.source.chmod(0o600)
+                self.assertEqual(incomplete.returncode, 3)
+                self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
+                self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
             self.source.write_bytes(b"\xff")
-            incomplete = run(*command, cwd=self.work)
-            self.assertEqual(incomplete.returncode, 3)
-            self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
+            malformed = run(*command, cwd=self.work)
+            self.check_invalid_utf8(malformed, 0, 1, 1, 1)
             self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
             self.source.write_text("test one { false }")
             state.write_text("[")
@@ -3384,6 +3587,16 @@ process.on('beforeExit', () => {
     def test_project_build_selection(self):
         self.check_project_build_selection(self.tool, self.reference())
 
+    def test_project_replay_requires_a_reviewed_contract(self):
+        tool = self.tool.with_name("gilt-driver")
+        run(tool, "init", cwd=self.work, check=True)
+        (self.work / "contracts.json").write_text("{}")
+        result = run(tool, "build", "--source", "src/main.gilt", "--out", self.out,
+                     "--require-replay", "proof.json", cwd=self.work)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("failed  missing-contract  src/main.gilt", result.stdout)
+        self.assertFalse(self.out.exists())
+
     def test_driver_project_build_selection(self):
         driver = self.tool.with_name("gilt-driver")
         self.check_project_build_selection(driver, driver)
@@ -3488,13 +3701,127 @@ process.on('beforeExit', () => {
             for tool in (self.tool, self.reference()):
                 self.assertEqual(run(tool, "check", cwd=nested).returncode, 2, change)
 
+    def test_project_integer_conversion_hint(self):
+        for actual, expected, bounds in [
+                ("u16", "u8", "0..=255"),
+                ("u8", "u16", "0..=65535"),
+                ("i8", "u32", "0..=4294967295"),
+                ("u8", "i64", "-9223372036854775808..=9223372036854775807"),
+                ("u8", "u64", "0..=18446744073709551615")]:
+            source = f"fn f(x:{actual})->{expected} {{x}}"
+            self.check_project_conversion(source, "x", actual, expected, bounds)
+
+    def test_project_mixed_width_operands(self):
+        for expected, actual, bounds, body, operand in [
+                ("u8", "u16", "0..=255", "x==y", "y"),
+                ("i16", "u8", "-32768..=32767", "x < y + 1", "y + 1"),
+                ("u32", "i8", "0..=4294967295", "x + y == 0", "y"),
+                ("u64", "u8", "0..=18446744073709551615", "if true {x} else {y} == 0", "y")]:
+            source = f"fn f(x:{expected},y:{actual})->bool {{{body}}}"
+            self.check_project_conversion(source, operand, actual, expected, bounds)
+
+    def test_project_nested_conversion_context(self):
+        for source, operand in [
+                ("fn f(x:u8,y:i32)->i32 {if true {x} else {y}}", "x"),
+                ("fn f(x:u8)->i32 {if true {x} else {0}}", "x"),
+                ("fn f(x:Option<u8>)->i32 {match x {Some(v)=>v, None=>0}}", "v"),
+                ("fn g(y:i32)->bool {true} fn f(x:u8)->bool {g(x + 1)}", "x + 1"),
+                ("fn f(x:u8,y:i32)->bool {y != (x + 1)}", "(x + 1)")]:
+            self.check_project_conversion(source, operand, "u8", "i32", "-2147483648..=2147483647")
+
+    def test_project_constructor_conversion_context(self):
+        for result, constructor in [("Option<u8>", "Some"), ("Result<u8,bool>", "Ok"),
+                                    ("Result<bool,u8>", "Err")]:
+            source = f"fn f(x:u16,y:u32)->{result} {{{constructor}(if true {{x + 1}} else {{y}})}}"
+            self.check_project_conversion(source, "x + 1", "u16", "u8", "0..=255")
+        for body in ["Some(if true {x + 1} else {y + x})",
+                     "if true {Some(if true {x + 1} else {0})} else {Some(y)}",
+                     "Some(if true {if true {x + 1} else {y}} else {0})"]:
+            source = f"fn f(x:u16,y:u32)->Option<u8> {{{body}}}"
+            self.check_project_conversion(source, "x + 1", "u16", "u8", "0..=255")
+        source = "fn f(x:u16,y:u32)->Option<u8> {Some(1 + (if true {x} else {y}))}"
+        self.check_project_conversion(source, "y", "u32", "u16", "0..=65535")
+        source = "fn f(s:string,x:u16,y:u32)->string {s.slice(if true {x + 1} else {y},1)}"
+        self.check_project_conversion(source, "x + 1", "u16", "u64", "0..=18446744073709551615")
+
+    def check_project_conversion(self, source, operand, actual, expected, bounds):
+        with self.subTest(source=source):
+            self.source.write_text(source)
+            start = source.rindex(operand)
+            for tool in (self.reference(), self.tool.with_name("gilt-driver"), self.tool):
+                with self.subTest(tool=tool):
+                    result = run(tool, "check", self.source, "--edition", "1", "--json", cwd=self.work)
+                    self.assertEqual(result.returncode, 1, result)
+                    error, types = json.loads(result.stdout)["results"]
+                    self.assertEqual(error["diagnostic"], {
+                        "code": "type", "start": start, "end": start + len(operand),
+                        "counterexample": None,
+                        "message": f"expected `{expected}`, found `{actual}`; use "
+                                   f"`convert<{expected}>(value)` for values in {bounds}"})
+                    self.assertEqual(types["status"], "failed")
+
+    def check_invalid_utf8(self, result, start, end, line, column):
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        summary = events[-1]
+        self.assertEqual((result.returncode, summary["exit"], summary["status"]), (1, 1, "failed"))
+        rows = summary["results"] if "results" in summary else [e["result"] for e in events[:-1]]
+        error, = [row for row in rows if row["phase"] == "diagnostic"]
+        self.assertEqual((error["line"], error["column"]), (line, column))
+        self.assertEqual(error["diagnostic"], {"code": "syntax", "message": "invalid UTF-8 in source",
+                                               "start": start, "end": end, "counterexample": None})
+        self.assertFalse(any(row["phase"] == "types" and row["id"] == error["id"] for row in rows))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read files without permission")
     def test_project_io_failure(self):
         nested = self.project_fixture()
-        (nested / "main.gilt").write_bytes(b"// \xff\nfn id(x:u8)->u8 {x}")
-        for tool in (self.tool, self.reference()):
+        (nested / "main.gilt").chmod(0)
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
             result = run(tool, "check", "--jsonl", cwd=nested)
             self.assertEqual(result.returncode, 3)
             self.assertEqual(json.loads(result.stdout.splitlines()[-1])["status"], "incomplete")
+
+    def test_project_invalid_utf8(self):
+        nested = self.project_fixture()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+            for suffix, width in [(b"\xff\nfn id(x:u8)->u8 {x}", 1), (b"\xe2\x82Z", 2),
+                                  (b"\xf0\x90\x80", 3), (b"\xed\xa0\x80", 1)]:
+                (nested / "main.gilt").write_bytes(b"// \xc3\xa9\n// " + suffix)
+                result = run(tool, "check", "--jsonl", cwd=nested)
+                self.check_invalid_utf8(result, 9, 9 + width, 2, 4)
+            (nested / "main.gilt").write_bytes(b"// \xc3\xa9\xe2\x82")
+            human = run(tool, "check", ".", cwd=nested)
+            self.assertEqual((human.returncode, human.stdout, human.stderr), (1,
+                "error[syntax]: invalid UTF-8 in source\n --> src/sub/main.gilt:1:5\n"
+                "1 | // é\n  |     ^\ncheck: failed\n", ""))
+
+    def test_project_verify_invalid_utf8(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        (self.work / "src/main.gilt").write_bytes(b"// \xc3\xa9\xff")
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+            result = run(tool, "verify", "src", "--json", cwd=self.work)
+            self.check_invalid_utf8(result, 5, 6, 1, 5)
+            self.assertEqual([row["phase"] for row in json.loads(result.stdout)["results"]],
+                             ["scope", "diagnostic"])
+
+    def test_project_invalid_trusted_utf8(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        (self.work / "expected.gilt").write_bytes(b"// \xc3\xa9\n// \xe2\x82Z")
+        tree = self.commit_reviewed_project()
+        for args in [("--json",), ("--trusted-ref", tree, "--jsonl"), ()]:
+            expected = run(self.reference(), "verify", *args, cwd=self.work)
+            self.assertEqual(expected.returncode, 2, expected)
+            for tool in (self.tool.with_name("gilt-driver"), self.tool):
+                result = run(tool, "verify", *args, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                if args:
+                    self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                                     [json.loads(line) for line in expected.stdout.splitlines()])
+                else:
+                    self.assertEqual(result.stdout, expected.stdout)
+        for tool in (self.tool.with_name("gilt-driver"), self.tool):
+            result = run(tool, "test", "--json", cwd=self.work)
+            self.check_invalid_utf8(result, 9, 11, 2, 4)
+            self.assertEqual(json.loads(result.stdout)["results"][-2]["id"], "expected.gilt")
 
     def test_project_from_init(self):
         reference = self.reference()
@@ -4767,7 +5094,7 @@ test maximum {echo(65535)==65535}
     def test_exhaustive_invalid_file(self):
         for expression, code, message in [
                 ("", "syntax", "expected expression"),
-                ("1", "type", "expression does not match its required type")]:
+                ("1", "type", "expected `bool`, found `int`")]:
             with self.subTest(expression=expression):
                 source = f"test bad {{ {expression}}}"
                 self.source.write_text(source)
@@ -4999,6 +5326,20 @@ test maximum {echo(65535)==65535}
                 ("1/z", {"z": 0}, "the divisor in `1 / 0` is zero"),
             ]])
 
+    def test_exhaustive_signed_identity(self):
+        driver = self.tool.with_name("gilt-driver")
+        for start in range(-128, 128, 32):
+            values = range(start, start + 32)
+            self.source.write_text("fn identity(x:i8)->i8 ensures result==x; {x}\n" + "".join(
+                f"fn except{i+128}(x:i8)->i8 ensures result!={i}; {{x}}\n" for i in values))
+            result = run(driver, "check", self.source, "--json", cwd=self.work, env={"PATH": ""})
+            self.assertEqual((result.returncode, result.stderr), (1, ""))
+            report = json.loads(result.stdout)
+            self.assertEqual(report["functions"][0], {"name": "identity", "status": "verified",
+                                                     "admitted_inputs": 256, "total_inputs": 256})
+            self.assertEqual([row["counterexample"] for row in report["diagnostics"]],
+                             [{"x": i} for i in values])
+
     def test_exhaustive_incomplete(self):
         driver = self.tool.with_name("gilt-driver")
         self.source.write_text("fn f(x:u8)->u8 ensures result+1>x; {x}")
@@ -5182,7 +5523,7 @@ test maximum {echo(65535)==65535}
             self.assertEqual(selected.stdout, "passed  types  src/main.gilt\ncheck: passed\n")
             legacy.write_text("fn f(x:u8)->bool {\n    x\n}\n")
             failure = check()
-            message = "expression does not match its required type"
+            message = "expected `bool`, found `u8`"
             self.assertEqual((failure.returncode, failure.stdout, failure.stderr), (1,
                 f"passed  types  src/main.gilt\nerror[type]: {message}\n"
                 " --> tests/a.proof:2:5\n2 |     x\n  |     ^\n"
@@ -6392,15 +6733,16 @@ test minimum { remainder(-128, -1) == 0 }
 
     def test_installed_comparison_retains_boundary_failure(self):
         reference = self.reference()
+        driver = self.tool.with_name("gilt-driver")
         with reference.open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
         rejected = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                       self.tool, "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
+                       driver, "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("SHA-256 mismatch", rejected.stderr)
         self.assertFalse(self.out.exists())
         result = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                     self.tool, "--sha256", digest, "--out", self.out, cwd=self.work)
+                     driver, "--sha256", digest, "--out", self.out, cwd=self.work)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(self.out.read_text())
         self.assertEqual(report["production_sha256"], digest)
@@ -6566,6 +6908,38 @@ test minimum { remainder(-128, -1) == 0 }
         reference = run(self.reference(), "prove", edit, "--modular", "--json")
         self.assertNotEqual(reference.returncode, 0)
         self.assertEqual(json.loads(reference.stdout)["diagnostics"][0]["counterexample"], {"x": MAX})
+
+    def test_driver_modular_recheck(self):
+        source = ("fn caller(x:u8)->u8 ensures result==x; {pick(x)} "
+                  "fn pick(x:u8)->u8 ensures result==x; {x}")
+        self.source.write_text(source)
+        edit = self.work / "edit.proof"
+        driver = self.tool.with_name("gilt-driver")
+        flags = ("--modular", "--json")
+        args = (driver, "prove", self.source, *flags, "--recheck", edit)
+        edit.write_text(source)
+        passed = json.loads(run(*args, check=True).stdout)
+        self.assertEqual(passed["proof_mode"], "modular")
+        self.assertEqual(passed["cache_hits"], 4)
+        snapshot = self.work / "trusted.json"
+        run(driver, "baseline", self.source, "--out", snapshot, check=True)
+        self.trusted.write_text(source)
+        for baseline in (snapshot, self.trusted):
+            self.assertEqual(json.loads(run(*args, "--baseline", baseline, check=True).stdout), passed)
+            edit.write_text(source.replace("ensures result==x;", "ensures true;"))
+            rejected = run(*args, "--baseline", baseline)
+            self.assertEqual(rejected.returncode, 2, rejected)
+            self.assertIn("contract", json.loads(rejected.stdout)["diagnostics"][0]["message"])
+            edit.write_text(source)
+        for replacement, code in (("ensures true; {x}", "contract-insufficient"),
+                                  ("ensures result==x; {0}", "counterexample")):
+            edit.write_text(source.replace("ensures result==x; {x}", replacement))
+            failed = run(*args)
+            self.assertEqual(failed.returncode, 2, failed)
+            self.assertEqual(failed.stdout, run(driver, "prove", edit, *flags).stdout)
+            problem, = json.loads(failed.stdout)["diagnostics"]
+            self.assertEqual(problem["code"], code)
+            self.assertEqual(problem["source"], str(edit))
 
     def test_modular_false_example(self):
         self.source.write_text("fn one()->u8 {1} test passes { true } test wrong { 1 == 2 }")
