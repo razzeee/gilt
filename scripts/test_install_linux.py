@@ -171,6 +171,116 @@ chmod +x "$2/gilt-driver"
             "--host", self.host, *options,
         ], env=self.env, capture_output=True, text=True)
 
+    qualification_seed = b"""#!/bin/sh
+set -eu
+test "$1" = bootstrap
+mkdir "$2"
+cat > "$2/gilt-driver" <<'EOF'
+#!/bin/sh
+set -eu
+case "$1" in
+    samples) test -f "$2" && echo 'examples passed: 1' ;;
+    build)
+        test "$2" = --list-targets
+        case "$0" in */prefix/trial-*/stage/gilt-driver) ;; *) exit 1 ;; esac
+        echo 'verification available z3'
+        echo 'native exe c available gcc'
+        echo 'native exe direct available x86_64-linux' ;;
+    rebuild)
+        test "$3 $4" = '--backend c'
+        test ! -e prefix/trial-*/stage
+        mkdir "$2"
+        cp "$0" "$2/gilt-driver" ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$2/gilt-driver"
+"""
+
+    def run_trial(self, seed, guidance=b"reviewed guidance\n"):
+        skill = self.root / "SKILL.md"
+        skill.write_bytes(guidance)
+        self.package(seed=seed, compiler=b"""#!/bin/sh
+case "$1" in
+    --version) echo gilt 1.0.0 ;;
+    samples) test -f "$2" && echo '1 tests passed. Examples only' ;;
+    skills) echo 'reviewed guidance' ;;
+    *) exit 1 ;;
+esac
+""")
+        return self.hosts("--trial", "--run", "native", "--skills", skill)
+
+    def test_trial_rehearsal_records_published_and_relocated_checks(self):
+        result = self.run_trial(self.qualification_seed)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        run, = json.loads(result.stdout)
+        self.assertIs(run["clean"], False)
+        self.assertEqual(run["kind"], "trial")
+        for step in ("previous", "trial", "targets", "sample", "skills", "rebuild", "rollback"):
+            self.assertEqual(run[step], "passed", result.stderr)
+        evidence = self.root / "trial.json"
+        evidence.write_text(result.stdout)
+        result = self.hosts("--trial", evidence)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [])
+
+    def test_broken_trial_seed_and_published_failures_leave_no_pass(self):
+        seed = self.qualification_seed
+
+        def during_listing(command):
+            return seed.replace(b"    build)\n", b"    build)\n        " + command + b"\n")
+
+        for step, broken in (
+            ("trial", b"#!/bin/sh\nexit 1\n"),
+            ("targets", seed.replace(b"available gcc", b"missing gcc")),
+            ("sample", seed.replace(b"samples)", b'samples) case "$0" in */trial-*) exit 1;; esac;')),
+            ("rebuild", seed.replace(b'cp "$0" "$2/gilt-driver"', b'exit 0')),
+            ("rebuild", seed.replace(b'mkdir "$2"\n        cp', b'mkdir "$2"\n        touch "$2/extra"\n        cp')),
+            ("rollback", during_listing(b"touch prefix/project/new")),
+            ("rollback", during_listing(b'touch "${0%/stage/*}/bootstrap/new"')),
+            ("rollback", during_listing(b"rm prefix/gilt")),
+        ):
+            with self.subTest(step=step):
+                result = self.run_trial(broken)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                run, = json.loads(result.stdout)
+                self.assertEqual(run[step], "failed", result.stderr)
+                if step != "rollback":
+                    self.assertEqual(run["rollback"], "skipped")
+        result = self.run_trial(seed, b"other guidance\n")
+        self.assertEqual(json.loads(result.stdout)[0]["skills"], "failed")
+
+    def test_trial_matrix_requires_separate_clean_native_results(self):
+        self.package()
+        evidence = self.root / "trial.json"
+        manifest = self.archive.with_suffix(".gz.json")
+        signed = dict(host=self.host, revision="a" * 40, date="2026-01-21", mode="native",
+                      clean=True, archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                      manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest())
+        production = dict(signed, install="passed", offline="passed", bootstrap="passed")
+        passed = dict(signed, kind="trial", previous="passed", trial="passed", targets="passed",
+                      sample="passed", skills="passed", rebuild="passed", rollback="passed")
+        records = [dict(passed, **change) for change in (
+            dict(mode="translated"), dict(mode="emulated"), dict(clean=False),
+            dict(revision="b" * 40), dict(archive_sha256="0" * 64),
+            dict(manifest_sha256="0" * 64), dict(rollback="failed"),
+        )]
+        evidence.write_text(json.dumps(records))
+        result = self.hosts("--trial", evidence)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [])
+        evidence.write_text(json.dumps(records + [passed]))
+        result = self.hosts("--trial", evidence)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [self.host])
+        self.assertEqual(self.hosts(evidence).returncode, 2)
+        for invalid in (production, dict(passed, sample="failed"), dict(passed, kind="production")):
+            evidence.write_text(json.dumps([passed, invalid]))
+            self.assertEqual(self.hosts("--trial", evidence).returncode, 2)
+        evidence.write_text(json.dumps([passed]))
+        self.signers.write_text("")
+        self.assertIn("signature verification failed", self.hosts("--trial", evidence).stderr)
+
     def test_only_clean_native_evidence_for_this_archive_qualifies(self):
         self.package()
         manifest = self.archive.with_suffix(".gz.json")
