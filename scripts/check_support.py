@@ -151,8 +151,8 @@ def source_cases(compiler, tool):
         yield case(compiler, command, "u8", outcome, **result)
     for scalar in ("bool", "u8", "u64", "u16", "u32", "i8", "i16", "i32", "i64",
                    "f32", "f64", "string"):
-        supported = scalar in ("bool", "u8", "u64") or (
-            compiler == "production" and scalar in ("u16", "u32", "i8", "i16", "i32", "i64", "f32", "f64"))
+        supported = scalar in ("bool", "u8", "u64", "f32") or (
+            compiler == "production" and scalar in ("u16", "u32", "i8", "i16", "i32", "i64", "f64"))
         source = IDENTITY.replace("u8", scalar)
         if supported and scalar in ("f32", "f64"):
             fixture = "threshold.gilt" if scalar == "f32" else "threshold64.gilt"
