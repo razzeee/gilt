@@ -338,6 +338,28 @@ fi
                                                .replace("unsupported-proof", "unsupported-option")}
             self.assertFalse(comparison.installed_workflows.matches([wrong], [step]))
 
+    def test_boolean_translation_requires_the_refusal_and_checker_evidence(self):
+        workflows = comparison.installed_workflows
+        entry = "build FILE --require-replay FILE --require-translation-validation"
+        step, = (s for s in workflows.reviewed()[entry][1] if s.outcome == "unsupported")
+        header = ("gilt: invalid [unsupported-proof]: translation validation requires "
+                  "one u8 input and a matching result\n")
+        evidence = {"translation_validation": "unsupported", "inputs_checked": 0,
+                    "source_sha256": hashlib.sha256(step.files["identity.gilt"].encode()).hexdigest()}
+        checker = json.dumps(evidence) + "\n"
+        row = {"argv": ["gilt", *step.command.split()], "exit": 2, "stdout": "",
+               "stderr": header + checker, "unchanged": True}
+        for change in ({"exit": 1}, {"stdout": checker},
+                       {"stderr": "gilt: translation validation failed\n" + checker},
+                       {"stderr": header.replace("unsupported-proof", "unsupported-option") + checker},
+                       {"stderr": header + checker + "extra diagnostic\n"},
+                       {"stderr": header + json.dumps(evidence | {"inputs_checked": 1})},
+                       {"stderr": header + json.dumps(evidence | {"source_sha256": "0" * 64})},
+                       {"stderr": header + json.dumps(evidence | {"translation_validation": "failed"})}):
+            with self.subTest(change=change):
+                self.assertFalse(workflows.matches([row | change], [step]))
+        self.assertTrue(workflows.matches([row], [step]))
+
     def test_build_rejections_check_the_specific_compiler_error_and_publication(self):
         steps = comparison.installed_workflows.reviewed()["web exe"][1]
         step, = steps

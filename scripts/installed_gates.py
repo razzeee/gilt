@@ -173,9 +173,11 @@ def failure(row, case, production):
         if kind == "deadline":
             return row.get("exit") == 2 and error == "gilt: incomplete [proof-incomplete]: translation validation timed out\n"
         if kind == "unsupported":
-            if row.get("exit") != 2 or not error.startswith("gilt: translation validation failed\n"):
+            header, _, checker = error.partition("\n")
+            if (row.get("exit") != 2 or header != "gilt: invalid [unsupported-proof]: "
+                    "translation validation requires one u8 input and a matching result"):
                 return False
-            data = json.loads(error.split("\n", 1)[1])
+            data = json.loads(checker)
             return (data["translation_validation"] == "unsupported" and data["inputs_checked"] == 0
                     and data["source_sha256"] == digest(case.files["identity.gilt"]))
         message = {"invalid": "invalid proof steps", "stale": "obligation mismatch: source_sha256",

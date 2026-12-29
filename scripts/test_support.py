@@ -187,14 +187,24 @@ class Support(unittest.TestCase):
                 self.assertFalse(check_support.type_rejection(compiler, status, scalar, error | change))
         self.assertFalse(check_support.type_rejection("installed", 2, "f32", error))
 
-    def test_string_content_requires_invalid_status_on_standalone(self):
+    def test_standalone_string_content_requires_one_invalid_diagnostic(self):
         error = {"code": "unsupported-proof", "expression": "result == x", "start": 41, "end": 52,
                  "message": "unsupported string content reasoning; use string lengths or bounds"}
-        for status in ("invalid", "failed", "passed"):
-            result = subprocess.CompletedProcess([], 2, json.dumps({"status": status, "diagnostics": [error]}), "")
-            with patch.object(check_support, "CHECKS", {}), patch.object(check_support, "run", return_value=result):
-                row, = (r for r in check_support.source_cases("installed", "gilt") if r["operation"] == "content")
-            self.assertEqual(row["matches"], status == "invalid")
+        for status, diagnostics, stderr, expected in (
+            ("invalid", [error], "", True),
+            ("failed", [error], "", False),
+            ("passed", [error], "", False),
+            ("invalid", [], "", False),
+            ("invalid", [error | {"code": "unsupported-option"}], "", False),
+            ("invalid", [error, error], "", False),
+            ("invalid", [error], "unexpected diagnostic\n", False),
+        ):
+            with self.subTest(status=status, diagnostics=diagnostics, stderr=stderr):
+                report = json.dumps({"status": status, "diagnostics": diagnostics})
+                result = subprocess.CompletedProcess([], 2, report, stderr)
+                with patch.object(check_support, "CHECKS", {}), patch.object(check_support, "run", return_value=result):
+                    row, = (r for r in check_support.source_cases("installed", "gilt") if r["operation"] == "content")
+                self.assertEqual(row["matches"], expected)
 
     @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
     def test_wasm_rejection_discards_staged_web_module(self):

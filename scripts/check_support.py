@@ -203,8 +203,10 @@ def source_cases(compiler, tool):
                 row["source_proof"] = report["status"]
             else:
                 status = "failed" if compiler == "production" else "invalid"
-                row["matches"] = report["status"] == status and bool(report.get("diagnostics")) and type_rejection(
-                    compiler, result.returncode, scalar, report["diagnostics"][0])
+                diagnostics = report.get("diagnostics")
+                row["matches"] = (report["status"] == status and bool(diagnostics)
+                                  and (compiler == "production" or (len(diagnostics) == 1 and not result.stderr))
+                                  and type_rejection(compiler, result.returncode, scalar, diagnostics[0]))
             yield row
     if compiler == "production":
         with tempfile.TemporaryDirectory() as work:
