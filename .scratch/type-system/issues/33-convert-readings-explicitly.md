@@ -6,7 +6,7 @@
 
 **Blocked by:** 14: Convert across integer signs and widths; 31: Execute double-precision measurements
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check rounded integer conversion, signed zero, finite narrowing overflow and truncation of both positive and negative fractions.
-- [ ] Reject NaN, infinity and out-of-range truncated values before host casts, including at the i64 limits.
+- [x] Check rounded integer conversion, signed zero, finite narrowing overflow and truncation of both positive and negative fractions.
+- [x] Reject NaN, infinity and out-of-range truncated values before host casts, including at the i64 limits.
