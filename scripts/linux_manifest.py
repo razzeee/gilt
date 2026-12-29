@@ -39,6 +39,12 @@ X86_MOVABS_PATH = re.compile(
     rb"(?<=[\x48-\x4f][\xb8-\xbf])/(?:dev/ran|dev/ura|proc/se|sys/fs/|usr/lib)"
     rb"(?=[\x40-\x4f]?[^\x20-\x7e])"
 )
+PACKED_RUNTIME_STRINGS = (
+    b"/usr/lib/libSystem.B.dylibfatal runtime error: thread local panicked on drop, aborting\n",
+    b"/dev/randomfailed to generate random datathe number of hardware threads is not known "
+    b"for the target platform/usr/lib/debug/.build-id//usr/lib/debugfatal runtime error: "
+    b"the System allocator may not use TLS with destructors, aborting\n",
+)
 LINKER_ARGUMENTS = re.compile(
     rb"(?:/usr/lib/libSystem\.B\.dylib|"
     rb"(?:/(?:nodefaultlib|machine:x64|timestamp:0|implib:program\.lib|out:program\.dll|dll|noentry))+)"
@@ -115,6 +121,23 @@ def identity(archive, root):
     return fields
 
 
+def reject_path(name, data, category, offset):
+    before = data[max(0, offset - 4):offset]
+    after = data[offset:offset + 32]
+    instruction = "movabs" if re.search(rb"[\x48-\x4f][\xb8-\xbf]\Z", before) else "other"
+
+    def shape(chunk):
+        return "".join(
+            "/" if byte == 47 else "0" if byte == 0 else "x" if 32 <= byte <= 126 else "#"
+            for byte in chunk
+        )
+
+    raise SystemExit(
+        f"{name}: machine path in package ({category}, offset {offset}, "
+        f"{instruction}, {shape(before)}|{shape(after)})"
+    )
+
+
 def inventory(root, writing):
     prefixes = {b"/home/", b"/Users/", b"/root/", b"/tmp/", b"/mnt/", b"/var/tmp/",
                 b"/private/", b"/workspace/", b"/builds/"}
@@ -137,25 +160,27 @@ def inventory(root, writing):
             entry.update(type="directory", size=0)
         elif name in PACKAGE_FILES and stat.S_ISREG(mode):
             data = path.read_bytes()
-            if (
-                any(prefix in data for prefix in prefixes)
-                or (roots and any(
-                    not RUST_SOURCE.match(data, match.start())
-                    for match in configured_path.finditer(data)
-                ))
-                or any(
-                    not RUST_SOURCE.match(data, start)
-                    and not RUNTIME_PATH.match(data, start)
-                    and not (name == "gilt" and (
-                        X86_MOVABS_PATH.match(data, start)
-                        or LINKER_ARGUMENTS.match(data, start)
-                    ))
-                    and not (name == "bootstrap/driver.c"
-                             and data.startswith(b'"/proc/self/fd/%d"', start - 1))
-                    for start in (match.start("path") for match in ABSOLUTE_PATH.finditer(data))
-                )
-            ):
-                raise SystemExit(f"{name}: machine path in package")
+            for prefix in sorted(prefixes):
+                offset = data.find(prefix)
+                if offset >= 0:
+                    reject_path(name, data, "prefix", offset)
+            if roots:
+                for match in configured_path.finditer(data):
+                    if not RUST_SOURCE.match(data, match.start()):
+                        reject_path(name, data, "configured", match.start())
+            for match in ABSOLUTE_PATH.finditer(data):
+                start = match.start("path")
+                if RUST_SOURCE.match(data, start) or RUNTIME_PATH.match(data, start):
+                    continue
+                if name == "gilt" and (
+                    X86_MOVABS_PATH.match(data, start)
+                    or LINKER_ARGUMENTS.match(data, start)
+                    or data.startswith(PACKED_RUNTIME_STRINGS, start)
+                ):
+                    continue
+                if name == "bootstrap/driver.c" and data.startswith(b'"/proc/self/fd/%d"', start - 1):
+                    continue
+                reject_path(name, data, "absolute", start)
             entry.update(type="file", size=len(data), sha256=hashlib.sha256(data).hexdigest())
         else:
             raise SystemExit(f"{name}: unexpected file type")
