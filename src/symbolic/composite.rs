@@ -143,9 +143,17 @@ impl Encoder<'_> {
             }
             let next = self.term(&arm.body, &local, spec)?;
             result = Some(if let Some(other) = result {
-                Term {
-                    value: format!("(ite {split} {} {})", next.value, other.value),
-                    safe: format!("(ite {split} {} {})", next.safe, other.safe),
+                if arm.body.ty == Some(Type::String) {
+                    let condition = Term {
+                        value: split,
+                        safe: "true".into(),
+                    };
+                    self.choice(condition, next, other)?
+                } else {
+                    Term {
+                        value: format!("(ite {split} {} {})", next.value, other.value),
+                        safe: format!("(ite {split} {} {})", next.safe, other.safe),
+                    }
                 }
             } else {
                 next

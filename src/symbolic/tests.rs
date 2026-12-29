@@ -205,6 +205,7 @@ fn symbolic_paths_include_every_concrete_byte_state() {
         mode: ProofMode::Inline,
         assumptions: Vec::new(),
         callees: BTreeSet::new(),
+        strings: Default::default(),
     };
     let names = BTreeMap::from([("x".into(), "x".into())]);
     let branch = encoder.term(guard, &names, false).unwrap();
