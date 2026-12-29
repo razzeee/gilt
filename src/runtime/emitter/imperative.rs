@@ -3,6 +3,7 @@ use crate::ir::{Arithmetic, Check, Comparison, Operand};
 use crate::runtime::{Block, Expr, Output, Slice, Step, Storage, parse};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod inputs;
 mod storage;
 
 const CONSTANT: u64 = 12;
@@ -40,10 +41,9 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
         words: vec![entry, 0, 0],
         slots: BTreeMap::new(),
         arrays: BTreeMap::new(),
-        inputs: BTreeMap::new(),
+        replay: inputs::Replay::analyze(source, &block),
         views: BTreeMap::new(),
         recording: None,
-        track_inputs: storage::has_slices(&block),
         owners: Vec::new(),
         returns: false,
     };
@@ -56,17 +56,14 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
     super::emit(program.words, None)
 }
 
-type Inputs = BTreeMap<String, Result<BTreeSet<u64>, String>>;
-
 struct Program<'a> {
     source: &'a str,
     words: Vec<u64>,
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
-    inputs: Inputs,
+    replay: inputs::Replay,
     views: BTreeMap<String, BTreeSet<u64>>,
     recording: Option<String>,
-    track_inputs: bool,
     owners: Vec<String>,
     returns: bool,
 }
@@ -95,29 +92,12 @@ impl Program<'_> {
         }
     }
 
-    fn loop_body(&mut self, body: &Block) -> Result<(), String> {
-        let before = self.inputs.clone();
-        self.block(body)?;
-        self.inputs = before;
-        Ok(())
-    }
-
-    fn alternative(&mut self, before: Inputs, no: Option<&Block>) -> Result<(), String> {
-        let yes = std::mem::replace(&mut self.inputs, before);
-        if let Some(no) = no {
-            self.block(no)?;
-        }
-        self.inputs.extend(yes);
-        Ok(())
-    }
-
     fn block(&mut self, block: &Block) -> Result<(), String> {
         let outer = self.owners.len();
         for (at, step) in &block.steps {
             match step {
                 Step::Storage(operation) => self.storage(operation, *at)?,
                 Step::Return => {
-                    self.inputs.clear();
                     for name in self.owners.clone().iter().rev() {
                         self.release(name);
                     }
@@ -129,7 +109,7 @@ impl Program<'_> {
                     let start = self.words.len() as u64;
                     let end = start + 1;
                     self.words.extend([LABEL, start, NEXT, end]);
-                    self.loop_body(body)?;
+                    self.block(body)?;
                     self.words.extend([JUMP, start, LABEL, end, CLOSE, 0]);
                 }
                 Step::Array(name, len, byte) => {
@@ -153,18 +133,7 @@ impl Program<'_> {
                     self.words.extend([WRITE_ELEMENT, self.arrays[name]]);
                 }
                 Step::Init(name, value) | Step::Assign(Expr::Var(name), value, false) => {
-                    if self.track_inputs && matches!(step, Step::Init(..)) {
-                        let args = self.arguments(value);
-                        if let Ok(positions) = &args {
-                            self.reset_inputs(name, positions);
-                            self.recording = Some(name.clone());
-                        }
-                        self.inputs.insert(name.clone(), args);
-                    } else if let Some(Ok(args)) = self.inputs.remove(name) {
-                        self.reset_inputs(name, &args);
-                    }
-                    self.expr(value, *at)?;
-                    self.recording = None;
+                    self.scalar(name, value, *at)?;
                     let next = self.slots.len() as u64;
                     let slot = *self.slots.entry(name.clone()).or_insert(next);
                     self.words.extend([STORE, slot]);
@@ -196,7 +165,7 @@ impl Program<'_> {
                     self.words.extend([LABEL, start]);
                     self.expr(cond, *at)?;
                     self.words.extend([IF_FALSE, end]);
-                    self.loop_body(body)?;
+                    self.block(body)?;
                     self.words.extend([JUMP, start, LABEL, end]);
                 }
                 Step::If(cond, yes, no) => {
@@ -204,10 +173,11 @@ impl Program<'_> {
                     let otherwise = self.words.len() as u64;
                     let end = otherwise + 1;
                     self.words.extend([IF_FALSE, otherwise]);
-                    let before = self.inputs.clone();
                     self.block(yes)?;
                     self.words.extend([JUMP, end, LABEL, otherwise]);
-                    self.alternative(before, no.as_ref())?;
+                    if let Some(no) = no {
+                        self.block(no)?;
+                    }
                     self.words.extend([LABEL, end]);
                 }
                 _ => return Err(self.unsupported("runtime statement", *at)),

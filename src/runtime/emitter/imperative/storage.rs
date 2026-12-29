@@ -48,36 +48,23 @@ impl Program<'_> {
         label
     }
 
-    pub(super) fn arguments(&self, expr: &Expr) -> Result<BTreeSet<u64>, String> {
-        match expr {
-            Expr::Var(name) => self
-                .inputs
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| Ok(BTreeSet::new())),
-            Expr::Arg(i, span) => match **i {
-                Expr::Number(n) => Ok(BTreeSet::from([n])),
-                _ => Err(format!(
-                    "direct: unsupported computed argument in slice at bytes {}..{}: {}",
-                    span.start,
-                    span.end,
-                    &self.source[span.clone()]
-                )),
-            },
-            Expr::Call(_, i, _)
-            | Expr::Index(_, i, _)
-            | Expr::BufferIndex(_, i)
-            | Expr::Offset(i, _) => self.arguments(i),
-            Expr::Binary(_, a, b) => {
-                let mut args = self.arguments(a)?;
-                args.extend(self.arguments(b)?);
-                Ok(args)
-            }
-            _ => Ok(BTreeSet::new()),
+    pub(super) fn scalar(&mut self, name: &str, value: &Expr, at: usize) -> Result<(), String> {
+        let Some(positions) = self.replay.scalars.get(name).cloned() else {
+            return self.expr(value, at);
+        };
+        self.reset_inputs("", &positions);
+        self.recording = Some(String::new());
+        self.expr(value, at)?;
+        self.recording = None;
+        for i in positions {
+            let field = format!("arg{i}");
+            self.load("", &field);
+            self.store(name, &field);
         }
+        Ok(())
     }
 
-    pub(super) fn reset_inputs(&mut self, name: &str, args: &BTreeSet<u64>) {
+    fn reset_inputs(&mut self, name: &str, args: &BTreeSet<u64>) {
         for i in args {
             self.words.extend([CONSTANT, 0]);
             self.store(name, &format!("arg{i}"));
@@ -93,7 +80,7 @@ impl Program<'_> {
 
     pub(super) fn record_scalar(&mut self, name: &str) {
         if self.recording.is_some()
-            && let Some(Ok(args)) = self.inputs.get(name).cloned()
+            && let Some(args) = self.replay.scalars.get(name).cloned()
         {
             for i in args {
                 self.load(name, &format!("arg{i}"));
@@ -156,13 +143,7 @@ impl Program<'_> {
     }
 
     pub(super) fn slice(&mut self, slice: &Slice, body: &Block) -> Result<(), String> {
-        let mut args = self.arguments(&slice.start)?;
-        args.extend(self.arguments(&slice.count)?);
-        if let Some((condition, other)) = &slice.choice {
-            args.extend(self.arguments(condition)?);
-            args.extend(self.arguments(&other.start)?);
-            args.extend(self.arguments(&other.count)?);
-        }
+        let args = self.replay.slices[&slice.at].clone()?;
         self.reset_inputs(&slice.name, &args);
         self.recording = Some(slice.name.clone());
         if let Some((condition, other)) = &slice.choice {
@@ -338,13 +319,12 @@ impl Program<'_> {
                 self.words.extend([IF_FALSE, refused, LABEL, empty]);
                 self.charge(name);
                 self.owners.push(name.clone());
-                let before = self.inputs.clone();
                 self.block(yes)?;
                 self.owners.pop();
                 self.release(name);
                 let end = self.branch(JUMP);
                 self.words.extend([LABEL, refused]);
-                self.alternative(before, Some(no))?;
+                self.block(no)?;
                 self.words.extend([LABEL, end]);
             }
             Storage::Move(name, source, fresh) => {
@@ -409,11 +389,10 @@ impl Program<'_> {
                     self.load(name, "need");
                     self.store(name, "len");
                 }
-                let before = self.inputs.clone();
                 self.block(yes)?;
                 let end = self.branch(JUMP);
                 self.words.extend([LABEL, refused]);
-                self.alternative(before, Some(no))?;
+                self.block(no)?;
                 self.words.extend([LABEL, end]);
             }
         }

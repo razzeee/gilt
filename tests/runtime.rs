@@ -762,6 +762,9 @@ fn direct_rejects_a_slice_derived_from_a_shared_parent() {
 fn direct_accepts_overwritten_computed_slice_inputs() {
     for update in [
         "n=1;",
+        "n=arg(2);",
+        "while i { n=arg(i); n=1; i=i-1; } n=1;",
+        "budget(1); buffer b[1,1] { append(b,1) { n=1; } else { n=2; } } else { return; }",
         "if arg(2) { n=1; } else { n=2; }",
         "if arg(2) { return; } else { n=1; }",
     ] {
@@ -770,6 +773,39 @@ fn direct_accepts_overwritten_computed_slice_inputs() {
                 slice s=a[0,n] {{ emit(s[0]); }} }}"
         );
         gilt::runtime::direct_runtime(&source).unwrap();
+    }
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn direct_slice_replay_uses_only_the_assigned_inputs_on_each_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = "program { bytes a[1]; let n=arg(1); let i=arg(2);
+        while i { n=arg(3); i=i-1; }
+        budget(1); buffer b[1,1] {
+            reserve(b,arg(4)) { n=n+1; } else { n=arg(5); }
+        } else { return; }
+        slice s=a[0,n] { emit(s[0]); }
+    }";
+    fs::write(tmp.path().join("app.gilt"), source).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(tmp.path())
+        .args(["runtime", "app.gilt", "--backend", "direct", "--out", "out"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    for (iterations, extra, expected) in [
+        ("0", "0", "count=3 arg(1)=2"),
+        ("2", "0", "count=4 arg(3)=3"),
+        ("2", "1", "count=5 arg(5)=5"),
+    ] {
+        let output = Command::new(tmp.path().join("out/program"))
+            .args(["2", iterations, "3", extra, "5"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.trim_end().ends_with(expected), "{error}");
     }
 }
 
@@ -793,6 +829,15 @@ fn direct_rejects_computed_slice_inputs_before_publication() {
     let before = fs::read(&program).unwrap();
     for body in [
         "slice s=a[0,arg(i)] { emit(s[0]); }",
+        "let n=arg(i); n=n; slice s=a[0,n] { emit(s[0]); }",
+        "let n=1; n=arg(i); slice s=a[0,n] { emit(s[0]); }",
+        "let n=1; let m=arg(i); n=1+(m*2); m=1; slice s=a[0,n] { emit(s[0]); }",
+        "let n=1; if i { n=2; } else { n=arg(i); } slice s=a[0,n] { emit(s[0]); }",
+        "let n=1; budget(1); buffer b[1,1] { append(b,1) { n=2; } else { n=arg(i); } }
+            else { return; } slice s=a[0,n] { emit(s[0]); }",
+        "let n=1; while i { n=arg(i); i=i-1; } slice s=a[0,n] { emit(s[0]); }",
+        "let n=1; let m=1; while i { slice s=a[0,n] { emit(s[0]); }
+            n=m; m=arg(i); i=i-1; }",
         "let n=arg(i); let count=n; slice s=a[0,count] { emit(s[0]); }",
         "let n=arg(i); if arg(2) { n=1; } slice s=a[0,n] { emit(s[0]); }",
         "let n=arg(i); if arg(2) { n=1; } else { slice s=a[0,n] { emit(s[0]); } }",
