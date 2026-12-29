@@ -9,6 +9,10 @@ import subprocess
 import installed_builds as builds
 
 
+INTEGER_REPLAY = ("invalid [unsupported-proof]: unsupported function: "
+                  "expected call-free Boolean expressions within replay limits")
+
+
 @dataclass(frozen=True)
 class Required(builds.Build):
     outcome: str
@@ -164,9 +168,10 @@ def failure(row, case, production):
         if output != "":
             return False
         if kind in ("multiple", "web"):
-            return row.get("exit") == 2 and error == "gilt: translation validation requires one native direct executable\n"
+            return (row.get("exit") == 2 and error == "gilt: invalid [unsupported-proof]: "
+                    "translation validation requires one native direct executable\n")
         if kind == "deadline":
-            return row.get("exit") == 2 and error == "gilt: translation validation timed out\n"
+            return row.get("exit") == 2 and error == "gilt: incomplete [proof-incomplete]: translation validation timed out\n"
         if kind == "unsupported":
             if row.get("exit") != 2 or not error.startswith("gilt: translation validation failed\n"):
                 return False
@@ -174,8 +179,8 @@ def failure(row, case, production):
             return (data["translation_validation"] == "unsupported" and data["inputs_checked"] == 0
                     and data["source_sha256"] == digest(case.files["identity.gilt"]))
         message = {"invalid": "invalid proof steps", "stale": "obligation mismatch: source_sha256",
-                   "expired": "certificate replay timed out", "truncated": "invalid or incomplete certificate",
-                   "integer": "unsupported function: expected call-free Boolean expressions within replay limits"}[kind]
+                   "expired": "incomplete [proof-incomplete]: certificate replay timed out",
+                   "truncated": "invalid or incomplete certificate", "integer": INTEGER_REPLAY}[kind]
         return row.get("exit") == 1 and error == "gilt obligation: "+message+"\n"
     if "gilt.json" in case.files:
         summary = json.loads(output)

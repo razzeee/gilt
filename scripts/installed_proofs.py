@@ -5,6 +5,7 @@ import json
 import installed_builds
 
 
+MISSING_Z3 = "missing Z3 executable; set GILT_Z3 or install z3"
 SOURCE = ("fn caller(x:u8)->u8 ensures result==x; {pick(x)}\n"
           "fn pick(x:u8)->u8 ensures result==x; {x}\n"
           "fn other(x:u8)->u8 ensures result==x; {x}\n")
@@ -176,8 +177,8 @@ def cases(Step):
              {"bad.gilt": "fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }"}, 1,
              stderr="gilt: bad.gilt: failed test: wrong at bytes 35..45: keep(1)==0\n",
              unchanged=True, reference=(1, lambda text: "error[test-failed]: test `wrong` failed" in text, "")),
-        Step("baseline main.gilt --out base.json", FILES, 1, env={"GILT_Z3": "./missing-z3"},
-             stderr="gilt: missing Z3 executable\n", unchanged=True,
+        Step("baseline main.gilt --out base.json", FILES, 2, env={"GILT_Z3": "./missing-z3"},
+             stderr=f"gilt: incomplete [missing-dependency]: {MISSING_Z3}\n", unchanged=True,
              reference=(1, lambda text: "error[solver]: cannot start Z3 `./missing-z3`" in text, "")),
         Step("baseline main.gilt --out base.json", FILES, written={"base.json": CONTRACT},
              reference=(0, lambda text: all(name + ": verified" in text for name in NAMES)

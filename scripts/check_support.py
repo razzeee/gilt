@@ -9,6 +9,8 @@ import sys
 import tempfile
 
 from compare_installed import CHECKS, TARGETS as PINNED_TARGETS, observe
+from installed_gates import INTEGER_REPLAY
+from installed_workflows import BUILD_USAGE, unsupported
 
 
 TARGETS = (*PINNED_TARGETS, "native sharedlib llvm")
@@ -167,9 +169,9 @@ def type_rejection(compiler, status, scalar, error):
         return (status == 1 and error.get("code") == "unsupported"
                 and error["message"] == "symbolic verification supports string lengths and bounds, "
                 "but not string content comparisons")
-    return (status == 2 and "code" not in error
-            and error["message"] == "unsupported string content reasoning"
-            and error["expression"] == expression)
+    return (status == 2 and error.get("code") == "unsupported-proof"
+            and error.get("message") == "unsupported string content reasoning; use string lengths or bounds"
+            and error.get("expression") == expression)
 
 
 def source_cases(compiler, tool):
@@ -200,7 +202,8 @@ def source_cases(compiler, tool):
                 row["matches"] = result.returncode == 0 and report["status"] == "passed"
                 row["source_proof"] = report["status"]
             else:
-                row["matches"] = report["status"] == "failed" and bool(report.get("diagnostics")) and type_rejection(
+                status = "failed" if compiler == "production" else "invalid"
+                row["matches"] = report["status"] == status and bool(report.get("diagnostics")) and type_rejection(
                     compiler, result.returncode, scalar, report["diagnostics"][0])
             yield row
     if compiler == "production":
@@ -271,10 +274,11 @@ def driver_replay(tool, producer):
             row = case("installed", command, scalar, "published" if scalar == "bool" else "rejected",
                        target="native", exit=result.returncode, stdout=result.stdout, stderr=result.stderr)
             if scalar == "u8":
-                reason = "gilt obligation: unsupported function: expected call-free Boolean expressions within replay limits"
+                reason = "gilt obligation: " + INTEGER_REPLAY
                 unchanged = before == snapshot(root)
                 row.update(unchanged=unchanged, reason=reason,
-                           matches=unchanged and result.returncode == 1 and result.stderr.strip() == reason)
+                           matches=unchanged and result.returncode == 1 and not result.stdout
+                           and result.stderr == reason + "\n")
                 if row["matches"]:
                     row["certificate_replay"] = "failed"
             elif result.returncode == 0:
@@ -294,7 +298,7 @@ def driver_replay(tool, producer):
 
 
 def rejected(compiler, tool, flags, reason, scalar="u8", guarded=False, out="candidate",
-             runtime=False):
+             runtime=False, capability=None):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         if runtime:
@@ -310,6 +314,8 @@ def rejected(compiler, tool, flags, reason, scalar="u8", guarded=False, out="can
         result = run(root, tool, *command.split())
         unchanged = before == snapshot(root)
         matches = scalar != "u16" and result.returncode == 2 and reason in result.stderr
+        if capability:
+            matches &= result.stdout == "" and result.stderr == unsupported(capability, reason + "\n")
         if guarded:
             matches &= "targets: web,wasm" in result.stderr
         proof = "unreported" if guarded else "not-run"
@@ -511,8 +517,9 @@ def matrix(compiler, tool, producer=None):
     for route, status in routes.items():
         if status == "unsupported":
             target, emit = route.split()
-            yield rejected(compiler, tool, f"--target {target} --emit {emit}",
-                           MODULE_ERROR if compiler == "installed" else f"unsupported target {target} with --emit {emit}")
+            reason = MODULE_ERROR if compiler == "installed" else f"unsupported target {target} with --emit {emit}"
+            yield rejected(compiler, tool, f"--target {target} --emit {emit}", reason,
+                           capability="emit" if compiler == "installed" else None)
         elif status == "missing":
             yield case(compiler, "build --list-targets", "u8", "published",
                        route=route, target=route.split()[0], error="missing tools",
@@ -521,9 +528,8 @@ def matrix(compiler, tool, producer=None):
             yield from publish(compiler, tool, route)
     for route in ALL:
         if compiler == "installed" and route not in INSTALLED_ALL:
-            emit = route.split()[-1]
             yield rejected(compiler, tool, f"--target {route}",
-                           "[--emit exe|object|module]")
+                           BUILD_USAGE.removeprefix("gilt: ").rstrip(), capability="emit")
         else:
             yield from publish(compiler, tool, route)
     for backend in ("c", "direct"):
@@ -534,7 +540,7 @@ def matrix(compiler, tool, producer=None):
         else:
             yield rejected(compiler, tool, f"--emit {emit}",
                            "expected runtime SOURCE [--verify [--baseline FILE]] "
-                           "[--backend c|direct] [--out OUTPUT]", runtime=True)
+                           "[--backend c|direct] [--out OUTPUT]", runtime=True, capability="emit")
     mixed = "--target web --target wasm"
     if compiler == "production":
         for scalar in ("u16", "u32", "u64", "i8", "i16", "i32", "i64"):
@@ -552,9 +558,9 @@ def matrix(compiler, tool, producer=None):
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
         conflict = "build output must be a new directory"
     else:
-        yield rejected(compiler, tool, mixed + " --backend c", MODULE_ERROR)
+        yield rejected(compiler, tool, mixed + " --backend c", MODULE_ERROR, capability="backend")
         yield rejected(compiler, tool, "--target native --require-translation-validation",
-                       "translation validation requires one native direct executable")
+                       "translation validation requires one native direct executable", capability="proof")
         yield from driver_replay(tool, producer)
         conflict = "cannot publish build to a new directory"
     yield rejected(compiler, tool, mixed, conflict, out="release")
