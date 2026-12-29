@@ -14,9 +14,9 @@ fn operator_binding_respects_dialect_and_associativity() {
 }
 
 const SCANNER: &str = concat!(
-    include_str!("../bootstrap/lexer.proof"),
+    include_str!("../bootstrap/lexer.gilt"),
     "\n",
-    include_str!("../bootstrap/identifier.proof")
+    include_str!("../bootstrap/identifier.gilt")
 );
 
 #[test]
@@ -99,7 +99,7 @@ fn four_steps_are_necessary_and_sufficient() {
             ensures result <= 2 || whitespace(c);
             ensures result <= 3 || whitespace(d);
             ensures !(result < len && whitespace(if result == 0 {{ a }} else {{ if result == 1 {{ b }} else {{ if result == 2 {{ c }} else {{ d }} }} }}));
-            {{ {body} }}", include_str!("../bootstrap/lexer.proof"))
+            {{ {body} }}", include_str!("../bootstrap/lexer.gilt"))
     };
     for steps in [0, 3, 4] {
         let source = window(steps);
@@ -248,7 +248,7 @@ fn punctuation_rejects_dialect_leaks() {
 fn native_lexer_rules_match_rust_for_every_byte() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("lexer");
-    let report = native::validate(include_str!("../bootstrap/lexer.proof"), &out, None).unwrap();
+    let report = native::validate(include_str!("../bootstrap/lexer.gilt"), &out, None).unwrap();
     assert_eq!(report.admitted_cases, 4 * 256);
     let output = std::fs::read_to_string(out.join("actual.txt")).unwrap();
     let mut values = output.lines();

@@ -1,0 +1,94 @@
+import unittest
+from dataclasses import replace
+
+from release_policy import Candidate, Policy, Review, Result, Tag, Workflow
+
+
+class ReleasePolicy(unittest.TestCase):
+    def setUp(self):
+        self.build = Workflow("test-owner", "test-owner/gilt", ".github/workflows/test.yml")
+        self.policy = Policy(frozenset({"reviewer"}), frozenset({"maintainer"}), self.build)
+        self.candidate = Candidate("2026.12.0-alpha.1", "a" * 40, "x86_64-unknown-linux-gnu",
+                                   "1" * 64, "2" * 64, "3" * 64, "4" * 64)
+        self.review = Review("reviewer", "approved", "4" * 64)
+        self.checks = {name: Result(name, self.candidate, self.build, "passed")
+                       for name in ("inventory", "matching_source")}
+
+    def test_review_allows_verification_transfer_only(self):
+        self.policy.require_distribution(self.candidate, self.review, self.checks)
+        with self.assertRaisesRegex(ValueError, "self_hosted"):
+            self.policy.require_publication(self.candidate, self.review, self.checks, None)
+        with self.assertRaisesRegex(ValueError, "review"):
+            self.policy.require_distribution(self.candidate, None, self.checks)
+
+    def test_inventory_result_cannot_stand_in_for_matching_source(self):
+        self.checks["matching_source"] = self.checks["inventory"]
+        with self.assertRaisesRegex(ValueError, "matching_source"):
+            self.policy.require_distribution(self.candidate, self.review, self.checks)
+
+    def test_candidate_metadata_cannot_supply_review(self):
+        claimed = dict(vars(self.review), authenticated=True)
+        with self.assertRaisesRegex(ValueError, "review"):
+            self.policy.require_distribution(self.candidate, claimed, self.checks)
+
+    def test_missing_bindings_cannot_match_each_other(self):
+        for field in ("revision", "archive_sha256", "source_sha256", "manifest_sha256",
+                      "inventory_sha256", "version", "target"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                replace(self.candidate, **{field: ""})
+        with self.assertRaises(ValueError):
+            replace(self.build, publisher="")
+        with self.assertRaises(ValueError):
+            replace(self.policy, reviewers="reviewer")
+        with self.assertRaises(ValueError):
+            replace(self.policy, tag_creators=frozenset({""}))
+
+    def qualified(self):
+        names = ("self_hosted", "rust_reference", "compatibility", "performance",
+                 "clean_rebuild", "independent_rebuild", "native_host", "upgrade")
+        return self.checks | {name: Result(name, self.candidate, self.build, "passed")
+                              for name in names}
+
+    def test_require_every_check_for_the_same_bytes(self):
+        require = self.policy.require_qualification
+        checks = self.qualified()
+        require(self.candidate, self.review, checks)
+        for name, result in checks.items():
+            missing = checks.copy()
+            del missing[name]
+            for bad in (missing, checks | {name: replace(result, status="skipped")},
+                        checks | {name: replace(result, status="failed")}):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                    require(self.candidate, self.review, bad)
+        for field, value in (("archive_sha256", "5" * 64), ("source_sha256", "6" * 64),
+                             ("manifest_sha256", "7" * 64), ("revision", "b" * 40),
+                             ("target", "other"), ("version", "2026.12.0-alpha.2")):
+            stale = replace(self.candidate, **{field: value})
+            bad = replace(checks["rust_reference"], candidate=stale)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "rust_reference"):
+                require(self.candidate, self.review, checks | {"rust_reference": bad})
+
+    def test_tag_and_provenance_cannot_replace_review(self):
+        require = self.policy.require_publication
+        tag = Tag("test-owner/gilt", "v2026.12.0-alpha.1", "a" * 40, "maintainer", True, True)
+        provenance = Result("provenance", self.candidate, self.build, "passed")
+        checks = self.qualified() | {"provenance": provenance}
+        require(self.candidate, self.review, checks, tag)
+        for review in (None, replace(self.review, reviewer="maintainer"),
+                       replace(self.review, decision="pending"),
+                       replace(self.review, inventory_sha256="9" * 64)):
+            with self.assertRaisesRegex(ValueError, "review"):
+                require(self.candidate, review, checks, tag)
+        for bad in (None, replace(tag, creator="reviewer"), replace(tag, protected=False),
+                    replace(tag, on_main=False), replace(tag, repository="other/gilt"),
+                    replace(tag, name="v2026.12.0"), replace(tag, revision="b" * 40)):
+            with self.assertRaisesRegex(ValueError, "tag"):
+                require(self.candidate, self.review, checks, bad)
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            require(self.candidate, self.review, self.qualified(), tag)
+        for workflow in (replace(self.build, publisher="other"),
+                         replace(self.build, repository="other/gilt"),
+                         replace(self.build, path=".github/workflows/other.yml")):
+            with self.assertRaisesRegex(ValueError, "provenance"):
+                require(self.candidate, self.review,
+                        checks | {"provenance": replace(provenance, workflow=workflow)}, tag)

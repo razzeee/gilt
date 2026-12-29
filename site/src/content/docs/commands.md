@@ -17,6 +17,34 @@ The nearest `gilt.json` up to the Git root defines the project.
 | `gilt doc` | Prints module and function documentation. |
 | `gilt skills` | Prints the agent guide bundled with this compiler. |
 
+## Check source paths
+
+Use `.gilt` for every source. To see how gilt handles an old filename,
+run these commands in a new directory:
+
+```sh
+gilt init demo
+cd demo
+echo 'fn broken(x: u8) -> u8 ensures result == x; { 0 }' > src/broken.proof
+gilt check src/broken.proof
+gilt check --jsonl
+```
+
+Both checks exit with a nonzero status, identify `src/broken.proof` and
+tell you to rename it to `.gilt`. Project discovery stops before reporting
+any results for `src/main.gilt`. The same error applies if the old file
+is the only source.
+
+```sh
+mv src/broken.proof src/broken.gilt
+gilt check
+gilt check src/broken.gilt
+```
+
+The project type check passes. The file check finds a contract violation:
+for `x = 1`, the function returns `0`. If `gilt.json` names the file
+directly, update its path. Keep the `verify.proof` policy unchanged.
+
 ## Format integer types
 
 Save `fn echo(byte: uint8) -> byte { byte }` as `echo.gilt`. Run
@@ -98,8 +126,8 @@ Passing a source subdirectory restricts the selection to that directory.
 
 To keep the enumeration that `gilt check src/main.gilt` performs by
 default, switch to `gilt exhaustive src/main.gilt`. The last command
-applies that check to each project source. Both operations accept `.proof`
-files. Neither runs examples or compares against a reviewed baseline.
+applies that check to each project source. Neither operation runs examples
+or compares against a reviewed baseline.
 
 `exhaustive` checks each function under its declared preconditions.
 The limit is 65,536 possible inputs per function before preconditions
@@ -688,8 +716,8 @@ executables, use `--backend direct` or `--backend llvm` with
 
 ## Verify an edit in Neovim
 
-Start `gilt lsp` over standard input and output for `.gilt` and legacy
-`.proof` files. Opening or editing a file checks syntax and types. Only
+Start `gilt lsp` over standard input and output for `.gilt` files.
+Opening or editing a file checks syntax and types. Only
 an explicit `gilt/verify` request starts a proof. If your client only
 supports standard LSP requests, save the file and run `gilt verify` in
 the project or `gilt prove FILE` for a standalone source.
@@ -759,8 +787,8 @@ bindings. In `fn size(byte: uint8) -> u8 { byte }`, hover over `uint8` to
 see `u8` and its range of 0 through 255. Go to definition on the final
 `byte` to find the parameter.
 
-Try `fn echo(float64: float64) -> float64 { float64 }` in a `.gilt` or
-`.proof` file. Hover over the type after the colon to see `float64: f64`
+Try `fn echo(float64: float64) -> float64 { float64 }` in a `.gilt` file.
+Hover over the type after the colon to see `float64: f64`
 and IEEE 754 binary64. `gilt fmt` shortens both type annotations to `f64`
 and keeps the parameter name. Replace all four occurrences with `string`.
 Hover now describes immutable Unicode text. Editors with semantic
@@ -1014,7 +1042,7 @@ On GNU/Linux x86-64, rebuild without a C compiler:
 
 ```sh
 first/gilt-driver rebuild next --backend direct
-next/gilt-driver samples examples/transfer.proof
+next/gilt-driver samples examples/transfer.gilt
 ```
 
 The direct route needs Z3. Omit `--backend direct` to use GCC and GNU sed
@@ -1114,15 +1142,15 @@ To try an edition 1 project, use a new directory:
 
 ```sh
 mkdir -p demo/src
-cp examples/transfer.proof demo/src/
+cp examples/transfer.gilt demo/src/
 printf '%s\n' '{"edition":1,"sources":["src"],"verify":{"contracts":"contracts.json","proof":"required"}}' > demo/gilt.json
 (cd demo/src && ../../second/gilt-driver check --jsonl)
-second/gilt-driver check demo/src/transfer.proof --edition 1
+second/gilt-driver check demo/src/transfer.gilt --edition 1
 ```
 
 `check` searches for the nearest `gilt.json` up to and including the
 directory containing `.git`. A directory argument selects listed sources
-under that directory. Each `.gilt` or `.proof` file gets its own `types`
+under that directory. Each `.gilt` file gets its own `types`
 result. Files cannot call functions in other files. Check the final JSONL
 summary for exit 0. Exit 1 means a check failed, 2 means an invalid command
 or project, and 3 means the run was incomplete.
@@ -1175,7 +1203,7 @@ Run named tests without Node or Z3:
 ```sh
 second/gilt-driver test demo --list
 second/gilt-driver test demo --filter transfer --json
-second/gilt-driver test demo --exact src/transfer.proof::permitted_transfer --jsonl
+second/gilt-driver test demo --exact src/transfer.gilt::permitted_transfer --jsonl
 ```
 
 `--filter` matches a substring of the project-relative `path::name`.
@@ -1199,7 +1227,7 @@ To verify the demo with Z3, put the reviewed transfer snapshot under
 its project-relative source name:
 
 ```sh
-{ printf '{"src/transfer.proof":'; cat examples/transfer.contracts.json; printf '}\n'; } > demo/contracts.json
+{ printf '{"src/transfer.gilt":'; cat examples/transfer.contracts.json; printf '}\n'; } > demo/contracts.json
 second/gilt-driver verify demo --jsonl
 ```
 
@@ -1219,7 +1247,7 @@ Only `--trusted-ref` requires Git.
 On Linux x86-64, build the reviewed demo with the installed stage:
 
 ```sh
-(cd demo && ../second/gilt-driver build --source src/transfer.proof --backend direct --out app --json)
+(cd demo && ../second/gilt-driver build --source src/transfer.gilt --backend direct --out app --json)
 printf '0 100 20 30 1\n' | demo/app/program
 ```
 
@@ -1231,7 +1259,7 @@ Add `--trusted-ref REF` to pin those inputs. For a single file outside
 this workflow, use `build SOURCE --baseline FILE`.
 
 In `app/build.json`, look under `verification.results` for the `source`
-and `scope` rows. Their IDs should be `src/transfer.proof` and `project`.
+and `scope` rows. Their IDs should be `src/transfer.gilt` and `project`.
 `baseline_sha256` covers the entire contract map. `project_inputs` lists
 the path and SHA-256 digest of every verified source, the manifest, the
 contract map and the trusted example files. If verification fails,
@@ -1248,7 +1276,7 @@ Standalone `prove` inlines calls by default. To check that callers rely
 only on published contracts, run:
 
 ```sh
-second/gilt-driver prove examples/transfer.proof --modular \
+second/gilt-driver prove examples/transfer.gilt --modular \
   --baseline examples/transfer.contracts.json --json
 ```
 
@@ -1276,7 +1304,7 @@ proof obligations and `cache_hits` counts the answers it reused.
 To see an inline counterexample, run:
 
 ```sh
-second/gilt-driver prove examples/broken.proof --json
+second/gilt-driver prove examples/broken.gilt --json
 ```
 
 The command exits with status 2. The diagnostic identifies `increment`
@@ -1289,7 +1317,7 @@ excluded. On success, `prove --json` reports the solver check count and
 even when a missing tool or invalid option leaves stdout empty.
 
 ```sh
-second/gilt-driver build examples/recovery.proof --baseline examples/recovery.contracts.json \
+second/gilt-driver build examples/recovery.gilt --baseline examples/recovery.contracts.json \
   --target all --emit module --out modules
 ```
 
@@ -1327,7 +1355,7 @@ repository, choose a new output directory and run:
 
 ```sh
 gilt build --list-targets
-gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --emit exe --out transfer-app
 printf '1 42 0 7 1\n' | transfer-app/program
 ```
@@ -1346,7 +1374,7 @@ use `--target native --target web` and omit `--emit`. You can also
 select two modules:
 
 ```sh
-gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --target web --target wasm --out transfer-modules
 ```
 
@@ -1621,7 +1649,7 @@ contracts and select each function by its zero-based position in the file:
 
 ```sh
 for backend in c llvm; do
-  gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+  gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
     --backend "$backend" --out "transfer-$backend" || exit 1
   printf '1 18446744073709551615 0 1 1\n2 18446744073709551615 0 1 1\n' |
     "transfer-$backend/program"
@@ -1799,9 +1827,9 @@ needs Z3 and `sha256sum` on the system search path.
 It needs no Rust, Cargo, Python, Node or external native build tools.
 
 ```sh
-second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json
-second/gilt-driver samples examples/transfer.proof
-second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json \
+second/gilt-driver prove examples/transfer.gilt --baseline examples/transfer.contracts.json
+second/gilt-driver samples examples/transfer.gilt
+second/gilt-driver build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --backend direct --out direct-transfer
 printf '0 100 20 30 1\n1 100 20 30 1\n2 100 20 30 1\n3 100 20 30 1\n' | direct-transfer/program
 ```
@@ -1819,8 +1847,8 @@ To prove the file, put `z3` on `PATH` or set `GILT_Z3`
 to its executable, then run:
 
 ```sh
-second/gilt-driver prove examples/transfer.proof --baseline examples/transfer.contracts.json --json
-second/gilt-driver prove examples/broken.proof --json
+second/gilt-driver prove examples/transfer.gilt --baseline examples/transfer.contracts.json --json
+second/gilt-driver prove examples/broken.gilt --json
 ```
 
 The first command checks the reviewed contracts and reports 15 solver
@@ -1839,7 +1867,7 @@ proof queries and model requests. `solver_checks` on success also counts
 named examples. The first command checks four functions and seven examples.
 
 For a new contract review, run `second/gilt-driver baseline
-examples/transfer.proof --out proposed.json`. The driver proves the
+examples/transfer.gilt --out proposed.json`. The driver proves the
 source and checks the examples before creating the file. A failed or
 incomplete proof leaves the path unused. Review the proposed contracts
 before accepting them and keep the accepted file fixed during repairs.
@@ -1847,7 +1875,7 @@ before accepting them and keep the accepted file fixed during repairs.
 To build and run a native C executable:
 
 ```sh
-second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --out app --json
+second/gilt-driver build examples/transfer.gilt --baseline examples/transfer.contracts.json --out app --json
 printf '0 10 0 10 1\n0 10 0 11 1\n' | app/program
 ```
 
@@ -1861,7 +1889,7 @@ To publish the native executable and JavaScript module together, put `node`
 on `PATH` and repeat `--target`:
 
 ```sh
-second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target native --target web --out release --json
+second/gilt-driver build examples/transfer.gilt --baseline examples/transfer.contracts.json --target native --target web --out release --json
 ```
 
 The driver checks both outputs before it creates `release`. If either check
@@ -1878,7 +1906,7 @@ To publish a JavaScript module with the installed driver, put `node` on
 `PATH` and choose a new output directory:
 
 ```sh
-second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target web --out web-app --json
+second/gilt-driver build examples/transfer.gilt --baseline examples/transfer.contracts.json --target web --out web-app --json
 node --input-type=module <<'JS'
 import {can_transfer} from './web-app/program.mjs';
 console.log(can_transfer(10n, 0n, 10n, true));
@@ -1924,7 +1952,7 @@ module before publishing `program.wasm` and `build.json`. Validation
 does not run the module. Check the exports in a separate host:
 
 ```sh
-second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target wasm --out wasm-app --json
+second/gilt-driver build examples/transfer.gilt --baseline examples/transfer.contracts.json --target wasm --out wasm-app --json
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -1942,14 +1970,14 @@ On Linux x86-64, use `--backend direct` to build without a C compiler or
 linker. The driver still needs Z3 and the system `sha256sum`.
 
 ```sh
-second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --backend direct --out direct-app --json
+second/gilt-driver build examples/transfer.gilt --baseline examples/transfer.contracts.json --backend direct --out direct-app --json
 printf '0 10 0 10 1\n0 10 0 11 1\n' | direct-app/program
 ```
 
 The program prints `1` and `0`. The directory contains `program` and
 `build.json`. Check the artifact's `backend` for `direct` and `abi` for
 `x86_64-linux`. Startup checks that the program accepts empty input.
-Run `second/gilt-driver samples examples/transfer.proof` separately to
+Run `second/gilt-driver samples examples/transfer.gilt` separately to
 check the named examples. If direct compilation fails, the driver stops
 without trying the C compiler.
 
@@ -1970,11 +1998,11 @@ runs replay in the current installation. In a failed JSON build report,
 inspect `source_proof.diagnostics` for proof errors and `replay.error`
 for certificate errors.
 
-To format a single `.gilt` or `.proof` file without a shell, run:
+To format a single `.gilt` file without a shell, run:
 
 ```sh
-second/gilt-driver fmt examples/transfer.proof
-second/gilt-driver fmt examples/transfer.proof --check
+second/gilt-driver fmt examples/transfer.gilt
+second/gilt-driver fmt examples/transfer.gilt --check
 ```
 
 The second command leaves the file untouched. It exits silently with status
@@ -1991,7 +2019,7 @@ second/gilt-driver check demo/src/main.gilt --edition 1
 ```
 
 The project check finds the nearest `gilt.json` up to the repository
-boundary. It checks `.gilt` and `.proof` files in the manifest's source
+boundary. It checks `.gilt` files in the manifest's source
 paths. Expect a result for `src/main.gilt` and a final summary with exit 0.
 The last command checks only the selected file. Both checks cover types
 without running examples or enumerating inputs. For JSON output, run
@@ -2843,8 +2871,7 @@ example. The compiler and editor highlight `left`. The message gives
 the byte offsets of the borrow and the later read. Move the write just
 after the read to end the conflict.
 
-The same commands accept a copy named `packet.proof`. The Cargo compiler
-rejects `budget` with `--verify` on both backends. The installed
+The Cargo compiler rejects `budget` with `--verify` on both backends. The installed
 standalone compiler rejects `budget` on both backends. Its runtime accepts
 fixed `u64` arrays and has no byte slices or source proofs.
 

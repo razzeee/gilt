@@ -20,7 +20,7 @@ reviewed expectations and fresh runs.
 
 ### Compare the release inventory
 
-Run these commands in a clean checkout before collecting new results:
+Run these commands in a clean checkout with the historical production inputs:
 
 ```sh
 python3 scripts/release_inventory.py > release-inventory.json
@@ -29,11 +29,19 @@ python3 scripts/release_inventory.py --check release-inventory.json
 
 The inventory records the checkout commit and compares the production
 source files, build inputs, bundled skill and language reference with
-`0ac474e2e887d0a514b9ea6674cb14601cf0856d`. Only the bundled skill
-changed among these inputs since `6f6d379d`. A scripts-only commit can
-reuse the same source identity. Generate a new inventory for that commit.
+`00c98953767549dbf133ae5fb34121e8273cddfd`. The only change to these
+inputs since `0ac474e2` was the switch to `GPL-3.0-only` in `Cargo.toml`.
+The release expectations stayed the same. A scripts-only commit can reuse
+the same source identity. Generate a new inventory for that commit.
 The check rejects a report from another checkout revision or a change
 to the production inputs.
+
+The current trial adds `VERSION` and changes the Cargo metadata and build
+script. The historical inventory rejects these inputs. Trial comparisons
+record the checkout revision, compiler version and a digest of the protected
+inputs including `VERSION`. They require clean inputs and matching committed
+versions in `VERSION`, `Cargo.toml` and `Cargo.lock`. This identifies the
+trial without extending the historical review to it.
 
 Each command, target and rejection has an unchanged, revised, new or
 superseded expectation. Superseded rows point to their replacements.
@@ -108,6 +116,20 @@ The check uses fixed identity contracts and records the stage digests,
 build manifests and output streams. Exit 0 requires both native and web
 callers to return all 256 bytes on both stages. The runner must establish
 which backend built each stage. This report grants no promotion credit.
+
+### Check project creation
+
+```sh
+python3 scripts/release_init.py --c "$C_STAGE/gilt-driver" \
+  --direct "$DIRECT_STAGE/gilt-driver" > release-init.json
+```
+
+The six `init` forms cover the default edition and `--edition 1` with
+human, JSON and JSONL output. Each runs in the current directory and with
+an explicit path. Exit 0 requires both stages to create the expected
+project and reject an existing `gilt.json` without changing it. The runner
+must establish which backend built each stage. The report leaves the
+promotion decision unchanged.
 
 ### Remaining evidence
 

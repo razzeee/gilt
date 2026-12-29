@@ -669,32 +669,31 @@ fn json_validates_before_finishing_and_preserves_tokens() {
 #[test]
 #[ignore = "requires Z3 and GCC"]
 fn owner_writes_after_the_last_slice_read_produce_the_new_bytes() {
-    for file in ["app.gilt", "app.proof"] {
-        for mode in ["shared ", ""] {
-            let source = format!(
-                "program {{ bytes b[1]; b[0] = 65;
+    let file = "app.gilt";
+    for mode in ["shared ", ""] {
+        let source = format!(
+            "program {{ bytes b[1]; b[0] = 65;
                     slice {mode}header = b[0,1] {{
                         emit(header[0]);
                         b[0] = 66;
                         emit(b[0]);
                     }}
                 }}"
-            );
-            for verify in [false, true] {
-                let tmp = tempfile::tempdir().unwrap();
-                fs::write(tmp.path().join(file), &source).unwrap();
-                let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
-                    .current_dir(tmp.path())
-                    .args(["runtime", file])
-                    .args(verify.then_some("--verify"))
-                    .args(["--out", "out"])
-                    .output()
-                    .unwrap();
-                assert!(build.status.success(), "{build:?}");
-                let output = execute(&tmp, b"", "");
-                assert!(output.status.success(), "{output:?}");
-                assert_eq!(output.stdout, b"AB");
-            }
+        );
+        for verify in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            fs::write(tmp.path().join(file), &source).unwrap();
+            let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+                .current_dir(tmp.path())
+                .args(["runtime", file])
+                .args(verify.then_some("--verify"))
+                .args(["--out", "out"])
+                .output()
+                .unwrap();
+            assert!(build.status.success(), "{build:?}");
+            let output = execute(&tmp, b"", "");
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, b"AB");
         }
     }
 }

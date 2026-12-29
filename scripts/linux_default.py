@@ -271,6 +271,8 @@ def main():
     parser.add_argument("--archive-sha256", help="verified release archive digest")
     parser.add_argument("--record-sha256", help="independently trusted digest of results.json")
     args = parser.parse_args()
+    if args.sha256 != comparison.PRODUCTION_SHA256:
+        parser.error("production SHA-256 mismatch")
     for digest in (args.sha256, args.archive_sha256, args.record_sha256):
         if digest is not None and not valid_digest(digest):
             parser.error("expected a SHA-256 digest")

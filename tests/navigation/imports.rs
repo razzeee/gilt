@@ -2,6 +2,203 @@ use super::{json, request};
 use std::fs;
 
 #[test]
+fn legacy_module_blocks_local_navigation_and_verification_until_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = format!("file://{}/b.gilt", root.display());
+    let manifest = format!("file://{}/modules.json", root.display());
+    let modules = r#"[{"file":"a.proof"},{"file":"b.gilt","imports":[0]}]"#;
+    fs::write(root.join("modules.json"), modules).unwrap();
+    fs::write(root.join("a.gilt"), "fn f()->bool{true}").unwrap();
+    let messages = super::responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn g()->bool{f()}"}}}),
+        json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
+        json!({"id":2,"method":"gilt/verify","params":{"textDocument":{"uri":uri,"version":1}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":manifest,"version":1,"text":modules.replace("a.proof","a.gilt")}}}),
+        json!({"id":3,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":13}}}),
+    ]);
+    super::assert_rename(
+        &messages[0]["params"]["diagnostics"][0]["message"],
+        "a.proof",
+    );
+    super::assert_rename(&messages[1]["error"]["message"], "a.proof");
+    assert_eq!(messages[2]["result"]["status"], "blocked");
+    super::assert_rename(
+        &messages[2]["result"]["diagnostics"][0]["message"],
+        "a.proof",
+    );
+    assert_eq!(messages[3]["params"]["diagnostics"], json!([]));
+    assert_eq!(
+        messages[4]["result"]["uri"],
+        format!("file://{}/a.gilt", root.display())
+    );
+}
+
+#[test]
+fn forward_imports_leave_local_editor_requests_and_runtime_diagnostics_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("modules.json"),
+        r#"[{"file":"a.gilt","imports":[1]},{"file":"b.gilt"}]"#,
+    )
+    .unwrap();
+    let uri = format!("file://{}/a.gilt", root.display());
+    let runtime = "program { print(\"ok\"); ☃ }";
+    let messages = super::responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn f()->bool{true}"}}}),
+        json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
+        json!({"id":2,"method":"textDocument/formatting","params":{"textDocument":{"uri":uri}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":runtime}]}}),
+    ]);
+    assert_eq!(messages[0]["params"]["diagnostics"], json!([]));
+    assert_eq!(messages[1]["result"][0]["name"], "f");
+    assert!(messages[2]["result"][0]["newText"].is_string());
+    assert_eq!(
+        messages[3]["params"]["diagnostics"][0]["data"],
+        json!(gilt::runtime::emit(runtime).unwrap_err())
+    );
+}
+
+#[test]
+fn watched_manifest_changes_publish_and_clear_legacy_path_diagnostics() {
+    use std::io::{self, BufReader, Cursor, Read};
+
+    struct Messages<I> {
+        pending: I,
+        current: Cursor<Vec<u8>>,
+    }
+
+    impl<I: Iterator<Item = super::Value>> Read for Messages<I> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.current.position() == self.current.get_ref().len() as u64 {
+                let Some(message) = self.pending.next() else {
+                    return Ok(0);
+                };
+                let body = message.to_string();
+                self.current = Cursor::new(
+                    format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes(),
+                );
+            }
+            self.current.read(buf)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = format!("file://{}/b.gilt", root.display());
+    let manifest = root.join("modules.json");
+    let project = root.join("gilt.json");
+    let valid = r#"[{"file":"a.gilt"},{"file":"b.gilt"}]"#;
+    let legacy = r#"[{"file":"a.proof"},{"file":"b.gilt"}]"#;
+    fs::write(&manifest, valid).unwrap();
+    let open = json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn g()->bool{true}"}}});
+    let changes = [
+        (&manifest, 2, Some(legacy)),
+        (&project, 1, Some(r#"{"edition":1,"sources":["src"]}"#)),
+        (&project, 3, None),
+        (&manifest, 2, Some(valid)),
+    ].into_iter().map(|(path, kind, contents)| {
+        match contents {
+            Some(text) => fs::write(path, text).unwrap(),
+            None => fs::remove_file(path).unwrap(),
+        }
+        json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":format!("file://{}",path.display()),"type":kind}]}})
+    });
+    let replies = super::serve(BufReader::new(Messages {
+        pending: std::iter::once(open).chain(changes),
+        current: Cursor::default(),
+    }));
+    assert_eq!(replies.len(), 5);
+    for reply in &replies {
+        assert_eq!(reply["method"], "textDocument/publishDiagnostics");
+        assert_eq!(reply["params"]["uri"], uri);
+        assert_eq!(reply["params"]["version"], 1);
+    }
+    for i in [0, 2, 4] {
+        assert_eq!(replies[i]["params"]["diagnostics"], json!([]));
+    }
+    for i in [1, 3] {
+        super::assert_rename(
+            &replies[i]["params"]["diagnostics"][0]["message"],
+            "a.proof",
+        );
+    }
+}
+
+#[test]
+fn duplicate_provider_uris_block_verification_without_hiding_other_overlays() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = |name: &str| format!("file://{}/{name}", root.display());
+    let alias = format!("file:{}/a.gilt", root.display());
+    let open = |uri: String, text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}});
+    fs::write(root.join("a.gilt"), "fn f()->bool{true}").unwrap();
+    let replies = super::responses([
+        open(
+            uri("modules.json"),
+            r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]},{"file":"c.gilt"},{"file":"d.gilt","imports":[2]}]"#,
+        ),
+        open(uri("a.gilt"), "fn f()->bool{true}"),
+        open(uri("b.gilt"), "fn g()->bool{f()}"),
+        open(uri("d.gilt"), "fn h()->bool{k()}"),
+        open(alias.clone(), "fn f()->bool{false}"),
+        json!({"id":1,"method":"gilt/verify","params":{"textDocument":{"uri":uri("a.gilt"),"version":1}}}),
+        open(uri("c.gilt"), "fn k()->bool{true}"),
+        json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":uri("d.gilt")},"position":{"line":0,"character":13}}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":alias}}}),
+    ]);
+    let diagnostics = |name: &str| {
+        replies
+            .iter()
+            .filter(|reply| reply["params"]["uri"] == uri(name))
+            .map(|reply| &reply["params"]["diagnostics"])
+            .collect::<Vec<_>>()
+    };
+    let b = diagnostics("b.gilt");
+    assert_eq!(b.len(), 3);
+    assert_eq!(b[0], &json!([]));
+    assert_eq!(b[1][0]["code"], "name");
+    assert_eq!(b[2], &json!([]));
+    let d = diagnostics("d.gilt");
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[0][0]["code"], "name");
+    assert_eq!(d[1], &json!([]));
+    let result = |id: i64| &replies.iter().find(|r| r["id"] == id).unwrap()["result"];
+    assert_eq!(result(1)["status"], "blocked");
+    assert_eq!(result(2)["uri"], uri("c.gilt"));
+}
+
+#[test]
+fn nested_project_refreshes_parent_callers_when_it_opens_and_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("sub/a.gilt"), "fn f()->bool{true}").unwrap();
+    fs::write(
+        root.join("modules.json"),
+        r#"[{"file":"sub/a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
+    )
+    .unwrap();
+    let caller = format!("file://{}/b.gilt", root.display());
+    let project = format!("file://{}/sub/gilt.json", root.display());
+    let replies = super::responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":caller,"version":1,"text":"fn g()->bool{f()}"}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":project,"version":1,"text":r#"{"edition":1,"sources":["a.gilt"]}"#}}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":project}}}),
+    ]);
+    let diagnostics: Vec<_> = replies
+        .iter()
+        .filter(|reply| reply["params"]["uri"] == caller)
+        .map(|reply| &reply["params"]["diagnostics"])
+        .collect();
+    assert_eq!(diagnostics.len(), 3);
+    assert_eq!(diagnostics[0], &json!([]));
+    assert_eq!(diagnostics[1][0]["code"], "name");
+    assert_eq!(diagnostics[2], &json!([]));
+}
+
+#[test]
 fn manifest_edits_refresh_callers_without_gilt_diagnostics_on_json() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -186,11 +383,11 @@ fn workspace_rename_previews_one_transaction_for_the_open_revisions() {
     let manifest = root.join("modules.json");
     fs::write(
         &manifest,
-        r#"[{"file":"a.gilt"},{"file":"b.proof","imports":[0]}]"#,
+        r#"[{"file":"a.gilt"},{"file":"b.gilt","imports":[0]}]"#,
     )
     .unwrap();
     let a = format!("file://{}/a.gilt", root.display());
-    let b = format!("file://{}/b.proof", root.display());
+    let b = format!("file://{}/b.gilt", root.display());
     let provider = "fn f()->bool{true}";
     let caller = "fn g()->bool ensures f(); {f()}";
     let updated = "fn g()->bool{ f()}";
@@ -250,7 +447,7 @@ fn workspace_rename_previews_one_transaction_for_the_open_revisions() {
     assert_eq!(buffers[0].1, "fn ready()->bool{true}");
     assert_eq!(buffers[1].1, "fn g()->bool{ ready()}");
     fs::write(root.join("a.gilt"), &buffers[0].1).unwrap();
-    fs::write(root.join("b.proof"), &buffers[1].1).unwrap();
+    fs::write(root.join("b.gilt"), &buffers[1].1).unwrap();
     let check = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
         .arg("workspace")
         .arg(manifest)
@@ -326,12 +523,12 @@ fn definition_tracks_the_open_provider_then_returns_to_disk() {
     let root = dir.path();
     fs::write(
         root.join("modules.json"),
-        r#"[{"file":"a file.proof"},{"file":"b.gilt","imports":[0]}]"#,
+        r#"[{"file":"a file.gilt"},{"file":"b.gilt","imports":[0]}]"#,
     )
     .unwrap();
     let saved = "fn id(x:bool)->bool{x}";
-    fs::write(root.join("a file.proof"), saved).unwrap();
-    let provider = format!("file://{}/a%20file.proof", root.display());
+    fs::write(root.join("a file.gilt"), saved).unwrap();
+    let provider = format!("file://{}/a%20file.gilt", root.display());
     let caller = format!("file://{}/b.gilt", root.display());
     let definition = |id: i32| json!({"method":"textDocument/definition","id":id,"params":{"textDocument":{"uri":caller},"position":{"line":0,"character":16}}});
     let results = request([

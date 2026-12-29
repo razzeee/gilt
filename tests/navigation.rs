@@ -35,96 +35,92 @@ fn integer_alias_hover_distinguishes_types_from_bindings() {
 
 #[test]
 fn type_spellings_remain_navigable_as_parameter_names() {
-    for extension in ["gilt", "proof"] {
-        let uri = format!("file:///echo.{extension}");
-        for (name, short, detail) in [
-            ("uint16", "u16", "uint16: u16 (0 through 65535)"),
-            ("uint32", "u32", "uint32: u32 (0 through 4294967295)"),
-            ("int8", "i8", "int8: i8 (-128 through 127)"),
-            ("int16", "i16", "int16: i16 (-32768 through 32767)"),
-            (
-                "int32",
-                "i32",
-                "int32: i32 (-2147483648 through 2147483647)",
-            ),
-            (
-                "int64",
-                "i64",
-                "int64: i64 (-9223372036854775808 through 9223372036854775807)",
-            ),
-            ("float32", "f32", "float32: f32 (IEEE 754 binary32)"),
-            ("float64", "f64", "float64: f64 (IEEE 754 binary64)"),
-            ("string", "string", "string (immutable Unicode text)"),
-        ] {
-            let source = format!("fn echo({name}: {name}) -> {name} {{ {name} }}");
-            let parameter = source.find(name).unwrap();
-            let ty = source.find(": ").unwrap() + 2;
-            let ret = source.find("-> ").unwrap() + 3;
-            let body = source.rfind(name).unwrap();
-            let range = |start: usize| json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+name.len()}});
-            let results = request([
-                json!({"method":"initialize","id":0}),
-                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
-                json!({"method":"textDocument/hover","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":ty}}}),
-                json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":body}}}),
-                json!({"method":"textDocument/definition","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":body}}}),
-                json!({"method":"textDocument/semanticTokens/full","id":4,"params":{"textDocument":{"uri":uri}}}),
-                json!({"method":"textDocument/formatting","id":5,"params":{"textDocument":{"uri":uri}}}),
-            ]);
-            assert_eq!(results[1]["contents"]["value"], detail);
-            assert_eq!(results[1]["range"], range(ty));
-            assert_eq!(results[2]["contents"]["value"], format!("{name}: {short}"));
-            assert_eq!(results[3]["range"], range(parameter));
-            assert_eq!(
-                results[4]["data"],
-                json!([0, ty, name.len(), 0, 0, 0, ret - ty, name.len(), 0, 0])
-            );
-            let formatted = results[5][0]["newText"].as_str().unwrap();
-            assert_eq!(
-                formatted,
-                format!("fn echo({name}: {short}) -> {short}\n{{\n    {name}\n}}\n")
-            );
-            assert_eq!(gilt::syntax::format(formatted).unwrap(), formatted);
-        }
+    let uri = "file:///echo.gilt";
+    for (name, short, detail) in [
+        ("uint16", "u16", "uint16: u16 (0 through 65535)"),
+        ("uint32", "u32", "uint32: u32 (0 through 4294967295)"),
+        ("int8", "i8", "int8: i8 (-128 through 127)"),
+        ("int16", "i16", "int16: i16 (-32768 through 32767)"),
+        (
+            "int32",
+            "i32",
+            "int32: i32 (-2147483648 through 2147483647)",
+        ),
+        (
+            "int64",
+            "i64",
+            "int64: i64 (-9223372036854775808 through 9223372036854775807)",
+        ),
+        ("float32", "f32", "float32: f32 (IEEE 754 binary32)"),
+        ("float64", "f64", "float64: f64 (IEEE 754 binary64)"),
+        ("string", "string", "string (immutable Unicode text)"),
+    ] {
+        let source = format!("fn echo({name}: {name}) -> {name} {{ {name} }}");
+        let parameter = source.find(name).unwrap();
+        let ty = source.find(": ").unwrap() + 2;
+        let ret = source.find("-> ").unwrap() + 3;
+        let body = source.rfind(name).unwrap();
+        let range = |start: usize| json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+name.len()}});
+        let results = request([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"textDocument/hover","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":ty}}}),
+            json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":body}}}),
+            json!({"method":"textDocument/definition","id":3,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":body}}}),
+            json!({"method":"textDocument/semanticTokens/full","id":4,"params":{"textDocument":{"uri":uri}}}),
+            json!({"method":"textDocument/formatting","id":5,"params":{"textDocument":{"uri":uri}}}),
+        ]);
+        assert_eq!(results[1]["contents"]["value"], detail);
+        assert_eq!(results[1]["range"], range(ty));
+        assert_eq!(results[2]["contents"]["value"], format!("{name}: {short}"));
+        assert_eq!(results[3]["range"], range(parameter));
+        assert_eq!(
+            results[4]["data"],
+            json!([0, ty, name.len(), 0, 0, 0, ret - ty, name.len(), 0, 0])
+        );
+        let formatted = results[5][0]["newText"].as_str().unwrap();
+        assert_eq!(
+            formatted,
+            format!("fn echo({name}: {short}) -> {short}\n{{\n    {name}\n}}\n")
+        );
+        assert_eq!(gilt::syntax::format(formatted).unwrap(), formatted);
     }
 }
 
 #[test]
 fn type_errors_select_the_original_expression_after_alias_edits() {
-    for extension in ["gilt", "proof"] {
-        let uri = format!("file:///check.{extension}");
-        for (alias, short) in [
-            ("uint32", "u32"),
-            ("int16", "i16"),
-            ("float32", "f32"),
-            ("float64", "f64"),
-            ("string", "string"),
-        ] {
-            let source = format!("fn check(x: u8, {alias}: {short}) -> bool {{ true }}");
-            let edited = format!("fn check(x: uint8, {alias}: {alias}) -> bool {{ {alias} }}");
-            let start = edited.rfind(alias).unwrap();
-            let messages = responses([
-                json!({"method":"initialize","id":0}),
-                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
-                json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]}}),
-            ]);
-            let diagnostic = &messages.last().unwrap()["params"]["diagnostics"][0];
-            assert_eq!(diagnostic["code"], "type");
-            assert_eq!(
-                diagnostic["message"],
-                format!("expected `bool`, found `{short}`")
-            );
-            assert_eq!(
-                diagnostic["range"],
-                json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+alias.len()}})
-            );
-        }
+    let uri = "file:///check.gilt";
+    for (alias, short) in [
+        ("uint32", "u32"),
+        ("int16", "i16"),
+        ("float32", "f32"),
+        ("float64", "f64"),
+        ("string", "string"),
+    ] {
+        let source = format!("fn check(x: u8, {alias}: {short}) -> bool {{ true }}");
+        let edited = format!("fn check(x: uint8, {alias}: {alias}) -> bool {{ {alias} }}");
+        let start = edited.rfind(alias).unwrap();
+        let messages = responses([
+            json!({"method":"initialize","id":0}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]}}),
+        ]);
+        let diagnostic = &messages.last().unwrap()["params"]["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "type");
+        assert_eq!(
+            diagnostic["message"],
+            format!("expected `bool`, found `{short}`")
+        );
+        assert_eq!(
+            diagnostic["range"],
+            json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+alias.len()}})
+        );
     }
 }
 
 #[test]
 fn integer_alias_edits_shift_navigation_highlights_and_diagnostics() {
-    let uri = "file:///length.proof";
+    let uri = "file:///length.gilt";
     let source = "fn size(x: u8, byte: u8) -> u8 { byte }";
     let edited = "fn size(x: uint8, byte: byte) -> u8 { byte }";
     let broken = edited.replace("{ byte }", "{ bytes }");
@@ -313,17 +309,16 @@ fn function_requests_follow_calls_in_contracts_bodies_and_tests() {
 #[test]
 fn parameter_references_stay_in_the_declaring_function() {
     let source = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\nfn g(x:u8)->u8{x}";
-    for uri in ["file:///example.gilt", "file:///example.proof"] {
-        let results = request([
-            json!({"method":"initialize","id":0}),
-            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
-            json!({"method":"textDocument/references","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28},"context":{"includeDeclaration":true}}}),
-            json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":15}}}),
-        ]);
-        let locations = [5,28,49,56].map(|column| json!({"uri":uri,"range":{"start":{"line":0,"character":column},"end":{"line":0,"character":column+1}}}));
-        assert_eq!(results[1], json!(locations));
-        assert_eq!(results[2]["contents"]["value"], "x: u8");
-    }
+    let uri = "file:///example.gilt";
+    let results = request([
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        json!({"method":"textDocument/references","id":1,"params":{"textDocument":{"uri":uri},"position":{"line":0,"character":28},"context":{"includeDeclaration":true}}}),
+        json!({"method":"textDocument/hover","id":2,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":15}}}),
+    ]);
+    let locations = [5,28,49,56].map(|column| json!({"uri":uri,"range":{"start":{"line":0,"character":column},"end":{"line":0,"character":column+1}}}));
+    assert_eq!(results[1], json!(locations));
+    assert_eq!(results[2]["contents"]["value"], "x: u8");
 }
 
 #[test]
@@ -352,40 +347,39 @@ fn enum_hover_and_payload_rename_preserve_case_names() {
 #[test]
 fn match_payloads_with_the_same_name_belong_to_separate_arms() {
     let source = "fn f(r:Result<u8,bool>)->bool{match r {\nErr(x) => x,\nOk(x) => ((x) == x)\n}}";
-    for uri in ["file:///example.gilt", "file:///example.proof"] {
-        let mut messages = vec![
-            json!({"method":"initialize","id":0}),
-            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
-        ];
-        for (i, (method, line, column)) in [
-            ("references", 1, 4),
-            ("references", 2, 11),
-            ("definition", 2, 17),
-            ("hover", 1, 10),
-            ("hover", 2, 3),
-            ("rename", 2, 3),
-            ("prepareRename", 2, 11),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            messages.push(json!({"method":format!("textDocument/{method}"),"id":i+1,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":column},"newName":"other","context":{"includeDeclaration":false}}}));
-        }
-        let results = request(messages);
-        let location = |line: i32, column: i32| json!({"uri":uri,"range":{"start":{"line":line,"character":column},"end":{"line":line,"character":column+1}}});
-        assert_eq!(results[1], json!([location(1, 10)]));
-        assert_eq!(results[2], json!([location(2, 11), location(2, 17)]));
-        assert_eq!(results[3], location(2, 3));
-        assert_eq!(results[4]["contents"]["value"], "x: bool");
-        assert_eq!(results[5]["contents"]["value"], "x: u8");
-        let edits = [3, 11, 17]
-            .map(|column| json!({"range":location(2,column)["range"],"newText":"other"}));
-        assert_eq!(
-            results[6],
-            json!({"documentChanges":[{"textDocument":{"uri":uri,"version":1},"edits":edits}]})
-        );
-        assert_eq!(results[7], location(2, 11)["range"]);
+    let uri = "file:///example.gilt";
+    let mut messages = vec![
+        json!({"method":"initialize","id":0}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+    ];
+    for (i, (method, line, column)) in [
+        ("references", 1, 4),
+        ("references", 2, 11),
+        ("definition", 2, 17),
+        ("hover", 1, 10),
+        ("hover", 2, 3),
+        ("rename", 2, 3),
+        ("prepareRename", 2, 11),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        messages.push(json!({"method":format!("textDocument/{method}"),"id":i+1,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":column},"newName":"other","context":{"includeDeclaration":false}}}));
     }
+    let results = request(messages);
+    let location = |line: i32, column: i32| json!({"uri":uri,"range":{"start":{"line":line,"character":column},"end":{"line":line,"character":column+1}}});
+    assert_eq!(results[1], json!([location(1, 10)]));
+    assert_eq!(results[2], json!([location(2, 11), location(2, 17)]));
+    assert_eq!(results[3], location(2, 3));
+    assert_eq!(results[4]["contents"]["value"], "x: bool");
+    assert_eq!(results[5]["contents"]["value"], "x: u8");
+    let edits =
+        [3, 11, 17].map(|column| json!({"range":location(2,column)["range"],"newText":"other"}));
+    assert_eq!(
+        results[6],
+        json!({"documentChanges":[{"textDocument":{"uri":uri,"version":1},"edits":edits}]})
+    );
+    assert_eq!(results[7], location(2, 11)["range"]);
 }
 
 #[test]
@@ -460,13 +454,13 @@ fn parameter_rename_only_edits_the_current_source_revision() {
     let root = dir.path();
     let source = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
     let expected = "fn f(flag:bool)->bool requires flag; ensures result == flag; { ((flag)) }\r\n// \"x\"\r\nfn g(x:u8)->u8{x}";
-    let manifest = json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":"review cases.proof"}}});
+    let manifest = json!({"edition":1,"sources":["src"],"verify":{"proof":"required","contracts":"review.json","examples":{"src/f.gilt":"review cases.gilt"}}});
     std::fs::write(root.join("gilt.json"), manifest.to_string()).unwrap();
     std::fs::create_dir(root.join("src")).unwrap();
     let path = root.join("src/f.gilt");
     std::fs::write(&path, source).unwrap();
     std::fs::write(root.join("review.json"), "{}").unwrap();
-    std::fs::write(root.join("review cases.proof"), source).unwrap();
+    std::fs::write(root.join("review cases.gilt"), source).unwrap();
     let rename = |uri: &str| {
         request([
             json!({"method":"initialize","id":0}),
@@ -498,7 +492,7 @@ fn parameter_rename_only_edits_the_current_source_revision() {
             .unwrap()
             .success()
     );
-    for file in ["review%20cases.proof", "review.json"] {
+    for file in ["review%20cases.gilt", "review.json"] {
         let results = rename(&format!("file://{}/{file}", root.display()));
         assert!(
             results[1..].iter().all(Value::is_null),
@@ -507,7 +501,7 @@ fn parameter_rename_only_edits_the_current_source_revision() {
     }
     #[cfg(unix)]
     {
-        std::fs::hard_link(root.join("review cases.proof"), root.join("alias.gilt")).unwrap();
+        std::fs::hard_link(root.join("review cases.gilt"), root.join("alias.gilt")).unwrap();
         let results = rename(&format!("file://{}/alias.gilt", root.display()));
         assert!(results[1..].iter().all(Value::is_null));
     }
@@ -516,7 +510,7 @@ fn parameter_rename_only_edits_the_current_source_revision() {
         "{}"
     );
     assert_eq!(
-        std::fs::read_to_string(root.join("review cases.proof")).unwrap(),
+        std::fs::read_to_string(root.join("review cases.gilt")).unwrap(),
         source
     );
 }
@@ -565,7 +559,7 @@ fn integer_alias_hover_survives_a_formatting_error_in_another_declaration() {
 #[cfg(feature = "editor")]
 #[test]
 fn recovered_hover_distinguishes_a_function_and_its_parameter() {
-    let uri = "file:///example.proof";
+    let uri = "file:///example.gilt";
     let source = "fn bad(f:u8)->u8{}\r\n😀 fn f(f:bool)->bool{f}\ntest check { f(true) }";
     let results = request([
         json!({"method":"initialize","id":0}),
@@ -587,7 +581,7 @@ fn recovered_hover_distinguishes_a_function_and_its_parameter() {
 #[cfg(feature = "editor")]
 #[test]
 fn navigation_keeps_original_ranges_after_an_incomplete_declaration() {
-    let uri = "file:///example.proof";
+    let uri = "file:///example.gilt";
     let edited = "fn missing()->bool{ }\r\n// fn fake()->bool{true}\n😀 fn f()->bool{true} fn g()->bool{f()}";
     for (encoding, start, call) in [("utf-16", 6, 35), ("utf-8", 8, 37), ("utf-32", 5, 34)] {
         let results = request([
@@ -610,6 +604,91 @@ fn navigation_keeps_original_ranges_after_an_incomplete_declaration() {
     }
 }
 
+fn assert_rename(message: &Value, path: &str) {
+    let text = message.as_str().unwrap();
+    assert!(text.contains(path), "{text}");
+    assert!(text.to_lowercase().contains("rename"), "{text}");
+    assert!(text.contains(".gilt"), "{text}");
+}
+
+#[test]
+fn legacy_buffers_report_the_decoded_path_until_renamed() {
+    for old in [
+        "file:/bad%20name%2Eproof",
+        "FILE:///bad%20name%2Eproof",
+        "file:///bad%20name%2Eproof",
+        "file://localhost/bad%20name%2Eproof",
+        "file://LOCAL%68OST/bad%20name%2Eproof",
+    ] {
+        check_legacy_rename(old);
+    }
+}
+
+#[test]
+fn remote_and_non_file_buffers_do_not_resolve_to_local_paths() {
+    for uri in [
+        "file://localhost.example/bad.proof",
+        "FILE://remote/bad.proof",
+        "untitled:/bad.proof",
+    ] {
+        let results = request([
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn remote()->bool{true}"}}}),
+            json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
+        ]);
+        assert_eq!(results[0][0]["name"], "remote", "{uri}");
+    }
+}
+
+fn check_legacy_rename(old: &str) {
+    let new = "file:///fixed.gilt";
+    let messages = responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":old,"version":1,"text":"program { assert(0); }"}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":old,"version":2},"contentChanges":[{"text":"fn edited()->bool{true}"}]}}),
+        json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":old}}}),
+        json!({"id":2,"method":"gilt/verify","params":{"textDocument":{"uri":old,"version":2}}}),
+        json!({"method":"workspace/didRenameFiles","params":{"files":[{"oldUri":old,"newUri":new}]}}),
+        json!({"id":3,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":new}}}),
+        json!({"method":"workspace/didRenameFiles","params":{"files":[{"oldUri":new,"newUri":old}]}}),
+        json!({"id":4,"method":"textDocument/formatting","params":{"textDocument":{"uri":old}}}),
+    ]);
+    let result = |id: u32| messages.iter().find(|m| m["id"] == id).unwrap();
+    let diagnostics: Vec<_> = messages
+        .iter()
+        .filter(|m| m["params"]["uri"] == old)
+        .collect();
+    assert_eq!(diagnostics.len(), 4);
+    for i in [0, 1, 3] {
+        assert_rename(
+            &diagnostics[i]["params"]["diagnostics"][0]["message"],
+            "/bad name.proof",
+        );
+    }
+    assert_eq!(diagnostics[2]["params"]["diagnostics"], json!([]));
+    assert_rename(&result(1)["error"]["message"], "/bad name.proof");
+    assert_eq!(result(2)["result"]["status"], "blocked");
+    assert_rename(
+        &result(2)["result"]["diagnostics"][0]["message"],
+        "/bad name.proof",
+    );
+    assert_eq!(result(3)["result"][0]["name"], "edited");
+    assert_rename(&result(4)["error"]["message"], "/bad name.proof");
+}
+
+#[cfg(feature = "editor")]
+#[test]
+fn recovery_resumes_only_after_renaming_a_legacy_document() {
+    let old = "file:///broken.proof";
+    let new = "file:///broken.gilt";
+    let messages = responses([
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":old,"version":1,"text":"fn bad(x: byte) -> byte {}\nfn good()->bool{true}"}}}),
+        json!({"id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":old}}}),
+        json!({"method":"workspace/didRenameFiles","params":{"files":[{"oldUri":old,"newUri":new}]}}),
+        json!({"id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":new}}}),
+    ]);
+    assert_rename(&messages[1]["error"]["message"], "/broken.proof");
+    assert_eq!(messages.last().unwrap()["result"][0]["name"], "good");
+}
+
 fn request(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
     responses(messages)
         .into_iter()
@@ -624,8 +703,12 @@ fn responses(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
         let body = message.to_string();
         input.extend(format!("Content-Length: {}\r\n\r\n{body}", body.len()).bytes());
     }
+    serve(&input[..])
+}
+
+fn serve(input: impl std::io::BufRead) -> Vec<Value> {
     let mut output = Vec::new();
-    gilt::lsp::serve(&input[..], &mut output).unwrap();
+    gilt::lsp::serve(input, &mut output).unwrap();
     let output = String::from_utf8(output).unwrap();
     output
         .split("Content-Length: ")

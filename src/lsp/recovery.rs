@@ -60,6 +60,11 @@ impl Index {
     }
 
     pub(super) fn update(&mut self, uri: &str, old: Option<&str>, source: &str) {
+        if let Some(path) = super::documents::file_path(uri)
+            && crate::validate_source_path(&path).is_err()
+        {
+            return;
+        }
         let mut tree = self.trees.remove(uri);
         if let (Some(tree), Some(old)) = (&mut tree, old) {
             tree.edit(&edit(old, source));
@@ -162,7 +167,7 @@ fn union_signatures_and_matches_preserve_symbols() {
 #[test]
 fn incomplete_contract_preserves_neighbors_across_edits() {
     let mut index = Index::new().unwrap();
-    let source = include_str!("../../examples/transfer.proof");
+    let source = include_str!("../../examples/transfer.gilt");
     let broken = source.replacen("else { sender });", "else { sender })", 1);
     assert!(crate::syntax::parse(&broken).is_err());
     index.update("file", None, source);

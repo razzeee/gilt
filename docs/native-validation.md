@@ -1,6 +1,6 @@
 # Bounded native execution validation
 
-`gilt native-check examples/native.proof --out <new-directory>` emits checked C,
+`gilt native-check examples/native.gilt --out <new-directory>` emits checked C,
 compiles it with GCC `-std=c11 -O1 -pipe -s`, executes the resulting binary, and compares
 **every admitted input** against the BigInt interpreter. Source contracts must
 first pass exhaustive verification. A single `u16` parameter uses all 65,536

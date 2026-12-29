@@ -23,9 +23,11 @@ program {
     assert(size);
     size = size-1;
     let ok = arg_is(2,"0");
+    let absent = arg_is(2,"127") || arg_is(2,"126");
+    let expired = arg_is(2,"124");
     let format = arg_is(4,"fmt");
     let snapshot = arg_is(4,"baseline");
-    let check = arg_is(8,"--check");
+    let check = arg(3) > 3 && arg_is(42,"--check");
     let error = 0;
     if invalid {
         print("exit 2");
@@ -100,6 +102,66 @@ program {
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
     }
     let dispatch = invalid == 0 && help == 0 && listing == 0;
+    let imperative = arg_is(4,"runtime");
+    let proving = arg_is(4,"prove");
+    let preview = arg_is(4,"preview");
+    let source_command = format || snapshot || imperative || proving || build || preview ||
+        arg_is(4,"samples") || arg_is(4,"obligation");
+    let workspace_error = arg_is(1,"legacy");
+    let unsupported = 0;
+    if dispatch && ((arg_is(1,"start") && source_command) || workspace_error) {
+        let index = 2;
+        let structured = 0;
+        let legacy = workspace_error;
+        if workspace_error {
+            size = 0;
+            lines(7) { while size < length { path[size] = byte(size); size = size+1; } }
+        }
+        lines(8) {
+            let previous = index+38;
+            let input = index == 2 || (build && arg_is(previous,"--source")) ||
+                (proving && arg_is(previous,"--recheck")) ||
+                ((proving || build || imperative) && arg_is(previous,"--baseline"));
+            if input && legacy == 0 && length >= 6 && byte(length-6) == 46 {
+                let suffix = 0;
+                let i = length-5;
+                while i < length { suffix = suffix*256+byte(i); i = i+1; }
+                if suffix == 482956242790 {
+                    legacy = 1;
+                    size = 0;
+                    while size < length {
+                        path[size] = byte(size);
+                        if path[size] == 0 { path[size] = 10; }
+                        size = size+1;
+                    }
+                }
+            }
+            if arg_is(index+39,"--json") { structured = 1; }
+            index = index+1;
+        }
+        if legacy {
+            dispatch = 0;
+            if structured {
+                print("report 2");
+                emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("invalid"); emit(34);
+                emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
+                emit(58); emit(34); write("legacy-source"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+            } else { print("exit 2"); write("gilt: "); }
+            let i = 0;
+            while i < size {
+                let c = path[i];
+                if structured && (c == 34 || c == 92) { emit(92); }
+                if structured && c < 32 {
+                    emit(92); write("u00"); write(c/16);
+                    if c%16 < 10 { write(c%16); } else { emit(87+c%16); }
+                } else { emit(c); }
+                i = i+1;
+            }
+            write(": rename this file to use the .gilt extension");
+            if structured { emit(34); write("}]}"); }
+            emit(10);
+        }
+    }
     let exhaustive = project && arg_is(1,"start") == 0;
     let mode = 0;
     let problem = 0;
@@ -118,13 +180,14 @@ program {
     let web = 0;
     let wasm = 0;
     let module = 0;
-    let prove = arg_is(4,"prove") || build || snapshot;
+    let prove = proving || build || snapshot;
     let destination = 0;
     let required = 0;
     let replay_ms = 10000;
     let validate = 0;
     let validation_ms = 10000;
     let proof_report = 0;
+    let partial = arg_is(1,"noSolver");
     if prove && dispatch {
         let positional = size && path[0] != 45;
         let reviewed = 0;
@@ -155,7 +218,7 @@ program {
                             if byte(j) < 48 || byte(j) > 57 { problem = 1; }
                             else {
                                 milliseconds = milliseconds*10+byte(j)-48;
-                                if milliseconds > 60000 { problem = 1; }
+                                if milliseconds > 60000 { problem = 1; unsupported = 7; }
                             }
                             j = j+1;
                         }
@@ -167,38 +230,60 @@ program {
                             byte(length-2) == 111 && byte(length-1) == 110;
                     }
                 } else { if snapshot {
-                    if index == 3 && arg_is(8,"--out") { destination = 4; }
-                    else { problem = 1; }
+                    if index == 3 && arg_is(42,"--out") { destination = 4; }
+                    else {
+                        problem = 1;
+                        if arg_is(index+39,"--modular") || arg_is(index+39,"--pin-dependencies") { unsupported = 6; }
+                        else { if byte(0) == 45 && unsupported == 0 { unsupported = 2; } }
+                    }
                 } else {
                     let option = index+39;
-                    let accepted = 0;
-                    if build == 0 && arg_is(option,"--modular") && modular == 0 { modular = 1; accepted = 1; }
-                    if build == 0 && arg_is(option,"--recheck") && recheck == 0 { recheck = index+1; accepted = 1; }
+                    let seen = 0;
+                    if build == 0 && arg_is(option,"--modular") && modular == 0 { modular = 1; seen = 1; }
+                    if build == 0 && arg_is(option,"--recheck") && recheck == 0 { recheck = index+1; seen = 1; }
                     if build {
-                        if arg_is(option,"--source") && entry == 0 { entry = index+1; accepted = 1; }
-                        if arg_is(option,"--trusted-ref") && revision == 0 { revision = index+1; accepted = 1; }
-                        if arg_is(option,"--require-replay") && required == 0 { required = index+1; accepted = 1; }
-                        if arg_is(option,"--replay-timeout-ms") && timeout_arg == 0 { timeout_arg = index+1; accepted = 1; }
-                        if arg_is(option,"--require-translation-validation") && validate == 0 { validate = 1; accepted = 1; }
-                        if arg_is(option,"--translation-timeout-ms") && validation_arg == 0 { validation_arg = index+1; accepted = 1; }
-                        if arg_is(option,"--out") && destination == 0 { destination = index+1; accepted = 1; }
-                        if arg_is(option,"--target") && target_arg < index { target_arg = index+1; accepted = 1; }
-                        if arg_is(option,"--backend") && backend_arg == 0 { backend_arg = index+1; accepted = 1; }
-                        if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; accepted = 1; }
-                        if index == target_arg && arg_is(option,"native") { accepted = 1; native = 1; }
-                        if index == target_arg && arg_is(option,"all") { accepted = 1; all = 1; }
-                        if index == target_arg && arg_is(option,"web") { accepted = 1; web = 1; }
-                        if index == target_arg && arg_is(option,"wasm") { accepted = 1; wasm = 1; }
-                        if index == backend_arg && arg_is(option,"c") { accepted = 1; }
-                        if index == backend_arg && arg_is(option,"direct") { direct = 1; accepted = 1; }
-                        if index == emit_arg && arg_is(option,"exe") { accepted = 1; }
-                        if index == emit_arg && arg_is(option,"module") { accepted = 1; module = 1; }
-                        if index == emit_arg && arg_is(option,"object") { accepted = 1; object = 1; }
+                        if arg_is(option,"--source") && entry == 0 { entry = index+1; seen = 1; }
+                        if arg_is(option,"--trusted-ref") && revision == 0 { revision = index+1; seen = 1; }
+                        if arg_is(option,"--require-replay") && required == 0 { required = index+1; seen = 1; }
+                        if arg_is(option,"--replay-timeout-ms") && timeout_arg == 0 { timeout_arg = index+1; seen = 1; }
+                        if arg_is(option,"--require-translation-validation") && validate == 0 { validate = 1; seen = 1; }
+                        if arg_is(option,"--translation-timeout-ms") && validation_arg == 0 { validation_arg = index+1; seen = 1; }
+                        if arg_is(option,"--out") && destination == 0 { destination = index+1; seen = 1; }
+                        if arg_is(option,"--target") && target_arg < index { target_arg = index+1; seen = 1; }
+                        if arg_is(option,"--backend") && backend_arg == 0 { backend_arg = index+1; seen = 1; }
+                        if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; seen = 1; }
+                        if index == target_arg {
+                            if arg_is(option,"native") { seen = 1; native = 1; }
+                            if arg_is(option,"all") { seen = 1; all = 1; }
+                            if arg_is(option,"web") { seen = 1; web = 1; }
+                            if arg_is(option,"wasm") { seen = 1; wasm = 1; }
+                        }
+                        if index == backend_arg {
+                            if arg_is(option,"c") { seen = 1; }
+                            if arg_is(option,"direct") { direct = 1; seen = 1; }
+                        }
+                        if index == emit_arg {
+                            if arg_is(option,"exe") { seen = 1; }
+                            if arg_is(option,"module") { seen = 1; module = 1; }
+                            if arg_is(option,"object") { seen = 1; object = 1; }
+                        }
                         if (index == target_arg || index == backend_arg || index == emit_arg) && byte(0) == 45 { problem = 1; }
                     }
-                    if arg_is(option,"--json") && mode == 0 { mode = 1; accepted = 1; }
-                    if arg_is(option,"--baseline") && reviewed == 0 { reviewed = index+1; accepted = 1; }
-                    if accepted == 0 { problem = 1; }
+                    if arg_is(option,"--json") && mode == 0 { mode = 1; seen = 1; }
+                    if arg_is(option,"--baseline") && reviewed == 0 { reviewed = index+1; seen = 1; }
+                    if seen == 0 {
+                        problem = 1;
+                        if unsupported == 0 {
+                            if index == target_arg { unsupported = 3; }
+                            if index == backend_arg { unsupported = 4; }
+                            if index == emit_arg || (build == 0 && arg_is(option,"--emit")) { unsupported = 5; }
+                            if arg_is(option,"--proof") || arg_is(option,"--require-proof") ||
+                               (build && arg_is(option,"--modular")) || arg_is(option,"--require-replay") ||
+                               arg_is(option,"--require-translation-validation") { unsupported = 6; }
+                            if unsupported == 0 && byte(0) == 45 && arg_is(option,"--json") == 0 &&
+                               arg_is(option,"--source") == 0 { unsupported = 2; }
+                        }
+                    }
                 } }
             }
             index = index+1;
@@ -223,6 +308,11 @@ program {
             if entry {
                 if positional || reviewed { problem = 1; }
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
+            if problem == 10 {
+                if web || wasm || module { unsupported = 8+(backend_arg != 0); }
+                else { unsupported = 10; }
+            }
+            if problem == 11 { unsupported = 11; }
         }
         if problem == 0 && arg(14) == 0 {
             if arg_is(1,"edited") && reviewed {
@@ -248,7 +338,7 @@ program {
             }
             if arg_is(1,"expected") {
                 if ok == 0 {
-                    write("run traceProof 3 0 pure $2 $1 diagnose 0 "); print(budgets[0]);
+                    write("run traceProof 3 0 pure $2 $1 diagnose-proof 0 "); print(budgets[0]);
                 } else {
                     if reviewed {
                         if json { print("run decodedReview 4 0 baseline $8 decode contracts"); }
@@ -322,22 +412,9 @@ program {
             if arg_is(1,"validated") && ok { print("external solved 13 14 30 GILT_Z3 z3 -in"); }
             if (arg_is(1,"version") || arg_is(1,"validated")) && ok == 0 {
                 if arg_is(2,"125") { problem = 4; } else {
-                    print("store proofFailed 4");
-                    if mode {
-                        emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("failed"); emit(34);
-                        emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
-                        emit(58); emit(34); write("solver"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
-                    } else { write("gilt: "); }
-                    if arg_is(1,"validated") { write("unrecognized Z3 version response"); }
-                    else {
-                        if arg_is(2,"127") { write("missing Z3 executable"); }
-                        else {
-                            if arg_is(2,"124") { write("solver timeout checking Z3 version"); }
-                            else { write("solver failed checking Z3 version"); }
-                        }
-                    }
-                    if mode { emit(34); write("}]}"); }
-                    emit(10);
+                    if absent || expired { write("run noSolver "); } else { write("run proofFailed "); }
+                    write("4 0 response versionError "); write(mode); write(" "); write(absent);
+                    write(" "); write(expired); write(" "); print(arg_is(1,"validated"));
                 }
             }
             if arg_is(1,"solved") {
@@ -345,7 +422,7 @@ program {
                     if arg_is(2,"125") { problem = 4; } else {
                         print("store complete 14");
                         lines(18) {
-                            if arg_is(2,"124") { print("timedout"); } else { print("failed"); }
+                            if expired { print("timedout"); } else { print("failed"); }
                         }
                     }
                 }
@@ -378,6 +455,7 @@ program {
             let used = 0;
             let kind = 0;
             let unresolved = 0;
+            let incomplete = 0;
             let failed_model = arg_is(1,"values") && arg_is(2,"1");
             let next = arg_is(1,"locations") || arg_is(1,"advance");
             let record = arg_is(1,"record") || arg_is(1,"recordWitness");
@@ -385,6 +463,7 @@ program {
                 arg_is(1,"examples") || arg_is(1,"witness") || (arg_is(1,"values") && ok == 0) {
                 let previous = 0;
                 lines(15) {
+                    if length >= 3 && byte(length-3) == 50 { incomplete = 1; }
                     previous = 0;
                     let i = 0;
                     while i < length && byte(i) != 32 { previous = previous*10+(byte(i)-48); i = i+1; }
@@ -475,11 +554,17 @@ program {
             if problem == 0 {
                 if record {
                     print("store progress 18");
-                    write(row); write(" "); write(arg_is(1,"recordWitness")); write(" ");
+                    write(row); write(" ");
+                    if unresolved || (kind == 115 && arg_is(1,"record")) { write(2); }
+                    else { write(arg_is(1,"recordWitness")); }
+                    write(" ");
                     print(kind == 115 && unresolved == 0 && used != 0);
                 }
                 if next {
-                    if row == 0 { write("run proofFailed 4 0 response failures $9 "); print(mode); }
+                    if row == 0 {
+                        if incomplete { write("run proofIncomplete "); } else { write("run proofFailed "); }
+                        write("4 0 response failures $9 "); write(mode); write(" "); print(incomplete);
+                    }
                     else {
                         if kind == 115 && unresolved == 0 {
                             print("store params 16");
@@ -523,7 +608,7 @@ program {
                 if ok { print("run normalizedModel 4 0 project results $19"); } else {
                     if arg_is(2,"125") { problem = 4; } else {
                         diagnose = 4;
-                        if unresolved == 0 { unresolved = 2+arg_is(2,"124"); }
+                        if unresolved == 0 { unresolved = 2+expired; }
                     }
                 }
             }
@@ -582,6 +667,7 @@ program {
                     if count { while i < count { emit(detail[i]); i = i+1; } }
                     else { if json { write("contract changed"); } else { write("contract or test changed"); } }
                 } else {
+                    if unresolved && mode == 0 { write("incomplete [proof-inconclusive]: "); }
                     if unresolved == 1 { write("solver returned unknown; no proof established: "); }
                     if unresolved == 2 { write("solver failed: "); }
                     if unresolved == 3 { write("solver timeout: "); }
@@ -640,7 +726,7 @@ program {
                 if mode { write("json "); } else { write("human "); }
                 print("0 0 $24 $0 proof 0");
             }
-            let completed = arg_is(1,"proofPassed") || arg_is(1,"proofFailed");
+            let completed = arg_is(1,"proofPassed") || arg_is(1,"proofFailed") || arg_is(1,"proofIncomplete");
             if snapshot && arg_is(1,"proofPassed") {
                 completed = 0;
                 if ok { write("run translated 3 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
@@ -660,6 +746,11 @@ program {
                 lines(20) { solved = 1; }
                 failed = solved == 0;
                 lines(30) { failed = 1; }
+                if solved && failed {
+                    lines(15) {
+                        if length >= 3 && byte(length-3) == 50 { failed = 2; }
+                    }
+                }
                 if completed {
                     if ok {
                         if solved { write("run summary 15 0 pure $2 $1 proof-summary 0 "); print(budgets[0]); }
@@ -689,14 +780,16 @@ program {
                 if arg_is(1,"proofReport") {
                     if ok {
                         proof_report = 1;
+                        partial = failed == 2;
                         write("report "); print(failed);
                     } else { problem = 3; }
                 }
             }
-            if mode && arg_is(1,"proofInvalid") {
+            let refused = arg_is(1,"proofInvalid") || arg_is(1,"noSolver");
+            if mode && refused {
                 if ok { print("report 2"); proof_report = 2; } else { problem = 3; }
             }
-            if mode == 0 && (completed || arg_is(1,"proofInvalid")) {
+            if mode == 0 && (completed || refused) {
                 if ok {
                     if arg_is(1,"proofPassed") { print("report 0"); }
                     else {
@@ -712,9 +805,18 @@ program {
             }
         }
         if arg_is(1,"induction") { problem = 8; }
-        if mode && problem >= 3 { print("report 2"); proof_report = 3; }
+        if mode && problem >= 3 && unsupported == 0 { print("report 2"); proof_report = 3; }
+        let no_hash = problem == 9 && absent;
+        let hash_timeout = problem == 9 && expired;
         if proof_report && build {
-            write("{"); emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+            let invalid_body = 0;
+            if arg_is(1,"proofInvalid") {
+                lines(30) { if length >= 2 && byte(0) == 33 && byte(1) == 32 { invalid_body = 1; } }
+            }
+            write("{"); emit(34); write("status"); emit(34); write(":"); emit(34);
+            if partial || problem == 9 { write("incomplete"); }
+            else { if invalid_body { write("invalid"); } else { write("failed"); } }
+            emit(34); write(",");
             emit(34); write("executables_validated"); emit(34); write(":false,");
             let k = 0;
             while k < 3 {
@@ -742,17 +844,15 @@ program {
                 emit(10);
             }
         }
-        if problem {
+        if problem > 1 && unsupported == 0 {
             if proof_report {
                 emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("incomplete"); emit(34);
                 emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
-                emit(58); emit(34); write("incomplete"); emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+                emit(58); emit(34);
+                if no_hash { write("missing-dependency"); }
+                else { if hash_timeout { write("proof-incomplete"); } else { write("incomplete"); } }
+                emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             } else { print("exit 2"); write("gilt: "); }
-            if problem == 1 {
-                if build { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
-                else { if snapshot { write("expected SOURCE --out FILE"); }
-                    else { write("expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]"); } }
-            }
             if problem == 2 { write("expected a separate valid reviewed baseline"); }
             if problem == 3 { write("incomplete proof"); }
             if problem == 4 { write("pidfd_open unavailable: cannot monitor solver on this kernel"); }
@@ -775,26 +875,47 @@ program {
                 }
                 write("; solver: sat");
             }
-            if problem == 11 { write("translation validation requires one native direct executable"); }
             if problem == 12 { write("JSON storage exhausted"); }
-            if problem == 10 {
-                if web || wasm || module { write("use --target web or --target wasm with --emit module and no native backend"); }
-                else { write("--emit object requires --backend direct"); }
-            }
             if problem == 9 {
-                if arg_is(2,"125") { write("pidfd_open unavailable: cannot monitor hashing on this kernel"); }
-                else { write("cannot hash proof inputs with sha256sum"); }
+                if no_hash { write("install sha256sum to hash proof inputs"); }
+                else { if hash_timeout { write("sha256sum timed out hashing proof inputs"); }
+                else { if arg_is(2,"125") { write("pidfd_open unavailable: cannot monitor hashing on this kernel"); }
+                else { write("cannot hash proof inputs with sha256sum"); } } }
             }
             if proof_report { emit(34); write("}]}"); }
             emit(10);
         }
         if proof_report && build { print("}"); }
     }
-    if build && dispatch && arg(14) == 1 && problem == 0 {
+    let inspect_text = arg_is(1,"inspected") && arg_is(2,"1");
+    let decode = arg_is(1,"textTV") && ok;
+    let fields = arg_is(1,"decodedTV") && ok;
+    let parse = arg_is(1,"fieldsTV") && ok;
+    if build && dispatch {
+        if inspect_text { print("run textTV 3 0 project utf8 $9"); }
+        if decode { print("run decodedTV 3 0 baseline $9 decode refusal"); }
+        if fields {
+            print("store fieldsTV 4");
+            print("translation_validation"); print("inputs_checked"); print("unsupported");
+        }
+        if parse { print("run refusal 10 0 baseline $3 refusal $4"); }
+    }
+    if build && dispatch && arg(14) == 1 && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
+        let refusal = arg_is(1,"refusal") || arg_is(1,"decodedTV") || arg_is(1,"fieldsTV") || arg_is(1,"textTV");
+        let outside = arg_is(1,"refusal") && ok;
+        if refusal { ok = 0; }
         if ok == 0 { problem = 1; }
+        let web_run = arg_is(1,"webStartup");
+        let exports = arg_is(1,"exports");
+        let wasm_src = arg_is(1,"wasmSource");
+        let wasm_obj = arg_is(1,"wasmObject");
+        let startup = arg_is(1,"startup");
+        let wasm_ok = arg_is(1,"wasmValidated");
+        let linked = arg_is(1,"wasmLinked");
+        let header = arg_is(1,"interface");
         if object && ok {
             if arg_is(1,"native") { write("run interface 3 0 pure $2 $1 object 0 "); print(budgets[0]); }
-            if arg_is(1,"interface") { print("run declaration 10 0 elf 0 $3 header"); }
+            if header { print("run declaration 10 0 elf 0 $3 header"); }
             if arg_is(1,"declaration") { print("run compiled 18 0 elf 0 $3 object"); }
         }
         if direct && object == 0 && ok {
@@ -817,21 +938,21 @@ program {
             if arg_is(1,"mathCode") { print("extend link 3 13"); }
             if image { print("run compiled 18 0 elf 0 $3"); }
         }
-        let native_done = (arg_is(1,"native") && native == 0) || arg_is(1,"startup");
+        let native_done = (arg_is(1,"native") && native == 0) || startup;
         if web && ok {
             if native_done { print("resource script 19 scalar.mjs"); }
             if arg_is(1,"script") { write("run exports 4 0 pure $2 $1 module 0 "); print(budgets[0]); }
-            if arg_is(1,"exports") { print("extend loadModule 19 4"); }
+            if exports { print("extend loadModule 19 4"); }
             if arg_is(1,"loadModule") { print("external webStartup 19 9 10 - node --input-type=module"); }
         }
-        let web_done = (native_done && web == 0) || arg_is(1,"webStartup");
+        let web_done = (native_done && web == 0) || web_run;
         if wasm && ok {
             if web_done { print("resource wasmHeader 21 scalar.h"); }
             if arg_is(1,"wasmHeader") { write("run wasmSource 4 0 pure $2 $1 wasm 0 "); print(budgets[0]); }
-            if arg_is(1,"wasmSource") { print("extend wasmCompile 21 4"); }
+            if wasm_src { print("extend wasmCompile 21 4"); }
             if arg_is(1,"wasmCompile") { print("produce wasmObject 21 9 30 - clang --target=wasm32 -mmultivalue -Xclang -target-abi -Xclang experimental-mv -std=c11 -x c -c - -o -"); }
-            if arg_is(1,"wasmObject") { print("produce wasmLinked 9 20 30 - wasm-ld --no-entry @input -o -"); }
-            if arg_is(1,"wasmLinked") { print("external wasmValidated 20 9 10 - node -e process.exitCode=Number(!WebAssembly.validate(require('node:fs').readFileSync(0)))"); }
+            if wasm_obj { print("produce wasmLinked 9 20 30 - wasm-ld --no-entry @input -o -"); }
+            if linked { print("external wasmValidated 20 9 10 - node -e process.exitCode=Number(!WebAssembly.validate(require('node:fs').readFileSync(0)))"); }
         }
         if arg_is(1,"native") && direct == 0 && native {
             print("store prelude 3");
@@ -848,12 +969,12 @@ program {
         if arg_is(1,"emitted") && ok { print("extend compile 3 4"); }
         if arg_is(1,"compile") { print("execute compiled 3 9 30 18 CC gcc -std=c11 -O2 -x c - -o @artifact"); }
         if arg_is(1,"compiled") && ok && object == 0 { print("execute startup 6 9 10 18 - @artifact"); }
-        if arg_is(1,"startup") && ok && validate {
+        if startup && ok && validate {
             write("inspect inspected 0 9 "); write(validation_ms);
             print(" 18 10 GILT_TRANSLATION_CHECKER gilt validate-translation @input @artifact");
         }
         if ok && ((object && arg_is(1,"compiled")) || (web_done && wasm == 0 && validate == 0) ||
-                  arg_is(1,"wasmValidated") || arg_is(1,"inspected")) {
+                  wasm_ok || arg_is(1,"inspected")) {
             print("run components 12 10 @sha256sum gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 baseline native_io.c runtime.c project samples response report projects");
         }
         if ok && arg_is(1,"components") {
@@ -938,8 +1059,7 @@ program {
             if problem { ok = 0; }
         }
         let validated = validate && ((checked && ok) || arg_is(1,"published"));
-        let rejected = problem && (arg_is(1,"inspected") || checked);
-        let unavailable = arg_is(2,"127") || arg_is(2,"126");
+        let rejected = problem && (arg_is(1,"inspected") || checked || refusal);
         let report = (hashed && validate == 0) || (checked && ok) || (problem && mode);
         if report {
             if problem { print("report 2"); } else { print("store publish 4"); }
@@ -1037,9 +1157,10 @@ program {
                         emit(34); write(":"); emit(34);
                         if (evidence == 0 && required) || (evidence == 2 && validated) { write("passed"); }
                         else { if evidence == 2 && rejected {
-                            if unavailable { write("unavailable"); }
-                            else { if arg_is(2,"124") { write("timed-out"); }
-                            else { if checked { write("incomplete"); } else { write("failed"); } } }
+                            if absent { write("unavailable"); }
+                            else { if expired { write("timed-out"); }
+                            else { if checked { write("incomplete"); }
+                            else { if outside { write("unsupported"); } else { write("failed"); } } } }
                         } else { write("not-run"); } }
                         emit(34);
                         if evidence < 2 { write(","); }
@@ -1095,36 +1216,39 @@ program {
         }
         if problem {
             let failure[];
-            let length_saved = 0;
-            if arg_is(1,"interface") || arg_is(1,"lowered") {
+            let saved = 0;
+            if header || arg_is(1,"lowered") {
                 lines(15) {
                     if length && byte(0) >= 48 && byte(0) <= 57 {
-                        length_saved = 0;
-                        while length_saved < length { failure[length_saved] = byte(length_saved); length_saved = length_saved+1; }
+                        saved = 0;
+                        while saved < length { failure[saved] = byte(saved); saved = saved+1; }
                     }
                 }
             }
-            if arg_is(1,"wasmSource") || arg_is(1,"exports") {
+            if wasm_src || exports {
                 lines(7) {
                     if length && byte(0) >= 48 && byte(0) <= 57 {
-                        length_saved = 0;
-                        while length_saved < length { failure[length_saved] = byte(length_saved); length_saved = length_saved+1; }
+                        saved = 0;
+                        while saved < length { failure[saved] = byte(saved); saved = saved+1; }
                     }
                 }
             }
             let lo = 0;
             let hi = 0;
             let detail = 0;
-            while detail < length_saved && failure[detail] >= 48 && failure[detail] <= 57 {
+            while detail < saved && failure[detail] >= 48 && failure[detail] <= 57 {
                 lo = lo*10+(failure[detail]-48); detail = detail+1;
             }
-            if detail < length_saved && failure[detail] == 32 {
+            if detail < saved && failure[detail] == 32 {
                 detail = detail+1;
-                while detail < length_saved && failure[detail] >= 48 && failure[detail] <= 57 {
+                while detail < saved && failure[detail] >= 48 && failure[detail] <= 57 {
                     hi = hi*10+(failure[detail]-48); detail = detail+1;
                 }
             }
-            let located = hi > lo && detail < length_saved && failure[detail] == 32;
+            let located = hi > lo && detail < saved && failure[detail] == 32;
+            let hashing = arg_is(1,"components") || arg_is(1,"artifacts");
+            let timed = (rejected && expired) || (hashing && (expired || arg_is(2,"142")));
+            let bad_body = located || header || wasm_src || exports;
             let excerpt[];
             let used = 0;
             if located {
@@ -1139,12 +1263,15 @@ program {
                     pos = pos+length+1;
                 }
             }
+            let in_wasm = arg_is(1,"wasmHeader") || wasm_src || wasm_obj ||
+                linked || wasm_ok;
+            let in_web = arg_is(1,"script") || exports || web_run;
             if mode {
-                emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
-                let finished = arg_is(1,"components") || arg_is(1,"artifacts") || arg_is(1,"published") || rejected;
-                let in_wasm = arg_is(1,"wasmHeader") || arg_is(1,"wasmSource") || arg_is(1,"wasmObject") ||
-                    arg_is(1,"wasmLinked") || arg_is(1,"wasmValidated");
-                let in_web = arg_is(1,"script") || arg_is(1,"exports") || arg_is(1,"webStartup");
+                emit(34); write("status"); emit(34); write(":"); emit(34);
+                if absent || timed { write("incomplete"); }
+                else { if bad_body || outside { write("invalid"); } else { write("failed"); } }
+                emit(34); write(",");
+                let finished = hashing || arg_is(1,"published") || rejected;
                 emit(34); write("attempts"); emit(34); write(":[");
                 let target = 0;
                 let comma = 0;
@@ -1159,8 +1286,8 @@ program {
                         if target == 2 { write("wasm"); }
                         emit(34); emit(44); emit(34); write("startup"); emit(34); emit(58); emit(34);
                         if target < 2 && object == 0 && (finished || in_wasm || (target == 0 && in_web)) { write("passed"); }
-                        else { if (target == 0 && arg_is(1,"startup")) ||
-                            (target == 1 && arg_is(1,"webStartup") && unavailable == 0) { write("failed"); }
+                        else { if (target == 0 && startup) ||
+                            (target == 1 && web_run && absent == 0) { write("failed"); }
                             else { write("not-run"); } }
                         emit(34); write("}");
                     }
@@ -1174,7 +1301,7 @@ program {
                     emit(34); write("end"); emit(34); emit(58); write(hi); emit(44);
                     emit(34); write("message"); emit(34); emit(58); emit(34);
                     let j = detail+1;
-                    while j < length_saved { emit(failure[j]); j = j+1; }
+                    while j < saved { emit(failure[j]); j = j+1; }
                     let part = 0;
                     while part < 2 {
                         emit(34); emit(44); emit(34);
@@ -1203,7 +1330,7 @@ program {
                         let j = 0;
                         while j < length {
                             if byte(j) == 34 || byte(j) == 92 { emit(92); }
-                            if byte(j) >= 32 && byte(j) < 127 { emit(byte(j)); }
+                            if byte(j) >= 32 && (byte(j) < 127 || outside) { emit(byte(j)); }
                             j = j+1;
                         }
                         emit(92); write("n");
@@ -1212,14 +1339,25 @@ program {
                 }
                 if web || wasm {
                     emit(34); write("startup"); emit(34); emit(58); emit(34);
-                    if (arg_is(1,"webStartup") || arg_is(1,"startup")) && unavailable == 0 { write("failed"); }
+                    if (web_run || startup) && absent == 0 { write("failed"); }
                     else { if web && (finished || in_wasm) { write("passed"); }
                         else { write("not-run"); } }
+                    emit(34); emit(44);
+                }
+                if absent || timed || bad_body || outside {
+                    emit(34); write("code"); emit(34); emit(58); emit(34);
+                    if absent { write("missing-dependency"); }
+                    else { if timed { write("proof-incomplete"); }
+                    else { if outside { write("unsupported-proof"); } else { write("unsupported-backend"); } } }
                     emit(34); emit(44);
                 }
                 emit(34); write("error"); emit(34); write(":"); emit(34);
             } else {
                 print("exit 2"); write("gilt: ");
+                if absent { write("incomplete [missing-dependency]: "); }
+                if timed { write("incomplete [proof-incomplete]: "); }
+                if outside { write("invalid [unsupported-proof]: "); }
+                if bad_body { write("invalid [unsupported-backend]: "); }
                 if located {
                     let i = 0;
                     while i < size { emit(path[i]); i = i+1; }
@@ -1228,11 +1366,11 @@ program {
             }
             if rejected {
                 write("translation validation ");
-                if unavailable { write("unavailable: set GILT_TRANSLATION_CHECKER to an absolute executable path"); }
-                else { if arg_is(2,"124") { write("timed out"); }
+                if absent { write("unavailable: set GILT_TRANSLATION_CHECKER to an absolute executable path"); }
+                else { if expired { write("timed out"); }
                 else { if checked { write("incomplete: expected a matching linux-x86-64-u8-v1 report for all 256 inputs"); }
                 else {
-                    write("failed");
+                    if outside { write("requires one u8 input and a matching result"); } else { write("failed"); }
                     if mode == 0 {
                         lines(12) {
                             emit(10);
@@ -1244,20 +1382,24 @@ program {
             } else { if arg_is(1,"compiled") && direct == 0 {
                 if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
                 else { write("C compiler failed"); }
-            } else { if arg_is(1,"artifacts") || arg_is(1,"components") { write("cannot hash build artifacts or compiler components"); }
+            } else { if hashing {
+                if absent { write("install sha256sum to hash build artifacts"); }
+                else { if timed { write("sha256sum timed out hashing build artifacts"); }
+                    else { write("cannot hash build artifacts or compiler components"); } }
+            }
             else { if arg_is(1,"published") { write("cannot publish build to a new directory"); }
-            else { if arg_is(1,"wasmHeader") || arg_is(1,"wasmSource") || arg_is(1,"wasmObject") ||
-                      arg_is(1,"wasmLinked") || arg_is(1,"wasmValidated") {
-                if arg_is(1,"wasmObject") || arg_is(1,"wasmLinked") {
+            else { if wasm_ok || web_run {
+                if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
+                else { if absent { write("cannot start Node.js"); }
+                    else { if in_wasm { write("invalid Wasm module or validation failed"); }
+                        else { write("web startup failed"); } } }
+            } else { if in_wasm {
+                if wasm_obj || linked {
                     if arg_is(2,"127") { write("missing "); }
-                    else { if unavailable { write("cannot start "); } }
-                    if arg_is(1,"wasmObject") { write("clang"); } else { write("wasm-ld"); }
-                    if unavailable == 0 { write(" failed"); }
-                } else { if arg_is(1,"wasmValidated") {
-                    if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
-                    else { if unavailable { write("cannot start Node.js"); }
-                        else { write("invalid Wasm module or validation failed"); } }
-                } else { if arg_is(1,"wasmSource") {
+                    else { if absent { write("cannot start "); } }
+                    if wasm_obj { write("clang"); } else { write("wasm-ld"); }
+                    if absent == 0 { write(" failed"); }
+                } else { if wasm_src {
                     let reason = 0;
                     lines(7) {
                         if length && byte(0) == 33 {
@@ -1267,22 +1409,16 @@ program {
                         }
                     }
                     if reason == 0 { write("unsupported wasm interface or body"); }
-                } else { write("wasm build failed"); } } }
-            } else { if arg_is(1,"script") || arg_is(1,"exports") || arg_is(1,"webStartup") {
-                if arg_is(1,"webStartup") {
-                    if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
-                    else { if unavailable { write("cannot start Node.js"); }
-                        else { write("web startup failed"); } }
-                } else {
-                    write("web build failed");
-                    if arg_is(1,"exports") {
-                        write(": unsupported web interface or body. Use bool, u8, u16 or u64 for general expressions. Option and Result payloads must be bool, u8 or u64");
-                    }
+                } else { write("wasm build failed"); } }
+            } else { if in_web {
+                write("web build failed");
+                if exports {
+                    write(": unsupported web interface or body. Use bool, u8, u16 or u64 for general expressions. Option and Result payloads must be bool, u8 or u64");
                 }
-            } else { if arg_is(1,"startup") { write("native startup failed"); }
+            } else { if startup { write("native startup failed"); }
             else { if direct {
                 write("direct build failed");
-                if arg_is(1,"interface") {
+                if header {
                     write(": unsupported object interface or body. Expected one u8 or bool identity or literal, or an Option or Result identity without requires");
                 }
                 if arg_is(1,"lowered") && located == 0 {
@@ -1292,11 +1428,11 @@ program {
                         while i < length { emit(byte(i)); i = i+1; }
                     }
                 }
-            } else { write("native build failed"); } } } } } } } }
+            } else { write("native build failed"); } } } } } } } } }
             if located {
                 write(": ");
                 let i = detail+1;
-                while i < length_saved { emit(failure[i]); i = i+1; }
+                while i < saved { emit(failure[i]); i = i+1; }
                 if mode == 0 {
                     write(" at bytes "); write(lo); write(".."); write(hi); write(": ");
                     i = 0;
@@ -1358,7 +1494,11 @@ program {
                         if arg_is(option,"--baseline") && baseline == 0 { pending = 2; }
                         if arg_is(option,"--replay") && certificate == 0 { pending = 3; }
                         if pending == 0 {
-                            if arg_is(option,"--json") && mode == 0 { mode = 1; } else { problem = 1; }
+                            if arg_is(option,"--json") && mode == 0 { mode = 1; } else {
+                                problem = 1;
+                                if arg_is(option,"--generate") || arg_is(option,"--check") { unsupported = 6; }
+                                else { if byte(0) == 45 && unsupported == 0 { unsupported = 2; } }
+                            }
                         }
                     }
                 } }
@@ -1367,7 +1507,13 @@ program {
             if pending || n == 0 || baseline == 0 || certificate == 0 || index != arg(3) { problem = 1; }
         }
         if problem == 0 {
-            if ok == 0 { problem = 2; }
+            if ok == 0 {
+                problem = 2;
+                if arg_is(1,"hashed") {
+                    if absent { problem = 21; }
+                    if expired || arg_is(2,"142") { problem = 22; }
+                }
+            }
             if arg_is(1,"start") || (arg_is(1,"functions") && ok) {
                 print("store named 13");
                 let j = 0;
@@ -1679,12 +1825,20 @@ program {
             lines(23) { if length >= 3 && byte(0) == 48 { valid = 1; } }
             if valid == 0 { problem = 14; }
         }
-        if problem || arg_is(1,"replayed") {
+        if unsupported == 0 && (problem || arg_is(1,"replayed")) {
+            let refused = problem == 4 || problem == 8;
+            let limited = problem == 17 || problem == 18;
+            let missing = problem == 20 || problem == 21;
+            let timeout = problem == 19 || problem == 22;
+            let coded = refused || limited || timeout || missing;
             if mode || (fresh && problem == 0) {
                 if fresh && problem == 0 { print("store replayReport 24"); }
                 else { write("report "); print(problem != 0); }
                 if fresh && problem {
-                    write("{"); emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                    write("{"); emit(34); write("status"); emit(34); write(":"); emit(34);
+                    if refused || limited { write("invalid"); }
+                    else { if coded { write("incomplete"); } else { write("failed"); } }
+                    emit(34); write(",");
                     emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
                     write(":"); emit(34); write("passed"); emit(34); write("},");
                     emit(34); write("executables_validated"); emit(34); write(":false,");
@@ -1718,7 +1872,10 @@ program {
                 if problem { write("failed"); } else { write("passed"); }
                 emit(34); write(","); emit(34); write("status"); emit(34); write(":"); emit(34);
                 if problem {
-                    write("failed"); emit(34); write(","); emit(34); write("error"); emit(34); write(":"); emit(34);
+                    if refused || limited { write("invalid"); }
+                    else { if coded { write("incomplete"); } else { write("failed"); } }
+                    emit(34); write(",");
+                    if coded { emit(34); write("code"); emit(34); emit(58); emit(34); }
                 } else {
                     write("replayed"); emit(34);
                     write(","); emit(34); write("compiler_sha256"); emit(34); write(":"); emit(34);
@@ -1744,6 +1901,17 @@ program {
                 write("exit "); print(problem != 0);
                 if problem { write("gilt obligation: "); }
             }
+            if coded {
+                if mode == 0 {
+                    if refused || limited { write("invalid ["); } else { write("incomplete ["); }
+                }
+                if refused { write("unsupported-proof"); }
+                if limited { write("unsupported-limit"); }
+                if timeout { write("proof-incomplete"); }
+                if missing { write("missing-dependency"); }
+                if mode { emit(34); emit(44); } else { write("]: "); }
+            }
+            if mode && problem { emit(34); write("error"); emit(34); write(":"); emit(34); }
             if problem == 0 {
                 lines(19) {
                     let j = 0;
@@ -1774,6 +1942,8 @@ program {
                 if problem == 18 { write("Boolean certificate exceeds query work limit"); }
                 if problem == 19 { write("certificate replay timed out"); }
                 if problem == 20 { write("missing or mismatched replay checker: expected an absolute path to the same gilt-driver binary"); }
+                if problem == 21 { write("install sha256sum to hash replay inputs"); }
+                if problem == 22 { write("sha256sum timed out hashing replay inputs"); }
                 errors = errors-1;
                 if errors { emit(34); write("},"); emit(34); write("error"); emit(34); write(":"); emit(34); }
             }
@@ -1781,7 +1951,6 @@ program {
             emit(10);
         }
     }
-    let imperative = arg_is(4,"runtime");
     if imperative && dispatch {
         if arg_is(1,"launch") { print("dispatch imperative start"); }
         else { print("store launch 10"); print(budgets[0]); }
@@ -1793,10 +1962,10 @@ program {
         else { if arg_is(4,"preview") || arg_is(4,"workspace") {
             print("dispatch preview start");
         } else { if format == 0 && arg_is(4,"samples") == 0 {
-            print("exit 2");
-            print("gilt: expected a command. Run gilt --help for usage.");
+            unsupported = 1;
         } else {
-            if arg(3) != 3 && (format == 0 || arg(3) != 4 || check == 0) {
+            if arg(3) > 3 && (format == 0 || arg(3) != 4 || check == 0) { unsupported = 2; }
+            else { if arg(3) < 3 {
                 print("exit 2");
                 if format { print("gilt: expected SOURCE [--check]"); }
                 else { print("gilt: expected SOURCE"); }
@@ -1809,7 +1978,22 @@ program {
                     else { print("copy copied"); }
                 }
             }
-        } } }
+        } } } }
+    }
+    if unsupported || (prove && dispatch && problem == 1 && arg(14) == 0) {
+        write("dispatch response ");
+        if unsupported == 0 { print("usage"); }
+        if unsupported == 1 { print("badCommand"); }
+        if unsupported == 2 { print("badOption"); }
+        if unsupported == 3 { print("badTarget"); }
+        if unsupported == 4 { print("badBackend"); }
+        if unsupported == 5 { print("badEmit"); }
+        if unsupported == 6 { print("badProof"); }
+        if unsupported == 7 { print("badLimit"); }
+        if unsupported == 8 { print("moduleEmit"); }
+        if unsupported == 9 { print("moduleBackend"); }
+        if unsupported == 10 { print("objectBackend"); }
+        if unsupported == 11 { print("validationScope"); }
     }
     if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }
@@ -1903,7 +2087,7 @@ program {
                 rows = rows+1;
             }
         }
-        if rows == 0 { print("exit 2"); print("gilt: exhaustive check incomplete"); }
+        if rows == 0 { print("dispatch response exhausted"); }
     }
     if arg_is(1,"tested") {
         if ok {

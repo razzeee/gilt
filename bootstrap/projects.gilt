@@ -31,6 +31,8 @@ program {
     let edition = 0;
     let result = 0;
     let problem = 0;
+    let stronger = 0;
+    let bad_option = 0;
     let selector = 0;
     let listing = 0;
     let show = 0;
@@ -59,7 +61,7 @@ program {
                     while ref_length < length { ref[ref_length] = byte(ref_length); ref_length = ref_length+1; }
                 } else { if edition == 1 {
                     if length == 0 || (length >= 2 && byte(0) == 45 && byte(1) == 45) { problem = 11; }
-                    else { if arg_is(option,"1") == 0 { problem = 1; } }
+                    else { if arg_is(option,"1") == 0 { problem = 1; bad_option = 1; } }
                     edition = 2;
                 } else { if problem == 0 {
                     if (selector == 1 || selector == 2) && width_filter == 0 {
@@ -95,6 +97,10 @@ program {
                             revision = index+1;
                         }
                         if (output_option || list_option || show_option || select_option || edition_option || pin) == 0 {
+                            stronger = arg_is(option,"--modular") || arg_is(option,"--proof") ||
+                                arg_is(option,"--require-proof") || arg_is(option,"--require-replay") ||
+                                arg_is(option,"--require-translation-validation");
+                            if length && byte(0) == 45 { bad_option = 1; }
                             if selected || length == 0 || byte(0) == 45 { problem = 1; }
                             selected = index;
                         }
@@ -165,8 +171,31 @@ program {
                 print("append passed"); print("phase init passed"); print("gilt.json");
             } else { problem = 2; }
         }
+        let explicit = arg_is(1,"explicit");
+        let referenced = arg_is(1,"referenced");
+        let contracts_checked = arg_is(1,"contractsChecked");
+        let discovered = arg_is(1,"sourcesChecked");
+        if explicit || referenced || contracts_checked {
+            if ok == 0 { problem = 8; }
+            else { lines(7) { problem = 27; } }
+        }
         if init == 0 && problem == 0 {
-            if arg_is(1,"start") { write("ancestors found "); write(selected); print(" gilt.json .git"); }
+            if arg_is(1,"start") && selected {
+                print("store selectionPath 2");
+                let position = 2;
+                lines(11) {
+                    if position == selected {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                    position = position+1;
+                }
+            }
+            if arg_is(1,"selectionPath") { print("run explicit 4 0 project legacy $2"); }
+            if (arg_is(1,"start") && selected == 0) || explicit {
+                write("ancestors found "); write(selected); print(" gilt.json .git");
+            }
             if arg_is(1,"found") {
                 if ok { print("run discovered 2 0 project discover $1"); }
                 else { problem = 3; }
@@ -185,7 +214,7 @@ program {
                 } else { if exhaustive {
                     print("store cleared 0");
                 } else {
-                    if ok { print("run decoded 1 0 baseline $0 decode manifest"); }
+                    if ok { print("assign root 25 2"); }
                     else {
                         if arg_is(2,"4") { print("run selected 4 0 project select $3 $8"); }
                         else { if arg_is(2,"2") { problem = 4; } else { problem = 8; } }
@@ -198,7 +227,10 @@ program {
                     let i = 0;
                     while i < ref_length { emit(ref[i]); i = i+1; }
                     print("^{tree}");
-                } else { print("run manifestText 1 0 project utf8 $0"); }
+                } else {
+                    if verify { print("run manifestText 1 0 project utf8 $0"); }
+                    else { print("run decoded 1 0 baseline $0 decode manifest"); }
+                }
             }
             if arg_is(1,"ref") { print("external resolved 10 26 10 - git --no-replace-objects -C $25 rev-parse --verify --end-of-options $16"); }
             if arg_is(1,"resolved") {
@@ -322,15 +354,20 @@ program {
                 if ok { print("run decoded 1 0 baseline $0 decode manifest"); } else { problem = 5; }
             }
             if arg_is(1,"decoded") {
-                if ok { print("run parsed 2 0 baseline $1 manifest"); }
+                if ok { print("run references 2 0 baseline $1 references"); }
                 else { problem = 5; }
             }
+            if arg_is(1,"references") {
+                if ok { print("run referenced 4 0 project legacy $2"); } else { problem = 5; }
+            }
+            if referenced { print("run parsed 2 0 baseline $1 manifest"); }
             if arg_is(1,"parsed") && (test || verify) {
                 if ok { print("run mapped 15 0 baseline $1 examples"); } else { problem = 5; }
             }
-            if arg_is(1,"mapped") {
+            if arg_is(1,"mapped") || (arg_is(1,"parsed") && test == 0 && verify == 0) {
                 if ok { print("run policy 13 0 baseline $1 policy"); } else { problem = 5; }
             }
+            if arg_is(1,"parsed") && arg_is(2,"2") { problem = 28; }
             if arg_is(1,"policy") && verify {
                 if ok { print("assign policySaved 28 13"); } else { problem = 5; }
             }
@@ -348,7 +385,7 @@ program {
                 if ok { print("run contractKeys 31 0 baseline $27 keys"); } else { problem = 19; }
             }
             if arg_is(1,"contractKeys") {
-                if ok { print("run paths 1 0 project paths $2"); } else {
+                if ok { print("run contractsChecked 4 0 project legacy $31"); } else {
                     problem = 19;
                     lines(37) {
                         if length == 22 && byte(0) == 74 && byte(1) == 83 && byte(2) == 79 && byte(3) == 78 { problem = 25; }
@@ -379,17 +416,41 @@ program {
                 } else { problem = 5; }
             }
             if arg_is(1,"protected") { print("extend savedManifest 21 0"); }
-            if (arg_is(1,"parsed") && test == 0 && verify == 0) || arg_is(1,"savedManifest") {
+            if (arg_is(1,"policy") && test == 0 && verify == 0) || arg_is(1,"savedManifest") {
                 if ok {
                     if arg(13) { print("run selected 4 0 project select $3 $8"); }
                     else { print("run paths 1 0 project paths $2"); }
                 } else { problem = 5; }
             }
+            if contracts_checked { print("run paths 1 0 project paths $2"); }
             if arg_is(1,"paths") {
                 if ok { print("collect collected"); } else { problem = 6; }
             }
             if arg_is(1,"collected") {
-                if ok { print("run selected 4 0 project select $3 $8"); } else { problem = 6; }
+                if ok { print("run sourcesChecked 4 0 project discovered $3 $25 $13"); } else { problem = 6; }
+            }
+            if discovered {
+                let map = 0;
+                if ok == 0 { problem = 8; }
+                lines(7) {
+                    if byte(0) == 47 { problem = 27; } else { map = 1; }
+                }
+                if problem == 0 {
+                    if map && verify == 0 { print("relative discoveredMap 4"); }
+                    else { print("run selected 4 0 project select $3 $8"); }
+                }
+            }
+            if arg_is(1,"discoveredMap") {
+                if ok { print("run mapText 1 0 project utf8 $0"); } else { problem = 27; }
+            }
+            if arg_is(1,"mapText") {
+                if ok { print("run mapDecoded 1 0 baseline $0 decode map"); } else { problem = 27; }
+            }
+            if arg_is(1,"mapDecoded") {
+                if ok { print("run mapChecked 2 0 baseline $1 map"); } else { problem = 27; }
+            }
+            if arg_is(1,"mapChecked") {
+                if ok { print("run selected 4 0 project select $3 $8"); } else { problem = 27; }
             }
             if arg_is(1,"selected") && test {
                 if ok {
@@ -942,8 +1003,9 @@ program {
             let solver = arg_is(1,"version") || arg_is(1,"answers") || arg_is(1,"modelResult");
             if (arg_is(1,"version") || arg_is(1,"solver") || arg_is(1,"answers") ||
                 arg_is(1,"lines") || arg_is(1,"completeProof") || arg_is(1,"proofs")) && ok == 0 {
-                if arg_is(1,"version") && arg_is(2,"127") {
-                    print("append incomplete"); print("error"); print("verify: missing Z3 executable");
+                if arg_is(1,"version") && (arg_is(2,"127") || arg_is(2,"126")) {
+                    print("append incomplete"); print("error missing-dependency");
+                    print("verify: missing Z3 executable; set GILT_Z3 or install z3");
                 } else { inconclusive = 1; }
             }
             if arg_is(1,"proofs") && ok {
@@ -1322,11 +1384,30 @@ program {
                 if problem {
                     if problem == 8 || problem == 10 || problem == 12 || problem == 16 || problem == 17 || problem == 25 || problem == 26 || ((problem == 2 || problem == 3 || problem == 6) && arg_is(2,"3")) { print("append incomplete"); }
                     else { print("append invalid"); }
-                    print("error");
-                    if problem == 1 { print("invalid project arguments"); }
+                    write("error");
+                    if problem == 1 && bad_option {
+                        if stronger { write(" unsupported-proof"); } else { write(" unsupported-option"); }
+                    }
+                    if problem == 17 { write(" missing-dependency"); }
+                    if problem == 28 { write(" unsupported-proof"); }
+                    if problem == 10 || problem == 25 || problem == 26 || problem == 24 { write(" unsupported-limit"); }
+                    emit(10);
+                    if problem == 1 {
+                        if stronger { print("verify requires the project proof policy; run gilt --help for supported proof options"); }
+                        else { if bad_option { print("invalid project arguments; use --edition 1 and see gilt --help for supported options"); }
+                        else { print("invalid project arguments"); } }
+                    }
+                    if problem == 27 {
+                        lines(7) {
+                            let i = 0;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            print(": rename this file to use the .gilt extension");
+                        }
+                    }
                     if problem == 3 { print("cannot resolve project path"); }
                     if problem == 4 { print("no gilt.json found; supply a file or run `gilt init`"); }
                     if problem == 5 { print("invalid gilt.json: expected edition 1, nonempty sources and required proof"); }
+                    if problem == 28 { print("unsupported verify.proof in gilt.json; this compiler supports only required"); }
                     if problem == 6 { print("expected safe relative project paths"); }
                     if problem == 8 { print("cannot check project"); }
                     if problem == 9 { print("no matching scalar source files"); }
@@ -1345,7 +1426,7 @@ program {
                     if problem == 14 { print("no previous test run"); }
                     if problem == 15 { print("unsafe or invalid failed.json"); }
                     if problem == 16 { print("cannot read or save failures"); }
-                    if problem == 17 { print("verify --trusted-ref: missing git"); }
+                    if problem == 17 { print("verify --trusted-ref: missing git; install git on PATH"); }
                     if problem == 18 {
                         write("cannot resolve trusted Git reference: ");
                         let i = 0;

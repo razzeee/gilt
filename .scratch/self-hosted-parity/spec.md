@@ -31,7 +31,7 @@ independently calculated answers available to check the standalone stage.
 ## User Stories
 
 1. As an application developer, I want to build the transfer policy from an installed stage, so that I can ship a working native program on a minimal machine.
-2. As a maintainer, I want existing `.proof` files and new `.gilt` files to behave alike, so that adoption needs no source migration.
+2. As a maintainer, I want explicit errors for legacy source paths so that discovery cannot silently omit a program.
 3. As a developer, I want to select the direct backend explicitly, so that a missing capability cannot silently invoke a different compiler.
 4. As a user, I want a list of supported commands and prerequisites, so that I can prepare a machine before starting a build.
 5. As a policy author, I want to place a public function before its helpers, so that readers can start with the entry point.
@@ -90,7 +90,7 @@ useful and does not depend on completing project support.
 
 ### 3. Run projects and modular proofs
 
-- [REQ-project] Discover the nearest edition 1 manifest within the existing project boundary. Honor source selections, project-relative paths and `.gilt` and `.proof` compatibility. Keep each listed source a separate program. Preserve the distinction between explicit legacy file commands and edition 1 semantics.
+- [REQ-project] Discover the nearest edition 1 manifest within the existing project boundary. Honor source selections and project-relative paths. Accept only `.gilt` sources. Reject `.proof` explicitly on direct input and during discovery under the [standalone release policy](../standalone-release/spec.md). Keep each listed source a separate program. Preserve the distinction between explicit legacy file commands and edition 1 semantics.
 - [REQ-commands] Provide standalone project `check`, `test` and `verify`. Match production behavior for formatting and lint gates required by verification, warning policy, trusted examples, contract maps, test listing, exact and filtered test selection and rerunning failed selections. Report the scope of each run. Reject unsupported options before checking a narrower scope.
 - [REQ-trust] Keep the manifest, contract snapshots and trusted example files independent of the candidate. Support the existing trusted Git reference check when requested, with Git required only for Git-dependent operations. Detect changed or missing protected inputs. Never accept candidate examples as substitutes for missing trusted examples.
 - [REQ-project-build] Allow `build` in an edition 1 project to select a manifest source explicitly and use its reviewed inputs. Reject ambiguous entry selection and sources outside the manifest. Gate project publication on successful project verification and identify the selected program and verification scope in the build report. Preserve the single-file build interface.
@@ -129,7 +129,7 @@ alone cannot determine correctness.
 
 ## Out of Scope
 
-- Replacing the production Rust compiler, the C seed, Z3 or the existing browser backends.
+- Retiring the Rust reference compiler, replacing the C seed, Z3 or the existing browser backends. The [self-hosted compiler plan](../self-hosted-compiler/spec.md) sets the development default and retirement criteria.
 - Full parity for every production command, including the language server, editor features, chunk merging, LLVM releases, foreign libraries and non-Linux direct targets.
 - New language syntax for imports, cross-module linking, general recursion or a new dynamic ABI.
 - Extending numeric runtime verification to arbitrary file or JSON operations, or claiming the standalone runtime proves imperative programs.

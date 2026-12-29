@@ -2,7 +2,21 @@
 
 gilt is a language for agent-written software. Its compiler checks whether a
 change preserves the guarantees the developer declared. Spell `gilt` in
-lowercase. Use `.gilt` for new examples and preserve `.proof` compatibility.
+lowercase. Use `.gilt` as the only source extension.
+
+## Source migration
+
+Rename every tracked `.proof` source to `.gilt`, including fixtures and
+archived copies. Update active references. Stop on collisions or ambiguous
+mappings. Verify the original byte hashes, contract values, expected results
+and recorded measurements. Preserve signed or hash-bound records and frozen
+study protocols. Document how each recorded legacy path maps to the renamed
+file and verify its bytes against the original hash.
+
+Write new evidence with `source.gilt`. Only historical evidence readers may
+accept `source.proof`. Reject `.proof` source paths with an explicit error
+that tells users to rename the file, including during project discovery.
+Keep unrelated names such as the `verify.proof` policy unchanged.
 
 ## Local planning
 
@@ -53,10 +67,25 @@ in [compiler architecture](docs/profiling.md#compiler-architecture).
 
 ## Verification
 
-Run `scripts/dev` to check tools and storage. Use `scripts/dev COMMAND ...`
-to run with the same settings. See [development setup](docs/development.md).
+Use the [Rust-free development workflow](docs/development.md#develop-the-standalone-compiler-without-rust)
+for routine changes. For compiler changes, run the focused regression first,
+then `sh scripts/check-bootstrap.sh`.
 
-For compiler changes, run the focused regression first, then the full suite.
+For scanner changes, edit the sources in `bootstrap/`. Regenerate stale
+tables with `python3 bootstrap/generate.py --from-c-seed` and run
+`python3 bootstrap/generate.py --from-c-seed --check`.
+
+Before starting the next change, run `scripts/dev smoke`.
+
+For script changes, run `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+Report skipped checks, missing tools, solver timeouts and unsupported inputs.
+
+### Reference checks
+
+Run the separate Rust reference checks for reference compiler changes and
+before release or default promotion. Run `scripts/dev doctor reference` to
+check tools and storage. Use `scripts/dev COMMAND ...` to run with
+the same settings. Run the focused regression first, then the full suite.
 Integration tests need Z3, GCC, PCRE2 development files and Node.
 
 ```sh
@@ -65,21 +94,20 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked -- --include-ignored
 ```
 
-For scanner changes, edit the sources in `bootstrap/` and regenerate stale
-tables. Run `python3 bootstrap/generate.py PATH_TO_GILT --check` with the
-rebuilt compiler.
-
-For script changes, run `python3 -m unittest discover -s scripts -p 'test_*.py'`.
-Report skipped checks, missing tools, solver timeouts and unsupported inputs.
+Check scanner generation with the rebuilt reference compiler:
+`python3 bootstrap/generate.py PATH_TO_GILT --check`.
 
 ## Benchmarks and research
 
-After each change, run `scripts/dev smoke` before starting the next change.
-It builds the release compiler and checks all four languages in three
-[Split](https://github.com/razzeee/language-benchmarks) rounds. Report any
-failures. Run agent or token trials only when explicitly requested.
+Run cross-language comparisons separately in
+[Split](https://github.com/razzeee/language-benchmarks). Check self-hosted
+gilt, Blood, Rust and C in three rounds with
+`scripts/dev compare --stage ./stage/gilt-driver`. Verify the compiler path
+and hash in the receipt before attributing results to the self-hosted
+compiler. Report any failures.
 
-Publish cross-language comparisons in Split. Preserve frozen study protocols.
+Run agent or token trials only when explicitly requested.
+Publish cross-language comparisons in Split.
 Keep raw trial responses and local experiment files out of commits.
 
 ## Documentation and comments

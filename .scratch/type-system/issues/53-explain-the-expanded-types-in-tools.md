@@ -8,5 +8,7 @@
 
 **Status:** done
 
-- [x] Check hover, formatting twice, diagnostic spans and highlighting for new types and same-spelling identifiers in both source extensions.
+- [x] Check hover, formatting twice, diagnostic spans and highlighting for new types and same-spelling identifiers.
 - [x] Run the documented packet and temperature examples. Check that the reference, user guides and bundled guidance agree on supported operations.
+
+The original check covered both extensions. Use `.gilt` for all examples after migration.

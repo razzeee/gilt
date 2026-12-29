@@ -9,4 +9,6 @@
 **Status:** done
 
 - [x] Formatting twice produces identical short spellings without changing comments or identifiers.
-- [x] Both source extensions reject boolean as a type while accepting it as a function or parameter name.
+- [x] Reject boolean as a type while accepting it as a function or parameter name.
+
+The original check covered both extensions. Repeat it with migrated `.gilt` sources.

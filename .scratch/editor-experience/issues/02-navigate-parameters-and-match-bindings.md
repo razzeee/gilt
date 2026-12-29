@@ -1,6 +1,6 @@
 # 02: Navigate parameters and match bindings
 
-**What to build:** Resolve definitions, references and typed hover by declaration across both extensions.
+**What to build:** Resolve definitions, references and typed hover by declaration in `.gilt` files.
 
 **Requirements:** REQ-locals
 

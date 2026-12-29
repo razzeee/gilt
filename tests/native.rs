@@ -248,6 +248,11 @@ fn packet_length_native_validation_matches_every_length() {
     let report =
         native::validate(include_str!("../examples/packet_length.gilt"), &out, None).unwrap();
     assert_eq!(report.admitted_cases, 65536);
+    assert_eq!(
+        std::fs::read(out.join("source.gilt")).unwrap(),
+        include_bytes!("../examples/packet_length.gilt").as_slice()
+    );
+    assert!(!out.join("source.proof").exists());
     let actual = std::fs::read_to_string(out.join("actual.txt")).unwrap();
     assert!(actual.lines().eq((0..=65535).map(|length| {
         if length <= 255 {
@@ -263,7 +268,7 @@ fn packet_length_native_validation_matches_every_length() {
 fn finite_native_artifact_matches_every_admitted_input() {
     let temp = tempfile::tempdir().unwrap();
     let report = native::validate(
-        include_str!("../examples/native.proof"),
+        include_str!("../examples/native.gilt"),
         &temp.path().join("native"),
         None,
     )

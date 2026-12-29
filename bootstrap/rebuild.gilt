@@ -3,7 +3,7 @@ program {
     let bootstrap = arg_is(4,"bootstrap");
     let supplied = bootstrap && arg(3) == 4;
     if arg_is(1,"start") {
-        let valid = arg(3) == 3 || (arg(3) == 5 && arg_is(8,"--backend") && (direct || arg_is(43,"c")));
+        let valid = arg(3) == 3 || (arg(3) == 5 && arg_is(42,"--backend") && (direct || arg_is(43,"c")));
         if bootstrap { valid = arg(3) == 3 || supplied; }
         let index = 2;
         lines(11) {
@@ -11,9 +11,14 @@ program {
             index = index+1;
         }
         if valid == 0 || index != arg(3) {
-            print("exit 2");
-            if bootstrap { print("gilt: expected bootstrap [STAGE] OUTPUT"); }
-            else { print("gilt: expected rebuild OUTPUT [--backend c|direct]"); }
+            if bootstrap == 0 && arg(3) > 3 {
+                if arg_is(42,"--backend") { print("dispatch response badBackend"); }
+                else { print("dispatch response badOption"); }
+            } else {
+                print("exit 2");
+                if bootstrap { print("gilt: expected bootstrap [STAGE] OUTPUT"); }
+                else { print("gilt: expected rebuild OUTPUT [--backend c|direct]"); }
+            }
         } else {
             print("store tools 10");
             print("compiler");
@@ -140,13 +145,13 @@ program {
             }
             tool = tool+1;
         }
-        print("copy|lexer.proof");
-        print("copy|identifier.proof");
+        print("copy|lexer.gilt");
+        print("copy|identifier.gilt");
         print("copy|operator.gilt");
         print("copy|precedence.gilt");
         print("copy|punctuation.gilt");
-        print("append|input|out/lexer.proof");
-        print("append|input|out/identifier.proof");
+        print("append|input|out/lexer.gilt");
+        print("append|input|out/identifier.gilt");
         print("append|input|out/operator.gilt");
         print("append|input|out/precedence.gilt");
         print("append|input|out/punctuation.gilt");

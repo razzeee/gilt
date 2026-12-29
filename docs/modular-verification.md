@@ -4,7 +4,7 @@ Use `--modular` on `prove`, `baseline`, `chunk`, or `merge`. Inline verification
 remains the default and serves as a concrete reference implementation.
 
 ```sh
-gilt prove examples/transfer.proof --modular \
+gilt prove examples/transfer.gilt --modular \
   --baseline examples/transfer.contracts.json --json
 ```
 

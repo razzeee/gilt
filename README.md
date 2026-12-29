@@ -10,6 +10,19 @@ If it finds a violation, it replays the failing input in the interpreter.
 [Agent guide](skills/gilt/SKILL.md) ·
 [Benchmarks](https://razzeee.github.io/language-benchmarks/)
 
+## License
+
+You may redistribute and modify gilt under the [GNU General Public License,
+version 3 only](LICENSE) (`GPL-3.0-only`). This grant covers all of gilt's
+own code, including the bootstrap compiler and embedded runtime. There is
+no runtime or linking exception. Third-party components retain their own terms.
+
+Running gilt does not by itself put your input or output under the GPL.
+Generated code and executables can include parts of gilt's runtime. Before
+distributing them, check which parts they contain. If the combined work is
+covered by the GPL, distribute it under GPLv3 and provide Corresponding
+Source for the whole covered work when you distribute object code.
+
 ## Find a bug a test misses
 
 Suppose orders of $50 or more qualify for free shipping. Save this as
@@ -53,6 +66,9 @@ gilt verify
 
 This creates and verifies a starter project. Its `gilt.json` identifies the
 sources, reviewed contracts, independent examples and benchmarks.
+Use `.gilt` for every source file. If project discovery finds a `.proof`
+file, gilt stops before reporting results for any source. Rename the file
+to `.gilt` and update any explicit source paths in `gilt.json`.
 
 | Project command | What it checks or produces |
 | --- | --- |
@@ -82,13 +98,13 @@ See [project commands and exit codes](https://razzeee.github.io/gilt/commands/).
 Pure functions support `bool`, `u8`, `u64`, `Option<T>` and `Result<T, E>`.
 Use exhaustive `match` to handle missing values and errors. See
 [runnable examples](examples/unions.gilt) and [calling conventions](docs/union-types.md).
-Use `.gilt` for new files. Existing `.proof` files and baselines still work.
+Use `.gilt` for source files.
 
-From the repository root, build the [transfer policy](examples/transfer.proof)
+From the repository root, build the [transfer policy](examples/transfer.gilt)
 with Z3 and GCC. Use a new output directory. The last command requires Node.
 
 ```sh
-gilt build examples/transfer.proof \
+gilt build examples/transfer.gilt \
   --baseline examples/transfer.contracts.json --target native --target web --out dual
 printf '1 10 0 3 1\n' | ./dual/program
 node --input-type=module -e "import {debit} from './dual/program.mjs'; console.log(debit(10n,0n,3n,true))"
@@ -160,10 +176,11 @@ checkout with Rust, Python 3.11 or later, binutils, GNU tar and gzip.
 Install the matching `rust-docs` component before packaging or checking
 notices. Both commands read `COPYRIGHT-library.html` from the toolchain.
 Use a new directory for each build. The archive
-contains the compiler, the standalone bootstrap sources, dependency
-licenses and a union example. To bootstrap offline, install a POSIX shell,
-GCC with binutils and libc development files, GNU coreutils, sed, cmp and
-Z3 before disconnecting. The unpacked archive needs neither Rust nor Cargo.
+contains the compiler, the standalone bootstrap sources, `LICENSE`,
+dependency notices and a union example. To bootstrap offline, install a
+POSIX shell, GCC with binutils and libc development files, GNU coreutils,
+sed, cmp and Z3 before disconnecting. The unpacked archive needs neither
+Rust nor Cargo.
 For your own build, check the archive and extract it manually into a new
 directory from the checkout root:
 
@@ -216,7 +233,7 @@ paths. Allow space for a private copy of the archive and its unpacked files.
 It runs the staged compiler with `--version` before moving the directory
 into place. This step requires `renameat2` with no replacement support.
 An existing version directory stops the install. Run the compiler at the
-printed path, such as `"$prefix/gilt-0.1.0-x86_64-unknown-linux-gnu/gilt"`.
+path the installer prints.
 The installer leaves `PATH` and shell configuration unchanged.
 
 To try the standalone compiler alongside that version, see
@@ -253,14 +270,16 @@ The guide lists prerequisites for each operation.
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
 builds on one runner. A different user builds a third archive on a fresh
-runner. Leave `review` blank to run both builds on the first runner and
-the independent build without transferring files or comparing across hosts.
-With `review` set, each runner checks its archive against the reviewed digest
-and notices before upload. If the independent digest differs, supply its
-separate human decision in `rebuild_review` as well. This permits comparison
-of both reviewed archives. A mismatch reports the first differing entry
-when possible and blocks `gilt-linux`. After a match the comparison job
-checks the first archive again before uploading `gilt-linux`.
+runner. Leave both inputs blank to compare archive and manifest SHA-256
+digests across runners without uploading files. Each runner reports both
+digests in its job summary.
+
+With `review` set, each runner checks both digests and the archived notices
+before upload. If either digest differs on the independent runner, supply a
+separate human decision in `rebuild_review` to compare the reviewed files.
+A mismatch blocks `gilt-linux`. The comparison job reports the first differing
+entry when possible. After a match it checks the first build against `review`
+again before uploading `gilt-linux`.
 
 Only a successful comparison qualifies the `gilt-linux` workflow
 artifact for that revision, toolchain and archive digest. The intermediate
@@ -311,23 +330,41 @@ the host. `build_only` includes build dependencies and procedural macros.
 Check the Rust runtime terms in `COPYRIGHT-library.html` separately.
 The manifest's system libraries and command prerequisites are external.
 
-Distribution is blocked until the project supplies `LICENSE-MIT` and
-`LICENSE-APACHE` for the declaration in `Cargo.toml`. A human reviewer must
-check that the grants cover the shipped files and resolve all obligations.
+The packager and notice checker require `GPL-3.0-only` in `Cargo.toml`
+and an exact copy of [GNU's GPLv3 text](https://www.gnu.org/licenses/gpl-3.0.txt)
+in `LICENSE`. The archive contains the same text in `licenses.txt`.
+
+Distribution remains blocked pending human review. The bootstrap sources
+alone do not provide Corresponding Source for the packaged Rust compiler.
+[Stage the matching Linux source and compare the offline rebuild](docs/linux-source.md)
+before review.
+For a download under GPLv3 section 6(d), offer equivalent access to the
+matching source at no extra charge and give clear directions beside the
+binary. Include the preferred sources for modification, covered dependencies,
+interface definitions and scripts needed to build, install and run the work.
+Check any System Library exclusions and whether a User Product requires
+Installation Information.
+
+A human reviewer must verify source availability for the exact build,
+license compatibility, copyright and attribution notices, and any required
+change notices. Resolve all outstanding obligations before approval.
 Keep their decision in a separate JSON file with `reviewer`, `decision`,
-`archive_sha256`, `project_license` and an `unresolved` list. Run this in
-the original checkout with the same toolchain:
+`archive_sha256`, `manifest_sha256`, `project_license` and an `unresolved`
+list. Keep the `.tar.gz.json` manifest beside the archive. Run this in the
+original checkout with the same toolchain:
 
 ```sh
 python3 scripts/linux_notices.py check dist/*.tar.gz review.json
 ```
 
-The check requires `approved`, the exact archive digest, the declared
-license expression and an empty list of unresolved obligations. It compares
-the archived notices with local sources. It cannot authenticate the reviewer
-or decide whether the grants suffice. Supply the trusted record as the
-workflow's `review` input to upload the matching candidate, checksum and
-manifest. Public release requires separate authorization.
+The check requires `approved`, the exact SHA-256 digests of the archive and
+manifest, the declared license expression and an empty list of unresolved
+obligations. The manifest must record the same archive digest. The check
+rejects duplicate JSON keys and nonstandard numbers in either document.
+It compares the archived notices with local sources. It cannot authenticate
+the reviewer or decide whether the grants suffice. Supply the trusted record
+as the workflow's `review` input to upload the matching candidate, checksum
+and manifest. Public release requires separate authorization.
 
 Run the example with the packaged compiler, then bootstrap a compiler
 and use it to prove the example:
@@ -342,7 +379,7 @@ first/gilt-driver prove unions.gilt
 
 ### Editor and contributor tools
 
-Start `gilt lsp` over standard input and output for `.gilt` and `.proof`
+Start `gilt lsp` over standard input and output for `.gilt`
 files. It provides diagnostics, formatting, hover, symbols, function
 completion, navigation and rename. [Try a repair in Neovim](site/src/content/docs/commands.md#verify-an-edit-in-neovim)
 to check an unsaved body against its project contract. Build with

@@ -157,7 +157,7 @@ fn admission_does_not_hide_undefined_preconditions() {
 #[test]
 #[ignore = "requires Z3; CI runs with --include-ignored"]
 fn proves_transfer_policy_over_full_width_inputs() {
-    let source = include_str!("../examples/transfer.proof");
+    let source = include_str!("../examples/transfer.gilt");
     let run = symbolic::prove(
         source,
         Some(include_str!("../examples/transfer.contracts.json")),
@@ -180,8 +180,9 @@ fn proves_transfer_policy_over_full_width_inputs() {
     assert!(run.save(&evidence, source, protected).is_err());
     assert_eq!(
         run.report.source_sha256,
-        baseline::hash(std::fs::read(evidence.join("source.proof")).unwrap())
+        baseline::hash(std::fs::read(evidence.join("source.gilt")).unwrap())
     );
+    assert!(!evidence.join("source.proof").exists());
     for (name, hash) in &run.report.query_sha256 {
         let query = std::fs::read(evidence.join(name)).unwrap();
         assert_eq!(*hash, baseline::hash(query));
@@ -277,7 +278,7 @@ fn cli_baselines_are_verified_and_cannot_be_overwritten() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("contracts.json");
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args(["baseline", "examples/transfer.proof", "--out"])
+        .args(["baseline", "examples/transfer.gilt", "--out"])
         .arg(&path)
         .arg("--json")
         .output()
@@ -289,7 +290,7 @@ fn cli_baselines_are_verified_and_cannot_be_overwritten() {
     );
     let saved = std::fs::read(&path).unwrap();
     let again = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args(["baseline", "examples/transfer.proof", "--out"])
+        .args(["baseline", "examples/transfer.gilt", "--out"])
         .arg(&path)
         .output()
         .unwrap();
@@ -297,7 +298,7 @@ fn cli_baselines_are_verified_and_cannot_be_overwritten() {
     assert_eq!(std::fs::read(&path).unwrap(), saved);
     let failed = directory.path().join("must-not-exist.json");
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args(["baseline", "examples/broken.proof", "--out"])
+        .args(["baseline", "examples/broken.gilt", "--out"])
         .arg(&failed)
         .output()
         .unwrap();

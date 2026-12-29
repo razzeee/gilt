@@ -3,8 +3,8 @@
 ## Preview a repair
 
 ```sh
-sha=$(sha256sum examples/transfer.proof | cut -d' ' -f1)
-gilt preview examples/transfer.proof --function debit \
+sha=$(sha256sum examples/transfer.gilt | cut -d' ' -f1)
+gilt preview examples/transfer.gilt --function debit \
   --baseline examples/transfer.contracts.json --expect "$sha" \
   --body 'sender' \
   --body 'if can_transfer(sender, recipient, amount, authorized) { sender - amount } else { sender }' \
@@ -110,7 +110,7 @@ not a measured reduction in real-world Git conflict rates.
 ## Executed feedback benchmark
 
 ```sh
-cargo run --locked --release -- bench-workflow benchmarks/changes.json \
+cargo run --locked --release -- bench-workflow benchmarks/changes.gilt.json \
   --rounds 5 --out target/new-benchmark.json
 ```
 
@@ -127,7 +127,11 @@ solver or infrastructure failure aborts the benchmark rather than scoring as bug
 detection. The output records all observations, labels, source/workload hashes,
 build mode, platform, solver identity, query counts, and timing samples.
 
-Recorded five-round release-build results in
+The [original workload](../benchmarks/changes.json) used `../examples/transfer.proof`.
+The [current workload](../benchmarks/changes.gilt.json) changes only that path
+to `../examples/transfer.gilt`. The source bytes and contracts are unchanged.
+
+Recorded five-round release-build results for the original workload in
 [`evidence/workflow-benchmark.json`](../evidence/workflow-benchmark.json):
 
 - Example feedback: median **1.12 ms** per workload; missed all **3/3** defects

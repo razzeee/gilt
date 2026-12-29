@@ -36,8 +36,11 @@ BUILDS = {
     }),
     "llvm": ("native", "native", ("--backend", "llvm"), None, {
         "clang": ("missing clang",),
-        "ld": ("unable to execute command", "No such file or directory", "linker command failed"),
-        LIBC: ("crti.o", "-lc", "linker command failed"),
+        "ld": ("unable to execute command",
+               ("No such file or directory", 'Executable "ld" doesn\'t exist!'),
+               "linker command failed"),
+        LIBC: ("cannot find crti.o:", ("cannot find -lc", "cannot find Scrt1.o:"),
+               "linker command failed"),
     }),
     "direct": ("linux-x86_64", "native", ("--backend", "direct"), None, {}),
     "javascript": ("web", "web", (), "mjs", {}),
@@ -83,9 +86,12 @@ def check(root, work, missing):
         output = result.stdout + result.stderr
         if operation and not re.search(rf"^gilt: {operation}\b", result.stderr, re.M):
             raise SystemExit(f"{case}: missing {operation} diagnostic:\n{output}")
-        if result.returncode != status or any(
-            not re.search(rf"(?<!\w){re.escape(text)}(?!\w)", output) for text in contains
-        ):
+
+        def matches(required):
+            choices = (required,) if isinstance(required, str) else required
+            return any(re.search(rf"(?<!\w){re.escape(text)}(?!\w)", output) for text in choices)
+
+        if result.returncode != status or not all(map(matches, contains)):
             raise SystemExit(f"{case}: {args} expected exit {status} and {contains}, "
                              f"got {result.returncode}:\n{output}")
         return result.stdout
@@ -96,50 +102,49 @@ def check(root, work, missing):
         raise SystemExit(f"{root.name}: unexpected compiler version {version!r}")
     run(gilt, "--help", contains=("gilt prove", "gilt build"))
     run(gilt, "skills", contains=("name: gilt", "ensures"))
-    for extension in ("gilt", "proof"):
-        sample = f"unions.{extension}"
-        run(gilt, "samples", sample, contains=("1 tests passed", "Examples only"))
-        good = f"identity.{extension}"
-        bad = f"broken.{extension}"
-        baseline = ("--baseline", "contracts.json")
-        if missing == "z3":
-            for source in (good, bad):
-                run(gilt, "prove", source, *baseline, status=1,
-                    contains=("error[solver]", "cannot start Z3"))
-        else:
-            run(gilt, "prove", good, *baseline, contains=("identity: verified", "Z3 version"))
-            run(gilt, "prove", bad, *baseline, status=1,
-                contains=("error[postcondition]", 'counterexample: {"x":255}'))
-        for backend, (target, operation, options, module_type, failures) in BUILDS.items():
-            out = f"{case}/{backend}-{extension}"
-            args = [gilt, "build", good, *baseline, "--target", target, "--out", out, *options]
-            if missing == "z3" or missing in failures:
-                reasons = ("verification missing z3",) if missing == "z3" else failures[missing]
-                unexpected_stdout = run(*args, status=2, operation=operation, contains=reasons)
-                if unexpected_stdout:
-                    raise SystemExit(f"{case}: unexpected build output: {unexpected_stdout}")
-                if os.path.lexists(work / out):
-                    raise SystemExit(f"Failed build left {out}")
+    run(gilt, "samples", "broken.proof", status=2, contains=("broken.proof", "rename", ".gilt"))
+    run(gilt, "samples", "unions.gilt", contains=("1 tests passed", "Examples only"))
+    good = "identity.gilt"
+    bad = "broken.gilt"
+    baseline = ("--baseline", "contracts.json")
+    if missing == "z3":
+        for source in (good, bad):
+            run(gilt, "prove", source, *baseline, status=1,
+                contains=("error[solver]", "cannot start Z3"))
+    else:
+        run(gilt, "prove", good, *baseline, contains=("identity: verified", "Z3 version"))
+        run(gilt, "prove", bad, *baseline, status=1,
+            contains=("error[postcondition]", 'counterexample: {"x":255}'))
+    for backend, (target, operation, options, module_type, failures) in BUILDS.items():
+        out = f"{case}/{backend}-gilt"
+        args = [gilt, "build", good, *baseline, "--target", target, "--out", out, *options]
+        if missing == "z3" or missing in failures:
+            reasons = ("verification missing z3",) if missing == "z3" else failures[missing]
+            unexpected_stdout = run(*args, status=2, operation=operation, contains=reasons)
+            if unexpected_stdout:
+                raise SystemExit(f"{case}: unexpected build output: {unexpected_stdout}")
+            if os.path.lexists(work / out):
+                raise SystemExit(f"Failed build left {out}")
+            continue
+        artifacts = json.loads(run(*args))["artifacts"]
+        if len(artifacts) != 1 or artifacts[0]["backend"] != backend:
+            raise SystemExit(f"{case}: expected {backend}, got {artifacts}")
+        if module_type:
+            module = f"{out}/program.{module_type}"
+            if not (work / module).is_file():
+                raise SystemExit(f"Missing {module}")
+            try:
+                answer = run("node", "--input-type=module", "-e", MODULE_TEST, module)
+            except FileNotFoundError:
+                if missing != "node":
+                    raise
                 continue
-            artifacts = json.loads(run(*args))["artifacts"]
-            if len(artifacts) != 1 or artifacts[0]["backend"] != backend:
-                raise SystemExit(f"{case}: expected {backend}, got {artifacts}")
-            if module_type:
-                module = f"{out}/program.{module_type}"
-                if not (work / module).is_file():
-                    raise SystemExit(f"Missing {module}")
-                try:
-                    answer = run("node", "--input-type=module", "-e", MODULE_TEST, module)
-                except FileNotFoundError:
-                    if missing != "node":
-                        raise
-                    continue
-                if missing == "node" or answer != "255\n":
-                    raise SystemExit(f"Unexpected Node result for {module}: {answer!r}")
-            else:
-                answer = run(work / out / "program", stdin="0 0\n0 255\n")
-                if answer != "0\n255\n":
-                    raise SystemExit(f"Wrong result for {out}: {answer!r}")
+            if missing == "node" or answer != "255\n":
+                raise SystemExit(f"Unexpected Node result for {module}: {answer!r}")
+        else:
+            answer = run(work / out / "program", stdin="0 0\n0 255\n")
+            if answer != "0\n255\n":
+                raise SystemExit(f"Wrong result for {out}: {answer!r}")
     return case
 
 
@@ -150,11 +155,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gilt offline ") as temp:
         work = Path(temp)
         (work / "contracts.json").write_text(CONTRACT)
-        for extension in ("gilt", "proof"):
-            shutil.copyfile(root / "unions.gilt", work / f"unions.{extension}")
-            (work / f"identity.{extension}").write_text(SOURCE)
-            broken = SOURCE.replace("{ x }", "{ if (x == 255) { 0 } else { x } }")
-            (work / f"broken.{extension}").write_text(broken)
+        shutil.copyfile(root / "unions.gilt", work / "unions.gilt")
+        (work / "identity.gilt").write_text(SOURCE)
+        broken = SOURCE.replace("{ x }", "{ if (x == 255) { 0 } else { x } }")
+        (work / "broken.gilt").write_text(broken)
+        (work / "broken.proof").write_text(broken)
         for missing in (None, *TOOLS, LIBC):
             original = {p: p.read_bytes() for p in work.rglob("*")
                         if not p.is_symlink() and p.is_file()}

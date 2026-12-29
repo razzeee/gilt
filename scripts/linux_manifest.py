@@ -7,19 +7,19 @@ import re
 import stat
 import subprocess
 import tarfile
-import tomllib
 
 
 BOOTSTRAP_FILES = """
 gilt compiler.gilt scan.gilt rules.gilt tables.gilt pure.gilt project.gilt
-operator.gilt precedence.gilt punctuation.gilt lexer.proof identifier.proof
+operator.gilt precedence.gilt punctuation.gilt lexer.gilt identifier.gilt
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
 driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt
 scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 native_strings.h native_strings.c
 """.split()
-PACKAGE_FILES = {"gilt", "unions.gilt", "licenses.txt", "COPYRIGHT-library.html"}
+GPL3_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+PACKAGE_FILES = {"gilt", "unions.gilt", "LICENSE", "licenses.txt", "COPYRIGHT-library.html"}
 PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
 ABSOLUTE_PATH = re.compile(
     rb"(?<![\w./-])(?:-[A-Za-z][\w-]*)?(?P<path>/[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-])"
@@ -37,6 +37,12 @@ RUNTIME_PATH = re.compile(
 X86_MOVABS_PATH = re.compile(
     rb"(?<=[\x48-\x4f][\xb8-\xbf])/(?:dev/ran|dev/ura|proc/se|sys/fs/|usr/lib)"
     rb"(?=[\x40-\x4f]?[^\x20-\x7e])"
+)
+PACKED_RUNTIME_STRINGS = (
+    b"/usr/lib/libSystem.B.dylibfatal runtime error: thread local panicked on drop, aborting\n",
+    b"/dev/randomfailed to generate random datathe number of hardware threads is not known "
+    b"for the target platform/usr/lib/debug/.build-id//usr/lib/debugfatal runtime error: "
+    b"the System allocator may not use TLS with destructors, aborting\n",
 )
 LINKER_ARGUMENTS = re.compile(
     rb"(?:/usr/lib/libSystem\.B\.dylib|"
@@ -73,19 +79,17 @@ def cargo_features(host):
     return sorted(features.split(",")) if features else []
 
 
-def identity(archive, root):
-    package = tomllib.loads(Path("Cargo.toml").read_text())["package"]
+def manifest_fields(archive, root):
+    from compiler_version import reference_version
+
+    version = reference_version(Path.cwd())
     host = re.search(r"^host: (\S+)", output("rustc", "-vV"), re.M)[1]
-    name = f"gilt-{package['version']}-{host}"
-    if package["name"] != "gilt" or archive.name != name + ".tar.gz" or root.name != name:
+    name = f"gilt-{version}-{host}"
+    if archive.name != name + ".tar.gz" or root.name != name:
         raise SystemExit(f"{archive.name}: expected package {name}")
-    expected = f"gilt {package['version']}"
-    actual = output(root / "gilt", "--version")
-    if actual != expected:
-        raise SystemExit(f"gilt --version: expected {expected}, got {actual}")
     return {
-        "name": package["name"],
-        "version": package["version"],
+        "name": "gilt",
+        "version": version,
         "host": host,
         "revision": output("git", "rev-parse", "HEAD"),
         "rustc": output("rustc", "--version"),
@@ -107,6 +111,32 @@ def identity(archive, root):
         },
         "archive_sha256": digest(archive),
     }
+
+
+def identity(archive, root):
+    fields = manifest_fields(archive, root)
+    expected = f"gilt {fields['version']}"
+    actual = output(root / "gilt", "--version")
+    if actual != expected:
+        raise SystemExit(f"gilt --version: expected {expected}, got {actual}")
+    return fields
+
+
+def reject_path(name, data, category, offset):
+    before = data[max(0, offset - 4):offset]
+    after = data[offset:offset + 32]
+    instruction = "movabs" if re.search(rb"[\x48-\x4f][\xb8-\xbf]\Z", before) else "other"
+
+    def shape(chunk):
+        return "".join(
+            "/" if byte == 47 else "0" if byte == 0 else "x" if 32 <= byte <= 126 else "#"
+            for byte in chunk
+        )
+
+    raise SystemExit(
+        f"{name}: machine path in package ({category}, offset {offset}, "
+        f"{instruction}, {shape(before)}|{shape(after)})"
+    )
 
 
 def inventory(root, writing):
@@ -131,25 +161,27 @@ def inventory(root, writing):
             entry.update(type="directory", size=0)
         elif name in PACKAGE_FILES and stat.S_ISREG(mode):
             data = path.read_bytes()
-            if (
-                any(prefix in data for prefix in prefixes)
-                or (roots and any(
-                    not RUST_SOURCE.match(data, match.start())
-                    for match in configured_path.finditer(data)
-                ))
-                or any(
-                    not RUST_SOURCE.match(data, start)
-                    and not RUNTIME_PATH.match(data, start)
-                    and not (name == "gilt" and (
-                        X86_MOVABS_PATH.match(data, start)
-                        or LINKER_ARGUMENTS.match(data, start)
-                    ))
-                    and not (name == "bootstrap/driver.c"
-                             and data.startswith(b'"/proc/self/fd/%d"', start - 1))
-                    for start in (match.start("path") for match in ABSOLUTE_PATH.finditer(data))
-                )
-            ):
-                raise SystemExit(f"{name}: machine path in package")
+            for prefix in sorted(prefixes):
+                offset = data.find(prefix)
+                if offset >= 0:
+                    reject_path(name, data, "prefix", offset)
+            if roots:
+                for match in configured_path.finditer(data):
+                    if not RUST_SOURCE.match(data, match.start()):
+                        reject_path(name, data, "configured", match.start())
+            for match in ABSOLUTE_PATH.finditer(data):
+                start = match.start("path")
+                if RUST_SOURCE.match(data, start) or RUNTIME_PATH.match(data, start):
+                    continue
+                if name == "gilt" and (
+                    X86_MOVABS_PATH.match(data, start)
+                    or LINKER_ARGUMENTS.match(data, start)
+                    or data.startswith(PACKED_RUNTIME_STRINGS, start)
+                ):
+                    continue
+                if name == "bootstrap/driver.c" and data.startswith(b'"/proc/self/fd/%d"', start - 1):
+                    continue
+                reject_path(name, data, "absolute", start)
             entry.update(type="file", size=len(data), sha256=hashlib.sha256(data).hexdigest())
         else:
             raise SystemExit(f"{name}: unexpected file type")
@@ -181,6 +213,8 @@ def check_archive(archive, root, entries):
                     actual.update(type="file", sha256=hashlib.file_digest(stream, "sha256").hexdigest())
             else:
                 raise SystemExit(f"{name}: unexpected file type")
+            if name == "LICENSE" and actual.get("sha256") != GPL3_SHA256:
+                raise SystemExit("LICENSE: expected the complete GNU GPL version 3 text")
             compare(name, entry, actual)
     if remaining:
         raise SystemExit(f"{min(remaining)}: missing archive entry")
@@ -213,4 +247,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, KeyError) as error:
+        raise SystemExit(str(error))

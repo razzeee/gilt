@@ -1,11 +1,14 @@
 # Development setup
 
-Run `scripts/dev` from the checkout. It lists tools, checks the PCRE2 header,
+Run `scripts/dev` or `scripts/dev doctor` from the checkout. It lists tools,
 reports the host and probes the build and temporary directories with a small
 write. Free space describes the filesystem. Check local quotas and storage
 policy before large jobs.
 
-The production compiler emits Wasm directly. Standalone Wasm tests need
+The C seed build and smoke check need Bash, Python 3, GCC, binutils, libc
+development headers, a POSIX shell, GNU coreutils, diffutils, sed and Z3.
+Run `scripts/dev doctor test` to check for Node.js and the extra Wasm tools.
+Standalone Wasm tests need
 Clang with the wasm32 backend and multivalue support, plus `wasm-ld`.
 The diagnostic checks tool discovery. The tests execute the result.
 
@@ -16,6 +19,41 @@ executables, `SPLIT_ROOT` to a non-sibling Split checkout, and `TMPDIR`
 and `CARGO_TARGET_DIR` to absolute paths on a writable filesystem.
 The release directory comes first on `PATH`. By default, temporary files
 go under the Cargo target directory in `tmp/`.
+
+### Prepare a compiler version
+
+Choose the release month when preparing the first alpha. Write
+`YYYY.M.0-alpha.1` on one line in `VERSION`. Use a four-digit year and a
+month from 1 to 12. Omit leading zeroes. Increase the alpha number for
+each new alpha. Remove the suffix for the stable release. Increase the
+patch number for each subsequent fix in that month. Start again at patch
+zero when preparing a release for a new month.
+
+The optional suffix is `-label.N`. Use lowercase ASCII letters for the
+label and a positive integer without leading zeroes for `N`. Copy the
+version into the `gilt` package entries in `Cargo.toml` and `Cargo.lock`.
+Check all three files before committing them together:
+
+```sh
+python3 scripts/compiler_version.py
+```
+
+The check prints the compiler version if the files agree. The reference
+build rejects a mismatch with `Cargo.toml`. Rebuilds use the committed
+version regardless of the build date. A release leaves the language
+edition, CLI compatibility version and artifact ABI unchanged.
+
+After committing the version, run this separate reference check with Rust:
+
+```sh
+python3 scripts/check_reference_version.py
+```
+
+It builds `gilt` twice in separate temporary directories with
+`SOURCE_DATE_EPOCH` set to dates in different years. Both executables must
+print the committed version for `--version`. Each must report edition 1
+and legacy file schema 1, accept `--cli-version 2 check` with JSON schema 2,
+and emit modules with ABIs `gilt-js-v2` and `gilt-wasm-v1`.
 
 ### Parallel worktrees
 
@@ -39,26 +77,36 @@ exit stops the command. For example:
 GILT_BUILD_LOCK="$HOME/.gilt-build.lock"
 gilt_preflight() {
     case "$1" in
-        cargo|smoke) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
+        build|test|smoke|compare|cargo) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
     esac
 }
 ```
 
-### Running checks
-
-```sh
-scripts/dev cargo build --locked --bin gilt
-scripts/dev python3 -m unittest -v scripts.test_self_host
-```
-
-Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
-The comparison tests use the debug compiler in the Cargo target directory.
-Set `GILT_REFERENCE` to test a specific production binary.
-
 ### Develop the standalone compiler without Rust
 
-On GNU/Linux x86-64, start at the checkout root. Check the current seed
-and scanner tables before editing:
+On GNU/Linux x86-64, run these commands at the checkout root:
+
+```sh
+scripts/dev doctor
+scripts/dev smoke
+scripts/dev build ./stage
+./stage/gilt-driver --help
+scripts/dev doctor test
+scripts/dev test
+```
+
+`smoke` builds a temporary compiler from the checked-in C seed. It verifies
+an identity function against a reviewed contract and checks that the native
+program returns 0 and 255 at the two `u8` boundaries. A faulty body must
+fail the same contract with `n=255`. Missing Z3 or a failed seed build stops
+the check.
+
+`build` keeps the compiler in a new directory. Without an output argument
+it uses `$CARGO_TARGET_DIR/stage`, normally `target/stage`. Choose a fresh
+directory for each build. `test` runs the full `sh scripts/check-bootstrap.sh`
+suite, including the direct backend and Wasm execution.
+
+Check the current seed and scanner tables before editing:
 
 ```sh
 python3 bootstrap/generate.py --from-c-seed --check
@@ -77,7 +125,7 @@ then rebuild and test:
 
 ```sh
 python3 bootstrap/generate.py --from-c-seed
-sh scripts/check-bootstrap.sh
+scripts/dev test
 ```
 
 The acceptance tests also need a POSIX shell, GNU coreutils, diffutils,
@@ -86,14 +134,36 @@ execution need Node.js. Wasm compilation needs Clang with wasm32 and
 multivalue support and `wasm-ld`. The tests use temporary directories.
 They check a stale byte table, reject a compiler that accepts 65,537
 array elements and repeat the checks after restoring the original files.
-To keep a build, run `bootstrap/gilt bootstrap ./stage` with a new output
-directory. Run `./stage/gilt-driver rebuild next` to rebuild from that
-installation. Both commands prove the scanner rules before publication.
+Run `./stage/gilt-driver rebuild next` to rebuild from the saved stage.
+Both `build` and `rebuild` prove the scanner rules before publication.
 
 CI runs this cycle in the `bootstrap` job without Cargo, Rust or a system
 copy of gilt. The separate `check` job builds the Rust reference, runs the
 comparison tests and checks generation with `python3 bootstrap/generate.py
 target/debug/gilt --check`. Both jobs must pass.
+
+### Reference checks and comparisons
+
+For the Rust reference, check Cargo, Rust, Node.js and the PCRE2 header:
+
+```sh
+scripts/dev doctor reference
+scripts/dev cargo build --locked --bin gilt
+scripts/dev python3 -m unittest -v scripts.test_self_host
+```
+
+Set `GILT_REQUIRE_WASM=1` to require standalone Wasm execution as CI does.
+The comparison tests use the debug compiler in the Cargo target directory.
+Set `GILT_REFERENCE` to test a specific reference binary.
+
+Run `scripts/dev compare --stage ./stage/gilt-driver` with the stage you
+built above, or set `GILT_STAGE` to an installed `gilt-driver` and run
+`scripts/dev compare`. The command forwards arguments to `$SPLIT_ROOT/smoke.py`.
+Split checks clean and edited outputs before timing self-hosted gilt, Blood,
+Rust and C for three rounds. For a separate run with an existing Rust
+reference compiler, use `scripts/dev compare --reference "$GILT_REFERENCE"`.
+Split builds neither compiler. Check the compiler path and hash in the
+receipt. The checkout revision alone cannot identify the compiler's source.
 
 ### Try the standalone Linux compiler
 
@@ -170,14 +240,15 @@ apply to the single-file examples in this check.
 
 Copy `scripts/check_linux_offline.py` to a clean host with Python 3.11 or
 later and the production tools above on `PATH`. Disconnect the network.
-Pass the version directory from a verified installation or extraction:
+Set `version` to the compiler version in the verified manifest. Pass the
+version directory from the installation or extraction:
 
 ```sh
-python3 check_linux_offline.py "$HOME/gilt versions/gilt-0.1.0-x86_64-unknown-linux-gnu"
+python3 check_linux_offline.py "$HOME/gilt versions/gilt-$version-x86_64-unknown-linux-gnu"
 ```
 
 The script uses temporary homes and tool directories. It runs the packaged
-union sample with both extensions and checks an identity function against
+`unions.gilt` sample and checks an identity function against
 a fixed contract. A broken implementation must fail at 255. It checks the
 requested backends and executable results, then repeats without each of
 `z3`, `gcc`, `as`, `ld`, `clang` and `node` on the private path. Missing
@@ -230,14 +301,67 @@ and signed manifest digest qualifies. Both commands exit with status 1
 when the host does not qualify. The publisher signature covers the manifest.
 Review the origin of each result separately.
 
+### Qualify the signed Linux trial
+
+Use the same `hosts` function and signed archive. Copy `scripts/trial_stages.py`
+beside `release_hosts.py` and `skills/gilt/SKILL.md` to `./SKILL.md` from the
+trusted revision. Bring `stages.json` from a [trusted build](trial-comparison.md)
+that independently checked the C tools for this candidate. Get `RECEIPT_SHA256`
+separately from that job's trusted log. Never calculate it from the supplied
+receipt. Use the same C toolchain as the trusted build. On a clean, disconnected
+native GNU/Linux x86-64 host with the trial prerequisites and no Rust toolchain, run:
+
+```sh
+trial_hosts() {
+    hosts --trial --receipt ./stages.json --receipt-sha256 "$RECEIPT_SHA256" "$@"
+}
+trial_hosts --run native --clean --skills ./SKILL.md > trial.json
+trial_hosts trial.json > trial-matrix.json
+```
+
+For a rehearsal, omit `--clean`. The runner inherits `PATH` and relies on
+the operator to report the host mode and isolation. A rehearsal exits 1
+even when all checks pass. Inspect the individual results in `trial.json`.
+Use separate arrays for production and trial evidence. Both commands verify
+the publisher signature and bind the result to the host, revision, archive
+and manifest. Only results with the trusted C stage's `installation_sha256`
+can qualify. The signature does not authenticate the runner's report.
+
+Each `kind: trial` record reports these checks in order:
+
+1. `previous` installs and activates the archive's production compiler in
+   a temporary private prefix and saves a sample project and contract file.
+2. `trial` installs with `--trial`, checks the published driver path and the
+   existing installation, and compares each copied input with the signed manifest.
+3. `targets` checks the driver's listing for Z3, GCC and direct native builds
+   and asks Z3 to solve two known cases. `sample` runs the packaged example
+   and checks a direct executable at unsigned 64-bit boundaries. A faulty
+   body must produce a confirmed counterexample with `x=4294967296`.
+4. `skills` compares the trial directory's top-level `gilt skills` output
+   byte for byte with the reviewed file.
+5. `rebuild` moves the stage, rebuilds it with the C backend, compares file
+   contents and permissions against the installed stage and the trusted C
+   inventory, and repeats the sample checks with only Z3 on
+   the search path. It then edits the samples help line in `driver.gilt`
+   and rebuilds again. Each tool must be distinct and only the `driver`
+   binary may change. After the original source is restored, `--help`
+   must still show the edited line.
+6. `rollback` checks the signed inputs, removes the trial and its stages,
+   then runs the active launcher again. The launcher, production files,
+   project and archive inputs must remain unchanged.
+
+Keep the trial result separate from the [pinned comparison](#compare-an-installed-stage).
+Passing this check does not change the default compiler.
+
 ### Compare compiler generations
 
 To check a verified GNU/Linux x86-64 archive without a checkout, copy
 `scripts/check-linux-archive.sh` to the host. Install the standalone
 prerequisites above plus Bash, GNU tar, gzip, diffutils and grep.
+Set `version` to the compiler version in the verified manifest.
 
 ```sh
-bash check-linux-archive.sh --bootstrap-only gilt-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+bash check-linux-archive.sh --bootstrap-only "gilt-$version-x86_64-unknown-linux-gnu.tar.gz"
 ```
 
 The script removes the production compiler from its temporary extraction.
@@ -269,9 +393,9 @@ stages can still share a compiler bug.
 ### Compare an installed stage
 
 Use the GNU/Linux x86-64 production compiler built at
-`3ba8704bca6c9e6160d8b2c20406d68f8b2422aa`. Record its SHA-256 digest at
-build time and keep it with the trusted build record. The comparison checks
-that digest. The binary's version string alone cannot establish its revision.
+`3ba8704bca6c9e6160d8b2c20406d68f8b2422aa`. The comparison requires the
+SHA-256 digest from the historical build record:
+`638931288c89ede46b7f767a7728421ce7565f605b08a93ea67085fbf04b2a52`.
 Point `STAGE` at a relocated installation and `GILT_REFERENCE` at the
 production binary. Use Python 3.11 or later and a new report path.
 
@@ -279,6 +403,11 @@ production binary. Use Python 3.11 or later and a new report path.
 python3 scripts/compare_installed.py "$GILT_REFERENCE" "$STAGE/gilt-driver" \
   --sha256 "$PRODUCTION_SHA256" --out comparison.json
 ```
+
+For a regression against a local build, add `--current-checkout` and pass
+that build's digest. The report sets `reference_kind` to `current_checkout`
+and leaves `production_revision` null. The Linux default check rejects it.
+For both installed routes, use the [trial comparison runner](trial-comparison.md).
 
 Each comparison runs with its own temporary working directory, home and input
 copy. Both inherit the tool search path. The boundary file type-checks, but its
@@ -444,7 +573,7 @@ timing or parallel workers.
 With `playwright-core` available to Node and its Chromium installed, run:
 
 ```sh
-gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --target web --view tests/form-events.gilt --out app
 node tests/form-events.cjs app/program.mjs
 ```

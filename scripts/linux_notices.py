@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 import subprocess
 import tarfile
+import tomllib
 
-from linux_manifest import digest
+from linux_manifest import GPL3_SHA256, digest
 
 RUST_NOTICE = "COPYRIGHT-library.html"
 NOTICE_PREFIXES = ("LICENSE", "COPYING", "NOTICE", "COPYRIGHT")
@@ -26,6 +27,8 @@ def project_notices():
             if mode not in ("100644", "100755"):
                 raise SystemExit(f"{name}: expected a tracked regular notice")
             notices[name] = subprocess.check_output(["git", "cat-file", "blob", oid]).decode()
+    if hashlib.sha256(notices.get("LICENSE", "").encode()).hexdigest() != GPL3_SHA256:
+        raise SystemExit("LICENSE: expected the complete GNU GPL version 3 text at HEAD")
     return notices
 
 
@@ -61,10 +64,14 @@ def inventory(files, runtime):
     if not linked <= built <= packages.keys():
         raise SystemExit("Cannot reconcile Cargo dependencies with locked metadata")
     root = metadata["resolve"]["root"]
+    project = next(p for p in packages.values() if p["id"] == root)
+    committed = tomllib.loads(output("git", "show", "HEAD:Cargo.toml"))["package"]
+    if project["license"] != "GPL-3.0-only" or committed.get("license") != "GPL-3.0-only":
+        raise SystemExit("Expected GPL-3.0-only in Cargo.toml at HEAD and in Cargo metadata")
     tools = ["bootstrap/gilt", "gilt"]
     report = {
-        "project": component(next(p for p in packages.values() if p["id"] == root), project=True),
-        "source": sorted(files - set(tools) - {"licenses.txt", RUST_NOTICE}),
+        "project": component(project, project=True),
+        "source": sorted(files - set(tools) - {"LICENSE", "licenses.txt", RUST_NOTICE}),
         "tools": tools,
         "linked": [],
         "build_only": [],
@@ -83,18 +90,41 @@ def inventory(files, runtime):
     return report
 
 
+def strict_json(raw):
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"Duplicate JSON field: {key}")
+            fields[key] = value
+        return fields
+
+    def invalid_number(value):
+        raise ValueError(f"Invalid JSON number: {value}")
+
+    return json.loads(raw, object_pairs_hook=unique_fields, parse_constant=invalid_number)
+
+
 def check_review(path, archive, report):
     try:
-        review = json.loads(path.read_bytes())
+        review = strict_json(path.read_bytes())
     except (OSError, ValueError) as error:
         raise SystemExit(f"Cannot read human review: {error}") from error
     reviewer = review.get("reviewer") if isinstance(review, dict) else None
     if not isinstance(reviewer, str) or not reviewer.strip():
         raise SystemExit("Human review requires a named reviewer")
     archive_digest = digest(archive)
+    try:
+        raw = Path(f"{archive}.json").read_bytes()
+        manifest = strict_json(raw)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Cannot read manifest: {error}") from error
+    if not isinstance(manifest, dict) or manifest.get("archive_sha256") != archive_digest:
+        raise SystemExit("Manifest: missing or invalid archive_sha256")
     expected = {
         "decision": "approved",
         "archive_sha256": archive_digest,
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
         "project_license": report["project"]["license"],
         "unresolved": [],
     }
@@ -121,15 +151,10 @@ def check_archive(archive, runtime):
                 raise SystemExit(f"{member.name}: unexpected archive entry")
             files[name] = member
         report = inventory(files.keys(), runtime)
-        for name, expected in [(RUST_NOTICE, runtime), ("licenses.txt", encode(report))]:
+        for name, expected in [("LICENSE", report["project"]["notices"]["LICENSE"].encode()),
+                               (RUST_NOTICE, runtime), ("licenses.txt", encode(report))]:
             if name not in files or tar.extractfile(files[name]).read() != expected:
                 raise SystemExit(f"{name}: missing or changed notices")
-    project = report["project"]
-    if project["license"] != "MIT OR Apache-2.0":
-        raise SystemExit("Unresolved project license declaration")
-    for grant in ("LICENSE-MIT", "LICENSE-APACHE"):
-        if not project["notices"].get(grant, "").strip():
-            raise SystemExit(f"{grant}: missing project grant")
     return report
 
 
@@ -148,9 +173,11 @@ def main():
         report = check_archive(args.archive, runtime)
         check_review(args.review, args.archive, report)
         return
-    (args.root / RUST_NOTICE).write_bytes(runtime)
     files = {path.relative_to(args.root).as_posix() for path in args.root.rglob("*") if path.is_file()}
-    (args.root / "licenses.txt").write_bytes(encode(inventory(files, runtime)))
+    report = inventory(files, runtime)
+    (args.root / RUST_NOTICE).write_bytes(runtime)
+    (args.root / "LICENSE").write_bytes(report["project"]["notices"]["LICENSE"].encode())
+    (args.root / "licenses.txt").write_bytes(encode(report))
 
 
 if __name__ == "__main__":

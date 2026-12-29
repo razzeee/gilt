@@ -1,7 +1,6 @@
 # Language semantics: `proof-pure-unsigned-v2`
 
-Use `.gilt` for new gilt source files. The compiler also reads `.proof`
-files. Both extensions use the same semantics and protected contracts.
+Use `.gilt` for gilt source files.
 
 In pure type positions, both compilers accept `byte` and `uint8` as `u8`
 and `uint64` as `u64`. The production compiler also accepts `uint16` as
@@ -15,7 +14,7 @@ when the short spelling would match a layout in the same review. Changing only t
 spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
-In both source extensions, the language server highlights type annotations
+The language server highlights type annotations
 and conversion destinations. Hover shows the source spelling and canonical
 type, plus the integer range, floating-point precision or meaning of `string`.
 In `fn echo(string: string) -> string { string }`, the first and last
@@ -213,7 +212,6 @@ packet reader below.
 The installed standalone compiler accepts `let a[2];` for a fixed array
 of `u64` values. Neither its C nor its direct runtime accepts `bytes`,
 `slice` or `budget`. Its `runtime` command has no `--verify` option.
-Both compilers accept `.gilt` and legacy `.proof` files.
 
 Run the [packet reader](../examples/packet_reuse.gilt) from the repository
 root with the Cargo compiler:
@@ -1071,7 +1069,7 @@ gilt bench file.gilt --json
 gilt lsp
 gilt chunk base.gilt candidate.gilt --baseline trusted.json --out new-chunk.json --json
 gilt merge base.gilt a.json b.json --baseline trusted.json --out merged.gilt --json
-gilt bench-workflow benchmarks/changes.json --rounds 5 --out new-results.json
+gilt bench-workflow benchmarks/changes.gilt.json --rounds 5 --out new-results.json
 ```
 
 Set `GILT_Z3` to the solver executable, or put `z3` on `PATH`. The setup pins Z3
@@ -1111,7 +1109,7 @@ syntax and type diagnostics for each open or edited source version, ignores stal
 versions and clears diagnostics on close. Type checking uses direct imports in
 `modules.json`, including unsaved signatures. A saved or open `gilt.json` takes
 precedence. Edition 1 sources remain independent.
-In `.gilt` and `.proof` files, definitions, references and hover follow
+In `.gilt` files, definitions, references and hover follow
 functions, parameters and match payloads. Hover shows the function signature
 or the type of the binding. Each match arm has its own payload scope.
 Hover over an integer type to see its source spelling, canonical name and

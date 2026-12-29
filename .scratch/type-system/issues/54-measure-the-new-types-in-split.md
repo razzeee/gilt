@@ -26,3 +26,12 @@ Timed string runs also lacked `cache_bytes` and `retained_disk_bytes`.
 Contention rules out a budget decision. Collect five fresh pairs on an
 idle host. Confirm any breach in a second idle run before reporting a
 regression.
+
+The [budget check](https://github.com/razzeee/gilt/actions/runs/52542929206)
+failed at 358,559 µs against the 100,000 µs budget. The
+[second session](https://github.com/razzeee/gilt/actions/runs/52552450649)
+found no idle window in 60 attempts and stopped before warm-up. It supplied
+no confirmation. The result remains inconclusive. Keep the original budget
+and withhold performance claims pending independent idle measurements.
+Under the [release policy](../../standalone-release/spec.md), a confirmed
+breach requires an alpha warning and blocks stable publication.

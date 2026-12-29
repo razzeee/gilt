@@ -29,7 +29,33 @@ pub struct InvalidSource {
     pub sha256: String,
 }
 
+pub fn validate_source_path(path: &std::path::Path) -> Result<(), String> {
+    if path.extension().is_some_and(|ext| ext == "proof") {
+        return Err(format!(
+            "unsupported source path {}; rename it to {}",
+            path.display(),
+            path.with_extension("gilt").display()
+        ));
+    }
+    Ok(())
+}
+
+impl InvalidSource {
+    pub fn path_error(path: &std::path::Path) -> Option<Box<Self>> {
+        validate_source_path(path).err().map(|message| {
+            Box::new(Self {
+                prefix: String::new(),
+                diagnostic: Diagnostic::new("source-path", message, 0, 0),
+                sha256: String::new(),
+            })
+        })
+    }
+}
+
 pub fn read_source(path: &std::path::Path) -> std::io::Result<Result<String, Box<InvalidSource>>> {
+    if let Some(error) = InvalidSource::path_error(path) {
+        return Ok(Err(error));
+    }
     Ok(decode_source(std::fs::read(path)?))
 }
 

@@ -64,16 +64,15 @@ class SelfHost(unittest.TestCase):
         packet = (ROOT / "examples/packet_reuse.gilt").read_text()
         text = "// café 📦\n" + packet
         start = text.encode().index(b"budget")
-        for suffix in (".gilt", ".proof"):
-            source = self.source.with_suffix(suffix)
-            source.write_text(text)
-            for backend in ("direct", "c"):
-                with self.subTest(suffix=suffix, backend=backend):
-                    result = run(self.tool, "runtime", source, "--backend", backend, "--out", self.out)
-                    self.assertEqual(result.returncode, 2, result)
-                    self.assertIn(f"{source}: unsupported token at bytes {start}..{start+6}: budget",
-                                  result.stderr)
-                    self.assertFalse(self.out.exists())
+        source = self.source
+        source.write_text(text)
+        for backend in ("direct", "c"):
+            with self.subTest(backend=backend):
+                result = run(self.tool, "runtime", source, "--backend", backend, "--out", self.out)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(f"{source}: unsupported token at bytes {start}..{start+6}: budget",
+                              result.stderr)
+                self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -234,7 +233,7 @@ class SelfHost(unittest.TestCase):
                 self.assertIn(f"stale {artifact}", result.stderr)
                 self.assertFalse(output.exists())
         faulty = shutil.copytree(second, self.work / "faulty")
-        lexer = faulty / "lexer.proof"
+        lexer = faulty / "lexer.gilt"
         lexer.write_text(lexer.read_text().replace("byte < 58", "byte < 57"))
         rejected = self.work / "bad-rule"
         result = run(faulty / "gilt-driver", "rebuild", rejected, "--backend", "direct",
@@ -244,7 +243,7 @@ class SelfHost(unittest.TestCase):
         self.assertIn(" 57 256 0", result.stderr)
         self.assertFalse(rejected.exists())
         app = self.work / "next"
-        transfer = ROOT / "examples/transfer.proof"
+        transfer = ROOT / "examples/transfer.gilt"
         self.source.write_bytes(transfer.read_bytes())
         examples = run(second / "gilt-driver", "samples", self.source, cwd=self.work, env=env, check=True)
         self.assertIn("examples passed: 7", examples.stdout)
@@ -314,9 +313,9 @@ class SelfHost(unittest.TestCase):
         checked = run(second / "gilt-driver", "check", "--json", cwd=nested, env=env)
         self.assertEqual(checked.returncode, 1, checked.stderr)
         self.assertEqual([row["id"] for row in json.loads(checked.stdout)["results"]
-                          if row["phase"] == "types"], ["src/helper.proof", "src/sub/main.gilt"])
+                          if row["phase"] == "types"], ["src/helper.gilt", "src/sub/main.gilt"])
         (nested / "main.gilt").write_text("test one { true }")
-        helper = nested.parent / "helper.proof"
+        helper = nested.parent / "helper.gilt"
         helper.write_text("fn missing(x:u8)->u8 { x } test copy { missing(3)==3 }")
         trusted = self.work / "tests"
         trusted.write_text("test copy { missing(3)==3 }")
@@ -326,7 +325,7 @@ class SelfHost(unittest.TestCase):
         result = run(*command, cwd=nested, env=env)
         self.assertEqual(result.returncode, 2)
         events = [json.loads(row) for row in result.stdout.splitlines()]
-        self.assertEqual(events[0]["result"], {"phase": "test", "id": "src/helper.proof::copy", "status": "passed"})
+        self.assertEqual(events[0]["result"], {"phase": "test", "id": "src/helper.gilt::copy", "status": "passed"})
         self.assertEqual((events[-1]["event"], events[-1]["status"]), ("summary", "invalid"))
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
@@ -343,7 +342,7 @@ class SelfHost(unittest.TestCase):
         (tools / "z3").symlink_to(shutil.which(os.environ.get("GILT_Z3", "z3")))
         context = dict(cwd=self.work, env={"PATH": tools.name, "TMPDIR": str(self.work)})
         driver = stage / "gilt-driver"
-        source = self.work / "transfer.proof"
+        source = self.work / "transfer.gilt"
         reviewed = self.work / "transfer.contracts.json"
         for path in (source, reviewed):
             shutil.copyfile(ROOT / "examples" / path.name, path)
@@ -359,7 +358,7 @@ class SelfHost(unittest.TestCase):
         self.assertIn("examples passed: 7", samples.stdout)
         build = (driver, "build", *args, "--backend", "direct", "--out")
         missing = run(*build, self.out, cwd=self.work, env={"PATH": ""})
-        self.assertEqual(missing.returncode, 1, missing)
+        self.assertEqual(missing.returncode, 2, missing)
         self.assertIn("missing Z3", missing.stderr)
         self.assertFalse(self.out.exists())
         self.assertFalse(any(path.is_symlink() and path.readlink().is_absolute()
@@ -450,6 +449,16 @@ test exhausted { remaining(5,6)==0 }
 
     def test_scanner_rules_without_compiler(self):
         self.check_scanner_rules(self.tool.parent)
+
+    def test_rebuild_requires_renamed_scanner_input(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        lexer = stage / "lexer.gilt"
+        lexer.rename(lexer.with_suffix(".proof"))
+        result = run(stage / "gilt-driver", "rebuild", self.out, "--backend", "direct",
+                     cwd=self.work)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("lexer.gilt", result.stderr)
+        self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
@@ -628,7 +637,7 @@ exec "$REAL_SOLVER" "$@"
                 shutil.rmtree(first)
                 moved = second.rename(self.work / f"{backend} moved")
                 self.check_scanner_rules(moved)
-                shutil.copyfile(ROOT / "examples/transfer.proof", self.source)
+                shutil.copyfile(ROOT / "examples/transfer.gilt", self.source)
                 samples = run(moved / "gilt-driver", "samples", self.source,
                               cwd=self.work, env=env, check=True)
                 self.assertIn("examples passed: 7", samples.stdout)
@@ -716,7 +725,7 @@ exec "$REAL_SOLVER" "$@"
             events.write_text(run(stage / "scan", self.source, "0", "0", env=env, check=True).stdout)
             return run(stage / "rules", self.source, events, env=env)
 
-        files = ["lexer.proof", "identifier.proof", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
+        files = ["lexer.gilt", "identifier.gilt", "operator.gilt", "precedence.gilt", "punctuation.gilt"]
         result = evaluate("\n".join((stage / name).read_text() for name in files))
         self.assertEqual(result.returncode, 0, result.stderr)
         values = [bytes([i]) for i in range(256)]
@@ -1160,7 +1169,7 @@ sys.stdout.buffer.write(image.replace(instruction, bytes.fromhex("b8 d4 00 00 00
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_translation_requires_complete_evidence(self):
-        env = self.direct_env()
+        env = self.refusal_env(self.direct_env())
         slow = self.work / "slow"
         slow.write_text("#!/bin/sh\nexec /bin/sleep 5\n")
         slow.chmod(0o700)
@@ -1174,10 +1183,13 @@ sys.stdout.buffer.write(image.replace(instruction, bytes.fromhex("b8 d4 00 00 00
             (str(slow), ("--translation-timeout-ms", "50"), "timed-out"),
         ):
             result = self.build((*flags, *options), env=dict(env, GILT_TRANSLATION_CHECKER=checker))
-            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.returncode, 2, result)
             report = json.loads(result.stdout)
             self.assertFalse(report["executables_validated"])
             self.assertEqual(report["translation_validation"], status)
+            if status in ("unavailable", "timed-out"):
+                self.assertEqual(report["status"], "incomplete")
+                self.assertEqual(report["code"], "missing-dependency" if status == "unavailable" else "proof-incomplete")
             self.assertEqual(report["source_proof"]["status"], "passed")
             self.assertFalse(self.out.exists())
         for options in (NATIVE_WEB, ("--target", "all"), ("--emit", "object")):
@@ -1468,7 +1480,7 @@ fn check(x:u64)->u64
         self.assertIn("wasm module c available clang, available wasm-ld, missing node", listing.splitlines())
 
     def test_driver_baseline(self):
-        source = self.source.with_suffix(".proof")
+        source = self.source
         driver = self.tool
         out = self.work / "trusted.json"
         args = (driver, "baseline", source, "--out", out)
@@ -1476,14 +1488,18 @@ fn check(x:u64)->u64
         solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
                           "else cat >/dev/null; printf 'sat\\nunknown\\n'; fi\n")
         solver.chmod(0o700)
-        for code, env in [
-            ("fn keep(x:u8)->u8 ensures result==x; {0}", os.environ),
-            ("fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }", os.environ),
-            ("fn keep(x:u8)->u8 ensures result==x; {x}", {"PATH": ""}),
-            ("fn keep(x:u8)->u8 ensures result==x; {x}", dict(os.environ, GILT_Z3=str(solver))),
+        for code, env, status, diagnostic in [
+            ("fn keep(x:u8)->u8 ensures result==x; {0}", os.environ, 1, "counterexample: keep"),
+            ("fn keep(x:u8)->u8 {x} test wrong { keep(1)==0 }", os.environ, 1, "failed test: wrong"),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", {"PATH": ""}, 2,
+             "incomplete [missing-dependency]: missing Z3 executable"),
+            ("fn keep(x:u8)->u8 ensures result==x; {x}", dict(os.environ, GILT_Z3=str(solver)), 2,
+             "incomplete [proof-inconclusive]: solver returned unknown"),
         ]:
             source.write_text(code)
-            self.assertEqual(run(*args, env=env).returncode, 1)
+            result = run(*args, env=env)
+            self.assertEqual(result.returncode, status, result)
+            self.assertIn(diagnostic, result.stderr)
             self.assertFalse(out.exists())
         run(*args, env=self.direct_env(), check=True)
         original = out.read_bytes()
@@ -1530,7 +1546,7 @@ fn check(x:u64)->u64
         rows = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
         self.assertIn("verification missing missing-z3", rows)
         failed = self.build(flags, env=env)
-        self.assertEqual(failed.returncode, 1, failed)
+        self.assertEqual(failed.returncode, 2, failed)
         self.assertIn("missing Z3 executable", failed.stderr)
         self.assertFalse(self.out.exists())
         self.assertFalse(list(self.work.glob(".gilt.*")))
@@ -1679,6 +1695,186 @@ process.on('beforeExit', () => {
         self.source = self.work / "input.gilt"
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
+
+    def assert_legacy_rejected(self, path, *args):
+        result = run(self.tool, *args, cwd=self.work)
+        self.assertEqual(result.returncode, 2, result)
+        if "--jsonl" in args:
+            rows = list(map(json.loads, result.stdout.splitlines()))
+            self.assertEqual(rows[-1]["exit"], 2)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["result"]["status"], "error")
+            message = rows[0]["result"]["detail"]
+        elif "--json" in args:
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "invalid")
+            error, = report.get("diagnostics") or report["results"]
+            message = error.get("message") or error["detail"]
+        else:
+            message = result.stderr + result.stdout
+        self.assertIn(str(path), message)
+        self.assertIn("rename", message)
+        self.assertIn(".gilt", message)
+        self.assertFalse(self.out.exists())
+
+    def test_legacy_source_arguments(self):
+        old = 'broken "ä".proof'
+        original = "fn bad()->u8 ensures result==1; {0}"
+        (self.work / old).write_text(original)
+        for args in [
+                ("fmt", old), ("samples", old), ("baseline", old, "--out", self.out),
+                ("runtime", old, "--out", self.out),
+                ("runtime", self.source, "--verify", "--baseline", old),
+                ("prove", old, "--json"), ("prove", self.source, "--baseline", old),
+                ("prove", self.source, "--modular", "--recheck", old, "--json"),
+                ("build", old, "--baseline", self.trusted, "--out", self.out),
+                ("build", self.source, "--baseline", old, "--out", self.out, "--json"),
+                ("build", "--source", old, "--out", self.out, "--json"),
+                ("obligation", old, "--function", "bad", "--baseline", "a.json", "--replay", "b.json", "--json"),
+                ("preview", old, "--function", "bad", "--baseline", "a.json", "--expect", "0" * 64,
+                 "--body", "0", "--json")]:
+            with self.subTest(args=args):
+                self.assert_legacy_rejected(old, *args)
+        self.assertEqual((self.work / old).read_text(), original)
+
+    def test_legacy_sources_with_embedded_newlines(self):
+        old = "old\nname.proof"
+        original = "fn answer()->u8{42}"
+        (self.work / old).write_text(original)
+        for args in [
+                ("fmt", old), ("samples", old), ("prove", old, "--json"),
+                ("prove", self.source, "--baseline", old, "--json"),
+                ("prove", self.source, "--modular", "--recheck", old, "--json"),
+                ("build", "--source", old, "--out", self.out, "--json"),
+                ("runtime", self.source, "--verify", "--baseline", old)]:
+            with self.subTest(args=args):
+                self.assert_legacy_rejected(old, *args)
+        self.assertEqual((self.work / old).read_text(), original)
+        current = "old.proof\nname.gilt"
+        (self.work / current).write_text(original)
+        run(self.tool, "fmt", current, cwd=self.work, check=True)
+        self.assertIn("fn answer() -> u8", (self.work / current).read_text())
+        with (self.work / current).open("a") as source:
+            source.write("\ntest correct { answer() == 42 }\n")
+        samples = run(self.tool, "samples", current, cwd=self.work, check=True)
+        self.assertIn("examples passed: 1", samples.stdout)
+
+    def test_legacy_suffix_on_non_source_arguments(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        run(self.tool, "check", "--json", cwd=self.work, check=True)
+        filtered = run(self.tool, "test", "--list", "--filter", "verify.proof", cwd=self.work)
+        self.assertEqual(filtered.returncode, 1)
+        self.assertIn("no matching workloads", filtered.stdout)
+        destination = self.work / "output.proof"
+        run(self.tool, "baseline", "src/main.gilt", "--out", destination, cwd=self.work, check=True)
+        self.assertIn("matches_byte", json.loads(destination.read_text())["functions"])
+
+    def test_legacy_project_sources(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        old = "src/z.proof"
+        (self.work / old).write_text("test broken { false }")
+        for cmd in ("check", "test", "verify"):
+            for selection in [(old,), ("--edition", "1", old), ()]:
+                for mode in [(), ("--json",), ("--jsonl",)]:
+                    with self.subTest(cmd=cmd, selection=selection, mode=mode):
+                        self.assert_legacy_rejected(old, cmd, *selection, *mode)
+        self.assertFalse((self.work / ".gilt/failed.json").exists())
+        self.assert_legacy_rejected(old, "build", "--source", "src/main.gilt", "--out", self.out, "--json")
+        (self.work / "src/main.gilt").unlink()
+        for mode in [(), ("--json",), ("--jsonl",)]:
+            self.assert_legacy_rejected(old, "check", *mode)
+
+    def test_contract_path_cannot_hide_legacy_source(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        config = json.loads(manifest.read_text())
+        old = "src/bad.proof"
+        config["verify"]["contracts"] = old
+        manifest.write_text(json.dumps(config))
+        for content in ("test broken { false }", "[]", '{"broken":}', '{"n":01}', '{"n":1e}'):
+            (self.work / old).write_text(content)
+            for cmd in ("check", "test"):
+                with self.subTest(content=content, cmd=cmd):
+                    self.assert_legacy_rejected(old, cmd, "--json")
+        (self.work / old).write_text(r'{"values":[true,false,null,-2.5e+3,"a\nb","\ud83d\udce6"]}')
+        for cmd in ("check", "test"):
+            run(self.tool, cmd, "--json", cwd=self.work, check=True)
+
+    def test_contract_map_relative_paths(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        config = json.loads(manifest.read_text())
+        old = "src/review.proof"
+        (self.work / config["verify"]["contracts"]).rename(self.work / old)
+        for path in ("./src/review.proof", "src//review.proof", "src/./review.proof"):
+            config["verify"]["contracts"] = path
+            manifest.write_text(json.dumps(config))
+            for cmd in ("check", "test", "verify"):
+                with self.subTest(path=path, cmd=cmd):
+                    run(self.tool, cmd, "--json", cwd=self.work, check=True)
+        for path in ("src/../src/review.proof", "/src/review.proof"):
+            config["verify"]["contracts"] = path
+            manifest.write_text(json.dumps(config))
+            self.assert_legacy_rejected(old, "check", "--json")
+            self.assertEqual(run(self.tool, "verify", "--json", cwd=self.work).returncode, 2)
+
+    def test_contract_map_inside_source_directory(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        config = json.loads(manifest.read_text())
+        old = "src/review.proof"
+        contracts = (self.work / config["verify"]["contracts"]).rename(self.work / old)
+        config["verify"]["contracts"] = old
+        manifest.write_text(json.dumps(config))
+        for cmd in ("check", "test", "verify"):
+            with self.subTest(cmd=cmd):
+                run(self.tool, cmd, "--json", cwd=self.work, check=True)
+                self.assert_legacy_rejected(old, cmd, old, "--json")
+        self.assert_legacy_rejected(old, "build", "--source", old, "--out", self.out, "--json")
+        run(self.tool, "build", "--source", "src/main.gilt", "--out", self.out,
+            "--json", cwd=self.work, check=True)
+        shutil.rmtree(self.out)
+        other = self.work / "tests/review.proof"
+        other.write_bytes(contracts.read_bytes())
+        self.assert_legacy_rejected("tests/review.proof", "check", "--json")
+        other.unlink()
+        contracts.write_text(json.dumps({old: {}}))
+        self.assert_legacy_rejected(old, "verify", "--jsonl")
+        self.assert_legacy_rejected(old, "build", "--source", "src/main.gilt", "--out", self.out, "--json")
+
+    def test_legacy_manifest_paths(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        original = manifest.read_text()
+        old = "missing.proof"
+        for key in ("sources", "benchmarks", "key", "value"):
+            config = json.loads(original)
+            if key in config:
+                config[key].append(old)
+            elif key == "key":
+                config["verify"]["examples"][old] = "expected.gilt"
+            else:
+                config["verify"]["examples"]["src/main.gilt"] = old
+            manifest.write_text(json.dumps(config))
+            with self.subTest(key=key):
+                self.assert_legacy_rejected(old, "check", "--json")
+        manifest.write_text(original)
+        contracts = self.work / json.loads(original)["verify"]["contracts"]
+        contracts.write_text(json.dumps({old: {}}))
+        self.assert_legacy_rejected(old, "verify", "--jsonl")
+
+    def test_legacy_workspace_paths(self):
+        old = "missing.proof"
+        modules = self.work / "modules.json"
+        modules.write_text(json.dumps([{"file": old, "imports": []}]))
+        self.assert_legacy_rejected(old, "workspace", modules)
+        self.source.write_text("fn keep(x:u8)->u8 {x}")
+        baseline = self.work / "trusted.json"
+        run(self.tool, "baseline", self.source, "--out", baseline, check=True)
+        digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
+        self.assert_legacy_rejected(old, "preview", self.source, "--function", "keep",
+                                    "--baseline", baseline, "--expect", digest,
+                                    "--workspace", modules, "--body", "x", "--json")
 
     def test_installed_editor(self):
         uri = self.work.as_uri() + "/café📦.gilt"
@@ -1901,8 +2097,22 @@ process.on('beforeExit', () => {
         caller = "fn read()->u8{answer()}"
         moved = caller + "\r\n  " + original
         self.assertEqual(change(2, moved), [])
-        send("textDocument/didOpen", {"textDocument": dict(uri=uri + ".proof", version=1, text=original)})
-        self.assertEqual(receive()["params"]["diagnostics"], [])
+        for old in (uri + ".proof", uri + "%2Eproof", uri + ".pr%6fo%66",
+                    uri + "%2e%70%72%6F%6F%66?x=1#here", "file:/bad%2Eproof",
+                    "FILE:///bad%2Eproof", "file://localhost/bad%2Eproof",
+                    "file://LOCAL%68OST/bad%2Eproof"):
+            send("textDocument/didOpen", {"textDocument": dict(uri=old, version=1, text=original)})
+            params = receive()["params"]
+            self.assertEqual(params["uri"], old)
+            error, = params["diagnostics"]
+            self.assertIn(old, error["message"])
+            self.assertIn("rename", error["message"])
+            self.assertIn(".gilt", error["message"])
+        for current in (uri + "%2Egilt", uri + "%252Eproof", uri + "%23ok.gilt?x=.proof",
+                        "untitled:/bad%2Eproof", "file://remote/bad%2Eproof",
+                        "FILE://localhost.example/bad.proof"):
+            send("textDocument/didOpen", {"textDocument": dict(uri=current, version=1, text=original)})
+            self.assertEqual(receive()["params"], dict(uri=current, version=1, diagnostics=[]))
         send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=1),
                                            contentChanges=[dict(text=original)]))
         self.assertIn("fn answer() -> u8", formatted(moved))
@@ -1975,20 +2185,19 @@ process.on('beforeExit', () => {
         local = dict(line=1, character=15)
         self.assertEqual(request("hover", position=local)["result"]["contents"]["value"], "x: u8")
         self.assertEqual(request("references", position=local)["result"], [dict(uri=uri, range=span(1, 15, 16))])
-        for uri in (uri, uri + ".proof"):
-            for version, ty in enumerate(("f32", "float32", "f64", "float64"), 30):
-                text = f"fn echo(x:{ty})->{ty}{{x}}"
-                self.assertEqual(change(version, text), [], ty)
-                use = dict(line=0, character=text.rindex("x"))
-                self.assertEqual(request("hover", position=use)["result"]["contents"]["value"], f"x: {ty}")
-                self.assertEqual(request("definition", position=use)["result"],
-                                 dict(uri=uri, range=span(0, 8, 9)))
-                short = "f" + ty[-2:]
-                output = formatted(text)
-                self.assertIn(f"fn echo(x: {short}) -> {short}", output)
-                path = self.source.with_suffix(Path(uri).suffix)
-                path.write_text(output)
-                run(self.tool, "fmt", path, "--check", check=True)
+        for version, ty in enumerate(("f32", "float32", "f64", "float64"), 30):
+            text = f"fn echo(x:{ty})->{ty}{{x}}"
+            self.assertEqual(change(version, text), [], ty)
+            use = dict(line=0, character=text.rindex("x"))
+            self.assertEqual(request("hover", position=use)["result"]["contents"]["value"], f"x: {ty}")
+            self.assertEqual(request("definition", position=use)["result"],
+                             dict(uri=uri, range=span(0, 8, 9)))
+            short = "f" + ty[-2:]
+            output = formatted(text)
+            self.assertIn(f"fn echo(x: {short}) -> {short}", output)
+            path = self.source.with_suffix(Path(uri).suffix)
+            path.write_text(output)
+            run(self.tool, "fmt", path, "--check", check=True)
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
@@ -2238,16 +2447,15 @@ process.on('beforeExit', () => {
 
     def test_installed_float_conversion_aliases(self):
         self.trusted.write_text("fn widen(x:f32)->f64 {convert<f64>(x)}")
-        for suffix in (".gilt", ".proof"):
-            source = self.source.with_suffix(suffix)
-            source.write_text("fn widen(x:float32)->float64 {convert<float64>(x)}")
-            run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
-            run(self.tool, "fmt", source, check=True)
-            text = source.read_text()
-            self.assertIn("fn widen(x: f32) -> f64", text)
-            self.assertIn("convert<f64>(x)", text)
-            run(self.tool, "fmt", source, check=True)
-            self.assertEqual(source.read_text(), text)
+        source = self.source
+        source.write_text("fn widen(x:float32)->float64 {convert<float64>(x)}")
+        run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
+        run(self.tool, "fmt", source, check=True)
+        text = source.read_text()
+        self.assertIn("fn widen(x: f32) -> f64", text)
+        self.assertIn("convert<f64>(x)", text)
+        run(self.tool, "fmt", source, check=True)
+        self.assertEqual(source.read_text(), text)
 
     def test_installed_reading_conversions(self):
         reviewed = """
@@ -2808,7 +3016,8 @@ process.on('beforeExit', () => {
             self.source.write_text("program { print(7); }")
             reject("token storage exhausted at bytes 10..15", GILT_TOKEN_BYTES="8")
             if backend == "c":
-                reject("missing C compiler", CC=str(self.work / "absent"))
+                reject("incomplete [missing-dependency]: missing C compiler: set CC or install gcc",
+                       CC=str(self.work / "absent"))
                 reject("compiler produced no executable", CC="/bin/true")
             run(*command, env=dict(os.environ, GILT_TOKEN_BYTES="18"), check=True)
             self.assertEqual(run(self.out / "program", check=True).stdout, "7\n")
@@ -2820,6 +3029,56 @@ process.on('beforeExit', () => {
         self.assertEqual(failed.returncode, 2)
         self.assertIn("unsupported", failed.stderr)
         self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_trial_stage_inputs(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from linux_manifest import BOOTSTRAP_FILES, digest
+            from release_hosts import check_stage_inputs
+
+        bootstrap = self.work / "bootstrap"
+        bootstrap.mkdir()
+        entries = {}
+        for name in BOOTSTRAP_FILES:
+            source = ROOT / "bootstrap" / name
+            if not source.exists():
+                source = ROOT / "src" / name
+            shutil.copyfile(source, bootstrap / name)
+            entries[f"bootstrap/{name}"] = {"sha256": digest(source)}
+
+        stage = shutil.copytree(self.root / "first", self.work / "stage")
+        self.assertEqual(check_stage_inputs(stage, bootstrap, entries),
+                         check_stage_inputs(self.tool.parent, bootstrap, entries))
+        for path in stage.iterdir():
+            if f"bootstrap/{path.name}" in entries:
+                with self.subTest(input=path.name):
+                    data = path.read_bytes()
+                    path.write_bytes(data + b"x")
+                    with self.assertRaisesRegex(ValueError, path.name):
+                        check_stage_inputs(stage, bootstrap, entries)
+                    path.write_bytes(data)
+
+        io = stage / "native_io.c"
+        original = io.read_bytes()
+        io.write_bytes(original.replace(b"longjmp(failure, 1)", b"longjmp(failure, 2)"))
+        with self.assertRaisesRegex(ValueError, "native_io.c"):
+            check_stage_inputs(stage, bootstrap, entries)
+        for name in ("native_io.c", "native_strings.h", "native_strings.c"):
+            part = bootstrap / name
+            data = part.read_bytes()
+            with self.subTest(name=name):
+                io.write_bytes(original.replace(data, data + b"x"))
+                with self.assertRaisesRegex(ValueError, "native_io.c"):
+                    check_stage_inputs(stage, bootstrap, entries)
+                part.write_bytes(data + b"x")
+                with self.assertRaisesRegex(ValueError, name):
+                    check_stage_inputs(stage, bootstrap, entries)
+                part.write_bytes(data)
+        io.write_bytes((bootstrap / "native_io.c").read_bytes())
+        with self.assertRaisesRegex(ValueError, "native_io.c"):
+            check_stage_inputs(stage, bootstrap, entries)
 
     def test_fixed_point_and_runtime(self):
         def contents(path):
@@ -2834,7 +3093,7 @@ process.on('beforeExit', () => {
         for check in ("startup", "execution", "translation_validation"):
             self.assertEqual(artifact[check], "not-run")
         self.assertEqual(subprocess.check_output([self.out / "program"]), b"\0\xff35\n")
-        run(self.tool, "prove", ROOT / "examples/recovery.proof", check=True)
+        run(self.tool, "prove", ROOT / "examples/recovery.gilt", check=True)
 
     def test_nested_runtime_arguments(self):
         self.source.write_text("program {print(arg(arg(1) + 1));}")
@@ -2845,7 +3104,7 @@ process.on('beforeExit', () => {
 
     def test_scalar_semantics(self):
         for example in ("native", "counter"):
-            run(self.tool, "prove", ROOT / f"examples/{example}.proof", check=True)
+            run(self.tool, "prove", ROOT / f"examples/{example}.gilt", check=True)
         self.source.write_text("""
         fn guard(x:u8)->u8 requires x!=0; requires 255/x>0;
           ensures result==x; ensures (0-7)/3 == 0-2; ensures (0-7)%3 == 0-1; { x }
@@ -2865,11 +3124,11 @@ process.on('beforeExit', () => {
         manifest = {"edition": 1, "sources": ["src", "src/sub/main.gilt"],
                     "lint": {"denyImplementationComments": False},
                     "verify": {"contracts": "contracts.json", "proof": "required",
-                               "denyWarnings": True, "examples": {"src/helper.proof": "tests"}}}
+                               "denyWarnings": True, "examples": {"src/helper.gilt": "tests"}}}
         (self.work / "gilt.json").write_text(json.dumps(manifest))
         main = nested / "main.gilt"
         main.write_text("fn a(x:u8)->u8 { missing(x) }")
-        (nested.parent / "helper.proof").write_text("fn missing(x:u8)->u8 { x }")
+        (nested.parent / "helper.gilt").write_text("fn missing(x:u8)->u8 { x }")
         (nested / ".hidden.gilt").write_text("invalid")
         self.source.write_text("invalid")
         return nested
@@ -2877,10 +3136,10 @@ process.on('beforeExit', () => {
     def test_workspace_preview(self):
         manifest = self.work / "modules.json"
         manifest.write_text(json.dumps([
-            {"file": "dep.proof"}, {"file": "input.gilt", "imports": [0]},
+            {"file": "dep.gilt"}, {"file": "input.gilt", "imports": [0]},
             {"file": "caller.gilt", "imports": [1]}, {"file": "other.gilt"},
             {"file": "outer.gilt", "imports": [2]}]))
-        dep = self.work / "dep.proof"
+        dep = self.work / "dep.gilt"
         original = "fn value(x:u8)->u8 { step(x) }\n"
         self.source.write_text(original)
         (self.work / "caller.gilt").write_text("fn caller()->u8 { value(1) }")
@@ -2931,7 +3190,7 @@ process.on('beforeExit', () => {
         before = {p: p.read_bytes() for p in self.work.iterdir()}
         refused = preview("--body", "x", "--prove")
         self.assertEqual(refused.returncode, 2, refused)
-        self.assertIn("invalid arguments", refused.stderr)
+        self.assertEqual(json.loads(refused.stdout)["diagnostics"][0]["code"], "unsupported-proof")
         self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
         self.source.write_text("fn value(x:u8)->bool { step(x) == 0 }\n")
         before = {p: p.read_bytes() for p in self.work.iterdir()}
@@ -2944,7 +3203,7 @@ process.on('beforeExit', () => {
             self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
 
     def test_static_preview_scope(self):
-        source = self.source.with_suffix(".proof")
+        source = self.source
         original = "fn value(x:u8)->u8 { x } fn caller(x:u8)->u8 { value(x) }"
         source.write_text(original)
         trusted = self.work / "trusted.json"
@@ -2990,7 +3249,7 @@ process.on('beforeExit', () => {
     def test_workspace_direct_imports(self):
         nested = self.project_fixture()
         manifest = self.work / "modules.json"
-        modules = [{"file": "src/helper.proof"}, {"file": "bridge", "imports": [0]},
+        modules = [{"file": "src/helper.gilt"}, {"file": "bridge", "imports": [0]},
                    {"file": "src/sub/main.gilt", "imports": [1]}]
         (self.work / "bridge").write_text("fn via(x:u8)->u8 { missing(x) }")
         for tool in (self.reference(), self.tool):
@@ -3126,10 +3385,10 @@ process.on('beforeExit', () => {
         del config["verify"]["examples"]
         manifest.write_text(json.dumps(config))
         (nested / "main.gilt").write_text("test one { true } test two { false }")
-        (nested.parent / "helper.proof").write_text("test one { false }")
+        (nested.parent / "helper.gilt").write_text("test one { false }")
         for tool in (self.tool, self.reference()):
             listed = run(tool, "test", "--list", "--filter", "::one", cwd=nested, check=True)
-            self.assertEqual(listed.stdout, "listed  test  src/helper.proof::one\n"
+            self.assertEqual(listed.stdout, "listed  test  src/helper.gilt::one\n"
                              "listed  test  src/sub/main.gilt::one\ncounted  selection  test\n"
                              "2 selected, 1 filtered out\ntest: passed\n")
             exact = run(tool, "test", "--exact", "src/sub/main.gilt::one", "--json",
@@ -3146,7 +3405,7 @@ process.on('beforeExit', () => {
             self.assertEqual(events[-1], {"event": "summary", "command": "test", "exit": 1,
                              "rerun": ["gilt", "test", "--jsonl"], "schema_version": 2, "status": "failed"})
             state = self.work / ".gilt/failed.json"
-            ids = ["src/helper.proof::one", "src/sub/main.gilt::two"]
+            ids = ["src/helper.gilt::one", "src/sub/main.gilt::two"]
             self.assertEqual(json.loads(state.read_text()), ids)
             retry = run(tool, "test", "--failed", "--list", "--json", cwd=nested, check=True)
             self.assertEqual([row["id"] for row in json.loads(retry.stdout)["results"][:-1]], ids)
@@ -3159,7 +3418,7 @@ process.on('beforeExit', () => {
 
     def test_project_retry_edits(self):
         run(self.reference(), "init", cwd=self.work, check=True)
-        case = self.work / "tests/bad.proof"
+        case = self.work / "tests/bad.gilt"
         for tool in (self.tool, self.reference()):
             case.write_text("test bad { false }")
             failed = run(tool, "test", "--jsonl", cwd=self.work)
@@ -3169,13 +3428,13 @@ process.on('beforeExit', () => {
             self.assertEqual(error["column"], 12)
             case.write_text("test bad { true }")
             retry = run(tool, "test", "--failed", "--show-output", cwd=self.work, check=True)
-            self.assertIn("passed  test  tests/bad.proof::bad\ntrue\n", retry.stdout)
+            self.assertIn("passed  test  tests/bad.gilt::bad\ntrue\n", retry.stdout)
             case.write_text("test bad { false }")
-            self.assertEqual(run(tool, "test", "--exact", "tests/bad.proof::bad", cwd=self.work).returncode, 1)
+            self.assertEqual(run(tool, "test", "--exact", "tests/bad.gilt::bad", cwd=self.work).returncode, 1)
             case.unlink()
             removed = run(tool, "test", "--failed", cwd=self.work)
             self.assertEqual(removed.returncode, 1)
-            self.assertIn("failed  removed  tests/bad.proof::bad", removed.stdout)
+            self.assertIn("failed  removed  tests/bad.gilt::bad", removed.stdout)
 
     def test_retry_preserves_protected_inputs(self):
         run(self.reference(), "init", cwd=self.work, check=True)
@@ -3363,7 +3622,7 @@ process.on('beforeExit', () => {
         driver = self.tool
         run(self.reference(), "init", cwd=self.work, check=True)
         main = self.work / "src/main.gilt"
-        other = self.work / "tests/second.proof"
+        other = self.work / "tests/second.gilt"
         original = main.read_text()
         other.write_text(original)
         for name in ("contracts.json", "gilt.json"):
@@ -3372,7 +3631,7 @@ process.on('beforeExit', () => {
             if name == "gilt.json":
                 data["lint"] = {"denyImplementationComments": True}
             mapping = data if name == "contracts.json" else data["verify"]["examples"]
-            mapping["tests/second.proof"] = mapping["src/main.gilt"]
+            mapping["tests/second.gilt"] = mapping["src/main.gilt"]
             path.write_text(json.dumps(data))
 
         def git(*args):
@@ -3396,7 +3655,7 @@ process.on('beforeExit', () => {
             return events
 
         for selection, scope, files in [
-                ((), "project", ["src/main.gilt", "tests/second.proof"]),
+                ((), "project", ["src/main.gilt", "tests/second.gilt"]),
                 (("src/main.gilt",), "selection", ["src/main.gilt"])]:
             expected = verify(self.reference(), selection, 0)
             rows = [e["result"] for e in expected[:-1]]
@@ -3586,7 +3845,7 @@ elif grep -q get-value; then
 else printf 'sat\\nsat\\n'; fi
 """)
         solver.chmod(0o700)
-        for args, code in [(("verify",), 3), (("prove", self.source), 1)]:
+        for args, code in [(("verify",), 3), (("prove", self.source), 2)]:
             for answer, status, reason in [("unknown", 1, "solver returned unknown"),
                                            ("sat", 1, "solver failed"), ("unknown", 124, "solver timeout")]:
                 with self.subTest(args=args, answer=answer, status=status):
@@ -3705,7 +3964,7 @@ else printf 'sat\\nsat\\n'; fi
         driver = self.tool
         checker = os.environ.get("GILT_TRANSLATION_CHECKER") or str(self.reference())
         entry, _ = self.init_answer_project(driver)
-        built = run(driver, "build", "--source", "src/answer.proof", "--backend", "direct",
+        built = run(driver, "build", "--source", "src/answer.gilt", "--backend", "direct",
                     "--require-translation-validation", "--out", self.out, "--json",
                     env=dict(self.direct_env(), GILT_TRANSLATION_CHECKER=checker),
                     cwd=entry.parent, check=True)
@@ -3746,16 +4005,16 @@ else printf 'sat\\nsat\\n'; fi
 
     def init_answer_project(self, verifier):
         run(verifier, "init", cwd=self.work, check=True)
-        entry = self.work / "src/answer.proof"
+        entry = self.work / "src/answer.gilt"
         entry.write_text("fn answer(x: u8) -> u8\n    ensures (result == x);\n{\n    x\n}\n")
         manifest = self.work / "gilt.json"
         policy = json.loads(manifest.read_text())
-        policy["verify"]["examples"]["src/answer.proof"] = "answer.gilt"
+        policy["verify"]["examples"]["src/answer.gilt"] = "answer.gilt"
         (self.work / "answer.gilt").write_text("test identity { answer(42) == 42 }\n")
         manifest.write_text(json.dumps(policy))
         contracts = self.work / "contracts.json"
         reviewed = json.loads(contracts.read_text())
-        reviewed["src/answer.proof"] = dict(reviewed["src/main.gilt"], functions={
+        reviewed["src/answer.gilt"] = dict(reviewed["src/main.gilt"], functions={
             "answer": {"parameters": [["x", "u8"]], "returns": "u8",
                        "requires": [], "ensures": ["(result == x)"]}})
         contracts.write_text(json.dumps(reviewed))
@@ -3765,7 +4024,7 @@ else printf 'sat\\nsat\\n'; fi
         entry, contracts = self.init_answer_project(verifier)
         sibling = self.work / "src/main.gilt"
         protected = contracts.read_bytes()
-        args = (tool, "build", "--source", "src/answer.proof", "--backend", "direct",
+        args = (tool, "build", "--source", "src/answer.gilt", "--backend", "direct",
                 "--json", "--out")
         run(verifier, "verify", cwd=self.work, check=True)
         result = run(*args, self.out, cwd=entry.parent, check=True)
@@ -3773,7 +4032,7 @@ else printf 'sat\\nsat\\n'; fi
         self.assertEqual(report, json.loads((self.out / "build.json").read_text()))
         verification = report["verification"]
         self.assertEqual((verification["command"], verification["exit"]), ("verify", 0))
-        self.assertIn({"phase": "source", "id": "src/answer.proof", "status": "selected"},
+        self.assertIn({"phase": "source", "id": "src/answer.gilt", "status": "selected"},
                       verification["results"])
         self.assertIn({"phase": "scope", "id": "project", "status": "selected"},
                       verification["results"])
@@ -3781,7 +4040,7 @@ else printf 'sat\\nsat\\n'; fi
         self.assertEqual(report["baseline_sha256"], hashlib.sha256(protected).hexdigest())
         self.assertEqual({row["path"]: row["sha256"] for row in report["project_inputs"]}, {
             name: hashlib.sha256((self.work / name).read_bytes()).hexdigest()
-            for name in ("gilt.json", "contracts.json", "src/main.gilt", "src/answer.proof",
+            for name in ("gilt.json", "contracts.json", "src/main.gilt", "src/answer.gilt",
                          "expected.gilt", "answer.gilt")})
         program = self.out / "program"
         self.assertEqual(run(program, input="0 42\n", check=True).stdout, "42\n")
@@ -3839,7 +4098,7 @@ else printf 'sat\\nsat\\n'; fi
 
     def test_project_verify_map(self):
         run(self.reference(), "init", cwd=self.work, check=True)
-        source = self.work / "tests/added.proof"
+        source = self.work / "tests/added.gilt"
         source.write_text("test more {\n    true\n}\n")
         for tool in (self.reference(), self.tool):
             full = run(tool, "verify", "--json", cwd=self.work)
@@ -3864,7 +4123,7 @@ else printf 'sat\\nsat\\n'; fi
             report = json.loads(result.stdout)
             self.assertEqual(report["status"], "failed")
             helper, error, caller = report["results"]
-            self.assertEqual(helper, {"phase": "types", "id": "src/helper.proof", "status": "passed"})
+            self.assertEqual(helper, {"phase": "types", "id": "src/helper.gilt", "status": "passed"})
             self.assertEqual(caller, {"phase": "types", "id": "src/sub/main.gilt", "status": "failed"})
             self.assertEqual(error["diagnostic"], {
                 "code": "name", "message": "unknown function `missing`",
@@ -3880,7 +4139,7 @@ else printf 'sat\\nsat\\n'; fi
         (nested / "main.gilt").write_text("fn missing(x:u8)->u8 { x } test wrong { false }")
         for tool in (self.tool, self.reference()):
             passed = run(tool, "check", cwd=nested, check=True)
-            self.assertEqual(passed.stdout, "passed  types  src/helper.proof\n"
+            self.assertEqual(passed.stdout, "passed  types  src/helper.gilt\n"
                              "passed  types  src/sub/main.gilt\ncheck: passed\n")
             selected = run(tool, "check", "main.gilt", "--edition", "1", "--json", cwd=nested, check=True)
             self.assertEqual(json.loads(selected.stdout)["results"],
@@ -3902,12 +4161,12 @@ else printf 'sat\\nsat\\n'; fi
                 self.assertEqual(report["status"], "invalid" if code == 2 else "incomplete")
                 self.assertEqual(report["results"][0]["phase"], "command")
         manifest = nested.parent / "gilt.json"
-        config = {"edition": 1, "sources": ["helper.proof"],
+        config = {"edition": 1, "sources": ["helper.gilt"],
                   "verify": {"contracts": "review.json", "proof": "required"}}
         manifest.write_text(json.dumps(config))
         for tool in (self.tool, self.reference()):
             result = run(tool, "check", cwd=nested, check=True)
-            self.assertEqual(result.stdout, "passed  types  helper.proof\ncheck: passed\n")
+            self.assertEqual(result.stdout, "passed  types  helper.gilt\ncheck: passed\n")
             self.assertEqual(run(tool, "check", ".", cwd=nested).returncode, 2)
         (nested.parent / "link").symlink_to(nested)
         for change in [{"sources": ["../input.gilt"]}, {"sources": ["link"]},
@@ -4061,7 +4320,7 @@ else printf 'sat\\nsat\\n'; fi
 
     def test_project_file_selection(self):
         nested = self.project_fixture()
-        other = self.work / 'unlisted "ä".proof'
+        other = self.work / 'unlisted "ä".gilt'
         other.write_text("fn a(x:u8)->u8 { true }")
         for tool in (self.tool, self.reference()):
             result = run(tool, "check", "--json", other, cwd=nested)
@@ -4078,7 +4337,7 @@ else printf 'sat\\nsat\\n'; fi
 
     def test_installed_transfer_examples(self):
         env = dict(self.direct_env(), GILT_Z3="/missing")
-        source = (ROOT / "examples/transfer.proof").read_text()
+        source = (ROOT / "examples/transfer.gilt").read_text()
         self.source.write_text(source)
         command = (self.tool, "samples", self.source)
         passed = run(*command, env=env, check=True)
@@ -4107,7 +4366,7 @@ else printf 'sat\\nsat\\n'; fi
     def test_sample_execution(self):
         env = dict(self.direct_env(), GILT_Z3="/missing")
         command = (self.tool, "samples", self.source)
-        for name in ("tail.gilt", "unions.gilt", "recovery.proof"):
+        for name in ("tail.gilt", "unions.gilt", "recovery.gilt"):
             self.source.write_bytes((ROOT / "examples" / name).read_bytes())
             run(*command, env=env, check=True)
         source = """
@@ -4136,7 +4395,7 @@ else printf 'sat\\nsat\\n'; fi
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_gilt_samples_driver(self):
-        source = self.work / "named examples.proof"
+        source = self.work / "named examples.gilt"
         program = "fn f(x:u8)->u8 { x } test zero { f(0)==0 }"
         for backend in ("c", "direct"):
             stage = self.work / backend
@@ -4361,7 +4620,9 @@ else printf 'sat\\nsat\\n'; fi
                 self.source.write_text(reviewed)
                 failed = run(*args, "--json", cwd=self.work)
                 self.assertEqual(failed.returncode, 2, failed)
-                error = json.loads(failed.stdout).get("error", "")
+                report = json.loads(failed.stdout)
+                self.assertEqual((report["status"], report["code"]), ("invalid", "unsupported-backend"))
+                error = report.get("error", "")
                 self.assertIn("unsupported object interface", error, failed)
                 self.assertFalse(self.out.exists())
         failed = run(*args, "--backend", "c", cwd=self.work)
@@ -4574,7 +4835,7 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
         driver = self.tool
         args = (driver, "build", self.source, "--baseline", baseline,
                 "--require-replay", certificate, "--out", self.out, "--json")
-        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
+        env = dict(self.refusal_env(), GILT_REPLAY_PRODUCER_SHA256=producer)
         checker = self.work / "checker"
         shutil.copy(driver, checker)
         disabled = self.work / "disabled"
@@ -4586,9 +4847,10 @@ int renameat2(int src, const char *from, int dst, const char *to, unsigned flags
             self.assertEqual(report["source_proof"]["status"], "passed")
             self.assertEqual(report["certificate_replay"], "failed")
             self.assertIn("missing or mismatched replay checker", report["error"])
-            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["status"], "incomplete")
             self.assertEqual(report["replay"]["error"], report["error"])
-            self.assertEqual(report["replay"]["status"], "failed")
+            self.assertEqual(report["replay"]["status"], "incomplete")
+            self.assertEqual(report["replay"]["code"], "missing-dependency")
             self.assertFalse(report["executables_validated"])
             for key in ("execution", "translation_validation"):
                 self.assertEqual(report[key], "not-run")
@@ -4836,7 +5098,7 @@ test one {previous(1)==0}
     def test_driver_project_modules_require_both_targets(self):
         driver = self.tool
         entry, _ = self.init_answer_project(driver)
-        args = (driver, "build", "--source", "src/answer.proof", "--target", "all",
+        args = (driver, "build", "--source", "src/answer.gilt", "--target", "all",
                 "--emit", "module", "--out", self.out)
         node = self.work / "node"
         node.write_text('#!/bin/sh\n"$REAL_NODE" "$@" && touch "$LOADED"\n')
@@ -5169,7 +5431,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
     def test_driver_project_wasm(self):
         tool = self.tool
         entry, _ = self.init_answer_project(tool)
-        built = run(tool, "build", "--source", "src/answer.proof", "--target", "wasm",
+        built = run(tool, "build", "--source", "src/answer.gilt", "--target", "wasm",
                     "--out", self.out, "--json", cwd=entry.parent, check=True)
         self.assertEqual(json.loads(built.stdout)["verification"]["exit"], 0)
         run("node", "--input-type=module", "-e", """
@@ -5181,7 +5443,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
     def test_driver_project_web(self):
         tool = self.tool
         entry, _ = self.init_answer_project(tool)
-        built = run(tool, "build", "--source", "src/answer.proof", "--target", "web",
+        built = run(tool, "build", "--source", "src/answer.gilt", "--target", "web",
                     "--out", self.out, "--json", cwd=entry.parent, check=True)
         self.assertEqual(json.loads(built.stdout)["verification"]["exit"], 0)
         run("node", "--input-type=module", "-e",
@@ -5194,7 +5456,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         certificate.write_text(json.dumps(proof))
         args = (self.tool, "build", self.source, "--baseline",
                 baseline, "--require-replay", certificate, "--out", self.out, "--json")
-        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
+        env = dict(self.refusal_env(), GILT_REPLAY_PRODUCER_SHA256=producer)
         result = run(*args, env=env, check=True)
         report = json.loads(result.stdout)
         self.assertEqual(report["certificate_replay"], "passed")
@@ -5233,8 +5495,13 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             self.assertFalse(self.out.exists())
         for budget in ("0", "1"):
             result = run(*args, "--replay-timeout-ms", budget, env=env)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("timed out", json.loads(result.stdout)["error"])
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            self.assertIn("timed out", report["error"])
+            self.assertEqual(report["status"], "incomplete")
+            self.assertEqual(report["replay"]["status"], "incomplete")
+            self.assertEqual(report["replay"]["code"], "proof-incomplete")
+            self.assertEqual(report["certificate_replay"], "failed")
             self.assertFalse(self.out.exists())
         if platform.machine() == "x86_64":
             direct = (*args, "--backend", "direct")
@@ -5417,30 +5684,29 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                   "test typical { identity(7) == 7 }\n")
         for env in (None, {"PATH": ""}):
             tool = self.tool
-            for suffix in [".gilt", ".proof"]:
-                path = self.source.with_suffix(suffix)
-                path.write_text(source.replace("BODY", "if x == 255 { 0 } else { x }"))
-                failed = run(tool, "test", path, "--json", cwd=self.work, env=env)
-                self.assertEqual((failed.returncode, failed.stderr), (1, ""))
-                report = json.loads(failed.stdout)
-                self.assertEqual(report["evidence_kind"], "exhaustive-verification")
-                self.assertEqual((report["status"], report["tests_passed"]), ("failed", 1))
-                self.assertEqual(report["functions"], [{"name": "identity", "status": "failed",
-                                                        "total_inputs": 256, "admitted_inputs": 256}])
-                diagnostic, = report["diagnostics"]
-                start = source.index("result")
-                self.assertEqual((diagnostic["start"], diagnostic["end"], diagnostic["counterexample"]),
-                                 (start, start + len("result == x"), {"x": 255}))
-                text = run(tool, "test", path, cwd=self.work, env=env)
-                self.assertEqual(text.returncode, 1)
-                self.assertIn('  counterexample: {"x":255}\n', text.stdout)
-                self.assertIn(f" --> {path}:1:{start+1}\n", text.stdout)
-                self.assertIn(f"  | {' '*start}^^^^^^^^^^^\n", text.stdout)
-                self.assertTrue(text.stdout.endswith("failed; 1 tests passed\n"))
-                path.write_text(source.replace("BODY", "x"))
-                repaired = run(tool, "test", path, cwd=self.work, env=env, check=True)
-                self.assertEqual(repaired.stdout, "identity: verified (256 admitted inputs / 256 total)\n"
-                                 "passed; 1 tests passed\n")
+            path = self.source
+            path.write_text(source.replace("BODY", "if x == 255 { 0 } else { x }"))
+            failed = run(tool, "test", path, "--json", cwd=self.work, env=env)
+            self.assertEqual((failed.returncode, failed.stderr), (1, ""))
+            report = json.loads(failed.stdout)
+            self.assertEqual(report["evidence_kind"], "exhaustive-verification")
+            self.assertEqual((report["status"], report["tests_passed"]), ("failed", 1))
+            self.assertEqual(report["functions"], [{"name": "identity", "status": "failed",
+                                                    "total_inputs": 256, "admitted_inputs": 256}])
+            diagnostic, = report["diagnostics"]
+            start = source.index("result")
+            self.assertEqual((diagnostic["start"], diagnostic["end"], diagnostic["counterexample"]),
+                             (start, start + len("result == x"), {"x": 255}))
+            text = run(tool, "test", path, cwd=self.work, env=env)
+            self.assertEqual(text.returncode, 1)
+            self.assertIn('  counterexample: {"x":255}\n', text.stdout)
+            self.assertIn(f" --> {path}:1:{start+1}\n", text.stdout)
+            self.assertIn(f"  | {' '*start}^^^^^^^^^^^\n", text.stdout)
+            self.assertTrue(text.stdout.endswith("failed; 1 tests passed\n"))
+            path.write_text(source.replace("BODY", "x"))
+            repaired = run(tool, "test", path, cwd=self.work, env=env, check=True)
+            self.assertEqual(repaired.stdout, "identity: verified (256 admitted inputs / 256 total)\n"
+                             "passed; 1 tests passed\n")
 
     def test_exhaustive_invalid_file(self):
         for expression, code, message in [
@@ -5487,24 +5753,23 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertIn("token storage exhausted", limited.stderr)
 
     def test_file_test_eof_stream(self):
-        for suffix in [".gilt", ".proof"]:
-            path = self.source.with_suffix(suffix)
-            for source, offset, line, column in [
-                    ("test bad { true", 15, 1, 16),
-                    ("test bad { true\n", 16, 2, 1),
-                    ("// note\ntest bad { true", 23, 2, 16)]:
-                path.write_text(source)
-                for args in [(), ("--filter", "bad")]:
-                    with self.subTest(path=path, source=source, tool=self.tool, args=args):
-                        stream = run(self.tool, "test", path.name, *args, "--jsonl", cwd=self.work)
-                        self.assertEqual((stream.returncode, stream.stderr), (1, ""))
-                        events = list(map(json.loads, stream.stdout.splitlines()))
-                        self.assertEqual(events[-1]["exit"], 1)
-                        error = events[0]["result"]
-                        self.assertEqual(error["diagnostic"], {
-                            "code": "syntax", "message": "expected `}`", "start": offset,
-                            "end": offset, "counterexample": None})
-                        self.assertEqual((error["line"], error["column"]), (line, column))
+        path = self.source
+        for source, offset, line, column in [
+                ("test bad { true", 15, 1, 16),
+                ("test bad { true\n", 16, 2, 1),
+                ("// note\ntest bad { true", 23, 2, 16)]:
+            path.write_text(source)
+            for args in [(), ("--filter", "bad")]:
+                with self.subTest(path=path, source=source, tool=self.tool, args=args):
+                    stream = run(self.tool, "test", path.name, *args, "--jsonl", cwd=self.work)
+                    self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                    events = list(map(json.loads, stream.stdout.splitlines()))
+                    self.assertEqual(events[-1]["exit"], 1)
+                    error = events[0]["result"]
+                    self.assertEqual(error["diagnostic"], {
+                        "code": "syntax", "message": "expected `}`", "start": offset,
+                        "end": offset, "counterexample": None})
+                    self.assertEqual((error["line"], error["column"]), (line, column))
 
     def test_exhaustive_runtime_evidence(self):
         source = ("fn flip(x:bool)->bool ensures result == x; {if x {false} else {true}}\n"
@@ -5548,32 +5813,31 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                        "from 0 to 18446744073709551615")
             diagnostic = {"code": "arithmetic", "message": message,
                           "start": 21, "end": 26, "counterexample": None}
-            for suffix in [".gilt", ".proof"]:
-                path = self.source.with_suffix(suffix)
-                path.write_text(source)
-                for args in [(), ("--filter", "bad")]:
-                    with self.subTest(expression=expression, path=path, tool=self.tool, args=args):
-                        command = (self.tool, "test", path.name, *args)
-                        result = run(*command, "--json", cwd=self.work)
-                        self.assertEqual((result.returncode, result.stderr), (1, ""))
-                        report = json.loads(result.stdout)
-                        expected = message if args else f"test `bad`: {message}"
-                        if args:
-                            self.assertEqual(report["results"][0]["diagnostic"], diagnostic)
-                        else:
-                            limit, failure = report["diagnostics"]
-                            self.assertEqual(limit["code"], "verification-limit")
-                            self.assertEqual(failure, {
-                                "code": "arithmetic", "message": expected, "start": 21, "end": 26})
-                        stream = run(*command, "--jsonl", cwd=self.work)
-                        self.assertEqual((stream.returncode, stream.stderr), (1, ""))
-                        events = list(map(json.loads, stream.stdout.splitlines()))
-                        self.assertEqual(events[0]["result"]["diagnostic"], diagnostic)
-                        self.assertEqual(events[-1]["exit"], 1)
-                        text = run(*command, cwd=self.work)
-                        self.assertEqual((text.returncode, text.stderr), (1, ""))
-                        self.assertIn(f"error[arithmetic]: {expected}\n --> {path.name}:1:22\n"
-                                      f"1 | {source}\n  | {' ' * 21}^^^^^", text.stdout)
+            path = self.source
+            path.write_text(source)
+            for args in [(), ("--filter", "bad")]:
+                with self.subTest(expression=expression, path=path, tool=self.tool, args=args):
+                    command = (self.tool, "test", path.name, *args)
+                    result = run(*command, "--json", cwd=self.work)
+                    self.assertEqual((result.returncode, result.stderr), (1, ""))
+                    report = json.loads(result.stdout)
+                    expected = message if args else f"test `bad`: {message}"
+                    if args:
+                        self.assertEqual(report["results"][0]["diagnostic"], diagnostic)
+                    else:
+                        limit, failure = report["diagnostics"]
+                        self.assertEqual(limit["code"], "verification-limit")
+                        self.assertEqual(failure, {
+                            "code": "arithmetic", "message": expected, "start": 21, "end": 26})
+                    stream = run(*command, "--jsonl", cwd=self.work)
+                    self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                    events = list(map(json.loads, stream.stdout.splitlines()))
+                    self.assertEqual(events[0]["result"]["diagnostic"], diagnostic)
+                    self.assertEqual(events[-1]["exit"], 1)
+                    text = run(*command, cwd=self.work)
+                    self.assertEqual((text.returncode, text.stderr), (1, ""))
+                    self.assertIn(f"error[arithmetic]: {expected}\n --> {path.name}:1:22\n"
+                                  f"1 | {source}\n  | {' ' * 21}^^^^^", text.stdout)
 
     def test_exhaustive_named_failures(self):
         source = ("fn positive(x:u8)->bool requires x>0; {true}\n"
@@ -5605,45 +5869,44 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                   "test wrong { false }\n")
         for env in (None, {"PATH": ""}):
             tool = self.tool
-            for suffix in [".gilt", ".proof"]:
-                path = self.source.with_suffix(suffix)
-                path.write_text(source)
-                command = (tool, "test", path.name)
-                whole = run(*command, "--json", cwd=self.work, env=env)
-                self.assertEqual((whole.returncode, whole.stderr), (1, ""))
-                report = json.loads(whole.stdout)
-                self.assertEqual(report["functions"], [{"name": "wide", "status": "inconclusive",
-                                                        "admitted_inputs": 0, "total_inputs": MAX}])
-                self.assertEqual([d["code"] for d in report["diagnostics"]],
-                                 ["verification-limit", "test-failed"])
-                selected = run(*command, "--filter", "typical", "--json", cwd=self.work, env=env, check=True)
-                self.assertEqual(json.loads(selected.stdout)["results"], [
-                    {"phase": "test", "id": f"{path.name}::typical", "status": "passed"},
-                    {"phase": "selection", "id": "test", "status": "counted", "selected": 1,
-                     "filtered": 1, "detail": "1 selected, 1 filtered out"}])
-                args = ("--exact", f"{path.name}::wrong")
-                text = run(*command, *args, cwd=self.work, env=env)
-                self.assertEqual(text.returncode, 1)
-                self.assertIn(f" --> {path.name}:3:14", text.stdout)
-                self.assertIn("1 selected, 1 filtered out", text.stdout)
-                stream = run(*command, *args, "--jsonl", cwd=self.work, env=env)
-                self.assertEqual((stream.returncode, stream.stderr), (1, ""))
-                diagnostic, result, selection, summary = map(json.loads, stream.stdout.splitlines())
-                self.assertEqual(diagnostic["event"], "diagnostic")
-                error = diagnostic["result"]["diagnostic"]
-                start = source.index("false")
-                self.assertEqual((error["code"], error["start"], error["end"]),
-                                 ("test-failed", start, start + 5))
-                self.assertEqual(result["result"]["id"], args[1])
-                self.assertEqual(selection["result"]["detail"], "1 selected, 1 filtered out")
-                self.assertEqual(summary, {"event": "summary", "command": "test", "exit": 1,
-                                           "rerun": ["gilt", "test", path.name, *args, "--jsonl"],
-                                           "schema_version": 2, "status": "failed"})
-                path.write_text(source.replace("false", "true"))
-                incomplete = run(*command, cwd=self.work, env=env)
-                self.assertEqual(incomplete.returncode, 1)
-                self.assertIn("wide: inconclusive", incomplete.stdout)
-                self.assertTrue(incomplete.stdout.endswith("failed; 2 tests passed\n"))
+            path = self.source
+            path.write_text(source)
+            command = (tool, "test", path.name)
+            whole = run(*command, "--json", cwd=self.work, env=env)
+            self.assertEqual((whole.returncode, whole.stderr), (1, ""))
+            report = json.loads(whole.stdout)
+            self.assertEqual(report["functions"], [{"name": "wide", "status": "inconclusive",
+                                                    "admitted_inputs": 0, "total_inputs": MAX}])
+            self.assertEqual([d["code"] for d in report["diagnostics"]],
+                             ["verification-limit", "test-failed"])
+            selected = run(*command, "--filter", "typical", "--json", cwd=self.work, env=env, check=True)
+            self.assertEqual(json.loads(selected.stdout)["results"], [
+                {"phase": "test", "id": f"{path.name}::typical", "status": "passed"},
+                {"phase": "selection", "id": "test", "status": "counted", "selected": 1,
+                 "filtered": 1, "detail": "1 selected, 1 filtered out"}])
+            args = ("--exact", f"{path.name}::wrong")
+            text = run(*command, *args, cwd=self.work, env=env)
+            self.assertEqual(text.returncode, 1)
+            self.assertIn(f" --> {path.name}:3:14", text.stdout)
+            self.assertIn("1 selected, 1 filtered out", text.stdout)
+            stream = run(*command, *args, "--jsonl", cwd=self.work, env=env)
+            self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+            diagnostic, result, selection, summary = map(json.loads, stream.stdout.splitlines())
+            self.assertEqual(diagnostic["event"], "diagnostic")
+            error = diagnostic["result"]["diagnostic"]
+            start = source.index("false")
+            self.assertEqual((error["code"], error["start"], error["end"]),
+                             ("test-failed", start, start + 5))
+            self.assertEqual(result["result"]["id"], args[1])
+            self.assertEqual(selection["result"]["detail"], "1 selected, 1 filtered out")
+            self.assertEqual(summary, {"event": "summary", "command": "test", "exit": 1,
+                                       "rerun": ["gilt", "test", path.name, *args, "--jsonl"],
+                                       "schema_version": 2, "status": "failed"})
+            path.write_text(source.replace("false", "true"))
+            incomplete = run(*command, cwd=self.work, env=env)
+            self.assertEqual(incomplete.returncode, 1)
+            self.assertIn("wide: inconclusive", incomplete.stdout)
+            self.assertTrue(incomplete.stdout.endswith("failed; 2 tests passed\n"))
 
     def test_exhaustive_byte_witnesses(self):
         driver = self.tool
@@ -5698,13 +5961,21 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                      env={"PATH": "", "GILT_ARITHMETIC_WORDS": "1"})
         self.assertEqual((result.returncode, result.stdout), (2, ""))
         self.assertIn("exhaustive check incomplete", result.stderr)
+        limited = run(driver, "check", self.source, "--json", cwd=self.work,
+                      env={"PATH": "", "GILT_ARITHMETIC_WORDS": "1"})
+        self.assertEqual(limited.returncode, 2, limited)
+        report = json.loads(limited.stdout)
+        self.assertEqual(report["status"], "incomplete")
+        issue, = report["diagnostics"]
+        self.assertEqual(issue["code"], "unsupported-limit")
+        self.assertIn("GILT_ARITHMETIC_WORDS", issue["message"])
         self.source.write_text("fn f(x:i7)->i7 {x}")
         result = run(driver, "check", self.source, cwd=self.work, env={"PATH": ""})
         self.assertEqual((result.returncode, result.stdout), (2, ""))
         self.assertIn("invalid parameter type at bytes 7..9: i7", result.stderr)
 
     def test_exhaustive_domains(self):
-        source = self.work / "domains.proof"
+        source = self.work / "domains.gilt"
         source.write_text("fn pair(x:u8,y:u8)->u8 requires x<=y; ensures result+x==y; {y-x}\n"
                           "fn flip(x:bool)->bool ensures result!=x; {!x}\n"
                           "fn empty(x:bool)->bool requires false; {x}\n"
@@ -5726,7 +5997,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         driver = self.tool
         env = {"PATH": ""}
         run(driver, "init", cwd=self.work, env=env, check=True)
-        (self.work / "tests/broken.proof").write_text("fn f(x:u8)->bool { x }\n")
+        (self.work / "tests/broken.gilt").write_text("fn f(x:u8)->bool { x }\n")
         result = run(driver, "check", "--json", "src/main.gilt", cwd=self.work, env=env)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(json.loads(result.stdout)["results"], [
@@ -5763,14 +6034,14 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         run(driver, "init", check=True, **context)
         main = project / "src/main.gilt"
         main.write_text("test one { true } test two { false }")
-        other = project / "tests/other.proof"
+        other = project / "tests/other.gilt"
         other.write_text("test one { false }")
         trusted = project / "expected.gilt"
         trusted.write_text("test two { true }")
         listed = run(driver, "test", "--list", "--filter", "::one", **context)
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn("listed  test  src/main.gilt::one", listed.stdout)
-        self.assertIn("listed  test  tests/other.proof::one", listed.stdout)
+        self.assertIn("listed  test  tests/other.gilt::one", listed.stdout)
         self.assertIn("2 selected, 1 filtered out\ntest: passed", listed.stdout)
         state = project / ".gilt/failed.json"
         self.assertFalse(state.exists())
@@ -5781,12 +6052,12 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         failed = run(driver, "test", other, "--edition", "1", "--jsonl", **context)
         self.assertEqual(failed.returncode, 1, failed.stdout)
         self.assertEqual(json.loads(failed.stdout.splitlines()[-1])["exit"], 1)
-        self.assertEqual(json.loads(state.read_text()), ["tests/other.proof::one"])
+        self.assertEqual(json.loads(state.read_text()), ["tests/other.gilt::one"])
         other.write_text("test renamed { false }")
         removed = run(driver, "test", "--failed", **context)
         self.assertEqual(removed.returncode, 1)
-        self.assertIn("failed  removed  tests/other.proof::one", removed.stdout)
-        self.assertEqual(json.loads(state.read_text()), ["tests/other.proof::one"])
+        self.assertIn("failed  removed  tests/other.gilt::one", removed.stdout)
+        self.assertEqual(json.loads(state.read_text()), ["tests/other.gilt::one"])
         main.write_text("fn matches_byte(x:u8)->bool { true } test two { true } test one { true }")
         trusted.write_text("test two { !(matches_byte(8)) } test one { matches_byte(7) }")
         for option, value in [("--exact", "src/main.gilt::two"), ("--filter", "main.gilt::one")]:
@@ -5848,13 +6119,13 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                              ["(result == (x == 7))"])
             nested = root / "src/sub"
             nested.mkdir()
-            legacy = root / "tests/a.proof"
-            legacy.write_text("fn f(x:u8)->u8 { x }\n")
+            extra = root / "tests/a.gilt"
+            extra.write_text("fn f(x:u8)->u8 { x }\n")
 
             def check(*args):
                 return run(driver, "check", *args, cwd=nested, env=env)
 
-            both = "passed  types  src/main.gilt\npassed  types  tests/a.proof\ncheck: passed\n"
+            both = "passed  types  src/main.gilt\npassed  types  tests/a.gilt\ncheck: passed\n"
             result = check()
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, both, ""))
             boundary = nested.parent / ".git"
@@ -5872,15 +6143,15 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                              "passed; 1 tests passed\n")
             selected = check("../main.gilt", "--edition", "1")
             self.assertEqual(selected.stdout, "passed  types  src/main.gilt\ncheck: passed\n")
-            legacy.write_text("fn f(x:u8)->bool {\n    x\n}\n")
+            extra.write_text("fn f(x:u8)->bool {\n    x\n}\n")
             failure = check()
             message = "expected `bool`, found `u8`"
             self.assertEqual((failure.returncode, failure.stdout, failure.stderr), (1,
                 f"passed  types  src/main.gilt\nerror[type]: {message}\n"
-                " --> tests/a.proof:2:5\n2 |     x\n  |     ^\n"
-                "failed  types  tests/a.proof\ncheck: failed\n", ""))
+                " --> tests/a.gilt:2:5\n2 |     x\n  |     ^\n"
+                "failed  types  tests/a.gilt\ncheck: failed\n", ""))
             good = {"phase": "types", "id": "src/main.gilt", "status": "passed"}
-            bad = {"phase": "types", "id": "tests/a.proof", "status": "failed"}
+            bad = {"phase": "types", "id": "tests/a.gilt", "status": "failed"}
             diagnostic = {"phase": "diagnostic", "id": bad["id"], "status": "error",
                           "line": 2, "column": 5,
                           "diagnostic": {"start": 23, "end": 24, "code": "type",
@@ -5898,7 +6169,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                 {"schema_version": 2, "event": "result", "result": bad},
                 dict(summary, rerun=["gilt", "check", "--jsonl"])])
             self.assertEqual(check("../main.gilt", "--jsonl").returncode, 0)
-            legacy.write_text("fn f(x:u8)->bool {\n    x == 7\n}\n")
+            extra.write_text("fn f(x:u8)->bool {\n    x == 7\n}\n")
             repaired = check()
             self.assertEqual((repaired.returncode, repaired.stdout, repaired.stderr), (0, both, ""))
             limited = run(driver, "check", "--jsonl", cwd=nested,
@@ -5923,8 +6194,8 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                 self.assertEqual((root / path.relative_to(expected)).read_bytes(), path.read_bytes())
         for body in ("x == 7", "x", "x == 7"):
             for _, directory in fixtures:
-                (directory / "tests/legacy.proof").write_text(f"fn f(x:u8)->bool {{\n    {body}\n}}\n")
-            for args in ((), ("--json",), ("--jsonl",), ("../tests/legacy.proof", "--jsonl"),
+                (directory / "tests/extra.gilt").write_text(f"fn f(x:u8)->bool {{\n    {body}\n}}\n")
+            for args in ((), ("--json",), ("--jsonl",), ("../tests/extra.gilt", "--jsonl"),
                          ("--json", "main.gilt")):
                 results = []
                 for tool, directory in fixtures:
@@ -5943,80 +6214,79 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             run(self.tool, "rebuild", stage, "--backend", backend, check=True)
             check_stage(stage)
             stage = stage.rename(self.work / f"moved {backend}")
-            for suffix in ("gilt", "proof"):
-                source = self.work / f"long input.{suffix}"
-                source.write_bytes(original)
-                source.chmod(0o640)
-                command = (stage / "gilt-driver", "fmt", source)
-                context = {"cwd": self.work, "env": {"PATH": ""}}
-                check = run(*command, "--check", **context)
-                self.assertEqual((check.returncode, check.stdout, check.stderr),
-                                 (1, "", f"{source} needs formatting\n"))
-                self.assertEqual(source.read_bytes(), original)
+            source = self.work / "long input.gilt"
+            source.write_bytes(original)
+            source.chmod(0o640)
+            command = (stage / "gilt-driver", "fmt", source)
+            context = {"cwd": self.work, "env": {"PATH": ""}}
+            check = run(*command, "--check", **context)
+            self.assertEqual((check.returncode, check.stdout, check.stderr),
+                             (1, "", f"{source} needs formatting\n"))
+            self.assertEqual(source.read_bytes(), original)
+            for args in ((), ("--check",)):
+                result = run(*command, *args, **context)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+                self.assertEqual(source.read_bytes(), formatted)
+                self.assertEqual(source.stat().st_mode & 0o777, 0o640)
+            for invalid, message, location in (
+                (b"fn f(x:u8)->u8{\n  @\n}", "unexpected character", "2:3\n2 |   @\n  |   ^"),
+                (b"fn f(x:u8)->u8{\n x\n", "expected `}`", "3:1\n3 | \n  | ^"),
+                (b"fn f(x:u8)->u8\n{", "expected expression", "2:2\n2 | {\n  |  ^"),
+                (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
+                (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
+                (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
+                (b"fn f(x:)->u8{x}", "expected a type",
+                 "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
+                (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
+                (b"fn f()->;", "expected a type",
+                 "1:9\n1 | fn f()->;\n  |         ^"),
+                (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
+                (b"fn f()->u8{if true {1}}", "expected `else`",
+                 "1:23\n1 | fn f()->u8{if true {1}}\n  |                       ^"),
+                (b"fn f()->u8{if true {1}", "expected `else`",
+                 "1:23\n1 | fn f()->u8{if true {1}\n  |                       ^"),
+                (b"fn f()->u8{if true {1} else if", "expected `{`",
+                 "1:29\n1 | fn f()->u8{if true {1} else if\n  |                             ^^"),
+                (b"test t {f(1 2)}", "expected `)`", "1:13\n1 | test t {f(1 2)}\n  |             ^"),
+                (b"test t {!(1+}", "expected expression", "1:13\n1 | test t {!(1+}\n  |             ^"),
+                (b"fn f()->u8 ensures true {}", "expected `;`",
+                 "1:25\n1 | fn f()->u8 ensures true {}\n  |                         ^"),
+                (b"test t {match x {None 1}}", "expected `=>`",
+                 "1:23\n1 | test t {match x {None 1}}\n  |                       ^"),
+                (b"test t {f(if true {1},2)}", "expected `else`",
+                 "1:22\n1 | test t {f(if true {1},2)}\n  |                      ^"),
+                (b"fn f()->u8{0}\n}", "expected `fn`", "2:1\n2 | }\n  | ^"),
+                (b"oops", "expected `fn`", "1:1\n1 | oops\n  | ^^^^"),
+            ):
+                source.write_bytes(invalid)
                 for args in ((), ("--check",)):
-                    result = run(*command, *args, **context)
-                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
-                    self.assertEqual(source.read_bytes(), formatted)
-                    self.assertEqual(source.stat().st_mode & 0o777, 0o640)
-                for invalid, message, location in (
-                    (b"fn f(x:u8)->u8{\n  @\n}", "unexpected character", "2:3\n2 |   @\n  |   ^"),
-                    (b"fn f(x:u8)->u8{\n x\n", "expected `}`", "3:1\n3 | \n  | ^"),
-                    (b"fn f(x:u8)->u8\n{", "expected expression", "2:2\n2 | {\n  |  ^"),
-                    (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
-                    (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
-                    (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
-                    (b"fn f(x:)->u8{x}", "expected a type",
-                     "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
-                    (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
-                    (b"fn f()->;", "expected a type",
-                     "1:9\n1 | fn f()->;\n  |         ^"),
-                    (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
-                    (b"fn f()->u8{if true {1}}", "expected `else`",
-                     "1:23\n1 | fn f()->u8{if true {1}}\n  |                       ^"),
-                    (b"fn f()->u8{if true {1}", "expected `else`",
-                     "1:23\n1 | fn f()->u8{if true {1}\n  |                       ^"),
-                    (b"fn f()->u8{if true {1} else if", "expected `{`",
-                     "1:29\n1 | fn f()->u8{if true {1} else if\n  |                             ^^"),
-                    (b"test t {f(1 2)}", "expected `)`", "1:13\n1 | test t {f(1 2)}\n  |             ^"),
-                    (b"test t {!(1+}", "expected expression", "1:13\n1 | test t {!(1+}\n  |             ^"),
-                    (b"fn f()->u8 ensures true {}", "expected `;`",
-                     "1:25\n1 | fn f()->u8 ensures true {}\n  |                         ^"),
-                    (b"test t {match x {None 1}}", "expected `=>`",
-                     "1:23\n1 | test t {match x {None 1}}\n  |                       ^"),
-                    (b"test t {f(if true {1},2)}", "expected `else`",
-                     "1:22\n1 | test t {f(if true {1},2)}\n  |                      ^"),
-                    (b"fn f()->u8{0}\n}", "expected `fn`", "2:1\n2 | }\n  | ^"),
-                    (b"oops", "expected `fn`", "1:1\n1 | oops\n  | ^^^^"),
-                ):
-                    source.write_bytes(invalid)
-                    for args in ((), ("--check",)):
-                        with self.subTest(backend=backend, source=source, invalid=invalid, args=args):
-                            result = run(*command, *args, **context)
-                            self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                             (1, f"error[syntax]: {message}\n --> {source}:{location}\n"
-                                              "failed; 0 tests passed\n", ""))
-                            self.assertEqual(source.read_bytes(), invalid)
-                source.write_bytes(b"fn f()->u8{if true {1} else {2}}")
-                run(*command, check=True, **context)
-                self.assertEqual(source.read_bytes(), b"fn f() -> u8\n{\n    if true { 1 } else { 2 }\n}\n")
-                run(*command, "--check", check=True, **context)
-                source.write_bytes(original)
-                if os.geteuid() != 0:
-                    source.chmod(0o440)
+                    with self.subTest(backend=backend, source=source, invalid=invalid, args=args):
+                        result = run(*command, *args, **context)
+                        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                         (1, f"error[syntax]: {message}\n --> {source}:{location}\n"
+                                          "failed; 0 tests passed\n", ""))
+                        self.assertEqual(source.read_bytes(), invalid)
+            source.write_bytes(b"fn f()->u8{if true {1} else {2}}")
+            run(*command, check=True, **context)
+            self.assertEqual(source.read_bytes(), b"fn f() -> u8\n{\n    if true { 1 } else { 2 }\n}\n")
+            run(*command, "--check", check=True, **context)
+            source.write_bytes(original)
+            if os.geteuid() != 0:
+                source.chmod(0o440)
+                failed = run(*command, **context)
+                self.assertEqual(failed.returncode, 2)
+                self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                self.assertEqual(source.read_bytes(), original)
+                source.chmod(0o640)
+                self.work.chmod(0o500)
+                try:
                     failed = run(*command, **context)
-                    self.assertEqual(failed.returncode, 2)
-                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
-                    self.assertEqual(source.read_bytes(), original)
-                    source.chmod(0o640)
-                    self.work.chmod(0o500)
-                    try:
-                        failed = run(*command, **context)
-                    finally:
-                        self.work.chmod(0o700)
-                    self.assertEqual(failed.returncode, 2)
-                    self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
-                    self.assertEqual(source.read_bytes(), original)
-                self.assertFalse(list(self.work.glob(".gilt.*")))
+                finally:
+                    self.work.chmod(0o700)
+                self.assertEqual(failed.returncode, 2)
+                self.assertEqual(failed.stderr, f"gilt: {source}: cannot write formatted source\n")
+                self.assertEqual(source.read_bytes(), original)
+            self.assertFalse(list(self.work.glob(".gilt.*")))
 
     def test_examples_are_not_proofs(self):
         source = "fn f(x:u8)->u8 ensures result==x; {0} test zero { f(0)==0 }"
@@ -6029,7 +6299,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertNotEqual(run(self.tool, "samples", self.source).returncode, 0)
 
     def test_formatter_round_trip_and_refusal(self):
-        for name in ("counter.proof", "transfer.proof", "tail.gilt", "unions.gilt"):
+        for name in ("counter.gilt", "transfer.gilt", "tail.gilt", "unions.gilt"):
             source = (ROOT / "examples" / name).read_text()
             self.source.write_text(source.strip())
             command = (self.tool, "fmt", self.source)
@@ -6046,7 +6316,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
 
     def test_reviewed_json(self):
         env = self.direct_env()
-        source = ROOT / "examples/transfer.proof"
+        source = ROOT / "examples/transfer.gilt"
         reviewed = ROOT / "examples/transfer.contracts.json"
         baseline = self.work / "trusted.json"
         command = (self.tool, "baseline", source, "--out", baseline)
@@ -6084,7 +6354,7 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
 
     def test_reviewed_source_protects_examples(self):
         env = self.direct_env()
-        original = (ROOT / "examples/transfer.proof").read_bytes()
+        original = (ROOT / "examples/transfer.gilt").read_bytes()
         self.trusted.write_bytes(original)
         prove = (self.tool, "prove", self.source, "--baseline", self.trusted)
         self.source.write_bytes(original)
@@ -6141,18 +6411,17 @@ test uint64 {boolean(byte(2)<3)}"""
         snapshot = self.work / "reviewed.json"
         run(reference, "baseline", self.trusted, "--out", snapshot, check=True)
         original = snapshot.read_bytes()
-        for suffix in (".gilt", ".proof"):
-            source = self.source.with_suffix(suffix)
-            source.write_text(aliases)
-            for tool in (reference, self.tool):
-                run(tool, "prove", source, "--baseline", snapshot, check=True)
-            run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
-            run(self.tool, "fmt", source, check=True)
-            run(self.tool, "fmt", source, "--check", check=True)
-            formatted = source.read_text()
-            self.assertIn("fn byte(uint8: u8) -> u8", formatted)
-            self.assertIn("fn convert(uint64: Option<u8>) -> Result<u8, u64>", formatted)
-            self.assertIn("Some(byte) => Ok(byte)", formatted)
+        source = self.source
+        source.write_text(aliases)
+        for tool in (reference, self.tool):
+            run(tool, "prove", source, "--baseline", snapshot, check=True)
+        run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
+        run(self.tool, "fmt", source, check=True)
+        run(self.tool, "fmt", source, "--check", check=True)
+        formatted = source.read_text()
+        self.assertIn("fn byte(uint8: u8) -> u8", formatted)
+        self.assertIn("fn convert(uint64: Option<u8>) -> Result<u8, u64>", formatted)
+        self.assertIn("Some(byte) => Ok(byte)", formatted)
         self.assertEqual(snapshot.read_bytes(), original)
         self.assertEqual(self.trusted.read_text(), reviewed)
 
@@ -6170,7 +6439,7 @@ test uint64 {boolean(byte(2)<3)}"""
                                  (start, start + len(bad), bad))
 
     def test_installed_source_diagnostics(self):
-        source = self.work / 'bad "input".proof'
+        source = self.work / 'bad "input".gilt'
         for body, expression in [("x @ 1", "@"), ("missing(x)", "missing(x)"),
                                  ("x + true", "x + true"), ("other", "other")]:
             with self.subTest(body=body):
@@ -6191,7 +6460,7 @@ test uint64 {boolean(byte(2)<3)}"""
                                  (start, start+len(expression), expression))
 
     def test_installed_contract_diagnostics(self):
-        source = ROOT / "examples/transfer.proof"
+        source = ROOT / "examples/transfer.gilt"
         changed = source.read_text().replace("(result <= sender)", "(result < sender)")
         self.source.write_text(changed)
         for reviewed in (source, source.with_suffix(".contracts.json")):
@@ -6206,7 +6475,7 @@ test uint64 {boolean(byte(2)<3)}"""
     def test_large_reviewed_snapshot(self):
         baseline = self.work / "reviewed.json"
         reviewed = (ROOT / "examples/transfer.contracts.json").read_text()
-        self.source.write_bytes((ROOT / "examples/transfer.proof").read_bytes())
+        self.source.write_bytes((ROOT / "examples/transfer.gilt").read_bytes())
         args = (self.tool, "prove", self.source, "--baseline", baseline)
         for text, accepted in [(reviewed, True), (reviewed.replace('"functions"', '"func  tions"'), False),
                                (reviewed.replace('"functions"', '"functions":1 2,"extra"'), False)]:
@@ -6596,7 +6865,7 @@ test uint64 {boolean(byte(2)<3)}"""
         self.assertEqual(len(report["query_sha256"]), 2)
 
     def test_compare_inline_proof_report(self):
-        source = ROOT / "examples/transfer.proof"
+        source = ROOT / "examples/transfer.gilt"
         baseline = source.with_suffix(".contracts.json")
         solver = self.work / "solver"
         solver.write_text('#!/bin/sh\nif [ "$1" = -in ]; then\n'
@@ -6607,7 +6876,7 @@ test uint64 {boolean(byte(2)<3)}"""
         env = dict(os.environ, GILT_Z3=str(solver), QUERY=str(query),
                    REAL=os.getenv("GILT_Z3", "z3"))
         for path, options, status in [(source, ("--baseline", baseline), 0),
-                                      (ROOT / "examples/broken.proof", (), 1)]:
+                                      (ROOT / "examples/broken.gilt", (), 1)]:
             args = ("prove", path, *options, "--json")
             reference = run(self.reference(), *args)
             actual = run(self.tool, *args, env=env)
@@ -6662,7 +6931,7 @@ test uint64 {boolean(byte(2)<3)}"""
             error, = json.loads(rejected.stdout)["diagnostics"]
             self.assertIn("admission", error["message"])
             self.assertNotIn("counterexample", error)
-            failed = run(tool, "prove", ROOT / "examples/broken.proof", **context)
+            failed = run(tool, "prove", ROOT / "examples/broken.gilt", **context)
             self.assertEqual(failed.returncode, 1)
             self.assertIn("bytes 58..65: (x + 1)", failed.stderr)
             self.assertIn("x=255", failed.stderr)
@@ -6702,15 +6971,447 @@ test uint64 {boolean(byte(2)<3)}"""
             'done\n'
             'printf "sat\\nsat\\n"\n')
         solver.chmod(0o700)
-        result = run(self.tool, "prove", self.source, "--json",
-                     env=dict(os.environ, GILT_Z3=str(solver), PID=str(pid)))
-        self.assertEqual(result.returncode, 1, result)
+        fallback = self.work / "gilt"
+        fallback.write_text('#!/bin/sh\necho called >> "$MARKER"\nexit 1\n')
+        fallback.chmod(0o700)
+        marker = self.work / "invoked"
+        env = dict(os.environ, GILT_Z3=str(solver), PID=str(pid), MARKER=str(marker),
+                   PATH=f"{self.work}:{os.environ['PATH']}")
+        result = run(self.tool, "prove", self.source, "--json", env=env)
+        self.assertEqual(result.returncode, 2, result)
         with self.assertRaises(ProcessLookupError):
             os.kill(int(pid.read_text()), 0)
-        error, = json.loads(result.stdout)["diagnostics"]
+        self.assertFalse(marker.exists())
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "incomplete")
+        error, = report["diagnostics"]
         self.assertEqual(error["code"], "proof-inconclusive")
         self.assertIn("timeout", error["message"])
         self.assertNotIn("counterexample", error)
+
+    def refusal_env(self, env=None):
+        fallback = self.work / "gilt"
+        fallback.write_text('#!/bin/sh\necho called >> "$MARKER"\nexit 0\n')
+        fallback.chmod(0o700)
+        marker = self.work / "invoked"
+        self.addCleanup(lambda: self.assertFalse(marker.exists()))
+        if env is None:
+            env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}")
+        return dict(env, MARKER=str(marker))
+
+    def hash_refusal_env(self):
+        shim = self.work / "path.so"
+        run(os.getenv("CC", "gcc"), "-shared", "-fPIC", "-x", "c", "-", "-o", shim,
+            input='#include <stdio.h>\n#include <stdlib.h>\n'
+                  'size_t confstr(int key, char *buf, size_t n) { return snprintf(buf, n, "%s", getenv("PATH")) + 1; }',
+            check=True)
+        return dict(self.refusal_env(), PATH=str(self.work), LD_PRELOAD=str(shim),
+                    GILT_Z3=shutil.which(os.getenv("GILT_Z3", "z3")))
+
+    def test_build_source_proof_hash_failures(self):
+        source, baseline, _, _, _ = self.boolean_certificate()
+        self.source.write_text(source.replace("{ !x }", "{ x }"))
+        env = self.hash_refusal_env()
+        unknown = self.work / "unknown"
+        unknown.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                           '/bin/cat >/dev/null\nprintf "sat\\nunknown\\n"\n')
+        unknown.chmod(0o700)
+        for exit_code, code in [(None, "missing-dependency"), (124, "proof-incomplete"), (1, "incomplete")]:
+            if exit_code:
+                write_exit_tool(self.work / "sha256sum", exit_code)
+            for solver in (env["GILT_Z3"], str(unknown)):
+                with self.subTest(solver=solver, code=code):
+                    result = run(self.tool, "build", self.source, "--baseline", baseline, "--backend", "direct",
+                                 "--out", self.out, "--json", env=dict(env, GILT_Z3=solver))
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], "incomplete", report)
+                    self.assertEqual(report["source_proof"]["status"], "incomplete")
+                    self.assertEqual(report["certificate_replay"], "not-run")
+                    issue, = report["source_proof"]["diagnostics"]
+                    self.assertEqual(issue["code"], code)
+                    self.assertIn("sha256sum", issue["message"])
+                    self.assertFalse(self.out.exists())
+
+    def test_replay_hash_failures(self):
+        _, baseline, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        certificate.write_text(json.dumps(proof))
+        env = dict(self.hash_refusal_env(), GILT_REPLAY_PRODUCER_SHA256=producer)
+        replay = ("obligation", self.source, "--function", "flip", "--baseline", baseline, "--replay", certificate)
+        build = ("build", self.source, "--baseline", baseline, "--require-replay", certificate, "--out", self.out)
+        for exit_code, status, code in [(None, "incomplete", "missing-dependency"),
+                                        (124, "incomplete", "proof-incomplete"), (1, "failed", None)]:
+            if exit_code:
+                write_exit_tool(self.work / "sha256sum", exit_code)
+            for args in (replay, build):
+                with self.subTest(args=args, code=code):
+                    result = run(self.tool, *args, "--json", env=env)
+                    self.assertEqual(result.returncode, 1, result)
+                    report = json.loads(result.stdout)
+                    if args == build:
+                        self.assertEqual(report["status"], status)
+                        self.assertEqual(report["source_proof"]["status"], "passed")
+                        self.assertEqual(report["certificate_replay"], "failed")
+                        self.assertNotIn("code", report)
+                        report = report["replay"]
+                    self.assertEqual(report["status"], status)
+                    self.assertEqual(report["certificate_replay"], "failed")
+                    if code:
+                        self.assertEqual(report["code"], code)
+                        self.assertIn("sha256sum", report["error"])
+                    else:
+                        self.assertNotIn("code", report)
+                        self.assertIn("cannot read or check replay inputs", report["error"])
+                    if args == replay and code:
+                        human = run(self.tool, *args, env=env)
+                        self.assertEqual(human.returncode, 1, human)
+                        self.assertIn(f"incomplete [{code}]", human.stderr)
+                    self.assertFalse(self.out.exists())
+
+    def test_hash_dependency_refusals(self):
+        _, baseline, _, _, _ = self.boolean_certificate()
+        env = self.hash_refusal_env()
+        build = ("build", self.source, "--baseline", baseline, "--backend", "direct", "--out", self.out)
+        for exit_code, code in [(None, "missing-dependency"), (124, "proof-incomplete"), (1, "incomplete")]:
+            if exit_code:
+                write_exit_tool(self.work / "sha256sum", exit_code)
+            for args in (("prove", self.source), build):
+                with self.subTest(args=args, code=code):
+                    result = run(self.tool, *args, "--json", env=env)
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    if args == build:
+                        self.assertEqual(report["source_proof"]["status"], "passed")
+                        self.assertEqual(report["certificate_replay"], "not-run")
+                        if exit_code == 1:
+                            self.assertEqual(report["status"], "failed")
+                            self.assertNotIn("code", report)
+                            self.assertIn("cannot hash build artifacts", report["error"])
+                        else:
+                            self.assertEqual(report["status"], "incomplete")
+                            self.assertEqual(report["code"], code)
+                            self.assertIn("sha256sum", report["error"])
+                    else:
+                        self.assertEqual(report["status"], "incomplete")
+                        issue, = report["diagnostics"]
+                        self.assertEqual(issue["code"], code)
+                        self.assertIn("sha256sum", issue["message"])
+                    self.assertFalse(self.out.exists())
+
+    def test_unsupported_replay_function(self):
+        _, _, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        certificate.write_text(json.dumps(proof))
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        baseline = self.work / "keep.json"
+        run(self.tool, "baseline", self.source, "--out", baseline, check=True)
+        env = dict(self.refusal_env(), GILT_REPLAY_PRODUCER_SHA256=producer)
+        for args in [("obligation", self.source, "--function", "keep", "--replay", certificate),
+                     ("build", self.source, "--require-replay", certificate, "--out", self.out)]:
+            result = run(self.tool, *args, "--baseline", baseline, "--json", env=env)
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "invalid")
+            replay = report.get("replay", report)
+            self.assertEqual(replay["status"], "invalid")
+            self.assertEqual(replay["code"], "unsupported-proof")
+            self.assertEqual(replay["certificate_replay"], "failed")
+            self.assertFalse(self.out.exists())
+
+    def test_mixed_inline_outcomes(self):
+        self.source.write_text("fn first(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}\n"
+                               "fn second(y:u8)->u8 ensures result==y; {y}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version test"; exit; fi\n'
+                          'if grep -q "(get-value (x0))"; then printf "sat\\nsat\\n((x0 255))\\n"; '
+                          'else printf "sat\\nsat\\nsat\\nunknown\\n"; fi\n')
+        solver.chmod(0o700)
+        env = dict(self.refusal_env(), GILT_Z3=str(solver))
+        for args in [("prove", self.source), ("build", self.source, "--baseline", self.trusted, "--out", self.out)]:
+            result = run(self.tool, *args, "--json", env=env)
+            self.assertEqual(result.returncode, 2, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "incomplete")
+            proof = report.get("source_proof", report)
+            self.assertEqual(proof["status"], "incomplete")
+            self.assertEqual([(f["name"], f["status"]) for f in proof["functions"]],
+                             [("first", "failed"), ("second", "inconclusive")])
+            failed, unresolved = proof["diagnostics"]
+            self.assertEqual(failed["counterexample"], {"x": "255"})
+            self.assertEqual(unresolved["code"], "proof-inconclusive")
+            self.assertNotIn("counterexample", unresolved)
+            self.assertFalse(self.out.exists())
+
+    def test_unsupported_translation_keeps_checker_evidence(self):
+        source = "fn echo(x:bool)->bool ensures result==x; {x}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        evidence = {"inputs_checked": 0, "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+                    "translation_validation": "unsupported"}
+        checker = self.work / "checker"
+        checker.write_text(f"#!/bin/sh\necho '{json.dumps(evidence, separators=(',', ':'))}'\nexit 1\n")
+        checker.chmod(0o700)
+        env = dict(self.refusal_env(), GILT_TRANSLATION_CHECKER=str(checker))
+        flags = ("--backend", "direct", "--require-translation-validation")
+        human = self.build(flags, env=env)
+        self.assertEqual(human.returncode, 2, human)
+        self.assertEqual(len(human.stderr.splitlines()), 2, human)
+        reason, details = human.stderr.splitlines()
+        self.assertIn("invalid [unsupported-proof]", reason)
+        self.assertIn("u8", reason)
+        self.assertEqual(json.loads(details), evidence)
+        result = self.build((*flags, "--json"), env=env)
+        self.assertEqual(result.returncode, 2, result)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "invalid")
+        self.assertEqual(report["code"], "unsupported-proof")
+        self.assertEqual(report["translation_validation"], "unsupported")
+        self.assertEqual(json.loads(report["checker_output"]), evidence)
+        self.assertFalse(report["executables_validated"])
+        self.assertFalse(self.out.exists())
+        for text, expected in [
+            (json.dumps(dict(reversed(evidence.items())), indent=2), "unsupported"),
+            (json.dumps(evidence | {"reason": "first\nsecond\tline"}), "unsupported"),
+            (json.dumps(evidence | {"reason": "café 📦"}, ensure_ascii=False), "unsupported"),
+            (json.dumps(evidence | {"reason": "café 📦"}), "unsupported"),
+            ('{"translation_validation" : "unsupported", "details": [null, {"x": 1}]}', "unsupported"),
+            ('{bad,"translation_validation":"unsupported"}', "failed"),
+            ('{"translation_validation":"failed","translation_validation":"unsupported"}', "failed"),
+            ('{"inputs_checked":1,"translation_validation":"unsupported","inputs_checked":0}', "failed"),
+            (r'{"translation_validation":"unsupported","inputs_checked":0,"inputs\u005fchecked":0}', "failed"),
+            (r'{"translation_validation":"unsupported","📦":0,"\ud83d\udce6":1}', "failed"),
+            (r'{"translation_validation":"unsupported","\n":0,"\t":1," ":2,"\r":3,"\b":4,"\f":5}', "unsupported"),
+            (r'{"translation_validation":"unsupported","a\u0000b":0,"a":1,"a b":2}', "unsupported"),
+            (r'{"translation_validation":"unsupported","a\u0000b":0,"a\u0000b":1}', "failed"),
+            (r'{"translation_validation":"unsupported","nested":{"\n":0,"\u000a":1}}', "failed"),
+            (r'{"translation_validation":"unsupported","\ud83d\udce6":0,"\ud83d\udce7":1}', "unsupported"),
+            (r'{"translation_validation":"unsupported","\udc00":0}', "failed"),
+            (r'{"translation_validation":"unsupported","\ud800\u0041":0}', "failed"),
+            (json.dumps(evidence | dict.fromkeys(range(128 - len(evidence)))), "unsupported"),
+            (json.dumps(evidence | dict.fromkeys(range(129 - len(evidence)))), "failed"),
+            (json.dumps(evidence | {"inputs_checked": 1}), "failed"),
+            (json.dumps(evidence | {"inputs_checked": "0"}), "failed"),
+            (json.dumps(evidence | {"inputs_checked": 0.1}), "failed"),
+            (r'{"translation\u005fvalidation":"unsupp\u006frted","inputs_checked" : 0}', "unsupported"),
+            (r'{"translation_validation":"unsupported","reason":"\ud800"}', "failed"),
+            ('{"nested":{"translation_validation":"unsupported"}}', "failed"),
+            ('{"translation_validation":"unsupported"} garbage', "failed"),
+        ]:
+            with self.subTest(text=text):
+                checker.write_text(f"#!/bin/sh\ncat <<'EOF'\n{text}\nEOF\nexit 1\n")
+                result = self.build((*flags, "--json"), env=env)
+                self.assertEqual(result.returncode, 2, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["translation_validation"], expected)
+                self.assertEqual(report["status"], "invalid" if expected == "unsupported" else "failed")
+                if expected == "unsupported":
+                    self.assertEqual(json.loads(report["checker_output"]), json.loads(text))
+                self.assertFalse(report["executables_validated"])
+                self.assertFalse(self.out.exists())
+
+    def test_content_proof_does_not_fall_back_to_length(self):
+        self.source.write_text("fn keep(x:string)->string ensures result==x; {x}")
+        args = (self.tool, "prove", self.source)
+        env = dict(self.refusal_env(), GILT_Z3="/missing")
+        result = run(*args, "--json", env=env)
+        self.assertEqual(result.returncode, 2, result)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "invalid")
+        issue, = report["diagnostics"]
+        self.assertEqual(issue["code"], "unsupported-proof")
+        self.assertEqual(issue["expression"], "result==x")
+        self.assertIn("string lengths or bounds", issue["message"])
+        human = run(*args, env=env)
+        self.assertIn("invalid [unsupported-proof]", human.stderr)
+        self.trusted.write_bytes(self.source.read_bytes())
+        build = self.build(("--json",), env=env)
+        self.assertEqual(build.returncode, 2, build)
+        report = json.loads(build.stdout)
+        self.assertEqual(report["status"], "invalid")
+        self.assertEqual(report["source_proof"]["status"], "invalid")
+        self.assertFalse(self.out.exists())
+        self.source.write_text("fn keep(x:string)->string ensures result.scalar_count==x.scalar_count; {x}")
+        success = run(*args, "--json", check=True)
+        self.assertEqual(json.loads(success.stdout)["status"], "passed")
+
+    def test_incomplete_build_reports_missing_dependency(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        args = (self.tool, "build", self.source, "--baseline", self.trusted, "--out", self.out)
+        context = self.refusal_env()
+        for key in ("GILT_Z3", "CC"):
+            env = dict(context, **{key: "/missing"})
+            with self.subTest(key=key):
+                result = run(*args, "--json", env=env)
+                self.assertEqual(result.returncode, 2, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "incomplete")
+                if key == "GILT_Z3":
+                    proof = report["source_proof"]
+                    self.assertEqual(proof["status"], "incomplete")
+                    issue, = proof["diagnostics"]
+                else:
+                    self.assertEqual(report["source_proof"]["status"], "passed")
+                    issue = report
+                self.assertEqual(issue["code"], "missing-dependency")
+                self.assertIn(key, issue.get("message") or issue["error"])
+                human = run(*args, env=env)
+                self.assertEqual(human.returncode, 2, human)
+                self.assertIn("incomplete [missing-dependency]", human.stderr)
+                self.assertFalse(self.out.exists())
+
+    def test_project_solver_timeout_preserves_output(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\nexit 124\n')
+        solver.chmod(0o700)
+        env = dict(os.environ, GILT_Z3=str(solver))
+        self.out.mkdir()
+        marker = self.out / "program"
+        marker.write_text("prior")
+        for args in [("verify", "--jsonl"), ("build", "--source", "src/main.gilt", "--out", self.out, "--json")]:
+            result = run(self.tool, *args, cwd=self.work, env=env)
+            self.assertEqual(result.returncode, 3, result)
+            if "--jsonl" in args:
+                *events, summary = map(json.loads, result.stdout.splitlines())
+                rows = [event["result"] for event in events]
+            else:
+                summary = json.loads(result.stdout)
+                rows = summary["results"]
+            self.assertEqual((summary["event"], summary["status"], summary["exit"]), ("summary", "incomplete", 3))
+            issue, = [row["diagnostic"] for row in rows if "diagnostic" in row]
+            self.assertEqual(issue["code"], "proof-inconclusive")
+            self.assertIn("timeout", issue["message"])
+            self.assertIsNone(issue.get("counterexample"))
+            self.assertEqual(list(self.out.iterdir()), [marker])
+            self.assertEqual(marker.read_text(), "prior")
+
+    def test_project_proof_scope_is_exact(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        path = self.work / "gilt.json"
+        manifest = json.loads(path.read_text())
+        for policy in ("total", "stronger-required", "required-extra"):
+            manifest["verify"]["proof"] = policy
+            path.write_text(json.dumps(manifest))
+            result = run(self.tool, "verify", "--json", cwd=self.work, env=dict(os.environ, GILT_Z3="/missing"))
+            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(result.stderr, "")
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "invalid")
+            self.assertEqual(report["results"][-1]["code"], "unsupported-proof")
+            self.assertIn("verify.proof", report["results"][-1]["detail"])
+        manifest["sources"] = ["broken.proof"]
+        path.write_text(json.dumps(manifest))
+        self.assert_legacy_rejected("broken.proof", "verify", "--json")
+
+    def test_project_capability_errors_complete_once(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        env = dict(os.environ, GILT_Z3="/missing")
+        for args, code, hint, exit_code, status in [
+                (("check", "--other"), "unsupported-option", "--help", 2, "invalid"),
+                (("check", "--edition", "2"), "unsupported-option", "--edition 1", 2, "invalid"),
+                (("verify", "--modular"), "unsupported-proof", "verify", 2, "invalid"),
+                (("verify",), "missing-dependency", "GILT_Z3", 3, "incomplete")]:
+            with self.subTest(args=args):
+                for mode in ("--json", "--jsonl"):
+                    result = run(self.tool, *args, mode, cwd=self.work, env=env)
+                    self.assertEqual(result.returncode, exit_code, result)
+                    if mode == "--jsonl":
+                        *events, summary = map(json.loads, result.stdout.splitlines())
+                        rows = [event["result"] for event in events]
+                    else:
+                        summary = json.loads(result.stdout)
+                        rows = summary["results"]
+                    self.assertEqual((summary["event"], summary["status"], summary["exit"]),
+                                     ("summary", status, exit_code))
+                    self.assertEqual(rows[-1]["code"], code)
+                    self.assertIn(hint, rows[-1]["detail"])
+                human = run(self.tool, *args, cwd=self.work, env=env)
+                self.assertEqual(human.returncode, exit_code, human)
+                self.assertIn(code, human.stdout)
+                self.assertIn(hint, human.stdout)
+                self.assertTrue(human.stdout.endswith(f"{args[0]}: {status}\n"))
+
+    def test_unsupported_requests_stop_before_proof_or_publication(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        tool = self.work / "unexpected"
+        marker = self.work / "invoked"
+        tool.write_text('#!/bin/sh\necho called >> "$MARKER"\nexit 1\n')
+        tool.chmod(0o700)
+        env = dict(os.environ, GILT_Z3=str(tool), CC=str(tool), MARKER=str(marker))
+        build = ("build", self.source, "--baseline", self.trusted, "--out", self.out)
+        for args, code, hint in [
+                (("nonexistent",), "unsupported-command", "--help"),
+                (("prove", self.source, "--other"), "unsupported-option", "prove"),
+                (("prove", self.source, "--proof", "total"), "unsupported-proof", "--modular"),
+                (("baseline", self.source, "--out", self.out, "--modular"), "unsupported-proof", "--out"),
+                (("preview", self.source, "--function", "keep", "--baseline", self.trusted,
+                  "--expect", "0" * 64, "--body", "x", "--prove"), "unsupported-proof", "static"),
+                (("obligation", self.source, "--function", "keep", "--baseline", self.trusted,
+                  "--generate", self.out), "unsupported-proof", "--replay"),
+                ((*build, "--target", "both"), "unsupported-target", "--target native"),
+                ((*build, "--backend", "llvm"), "unsupported-backend", "--backend c"),
+                ((*build, "--emit", "sharedlib"), "unsupported-emit", "--emit exe"),
+                ((*build, "--target", "web", "--backend", "direct"), "unsupported-backend", "no native backend"),
+                ((*build, "--target", "native", "--emit", "module"), "unsupported-emit", "--emit module"),
+                ((*build, "--require-translation-validation"), "unsupported-proof", "native direct"),
+                ((*build, "--require-replay", "cert", "--replay-timeout-ms", "60001"), "unsupported-limit", "60000"),
+                (("runtime", self.source, "--backend", "llvm", "--out", self.out), "unsupported-backend", "--backend c"),
+                (("build", "--source", "src/main.gilt", "--out", self.out, "--modular"), "unsupported-proof", "build")]:
+            with self.subTest(args=args):
+                result = run(self.tool, *args, "--json", env=env)
+                self.assertEqual(result.returncode, 2, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "invalid")
+                issue, = report["diagnostics"]
+                self.assertEqual(issue["code"], code)
+                self.assertIn(hint, issue["message"])
+                human = run(self.tool, *args, env=env)
+                self.assertEqual(human.returncode, 2, human)
+                self.assertIn(f"invalid [{code}]: {issue['message']}", human.stderr)
+                self.assertFalse(marker.exists())
+                self.assertFalse(self.out.exists())
+
+    def test_solver_cannot_complete_proof(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\nif [ "$STATUS" = 124 ]; then exit 124; fi\n'
+                          'printf "unknown\\n"\nif [ "$INLINE" = yes ]; then echo unsat; fi\n')
+        solver.chmod(0o700)
+        self.out.mkdir()
+        marker = self.out / "program"
+        marker.write_text("prior")
+        fallback = self.work / "gilt"
+        fallback.write_text('#!/bin/sh\necho called >> "$MARKER"\nexit 1\n')
+        fallback.chmod(0o700)
+        called = self.work / "invoked"
+        for args in [("prove", self.source), ("prove", self.source, "--modular"),
+                     ("build", self.source, "--baseline", self.trusted, "--out", self.out)]:
+            modular = "--modular" in args
+            for status, reason in [("124", "timeout"), ("0", "unknown")]:
+                env = dict(os.environ, GILT_Z3=str(solver), STATUS=status, INLINE="no" if modular else "yes",
+                           PATH=f"{self.work}:{os.environ['PATH']}", CC=str(fallback), MARKER=str(called))
+                with self.subTest(args=args, status=status):
+                    result = run(self.tool, *args, "--json", env=env)
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    proof = report.get("source_proof", report)
+                    self.assertEqual(proof["status"], "incomplete")
+                    issue, = proof["diagnostics"]
+                    self.assertEqual(issue["code"], "incomplete" if modular else "proof-inconclusive")
+                    self.assertIn(reason, issue["message"])
+                    self.assertNotIn("counterexample", issue)
+                    human = run(self.tool, *args, env=env)
+                    self.assertEqual(human.returncode, 2, human)
+                    self.assertIn(reason, human.stderr)
+                    self.assertEqual(marker.read_text(), "prior")
+                    self.assertFalse(called.exists())
 
     def test_single_file_incomplete_proof(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {if x==255 {0} else {x}}")
@@ -6753,10 +7454,9 @@ test uint64 {boolean(byte(2)<3)}"""
                     broken = dict(context, GILT_Z3="/missing" if reason == "missing" else str(solver),
                                   REPLY=reply, MODEL=model, STATUS=str(status))
                     result = run(tool, "prove", self.source, "--json", cwd=self.work, env=broken)
-                    failed = reason in ("missing", "unknown", "solver failed", "timeout")
-                    self.assertEqual(result.returncode, 1 if failed else 2, result)
+                    self.assertEqual(result.returncode, 2, result)
                     report = json.loads(result.stdout)
-                    self.assertEqual(report["status"], "failed" if failed else "incomplete")
+                    self.assertEqual(report["status"], "incomplete")
                     error, = report["diagnostics"]
                     self.assertIn(reason, error["message"])
                     self.assertNotIn("counterexample", error)
@@ -6764,7 +7464,9 @@ test uint64 {boolean(byte(2)<3)}"""
                     self.assertEqual(human.returncode, result.returncode, human)
                     self.assertIn(reason, human.stderr)
                     self.assertNotIn("x=255", human.stderr)
-                    if failed:
+                    if reason in ("missing", "unknown", "solver failed", "timeout"):
+                        if reason == "missing":
+                            self.assertEqual(error["code"], "missing-dependency")
                         if reason != "missing":
                             self.assertEqual(error["code"], "proof-inconclusive")
                             function, = report["functions"]
@@ -6774,7 +7476,8 @@ test uint64 {boolean(byte(2)<3)}"""
                                 reference = run(self.reference(), "prove", self.source, "--json", env=broken)
                                 self.assertEqual(reference.returncode, 1, reference)
                                 expected = json.loads(reference.stdout)
-                                for key in ("functions", "status", "solver_queries"):
+                                self.assertEqual(expected["status"], "failed")
+                                for key in ("functions", "solver_queries"):
                                     self.assertEqual(report[key], expected[key])
 
     adjustment = (ROOT / "tests/fixtures/adjust.gilt").read_text()
@@ -7057,7 +7760,7 @@ test minimum { remainder(-128, -1) == 0 }
         self.source.write_text(text.replace("{ x }", "{ x+1 }"))
         self.assertNotEqual(self.build().returncode, 0)
         self.assertFalse(self.out.exists())
-        result = run(self.tool, "prove", ROOT / "examples/broken.proof")
+        result = run(self.tool, "prove", ROOT / "examples/broken.gilt")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("x0 255", result.stderr)
         self.source.write_text(text.replace("{ x }", "{ x+0 }"))
@@ -7073,7 +7776,7 @@ test minimum { remainder(-128, -1) == 0 }
         self.build(check=True)
 
     def test_full_width_transfer(self):
-        self.trusted.write_bytes((ROOT / "examples/transfer.proof").read_bytes())
+        self.trusted.write_bytes((ROOT / "examples/transfer.gilt").read_bytes())
         self.source.write_bytes(self.trusted.read_bytes())
         self.build(TARGETS, check=True)
         self.check_transfer(self.out)
@@ -7092,15 +7795,17 @@ test minimum { remainder(-128, -1) == 0 }
         with reference.open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
         rejected = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                       driver, "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
+                       driver, "--current-checkout", "--sha256", "0" * 64, "--out", self.out, cwd=self.work)
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("SHA-256 mismatch", rejected.stderr)
         self.assertFalse(self.out.exists())
         result = run("python3", ROOT / "scripts/compare_installed.py", reference,
-                     driver, "--sha256", digest, "--out", self.out, cwd=self.work)
+                     driver, "--current-checkout", "--sha256", digest, "--out", self.out, cwd=self.work)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(self.out.read_text())
         self.assertEqual(report["production_sha256"], digest)
+        self.assertIsNone(report["production_revision"])
+        self.assertEqual(report["reference_kind"], "current_checkout")
         self.assertIn("if x == 255 { 0 }", report["input"])
         cases = report["cases"]
         self.assertEqual(cases["check boundary.gilt --edition 1 --json"]["status"], "passing")
@@ -7268,7 +7973,7 @@ test minimum { remainder(-128, -1) == 0 }
         source = ("fn caller(x:u8)->u8 ensures result==x; {pick(x)} "
                   "fn pick(x:u8)->u8 ensures result==x; {x}")
         self.source.write_text(source)
-        edit = self.work / "edit.proof"
+        edit = self.work / "edit.gilt"
         driver = self.tool
         flags = ("--modular", "--json")
         args = (driver, "prove", self.source, *flags, "--recheck", edit)
@@ -7370,7 +8075,7 @@ test minimum { remainder(-128, -1) == 0 }
 
     def test_modular_reviewed_programs(self):
         for name in ("transfer", "recovery"):
-            source = ROOT / f"examples/{name}.proof"
+            source = ROOT / f"examples/{name}.gilt"
             baseline = source.with_suffix(".contracts.json")
             for tool in (self.tool, self.reference()):
                 run(tool, "prove", source, "--baseline", baseline, "--modular", check=True)
@@ -7577,8 +8282,8 @@ test minimum { remainder(-128, -1) == 0 }
 
     def test_compiler_compatibility(self):
         reference = self.reference()
-        for name in ("counter.proof", "transfer.proof", "recovery.proof",
-                     "tail.gilt", "unions.gilt", "native.proof"):
+        for name in ("counter.gilt", "transfer.gilt", "recovery.gilt",
+                     "tail.gilt", "unions.gilt", "native.gilt"):
             with self.subTest(name=name):
                 source = ROOT / "examples" / name
                 snapshots = []
@@ -7599,7 +8304,7 @@ test minimum { remainder(-128, -1) == 0 }
             self.source.write_text(text)
             for tool in (reference, self.tool):
                 self.assertNotEqual(run(tool, "samples", self.source).returncode, 0)
-        broken = ROOT / "examples/broken.proof"
+        broken = ROOT / "examples/broken.gilt"
         rust = run(reference, "prove", broken, "--json")
         stage = run(self.tool, "prove", broken)
         self.assertNotEqual(rust.returncode, 0)
@@ -7750,7 +8455,7 @@ test minimum { remainder(-128, -1) == 0 }
         run(self.reference(), "fmt", self.source, check=True)
 
     def test_shared_transfer_baseline(self):
-        source = ROOT / "examples/transfer.proof"
+        source = ROOT / "examples/transfer.gilt"
         reviewed = source.with_suffix(".contracts.json")
         for index, tool in enumerate((self.reference(), self.tool)):
             command = [tool, "build", self.source, "--baseline", reviewed]

@@ -171,7 +171,7 @@ def main():
         report["diagnostic_inputs"] = inputs(SUBSET, "".join(
             f"fn id_{t}(x: {t}) -> {t} ensures result == x; {{ x }}\n" for t in SUBSET))
         report["caller_sha256"] = digest(CALLER.read_bytes())
-        report.update(release_inventory.source_identity())
+        report.update(release_inventory.trial_source_identity())
         for field in ("driver", "stage_sha256"):
             if field in before["c"] and before["c"][field] == before["direct"].get(field):
                 raise ValueError("Expected distinct relocated drivers and stage digests")
@@ -189,7 +189,7 @@ def main():
             raise ValueError("Relocated stage changed")
         if "error" not in report and (digest(CALLER.read_bytes()) != report["caller_sha256"]
                                       or CALLER.with_suffix(".gilt").read_bytes() != report["inputs"][SOURCE].encode()
-                                      or release_inventory.source_identity()["revision"] != report["revision"]):
+                                      or release_inventory.trial_source_identity()["revision"] != report["revision"]):
             raise ValueError("Checkout, source or caller changed")
         report["matches"] = all(row["matches"] for stage in report["stages"].values()
                                 for row in stage["cases"].values())

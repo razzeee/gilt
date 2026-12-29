@@ -113,7 +113,7 @@ program {
     if arg_is(1,"solved") || arg_is(1,"classified") || arg_is(1,"values") {
         if ok == 0 {
             issue = 2;
-            if arg_is(2,"127") { issue = 3; }
+            if arg_is(2,"127") || arg_is(2,"126") { issue = 3; }
             if arg_is(2,"124") { issue = 4; }
         } else {
             if arg_is(1,"values") { print("run normalized 4 0 project results $14"); }
@@ -276,7 +276,8 @@ program {
         emit(10);
         if issue == 6 { print("contract-insufficient"); }
         else { if issue == 10 { print("counterexample"); }
-        else { if issue == 11 { print("test-failed"); } else { print("incomplete"); } } }
+        else { if issue == 11 { print("test-failed"); }
+        else { if issue == 3 { print("missing-dependency"); } else { print("incomplete"); } } } }
         if issue == 10 {
             lines(29) {
                 i = 0;

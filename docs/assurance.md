@@ -23,7 +23,7 @@ There is no independently checked proof kernel or native-code correctness proof.
 
 ## New recovery theorem
 
-`examples/recovery.proof` models recovery of one transaction from an intact journal.
+`examples/recovery.gilt` models recovery of one transaction from an intact journal.
 Its inputs are original sender/recipient balances, requested amount, authorization,
 a durable commit flag, and arbitrary currently observed sender/recipient balances.
 Observed balances may represent either side of a torn write.

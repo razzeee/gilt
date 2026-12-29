@@ -29,7 +29,7 @@ Give the existing language server scope-aware navigation and safe rename across 
 
 ## Implementation Decisions
 
-- [REQ-locals] Resolve parameters, function references, match bindings and supported local expressions by declaration identity. Offer definition, references and hover with the declared type. Respect shadowing and recovery boundaries in `.gilt` and `.proof` files.
+- [REQ-locals] Resolve parameters, function references, match bindings and supported local expressions by declaration identity. Offer definition, references and hover with the declared type. Respect shadowing and recovery boundaries in `.gilt` files. Report legacy source paths explicitly under the [source migration](../standalone-release/spec.md).
 - [REQ-runtime] Add scope-aware navigation for imperative locals, array bindings, loop bodies and scoped byte slices. Distinguish owner and borrow. Report the supported dialect without implying availability of runtime proofs.
 - [REQ-rename] Support prepare-rename and versioned edits for local symbols. Reject capture, reserved names, ambiguous resolution and invalid identifiers. Preserve formatting, comments, strings and unrelated same-spelling names. Never rewrite a trusted baseline or trusted examples automatically.
 - [REQ-imports] Use the existing workspace manifest and direct-import visibility rules. Resolve definitions and references across open and on-disk modules. Invalidate affected results on edits, close, rename or manifest changes. Treat independent edition 1 sources as independent.

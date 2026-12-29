@@ -15,8 +15,9 @@ Make the self-hosted compiler capable of building, testing and developing
 gilt on GNU/Linux x86-64 without a Rust installation. Start with an opt-in
 distribution. Move command handling into gilt and expand the supported
 workflows until the installed compiler meets the production command
-contracts. Keep a separate comparison job that uses Rust. Change the
-default only on hosts that meet the release criteria below.
+contracts. Use the C seed and self-hosted compiler by default for development.
+The [standalone release](../standalone-release/spec.md) remains opt-in for
+users until the host meets the promotion criteria below.
 
 ## User Stories
 
@@ -27,7 +28,7 @@ default only on hosts that meet the release criteria below.
 5. As a compiler developer, I want a useful error when my change exceeds a bootstrap limit, so that I can still rebuild with the previous generation.
 6. As a user, I want the installed command to work after I move its installation directory, so that I can choose where to install it.
 7. As a project owner, I want to initialize and verify a project with the same installation, so that I can start without another compiler.
-8. As a maintainer, I want existing `.proof` files to behave like equivalent `.gilt` files, so that I can migrate on my schedule.
+8. As a maintainer, I want discovery to report every legacy source path so that migration cannot silently narrow project checks.
 9. As a developer, I want formatting and lint diagnostics to point to the source expression, so that I can fix the reported problem.
 10. As a test author, I want exhaustive checks to cover the declared finite domain, so that a passing example cannot conceal a boundary failure.
 11. As a reviewer, I want project verification to identify the files it checked, so that I can distinguish a selection from the whole project.
@@ -54,11 +55,11 @@ default only on hosts that meet the release criteria below.
 - [REQ-seed] Preserve the checked-in C seed and the existing direct rebuild route. From a clean checkout and separately from an unpacked archive, build two successive stages with Rust and Cargo absent. Compare generated compiler sources, scanner tables and reproducible stage contents. Run the relocated second stage without access to the first stage or checkout.
 - [REQ-language] Add only the language or runtime operations needed by concrete compiler workflows. Cover growing buffers, path and file handling, child process arguments, streams, termination and resource errors as needed. Each change must bootstrap from the previous supported stage or include a reviewed intermediate generation. Preserve the C and direct routes.
 - [REQ-driver] Move argument parsing, workflow decisions, diagnostic reporting and publication into gilt. The installed command must run without a shell driver or delegation to the Rust compiler. Allow a documented seed launcher, runtime bindings and explicit external tools. Report missing tools and clean up failed builds without overwriting existing output.
-- [REQ-dev] Provide a documented Rust-free edit, rebuild and test cycle covering the compiler, scanner regeneration and the acceptance corpus. List required external tools per workflow. Run Rust comparisons in a separate job.
+- [REQ-dev] Make the C seed and self-hosted compiler the default for editing, rebuilding, testing and benchmarking without Rust. Cover scanner regeneration and the acceptance corpus. List required external tools per workflow. Run a self-hosted smoke check without competitors. Require a separate Rust reference check for changes to that compiler, releases and default promotion. Keep cross-language comparisons in Split.
 
 ### Command behavior and assurance
 
-- [REQ-cli] Preserve production behavior for project initialization, discovery, formatting, lint, workspaces, edit previews and remaining public commands in the inventory. Preserve `.proof` compatibility, source spans, exit status, human diagnostics, JSON and supported JSONL streams, including their final summaries.
+- [REQ-cli] Preserve production behavior for project initialization, discovery, formatting, lint, workspaces, edit previews and remaining public commands in the inventory except for source migration. Accept only `.gilt` source files. Reject `.proof` on direct input and during discovery, including mixed projects. Identify the path and tell users to rename it. Preserve source spans, exit status, human diagnostics, JSON and supported JSONL streams, including their final summaries.
 - [REQ-domain] Match production interpretation and exhaustive file checks and tests, including finite-domain boundaries, arithmetic errors, test selection and refusal of unsupported domains. Keep named examples distinct from exhaustive results.
 - [REQ-trust] Preserve project and selection scope, reviewed baselines, trusted revisions, comment policy, trusted examples and retry behavior. Reject changed protected inputs even when the candidate and its tests agree.
 - [REQ-proof] Match source and modular proof obligations, including contract admission, safety and postconditions. Replay available witnesses before reporting confirmed failures. Distinguish insufficient contracts, unknown answers, timeouts and tool errors. None establishes a proof.
@@ -71,7 +72,7 @@ default only on hosts that meet the release criteria below.
 
 ### Release decision
 
-- [REQ-release] Ship an opt-in package first. Switch the default on a host only after all required inventory entries pass, the Rust-free development job passes, independent comparisons pass and maintainers review performance and remaining external dependencies. Missing evidence blocks promotion. Keep the prior compiler explicitly installable and rehearse rollback. Update installation guidance, capability limits and bundled command guidance with each shipped change.
+- [REQ-release] Ship the C route's compiler first as an opt-in trial. Keep the direct rebuild independent. Allow documented alpha exceptions only for known differences outside advertised capabilities. New regressions, silent fallbacks and incorrect verification results block publication. Switch the default on a host only after all required inventory entries pass, the Rust-free development job passes, independent comparisons pass and maintainers review performance and remaining external dependencies. Missing evidence blocks promotion. Keep the prior compiler explicitly installable and rehearse rollback. Update installation guidance, capability limits and bundled command guidance with each shipped change.
 
 ## Testing Decisions
 
@@ -90,12 +91,15 @@ assertions about private compiler functions or internal representations.
 
 ## Out of Scope
 
-Removing the Rust reference implementation, rewriting Z3 or system
-toolchains, eliminating every C runtime binding, adding new deployment
+Rewriting Z3 or system toolchains, eliminating every C runtime binding, adding new deployment
 targets and proving the entire compiler correct are outside this migration.
 Other hosts keep their existing defaults until assessed independently.
 
 ## Further Notes
+
+Retire the Rust reference only after full compatibility, independent regression
+coverage, reproducible builds and a successful self-hosted release cycle.
+Preserve the fixed revision and its verified build as a historical reference.
 
 The bootstrap compiler already compiles itself. The standalone tools also
 handle selected project workflows and modular proofs. Reuse those paths.

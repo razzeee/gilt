@@ -483,7 +483,7 @@ fn string_contracts_reject_wrong_arguments_and_results() {
 #[test]
 fn string_names_keep_their_declared_meanings() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("names.proof");
+    let path = dir.path().join("names.gilt");
     for source in [
         "record string { value: bool }
          fn keep(x: string) -> string { x }
@@ -643,23 +643,23 @@ fn malformed_review_inputs_keep_the_file_and_byte_range() {
     let dir = tempfile::tempdir().unwrap();
     let prefix = "fn f() -> string {\n  \"λ";
     std::fs::write(
-        dir.path().join("bad.proof"),
+        dir.path().join("bad.gilt"),
         [prefix.as_bytes(), b"\xff"].concat(),
     )
     .unwrap();
     std::fs::write(dir.path().join("ok.gilt"), "fn f() -> bool { true }").unwrap();
     std::fs::write(dir.path().join("review.json"), "{}").unwrap();
     for args in [
-        "contract-quality bad.proof --json",
-        "native-check bad.proof --out app",
-        "preview bad.proof --function f --baseline review.json --expect stale --body true --json",
-        "contract-alternatives bad.proof --examples ok.gilt --json",
-        "contract-alternatives ok.gilt --examples bad.proof --json",
-        "contract-compare ok.gilt bad.proof --function f --json",
-        "audit bad.proof",
-        "obligation bad.proof --function f --baseline review.json --generate proof --json",
-        "validate-translation bad.proof app",
-        "--cli-version 2 test ok.gilt --examples bad.proof --json",
+        "contract-quality bad.gilt --json",
+        "native-check bad.gilt --out app",
+        "preview bad.gilt --function f --baseline review.json --expect stale --body true --json",
+        "contract-alternatives bad.gilt --examples ok.gilt --json",
+        "contract-alternatives ok.gilt --examples bad.gilt --json",
+        "contract-compare ok.gilt bad.gilt --function f --json",
+        "audit bad.gilt",
+        "obligation bad.gilt --function f --baseline review.json --generate proof --json",
+        "validate-translation bad.gilt app",
+        "--cli-version 2 test ok.gilt --examples bad.gilt --json",
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(dir.path())
@@ -675,7 +675,7 @@ fn malformed_review_inputs_keep_the_file_and_byte_range() {
                 .iter()
                 .find(|row| row["phase"] == "diagnostic")
                 .unwrap();
-            assert_eq!(row["id"], "bad.proof");
+            assert_eq!(row["id"], "bad.gilt");
             &row["diagnostic"]
         } else if args.starts_with("obligation") {
             &report["diagnostic"]
@@ -720,7 +720,7 @@ fn strings_do_not_use_integer_operations_or_tagged_payloads() {
 #[test]
 fn unrestricted_strings_leave_exhaustive_verification_incomplete() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("labels.proof");
+    let path = dir.path().join("labels.gilt");
     let source = r#"fn label(string: string) -> string requires string == "λ"; { string }"#;
     std::fs::write(&path, source).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))

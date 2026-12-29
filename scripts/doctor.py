@@ -1,3 +1,4 @@
+import argparse
 import os
 from pathlib import Path
 import platform
@@ -17,16 +18,23 @@ def storage(path):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("profile", choices=["seed", "test", "reference"], nargs="?", default="seed")
+    profile = parser.parse_args().profile
     print(f"Host: {platform.system()} {platform.machine()}")
-    required = ("cargo", "rustc", "gcc", "node", "z3")
-    optional = ("gilt", "clang", "wasm-ld", "blood", "cvc5", "perf", "valgrind", "heaptrack")
+    required = "gcc as ld sh mktemp mkdir rm cp cat sed cmp mv dirname z3".split()
+    if profile == "reference":
+        required.extend(["cargo", "rustc", "node"])
+    if profile == "test":
+        required.extend(["node", "clang", "wasm-ld"])
+    optional = ["node", "clang", "wasm-ld", "cvc5", "perf", "valgrind", "heaptrack"]
     tools = {}
-    for name in required + optional:
+    for name in dict.fromkeys(required + optional):
         override = {"z3": "GILT_Z3", "cvc5": "GILT_TEST_CVC5"}.get(name)
         tools[name] = shutil.which(os.environ.get(override, name) if override else name)
         print(f"{name}: {tools[name] or ('missing' if name in required else 'optional, missing')}")
     ok = all(tools[name] for name in required)
-    if tools["gcc"]:
+    if profile == "reference" and tools["gcc"]:
         pcre = subprocess.run(
             [tools["gcc"], "-DPCRE2_CODE_UNIT_WIDTH=8", "-E", "-"],
             input=b"#include <pcre2.h>\n", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -38,8 +46,8 @@ def main():
         wasm = targets.returncode == 0 and b"wasm32" in targets.stdout
     print("Build targets: native, web, wasm")
     print("Standalone Wasm tools:", "found" if wasm else "missing wasm32 Clang or wasm-ld")
-    split = Path(os.environ["SPLIT_ROOT"])
-    print("Split:", split, "found" if (split / "bench.py").is_file() else "missing")
+    if profile == "test":
+        ok &= wasm
     for name, path in (("Build", os.environ["CARGO_TARGET_DIR"]),
                        ("Temporary", os.environ.get("TMPDIR") or tempfile.gettempdir())):
         try:
