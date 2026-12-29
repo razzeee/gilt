@@ -49,6 +49,33 @@ class ReleasePolicy(unittest.TestCase):
         return self.checks | {name: Result(name, self.candidate, self.build, "passed")
                               for name in names}
 
+    def test_reference_required_for_promotion_even_after_alpha_qualification(self):
+        require = self.policy.require_promotion_checks
+        checks = self.qualified()
+        require(self.candidate, checks)
+        for result in (None, replace(checks["rust_reference"], status="skipped"),
+                       replace(checks["rust_reference"], candidate=replace(self.candidate, revision="b"*40))):
+            with self.assertRaisesRegex(ValueError, "rust_reference"):
+                require(self.candidate, checks | {"rust_reference": result})
+        exception = replace(checks["compatibility"], differences=("unsupported exhaustive domain",))
+        checks["compatibility"] = exception
+        self.policy.require_qualification(self.candidate, self.review, checks)
+        with self.assertRaisesRegex(ValueError, "compatibility"):
+            require(self.candidate, checks)
+
+    def test_only_the_recorded_alpha_limit_can_differ(self):
+        for version, difference in (("2026.12.0", "unsupported exhaustive domain"),
+                                    ("2026.12.0-beta.1", "unsupported exhaustive domain"),
+                                    ("2026.12.0-alpha.1", "test FILE --json (repaired identity)"),
+                                    ("2026.12.0-alpha.1", "new refusal")):
+            candidate = replace(self.candidate, version=version)
+            checks = {name: replace(result, candidate=candidate)
+                      for name, result in self.qualified().items()}
+            checks["compatibility"] = replace(checks["compatibility"], differences=(difference,))
+            with self.subTest(version=version, difference=difference), self.assertRaisesRegex(
+                    ValueError, "compatibility"):
+                self.policy.require_qualification(candidate, self.review, checks)
+
     def test_require_every_check_for_the_same_bytes(self):
         require = self.policy.require_qualification
         checks = self.qualified()

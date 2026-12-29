@@ -2,7 +2,7 @@ name: macOS x86-64 executable
 
 on:
   push:
-    branches: [main, native-builds]
+    branches: [native-builds]
   workflow_dispatch:
 
 permissions:

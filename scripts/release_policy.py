@@ -7,6 +7,14 @@ def _require_names(names):
         raise ValueError("Expected nonempty names")
 
 
+def require_compatibility(version, differences):
+    if differences == ():
+        return
+    if (not re.fullmatch(r"[1-9]\d{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)-alpha\.[1-9]\d*", version)
+            or differences != ("unsupported exhaustive domain",)):
+        raise ValueError(f"compatibility: unapproved differences for {version}: {differences}")
+
+
 @dataclass(frozen=True)
 class Candidate:
     version: str
@@ -50,6 +58,7 @@ class Result:
     candidate: Candidate
     workflow: Workflow
     status: str
+    differences: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,8 +97,20 @@ class Policy:
     def require_qualification(self, candidate, review, checks):
         self.require_distribution(candidate, review, checks)
         self._require_checks(candidate, checks, (
-            "self_hosted", "rust_reference", "compatibility", "performance",
+            "self_hosted", "rust_reference", "performance",
             "clean_rebuild", "independent_rebuild", "native_host", "upgrade",
+        ))
+        result = checks.get("compatibility")
+        if not isinstance(result, Result) or result != Result(
+                "compatibility", candidate, self.workflow, "passed", result.differences):
+            raise ValueError("compatibility: expected a passing check for this candidate and workflow")
+        require_compatibility(candidate.version, result.differences)
+
+    def require_promotion_checks(self, candidate, checks):
+        if not isinstance(candidate, Candidate):
+            raise ValueError("Missing candidate identity")
+        self._require_checks(candidate, checks, (
+            "self_hosted", "rust_reference", "compatibility", "native_host",
         ))
 
     def require_signing(self, candidate, review, checks, tag):

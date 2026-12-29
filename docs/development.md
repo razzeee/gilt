@@ -142,9 +142,10 @@ Run `./stage/gilt-driver rebuild next` to rebuild from the saved stage.
 Both `build` and `rebuild` prove the scanner rules before publication.
 
 CI runs this cycle in the `bootstrap` job without Cargo, Rust or a system
-copy of gilt. The separate `check` job builds the Rust reference, runs the
-comparison tests and checks generation with `python3 bootstrap/generate.py
-target/debug/gilt --check`. Both jobs must pass.
+copy of gilt. The separate [Rust reference workflow](../.github/workflows/reference.yml)
+builds the Rust compiler, runs the comparison tests and checks generation
+with `python3 bootstrap/generate.py target/debug/gilt --check`. Invoke it
+for every [release and host default promotion](release-policy.md#reference-checks).
 
 ### Reference checks and comparisons
 
