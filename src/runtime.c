@@ -1199,7 +1199,9 @@ int main(int argc,char **argv) {
 #ifdef GILT_TASK_TRACE
     const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
     if(path || script) {
-#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+#if defined(GILT_STREAM_HTTP)
+        trace_error("task tracing does not support std.v1.http");
+#elif defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");
 #elif defined(GILT_FILE_OUTPUT)
         trace_error("task tracing does not support file output");
