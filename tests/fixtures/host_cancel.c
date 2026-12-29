@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 static atomic_int committed, acknowledge;
+static atomic_int *cancel_requested;
 static int releases, cleanups;
 static void *storage;
 
@@ -14,8 +15,13 @@ static CURLcode delayed_get(CURL *curl) {
     CURLcode result=curl_easy_perform(curl);
     assert(result==CURLE_OK);
     atomic_store(&committed,1);
-    while(!atomic_load(&acknowledge)) usleep(1000);
+    if(cancel_requested) {
+        while(!atomic_load(cancel_requested)) usleep(1000);
+    } else {
+        while(!atomic_load(&acknowledge)) usleep(1000);
+    }
     assert(*(unsigned char *)storage=='X');
+    atomic_store(&acknowledge,1);
     return result;
 }
 static void checked_free(void *ptr) {

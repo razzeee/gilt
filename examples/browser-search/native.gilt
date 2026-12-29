@@ -1,0 +1,68 @@
+program {
+    import std.v1.clock;
+    import std.v1.http;
+    budget(4);
+    buffer left[1,1] { buffer right[1,1] {
+        buffer a[1,1] { buffer b[1,1] {
+            a[0] = 42;
+            let end = clock.deadline_ns(6000000000);
+            let leftStatus = 0;
+            let rightStatus = 0;
+            if arg_is(3, "cancel") {
+                scope {
+                    http.get first(1,move(left),1,512,1000,end);
+                    http.get second(2,move(right),1,512,1000,end);
+                    let r = join(second,b);
+                    rightStatus = r;
+                    cancel(first);
+                    let l = join(first,a);
+                    leftStatus = l;
+                }
+            } else {
+                let duration = 6000000000;
+                if arg_is(3, "timeout") { duration = 1500000000; }
+                let limit = clock.deadline_ns(duration);
+                scope {
+                    http.get first(1,move(left),1,512,1000,limit);
+                    http.get second(2,move(right),1,512,1000,end);
+                    let r = join(second,b);
+                    rightStatus = r;
+                    let l = join(first,a);
+                    leftStatus = l;
+                }
+            }
+            assert(rightStatus == 1);
+            if leftStatus != 1 {
+                assert(b[0] >= 48);
+                assert(b[0] <= 57);
+                print(2);
+                print(rightStatus);
+                print(b[0] - 48);
+                print(1);
+                print(leftStatus);
+                print(a[0]);
+                return;
+            }
+            scope {
+                spawn decodeRight(x = move(b)) {
+                    assert(x[0] >= 48);
+                    assert(x[0] <= 57);
+                    return x[0] - 48;
+                }
+                spawn decodeLeft(y = move(a)) {
+                    assert(y[0] >= 48);
+                    assert(y[0] <= 57);
+                    return y[0] - 48;
+                }
+                let secondValue = join(decodeRight);
+                let firstValue = join(decodeLeft);
+                print(2);
+                print(rightStatus);
+                print(secondValue);
+                print(1);
+                print(leftStatus);
+                print(firstValue);
+            }
+        } else { assert(0); } } else { assert(0); }
+    } else { assert(0); } } else { assert(0); }
+}

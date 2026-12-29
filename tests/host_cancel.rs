@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, ErrorKind, Write},
     net::TcpListener,
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -56,31 +56,43 @@ fn cancelled_get_keeps_its_buffer_and_slot_until_host_acknowledgement() {
         include_str!("fixtures/host_cancel.c"),
         include_str!("../src/runtime.c").replace(
             "int main(",
-            &format!("{}\nint main(", include_str!("../src/runtime/http.c"))
+            &format!(
+                "{}\n{}\nint main(",
+                include_str!("../src/runtime/http.c"),
+                include_str!("fixtures/host_failure.c")
+            )
         ),
         include_str!("fixtures/host_cancel_body.c")
     );
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.c"), source).unwrap();
-    assert!(
-        Command::new("gcc")
-            .current_dir(dir.path())
-            .args(["app.c", "-pthread", "-lcurl"])
-            .status()
-            .unwrap()
-            .success()
-    );
-    for args in [&[][..], &["complete"], &["cancel", "drain"]] {
-        exercise(dir.path(), args);
+    for workers in [1, 2] {
+        assert!(
+            Command::new("gcc")
+                .current_dir(dir.path())
+                .arg(format!("-DGILT_TASK_WORKERS={workers}"))
+                .args(["app.c", "-pthread", "-lcurl"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        if workers == 2 {
+            exercise(dir.path(), &["fail"]);
+        } else {
+            for args in [&[][..], &["complete"], &["cancel", "drain"]] {
+                exercise(dir.path(), args);
+            }
+        }
     }
 }
 
 fn exercise(dir: &std::path::Path, args: &[&str]) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let mut child = Command::new(dir.join("a.out"))
+    let child = Command::new(dir.join("a.out"))
         .arg(format!("http://{}/", listener.local_addr().unwrap()))
         .args(args)
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let start = Instant::now();
@@ -101,6 +113,19 @@ fn exercise(dir: &std::path::Path, args: &[&str]) {
     assert_eq!(lines.next().unwrap().unwrap(), "GET / HTTP/1.1");
     while !lines.next().unwrap().unwrap().is_empty() {}
     write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nX").unwrap();
-    assert!(child.wait().unwrap().success());
+    let output = child.wait_with_output().unwrap();
+    if args == ["fail"] {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let workers = output
+            .stderr
+            .strip_prefix(b"gilt: worker failure\ntask 0: cancelled\n")
+            .unwrap();
+        assert!(matches!(
+            workers,
+            b"task 1: failed\ntask 2: cancelled\n" | b"task 1: cancelled\ntask 2: failed\n"
+        ));
+    } else {
+        assert!(output.status.success(), "{output:?}");
+    }
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }

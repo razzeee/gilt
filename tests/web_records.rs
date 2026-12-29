@@ -234,6 +234,39 @@ fn pair_policy_replays_duplicate_admission_and_checks_both_orders() {
         .unwrap();
     assert!(scripted.status.success(), "{scripted:?}");
 
+    let native =
+        gilt::runtime::emit(include_str!("../examples/browser-search/native.gilt")).unwrap();
+    fs::write(
+        dir.path().join("native.c"),
+        format!("{native}\n{}", include_str!("fixtures/search_cleanup.c")),
+    )
+    .unwrap();
+    let compiled = Command::new("gcc")
+        .current_dir(dir.path())
+        .args([
+            "native.c",
+            "-DGILT_TASK_WORKERS=2",
+            "-DGILT_IO_TRANSFERS=2",
+            "-DGILT_IO_ALLOCATIONS=2",
+            "-DGILT_IO_PENDING_BYTES=1026",
+            "-Wl,--wrap=curl_easy_cleanup,--wrap=free,--wrap=pthread_create",
+            "-pthread",
+            "-lcurl",
+            "-o",
+            "native",
+        ])
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let driver = dir.path().join("check-native.mjs");
+    fs::copy(example.join("check-native.mjs"), &driver).unwrap();
+    let native = Command::new("node")
+        .arg(driver)
+        .arg(dir.path().join("native"))
+        .output()
+        .unwrap();
+    assert!(native.status.success(), "{native:?}");
+
     let receive = "let one = receive(replies,out); assert(one == 1); print(out[0]);";
     for (name, before, after) in [("early", receive, ""), ("late", "", receive)] {
         let source = format!(

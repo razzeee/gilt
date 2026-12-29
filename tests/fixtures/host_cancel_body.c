@@ -6,8 +6,17 @@
     *out=42;
     storage=malloc(1);
     U end=deadline_ns(3000000000ULL);
+    if(argc==3 && !strcmp(argv[2],"fail")) cancel_requested=&gets_by_slot[0].cancelled;
     start_get(&(TaskInput){storage,1,1,&budget},1,1,256,500,end);
     while(!atomic_load(&committed)) usleep(1000);
+    if(cancel_requested) {
+        assert(!atexit(check_failure_cleanup));
+        assert(!pthread_barrier_init(&workers,NULL,2));
+        spawn_task((Task){.run=fail_together,.state=PENDING});
+        spawn_task((Task){.run=fail_together,.state=PENDING});
+        drain_tasks();
+        abort();
+    }
     if(argc==3) {
         atomic_store(&acknowledge,1);
         while(!poll_get(0)) usleep(1000);
