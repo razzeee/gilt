@@ -72,13 +72,15 @@ def cases():
         yield entry, Build(f"build {SOURCE} {flags} --out app", FILES, targets, "c")
 
 
-def execute(out, target, env):
+def execute(out, target, env, role="installed"):
     if target == "native":
         args = ["./program"]
         data = "".join(f"0 {i}\n" for i in range(256))
     else:
+        kind, argument = ("bigint", "BigInt(i)") if role == "production" else ("number", "i")
         script = ("import {identity} from './program.mjs';"
-                  "for(let i=0n;i<256n;i++) console.log(String(identity(i)))" if target == "web" else
+                  f"for(let i=0;i<256;i++){{const y=identity({argument});"
+                  f"if(typeof y!=='{kind}')throw Error('wrong byte ABI');console.log(String(y))}}" if target == "web" else
                   "import {readFileSync} from 'node:fs';"
                   "const {instance}=await WebAssembly.instantiate(readFileSync('program.wasm'));"
                   "for(let i=0;i<256;i++) console.log(instance.exports.identity(i))")
@@ -90,12 +92,12 @@ def execute(out, target, env):
     return result.stdout
 
 
-def observe(root, case, env):
+def observe(root, case, env, role="installed"):
     out = root / "app"
     manifest = json.loads((out / "build.json").read_bytes())
     digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                for path in out.iterdir() if path.name != "build.json"}
-    results = {target: execute(out, target, env) for target in case.targets}
+    results = {target: execute(out, target, env, role) for target in case.targets}
     unchanged = all((root / name).read_bytes() == text.encode() for name, text in case.files.items())
     return dict(manifest=manifest, digests=digests, results=results, unchanged=unchanged)
 

@@ -1,14 +1,18 @@
 from dataclasses import dataclass, field
+import hashlib
 from itertools import product
 import json
 import os
 from pathlib import Path
+import select
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 
 import installed_builds
+import installed_proofs
 
 
 BOUNDARY = """fn identity(x: u8) -> u8
@@ -32,6 +36,8 @@ class Step:
     retry: object = False
     unchanged: bool = False
     written: dict = field(default_factory=dict)
+    reference: tuple = None
+    edits: tuple = ()
 
 
 def tools(group):
@@ -77,9 +83,13 @@ error[postcondition]: postcondition of `identity` does not hold
   |             ^^^^^^^^^^^
   guard 59..67 was true; branch 70..71 returned 0
 """
-    yield "check FILE", Step("check boundary.gilt", boundary, 1, failure + "failed; 0 tests passed\n")
-    yield "test FILE", Step("test boundary.gilt", boundary, 1, failure + "failed; 1 tests passed\n")
-    yield "samples FILE", Step("samples boundary.gilt", boundary, stdout="examples passed: 1\n")
+    help_line = "  help: Trace the returned value for this input and compare it with the `ensures` expression.\n"
+    for count, command in enumerate(("check", "test")):
+        summary = f"failed; {count} tests passed\n"
+        yield command+" FILE", Step(command+" boundary.gilt", boundary, 1, failure+summary,
+                                    reference=(1, failure+help_line+summary, ""))
+    yield "samples FILE", Step("samples boundary.gilt", boundary, stdout="examples passed: 1\n", reference=(
+        0, "passed; 1 tests passed\nExamples only: no universal verification was performed.\n", ""))
     yield "check --json FILE", Step("check --json src/main.gilt", project, stdout=types)
     yield "check FILE --json (project)", Step("check src/main.gilt --json", project, stdout=checked)
     yield "check FILE (repaired identity)", Step(
@@ -92,11 +102,19 @@ error[postcondition]: postcondition of `identity` does not hold
 
 def exhaustive_cases():
     def check(source, functions, diagnostics):
-        return Step("check input.gilt --json", {"input.gilt": source}, 1, {
+        expected = {
             "schema_version": 1, "evidence_kind": "exhaustive-verification", "status": "failed",
             "tests_passed": 0, "diagnostics": diagnostics, "functions": [
                 {"name": name, "status": status, "admitted_inputs": admitted, "total_inputs": total}
-                for name, status, admitted, total in functions]})
+                for name, status, admitted, total in functions]}
+        reference = None
+        if diagnostics[-1]["code"] == "unsupported-domain":
+            other = expected | {"diagnostics": diagnostics[:-1], "functions": [*expected["functions"][:-1],
+                                {"name": "opt", "status": "verified", "admitted_inputs": 257, "total_inputs": 257}]}
+            if not other["diagnostics"]:
+                other["status"] = "passed"
+            reference = (int(bool(other["diagnostics"])), other, "")
+        return Step("check input.gilt --json", {"input.gilt": source}, 1, expected, reference=reference)
 
     witnesses = []
     for i in range(256):
@@ -191,8 +209,20 @@ def verification_cases():
         entry = f"verify [PATH]{edition}{pin}{stream}"
         command = entry.replace("[PATH]", ".").replace("REF", "HEAD^")
         code = 2 if pin else 1
+        reference = None
+        if not pin:
+            message = ("protected signature or contract for `identity` changed or disappeared; "
+                       "implementation changes cannot authorize specification changes")
+            diagnostic = mismatch[-2]["diagnostic"].copy()
+            diagnostic.pop("expression")
+            diagnostic["message"] = message
+            other = project_output(command, [*mismatch[:-2], mismatch[-2] | {"diagnostic": diagnostic}, mismatch[-1]], 1)
+            if not stream:
+                other = other.replace('protected signatures or contracts changed: "(result >= x)"', message).replace(
+                    " --> src/main.gilt:2:13\n", " --> src/main.gilt:2:13\n2 |     ensures (result >= x);\n  |             ^^^^^^^^^^^^^\n")
+            reference = (1, other, "")
         reject = Step(command, files | (protected if pin else changed), code,
-                      project_output(command, invalid if pin else mismatch, code), unchanged=True)
+                      project_output(command, invalid if pin else mismatch, code), unchanged=True, reference=reference)
         accept = Step(command, files, stdout=project_output(command, [installed_builds.TREE, *rows] if pin else rows))
         yield entry, ("production", [reject, accept])
         if pin and not edition and stream == " --json":
@@ -233,11 +263,105 @@ def invalid_builds():
              2, stderr=BUILD_USAGE, unchanged=True) for option in ("target", "backend")])
 
 
+def command_cases():
+    def digest(expected):
+        return lambda text: hashlib.sha256(text.encode()).hexdigest() == expected
+
+    usage = digest("35f61636d0aa302180ad31c37b251e4db25a816532df421cdcada8bbba0d9494")
+    reference = digest("9190c58c0165d44fc1e1e8ce96764b53ffb320573da9b389513ba3f4175ff6d5")
+    yield "--help", ("production", [Step("--help", {}, stdout=usage, reference=(0, reference, ""))])
+    for command in ("-h", "workspace --help", "build --help"):
+        yield command, ("standalone", [Step(command, {}, stdout=usage)])
+    for name, options, description in (
+        ("check", "--edition 1 --cli-version 2",
+         "Parse and type-check project files. Use --cli-version 2 for types only at either scope."),
+        ("test", "--list --filter TEXT --exact ID --failed --show-output",
+         "Run named examples without proof. Use --cli-version 2 test [path] [--filter TEXT | --exact ID] "
+         "to include configured independent examples. A file without configured examples accepts --examples FILE in version 2."),
+        ("verify", "--changed-since REF --reviewed-comments REF --trusted-ref REF --modular",
+         "Check format, types, lint, examples and trusted contracts. Use --cli-version 2 verify [path] --trusted-ref REF "
+         "[--allow-compatible] for protected review. Exact review accepts --out DIR with --require-replay FILE "
+         "or --backend direct --require-translation-validation."),
+    ):
+        text = (f"gilt {name} [path] {options} [--json | --jsonl]\n{description}\n"
+                "Explicit file commands retain legacy behavior unless you select --edition 1 or a new option.\n")
+        yield f"{name} [PATH] --help", ("production", [Step(name+" --help", {}, stdout=usage, reference=(0, text, ""))])
+    installed = """verification missing missing-z3
+translation validation native exe direct linux-x86-64-u8-v1
+JSON baseline available
+native exe c missing missing-cc
+native object direct available x86_64-linux-sysv-gilt-v1
+native exe direct available x86_64-linux
+native module unsupported
+web module javascript missing node
+web exe unsupported
+wasm module c missing clang, missing wasm-ld, missing node
+wasm exe unsupported
+"""
+    production = """verification missing missing-z3
+native exe c missing gcc
+native exe llvm missing clang
+linux-x86_64 alias native
+native exe direct available linux-x86_64
+native object direct available linux-x86_64
+native staticlib direct available linux-x86_64
+native sharedlib direct available linux-x86_64
+native module unsupported
+linux-arm64 exe direct available
+linux-arm64 object direct available
+linux-arm64 sharedlib direct available
+linux-arm64 module unsupported
+macos-arm64 exe direct available
+macos-arm64 module unsupported
+macos-x86_64 exe direct available
+macos-x86_64 module unsupported
+windows-x86_64 exe direct available
+windows-x86_64 module unsupported
+windows-arm64 exe direct available
+windows-arm64 module unsupported
+windows-x86_64 sharedlib llvm missing clang lld-link
+macos-arm64 sharedlib llvm missing clang ld64.lld
+web module javascript available
+web exe unsupported
+wasm module wasm available
+wasm exe unsupported
+"""
+    yield "build --list-targets", ("production", [Step(
+        "build --list-targets", {}, stdout=installed, reference=(0, production, ""), unchanged=True,
+        env={"PATH": "", "CC": "missing-cc", "GILT_Z3": "missing-z3"})])
+    files = {"tests/a.gilt": "test one { true }\n", "gilt.json": json.dumps({
+        "edition": 1, "sources": ["tests"], "verify": {"proof": "required", "contracts": "contracts.json"}})}
+    for label, command, detail in (
+        ("conflicting test selectors", "test . --exact tests/a.gilt::one --failed", "choose one of --filter, --exact, --failed"),
+        ("--json with --jsonl", "check . --jsonl --json", "choose one of --json, --jsonl"),
+    ):
+        def invalid(message):
+            return project_output(command, [{"phase": "command", "id": command.split()[0],
+                                             "status": "error", "detail": message}], 2)
+        yield label, ("rejections", [Step(command, files, 2, invalid("invalid project arguments"),
+                                         reference=(2, invalid(detail), ""), unchanged=True)])
+    yield "empty test selection", ("rejections", [Step(
+        "test . --exact tests/a.gilt::absent", files, 1, "failed  test  no matching workloads\n"
+        "counted  selection  test\n0 selected, 1 filtered out\ntest: failed\n", unchanged=True)])
+    yield "baseline FILE without --out", ("rejections", [Step(
+        "baseline identity.gilt", installed_builds.FILES, 2, stderr="gilt: expected SOURCE --out FILE\n",
+        reference=(2, "", "gilt: baseline requires --out <new-file>\n"), unchanged=True)])
+    original = "fn f(x:u8)->u8 { x }"
+    modules = {"modules.json": json.dumps([{"file": "a.gilt"}, {"file": "b.gilt", "imports": [0]}]),
+               "a.gilt": original, "b.gilt": "fn g(x:u8)->u8 { f(x) }"}
+    good = {"checked": 2, "errors": {}, "typechecked": True, "proved": False}
+    bad = good | {"errors": {"1": "unknown function `f`"}, "typechecked": False}
+    yield "workspace MANIFEST (JSONL)", ("production", [Step(
+        "workspace modules.json", modules, stdout=[good, bad, good], edits=(original.replace("f(", "other("), original))])
+
+
 def reviewed():
     cases = {entry: ("production", steps) for entry, steps in project_cases()}
     cases.update(exhaustive_cases())
     cases.update(verification_cases())
     cases.update(invalid_builds())
+    cases.update(installed_proofs.cases(Step))
+    cases.update(command_cases())
     cases.update({entry: ("production", [step]) for entry, step in file_cases()})
     cases.update({entry: ("standalone", [build]) for entry, build in installed_builds.cases()})
     identity = "fn identity(x:u8)->u8 ensures result==x; {x}\n"
@@ -280,7 +404,7 @@ def reviewed():
     }
 
 
-def matches(rows, steps):
+def matches(rows, steps, tool="installed"):
     if len(rows) != len(steps):
         return False
     for row, step in zip(rows, steps):
@@ -290,7 +414,9 @@ def matches(rows, steps):
             if not installed_builds.matches(row, step):
                 return False
             continue
-        if (row.get("exit") != step.code or row.get("stderr") != step.stderr
+        code, expected, stderr = step.reference if tool == "production" and step.reference else (
+            step.code, step.stdout, step.stderr)
+        if (row.get("exit") != code or row.get("stderr") != stderr
                 or row.get("written", {}) != step.written
                 or (step.unchanged and row.get("unchanged") is not True)
                 or (step.code == -signal.SIGTERM and row.get("web_started") is not True)
@@ -299,16 +425,19 @@ def matches(rows, steps):
         stdout = row.get("stdout")
         if not isinstance(stdout, str):
             return False
-        if isinstance(step.stdout, str):
-            if stdout != step.stdout:
+        if callable(expected):
+            if not expected(stdout):
+                return False
+        elif isinstance(expected, str):
+            if stdout != expected:
                 return False
         else:
             try:
                 parsed = ([json.loads(line) for line in stdout.splitlines()]
-                          if step.command.endswith(" --jsonl") else json.loads(stdout))
+                          if step.command.endswith(" --jsonl") or step.edits else json.loads(stdout))
             except ValueError:
                 return False
-            if json.dumps(parsed, sort_keys=True) != json.dumps(step.stdout, sort_keys=True):
+            if json.dumps(parsed, sort_keys=True) != json.dumps(expected, sort_keys=True):
                 return False
     return True
 
@@ -324,7 +453,26 @@ def commit(root, env):
         subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, timeout=10)
 
 
-def observe(tool, steps):
+def workspace(argv, root, env, edits):
+    with subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as process:
+        lines = []
+        try:
+            for text in edits:
+                if not select.select([process.stdout], [], [], 10)[0]:
+                    raise subprocess.TimeoutExpired(argv, 10)
+                lines.append(process.stdout.readline())
+                (root / "a.gilt").write_text(text)
+                process.stdin.write(b"[0]\n")
+                process.stdin.flush()
+            out, err = process.communicate(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        return subprocess.CompletedProcess(argv, process.returncode, b"".join(lines)+out, err)
+
+
+def observe(tool, steps, role="installed", production=None):
     rows = []
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -366,12 +514,15 @@ if "identity" in sys.stdin.read():
                     env["PATH"] = work + os.pathsep + env["PATH"]
                 if not build and step.unchanged:
                     before = snapshot(root)
-                result = subprocess.run(argv, cwd=root, env=env if build else env | step.env,
-                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=60 if build else 30)
+                if not build and step.edits:
+                    result = workspace(argv, root, env, step.edits)
+                else:
+                    result = subprocess.run(argv, cwd=root, env=env if build else env | step.env,
+                                            stdin=subprocess.DEVNULL, capture_output=True, timeout=60 if build else 30)
                 row.update(exit=result.returncode, stdout=result.stdout.decode(), stderr=result.stderr.decode())
                 if build:
                     if not result.returncode:
-                        row.update(installed_builds.observe(root, step, env))
+                        row.update(installed_builds.observe(root, step, env, role))
                     continue
                 if step.code == -signal.SIGTERM:
                     marker = root / "web-started"

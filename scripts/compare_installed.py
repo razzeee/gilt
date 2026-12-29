@@ -301,7 +301,7 @@ def audit(cases, workflows=None):
         if not workflows or entry not in workflows:
             continue
         observations = workflows[entry]
-        passed = all(installed_workflows.matches(observations.get(tool, []), steps)
+        passed = all(installed_workflows.matches(observations.get(tool, []), steps, tool)
                      for tool in installed_workflows.tools(group))
         scope[group][entry] = "passing" if passed else "failing"
         tests[entry] = {"commands": [step.command for step in steps], "ticket": "32"}
@@ -386,7 +386,7 @@ def main():
                 continue
             if isinstance(steps[0], installed_builds.Build) and not args.builds:
                 continue
-            workflows[entry] = {tool: installed_workflows.observe(binaries[tool], steps)
+            workflows[entry] = {tool: installed_workflows.observe(binaries[tool], steps, tool, production)
                                 for tool in installed_workflows.tools(group)}
     report = {"production_revision": REVISION, "production_sha256": digest,
               "input": SOURCE, "cases": cases, "workflows": workflows, **audit(cases, workflows)}

@@ -12,6 +12,50 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_byte_abi_rejects_the_other_integer_representation(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("requires Node")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for role, kind in (("production", "bigint"), ("installed", "number")):
+                module = root / "program.mjs"
+                module.write_text(f"export function identity(x) {{if(typeof x !== '{kind}') throw Error();return x}}")
+                self.assertEqual(comparison.installed_builds.execute(root, "web", None, role),
+                                 "".join(f"{i}\n" for i in range(256)))
+                cast = "Number" if kind == "bigint" else "BigInt"
+                module.write_text(f"export function identity(x) {{return {cast}(x)}}")
+                with self.assertRaises(ValueError):
+                    comparison.installed_builds.execute(root, "web", None, role)
+
+    def test_human_diagnostics_are_specific_to_the_compiler(self):
+        for entry in ("check FILE", "test FILE", "samples FILE"):
+            steps = comparison.installed_workflows.reviewed()[entry][1]
+            step, = steps
+            row = {"argv": ["gilt", *step.command.split()], "exit": step.code, "stderr": "", "stdout": step.stdout}
+            self.assertFalse(comparison.installed_workflows.matches([row], steps, "production"))
+
+    def test_workspace_must_report_the_import_error_before_repair(self):
+        steps = comparison.installed_workflows.reviewed()["workspace MANIFEST (JSONL)"][1]
+        good = {"checked": 2, "errors": {}, "typechecked": True, "proved": False}
+        bad = good | {"errors": {"1": "unknown function `f`"}, "typechecked": False}
+        for middle in (bad, good, bad | {"checked": 1}):
+            row = {"argv": ["gilt", "workspace", "modules.json"], "exit": 0, "stderr": "",
+                   "stdout": "\n".join(map(json.dumps, [good, middle, good]))}
+            self.assertEqual(comparison.installed_workflows.matches([row], steps), middle == bad)
+
+    def test_modular_recheck_needs_clean_and_cached_results(self):
+        entry = "prove SOURCE --modular --recheck SOURCE --baseline JSON --json"
+        steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertIn("prove edit.gilt --modular --baseline trusted.json --json", [s.command for s in steps])
+        rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": "",
+                 "stdout": json.dumps(s.stdout)} for s in steps]
+        self.assertTrue(comparison.installed_workflows.matches(rows, steps))
+        repaired = json.loads(rows[-1]["stdout"])
+        self.assertEqual(repaired["cache_hits"], 5)
+        rows[-1]["stdout"] = json.dumps(repaired | {"cache_hits": 6})
+        self.assertFalse(comparison.installed_workflows.matches(rows, steps))
+
     def test_trusted_verification_needs_rejection_then_restoration(self):
         entry = "verify [PATH] --edition 1 --trusted-ref REF --jsonl"
         steps = comparison.installed_workflows.reviewed()[entry][1]
