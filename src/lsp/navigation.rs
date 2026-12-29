@@ -42,6 +42,7 @@ fn function_request(
     method: &str,
     document: &Document,
     open: &Open,
+    workspace: Option<&imports::Workspace>,
     params: &Value,
     encoding: Encoding,
     #[cfg(feature = "editor")] recovery: &recovery::Index,
@@ -99,13 +100,7 @@ fn function_request(
             json!({"label":f.name,"kind":3,"detail":&source[f.span.start..f.header_end]})
         ).collect()));
     }
-    let signatures = imports::signatures(
-        uri,
-        open,
-        #[cfg(feature = "editor")]
-        recovery,
-    )
-    .unwrap_or_default();
+    let signatures = imports::signatures(uri, workspace).unwrap_or_default();
     let validation = signatures.validate(&mut program);
     if method != "textDocument/hover" {
         validation.as_ref().ok()?;
@@ -231,16 +226,28 @@ pub(super) fn respond(
     let params = &message["params"];
     let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
     let open = by_path(documents);
+    let duplicate = open.is_none();
+    let open = open.unwrap_or_default();
+    let workspace = match imports::Workspace::for_uri(
+        uri,
+        &open,
+        #[cfg(feature = "editor")]
+        recovery,
+    ) {
+        Ok(workspace) => workspace,
+        Err(message) => {
+            return send(
+                output,
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message}}),
+            );
+        }
+    };
     if matches!(method, "textDocument/prepareRename" | "textDocument/rename")
         && documents.contains_key(uri)
-        && open
-            .as_ref()
-            .and_then(|files| rename::editable(uri, files))
-            .is_none()
+        && (duplicate || rename::editable(uri, &open).is_none())
     {
         return send(output, json!({"jsonrpc":"2.0","id":id,"result":null}));
     }
-    let open = open.unwrap_or_default();
     let result = match documents.get(uri) {
         Some(document)
             if runtime::is_program(&document.text)
@@ -263,8 +270,7 @@ pub(super) fn respond(
                 encoding,
                 &open,
                 transactional,
-                #[cfg(feature = "editor")]
-                recovery,
+                workspace.as_ref(),
             );
             if method == "textDocument/rename"
                 && result
@@ -281,6 +287,7 @@ pub(super) fn respond(
                     method,
                     document,
                     &open,
+                    workspace.as_ref(),
                     params,
                     encoding,
                     #[cfg(feature = "editor")]

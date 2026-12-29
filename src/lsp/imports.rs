@@ -43,8 +43,25 @@ fn read(path: &Path, open: &Open) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-struct Workspace<'a> {
-    root: &'a Path,
+fn modules(root: &Path, open: &Open) -> Result<Option<Vec<Module>>, String> {
+    let Some(manifest) = read(&root.join("modules.json"), open) else {
+        return Ok(None);
+    };
+    match workspace_manifest::parse(manifest.as_bytes()) {
+        Ok(modules) => Ok(Some(modules)),
+        Err(_) => {
+            if let Ok(entries) = serde_json::from_str::<Vec<Module>>(&manifest) {
+                for entry in entries {
+                    crate::validate_source_path(Path::new(&entry.file))?;
+                }
+            }
+            Ok(None)
+        }
+    }
+}
+
+pub(super) struct Workspace<'a> {
+    root: PathBuf,
     modules: Vec<Module>,
     paths: Vec<PathBuf>,
     sources: Vec<OnceCell<Option<Source>>>,
@@ -76,13 +93,21 @@ impl Source {
 }
 
 impl<'a> Workspace<'a> {
-    fn new(
-        root: &'a Path,
+    pub(super) fn for_uri(
+        uri: &str,
         open: &'a Open<'a>,
         #[cfg(feature = "editor")] recovery: &'a super::recovery::Index,
-    ) -> Option<Self> {
-        let manifest = read(&root.join("modules.json"), open)?;
-        let modules = workspace_manifest::parse(manifest.as_bytes()).ok()?;
+    ) -> Result<Option<Self>, String> {
+        let Some(path) = file_path(uri) else {
+            return Ok(None);
+        };
+        crate::validate_source_path(&path)?;
+        let Some(root) = workspace_root(&path, open) else {
+            return Ok(None);
+        };
+        let Some(modules) = modules(root, open)? else {
+            return Ok(None);
+        };
         let mut paths = Vec::new();
         let mut unique = BTreeSet::new();
         for module in &modules {
@@ -93,19 +118,19 @@ impl<'a> Workspace<'a> {
                     .any(|c| c == std::path::Component::ParentDir)
                 || !unique.insert(file.clone())
             {
-                return None;
+                return Ok(None);
             }
             paths.push(file);
         }
-        Some(Self {
-            root,
+        Ok(Some(Self {
+            root: root.into(),
             sources: (0..modules.len()).map(|_| OnceCell::new()).collect(),
             modules,
             paths,
             open,
             #[cfg(feature = "editor")]
             recovery,
-        })
+        }))
     }
 
     fn source(&self, index: usize) -> Option<&Source> {
@@ -116,10 +141,10 @@ impl<'a> Workspace<'a> {
 
     fn load(&self, index: usize) -> Option<Source> {
         let path = &self.paths[index];
-        if workspace_root(path, self.open)? != self.root
+        if workspace_root(path, self.open)? != self.root.as_path()
             || path
                 .ancestors()
-                .take_while(|p| *p != self.root)
+                .take_while(|p| *p != self.root.as_path())
                 .any(Path::is_symlink)
         {
             return None;
@@ -270,42 +295,34 @@ impl Signatures {
     }
 }
 
-pub(super) fn signatures(
-    uri: &str,
-    open: &Open,
-    #[cfg(feature = "editor")] recovery: &super::recovery::Index,
-) -> Option<Signatures> {
+pub(super) fn signatures(uri: &str, workspace: Option<&Workspace>) -> Option<Signatures> {
     let path = file_path(uri)?;
-    let root = workspace_root(&path, open)?;
-    let workspace = Workspace::new(
-        root,
-        open,
-        #[cfg(feature = "editor")]
-        recovery,
-    )?;
+    let workspace = workspace?;
     let index = workspace.paths.iter().position(|p| *p == path)?;
     Some(workspace.signatures(index))
 }
 
 pub(super) fn affected<'a>(path: &Path, open: &Open<'a>) -> Vec<&'a str> {
+    let under = |root: &Path| {
+        open.iter()
+            .filter(|(p, _)| p.starts_with(root))
+            .map(|(_, file)| file.uri)
+            .collect()
+    };
     if matches!(
         path.file_name().and_then(|s| s.to_str()),
         Some("modules.json" | "gilt.json")
     ) && let Some(root) = path.parent()
     {
-        return open
-            .iter()
-            .filter(|(p, _)| p.starts_with(root))
-            .map(|(_, file)| file.uri)
-            .collect();
+        return under(root);
     }
     let Some(root) = workspace_root(path, open) else {
         return Vec::new();
     };
-    let Some(modules) = read(&root.join("modules.json"), open)
-        .and_then(|text| workspace_manifest::parse(text.as_bytes()).ok())
-    else {
-        return Vec::new();
+    let modules = match modules(root, open) {
+        Ok(Some(modules)) => modules,
+        Ok(None) => return Vec::new(),
+        Err(_) => return under(root),
     };
     let Some(provider) = modules.iter().position(|m| root.join(&m.file) == path) else {
         return Vec::new();
@@ -334,7 +351,7 @@ pub(super) fn navigate(
     encoding: Encoding,
     open: &Open,
     transactional: bool,
-    #[cfg(feature = "editor")] recovery: &super::recovery::Index,
+    workspace: Option<&Workspace>,
 ) -> Option<Value> {
     let rename = matches!(method, "textDocument/prepareRename" | "textDocument/rename");
     if !rename
@@ -346,18 +363,13 @@ pub(super) fn navigate(
         return None;
     }
     let path = file_path(params["textDocument"]["uri"].as_str()?)?;
-    let root = match project(&path, open, |_| {}) {
-        Ok(Project::Modules(root)) => root,
-        Err(_) => return rename.then_some(Value::Null),
-        _ => return None,
-    };
-    let Some(workspace) = Workspace::new(
-        root,
-        open,
-        #[cfg(feature = "editor")]
-        recovery,
-    ) else {
-        return rename.then_some(Value::Null);
+    let Some(workspace) = workspace else {
+        return (rename
+            && matches!(
+                project(&path, open, |_| {}),
+                Ok(Project::Modules(_)) | Err(_)
+            ))
+        .then_some(Value::Null);
     };
     let index = workspace.paths.iter().position(|p| *p == path)?;
     let Some(source) = workspace.source(index) else {

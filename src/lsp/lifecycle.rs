@@ -15,19 +15,19 @@ fn publish(
     output: &Mutex<impl Write>,
     uri: &str,
     document: &Document,
-    signatures: imports::Signatures,
+    signatures: Result<imports::Signatures, String>,
     encoding: Encoding,
 ) -> io::Result<()> {
     let Document {
         version,
         text: source,
     } = document;
-    let error = if runtime::is_program(source) {
-        crate::runtime::emit(source).err()
-    } else {
-        syntax::parse(source)
+    let error = match signatures {
+        Err(message) => Some(crate::Diagnostic::new("project-input", message, 0, 0)),
+        Ok(_) if runtime::is_program(source) => crate::runtime::emit(source).err(),
+        Ok(signatures) => syntax::parse(source)
             .and_then(|mut program| signatures.validate(&mut program))
-            .err()
+            .err(),
     };
     let diagnostics: Vec<Value> = error.iter().map(|d| {
         let mut message = d.message.clone();
@@ -53,6 +53,17 @@ pub(super) fn update(
 ) -> io::Result<()> {
     let mut changed = Vec::new();
     match method {
+        "workspace/didChangeWatchedFiles" => {
+            proofs.workspace_changed(output, method, params)?;
+            for change in params["changes"].as_array().into_iter().flatten() {
+                if let Some(uri) = change["uri"].as_str()
+                    && let Some(path) = file_path(uri)
+                    && path.file_name().is_some_and(|name| name == "modules.json")
+                {
+                    changed.push(uri);
+                }
+            }
+        }
         "textDocument/didOpen" | "textDocument/didChange" => {
             let document = &params["textDocument"];
             let Some(uri) = document["uri"].as_str() else {
@@ -144,13 +155,14 @@ pub(super) fn update(
         if file_path(uri).is_some_and(|p| p.extension().is_some_and(|ext| ext == "json")) {
             continue;
         }
-        let signatures = imports::signatures(
+        let signatures = imports::Workspace::for_uri(
             uri,
             &open,
             #[cfg(feature = "editor")]
             recovery,
-        );
-        publish(output, uri, doc, signatures.unwrap_or_default(), encoding)?;
+        )
+        .map(|workspace| imports::signatures(uri, workspace.as_ref()).unwrap_or_default());
+        publish(output, uri, doc, signatures, encoding)?;
     }
     Ok(())
 }

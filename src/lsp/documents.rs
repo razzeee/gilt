@@ -64,10 +64,18 @@ pub(super) fn by_path(documents: &Documents) -> Option<Open<'_>> {
 }
 
 pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
-    let path = uri.strip_prefix("file://")?;
-    if !path.starts_with('/') || path.contains(['?', '#']) {
+    let rest = uri.strip_prefix("file://")?;
+    let (authority, path) = rest.split_at(rest.find('/')?);
+    if !authority.is_empty() && !decode(authority)?.eq_ignore_ascii_case("localhost") {
         return None;
     }
+    if path.contains(['?', '#']) {
+        return None;
+    }
+    decode(path).map(PathBuf::from)
+}
+
+fn decode(path: &str) -> Option<String> {
     let mut bytes = path.bytes();
     let mut decoded = Vec::new();
     while let Some(byte) = bytes.next() {
@@ -79,5 +87,5 @@ pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
             byte
         });
     }
-    Some(PathBuf::from(String::from_utf8(decoded).ok()?))
+    String::from_utf8(decoded).ok()
 }
