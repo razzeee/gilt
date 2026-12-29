@@ -431,7 +431,7 @@ program {
                             while i < length { value = value*10+byte(i)-48; i = i+1; }
                             if part == 0 { first[tokens+1] = value; }
                             if part == 1 { last[tokens+1] = value; }
-                            if part == 2 && value == 0 {
+                            if part == 2 && value != 1 {
                                 tokens = tokens+1;
                                 let start = first[tokens];
                                 let width = last[tokens]-start;
@@ -447,30 +447,79 @@ program {
                             }
                             part = (part+1)%3;
                         }
+                        let type_end[];
+                        let payload[];
+                        let option_kw = 87344407998318;
+                        let result_type_kw = 90595682249844;
+                        let boolean = 1651470188;
+                        let small = 30008;
+                        let wide = 7681588;
+                        let byte_alias = 1652126821;
+                        let uint8_alias = 504280020024;
+                        let uint64_alias = 129095685125684;
+                        let string_type = 126943972912743;
+                        let i = tokens;
+                        while i {
+                            let w = code[i];
+                            payload[i] = w == boolean || w == small || w == wide ||
+                                w == byte_alias || w == uint8_alias || w == uint64_alias;
+                            let signed = w == 26936 || w == 1768846392 || w == 6893878 || w == 452824674614 ||
+                                w == 6894386 || w == 452824675122 || w == 6895156 || w == 452824675892;
+                            let unsigned = w == 7680310 || w == 129095685124406 || w == 7680818 || w == 129095685124914;
+                            if payload[i] || signed || unsigned || w == 6697778 || w == string_type {
+                                type_end[i] = i;
+                            }
+                            if code[i+1] == 60 && payload[i+2] {
+                                if w == option_kw && code[i+3] == 62 { type_end[i] = i+3; }
+                                if w == result_type_kw && code[i+3] == 44 && payload[i+4] && code[i+5] == 62 {
+                                    type_end[i] = i+5;
+                                }
+                            }
+                            i = i-1;
+                        }
                         let headers[];
                         let bodies[];
                         let owner[];
                         let fn_kw = 26222;
+                        let test_kw = 1952805748;
+                        let if_kw = 26982;
+                        let else_kw = 1701606245;
+                        let result_kw = 125780054338676;
+                        let true_kw = 1953658213;
+                        let false_kw = 439721161573;
                         let requires_kw = 8243119442065778035;
                         let ensures_kw = 28550414818502003;
-                        let i = 1;
+                        i = 1;
                         while i <= tokens {
                             if code[i] == fn_kw && identifier[i+1] && code[i+2] == 40 {
                                 let start = i;
                                 i = i+3;
-                                while i <= tokens && code[i] != 41 && code[i] != fn_kw { i = i+1; }
-                                if code[i] == 41 && code[i+1] == 11582 && identifier[i+2] && code[i+2] != fn_kw {
-                                    i = i+3;
-                                    if code[i] == 60 {
-                                        let nesting = 1;
-                                        i = i+1;
-                                        while i <= tokens && code[i] != fn_kw && nesting {
-                                            if code[i] == 60 { nesting = nesting+1; }
-                                            if code[i] == 62 { nesting = nesting-1; }
-                                            i = i+1;
+                                let valid = 1;
+                                while valid && code[i] != 41 {
+                                    let name = code[i];
+                                    valid = identifier[i] && code[i+1] == 58 && type_end[i+2] &&
+                                        name != fn_kw && name != requires_kw && name != ensures_kw &&
+                                        name != test_kw && name != if_kw && name != else_kw &&
+                                        name != result_kw && name != true_kw && name != false_kw &&
+                                        name != boolean && name != small && name != wide;
+                                    let prev = start+3;
+                                    while valid && prev < i {
+                                        let width = last[i]-first[i];
+                                        if code[prev] == name && last[prev]-first[prev] == width {
+                                            let j = 0;
+                                            while j < width && source[first[prev]+j] == source[first[i]+j] { j = j+1; }
+                                            valid = j != width;
                                         }
+                                        prev = type_end[prev+2]+2;
                                     }
-                                    let header = i-1;
+                                    if valid {
+                                        i = type_end[i+2]+1;
+                                        if code[i] == 44 { i = i+1; } else { valid = code[i] == 41; }
+                                    }
+                                }
+                                if valid && code[i+1] == 11582 && type_end[i+2] {
+                                    let header = type_end[i+2];
+                                    i = header+1;
                                     while code[i] == requires_kw || code[i] == ensures_kw {
                                         while i <= tokens && code[i] != 59 && code[i] != fn_kw { i = i+1; }
                                         if code[i] == 59 { i = i+1; }
@@ -557,7 +606,7 @@ program {
                                             if local {
                                                 let j = first[i];
                                                 while j < last[i] { emit(source[j]); j = j+1; }
-                                                write(": "); start = first[i+2]; stop = last[i+2];
+                                                write(": "); start = first[i+2]; stop = last[type_end[i+2]];
                                             }
                                         }
                                         while start < stop {

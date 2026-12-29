@@ -1569,6 +1569,33 @@ process.on('beforeExit', () => {
         self.assertEqual(request("formatting")["error"]["code"], -32603)
         self.assertEqual(request("documentSymbol")["result"][0]["range"],
                          span(0, 0, len(quoted) + {"utf-8": 4, "utf-16": 1, "utf-32": 0}[encoding]))
+        for version, ty in enumerate(("Option<u64>", "Result<bool, u8>"), 7):
+            text = f"fn copy(x:{ty},y:u8)->{ty}{{x}}"
+            self.assertEqual(change(version, text), [])
+            use = dict(line=0, character=text.rindex("x"))
+            self.assertEqual(request("hover", position=use)["result"]["contents"]["value"], f"x: {ty}")
+
+        caller = "fn read()->u8{f(1)}"
+        call = dict(line=0, character=14)
+        valid = caller + "\nfn f(x:u8)->u8{x}"
+        self.assertEqual(change(9, valid), [])
+        definition = dict(uri=uri, range=span(1, 3, 4))
+        self.assertEqual(request("definition", position=call)["result"], definition)
+        malformed = ("x:", "x", ":u8", "x:Unknown", "x:@u8", "x:u8 y:u8", "x:u8,,y:u8",
+                     "x:Option<>", "x:Option<u64", "x:Option<u8,u8>", "x:Result<u8>",
+                     "x:Result<u8,>", "x:Result<u8,unknown>", "x:u8,x:u8")
+        for version, params in enumerate(malformed, 10):
+            broken = f"fn f({params})->u8{{x}}"
+            change(version, caller + "\n" + broken + "\nfn ok()->u8{1}")
+            self.assertEqual([s["name"] for s in request("documentSymbol")["result"]], ["read", "ok"], params)
+            for position in (call, dict(line=1, character=broken.rindex("x"))):
+                for method in ("hover", "definition", "references"):
+                    self.assertIsNone(request(method, position=position)["result"], (params, method))
+        self.assertEqual(change(10 + len(malformed), valid), [])
+        self.assertEqual(request("definition", position=call)["result"], definition)
+        local = dict(line=1, character=15)
+        self.assertEqual(request("hover", position=local)["result"]["contents"]["value"], "x: u8")
+        self.assertEqual(request("references", position=local)["result"], [dict(uri=uri, range=span(1, 15, 16))])
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
