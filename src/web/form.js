@@ -1,3 +1,10 @@
+function nativeProperty(node, type, key) {
+  return Object.getOwnPropertyDescriptor(type.prototype, key).get.call(node);
+}
+
+const prepareForm = new WeakMap();
+const latestFormWrite = new WeakMap();
+
 function formView(fields) {
   const htmlNamespace = 'http://www.w3.org/1999/xhtml';
   const controls = {
@@ -22,27 +29,34 @@ function formView(fields) {
   }
 
   function isHtml(node) {
-    return Object.getOwnPropertyDescriptor(Element.prototype, 'namespaceURI').get.call(node)
-      === htmlNamespace;
+    return nativeProperty(node, Element, 'namespaceURI') === htmlNamespace;
   }
 
-  return function (nodes, values) {
+  prepareForm.set(view, (nodes, values) => prepare(nodes, values, true));
+  return view;
+
+  function view(nodes, values) {
     if (arguments.length !== 1 && arguments.length !== 2)
       throw new TypeError('expected form targets and optional values');
-    const write = arguments.length === 2;
+    if (arguments.length === 1) return prepare(nodes, values, false);
+    prepare(nodes, values, true)();
+  }
+
+  function prepare(nodes, values, write) {
     if (write && (!values || typeof values !== 'object' || Object.keys(values).length !== fields.length))
       throw new TypeError('expected one value per form field');
-    const operations = fields.map(([field, kind, decoder, label, limit, labelLimit]) => {
+    const operations = fields.map(([field, kind, list]) => {
       const node = nodes?.[field];
       let tag, inputType;
       try {
-        tag = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get.call(node);
+        tag = nativeProperty(node, Element, 'localName');
         if (kind === 'value' && tag === 'input')
-          inputType = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type').get.call(node);
+          inputType = nativeProperty(node, HTMLInputElement, 'type');
       } catch {
         throw new TypeError(`invalid ${kind} target for ${field}`);
       }
       if (kind === 'list') {
+        const {decoder, label, limit, labelLimit} = list;
         const doc = node.ownerDocument;
         const prototype = (doc?.defaultView?.Element ?? Element).prototype;
         if (!doc || !isHtml(node) || (tag !== 'ul' && tag !== 'ol') ||
@@ -55,8 +69,8 @@ function formView(fields) {
             throw new TypeError(`list limit exceeded for ${field}`);
           const value = Array.from(children, (item, index) => {
             const text = item.textContent;
-            if (!isHtml(item) || item.localName !== 'li' ||
-                typeof text !== 'string' || /[\uD800-\uDFFF]/u.test(text))
+            if (!isHtml(item) || nativeProperty(item, Element, 'localName') !== 'li' ||
+                !isScalarString(text))
               throw new TypeError(`invalid list item for ${field}[${index}]`);
             if (labelLimit != null) {
               let count = 0;
@@ -93,8 +107,8 @@ function formView(fields) {
           (write && !writable(node, key, tag)))
         throw new TypeError(`invalid ${kind} target for ${field}`);
       const value = write ? values[field] : current;
-      if ((write && !Object.hasOwn(values, field)) || typeof value !== type ||
-          (type === 'string' && /[\uD800-\uDFFF]/u.test(value)))
+      if ((write && !Object.hasOwn(values, field)) ||
+          (type === 'string' ? !isScalarString(value) : typeof value !== 'boolean'))
         throw new TypeError(`invalid ${kind} value for ${field}`);
       return {field, node, key, kind, value};
     });
@@ -107,10 +121,24 @@ function formView(fields) {
           throw new TypeError(`overlapping form targets: ${op.field} and ${other.field}`);
       }
     }
-    for (const {node, key, kind, value} of operations) {
-      if (kind === 'status') node.setAttribute('role', 'status');
-      if (kind === 'list') node.replaceChildren(value);
-      else node[key] = value;
-    }
-  };
+    return (beforeWrite, signal) => {
+      const version = Symbol();
+      for (const {node, key} of operations) {
+        if (!latestFormWrite.has(node)) latestFormWrite.set(node, Object.create(null));
+        latestFormWrite.get(node)[key] = version;
+      }
+      beforeWrite?.();
+      for (const {node, key, kind, value} of operations) {
+        if (signal?.aborted) return;
+        const latest = latestFormWrite.get(node);
+        if (latest[key] !== version) continue;
+        if (kind === 'status') {
+          node.setAttribute('role', 'status');
+          if (signal?.aborted || latest[key] !== version) continue;
+        }
+        if (kind === 'list') node.replaceChildren(value);
+        else node[key] = value;
+      }
+    };
+  }
 }
