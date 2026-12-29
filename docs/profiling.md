@@ -284,6 +284,14 @@ edited file alone. Times are in nanoseconds. Peak RSS is the largest process
 size in KiB reported by GNU time. The native build reports no hit count, so
 its `cache_hits` is `null`.
 
+`command_hits` records both revisions of each successful isolation check.
+Repeating the same command must give zero hits on the first revision and
+four on the identical second revision. After a successful pair, the script
+changes the reviewed file, enables baseline checking or selects a missing
+solver in a new command. Each change must fail on the first revision with
+the same diagnostic as a standalone proof. These cases check isolation
+between commands. Only source edits can exercise reuse within a command.
+
 Run the named examples without Node, Z3 or a native toolchain:
 
 ```sh

@@ -5958,13 +5958,15 @@ test minimum { remainder(-128, -1) == 0 }
             self.assertGreater(sample["elapsed_ns"], 0)
             self.assertGreater(sample["peak_rss_kib"], 0)
         for edit in report["rechecks"]:
-            self.assertGreater(edit["cache_hits"], 0)
-            self.assertLess(edit["cache_hits"], edit["solver_checks"])
+            self.assertEqual((edit["cache_hits"], edit["solver_checks"]), (3, 4))
             self.assertEqual(edit["clean"]["cache_hits"], 0)
+        for case in ("reviewed", "tool", "options"):
+            self.assertEqual(report["command_hits"][case], [0, 4])
+        self.assertEqual(report["command_hits"]["repeat"], [0, 4])
         self.assertEqual(report["failures"], {
             "source": {"x": "255"}, "dependency": {"x": "254"},
             "project": {"x": "253"}, "reviewed": None, "tool": None, "options": None,
-            "example": None,
+            "example": None, "modular": None,
         })
 
     def test_modular_contracts(self):

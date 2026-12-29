@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -26,7 +27,7 @@ def compare_pass(tool, work, flags, expected_hits):
     clean, clean_sample = measure(tool, work, "prove", "edit.gilt", *flags)
     report = json.loads(warm)
     reference = json.loads(clean)
-    if (report["status"] != "passed" or report["diagnostics"]
+    if (report["status"] != "passed" or report["proof_mode"] != "modular" or report["diagnostics"]
             or report["solver_checks"] != 4 or report["cache_hits"] != expected_hits
             or dict(report, cache_hits=0) != reference):
         raise AssertionError(f"warm {warm}, clean {clean}")
@@ -36,6 +37,17 @@ def compare_pass(tool, work, flags, expected_hits):
 
 def failures(tool, work, original, reviewed, flags):
     results = {}
+    command_hits = {}
+
+    def populate(case, options=flags):
+        compare_pass(tool, work, options, 4)
+        human = [arg for arg in options if arg != "--json"]
+        output, _ = measure(tool, work, "prove", "main.gilt", *human, "--recheck", "edit.gilt")
+        hits = [int(n) for n in re.findall(r"^passed: 4 modular checks, (\d+) cache hits$",
+                                           output, re.MULTILINE)]
+        if hits != [0, 4] or len(output.splitlines()) != 2:
+            raise AssertionError((case, output))
+        command_hits[case] = hits
 
     def reject(case, reason, function=None, witness=None, directory=work, target="edit.gilt",
                options=flags, **env):
@@ -44,12 +56,12 @@ def failures(tool, work, original, reviewed, flags):
                                   env=dict(os.environ, **env), text=True, capture_output=True,
                                   timeout=60)
 
-        warm = prove("main.gilt", "--recheck", "edit.gilt")
+        attempt = prove("main.gilt", "--recheck", "edit.gilt")
         clean = prove(target)
-        if (warm.returncode != 2 or clean.returncode != 2 or warm.stderr != clean.stderr
-                or json.loads(warm.stdout) != json.loads(clean.stdout)):
-            raise AssertionError((case, warm, clean))
-        report = json.loads(warm.stdout)
+        if (attempt.returncode != 2 or clean.returncode != 2 or attempt.stderr != clean.stderr
+                or json.loads(attempt.stdout) != json.loads(clean.stdout)):
+            raise AssertionError((case, attempt, clean))
+        report = json.loads(attempt.stdout)
         problem, = report["diagnostics"]
         if (report["status"] != "failed" or reason not in problem["message"]
                 or function and problem["function"] != function
@@ -63,7 +75,18 @@ def failures(tool, work, original, reviewed, flags):
     edit.write_text(original.replace("{ x }", "{ if x==254 {0} else {x} }"))
     reject("dependency", "counterexample", "leaf", {"x": "254"})
     edit.write_text(original)
-    compare_pass(tool, work, flags, 4)
+    populate("repeat")
+    populate("reviewed")
+    baseline = work / "reviewed.gilt"
+    baseline.write_text(reviewed.replace("result==x", "result==0"))
+    reject("reviewed", "contract or test changed", target="main.gilt")
+
+    populate("options", ("--modular", "--json"))
+    reject("options", "contract or test changed", target="main.gilt")
+
+    baseline.write_text(reviewed)
+    populate("tool")
+    reject("tool", "missing Z3 executable", target="main.gilt", GILT_Z3=str(work / "missing"))
 
     other = work / "other"
     other.mkdir()
@@ -72,24 +95,24 @@ def failures(tool, work, original, reviewed, flags):
     (other / "edit.gilt").write_text(original.replace("{ x }", "{ if x==253 {0} else {x} }"))
     reject("project", "counterexample", "leaf", {"x": "253"}, other)
 
-    baseline = work / "reviewed.gilt"
-    baseline.write_text(reviewed.replace("result==x", "result==0"))
-    reject("reviewed", "contract or test changed", target="main.gilt")
-    baseline.write_text(reviewed)
-    reject("tool", "missing Z3 executable", target="main.gilt", GILT_Z3=str(work / "missing"))
-
     weak = original.replace("leaf(x:u8)->u8 ensures result==x", "leaf(x:u8)->u8 ensures true")
     baseline.write_text("fn caller(x:u8)->u8 ensures result==x; { x } "
                         "fn leaf(x:u8)->u8 ensures true; { x }")
     (work / "main.gilt").write_text(weak)
     edit.write_text(weak)
-    measure(tool, work, "prove", "main.gilt", "--baseline", baseline, "--json")
-    reject("options", "contract-insufficient", "caller", target="main.gilt")
+    inline, _ = measure(tool, work, "prove", "main.gilt", "--baseline", baseline, "--json")
+    proof = json.loads(inline)
+    if (proof["status"] != "passed" or proof["proof_mode"] != "inline" or proof["diagnostics"]
+            or proof["solver_checks"] != 4 or proof["cache_hits"] != 0
+            or proof["source_sha256"] != hashlib.sha256(weak.encode()).hexdigest()
+            or proof["baseline_sha256"] != hashlib.sha256(baseline.read_bytes()).hexdigest()):
+        raise AssertionError(proof)
+    reject("modular", "contract-insufficient", "caller", target="main.gilt")
 
     (work / "main.gilt").write_text(original + " test boundary { caller(255)==255 }")
     edit.write_text(original + " test boundary { caller(255)==0 }")
     reject("example", "boundary", options=("--modular", "--json"))
-    return results
+    return results, command_hits
 
 
 def check(tool, work):
@@ -116,8 +139,9 @@ def check(tool, work):
         edit.write_text(original.replace("{ x }", "{ " + body + " }"))
         edits.append(dict(compare_pass(tool, work, flags, 3), body=body))
         edit.replace(source)
-    return {"cold_build": cold, "rechecks": edits,
-            "failures": failures(tool, work, original, reviewed, flags)}
+    rejected, command_hits = failures(tool, work, original, reviewed, flags)
+    return {"cold_build": cold, "rechecks": edits, "failures": rejected,
+            "command_hits": command_hits}
 
 
 if __name__ == "__main__":
