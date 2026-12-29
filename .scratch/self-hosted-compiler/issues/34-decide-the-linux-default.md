@@ -42,6 +42,12 @@ The production and installed manifest formats still differ. These results
 leave the promotion counts unchanged at 71 incompatible and 400 untested
 cases per route.
 
+At `65499f9e`, a separate local comparison of the signed trial package
+found no shell retirement gaps in either the C or direct stage. Each stage
+still had 71 incompatible results and 400 untested cases for promotion.
+The SHA-256 of `comparisons.json` was
+`1eb43f3258f76d69d54f07391edddd4a74fdd80e55492f6aabb4a50974783b62`.
+
 [The distribution trial](33-trial-the-distribution.md) remains open. It needs
 a clean host, separate Rust-free and [independent comparison](../../../docs/trial-comparison.md)
 jobs at the same trial revision, and a published package with guidance.
