@@ -2324,11 +2324,14 @@ process.on('beforeExit', () => {
     def test_file_test_eof_stream(self):
         for suffix in [".gilt", ".proof"]:
             path = self.source.with_suffix(suffix)
-            for ending, offset, line, column in [("", 15, 1, 16), ("\n", 16, 2, 1)]:
-                path.write_text("test bad { true" + ending)
+            for source, offset, line, column in [
+                    ("test bad { true", 15, 1, 16),
+                    ("test bad { true\n", 16, 2, 1),
+                    ("// note\ntest bad { true", 23, 2, 16)]:
+                path.write_text(source)
                 for tool in (self.tool, self.tool.with_name("gilt-driver")):
                     for args in [(), ("--filter", "bad")]:
-                        with self.subTest(path=path, ending=ending, tool=tool, args=args):
+                        with self.subTest(path=path, source=source, tool=tool, args=args):
                             stream = run(tool, "test", path.name, *args, "--jsonl", cwd=self.work)
                             self.assertEqual((stream.returncode, stream.stderr), (1, ""))
                             events = list(map(json.loads, stream.stdout.splitlines()))
@@ -2384,16 +2387,29 @@ process.on('beforeExit', () => {
                 path = self.source.with_suffix(suffix)
                 path.write_text(source)
                 for tool in (self.tool, self.tool.with_name("gilt-driver")):
-                    with self.subTest(expression=expression, path=path, tool=tool):
-                        command = (tool, "test", path.name, "--filter", "bad")
-                        result = run(*command, "--json", cwd=self.work)
-                        self.assertEqual((result.returncode, result.stderr), (1, ""))
-                        self.assertEqual(json.loads(result.stdout)["results"][0]["diagnostic"], diagnostic)
-                        stream = run(*command, "--jsonl", cwd=self.work)
-                        self.assertEqual((stream.returncode, stream.stderr), (1, ""))
-                        events = list(map(json.loads, stream.stdout.splitlines()))
-                        self.assertEqual(events[0]["result"]["diagnostic"], diagnostic)
-                        self.assertEqual(events[-1]["exit"], 1)
+                    for args in [(), ("--filter", "bad")]:
+                        with self.subTest(expression=expression, path=path, tool=tool, args=args):
+                            command = (tool, "test", path.name, *args)
+                            result = run(*command, "--json", cwd=self.work)
+                            self.assertEqual((result.returncode, result.stderr), (1, ""))
+                            report = json.loads(result.stdout)
+                            expected = message if args else f"test `bad`: {message}"
+                            if args:
+                                self.assertEqual(report["results"][0]["diagnostic"], diagnostic)
+                            else:
+                                limit, failure = report["diagnostics"]
+                                self.assertEqual(limit["code"], "verification-limit")
+                                self.assertEqual(failure, {
+                                    "code": "arithmetic", "message": expected, "start": 21, "end": 26})
+                            stream = run(*command, "--jsonl", cwd=self.work)
+                            self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                            events = list(map(json.loads, stream.stdout.splitlines()))
+                            self.assertEqual(events[0]["result"]["diagnostic"], diagnostic)
+                            self.assertEqual(events[-1]["exit"], 1)
+                            text = run(*command, cwd=self.work)
+                            self.assertEqual((text.returncode, text.stderr), (1, ""))
+                            self.assertIn(f"error[arithmetic]: {expected}\n --> {path.name}:1:22\n"
+                                          f"1 | {source}\n  | {' ' * 21}^^^^^", text.stdout)
 
     def test_exhaustive_named_failures(self):
         source = ("fn positive(x:u8)->bool requires x>0; {true}\n"

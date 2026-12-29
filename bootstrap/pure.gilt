@@ -14,9 +14,10 @@ program {
     let exhaustive = arg_is(3,"exhaustive") || arg_is(3,"tests");
     let samples = arg_is(3,"samples") || exhaustive;
     let file_error = arg_is(3,"diagnose-file");
-    let syntax = arg_is(3,"syntax-fmt") || file_error;
-    let diagnose_format = syntax || arg_is(3,"diagnose-fmt");
-    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || diagnose_format || arg_is(3,"workspace");
+    let syntax_format = arg_is(3,"syntax-fmt");
+    let syntax = syntax_format || file_error;
+    let diagnose_format = syntax_format || arg_is(3,"diagnose-fmt");
+    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || diagnose_format || file_error || arg_is(3,"workspace");
     let proof = arg_is(3,"proof");
     let modular = arg_is(3,"modular");
     let admission = arg_is(3,"admission");
@@ -81,9 +82,9 @@ program {
         if field == 0 { start = v; }
         if field == 1 { end = v; }
         if field == 2 {
-            if diagnose && v { write(start); write(" "); write(end); print(" scan"); }
-            assert(v <= 1 && start < end);
-            assert(v == 0 || (format == 0 && diagnose_format == 0));
+            let rejected = v > 1 || (v == 1 && (format || diagnose_format));
+            if diagnose && rejected { write(start); write(" "); write(end); print(" scan"); }
+            assert(rejected == 0 && start < end);
             if v == 0 {
                 if budget && end-start > budget-size {
                     if diagnose { write(start); write(" "); write(end); print(" token storage exhausted"); }
