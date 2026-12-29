@@ -1317,6 +1317,14 @@ process.on('beforeExit', () => {
                     if request is not None:
                         message["id"] = request
                     body = json.dumps(message, ensure_ascii=encoding is not None)
+                    if broken:
+                        if '"range"' in body:
+                            body = body.replace('"range"', r'"r\u0061nge"')
+                        else:
+                            body = body.replace('"method"', r'"meth\u006Fd"')
+                            body = body.replace('"textDocument/', r'"textDocument\/')
+                            body = body.replace('"version"', r'"v\u0065rsion"')
+                            body = body.replace('"utf-16"', r'"utf-\u00316"')
                     if escape_uri:
                         body = body.replace(wire_uri, alternate_uri)
                     body = body.encode()
@@ -1348,6 +1356,8 @@ process.on('beforeExit', () => {
 
                 try:
                     capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
+                    if encoding == "utf-16":
+                        capabilities["general"]["positionEncodings"].append("utf-8")
                     send("initialize", {"capabilities": capabilities}, "one")
                     reply = receive()
                     self.assertEqual(reply["id"], "one")
@@ -1411,8 +1421,8 @@ process.on('beforeExit', () => {
                     })
                     error, = receive()["params"]["diagnostics"]
                     self.assertEqual(error["message"], "unexpected character")
-                    column = {None: len(prefix) + 1, "utf-8": len(prefix.encode()),
-                              "utf-32": len(prefix)}[encoding]
+                    column = {"utf-16": len(prefix) + 1, "utf-8": len(prefix.encode()),
+                              "utf-32": len(prefix)}[encoding or "utf-16"]
                     self.assertEqual(error["range"], {
                         "start": {"line": 0, "character": column},
                         "end": {"line": 0, "character": column + 1},
@@ -1431,6 +1441,16 @@ process.on('beforeExit', () => {
                     error, = params["diagnostics"]
                     self.assertEqual(error["code"], "type")
                     self.assertEqual(error["message"], "expression does not match its required type")
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483647},
+                        "contentChanges": [{"text": repaired}],
+                    }, escape_uri=True)
+                    self.assertEqual(receive(escaped_uri=True)["params"],
+                                     dict(uri=uri, version=2147483647, diagnostics=[]))
+                    send("textDocument/didChange", {
+                        "textDocument": {"uri": uri, "version": 2147483646},
+                        "contentChanges": [{"text": incomplete}],
+                    })
                     send("shutdown", request=0)
                     self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
                     send("textDocument/didClose", {"textDocument": {"uri": uri}})
@@ -1449,6 +1469,7 @@ process.on('beforeExit', () => {
 
         self.assertEqual(session(True), session(False))
         self.assertEqual(session(True, "utf-8"), session(False, "utf-8"))
+        self.assertEqual(session(True, "utf-16"), session(False, "utf-16"))
         self.assertEqual(session(True, "utf-32"), session(False, "utf-32"))
 
     def build(self, targets=NATIVE_WEB, **kwargs):
