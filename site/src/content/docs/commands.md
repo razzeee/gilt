@@ -2072,6 +2072,36 @@ releasing storage and the `GILT_IO_TRANSFERS` slot. The default is one
 outstanding request. Each request also needs one handle, one allocation
 and room for both byte limits in the pending I/O budget.
 
+### Verify a split on either input
+
+Use the Cargo compiler with the C backend. Save this as `split.gilt`:
+
+```gilt
+program {
+    bytes a[8]; bytes b[8]; a[0]=65; b[0]=66;
+    let flag=arg(1); let n=arg(2);
+    if n>0 && n<8 {
+        slice header=if flag { a[0,n] } else { b[0,n] } {
+            slice tail=if flag { a[n,8-n] } else { b[n,8-n] } {
+                tail[0]=header[0];
+                emit(tail[0]);
+            }
+        }
+    }
+}
+```
+
+```sh
+gilt runtime split.gilt --verify --out split
+./split/program 1 1
+./split/program 0 7
+```
+
+The first run prints `A` and the second prints `B`. For either input,
+the guard keeps both ranges nonempty and inside the selected array.
+The verifier checks that the header and tail do not overlap. The
+executable still checks the ranges at runtime.
+
 ### Limit byte buffer storage
 
 Use the Cargo compiler with the C backend for a buffer whose length comes

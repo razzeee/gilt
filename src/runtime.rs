@@ -127,7 +127,7 @@ enum Step {
     Init(String, Expr),
     Array(String, usize, bool),
     Buffer,
-    Select,
+    ReassignSlice,
     Assign(Expr, Expr, bool),
     Slice(Box<Slice>, Block),
     Assert(Expr),
@@ -159,11 +159,13 @@ fn c_string(text: &str) -> String {
 
 struct Slice {
     name: String,
-    parent: Option<String>,
+    owner: String,
+    at: usize,
+    choice: Option<(Expr, Box<Slice>)>,
     start: Expr,
     count: Expr,
     capacity: usize,
-    disjoint: Vec<String>,
+    disjoint: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -1458,12 +1460,11 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         self.expect("=")?;
         let (init, origins, slice) = self.slice_value(&name, shared, at)?;
         let element = self.list_element(&origins[0].owner).cloned();
-        let length = slice
-            .as_ref()
-            .map_or(usize::MAX, |slice| match slice.count {
-                Expr::Number(n) => n as usize,
-                _ => slice.capacity,
-            });
+        let length = match slice.count {
+            _ if slice.choice.is_some() => usize::MAX,
+            Expr::Number(n) => n as usize,
+            _ => slice.capacity,
+        };
         self.views.insert(
             name.clone(),
             View {
@@ -1488,13 +1489,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         code += &body.code;
         body.code = String::new();
         code.push('}');
-        Ok((
-            code,
-            match slice {
-                Some(slice) => Step::Slice(Box::new(slice), body),
-                None => Step::Select,
-            },
-        ))
+        Ok((code, Step::Slice(Box::new(slice), body)))
     }
     fn data_statement(&mut self, op: String, at: usize) -> Parsed<(String, Step)> {
         if self.eat("document") {
@@ -1661,7 +1656,7 @@ Walk tree=walk({i}ULL);
             view.origins = origins;
             view.pending_ranges = PendingRanges::default();
             view.capacity = usize::MAX;
-            return Ok((code, Step::Select));
+            return Ok((code, Step::ReassignSlice));
         }
         if matches!(op.as_str(), "list" | "map") && self.tokens[self.i + 1].text == "<" {
             if !self.budget {
@@ -1956,31 +1951,32 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         name: &str,
         shared: bool,
         at: usize,
-    ) -> Parsed<(String, Vec<Origin>, Option<Slice>)> {
+    ) -> Parsed<(String, Vec<Origin>, Slice)> {
         let begin = self.i;
         let mut pending = BTreeMap::new();
         let (code, origins, slice, conflict) = if self.eat("if") {
             let outer_branch = self.branch.replace(self.tokens[self.i - 1].start);
             let condition = self.expr(1)?;
-            let condition = Recorded(&condition, Some(&self.scalar_inputs)).to_string();
+            let guard = Recorded(&condition, Some(&self.scalar_inputs)).to_string();
             self.expect("{")?;
-            let (yes, a, _, first) = self.slice_range(name, shared, at, &mut pending)?;
+            let (yes, a, mut slice, first) = self.slice_range(name, shared, at, &mut pending)?;
             self.expect("}")?;
             self.expect("else")?;
             self.expect("{")?;
-            let (no, b, _, second) = self.slice_range(name, shared, at, &mut pending)?;
+            let (no, b, alternative, second) = self.slice_range(name, shared, at, &mut pending)?;
             self.expect("}")?;
             self.branch = outer_branch;
+            slice.choice = Some((condition, Box::new(alternative)));
             (
-                format!("if({condition}) {yes} else {no}"),
+                format!("if({guard}) {yes} else {no}"),
                 vec![a, b],
-                None,
+                slice,
                 second.and(first),
             )
         } else {
             let (code, origin, slice, conflict) =
                 self.slice_range(name, shared, at, &mut pending)?;
-            (code, vec![origin], Some(slice), conflict)
+            (code, vec![origin], slice, conflict)
         };
         let inputs = self.input_slots(begin);
         let slots = self.range_inputs.entry(name.into()).or_default();
@@ -2231,6 +2227,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later} (buffer `%s`){context}"
                 );
                 let reader = &usage.reader;
+                disjoint.push((view.clone(), reader.clone()));
                 code += &format!(
                     "if(inputs_{view}.parent=={inputs} && derived_from(&inputs_{reader},&inputs_{view}) &&
                         (uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
@@ -2238,7 +2235,6 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     }}"
                 );
             }
-            disjoint.push(view.clone());
         }
         if conflict.is_none() && !live.is_empty() {
             let mut sites = BTreeMap::new();
@@ -2267,7 +2263,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok((
             code,
             Origin {
-                owner,
+                owner: owner.clone(),
                 owner_at,
                 roots,
                 bounds,
@@ -2276,7 +2272,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             },
             Slice {
                 name: name.into(),
-                parent,
+                owner,
+                at: owner_at,
+                choice: None,
                 start,
                 count,
                 capacity,
