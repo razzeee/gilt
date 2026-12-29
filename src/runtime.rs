@@ -127,6 +127,7 @@ enum Step {
     Init(String, Expr),
     Array(String, usize, bool),
     Buffer,
+    Storage(Box<Storage>),
     ReassignSlice,
     Assign(Expr, Expr, bool),
     Slice(Box<Slice>, Block),
@@ -141,6 +142,13 @@ enum Step {
     Task,
     If(Expr, Block, Option<Block>),
     Loop(Expr, Vec<Invariant>, Option<Expr>, Block),
+}
+
+enum Storage {
+    Budget(Expr),
+    Create(String, Expr, Expr, Block, Block),
+    Move(String, String, bool),
+    Grow(String, Expr, bool, Block, Block),
 }
 
 enum Output {
@@ -165,7 +173,8 @@ struct Slice {
     start: Expr,
     count: Expr,
     capacity: usize,
-    disjoint: Vec<(String, String)>,
+    branch: String,
+    disjoint: Vec<(String, String, String)>,
 }
 
 #[derive(Clone)]
@@ -1224,7 +1233,10 @@ impl Parser<'_> {
             "v_{name}=v_{source}; len_{name}=len_{source}; cap_{name}=cap_{source};
 v_{source}=NULL; len_{source}=cap_{source}=0;"
         );
-        Ok((code, Step::Buffer))
+        Ok((
+            code,
+            Step::Storage(Box::new(Storage::Move(name, source, fresh))),
+        ))
     }
 
     fn resize_buffer(&mut self, op: lists::Operation, at: usize) -> Parsed<(String, Step)> {
@@ -1272,7 +1284,16 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
 }} else {} }}",
             yes.code, no.code
         );
-        Ok((code, Step::Buffer))
+        Ok((
+            code,
+            Step::Storage(Box::new(Storage::Grow(
+                name,
+                value,
+                op == lists::Operation::Append,
+                yes,
+                no,
+            ))),
+        ))
     }
 
     fn statement(&mut self) -> Parsed<(String, Step)> {
@@ -1361,7 +1382,10 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             self.expect(")")?;
             self.expect(";")?;
             self.budget = true;
-            return Ok((format!("U remaining={limit};"), Step::Buffer));
+            return Ok((
+                format!("U remaining={limit};"),
+                Step::Storage(Box::new(Storage::Budget(limit))),
+            ));
         }
         if op == "return" && self.tokens[self.i + 1].text == ";" {
             if self.captured.is_some() {
@@ -1695,6 +1719,7 @@ Walk tree=walk({i}ULL);
                     return Err(self
                         .error("buffer creation requires a program budget and serial execution"));
                 }
+                let mut sizes = None;
                 let (len, cap, init) = if self.eat("=") {
                     self.expect("copy")?;
                     self.expect("(")?;
@@ -1717,7 +1742,9 @@ Walk tree=walk({i}ULL);
                     self.expect(",")?;
                     let cap = self.expr(1)?;
                     self.expect("]")?;
-                    (len.to_string(), cap.to_string(), String::new())
+                    let values = (len.to_string(), cap.to_string(), String::new());
+                    sizes = Some((len, cap));
+                    values
                 };
                 let (yes, no) = self.branches(at, Some(Binding::Buffer(&name)))?;
                 let no =
@@ -1735,7 +1762,13 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
 }} else {} }}",
                     yes.code, no.code
                 );
-                return Ok((code, Step::Buffer));
+                let step = match sizes {
+                    Some((len, cap)) => {
+                        Step::Storage(Box::new(Storage::Create(name, len, cap, yes, no)))
+                    }
+                    None => Step::Buffer,
+                };
+                return Ok((code, step));
             }
             let byte = op == "bytes";
             if byte && self.peek() != "[" {
@@ -2227,7 +2260,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                     "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later} (buffer `%s`){context}"
                 );
                 let reader = &usage.reader;
-                disjoint.push((view.clone(), reader.clone()));
+                disjoint.push((view.clone(), reader.clone(), message.clone()));
                 code += &format!(
                     "if(inputs_{view}.parent=={inputs} && derived_from(&inputs_{reader},&inputs_{view}) &&
                         (uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
@@ -2278,6 +2311,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 start,
                 count,
                 capacity,
+                branch,
                 disjoint,
             },
             conflict,

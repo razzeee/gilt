@@ -2169,7 +2169,20 @@ would exit with status 2. The second run
 prints `refused` because nine bytes exceed the capacity. The same branch
 handles a capacity above the remaining budget or an allocator failure.
 Leaving the success block releases its storage, including on `return;`.
-Dynamic buffers do not support `--verify` or `--backend direct`.
+Dynamic buffers do not support `--verify`. With the Cargo compiler on
+Linux x86-64, you can also build the fixed split example with `--verify`
+and run the growable reader from the repository:
+
+```sh
+gilt runtime split.gilt --backend direct --verify --out split-direct
+./split-direct/program 0 7
+gilt runtime examples/packet_reuse.gilt --backend direct --out reader
+./reader/program 1 17 42 91 8 9 0 | od -An -tu1
+```
+
+The split prints `B`. The reader selects the first input. Nine padding
+bytes exceed its budget, so it retries with one. The result is `42 17 59 0`.
+Use C for slices of slices, slice reassignment, `copy` and `truncate`.
 
 To retry a smaller request, run this example:
 

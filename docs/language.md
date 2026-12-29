@@ -67,8 +67,8 @@ After a branch, the compiler checks every range that can reach the next
 use. A replacement owner must already be in scope when `s` opens. Close
 any slices derived from `s` before reassigning it. `--verify` supports
 selection between slices of fixed byte arrays. It checks bounds on each
-reachable arm and separation for conflicting slices of the same owner. The emitted
-C keeps its range checks. Slice reassignment and dynamic allocation remain
+reachable arm and separation for conflicting slices of the same owner. Both
+native backends keep their range checks. Slice reassignment and dynamic allocation remain
 outside the proof. A bounds proof assumes the buffers exist.
 
 The runtime baseline protects the selection condition and both ranges.
@@ -118,7 +118,7 @@ Run `gilt runtime examples/split_buffer.gilt --verify --out split` and
 The proof checks that the two writes reach adjacent bytes for every split
 that passes the guard. Other inputs skip both borrows.
 
-In the Cargo compiler's ordinary C runtime, `budget(limit);` sets one
+In the Cargo compiler's ordinary native runtime, `budget(limit);` sets one
 program-wide byte limit for dynamic buffers. Declare it at program scope
 before the first allocation. `buffer b[length,capacity] { ... } else { ... }`
 evaluates each size once. The success block owns `b` and can read and write
@@ -128,7 +128,16 @@ capacity exceeds the remaining budget or the allocator refuses the request.
 Block exit and `return;` release the current owner's allocation and restore
 its budget. A terminating trap exits the process without unwinding blocks.
 Parallel file loops cannot create, move or resize buffers. Dynamic buffers require
-an ordinary C build without `--verify` or `--backend direct`.
+an ordinary build without `--verify`.
+
+On Linux x86-64, `--backend direct` supports slices of byte arrays and
+buffers, including a choice between two owners. It supports `budget`,
+creation by length and capacity, `move`, `len`, `capacity`, `append` and
+`reserve`. Use C for slices of slices, slice reassignment, `copy` and
+`truncate`. Direct range diagnostics track literal argument positions such
+as `arg(2)`. Use C to report computed positions such as `arg(i)`.
+The installed standalone compiler lacks these byte buffer
+operations and runtime proofs.
 
 `let next = move(b);` transfers the allocation to a new owner without
 copying bytes. `b = move(next);` transfers it back. Assigning to an existing

@@ -24,6 +24,87 @@ fn copying_reply(first: bool, left: [u8; 2], right: [u8; 2]) -> Vec<u8> {
 }
 
 #[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn packet_growth_matches_on_both_routes_and_failed_proofs_keep_output() {
+    let dir = build_program(PACKET_READER);
+    let build = |backend: &str, out: &str, verify: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
+        cmd.current_dir(dir.path()).args([
+            "runtime",
+            "app.gilt",
+            "--backend",
+            backend,
+            "--out",
+            out,
+        ]);
+        if verify {
+            cmd.arg("--verify");
+        }
+        cmd.output().unwrap()
+    };
+    let direct = build("direct", "direct", false);
+    assert!(direct.status.success(), "{direct:?}");
+    for first in [false, true] {
+        let [c, direct] = ["out", "direct"].map(|out| {
+            let (left, right) = if first { (256, 91) } else { (17, 256) };
+            Command::new(dir.path().join(out).join("program"))
+                .args([u64::from(first), left, 42, right, 8, 0, 0].map(|n| n.to_string()))
+                .output()
+                .unwrap()
+        });
+        assert_eq!(c.status.code(), Some(2));
+        assert!(c.stdout.is_empty());
+        assert_eq!(c.stderr, b"gilt: index out of range\n");
+        assert_eq!(direct, c);
+        let reply = copying_reply(first, [255, 1], [91, 8]);
+        for padding in [0, 1, 2, 3, 5, 9, u64::MAX] {
+            for early in [false, true] {
+                let [c, direct] = ["out", "direct"].map(|out| {
+                    Command::new(dir.path().join(out).join("program"))
+                        .args(
+                            [u64::from(first), 255, 1, 91, 8, padding, u64::from(early)]
+                                .map(|n| n.to_string()),
+                        )
+                        .output()
+                        .unwrap()
+                });
+                let available = if first { 5 } else { 2 };
+                let count = if padding <= available { padding } else { 1 };
+                let mut expected = reply.clone();
+                expected.resize(if early { 0 } else { 3 + count as usize }, 0);
+                assert_eq!(c.status.code(), Some(0), "{c:?}");
+                assert_eq!(c.stdout, expected);
+                assert!(c.stderr.is_empty(), "{c:?}");
+                assert_eq!(direct, c, "{first} {padding} {early}");
+            }
+        }
+    }
+    for (backend, out) in [("c", "out"), ("direct", "direct")] {
+        let contents = || {
+            fs::read_dir(dir.path().join(out))
+                .unwrap()
+                .map(|file| {
+                    let file = file.unwrap();
+                    (file.file_name(), fs::read(file.path()).unwrap())
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = contents();
+        for target in [out, "unpublished"] {
+            let failure = build(backend, target, true);
+            assert_eq!(failure.status.code(), Some(1), "{failure:?}");
+            assert!(
+                String::from_utf8_lossy(&failure.stdout).contains("dynamic buffer allocation"),
+                "{failure:?}"
+            );
+            assert!(failure.stderr.is_empty(), "{failure:?}");
+            assert_eq!(contents(), before);
+            assert!(!dir.path().join("unpublished").exists());
+        }
+    }
+}
+
+#[test]
 fn selected_packet_reply_matches_a_copying_reader() {
     let dir = build_program(PACKET_READER);
     for first in [false, true] {
@@ -316,16 +397,20 @@ fn bounded_buffer_requires_a_budget_and_a_scoped_owner() {
 #[test]
 fn bounded_buffer_rejects_unsupported_builds_before_publication() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.proof"),
-        "program { budget(0); buffer a[0,0] {} else {} }",
-    )
-    .unwrap();
-    for (flags, message) in [
-        (vec!["--verify"], "dynamic buffer allocation"),
+    for (source, flags, message) in [
+        (
+            "program { budget(0); buffer a[0,0] {} else {} }",
+            vec!["--verify"],
+            "dynamic buffer allocation",
+        ),
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        (vec!["--backend", "direct"], "unsupported runtime statement"),
+        (
+            "program { budget(2); buffer a[1,1] { buffer b=copy(a) {} else {} } else {} }",
+            vec!["--backend", "direct"],
+            "unsupported runtime statement",
+        ),
     ] {
+        fs::write(dir.path().join("app.proof"), source).unwrap();
         let run = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(dir.path())
             .args(["runtime", "app.proof", "--out", "out"])

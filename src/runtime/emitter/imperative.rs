@@ -1,7 +1,9 @@
 use super::branches::{COMPARE, IF_FALSE, JUMP, LABEL, LOAD, comparison};
 use crate::ir::{Arithmetic, Check, Comparison, Operand};
-use crate::runtime::{Block, Expr, Output, Step, parse};
-use std::collections::BTreeMap;
+use crate::runtime::{Block, Expr, Output, Slice, Step, Storage, parse};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod storage;
 
 const CONSTANT: u64 = 12;
 const RUNTIME: u64 = 200;
@@ -37,8 +39,17 @@ pub fn direct_runtime(source: &str) -> Result<Vec<u8>, String> {
         words: vec![entry, 0, 0],
         slots: BTreeMap::new(),
         arrays: BTreeMap::new(),
+        inputs: BTreeMap::new(),
+        views: BTreeMap::new(),
+        recording: None,
+        track_inputs: storage::has_slices(&block),
+        owners: Vec::new(),
+        returns: false,
     };
     program.block(&block)?;
+    if program.returns {
+        program.words.extend([LABEL, 0]);
+    }
     program.words[1] = program.slots.len() as u64;
     program.words[2] = ((program.words.len() - 3) / 2) as u64;
     super::emit(program.words, None)
@@ -48,6 +59,12 @@ struct Program {
     words: Vec<u64>,
     slots: BTreeMap<String, u64>,
     arrays: BTreeMap<String, u64>,
+    inputs: BTreeMap<String, BTreeSet<u64>>,
+    views: BTreeMap<String, BTreeSet<u64>>,
+    recording: Option<String>,
+    track_inputs: bool,
+    owners: Vec<String>,
+    returns: bool,
 }
 
 impl Program {
@@ -69,8 +86,17 @@ impl Program {
     }
 
     fn block(&mut self, block: &Block) -> Result<(), String> {
+        let outer = self.owners.len();
         for (at, step) in &block.steps {
             match step {
+                Step::Storage(operation) => self.storage(operation, *at)?,
+                Step::Return => {
+                    for name in self.owners.clone().iter().rev() {
+                        self.release(name);
+                    }
+                    self.returns = true;
+                    self.words.extend([JUMP, 0]);
+                }
                 Step::Lines(index, body) => {
                     self.words.extend([CONSTANT, *index, OPEN, 0]);
                     let start = self.words.len() as u64;
@@ -85,13 +111,28 @@ impl Program {
                     self.words
                         .extend([if *byte { BYTES } else { ARRAY }, *len as u64]);
                 }
+                Step::Slice(slice, body) => self.slice(slice, body)?,
+                Step::Assign(dst, value, _) if self.address(dst, *at)? => {
+                    self.expr(value, *at)?;
+                    self.checked_byte();
+                    self.words.extend([storage::STORE_BYTE, 0]);
+                }
                 Step::Assign(Expr::Index(name, index, _), value, _) => {
                     self.expr(index, *at)?;
                     self.expr(value, *at)?;
                     self.words.extend([WRITE_ELEMENT, self.arrays[name]]);
                 }
                 Step::Init(name, value) | Step::Assign(Expr::Var(name), value, false) => {
+                    if self.track_inputs && matches!(step, Step::Init(..)) {
+                        let args = self.arguments(value);
+                        self.reset_inputs(name, &args);
+                        self.inputs.insert(name.clone(), args);
+                        self.recording = Some(name.clone());
+                    } else if let Some(args) = self.inputs.get(name).cloned() {
+                        self.reset_inputs(name, &args);
+                    }
                     self.expr(value, *at)?;
+                    self.recording = None;
                     let next = self.slots.len() as u64;
                     let slot = *self.slots.entry(name.clone()).or_insert(next);
                     self.words.extend([STORE, slot]);
@@ -145,6 +186,10 @@ impl Program {
                 }
             }
         }
+        while self.owners.len() > outer {
+            let name = self.owners.pop().unwrap();
+            self.release(&name);
+        }
         Ok(())
     }
 
@@ -161,13 +206,21 @@ impl Program {
                 self.words.extend([BYTE, 0]);
             }
             Expr::Number(n) => self.words.extend([CONSTANT, *n]),
-            Expr::Var(name) => self.words.extend([LOAD, self.slots[name]]),
+            Expr::Var(name) => {
+                self.record_scalar(name);
+                self.words.extend([LOAD, self.slots[name]]);
+            }
+            Expr::BufferSize(name, field) => self.load(name, field),
+            _ if self.address(expr, at)? => self.words.extend([storage::READ_BYTE, 0]),
             Expr::Index(name, index, _) => {
                 self.expr(index, at)?;
                 self.words.extend([READ_ELEMENT, self.arrays[name]]);
             }
             Expr::Call(op, index, _) if op == "arg" => {
                 self.expr(index, at)?;
+                if let Expr::Number(i) = **index {
+                    self.record_argument(i);
+                }
                 self.words.extend([ARG, 0]);
             }
             Expr::Binary(op, lhs, rhs) => {
