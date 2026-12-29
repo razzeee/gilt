@@ -20,17 +20,12 @@ and compares both compilers' native, JavaScript and Wasm scalar results
 with independent expectations. Standalone Wasm needs Clang and `wasm-ld`.
 
 In the compiler checkout, run `bootstrap/gilt bootstrap first` and
-`first/gilt rebuild second` with GCC and Z3 on GNU/Linux. Use new output
-directories. Run `second/gilt prove examples/transfer.proof --baseline
+`first/gilt-driver rebuild second` with GCC and Z3 on GNU/Linux. Use new output
+directories. Run `second/gilt-driver prove examples/transfer.proof --baseline
 examples/transfer.contracts.json` with Z3. A JSON baseline pins signatures
 and contracts. A separate reviewed source also pins tests. Neither check
-needs Node. `second/gilt samples examples/transfer.proof` runs the seven
-named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
-`second/gilt-driver samples examples/transfer.proof` also runs without a
-shell. Run `first/gilt-driver rebuild next` with GCC, GNU sed and Z3 or
-`first/gilt-driver rebuild next --backend direct` with Z3. Both compare
-the seed and scanner tables before publishing. Use `next/gilt-driver`
-in the new directory. It has no shell driver.
+needs Node. `second/gilt-driver samples examples/transfer.proof` runs the seven
+named examples without Node, Z3 or external compilers.
 Use `second/gilt-driver prove examples/transfer.proof --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
 The driver replays each counterexample before reporting it. A failed
@@ -38,14 +33,15 @@ proof exits 1, including solver errors and `unknown` answers. Treat
 `inconclusive` functions as unproved. An `incomplete` result exits 2.
 Z3 and hashing require `pidfd_open` for timeouts.
 JSON reports need `/usr/bin/sha256sum` and include the input
-hashes and per-function results. Use `second/gilt` for `--modular`.
-For Unicode labels, use `second/gilt prove tests/fixtures/label-slice.gilt`
-and `second/gilt samples tests/fixtures/label-slice.gilt`. The installed
+hashes and per-function results. Add `--modular` to check callers against
+callee contracts.
+For Unicode labels, use `second/gilt-driver prove tests/fixtures/label-slice.gilt`
+and `second/gilt-driver samples tests/fixtures/label-slice.gilt`. The installed
 stage checks scalar bounds and UTF-8 byte lengths in inline proofs with a
 reviewed source. It supports content comparisons in named examples only.
 Slice preconditions can inspect the first scalar of an input. Calls in
 preconditions and modular proofs are unsupported for string programs.
-Build a copy of the label policy with `second/gilt build candidate.gilt
+Build a copy of the label policy with `second/gilt-driver build candidate.gilt
 --baseline tests/fixtures/label-slice.gilt --target native --out app`.
 Compile `app/program.c` with `-DGILT_LIBRARY` to link a C caller. Pass a
 borrowed `gilt_utf8`, a `uint64_t` start and count in scalars, and an empty
@@ -106,18 +102,18 @@ Use `second/gilt-driver test demo --list` to find example IDs.
 `--exact ID` and `--filter TEXT` select candidate examples. The driver
 still runs the trusted examples for each selected file. Retry failures
 with `second/gilt-driver test demo --failed` after a completed run.
-Use `second/gilt` for other commands. Each sample run checks only
+Each sample run checks only
 the calls those examples make. `second/gilt-driver check demo/src/main.gilt --json`
 enumerates `bool` and `u8` inputs without running named examples. The limit
 is 65,536 combinations per function before preconditions. Treat `inconclusive`
-as incomplete. `second/gilt test demo/src/main.gilt --json` and its
-`gilt-driver` equivalent also run the file's named examples. Read
+as incomplete. `second/gilt-driver test demo/src/main.gilt --json` also
+runs the file's named examples. Read
 `functions` for coverage and `tests_passed` for the example count.
 Selectors and `--jsonl` run project examples only.
 The standalone formatter refuses files with comments.
-In an edition 1 project, run the installed stage's `gilt check --json`
+In an edition 1 project, run the installed stage's `gilt-driver check --json`
 to check each source separately. With `--jsonl`, require a final summary
-with exit 0. Use `second/gilt check examples/transfer.proof --edition 1`
+with exit 0. Use `second/gilt-driver check examples/transfer.proof --edition 1`
 to check one file. These checks cover types only. Use `gilt test --list`
 to find `path::name` IDs. Select candidate tests with `--exact ID` or
 `--filter TEXT`. The installed stage also runs separate `verify.examples`
@@ -143,26 +139,26 @@ trusted examples and all verified sources.
 Project builds also accept `--trusted-ref REF`.
 Use the Cargo build for other project commands and loop proofs.
 
-Use `second/gilt prove examples/broken.proof --json` to inspect a failure.
+Use `second/gilt-driver prove examples/broken.proof --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read
 `counterexample` values as decimal strings keyed by parameter name. Check
 the exit status first. A tool failure can leave stdout empty.
 
-On Linux x86-64, `first/gilt rebuild second --backend direct` builds the
+On Linux x86-64, `first/gilt-driver rebuild second --backend direct` builds the
 complete standalone stage without external native build tools, Rust or
 Python. It compares the regenerated C seed and scanner tables with the
-installed copies and uses Z3 to prove the scanner rules. Only the C
-bootstrap needs `sed`.
+installed copies and uses Z3 to prove the scanner rules. C bootstraps
+and C rebuilds use `CC` or GCC, an assembler, a linker and GNU sed.
 To move the stage to another Linux x86-64 host, copy the directory with
-executable permissions intact. Check `second/gilt build --list-targets`
-there. Both `build` and `runtime` need `sha256sum` on the destination's `PATH`.
+executable permissions intact. Check `second/gilt-driver build --list-targets`
+there. Both `build` and `runtime` use `/usr/bin/sha256sum`. Standalone
+`obligation` replay looks up `sha256sum` on `PATH`.
 
-With that stage, Z3 and the utilities listed by `second/gilt --help`,
-build into a new directory and check a debit:
+With that stage and Z3, build into a new directory and check a debit:
 
 ```sh
-second/gilt build examples/transfer.proof --baseline examples/transfer.contracts.json \
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json \
   --backend direct --out direct-transfer
 printf '1 100 20 30 1\n' | direct-transfer/program
 ```
@@ -469,7 +465,7 @@ bits. Fractional and out-of-range arguments throw `TypeError`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. The standalone compiler supports this
-conversion in function bodies. Run `second/gilt check packet.gilt` to check
+conversion in function bodies. Run `second/gilt-driver check packet.gilt` to check
 all 65,536 lengths before a direct build. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
@@ -482,7 +478,7 @@ Both compilers accept `i8`, `i16`, `i32` and `i64`, also spelled
 `int8`, `int16`, `int32` and `int64`. For standalone builds with signed
 integers or `u32`, use `--target native --backend c` and nonrecursive
 scalar functions. Use `convert<T>(x)` in the body to check a typed integer
-against the destination range. `second/gilt check tests/fixtures/adjust.gilt`
+against the destination range. `second/gilt-driver check tests/fixtures/adjust.gilt`
 checks every pair of signed bytes. `gilt exhaustive` visits one `i16`
 input in order from -32768 through 32767. Use `gilt prove` for functions
 with `i32` or `i64` inputs. Each exceeds the exhaustive limit.
@@ -856,15 +852,15 @@ Only direct signatures cross modules. The service never proves contracts.
 The installed standalone stage accepts the same notifications. `checked`
 counts modules rechecked for this reply. A body edit that preserves the
 signature requires no caller checks. For a single check, run
-`second/gilt workspace modules.json </dev/null`. Require `typechecked: true`
+`second/gilt-driver workspace modules.json </dev/null`. Require `typechecked: true`
 and exit 0.
 
 ## Verify an open document
 
-For single-file pure functions, `second/gilt lsp` supports diagnostics,
+For single-file pure functions, `second/gilt-driver lsp` supports diagnostics,
 document symbols, hover, definitions and references for functions and
 parameters. Send the full text with an increasing version on each edit.
-Formatting uses the same subset as `second/gilt fmt`. Use the Cargo
+Formatting uses the same subset as `second/gilt-driver fmt`. Use the Cargo
 compiler for the other editor commands below.
 
 Start `gilt lsp` over stdio for `.gilt` and `.proof`. Send full documents

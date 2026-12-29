@@ -116,6 +116,14 @@ def execute(out, target, env, role="installed"):
     return result.stdout
 
 
+def stage_digest(stage):
+    components = ("gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs "
+                  "scalar.smt2 baseline native_io.c runtime.c project samples response report projects")
+    manifest = "".join(f"{hashlib.sha256((stage / name).read_bytes()).hexdigest()}  {name}\n"
+                       for name in components.split())
+    return hashlib.sha256(manifest.encode()).hexdigest()
+
+
 def observe(root, case, env, role="installed", boolean=None):
     out = root / "app"
     if role == "production" and "gilt.json" in case.files:
@@ -227,10 +235,13 @@ def matches(row, case, role="installed"):
         return False
     if runtime or role == "production":
         return shared_manifest(row, case, role)
+    if not isinstance(row.get("stage_sha256"), str) or len(row["stage_sha256"]) != 64:
+        return False
     hashes = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in case.files.items()}
     baseline = next(name for name in hashes if name.startswith(("trusted.", "contracts.")))
     idle = {"execution": "not-run", "certificate_replay": "not-run", "translation_validation": "not-run"}
     expected = idle | {"source_proof": {"status": "passed"}, "executables_validated": False,
+                       "compiler_sha256": row["stage_sha256"],
                        "source_sha256": hashlib.sha256(IDENTITY.encode()).hexdigest(),
                        "baseline_sha256": hashes[baseline], "artifacts": []}
     for target in case.targets:

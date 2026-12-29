@@ -223,6 +223,7 @@ class Coverage(unittest.TestCase):
         reject, case = comparison.installed_workflows.reviewed()[entry][1]
         digest = "a" * 64
         report = {"source_proof": {"status": "passed"}, "executables_validated": False,
+                  "compiler_sha256": "b" * 64,
                   "source_sha256": hashlib.sha256(case.files["identity.gilt"].encode()).hexdigest(),
                   "baseline_sha256": hashlib.sha256(case.files["trusted.json"].encode()).hexdigest(),
                   "artifacts": [{"target": "native", "backend": "direct", "path": "program",
@@ -232,6 +233,7 @@ class Coverage(unittest.TestCase):
                   "execution": "not-run", "certificate_replay": "not-run", "translation_validation": "not-run"}
         output = "".join(f"{i}\n" for i in range(256))
         row = {"argv": ["gilt", *case.command.split()], "exit": 0, "stdout": json.dumps(report),
+               "stage_sha256": "b" * 64,
                "stderr": "", "manifest": report, "digests": {"program": digest},
                "results": {"native": output}, "unchanged": True}
         refusal = {"status": "failed", "executables_validated": False, "certificate_replay": "not-run",
@@ -242,7 +244,7 @@ class Coverage(unittest.TestCase):
                                                      "start": 37, "end": 50, "expression": "(result >= x)"}]}}
         failed = {"argv": row["argv"], "exit": 1, "stdout": json.dumps(refusal), "stderr": "", "unchanged": True}
         self.assertFalse(comparison.installed_workflows.matches([row], [reject, case]))
-        for change in ({}, {"results": {"native": output[:-4]}}, {"digests": {}},
+        for change in ({}, {"results": {"native": output[:-4]}}, {"digests": {}}, {"stage_sha256": "c" * 64},
                        {"stdout": "{}"}, {"argv": row["argv"][:-1]}):
             audit = comparison.audit({}, {entry: {"installed": [failed, row | change]}})
             inventory = audit["inventory"]["standalone"]

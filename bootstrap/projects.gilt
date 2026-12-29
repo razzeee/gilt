@@ -348,7 +348,12 @@ program {
                 if ok { print("run contractKeys 31 0 baseline $27 keys"); } else { problem = 19; }
             }
             if arg_is(1,"contractKeys") {
-                if ok { print("run paths 1 0 project paths $2"); } else { problem = 19; }
+                if ok { print("run paths 1 0 project paths $2"); } else {
+                    problem = 19;
+                    lines(37) {
+                        if length == 22 && byte(0) == 74 && byte(1) == 83 && byte(2) == 79 && byte(3) == 78 { problem = 25; }
+                    }
+                }
             }
             if arg_is(1,"policy") && test {
                 if ok {
@@ -697,7 +702,16 @@ program {
                 if ok {
                     if arg_is(1,"executed") { print("run normalized 13 0 project results $11"); }
                     else { print("run trustedNormalized 13 0 project results $2"); }
-                } else { problem = 12; }
+                } else {
+                    if arg_is(1,"executed") { print("run exampleError 13 0 response last $11"); }
+                    else { print("run exampleError 13 0 response last $2"); }
+                }
+            }
+            if arg_is(1,"exampleError") {
+                problem = 12;
+                lines(19) {
+                    if length == 28 && byte(0) == 97 && byte(1) == 114 && byte(2) == 105 && byte(3) == 116 { problem = 26; }
+                }
             }
             if arg_is(1,"normalized") || arg_is(1,"trustedNormalized") {
                 if ok {
@@ -1276,7 +1290,7 @@ program {
                 } else { print("exit 3"); print("gilt: cannot report results"); }
             } else {
                 if problem {
-                    if problem == 8 || problem == 10 || problem == 12 || problem == 16 || problem == 17 || ((problem == 2 || problem == 3 || problem == 6) && arg_is(2,"3")) { print("append incomplete"); }
+                    if problem == 8 || problem == 10 || problem == 12 || problem == 16 || problem == 17 || problem == 25 || problem == 26 || ((problem == 2 || problem == 3 || problem == 6) && arg_is(2,"3")) { print("append incomplete"); }
                     else { print("append invalid"); }
                     print("error");
                     if problem == 1 { print("invalid project arguments"); }
@@ -1286,7 +1300,16 @@ program {
                     if problem == 6 { print("expected safe relative project paths"); }
                     if problem == 8 { print("cannot check project"); }
                     if problem == 9 { print("no matching scalar source files"); }
-                    if problem == 10 { print("token storage exhausted"); }
+                    if problem == 10 || problem == 26 {
+                        lines(12) {
+                            let i = 0;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            write(": ");
+                        }
+                        if problem == 10 { print("token storage exhausted"); }
+                        else { print("arithmetic storage exhausted"); }
+                    }
+                    if problem == 25 { print("JSON storage exhausted"); }
                     if problem == 11 { print("--edition requires a value"); }
                     if problem == 12 { print("cannot run project examples"); }
                     if problem == 14 { print("no previous test run"); }
@@ -1316,8 +1339,15 @@ program {
                         lines(12) {
                             let i = 0;
                             while i < length { emit(byte(i)); i = i+1; }
-                            emit(10);
                         }
+                        if arg_is(1,"unmapped") == 0 {
+                            lines(22) {
+                                write(": ");
+                                let i = 0;
+                                while i < length { emit(byte(i)); i = i+1; }
+                            }
+                        }
+                        emit(10);
                     }
                     if problem == 2 {
                         if arg_is(2,"3") { print("cannot create project"); } else {

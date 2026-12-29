@@ -145,12 +145,12 @@ On GNU/Linux with GCC and Z3, use the checked-in C seed to build the
 
 ```sh
 bootstrap/gilt bootstrap first
-first/gilt rebuild second
-second/gilt prove examples/unions.gilt
+first/gilt-driver rebuild second
+second/gilt-driver prove examples/unions.gilt
 ```
 
-This compiler handles a subset of single-file programs. Use the Cargo
-build for projects, editor support and verified imperative programs.
+Keep each stage directory together. Run `second/gilt-driver --help` for
+the commands available in the standalone compiler.
 
 ### Package the Linux compiler
 
@@ -325,7 +325,7 @@ cd dist/unpacked/gilt-*/
 ./gilt --version
 ./gilt samples unions.gilt
 bootstrap/gilt bootstrap first
-first/gilt prove unions.gilt
+first/gilt-driver prove unions.gilt
 ```
 
 ### Editor and contributor tools

@@ -87,7 +87,8 @@ multivalue support and `wasm-ld`. The tests use temporary directories.
 They check a stale byte table, reject a compiler that accepts 65,537
 array elements and repeat the checks after restoring the original files.
 To keep a build, run `bootstrap/gilt bootstrap ./stage` with a new output
-directory.
+directory. Run `./stage/gilt-driver rebuild next` to rebuild from that
+installation. Both commands prove the scanner rules before publication.
 
 CI runs this cycle in the `bootstrap` job without Cargo, Rust or a system
 copy of gilt. The separate `check` job builds the Rust reference, runs the
@@ -231,7 +232,7 @@ some need other arguments to run. Plain commands use human output unless
 the entry names another format. Standalone extensions have their own list.
 Before a release, review the inventory against `gilt --help`, `gilt help
 --json`, `gilt build --list-targets`, the language reference and the
-installed `gilt --help`. Review changes to the pinned revision and expected
+installed `gilt-driver --help`. Review changes to the pinned revision and expected
 results independently. Any failing or untested production requirement
 blocks a default switch.
 
@@ -285,7 +286,7 @@ against the same fixtures. Keep the pinned comparison above for release
 parity. Use a new report path.
 
 ```sh
-scripts/dev python3 scripts/check_support.py "$GILT" "$STAGE/gilt" --out support.json
+scripts/dev python3 scripts/check_support.py "$GILT" "$STAGE/gilt-driver" --out support.json
 ```
 
 The JSON report records each command, compiler, dialect, type, target and ABI.
