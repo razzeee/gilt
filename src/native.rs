@@ -303,6 +303,13 @@ fn compile_with(
         .arg(binary);
     if optimization == "-O2" {
         let text = fs::read_to_string(c_path).map_err(|e| e.to_string())?;
+        if text
+            .lines()
+            .take_while(|line| line.starts_with("#define "))
+            .any(|line| line == "#define GILT_STREAM_HTTP")
+        {
+            compile.arg("-lcurl");
+        }
         let features = text.strip_prefix("#define GILT_REGEX\n");
         if features.is_some() {
             compile.arg("-lpcre2-8");
