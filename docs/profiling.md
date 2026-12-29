@@ -226,6 +226,30 @@ zero and checks the table layouts against the grammar. Keep this independent
 check when changing the bootstrap compiler. Matching generations alone
 cannot detect a bug shared by both.
 
+## Private standalone archive
+
+On GNU/Linux x86-64, use a clean checkout with Python 3.11 or later,
+Git, GCC, binutils, libc development files, GNU coreutils, sed, cmp and Z3.
+Choose a new private directory outside the checkout:
+
+```sh
+python3 scripts/package_trial.py write "$HOME/gilt-trial"
+python3 scripts/package_trial.py check "$HOME/gilt-trial"
+```
+
+`check` rebuilds from the current revision with the local toolchain. It
+compares each file with that build, then checks the archive digest and
+the entire `.tar.gz.json` manifest. Keep both files private. This check
+does not authorize distribution or verify a publisher.
+
+Read `runtime.glibc_min` in the manifest before trying the archive.
+The build host can raise the minimum above glibc 2.36. The manifest
+lists the libraries required by the launcher and its helpers. See
+`capabilities` for kernel requirements and tools needed by each command.
+Extract the checked archive in an empty directory. Keep the files together
+and run `./gilt samples examples/transfer.gilt` inside the extracted
+directory. The sibling `gilt-driver` supplies the launcher for rebuilds.
+
 ## Standalone compiler
 
 On GNU/Linux, install GCC, GNU coreutils, sed, cmp and Z3. Run these
