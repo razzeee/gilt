@@ -39,22 +39,32 @@ static _Noreturn void trace_error(const char *message) {
     fprintf(stderr,"gilt: %s\n",message);
     _Exit(3);
 }
+static int event_value(const char *line,const char *kind,U limit,U *result) {
+    size_t n=strlen(kind);
+    if(strncmp(line,kind,n) || line[n]!=' ') return 0;
+    const char *digits=line+n+1;
+    if(*digits<'0' || *digits>'9' || (*digits=='0' && digits[1])) return 0;
+    char *end;
+    errno=0;
+    *result=strtoull(digits,&end,10);
+    return !errno && !*end && *result<=limit;
+}
 static const char *expected_event(void) {
     if(cursor==event_count) return "end";
     const char *line=events[cursor];
     if(!strncmp(line,"failure ",8)) return "a recorded failure";
     static const char *const kinds[]={
         "spawn","run","yield","wake","failed","cancelled","expired","succeeded",
-        "deadline","tick","wall","tick-error","wall-error","stdout","number",
-        "hex","byte","text","flush"
+        "deadline","tick","wall"
     };
-    for(size_t i=0;i<sizeof kinds/sizeof *kinds;i++) {
-        size_t n=strlen(kinds[i]);
-        if(strncmp(line,kinds[i],n) || line[n]!=' ') continue;
-        const char *digits=line+n+1;
-        size_t count=strspn(digits,"0123456789");
-        if(count && count<=20 && !digits[count]) return line;
-    }
+    static const char *const completions[]={"stdout","number","hex","byte","text","flush"};
+    U value;
+    for(size_t i=0;i<sizeof kinds/sizeof *kinds;i++)
+        if(event_value(line,kinds[i],UINT64_MAX,&value)) return line;
+    for(size_t i=0;i<sizeof completions/sizeof *completions;i++)
+        if(event_value(line,completions[i],1,&value)) return line;
+    if(event_value(line,"tick-error",2,&value) || event_value(line,"wall-error",2,&value))
+        return line;
     return "invalid event";
 }
 static _Noreturn void diverged(const char *actual) {
@@ -122,11 +132,9 @@ static void trace_event(const char *kind,U value) {
     trace_line(line);
 }
 static U scripted_value(const char *kind,U limit) {
-    const char *value=cursor<event_count?strchr(events[cursor],' '):NULL;
-    errno=0;
-    U result=value?strtoull(value+1,NULL,10):0;
-    if(errno || result>limit) diverged(kind);
-    trace_event(kind,result);
+    U result;
+    if(cursor==event_count || !event_value(events[cursor],kind,limit,&result)) diverged(kind);
+    cursor++;
     return result;
 }
 static int record_completion(const char *kind,int failed) {

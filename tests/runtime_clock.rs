@@ -235,6 +235,32 @@ fn traced(dir: &tempfile::TempDir, mode: &str, clock: &str) -> Command {
 }
 
 #[test]
+fn replay_redacts_malformed_clock_events() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 1) { return x; } }
+         output.print(now);",
+    );
+    build_trace(&dir, 64);
+    for (event, expected) in [
+        ("failure 123456", "a recorded failure"),
+        ("private 123456", "invalid event"),
+        ("tick 123456private", "invalid event"),
+        ("tick 0123456", "invalid event"),
+        ("tick 18446744073709551616", "invalid event"),
+    ] {
+        fs::write(dir.path().join("events"), format!("{event}\ncomplete\n")).unwrap();
+        let result = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+        assert_eq!(result.status.code(), Some(3));
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            format!("gilt: task trace diverged at event 1: expected {expected}, got tick\n")
+        );
+        assert!(result.stdout.is_empty());
+    }
+}
+
+#[test]
 fn replay_reports_logical_ids_and_distinguishes_child_failures() {
     let program = |operation: &str| {
         let dir = compile_with_clock(&format!(
@@ -322,6 +348,64 @@ fn recording_cannot_use_the_trace_as_closed_stdout() {
         .unwrap();
     assert_eq!(result.status.code(), Some(3));
     assert!(fs::read(dir.path().join("events")).unwrap().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replay_rejects_a_partially_written_trace() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 1) { return x; } }
+         let i = 0;
+         while i < 100 { output.print(123456789); i = i + 1; }",
+    );
+    build_trace(&dir, 512);
+    let recorded = Command::new("bash")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1 && exec ./trace"])
+        .current_dir(dir.path())
+        .env("UNAVAILABLE_CLOCK", "ticks")
+        .env("GILT_TASK_RECORD", "events")
+        .output()
+        .unwrap();
+    assert_eq!(recorded.status.code(), Some(3));
+    assert_eq!(recorded.stderr, b"gilt: task trace write failed\n");
+    let events = fs::read(dir.path().join("events")).unwrap();
+    assert_eq!(events.len(), 1024);
+    assert!(events.starts_with(b"tick 0\nstdout 0\n"));
+    let replayed = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+    assert_eq!(replayed.status.code(), Some(3));
+    assert!(replayed.stdout.is_empty());
+    assert!(matches!(
+        replayed.stderr.as_slice(),
+        b"gilt: incomplete task trace\n" | b"gilt: invalid task trace\n"
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replay_preserves_flush_failure_after_a_short_stdout_write() {
+    let dir = compile_with_clock(
+        "let now = clock.monotonic_ns();
+         scope { spawn h(x = 123456789) { output.print(x); return x; } }",
+    );
+    build_trace(&dir, 64);
+    let path = dir.path().join("output");
+    fs::write(&path, [0; 1020]).unwrap();
+    let recorded = Command::new("bash")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1 && exec ./trace >>output"])
+        .current_dir(dir.path())
+        .env("UNAVAILABLE_CLOCK", "ticks")
+        .env("GILT_TASK_RECORD", "events")
+        .output()
+        .unwrap();
+    assert_eq!(recorded.status.code(), Some(1));
+    assert_eq!(&fs::read(path).unwrap()[1020..], b"1234");
+    let events = fs::read_to_string(dir.path().join("events")).unwrap();
+    assert!(events.ends_with("flush 1\ncomplete\n"));
+    assert!(!events.contains("1234"));
+    let replayed = traced(&dir, "GILT_TASK_REPLAY", "m").output().unwrap();
+    assert_eq!(replayed.status.code(), Some(1));
+    assert!(replayed.stdout.is_empty());
 }
 
 #[cfg(target_os = "linux")]
