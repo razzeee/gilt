@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "functions": {
+    "adjust": {
+      "parameters": [
+        [
+          "stock",
+          "Inventory"
+        ],
+        [
+          "key",
+          "u8"
+        ],
+        [
+          "increase",
+          "bool"
+        ]
+      ],
+      "returns": "Inventory",
+      "layouts": {
+        "Inventory": {
+          "record": [
+            "first: Stock",
+            "second: Stock"
+          ]
+        },
+        "Stock": {
+          "enum": [
+            "Missing",
+            "Zero",
+            "One",
+            "Two"
+          ]
+        }
+      },
+      "requires": [
+        "(key < 2)"
+      ],
+      "ensures": [
+        "(result.first == if (key == 0) { step(stock.first, increase) } else { stock.first })",
+        "(result.second == if (key == 1) { step(stock.second, increase) } else { stock.second })"
+      ]
+    },
+    "lookup": {
+      "parameters": [
+        [
+          "stock",
+          "Inventory"
+        ],
+        [
+          "key",
+          "u8"
+        ]
+      ],
+      "returns": "Stock",
+      "layouts": {
+        "Inventory": {
+          "record": [
+            "first: Stock",
+            "second: Stock"
+          ]
+        },
+        "Stock": {
+          "enum": [
+            "Missing",
+            "Zero",
+            "One",
+            "Two"
+          ]
+        }
+      },
+      "requires": [
+        "(key < 2)"
+      ],
+      "ensures": [
+        "if (key == 1) { (result == stock.second) } else { (result == stock.first) }"
+      ]
+    },
+    "step": {
+      "parameters": [
+        [
+          "before",
+          "Stock"
+        ],
+        [
+          "increase",
+          "bool"
+        ]
+      ],
+      "returns": "Stock",
+      "layouts": {
+        "Stock": {
+          "enum": [
+            "Missing",
+            "Zero",
+            "One",
+            "Two"
+          ]
+        }
+      },
+      "requires": [],
+      "ensures": [
+        "(result == match before { Missing => Missing, Zero => if increase { One } else { Zero }, One => if increase { Two } else { Zero }, Two => if increase { Two } else { One } })"
+      ]
+    }
+  }
+}

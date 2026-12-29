@@ -6,7 +6,7 @@
 
 **Blocked by:** 04: Prove a relation between item fields; 11: Index inventory by integer key
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Establish admission and bounds for read-only lookup and one update against an independent functional model.
-- [ ] Change the wrong item and replay the failing state. Report the checked bounds and leave allocator behavior outside the proof.
+- [x] Establish admission and bounds for read-only lookup and one update against an independent functional model.
+- [x] Change the wrong item and replay the failing state. Report the checked bounds and leave allocator behavior outside the proof.

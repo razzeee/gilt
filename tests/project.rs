@@ -610,6 +610,58 @@ fn protocol_field_rejects_u32_codegen_at_first_use() {
 }
 
 #[test]
+fn signed_division_proves_truncation_and_replays_evaluated_traps() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("division.gilt");
+    let minimum = "fn minimum(x: i8) -> i8
+        requires x == -128;
+        ensures result == 0 && x / -1 == 128;
+        { if x == -128 { x % -1 } else { x / 0 + x % 0 } }";
+    let signs = "fn quotient(a: i8, b: i8) -> i8
+        requires (a == -7 || a == 7) && (b == -3 || b == 3);
+        ensures result == (if (a < 0) == (b < 0) { 2 } else { -2 });
+        { a / b }
+        fn remainder(a: i8, b: i8) -> i8
+        requires (a == -7 || a == 7) && (b == -3 || b == 3);
+        ensures result == (if a < 0 { -1 } else { 1 });
+        { a % b }";
+    fs::write(&path, format!("{signs}\n{minimum}")).unwrap();
+    for (command, mode) in [("check", ""), ("prove", ""), ("prove", "--modular")] {
+        let args = format!("{command} division.gilt {mode} --json");
+        let report: Value = serde_json::from_str(&run(d.path(), &args, 0)).unwrap();
+        assert_eq!(report["functions"].as_array().unwrap().len(), 3);
+        for (index, count) in [4, 4, 1].into_iter().enumerate() {
+            let function = &report["functions"][index];
+            assert_eq!(function["status"], "verified");
+            if command == "check" {
+                assert_eq!(function["admitted_inputs"], count);
+            } else {
+                assert_eq!(function["non_vacuity"], "sat");
+                assert_eq!(function["counterexample_query"], "unsat");
+            }
+        }
+    }
+
+    for expr in ["x / -1", "x / 0", "x % 0"] {
+        let start = minimum.find("x % -1").unwrap();
+        let broken = minimum.replace("x % -1", expr);
+        fs::write(&path, &broken).unwrap();
+        for command in ["check", "prove"] {
+            let args = format!("{command} division.gilt --json");
+            let report: Value = serde_json::from_str(&run(d.path(), &args, 1)).unwrap();
+            let error = &report["diagnostics"][0];
+            assert_eq!(error["code"], "arithmetic", "{report}");
+            assert_eq!(error["counterexample"]["x"], -128);
+            assert_eq!(error["start"], start);
+            assert_eq!(error["end"], start + expr.len());
+            if command == "prove" {
+                assert_eq!(report["functions"][0]["counterexample_replayed"], true);
+            }
+        }
+    }
+}
+
+#[test]
 fn signed_temperature_proves_guarded_operations() {
     let d = tempfile::tempdir().unwrap();
     let reviewed = "fn adjust(reading: i8, delta: i8) -> i8

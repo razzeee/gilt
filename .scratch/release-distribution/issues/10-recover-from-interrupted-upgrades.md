@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Activate and roll back a second version
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Interrupt each activation phase and simulate low disk space. Exactly one complete selected compiler remains runnable.
-- [ ] Race two activations and check serialized results and unchanged project and review digests.
+- [x] Interrupt each activation phase and simulate low disk space. Exactly one complete selected compiler remains runnable.
+- [x] Race two activations and check serialized results and unchanged project and review digests.

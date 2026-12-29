@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -200,6 +201,74 @@ static int compare(int a, int b) {
     }
 }
 
+static int unchanged(const char *path, int snapshot) {
+    struct stat st;
+    if (fstat(snapshot, &st)) return 0;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+    if (fd < 0) return errno == ENOENT && !st.st_size;
+    int same = st.st_size && !compare(fd, snapshot);
+    close(fd);
+    return same;
+}
+
+static int protected_path(const char *dir, const char *path, const char *inputs) {
+    FILE *stream = fopen(inputs, "r");
+    if (!stream) return 1;
+    char name[PATH_MAX], full[PATH_MAX], resolved[PATH_MAX];
+    struct stat target, source;
+    int exists = !lstat(path, &target);
+    int unsafe = exists && (!S_ISREG(target.st_mode) || target.st_nlink != 1);
+    while (!unsafe && fgets(name, sizeof name, stream)) {
+        if (!strchr(name, '\n')) { unsafe = 1; break; }
+        name[strcspn(name, "\n")] = 0;
+        if (snprintf(full, sizeof full, "%s/%s", dir, name) >= (int)sizeof full) {
+            unsafe = 1;
+            break;
+        }
+        if (exists && !stat(full, &source) && target.st_dev == source.st_dev &&
+            target.st_ino == source.st_ino) unsafe = 1;
+        char *base = strrchr(full, '/');
+        *base++ = 0;
+        if (!strcmp(base, strrchr(path, '/')+1) && realpath(full, resolved) &&
+            strlen(resolved) == (size_t)(strrchr(path, '/')-path) &&
+            !strncmp(resolved, path, strlen(resolved))) unsafe = 1;
+    }
+    if (ferror(stream)) unsafe = 1;
+    fclose(stream);
+    return unsafe;
+}
+
+static int snapshot(const char *dir, const char *folder, const char *name, const char *inputs,
+                    int original, int replacement, const char *manifest, int prior) {
+    char cache[PATH_MAX], path[PATH_MAX], source[PATH_MAX], temp[PATH_MAX];
+    if (snprintf(cache, sizeof cache, "%s/%s", dir, folder) >= (int)sizeof cache ||
+        snprintf(path, sizeof path, "%s/%s", cache, name) >= (int)sizeof path ||
+        snprintf(source, sizeof source, "%s/%s", dir, manifest) >= (int)sizeof source ||
+        snprintf(temp, sizeof temp, "%s/.tmp.XXXXXX", cache) >= (int)sizeof temp) return 3;
+    if (replacement < 0) {
+        struct stat st;
+        if (lstat(cache, &st)) return errno == ENOENT ? 1 : 3;
+        if (!S_ISDIR(st.st_mode) || protected_path(dir, path, inputs)) return 2;
+        if (lstat(path, &st)) return errno == ENOENT ? 1 : 3;
+        return load(path, original);
+    }
+    if (mkdir(cache, 0700) && errno != EEXIST) return 3;
+    int lock = open(cache, O_NOFOLLOW | O_DIRECTORY | O_RDONLY);
+    if (lock < 0) return 3;
+    int code = 3;
+    if (!flock(lock, LOCK_EX | LOCK_NB) && unchanged(source, prior) &&
+        !protected_path(dir, path, inputs) && unchanged(path, original)) {
+        int fd = mkstemp(temp);
+        if (fd >= 0) {
+            int failed = lseek(replacement, 0, SEEK_SET) < 0 || copy(replacement, fd) || fsync(fd);
+            if (close(fd) || failed || rename(temp, path)) unlink(temp);
+            else code = 0;
+        }
+    }
+    close(lock);
+    return code;
+}
+
 static int replace(const char *source, int original, int formatted) {
     char path[PATH_MAX];
     const char *slash = strrchr(source, '/');
@@ -256,9 +325,10 @@ int main(int argc, char **argv) {
         if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd)
             fail("cannot initialize standard streams");
     }
-    int files[10];
-    char paths[10][32];
-    for (int i = 0; i < 10; i++) {
+    enum { buffers = 25 };
+    int files[buffers];
+    char paths[buffers][32];
+    for (int i = 0; i < buffers; i++) {
         files[i] = memfd_create("gilt", 0);
         if (files[i] < 0) fail("cannot allocate buffer");
         snprintf(paths[i], sizeof paths[i], "/proc/self/fd/%d", files[i]);
@@ -274,19 +344,20 @@ int main(int argc, char **argv) {
     if (dprintf(files[5], "%s\n", source) < 0) fail("cannot store argument");
     char count[16], status[16] = "0", state[32] = "start", bytes[32] = "0";
     snprintf(count, sizeof count, "%d", argc);
-    char **driver = calloc(argc + 17, sizeof *driver);
+    char **driver = calloc(argc + buffers + 5, sizeof *driver);
     if (!driver) fail("cannot allocate arguments");
     char *fixed[] = {"driver", state, status, count, argc > 1 ? argv[1] : "",
                      paths[5], paths[0], paths[4], argc > 3 ? argv[3] : "", paths[1], bytes,
                      paths[7], paths[9], "0", "0", paths[3]};
     memcpy(driver, fixed, sizeof fixed);
+    for (int i = 10; i < buffers; i++) driver[i+6] = paths[i];
     for (int i = 2; i < argc; i++) {
-        driver[i+14] = argv[i];
+        driver[i+buffers+4] = argv[i];
         if (dprintf(files[7], "%s\n", argv[i]) < 0) fail("cannot store arguments");
     }
     int request = memfd_create("request", MFD_CLOEXEC);
     if (request < 0) fail("cannot allocate request");
-    char selection[PATH_MAX], parent[PATH_MAX], dir[PATH_MAX];
+    char selection[PATH_MAX], parent[PATH_MAX], dir[PATH_MAX], current[PATH_MAX];
     char manifest[32], boundary[32];
     FILE *selected = NULL;
     for (;;) {
@@ -305,7 +376,7 @@ int main(int argc, char **argv) {
             if (copy(request, code && !report ? STDERR_FILENO : STDOUT_FILENO)) fail("write failed");
             return code;
         }
-        int index;
+        int index, other;
         int regular = sscanf(line, "regular %31s", state) == 1;
         if (sscanf(line, "ancestors %31s %d %31s %31s", state, &index, manifest, boundary) == 4) {
             if (index < 0 || index >= argc) fail("invalid path argument");
@@ -341,14 +412,44 @@ int main(int argc, char **argv) {
                 if (!strchr(path, '\n') || strncmp(path, dir, prefix) ||
                     (prefix > 1 && path[prefix] != '/')) fail("invalid selection");
                 path[strcspn(path, "\n")] = 0;
+                strcpy(current, path);
                 if (ftruncate(files[9], 0) || lseek(files[9], 0, SEEK_SET) < 0 ||
                     dprintf(files[9], "%s\n", path + prefix + (prefix > 1)) < 0)
                     fail("cannot store source path");
                 code = load(path, files[0]);
             }
+        } else if (sscanf(line, "separate %31s %d", state, &index) == 2) {
+            if (index < 0 || index >= buffers) fail("invalid path buffer");
+            char name[PATH_MAX], path[PATH_MAX], resolved[PATH_MAX];
+            ssize_t len = pread(files[index], name, sizeof name, 0);
+            if (len <= 1 || len >= (ssize_t)sizeof name || name[len-1] != '\n') fail("invalid path");
+            name[len-1] = 0;
+            struct stat a, b;
+            code = 2;
+            if (snprintf(path, sizeof path, "%s/%s", dir, name) < (int)sizeof path &&
+                realpath(path, resolved) && !strcmp(path, resolved) &&
+                !stat(current, &a) && !stat(path, &b) &&
+                (a.st_dev != b.st_dev || a.st_ino != b.st_ino))
+                code = load(path, files[0]);
+        } else if (!strncmp(line, "snapshot ", 9)) {
+            char folder[32], name[32];
+            if (sscanf(line, "snapshot %31s %31s %31s %d", state, folder, name, &index) != 4 ||
+                index < 0 || index >= buffers) fail("invalid snapshot request");
+            code = snapshot(dir, folder, name, paths[20], files[19], index ? files[index] : -1,
+                            manifest, files[21]);
         } else if (sscanf(line, "create %31s %d", state, &index) == 2) {
             if (index < 0 || index >= argc) fail("invalid path argument");
             code = create_tree(index ? argv[index] : ".", request, files[9]);
+        } else if (sscanf(line, "store %31s %d", state, &index) == 2) {
+            if (index < 0 || index >= buffers || ftruncate(files[index], 0) ||
+                lseek(files[index], 0, SEEK_SET) < 0 || copy(request, files[index]))
+                fail("cannot store data");
+            code = 0;
+        } else if (sscanf(line, "extend %31s %d %d", state, &index, &other) == 3) {
+            if (index < 0 || index >= buffers || other < 0 || other >= buffers || index == other ||
+                lseek(files[index], 0, SEEK_END) < 0 || lseek(files[other], 0, SEEK_SET) < 0 ||
+                copy(files[other], files[index])) fail("cannot append data");
+            code = 0;
         } else if (sscanf(line, "append %31s", state) == 1) {
             if (sscanf(line, "append %*s %d", &index) == 1) driver[14] = index ? "1" : "0";
             if (copy(request, files[6])) fail("cannot append result");
@@ -363,6 +464,10 @@ int main(int argc, char **argv) {
                 if (fstat(files[0], &st)) code = 2;
                 else snprintf(bytes, sizeof bytes, "%lld", (long long)st.st_size);
             }
+        } else if (sscanf(line, "compare %31s %d %d", state, &index, &other) == 3) {
+            if (index < 0 || index >= buffers || other < 0 || other >= buffers)
+                fail("invalid comparison");
+            code = compare(files[index], files[other]);
         } else if (sscanf(line, "compare %31s", state) == 1) {
             code = compare(files[0], files[3]);
         } else if (sscanf(line, "replace %31s", state) == 1) {
@@ -371,13 +476,16 @@ int main(int argc, char **argv) {
             int slot, offset;
             unsigned seconds;
             if (sscanf(line, "run %31s %d %u %n", state, &slot, &seconds, &offset) != 3 ||
-                slot < 1 || slot > 4) fail("invalid process request");
+                slot < 1 || slot >= buffers) fail("invalid process request");
             char *args[16] = {0};
             int i = 0;
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
                 if (i == 15) fail("too many tool arguments");
-                if (*s == '$' && s[1] >= '0' && s[1] <= '9' && !s[2])
-                    s = paths[s[1]-'0'];
+                if (*s == '$') {
+                    if (sscanf(s+1, "%d", &index) != 1 || index < 0 || index >= buffers)
+                        fail("invalid buffer");
+                    s = paths[index];
+                }
                 args[i++] = s;
             }
             if (!i) fail("missing tool name");
