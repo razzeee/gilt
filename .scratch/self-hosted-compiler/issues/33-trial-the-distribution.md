@@ -17,19 +17,12 @@ previous compiler by its original path left the default launcher, projects
 and contracts unchanged. The trial instructions and bundled command guidance
 are available locally. No trial package has been published.
 
-The [hosted run](https://github.com/razzeee/gilt/actions/runs/52497134291)
-for published revision `6f6d379d` failed. Z3 4.8.12 timed out, and the
-multicall test reported a false diagnostic.
+The [Toolchain run](https://github.com/razzeee/gilt/actions/runs/52540053542)
+passed all 35 Rust-free tests at `cf67991c`. At `4f5800e1`, the
+[package builders](../../release-distribution/issues/04-compare-independent-clean-builds.md)
+agreed on both digests, but the package check failed before transfer.
 
-At `f4f48931`, all 28 Rust-free tests passed locally with Z3 4.15.4,
-the exact version pinned in CI.
-
-In the [hosted run](https://github.com/razzeee/gilt/actions/runs/52522037250)
-at `450dded7`, all 28 bootstrap tests passed. The `check` job failed
-because the runner lacked libcurl headers.
-
-The local CI configuration now installs the headers. At `179c49ab`, all
-35 Rust-free tests passed locally with Z3 4.15.4. No hosted run has tested
-the fix. Qualification still requires separate passing hosted runs for the
-Rust-free workflow and the independent comparison, a clean GNU/Linux x86-64
-trial and authorization to publish the package.
+The exact trial revision still needs a clean GNU/Linux x86-64 installation
+and separate passing hosted jobs for the Rust-free workflow and the
+[independent comparison](../../../docs/trial-comparison.md) of both installed
+stages. Publication still requires [approval](../../release-distribution/issues/03-check-redistribution-notices.md).
