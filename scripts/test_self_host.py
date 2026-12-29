@@ -36,10 +36,14 @@ class SelfHost(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)
-        first = cls.root / "first"
         installed = cls.root / "installed"
-        run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
-        run(first / "gilt", "rebuild", installed, cwd=cls.root, check=True)
+        if "GILT_PREVIOUS_COMPILER" in os.environ:
+            compiler = Path(os.environ["GILT_PREVIOUS_COMPILER"]).resolve(strict=True)
+            run(ROOT / "bootstrap/gilt", "bootstrap", compiler, installed, cwd=cls.root, check=True)
+        else:
+            first = cls.root / "first"
+            run(ROOT / "bootstrap/gilt", "bootstrap", first, cwd=cls.root, check=True)
+            run(first / "gilt", "rebuild", installed, cwd=cls.root, check=True)
         cls.tool = installed.rename(cls.root / "second") / "gilt"
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
@@ -460,19 +464,20 @@ test exhausted { remaining(5,6)==0 }
                 env["CC"] = str(self.work / "absent") if backend == "direct" else os.environ.get("CC", "gcc")
                 previous = shutil.copytree(self.tool.parent, self.work / backend)
                 (previous / "gilt").unlink()
+                modes = {p.name: p.lstat().st_mode for p in previous.iterdir()}
                 first = self.work / f"{backend} first"
                 second = self.work / f"{backend} second"
                 for stage, dest in ((previous, first), (first, second)):
                     result = run(stage / "gilt-driver", "rebuild", dest, "--backend", backend,
-                                 cwd=self.work, env=env, check=True)
+                                 cwd=self.work, env=env, umask=0, check=True)
                     self.assertIn("passed: 16 solver checks", result.stdout)
                     self.assertFalse((dest / "gilt").exists())
+                    self.assertEqual(dest.stat().st_mode, previous.stat().st_mode, dest)
+                    self.assertEqual({p.name: p.lstat().st_mode for p in dest.iterdir()}, modes)
                     for artifact in (ROOT / "bootstrap").glob("*.in"):
                         self.assertEqual((dest / artifact.name).read_bytes(), artifact.read_bytes())
-                self.assertEqual({p.name for p in first.iterdir()}, {p.name for p in second.iterdir()})
                 for path in first.iterdir():
                     other = second / path.name
-                    self.assertEqual(path.stat().st_mode, other.lstat().st_mode, other)
                     self.assertTrue(path.read_bytes() == other.read_bytes(), other)
                 driver = previous / "gilt-driver"
                 missing = run(driver, "rebuild", self.out, cwd=self.work,

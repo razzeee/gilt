@@ -312,6 +312,29 @@ scanner rules with Z3 before publishing a new directory. The default C
 route needs GCC and GNU sed. The direct route reuses the launcher.
 These stages contain `gilt-driver` and omit the `gilt` shell script.
 
+The launcher in `303637f9` predates `rebuild`. To upgrade an installation
+from that revision, use its `compiler` executable to build one intermediate
+stage with the new launcher. The direct route needs this step too because
+it copies the launcher. With the previous installation in `old`, run:
+
+```sh
+bootstrap/gilt bootstrap old/compiler bridge
+rm bridge/gilt
+bridge/gilt-driver rebuild next-c
+bridge/gilt-driver rebuild next-direct --backend direct
+```
+
+To check both routes from the same previous compiler, run:
+
+```sh
+GILT_PREVIOUS_COMPILER="$PWD/old/compiler" \
+  python3 -m unittest scripts.test_self_host.SelfHost.test_driver_rebuild
+```
+
+The test compares each stage's permissions with the intermediate stage
+under a caller umask of `000`. It also checks the scanner tables and runs
+the relocated second generation after removing its predecessors.
+
 `gilt-driver` runs `samples`, inline `prove`, `fmt`, `init` and project
 `check` and `test` without the shell driver. `second/gilt-driver init demo` creates an
 edition 1 project. `second/gilt-driver check demo --jsonl` checks its source

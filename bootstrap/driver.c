@@ -381,7 +381,7 @@ static int stage_step(const char *root, char *line, int detail) {
     char *op = strtok(line, "|");
     char *path = strtok(NULL, "|");
     if (!op || !path) return 1;
-    if (!strcmp(op, "chmod")) return chmod(path, 0755) != 0;
+    if (!strcmp(op, "chmod")) return chmod(path, 0700) != 0;
     if (!strcmp(op, "run")) {
         char *args[20] = {0}, tool[PATH_MAX];
         int n = 0;
@@ -420,7 +420,7 @@ static int stage_step(const char *root, char *line, int detail) {
         if (snprintf(source, sizeof source, "%s/%s", root, path) >= (int)sizeof source ||
             snprintf(dest, sizeof dest, "out/%s", path) >= (int)sizeof dest) return 1;
         from = open(source, O_RDONLY);
-        to = open(dest, O_CREAT | O_EXCL | O_WRONLY, 0644);
+        to = open(dest, O_CREAT | O_EXCL | O_WRONLY, 0600);
     } else if (append && other) {
         from = open(other, O_RDONLY);
         to = open(path, O_CREAT | O_APPEND | O_WRONLY, 0600);
@@ -459,11 +459,12 @@ static int stage(const char *root, const char *dest, int request, int detail) {
     if (snprintf(tmp, sizeof tmp, "%.*s.gilt.XXXXXX", prefix, dest) >= (int)sizeof tmp) return 1;
     int cwd = open(".", O_DIRECTORY | O_RDONLY);
     if (cwd < 0) return 1;
+    mode_t mask = umask(0077);
     int rc = 1;
     if (mkdtemp(tmp)) {
         if (!chdir(tmp)) {
             FILE *steps = fdopen(dup(request), "r");
-            if (steps && !mkdir("out", 0755)) {
+            if (steps && !mkdir("out", 0700)) {
                 char line[512];
                 while (fgets(line, sizeof line, steps)) {
                     if (!strchr(line, '\n')) break;
@@ -482,6 +483,7 @@ static int stage(const char *root, const char *dest, int request, int detail) {
         }
         nftw(tmp, remove_entry, 8, FTW_DEPTH | FTW_PHYS);
     }
+    umask(mask);
     close(cwd);
     return rc;
 }
