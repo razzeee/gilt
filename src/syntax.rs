@@ -1354,7 +1354,9 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let hint = info.alias.map(|span| {
         Diagnostic::new(
             "format-type",
-            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, `u32` for `uint32`, `u64` for `uint64`, and `i8` for `int8`",
+            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, \
+             `u32` for `uint32`, `u64` for `uint64`, `i8` for `int8`, \
+             `i16` for `int16`, `i32` for `int32`, and `i64` for `int64`",
             span.start,
             span.end,
         )

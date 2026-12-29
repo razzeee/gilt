@@ -797,21 +797,25 @@ fn signed_ranges_require_proof_for_wide_inputs_and_replay_both_endpoints() {
         );
         fs::write(&file, &source).unwrap();
         run(dir, "samples src/main.gilt", 0);
-        let report = json(dir, "exhaustive", 3);
-        assert_stream(dir, "exhaustive", 3, &report);
-        assert_eq!(report["status"], "incomplete");
-        assert!(
-            report["results"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["phase"] == "exhaustive"
-                    && r.get("total_inputs") == Some(&total)
-                    && r["admitted_inputs"] == 0),
-            "{report}"
-        );
         for mode in ["", "--modular"] {
             run(dir, &format!("prove src/main.gilt {mode} --json"), 0);
+        }
+        for requires in ["", "requires x == 0;"] {
+            let input = format!("fn read(x: int{bits}) -> i{bits} {requires} {{ x }}");
+            fs::write(&file, input).unwrap();
+            let report = json(dir, "exhaustive", 3);
+            assert_stream(dir, "exhaustive", 3, &report);
+            assert_eq!(report["status"], "incomplete");
+            assert!(
+                report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["phase"] == "exhaustive"
+                        && r.get("total_inputs") == Some(&total)
+                        && r["admitted_inputs"] == 0),
+                "{report}"
+            );
         }
         for (endpoint, expr) in [(min, "-x"), (max, "x + 1")] {
             let faulty = format!("fn fail(x: i{bits}) -> int{bits} {{ {expr} }}");
@@ -1154,6 +1158,25 @@ test uint64 {boolean(convert(Some(byte(2)))<3)}";
             let start = error["start"].as_u64().unwrap() as usize;
             let end = error["end"].as_u64().unwrap() as usize;
             assert_eq!(&bad[start..end], if ty == "Byte" { ty } else { "boolean" });
+        }
+    }
+}
+
+#[test]
+fn fmt_check_explains_wide_signed_aliases_in_files_and_projects() {
+    let d = project();
+    let dir = d.path();
+    let file = dir.join("src/main.gilt");
+    for bits in [16, 32, 64] {
+        let source = format!("fn read(x: int{bits}) -> i{bits}\n{{\n    x\n}}\n");
+        fs::write(&file, &source).unwrap();
+        for args in ["fmt src/main.gilt --check", "fmt --check"] {
+            let gate = run(dir, args, 1);
+            assert!(
+                gate.contains(&format!("`i{bits}` for `int{bits}`")),
+                "{gate}"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), source);
         }
     }
 }
