@@ -4,7 +4,17 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from check_linux_offline import BUILDS, check
+from check_linux_offline import BUILDS, LIBC, check
+
+
+MISSING_STARTUP = """targets: native
+gilt: native llvm: clang failed: warning: overriding the module target triple with x86_64-pc-linux-gnu [-Woverride-module]
+1 warning generated.
+/usr/bin/ld: cannot find Scrt1.o: No such file or directory
+/usr/bin/ld: cannot find crti.o: No such file or directory
+/usr/bin/ld: cannot find libgcc_s.so.1: No such file or directory
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
+"""
 
 
 def before_build(*, first=True):
@@ -21,9 +31,7 @@ def before_build(*, first=True):
 
 
 class OfflineCheck(unittest.TestCase):
-    def check_without_ld(self, reason, *, leave_output=False):
-        error = (f"gilt: native clang: error: unable to execute command: {reason}\n"
-                 "clang: error: linker command failed with exit code 1")
+    def check_llvm_failure(self, missing, error, *, leave_output=False):
         failure = CompletedProcess([], 2, "", error)
         responses = iter(before_build() + [failure] + before_build(first=False) + [failure])
 
@@ -38,7 +46,41 @@ class OfflineCheck(unittest.TestCase):
                 patch("subprocess.run", side_effect=run):
             work = Path(temp)
             root = work / "gilt-0.1.0-x86_64-unknown-linux-gnu"
-            return check(root, work, "ld")
+            return check(root, work, missing)
+
+    def check_without_ld(self, reason, *, leave_output=False):
+        error = (f"gilt: native clang: error: unable to execute command: {reason}\n"
+                 "clang: error: linker command failed with exit code 1")
+        return self.check_llvm_failure("ld", error, leave_output=leave_output)
+
+    def test_clang_missing_libc_startup_objects(self):
+        self.assertEqual(self.check_llvm_failure(LIBC, MISSING_STARTUP),
+                         "without libc development files")
+
+    def test_clang_missing_libc_library(self):
+        error = """gilt: native llvm: clang failed:
+ld: cannot find crti.o: No such file or directory
+ld: cannot find -lc: No such file or directory
+clang: error: linker command failed with exit code 1
+"""
+        self.assertEqual(self.check_llvm_failure(LIBC, error), "without libc development files")
+
+    def test_clang_incomplete_libc_diagnosis(self):
+        for original, replacement in [
+            ("Scrt1.o", "crtbeginS.o"),
+            ("crti.o", "crtendS.o"),
+            ("Scrt1.o", "Scrt1.o.bak"),
+            ("crti.o", "other_crti.o"),
+            ("Scrt1.o", "-lcrypt"),
+            ("cannot find Scrt1.o", "cannot open Scrt1.o"),
+            ("linker command failed", "assembler command failed"),
+        ]:
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(SystemExit, "expected exit"):
+                self.check_llvm_failure(LIBC, MISSING_STARTUP.replace(original, replacement))
+
+    def test_clang_missing_libc_must_leave_no_output(self):
+        with self.assertRaisesRegex(SystemExit, "Failed build left without libc development files/llvm-gilt"):
+            self.check_llvm_failure(LIBC, MISSING_STARTUP, leave_output=True)
 
     def test_clang_missing_linker(self):
         for reason in ('Executable "ld" doesn\'t exist!',
