@@ -38,9 +38,31 @@ superseded expectation. Superseded rows point to their replacements.
 Every active row starts untested on both stages. Exit 0 means the saved
 expectations match. It provides no comparison result or maintainer approval.
 
-For web integer checks, build `scripts/release_integers.gilt` against
-trusted contracts and run `node scripts/release_integers.mjs OUT/program.mjs`.
-The caller expects `Number` through 32 bits and `BigInt` at 64 bits.
+### Compare web integers
+
+Run both web builds with Node on `PATH`:
+
+```sh
+python3 scripts/release_web.py --c "$C_STAGE/gilt-driver" \
+  --direct "$DIRECT_STAGE/gilt-driver" > release-web.json
+```
+
+Exit 0 requires both stages to build `scripts/release_integers.gilt` with
+`--target web` and with `--target web --emit module` against fixed JSON
+contracts. The check compares each manifest with the inputs, stage and
+module. The Node caller checks all eight signed and unsigned identities,
+including invalid inputs. It expects `Number` through 32 bits and `BigInt`
+at 64 bits.
+
+The relocated compiler currently rejects signed integers and `u32` at the
+first `i8` declaration. The report keeps the build diagnostics and marks
+the caller as skipped. A separate `diagnostic` build runs the caller with
+`--subset` for `u8`, `u16` and `u64`. That result cannot satisfy either
+inventory row. The runner must record which backend built each stage.
+The decision remains NO SWITCH.
+
+### Compare the combined byte build
+
 For the combined native and web byte identity build, use
 `node scripts/release_integers.mjs --byte OUT/program.mjs`. Keep the
 pinned caller and its results separate.
