@@ -326,6 +326,67 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
+Restore the finite guard. With the installed stage, keep a reviewed copy
+before editing the body:
+
+```sh
+cp threshold.gilt reviewed.gilt
+gilt prove threshold.gilt --baseline reviewed.gilt
+gilt build threshold.gilt --baseline reviewed.gilt --target native --backend c --out sensor
+printf '0 1266679808\n0 1266679809\n0 2139095040\n' | sensor/program
+```
+
+The native program reads a function number and the unsigned decimal
+encoding of the binary32 bits. These records select function zero with
+the threshold, its next larger neighbor and positive infinity. The program
+prints `0`, `1` and `0` on separate lines. The installed stage supports
+`is_finite`, `+` and `>` with whole decimal literals through `16777216.0`
+for this policy. Use the same `reviewed.gilt` to check a changed body.
+
+With the production compiler, review the contract before building:
+
+```sh
+gilt baseline threshold.gilt --out threshold.json
+gilt build threshold.gilt --baseline threshold.json --backend c --out app
+printf '%s\n' '0 {"type":"f32","bits":"0x4b800000"}' \
+  '0 {"type":"f32","bits":"0x4b800001"}' | app/program
+```
+
+Function `0` returns `0` at the threshold and `1` at the next larger
+binary32 value. The native runner uses compact JSON for floating-point
+arguments and results. Write eight lowercase hex digits for `f32` and
+sixteen for `f64`. This preserves negative zero and both infinities.
+Compare NaNs by classification.
+
+Build the Wasm module with the same baseline. The Node host checks the
+threshold and the next larger binary32 value. Positive infinity fails
+the finite guard.
+
+```sh
+gilt build threshold.gilt --baseline threshold.json --target wasm --out out
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+const { instance } = await WebAssembly.instantiate(readFileSync('out/program.wasm'));
+const { crosses } = instance.exports;
+console.log(crosses(16777216), crosses(16777218), crosses(Infinity));
+JS
+```
+
+The host prints `0 1 0`. Wasm uses `f32` and `f64` for readings and
+returns an `i32` for a boolean decision.
+
+Build the same policy for JavaScript with the reviewed contract:
+
+```sh
+gilt build threshold.gilt --baseline threshold.json --target web --out browser
+node --input-type=module -e 'import {crosses} from "./browser/program.mjs"; console.log(crosses(16777216), crosses(16777218))'
+```
+
+The module prints `false true`. JavaScript callers pass `Number` values
+for both precisions. Use `Math.fround` before passing an `f32` reading
+that needs rounding. The module rejects an inexact `f32` argument and
+checks the host's rounding behavior when imported.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:
@@ -657,8 +718,15 @@ solver could not decide. Neither result proves the contract.
 Use definition, references and hover for functions, parameters and match
 bindings. In `fn size(byte: uint8) -> u8 { byte }`, hover over `uint8` to
 see `u8` and its range of 0 through 255. Go to definition on the final
-`byte` to find the parameter. Editors with semantic highlighting can
-distinguish scalar types from identifiers with the same spelling.
+`byte` to find the parameter.
+
+Try `fn echo(float64: float64) -> float64 { float64 }` in a `.gilt` or
+`.proof` file. Hover over the type after the colon to see `float64: f64`
+and IEEE 754 binary64. `gilt fmt` shortens both type annotations to `f64`
+and keeps the parameter name. Replace all four occurrences with `string`.
+Hover now describes immutable Unicode text. Editors with semantic
+highlighting mark only the two type annotations. Go to definition on
+the last `string` to find the first one.
 
 In a `program`, you can inspect locals, arrays and byte slices.
 Hover distinguishes a buffer owner from a borrow. The editor proof request
@@ -880,6 +948,13 @@ The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+Set your editor's language server command to `second/gilt lsp` with
+an absolute path to the executable. Open a buffer with
+`fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server
+reports the missing expression and clears the diagnostic on the next
+full-document update. It checks syntax and types for single-file pure
+functions. Use the Cargo compiler for `gilt/verify`.
+
 On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
 lengths above 255. The guard keeps the conversion within the byte range.
 
@@ -1010,6 +1085,23 @@ per line with the indices of all changed files. Read one reply after each
 line. A changed or unavailable signature triggers a check of direct
 callers. Each reply includes all current errors. Restart the command if
 you change the manifest.
+
+To preview a body edit with the installed compiler, keep a reviewed
+baseline for the edited file. For the `id` example above, save its original
+contract before trying a different body:
+
+```sh
+second/gilt baseline demo/id.gilt --out demo/id.json
+sha=$(sha256sum demo/id.gilt | cut -d' ' -f1)
+second/gilt-driver preview demo/id.gilt --function id --baseline demo/id.json \
+  --expect "$sha" --workspace demo/modules.json --body 'x + 1' --json
+```
+
+`affected_modules` lists `id.gilt` and its importer `main.gilt`. Each
+`--body` replaces the original expression in memory. The `workspace` result
+covers all modules, including unrelated ones. `proof-pending` means the
+candidate passed static checks. It says nothing about overflow at `x = 255`.
+The installed preview does not accept `--prove`.
 
 Run named tests without Node or Z3:
 
@@ -3205,7 +3297,7 @@ cmp bootstrap/compiler.in compiler.c
 
 `cmp` exits with status 0 when the new compiler translates its own source
 to the exact bytes of the reviewed C seed. This checks one translation.
-The standalone command retains runtime checks and skips source proofs.
+This build retains runtime checks and skips source proofs.
 To use the installed driver without the shell, try the same program with
 both backends:
 
@@ -3221,7 +3313,25 @@ Both print `42`. Passing `2` instead exits with status 2 because the array
 has only two elements. Each output directory contains a `build.json` file.
 The artifact records `runtime_checks` as `enabled`. The driver neither runs
 the program nor proves its source, so `execution` and `source_proof.status`
-are `not-run`. The installed driver rejects `--verify`.
+are `not-run`.
+
+With Z3 installed, check a repair against a separate reviewed source:
+
+```sh
+printf '%s\n' 'program { let x = arg(1); if x < 10 { x = x; assert(x > 0); } print(x); }' > reviewed.gilt
+printf '%s\n' 'program { let x = arg(1); if x < 10 { x = x + 1; assert(x > 0); } print(x); }' > repaired.gilt
+stage/gilt-driver runtime repaired.gilt --verify --baseline reviewed.gilt --out checked
+checked/program 0
+```
+
+The program prints `1`. For every valid u64 argument, the guard makes
+the addition safe and the assertion holds whenever the branch runs.
+The driver pins the guard, declarations, assertions and output expressions.
+Only assignment values without `arg` calls may change. The proof does
+not require the output to stay the same. Omit `--out checked` to print
+the proof report without building. Both backends retain runtime checks,
+so `checked/program bad` exits with status 2. The installed stage rejects
+verification of loops, arrays, file input and string arguments.
 
 The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
 The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,

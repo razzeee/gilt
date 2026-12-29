@@ -6,7 +6,7 @@
 
 **Blocked by:** 32: Prove and review double-precision readings
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent Wasm host observes correct threshold decisions on adjacent representable inputs at both precisions.
-- [ ] Check finite bits, signed zeros and infinity signs. Compare NaNs by classification.
+- [x] An independent Wasm host observes correct threshold decisions on adjacent representable inputs at both precisions.
+- [x] Check finite bits, signed zeros and infinity signs. Compare NaNs by classification.

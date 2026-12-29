@@ -1,7 +1,9 @@
 program {
-    if arg_is(1,"compact") {
+    let stage = arg_is(1,"compact-stage");
+    if stage || arg_is(1,"compact") {
         let space = 0;
         let size = 0;
+        let separated = 0;
         lines(2) {
             let i = 0;
             let quoted = 0;
@@ -13,8 +15,9 @@ program {
                     if quoted == 0 && (c == 9 || c == 12 || c == 13 || c == 32) {
                         space = 1;
                     } else {
-                        if space && size && c != 123 && c != 125 { emit(32); size = size+1; }
+                        if space && size && separated == 0 && c != 123 && c != 125 { emit(32); size = size+1; }
                         space = 0;
+                        separated = stage && (c == 59 || c == 44 || c == 123 || c == 125);
                         if c == 34 { quoted = quoted == 0; }
                         emit(c);
                         size = size+1;
@@ -266,32 +269,6 @@ program {
             row = row+1;
         }
         assert(row == count && row%2 == 0);
-    }
-    if arg_is(1,"workspace") {
-        let index = 0;
-        let failed = 0;
-        emit(123); emit(34); write("errors"); emit(34); write(":{");
-        lines(2) {
-            if length {
-                if failed { emit(44); }
-                failed = 1;
-                emit(34); write(index); emit(34); emit(58); emit(34);
-                let i = 0;
-                while i < length {
-                    let c = byte(i);
-                    if c == 34 || c == 92 { emit(92); }
-                    assert(c >= 32);
-                    emit(c);
-                    i = i+1;
-                }
-                emit(34);
-            }
-            index = index+1;
-        }
-        write("},"); emit(34); write("checked"); emit(34); emit(58); write(arg(3));
-        emit(44); emit(34); write("typechecked"); emit(34); emit(58);
-        if failed { write("false"); } else { write("true"); }
-        emit(44); emit(34); write("proved"); emit(34); print(":false}");
     }
     let inputs = arg_is(1,"inputs");
     if arg_is(1,"failures") || inputs {
@@ -596,7 +573,7 @@ program {
         }
     }
     let issue = arg_is(1,"issue");
-    let workspace_error = arg_is(1,"workspace-error");
+    let workspace_error = arg_is(1,"workspace-diagnostic");
     let context = arg_is(1,"context");
     if arg_is(1,"diagnostic") || context || issue || workspace_error {
         let start = 0;
@@ -682,8 +659,16 @@ program {
             }
         } else {
             if workspace_error {
-                if arg_is(4,"unknown function") {
-                    write("unknown function `");
+                let variable = arg_is(4,"unknown name");
+                let unknown = variable || arg_is(4,"unknown function");
+                if unknown { write("n"); }
+                else { if arg_is(4,"scan") || arg_is(4,"invalid expression") || arg_is(4,"invalid declaration") ||
+                        arg_is(4,"expected expression") {
+                    write("x");
+                } else { write("-"); } }
+                write(start); emit(32); write(end); emit(32);
+                if unknown {
+                    if variable { write("unknown variable `"); } else { write("unknown function `"); }
                     i = 0;
                     while i < count { emit(name[i]); i = i+1; }
                     print("`");

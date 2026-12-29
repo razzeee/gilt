@@ -6,8 +6,8 @@
 
 **Blocked by:** 05: Run samples from gilt
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Initialize over the public protocol without the Rust compiler. Open a file and receive diagnostics for incomplete input.
-- [ ] Repair the document and verify stale diagnostics disappear. Compare the result with a fresh session.
-- [ ] Exercise fragmented messages and shutdown without losing replies or leaving child processes.
+- [x] Initialize over the public protocol without the Rust compiler. Open a file and receive diagnostics for incomplete input.
+- [x] Repair the document and verify stale diagnostics disappear. Compare the result with a fresh session.
+- [x] Exercise fragmented messages and shutdown without losing replies or leaving child processes.

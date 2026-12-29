@@ -4,7 +4,16 @@ use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
 pub(super) fn validate(p: &Program) -> Result<(), String> {
-    p.reject_floats("Wasm export").map_err(|d| d.message)?;
+    if let Some(expr) = gilt::engine::float_conversion(p)
+        && let super::Kind::Convert(to, _, input) = &expr.kind
+    {
+        return Err(format!(
+            "Wasm export does not support conversion from `{}` to `{to}` at bytes {}..{}",
+            input.ty.unwrap(),
+            expr.start,
+            expr.end
+        ));
+    }
     if p.first_string.is_some() {
         for f in &p.functions {
             if matches!(f.name.as_str(), "memory" | "gilt_release") {

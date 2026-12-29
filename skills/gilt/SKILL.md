@@ -133,7 +133,7 @@ and `scope` IDs in `verification.results` for `src/main.gilt` and `project`.
 Use `project_inputs` to check the digests of the manifest, contract map,
 trusted examples and all verified sources.
 Project builds also accept `--trusted-ref REF`.
-Use the Cargo build for other project commands and `runtime --verify`.
+Use the Cargo build for other project commands and loop proofs.
 
 Use `second/gilt prove examples/broken.proof --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
@@ -283,6 +283,44 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Check packet lengths and temperature adjustments
+
+Save this as `packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> Option<u8>
+    ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+{
+    if (length <= 255) { Some(convert<u8>(length)) } else { None }
+}
+```
+
+Run `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`. All 65,536
+lengths are valid inputs. The result changes from `Some(255)` at 255 to
+`None` at 256. Calling `convert<u8>` without the guard fails at 256.
+
+Save this as `adjust.gilt`:
+
+```gilt
+fn adjust(reading: i8, delta: i8) -> i8
+    requires reading + delta >= -128 && reading + delta <= 127;
+    ensures result == reading + delta;
+{
+    reading + delta
+}
+```
+
+Run `gilt exhaustive adjust.gilt` and `gilt prove adjust.gilt`. The
+precondition admits 49,152 of 65,536 pairs. Adding 1 to -128 gives -127.
+The guard excludes -128 plus -1. The contract can compute -129, but
+the body must stay within the signed byte range.
+
+In `.gilt` and `.proof` files, `gilt fmt` shortens `uint16`, `int8`,
+`float32` and `float64` to `u16`, `i8`, `f32` and `f64` when those
+names are free in the type scope. It keeps identifiers and `string`
+unchanged. Hover over the type to see its range, precision or text
+representation. Use `gilt fmt FILE --check` to check without writing.
+
 ## Convert a reading
 
 Run `gilt samples reading.gilt`:
@@ -312,7 +350,9 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 Each operation rounds to binary64 with ties to even. Keep both operands
 at the same precision. Use `gilt prove` to check a contract over all
 binary64 inputs. A failure reports the input bits as 16 hexadecimal
-digits. Exports do not support `f64`.
+digits. The native C runner accepts `{"type":"f64","bits":"0x4340000000000000"}`
+for `9007199254740992.0`. The C shared library uses `double`.
+JavaScript exports use `Number` for `f64`.
 
 ## Check a single-precision reading
 
@@ -332,8 +372,25 @@ Division by zero can produce infinity or NaN. Guard comparisons with
 Use `gilt prove` for the full input domain. It checks binary32 rounding in
 bodies and contracts. Read the `type` and `bits` fields of a counterexample
 to distinguish the two signs of zero. Compare NaNs by classification.
-Full-domain enumeration, exports and the standalone compiler do not
-support `f32`.
+Full-domain enumeration does not support `f32`.
+
+The production compiler's native C runner accepts `{"type":"f32","bits":"0x80000000"}`
+for negative zero. Use compact JSON with eight lowercase hex digits for `f32`
+and sixteen for `f64`, including infinities and NaNs. The C shared library
+uses `float` for `f32`.
+
+The installed stage can prove and build `tests/fixtures/threshold.gilt`.
+Use an `f32` parameter, a Boolean result, `is_finite`, `+` and `>`.
+Use whole decimal literals such as `1.0` up to `16777216.0`. Build with
+`--target native --backend c`. Pass each reading as its unsigned decimal
+bit pattern. The record `0 1266679808` calls function zero at the threshold
+and returns `0`. For tail recursion, use an unsigned integer parameter
+in `decreases`. An `f32` reading cannot be the measure.
+
+For `gilt build --target web`, pass exact binary32 numbers. Round external
+readings with `Math.fround` first. The module checks host rounding on import
+and rounds after each operation. Use `type` and hexadecimal `bits` for JSON
+to preserve negative zero and nonfinite values.
 
 ## Run a named record example
 
@@ -792,6 +849,11 @@ and exit 0.
 
 ## Verify an open document
 
+The standalone stage supports `second/gilt lsp` for syntax and type
+diagnostics on single-file pure functions. Send the full text with an
+increasing version on each edit. Use the Cargo compiler for the other
+editor commands below.
+
 Start `gilt lsp` over stdio for `.gilt` and `.proof`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
 is UTF-16. Use definition and references for parameters, match bindings,
@@ -1110,9 +1172,13 @@ For the bootstrap language, run `second/gilt-driver runtime bootstrap/compiler.g
 --backend c --out compiler` or choose `--backend direct` on Linux x86-64.
 Run `compiler/program bootstrap/compiler.gilt c` to print the C translation.
 Both backends support fixed u64 arrays, file input and raw byte output.
-The installed driver rejects `bytes` buffers and `--verify`. In `build.json`,
-`runtime_checks: enabled` describes the executable. `source_proof.status`
-and `execution` stay `not-run`.
+With Z3, run `second/gilt-driver runtime main.gilt --verify --baseline reviewed.gilt`
+to check scalar assignments, arithmetic and assertions through `if` and `else`.
+Use literal positive argument positions. The proof assumes valid u64 arguments.
+Append `--out app` to build after verification. Both backends keep runtime
+checks. In `app/build.json`, look for `source_proof.status` set to `passed`
+and the reviewed file's `baseline_sha256`. `execution` stays `not-run`.
+Without `--verify`, `source_proof.status` also stays `not-run`.
 Standalone pure builds and direct runtime builds accept more than 64 KiB
 of token text. Reviewed JSON can also exceed 64 KiB. Token and expression
 tables grow on demand. Set `GILT_TOKEN_BYTES` to cap pure and runtime token
@@ -1227,6 +1293,13 @@ first `verified` candidate. It keeps up to 16 failed inputs for this command.
 full proof against the baseline and passing tests can verify a candidate.
 Apply the selected body, check its `candidate_sha256` and rerun `gilt prove`.
 
+The standalone `gilt-driver preview` supports static checks only. Add
+`--workspace modules.json` to check imports. Use the reviewed JSON baseline
+for the edited file. `affected_modules` lists the file and its direct and
+transitive importers. Each attempt reports a fresh `workspace` check and
+leaves the files untouched. An invalid attempt sets exit 1 even when a
+later body passes.
+
 ## Choose the check
 
 For dynamic storage in the Cargo compiler's ordinary native runtime, declare
@@ -1253,7 +1326,8 @@ conditional slices of fixed and growable buffers. Use fixed `bytes` for
 `truncate`. Direct builds require literal argument positions in slice
 bounds and conditions, including through `let` bindings. Use C for `arg(i)`
 in those expressions. The installed standalone runtime accepts fixed `u64` arrays
-on both backends. It rejects `bytes`, `slice`, `budget` and `--verify`.
+on both backends. It rejects `bytes`, `slice` and `budget`. Its `--verify`
+mode excludes arrays, loops, file input and string arguments.
 These limits apply to both `.gilt` and `.proof`.
 
 For an ordered list, run `gilt runtime examples/inventory-list.gilt
@@ -1600,6 +1674,9 @@ Runtime checks remain.
   Before calling, check arity, `Number.isInteger` or `typeof x === "bigint"`
   respectively, and the declared range. Read signed results directly.
   Use `result >>> 0` for `u32` and `BigInt.asUintN(64, result)` for `u64`.
+  For `f32` and `f64`, pass a JavaScript `Number`. Wasm rounds each
+  operation at the declared precision. Compare signed zeros with `Object.is`
+  and test NaNs with `Number.isNaN`.
 - `gilt build FILE --baseline TRUSTED.json --target native --target web --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a

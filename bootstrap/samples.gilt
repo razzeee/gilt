@@ -476,6 +476,49 @@ program {
                     tag[n] = 0;
                     let copy = 0;
                     if code == 256 || code == 257 { value[n] = id; }
+                    if code == 266 { value[n] = value[a]%2147483648 < 2139095040; }
+                    if code == 267 || code == 268 {
+                        let sign = 2147483648;
+                        let infinity = 2139095040;
+                        let unit = 8388608;
+                        let x = value[a]%sign;
+                        let y = value[b]%sign;
+                        let sx = value[a]/sign;
+                        let sy = value[b]/sign;
+                        if code == 268 {
+                            value[n] = x <= infinity && y <= infinity && (x || y) &&
+                                (sx < sy || (sx == sy && ((sx && x < y) || (sx == 0 && x > y))));
+                        } else {
+                            if x < y {
+                                let swap = x; x = y; y = swap;
+                                swap = sx; sx = sy; sy = swap;
+                            }
+                            if x >= infinity {
+                                value[n] = sx*sign+x;
+                                if y == infinity && sx != sy { value[n] = 2143289344; }
+                            } else {
+                                let e = x/unit;
+                                let exponent = y/unit;
+                                x = (x%unit+(e > 0)*unit)*8;
+                                y = (y%unit+(exponent > 0)*unit)*8;
+                                if e == 0 { e = 1; }
+                                if exponent == 0 { exponent = 1; }
+                                while exponent < e && y > 1 {
+                                    y = y/2+(y%4 == 1);
+                                    exponent = exponent+1;
+                                }
+                                if sx == sy { x = x+y; } else {
+                                    x = x-y;
+                                    if x == 0 { sx = 0; }
+                                }
+                                if x >= unit*16 { x = x/2+(x%4 == 1); e = e+1; }
+                                while e > 1 && x < unit*8 { x = x*2; e = e-1; }
+                                x = x/8+(x%8 > 4 || x%16 == 12);
+                                if e >= 255 { value[n] = sx*sign+infinity; }
+                                else { value[n] = sx*sign+(e-1)*unit+x; }
+                            }
+                        }
+                    }
                     if code == 258 { value[n] = text_length[value[a]]; }
                     if code == 259 {
                         let s = value[a];
