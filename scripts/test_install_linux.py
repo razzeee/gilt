@@ -201,6 +201,17 @@ EOF
 chmod +x "$2/gilt-driver"
 """
 
+    def trial_options(self, **changes):
+        manifest = Path(f"{self.archive}.json").read_bytes()
+        receipt = self.root / "stages.json"
+        record = dict(host=self.host, revision="a" * 40,
+                      archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                      manifest_sha256=hashlib.sha256(manifest).hexdigest(),
+                      stages=dict(c=dict(backend="c", installation_sha256="c" * 64)))
+        receipt.write_text(json.dumps(record | changes))
+        return ("--trial", "--receipt", receipt, "--receipt-sha256",
+                hashlib.sha256(receipt.read_bytes()).hexdigest())
+
     def run_trial(self, seed, guidance=b"reviewed guidance\n", *, clean=False, substitute=False,
                   rollback_only=False):
         skill = self.root / "SKILL.md"
@@ -221,7 +232,7 @@ case "$1" in
     *) exit 1 ;;
 esac
 """)
-        options = ("--trial", "--run", "native", "--skills", skill)
+        options = (*self.trial_options(), "--run", "native", "--skills", skill)
         if rollback_only:
             self.assertFalse(clean)
             self.host_script()
@@ -244,7 +255,7 @@ with patch.object(release_hosts, "check_source_edit"):
         self.assertEqual(run["targets"], "skipped")
         evidence = self.root / "trial.json"
         evidence.write_text(result.stdout)
-        result = self.hosts("--trial", evidence)
+        result = self.hosts(*self.trial_options(), evidence)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [])
 
@@ -381,6 +392,15 @@ EOF
         self.assertEqual(run["rebuild"], "failed", result.stderr)
         self.assertIn("duplicate stage tools", result.stderr)
 
+    def test_trial_rejects_distinct_counterfeit_tools(self):
+        seed = self.stage_seed().replace(b'cp "$2/gilt-driver" "$2/$tool"',
+                                         b'cp /bin/true "$2/$tool"; echo "$tool" >> "$2/$tool"')
+        result = self.run_trial(seed, clean=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["rebuild"], "failed", result.stderr)
+        self.assertIn("trusted C stage", result.stderr)
+
     def test_trial_rejects_changed_binary_with_stale_help(self):
         seed = self.stage_seed().replace(b'exec "${0%/*}/driver"', b"echo 'gilt samples SOURCE'")
         result = self.run_trial(seed)
@@ -428,25 +448,29 @@ EOF
 
     def test_trial_matrix_requires_separate_clean_native_results(self):
         self.package()
+        options = self.trial_options()
         evidence = self.root / "trial.json"
         manifest = self.archive.with_suffix(".gz.json")
         signed = dict(host=self.host, revision="a" * 40, date="2026-01-21", mode="native",
                       clean=True, archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
                       manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest())
         production = dict(signed, install="passed", offline="passed", bootstrap="passed")
-        passed = dict(signed, kind="trial", previous="passed", trial="passed", targets="passed",
+        passed = dict(signed, kind="trial", installation_sha256="c" * 64,
+                      previous="passed", trial="passed", targets="passed",
                       sample="passed", skills="passed", rebuild="passed", rollback="passed")
         records = [dict(passed, **change) for change in (
             dict(mode="translated"), dict(mode="emulated"), dict(clean=False),
             dict(revision="b" * 40), dict(archive_sha256="0" * 64),
             dict(manifest_sha256="0" * 64), dict(rollback="failed"),
+            dict(installation_sha256="d" * 64),
         )]
+        records.append({k: v for k, v in passed.items() if k != "installation_sha256"})
         evidence.write_text(json.dumps(records))
-        result = self.hosts("--trial", evidence)
+        result = self.hosts(*options, evidence)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [])
         evidence.write_text(json.dumps(records + [passed]))
-        result = self.hosts("--trial", evidence)
+        result = self.hosts(*options, evidence)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["qualified_hosts"], [self.host])
         self.assertEqual(self.hosts(evidence).returncode, 2)
@@ -455,15 +479,30 @@ EOF
                       '"nested":[-1e999]'):
             with self.subTest(field=field):
                 evidence.write_text(json.dumps([passed]).replace("{", "{" + field + ",", 1))
-                result = self.hosts("--trial", evidence)
+                result = self.hosts(*options, evidence)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(result.stdout, "")
         for invalid in (production, dict(passed, sample="failed"), dict(passed, kind="production")):
             evidence.write_text(json.dumps([passed, invalid]))
-            self.assertEqual(self.hosts("--trial", evidence).returncode, 2)
+            self.assertEqual(self.hosts(*options, evidence).returncode, 2)
         evidence.write_text(json.dumps([passed]))
         self.signers.write_text("")
-        self.assertIn("signature verification failed", self.hosts("--trial", evidence).stderr)
+        self.assertIn("signature verification failed", self.hosts(*options, evidence).stderr)
+
+    def test_trial_requires_authenticated_candidate_and_c_route(self):
+        self.package()
+        evidence = self.root / "trial.json"
+        evidence.write_text("[]")
+        options = self.trial_options()
+        self.assertEqual(self.hosts("--trial", evidence).returncode, 2)
+        (self.root / "stages.json").write_text("{}")
+        self.assertIn("receipt SHA-256 mismatch", self.hosts(*options, evidence).stderr)
+        for change in (dict(host="other-linux-gnu"), dict(revision="b" * 40),
+                       dict(archive_sha256="a" * 64), dict(manifest_sha256="a" * 64),
+                       dict(stages=dict(c=dict(backend="direct", installation_sha256="c" * 64)))):
+            with self.subTest(change=change):
+                result = self.hosts(*self.trial_options(**change), evidence)
+                self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_only_clean_native_evidence_for_this_archive_qualifies(self):
         self.package()
@@ -530,7 +569,7 @@ EOF
                 self.assertEqual(result.stdout, "")
 
     def host_script(self):
-        for name in ("release_hosts.py", "verify_linux.py", "linux_manifest.py"):
+        for name in ("release_hosts.py", "verify_linux.py", "linux_manifest.py", "trial_stages.py"):
             (self.root / name).write_bytes(Path(__file__).with_name(name).read_bytes())
         return self.root / "release_hosts.py"
 

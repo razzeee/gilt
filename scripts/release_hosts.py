@@ -1,5 +1,6 @@
 import argparse
 from datetime import date
+import hashlib
 import json
 import math
 import os
@@ -25,7 +26,7 @@ STAGE_TOOLS = set("""
 """.split())
 
 
-def read_evidence(parser, path):
+def read_evidence(parser, path, expected_digest=None):
     def unique_fields(pairs):
         record = {}
         for key, value in pairs:
@@ -44,7 +45,10 @@ def read_evidence(parser, path):
         return number
 
     try:
-        return json.loads(path.read_bytes(), object_pairs_hook=unique_fields,
+        raw = path.read_bytes()
+        if expected_digest is not None and hashlib.sha256(raw).hexdigest() != expected_digest:
+            parser.error("stage receipt SHA-256 mismatch")
+        return json.loads(raw, object_pairs_hook=unique_fields,
                           parse_constant=invalid_number, parse_float=finite_float)
     except ValueError as error:
         parser.error(f"evidence: {error}")
@@ -126,7 +130,10 @@ def stage_files(stage):
     return files
 
 
-def check_source_edit(stage, original, cwd, env):
+def check_source_edit(stage, original, cwd, env, expected_digest):
+    from trial_stages import installation_digest
+
+    rebuilt_digest = installation_digest(stage)
     source = stage / "driver.gilt"
     text = source.read_bytes()
     line = b"gilt samples SOURCE"
@@ -155,6 +162,8 @@ def check_source_edit(stage, original, cwd, env):
     for inventory in (original, files):
         if len({inventory[name] for name in STAGE_TOOLS}) != len(STAGE_TOOLS):
             raise ValueError("duplicate stage tools in rebuild")
+    if rebuilt_digest != expected_digest:
+        raise ValueError("rebuild differs from trusted C stage")
 
 
 def check_trial(run, archive, verify, work, prefix, env, guidance):
@@ -297,7 +306,7 @@ def check_trial(run, archive, verify, work, prefix, env, guidance):
                     raise ValueError("rebuilt stage changed during execution")
                 for tool, target in build_tools.items():
                     tool.symlink_to(target)
-                check_source_edit(rebuilt, original, cwd, isolated)
+                check_source_edit(rebuilt, original, cwd, isolated, run["installation_sha256"])
             finally:
                 Path(storage).chmod(0o700)
                 saved.rename(work)
@@ -356,7 +365,13 @@ def main():
     parser.add_argument("--clean", action="store_true", help="confirm a clean offline host")
     parser.add_argument("--trial", action="store_true", help="qualify the standalone trial")
     parser.add_argument("--skills", type=Path, help="reviewed SKILL.md for a trial run")
+    parser.add_argument("--receipt", type=Path, help="trusted trial build's stages.json")
+    parser.add_argument("--receipt-sha256", help="independently obtained stage receipt digest")
     args = parser.parse_args()
+    if args.trial and not (args.receipt and args.receipt_sha256):
+        parser.error("--trial requires --receipt and --receipt-sha256")
+    if not args.trial and (args.receipt or args.receipt_sha256):
+        parser.error("stage receipts require --trial")
     if args.skills and not (args.trial and args.run):
         parser.error("--skills requires --trial and --run")
     if args.clean and not args.run:
@@ -377,6 +392,17 @@ def main():
         candidate = dict(host=args.host, revision=args.revision, archive_sha256=digest(archive),
                          manifest_sha256=digest(Path(f"{archive}.json")))
         if args.trial:
+            receipt = read_evidence(parser, args.receipt, args.receipt_sha256)
+            if not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in candidate.items()):
+                parser.error("stage receipt differs from signed candidate")
+            stages = receipt.get("stages")
+            route = stages.get("c") if isinstance(stages, dict) else None
+            if not isinstance(route, dict) or route.get("backend") != "c":
+                parser.error("expected a C stage in the receipt")
+            installation = route.get("installation_sha256")
+            if not isinstance(installation, str) or not re.fullmatch("[0-9a-f]{64}", installation):
+                parser.error("invalid C stage installation digest")
+            candidate["installation_sha256"] = installation
             candidate["kind"] = "trial"
         if args.run:
             return record(args, candidate, archive, verify, work)

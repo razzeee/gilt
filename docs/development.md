@@ -232,13 +232,20 @@ Review the origin of each result separately.
 
 ### Qualify the signed Linux trial
 
-Use the same `hosts` function and signed archive. Copy `skills/gilt/SKILL.md`
-from the trusted revision to `./SKILL.md`. On a clean, disconnected native
-GNU/Linux x86-64 host with the trial prerequisites and no Rust toolchain, run:
+Use the same `hosts` function and signed archive. Copy `scripts/trial_stages.py`
+beside `release_hosts.py` and `skills/gilt/SKILL.md` to `./SKILL.md` from the
+trusted revision. Bring `stages.json` from a [trusted build](trial-comparison.md)
+that independently checked the C tools for this candidate. Get `RECEIPT_SHA256`
+separately from that job's trusted log. Never calculate it from the supplied
+receipt. Use the same C toolchain as the trusted build. On a clean, disconnected
+native GNU/Linux x86-64 host with the trial prerequisites and no Rust toolchain, run:
 
 ```sh
-hosts --trial --run native --clean --skills ./SKILL.md > trial.json
-hosts --trial trial.json > trial-matrix.json
+trial_hosts() {
+    hosts --trial --receipt ./stages.json --receipt-sha256 "$RECEIPT_SHA256" "$@"
+}
+trial_hosts --run native --clean --skills ./SKILL.md > trial.json
+trial_hosts trial.json > trial-matrix.json
 ```
 
 For a rehearsal, omit `--clean`. The runner inherits `PATH` and relies on
@@ -246,7 +253,8 @@ the operator to report the host mode and isolation. A rehearsal exits 1
 even when all checks pass. Inspect the individual results in `trial.json`.
 Use separate arrays for production and trial evidence. Both commands verify
 the publisher signature and bind the result to the host, revision, archive
-and manifest. The signature does not authenticate the runner's report.
+and manifest. Only results with the trusted C stage's `installation_sha256`
+can qualify. The signature does not authenticate the runner's report.
 
 Each `kind: trial` record reports these checks in order:
 
@@ -261,7 +269,8 @@ Each `kind: trial` record reports these checks in order:
 4. `skills` compares the trial directory's top-level `gilt skills` output
    byte for byte with the reviewed file.
 5. `rebuild` moves the stage, rebuilds it with the C backend, compares file
-   contents and permissions and repeats the sample checks with only Z3 on
+   contents and permissions against the installed stage and the trusted C
+   inventory, and repeats the sample checks with only Z3 on
    the search path. It then edits the samples help line in `driver.gilt`
    and rebuilds again. Each tool must be distinct and only the `driver`
    binary may change. After the original source is restored, `--help`
