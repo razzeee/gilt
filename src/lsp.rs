@@ -212,9 +212,7 @@ fn dispatch<'s>(
             "$/cancelRequest" => {
                 proofs.cancel(output, Some(&params["id"]))?;
             }
-            "workspace/didChangeWatchedFiles"
-            | "workspace/didChangeConfiguration"
-            | "workspace/didChangeWorkspaceFolders" => {
+            "workspace/didChangeConfiguration" | "workspace/didChangeWorkspaceFolders" => {
                 proofs.workspace_changed(output, method, params)?;
             }
             "shutdown" => {
@@ -226,6 +224,7 @@ fn dispatch<'s>(
             }
             "textDocument/didOpen"
             | "textDocument/didChange"
+            | "workspace/didChangeWatchedFiles"
             | "workspace/didRenameFiles"
             | "textDocument/didClose" => lifecycle::update(
                 output,

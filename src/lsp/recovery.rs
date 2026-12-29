@@ -60,6 +60,11 @@ impl Index {
     }
 
     pub(super) fn update(&mut self, uri: &str, old: Option<&str>, source: &str) {
+        if let Some(path) = super::documents::file_path(uri)
+            && crate::validate_source_path(&path).is_err()
+        {
+            return;
+        }
         let mut tree = self.trees.remove(uri);
         if let (Some(tree), Some(old)) = (&mut tree, old) {
             tree.edit(&edit(old, source));

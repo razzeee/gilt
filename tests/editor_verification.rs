@@ -517,6 +517,26 @@ fn replacing_trusted_inputs_and_closing_a_workspace_stop_project_solvers() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn opening_a_second_uri_for_the_document_stops_its_solver() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut client, wait) = delayed_solver(dir.path());
+    client.verify(1, 1);
+    let child = wait();
+    let other = "file:///unsaved%2Eproof";
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":other,"version":1,"text":SOURCE}}}));
+    assert_eq!(client.receive()["params"]["uri"], other);
+    assert!(child.exists());
+
+    let alias = "file://localhost/unsaved%2Egilt";
+    client.send(json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":alias,"version":1,"text":SOURCE}}}));
+    let reply = client.receive();
+    assert_eq!(reply["id"], 1, "{reply}");
+    assert_eq!(reply["error"]["code"], -32801, "{reply}");
+    assert!(!child.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn navigation_continues_and_edits_cancel_the_solver() {
     let dir = tempfile::tempdir().unwrap();
     let (mut client, wait) = delayed_solver(dir.path());
