@@ -814,6 +814,143 @@ fn reassigned_slice_protects_the_next_iteration_and_the_zero_iteration_path() {
 }
 
 #[test]
+#[ignore = "requires GCC and Z3"]
+fn verified_packet_split_keeps_checks_for_both_selected_inputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("app.gilt"), PACKET).unwrap();
+    fs::write(dir.join("review.gilt"), PACKET).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args([
+            "runtime",
+            "app.gilt",
+            "--verify",
+            "--baseline",
+            "review.gilt",
+            "--out",
+            "out",
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let c = fs::read_to_string(dir.join("out/program.c")).unwrap();
+    assert!(c.contains("count>8-start"));
+    assert!(c.contains("start<start_header+count_header"));
+    assert!(c.contains("checked(0ULL,count_tail)"));
+    for (flag, split, expected) in [("1", "1", b"A"), ("0", "7", b"B")] {
+        let output = Command::new(dir.join("out/program"))
+            .args([flag, split])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected);
+    }
+    let changed = PACKET.replace("a[0,n]", "b[0,n]");
+    let error = gilt::runtime::verify_against(&changed, PACKET).unwrap_err();
+    assert_eq!(error.code, "contract-changed");
+}
+
+const PACKET: &str = "program {
+    bytes a[8]; bytes b[8]; a[0]=65; b[0]=66;
+    let flag=arg(1); let n=arg(2);
+    if n>0 && n<8 {
+        slice header=if flag { a[0,n] } else { b[0,n] } {
+            slice tail=if flag { a[n,8-n] } else { b[n,8-n] } {
+                tail[0]=header[0];
+                emit(tail[0]);
+            }
+        }
+        if flag { assert(a[n]==65); } else { assert(b[n]==66); }
+    }
+}";
+
+#[test]
+#[ignore = "requires GCC and Z3"]
+fn reviewed_bad_packet_split_replays_on_the_selected_owner() {
+    for (replacement, goal, trap) in [
+        ("b[n-1,8-n]", "disjoint slices", "overlapping slices"),
+        (
+            "b[n,9-n]",
+            "nonempty slice inside buffer",
+            "slice outside buffer",
+        ),
+    ] {
+        let bad = PACKET.replace("b[n,8-n]", replacement);
+        let error = gilt::runtime::verify_against(&bad, &bad).unwrap_err();
+        assert_eq!(error.code, "runtime-proof");
+        assert_eq!(error.start, bad.find(replacement).unwrap());
+        assert!(error.message.contains(goal), "{error:?}");
+        let argument = |prefix: &str| {
+            error
+                .message
+                .split_whitespace()
+                .find_map(|s| s.strip_prefix(prefix))
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        };
+        let flag = argument("arg(1)=");
+        let split = argument("arg(2)=");
+        assert_eq!(flag, 0);
+        assert!((1..8).contains(&split));
+        let tmp = compile(
+            bad.strip_prefix("program {")
+                .unwrap()
+                .strip_suffix('}')
+                .unwrap(),
+        );
+        let output = Command::new(tmp.path().join("out/program"))
+            .args([flag.to_string(), split.to_string()])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(trap),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn selected_slice_proof_uses_only_the_chosen_range_and_live_ancestors() {
+    let source = "program {
+        bytes a[2]; bytes b[2]; let f=arg(1);
+        slice p=a[0,2] {
+            slice x=if f { p[1/f,1] } else { b[f,1] } {
+                slice y=if f { b[0,1] } else { a[0,1] } { y[0]=x[0]; }
+            }
+        }
+    }";
+    gilt::runtime::verify(source).unwrap();
+    let overlap = source.replace("else { a[0,1] }", "else { b[0,1] }");
+    let error = gilt::runtime::verify(&overlap).unwrap_err();
+    assert!(error.message.contains("disjoint slices"), "{error:?}");
+    assert!(error.message.contains("arg(1)=0"), "{error:?}");
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn loop_writes_through_selected_slices_invalidate_both_buffers() {
+    let source = "program {
+        bytes a[1]; bytes b[1];
+        slice x=if arg(1) { a[0,1] } else { b[0,1] } {
+            let i=0;
+            while i<1 invariant i<=1; decreases 1-i; { x[0]=1; i=i+1; }
+        }
+        assert(a[0]==0);
+    }";
+    for candidate in [source.to_owned(), source.replace("assert(a", "assert(b")] {
+        let error = gilt::runtime::verify(&candidate).unwrap_err();
+        assert!(
+            error.message.contains("cannot prove assertion"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn selected_slice_guard_is_protected_by_the_original_review() {
     let reviewed = "program { bytes a[2]; bytes b[2];
         slice s=a[0,1] {

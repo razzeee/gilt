@@ -1064,13 +1064,16 @@ After the last use, you can borrow the same range again inside the block.
 `slice shared part = header[1,2] { emit(part[0]); }` uses offsets relative
 to `header`. A shared parent allows only shared slices.
 
-In ordinary native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
+In native C builds, `slice shared s = if flag { a[0,1] } else { b[1,1] } { emit(s[0]); }`
 evaluates only the chosen range. If overlap depends on the choice, the
 program checks the selected buffer and range on entry. Keep both owners
 available until the last use. Reassign with `s = b[0,1];` inside the block
 after closing any derived slices. The new owner must be in scope when
-`s` opens. `--verify` rejects
-selection and reassignment. If one arm borrows from a slice and the other
+`s` opens. `--verify` checks the selected ranges of fixed byte arrays
+under each branch condition. It rejects slice reassignment and dynamic
+allocation. Keep the condition and both ranges in the reviewed baseline.
+Replay numeric inputs from a failed proof with an ordinary build.
+If one arm borrows from a slice and the other
 from its buffer, reading the result alone does not keep the slice live
 on the buffer arm. To replay a range error, use the reported numeric
 arguments. The runtime lists `arg` calls evaluated in the selection and
