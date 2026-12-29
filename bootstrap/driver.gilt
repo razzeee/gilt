@@ -378,6 +378,7 @@ program {
             let used = 0;
             let kind = 0;
             let unresolved = 0;
+            let failed_model = arg_is(1,"values") && arg_is(2,"1");
             let next = arg_is(1,"locations") || arg_is(1,"advance");
             let record = arg_is(1,"record") || arg_is(1,"recordWitness");
             if next || record || arg_is(1,"params") || arg_is(1,"arguments") ||
@@ -418,7 +419,7 @@ program {
                                 unresolved = issue;
                             }
                         }
-                        if arg_is(1,"arguments") && row == 0 {
+                        if (arg_is(1,"arguments") || failed_model) && row == 0 {
                             let i = 0;
                             while i < length { prefix[saved] = byte(i); saved = saved+1; i = i+1; }
                             expected[n] = saved;
@@ -427,18 +428,19 @@ program {
                     n = n+1;
                 }
                 if problem == 0 && (n != checks || (row == 0 && previous == 0)) { problem = 5; }
-                if arg_is(1,"arguments") {
+                if arg_is(1,"arguments") || failed_model {
                     n = 0;
                     let pos = 0;
+                    let consistent = 1;
                     lines(25) {
                         if n+1 < row {
                             let i = 0;
                             while i < length && pos < expected[n] && byte(i) == prefix[pos] {
                                 i = i+1; pos = pos+1;
                             }
-                            if i != length || pos != expected[n] { problem = 6; }
+                            if i != length || pos != expected[n] { consistent = 0; }
                         }
-                        if n+1 == row {
+                        if consistent && n+1 == row {
                             if length == 7 && byte(0) == 117 && byte(1) == 110 && byte(2) == 107 &&
                                 byte(3) == 110 && byte(4) == 111 && byte(5) == 119 && byte(6) == 110 {
                                 unresolved = 1;
@@ -446,7 +448,7 @@ program {
                         }
                         n = n+1;
                     }
-                    if unresolved && n != row { problem = 6; }
+                    if failed_model == 0 && (consistent == 0 || (unresolved && n != row)) { problem = 6; }
                 }
                 n = 0;
                 lines(21) {
@@ -521,7 +523,7 @@ program {
                 if ok { print("run normalizedModel 4 0 project results $19"); } else {
                     if arg_is(2,"125") { problem = 4; } else {
                         diagnose = 4;
-                        unresolved = 2+arg_is(2,"124");
+                        if unresolved == 0 { unresolved = 2+arg_is(2,"124"); }
                     }
                 }
             }

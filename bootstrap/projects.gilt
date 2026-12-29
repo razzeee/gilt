@@ -1040,7 +1040,7 @@ program {
                         }
                     }
                     if ok && arg_is(1,"params") { write("run prefix 21 0 response prefix $17 "); print(row); }
-                    if ok && arg_is(1,"modelLines") {
+                    if (ok && arg_is(1,"modelLines")) || (arg_is(1,"modelResult") && arg_is(2,"1")) {
                         let answer = 0;
                         lines(29) {
                             answer = answer+1;
@@ -1107,7 +1107,7 @@ program {
                     while i < n { emit(id[i]); i = i+1; }
                 } else {
                     if inconclusive {
-                        if solver {
+                        if solver && inconclusive != 2 {
                             if arg_is(2,"124") { write("solver timeout"); } else { write("solver failed"); }
                         } else {
                             if inconclusive == 2 { write("solver returned unknown"); }
