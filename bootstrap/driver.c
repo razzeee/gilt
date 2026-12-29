@@ -377,6 +377,117 @@ static int publish(const char *dest, int *files, char **names, int count) {
     return rc != 0;
 }
 
+static int stage_step(const char *root, char *line, int detail) {
+    char *op = strtok(line, "|");
+    char *path = strtok(NULL, "|");
+    if (!op || !path) return 1;
+    if (!strcmp(op, "chmod")) return chmod(path, 0700) != 0;
+    if (!strcmp(op, "run")) {
+        char *args[20] = {0}, tool[PATH_MAX];
+        int n = 0;
+        for (char *s = strtok(NULL, "|"); s; s = strtok(NULL, "|")) {
+            if (n == 19) return 1;
+            args[n++] = s;
+        }
+        if (!n) return 1;
+        if (args[0][0] == '@') {
+            if (snprintf(tool, sizeof tool, "%s/%s", root, args[0]+1) >= (int)sizeof tool) return 1;
+            args[0] = tool;
+        } else if (!strcmp(args[0], "CC")) {
+            char *cc = getenv("CC");
+            args[0] = cc && *cc ? cc : "gcc";
+        }
+        pid_t pid = fork();
+        if (pid < 0) return 1;
+        if (!pid) {
+            if (strcmp(path, "-") && !freopen(path, "w", stdout)) _exit(126);
+            close_range(3, UINT_MAX, 0);
+            execvp(args[0], args);
+            perror(args[0]);
+            _exit(127);
+        }
+        int status;
+        if (waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status)) return 0;
+        if (dprintf(detail, "%s %s\n", args[0], args[1] ? args[1] : "") < 0) return 1;
+        return 4;
+    }
+    int from = -1, to = -1;
+    char *other = strtok(NULL, "|");
+    char source[PATH_MAX], dest[PATH_MAX];
+    int append = !strcmp(op, "append");
+    int equal = !strcmp(op, "equal");
+    if (!strcmp(op, "copy")) {
+        if (snprintf(source, sizeof source, "%s/%s", root, path) >= (int)sizeof source ||
+            snprintf(dest, sizeof dest, "out/%s", path) >= (int)sizeof dest) return 1;
+        from = open(source, O_RDONLY);
+        to = open(dest, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    } else if (append && other) {
+        from = open(other, O_RDONLY);
+        to = open(path, O_CREAT | O_APPEND | O_WRONLY, 0600);
+    } else if (equal && other) {
+        if (*path == '@') {
+            if (snprintf(source, sizeof source, "%s/%s", root, path+1) >= (int)sizeof source) return 1;
+            path = source;
+        }
+        from = open(path, O_RDONLY);
+        to = open(other, O_RDONLY);
+    }
+    int rc = from < 0 || to < 0 || (equal ? compare(from, to) : copy(from, to)) ||
+             (append && write(to, "\n", 1) != 1);
+    if (from >= 0) close(from);
+    if (to >= 0 && close(to)) rc = 1;
+    if (!rc) return 0;
+    const char *name = strrchr(path, '/');
+    if (dprintf(detail, "%s\n", name ? name+1 : path) < 0) return 1;
+    return equal ? 3 : 1;
+}
+
+static int remove_entry(const char *path, const struct stat *st, int type, struct FTW *info) {
+    (void)st;
+    (void)type;
+    (void)info;
+    return remove(path);
+}
+
+static int stage(const char *root, const char *dest, int request, int detail) {
+    char tmp[PATH_MAX];
+    const char *slash = strrchr(dest, '/');
+    int prefix = slash ? (int)(slash - dest + 1) : 0;
+    struct stat st;
+    if (!lstat(dest, &st)) return 2;
+    if (errno != ENOENT) return 1;
+    if (snprintf(tmp, sizeof tmp, "%.*s.gilt.XXXXXX", prefix, dest) >= (int)sizeof tmp) return 1;
+    int cwd = open(".", O_DIRECTORY | O_RDONLY);
+    if (cwd < 0) return 1;
+    mode_t mask = umask(0077);
+    int rc = 1;
+    if (mkdtemp(tmp)) {
+        if (!chdir(tmp)) {
+            FILE *steps = fdopen(dup(request), "r");
+            if (steps && !mkdir("out", 0700)) {
+                char line[512];
+                while (fgets(line, sizeof line, steps)) {
+                    if (!strchr(line, '\n')) break;
+                    line[strcspn(line, "\n")] = 0;
+                    if (!strcmp(line, "publish")) {
+                        if (!renameat2(AT_FDCWD, "out", cwd, dest, RENAME_NOREPLACE)) rc = 0;
+                        else if (errno == EEXIST) rc = 2;
+                        break;
+                    }
+                    int error = stage_step(root, line, detail);
+                    if (error) { rc = error; break; }
+                }
+            }
+            if (steps) fclose(steps);
+            if (fchdir(cwd)) fail("cannot restore working directory");
+        }
+        nftw(tmp, remove_entry, 8, FTW_DEPTH | FTW_PHYS);
+    }
+    umask(mask);
+    close(cwd);
+    return rc;
+}
+
 static int external(char **args, int input, int output, unsigned timeout_ms, int artifact, int produce) {
     int errors = memfd_create("errors", MFD_CLOEXEC);
     posix_spawn_file_actions_t actions;
@@ -609,6 +720,9 @@ int main(int argc, char **argv) {
             deadline = fields == 3 ? milliseconds() + timeout : 0;
             driver[14] = phase;
             code = 0;
+        } else if (sscanf(line, "stage %31s %d", state, &index) == 2) {
+            if (index < 2 || index >= argc) fail("invalid destination");
+            code = stage(root, argv[index], request, files[9]);
         } else if (sscanf(line, "publish %31s %d %n", state, &index, &offset) == 2) {
             if (index < 2 || index >= argc) fail("invalid destination");
             int inputs[buffers], n = 0;

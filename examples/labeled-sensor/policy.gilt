@@ -1,0 +1,5 @@
+fn alert(label: string, reading: f32) -> bool
+    ensures result == (label.scalar_count > 0 && label.scalar_count <= 3 && reading.is_finite && reading > 16777216.0);
+{
+    label.scalar_count > 0 && label.scalar_count <= 3 && reading.is_finite && reading + 1.0 > 16777216.0
+}

@@ -17,9 +17,9 @@ fn module(source: &str) -> String {
 }
 
 #[test]
-fn conversions_in_float_contracts_and_bodies_still_block_javascript() {
+fn wider_conversions_and_float_contract_conversions_block_javascript() {
     for source in [
-        "fn read(x:f32)->u8 { convert<u8>(x) }",
+        "fn read(x:f32)->u16 { convert<u16>(x) }",
         "fn read(x:f64)->f32 { convert<f32>(x) }",
         "fn read(x:f32)->bool ensures result == (convert<u8>(x) == 1); { true }",
     ] {
@@ -54,6 +54,34 @@ fn unsupported_rounding_stops_module_loading() {
             await assert.rejects(import(`./program.mjs?${i}`), /unsupported binary32 rounding/);
         }
         "#,
+    );
+}
+
+#[test]
+#[ignore = "requires Node and Z3"]
+fn verified_web_module_guards_byte_conversions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("readings.gilt"),
+        include_str!("fixtures/guarded_readings.gilt"),
+    )
+    .unwrap();
+    let gilt = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    gilt("baseline readings.gilt --out reviewed.json");
+    let build = gilt("build readings.gilt --baseline reviewed.json --target web --out app --json");
+    let report: serde_json::Value = serde_json::from_slice(&build).unwrap();
+    assert_eq!(report["source_proof"]["status"], "passed", "{report}");
+    node(
+        &dir.path().join("app"),
+        include_str!("fixtures/guarded_readings.mjs"),
     );
 }
 

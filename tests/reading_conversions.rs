@@ -1,5 +1,63 @@
 use gilt::{engine, engine::Value, syntax};
 
+const GUARDED: &str = include_str!("fixtures/guarded_readings.gilt");
+
+#[test]
+#[ignore = "requires Z3"]
+fn byte_guards_exclude_exactly_the_first_invalid_readings() {
+    let mut program = syntax::parse(GUARDED).unwrap();
+    engine::typecheck(&mut program).unwrap();
+    let review = serde_json::to_string(&gilt::baseline::snapshot(&program)).unwrap();
+    let solver = gilt::symbolic::solver_path();
+    for mut verifier in [
+        gilt::symbolic::Verifier::new(&solver),
+        gilt::symbolic::Verifier::modular(&solver),
+    ] {
+        let report = verifier.prove(GUARDED, Some(&review)).report;
+        assert_eq!(report.status, "passed", "{report:?}");
+        for function in &report.functions {
+            assert_eq!(function.non_vacuity, "sat");
+            assert_eq!(function.counterexample_query, "unsat");
+        }
+        for (index, guard, weak, bits) in [
+            (0, "> -1.0", ">= -1.0", Value::F32(0xbf800000)),
+            (0, "< 256.0", "<= 256.0", Value::F32(0x43800000)),
+            (1, "> -129.0", ">= -129.0", Value::F64(0xc060200000000000)),
+            (1, "< 128.0", "<= 128.0", Value::F64(0x4060000000000000)),
+            (2, "> -129.0", ">= -129.0", Value::F32(0xc3010000)),
+            (2, "< 128.0", "<= 128.0", Value::F32(0x43000000)),
+            (3, "> -1.0", ">= -1.0", Value::F64(0xbff0000000000000)),
+            (3, "< 256.0", "<= 256.0", Value::F64(0x4070000000000000)),
+        ] {
+            let mut broken = GUARDED.to_owned();
+            let (body, _) = broken.match_indices("if x.is_finite").nth(index).unwrap();
+            let start = body + broken[body..].find(guard).unwrap();
+            broken.replace_range(start..start + guard.len(), weak);
+            let shifted = format!("\n{broken}");
+            for (candidate, cached) in [(&broken, false), (&shifted, true)] {
+                let failure = verifier.prove(candidate, Some(&review)).report;
+                assert_eq!(failure.status, "failed", "{failure:?}");
+                if cached {
+                    assert!(failure.cache_hits > 0);
+                    assert_eq!(failure.solver_queries, 1, "{failure:?}");
+                }
+                assert!(
+                    failure.functions[index].counterexample_replayed,
+                    "{failure:?}"
+                );
+                let error = &failure.diagnostics[0];
+                assert_eq!(error.code, "conversion-range");
+                let conversion = match index {
+                    0 | 3 => "convert<u8>(x)",
+                    _ => "convert<i8>(x)",
+                };
+                assert_eq!(&candidate[error.start..error.end], conversion);
+                assert_eq!(error.counterexample.as_ref().unwrap()["x"], bits);
+            }
+        }
+    }
+}
+
 #[test]
 fn float_conversions_require_explicit_numeric_types() {
     for source in [
@@ -93,13 +151,23 @@ fn induction_preserves_exact_integer_round_trips() {
 }
 
 #[test]
-fn proofs_reject_float_operands_in_contract_conversions() {
-    let source = "fn reading(x: f32) -> bool ensures result == (convert<i8>(x) == 0); { false }";
-    let proof = gilt::symbolic::prove(source, None, "unused");
-    let error = &proof.report.diagnostics[0];
-    assert_eq!(error.code, "unsupported");
-    assert_eq!(&source[error.start..error.end], "convert<i8>(x)");
-    assert!(proof.queries.is_empty());
+fn proofs_reject_float_conversions_in_contracts_and_to_wider_integers() {
+    for (source, expression) in [
+        (
+            "fn reading(x: f32) -> bool ensures result == (convert<i8>(x) == 0); { false }",
+            "convert<i8>(x)",
+        ),
+        (
+            "fn reading(x: f64) -> i16 { convert<i16>(x) }",
+            "convert<i16>(x)",
+        ),
+    ] {
+        let proof = gilt::symbolic::prove(source, None, "unused");
+        let error = &proof.report.diagnostics[0];
+        assert_eq!(error.code, "unsupported");
+        assert_eq!(&source[error.start..error.end], expression);
+        assert!(proof.queries.is_empty());
+    }
 }
 
 #[test]

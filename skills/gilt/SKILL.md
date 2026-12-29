@@ -27,7 +27,11 @@ and contracts. A separate reviewed source also pins tests. Neither check
 needs Node. `second/gilt samples examples/transfer.proof` runs the seven
 named examples without Node, Z3 or external compilers. On GNU/Linux x86-64,
 `second/gilt-driver samples examples/transfer.proof` also runs without a
-shell. Use `second/gilt-driver prove examples/transfer.proof --baseline
+shell. Run `first/gilt-driver rebuild next` with GCC, GNU sed and Z3 or
+`first/gilt-driver rebuild next --backend direct` with Z3. Both compare
+the seed and scanner tables before publishing. Use `next/gilt-driver`
+in the new directory. It has no shell driver.
+Use `second/gilt-driver prove examples/transfer.proof --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
 The driver replays each counterexample before reporting it. A failed
 proof exits 1, including solver errors and `unknown` answers. Treat
@@ -334,8 +338,10 @@ test boundary { whole(-128.75) == -128 && rounded(16777217) == 16777216.0 }
 Conversion to an integer truncates toward zero and rejects nonfinite or
 out-of-range results. Conversion to a float rounds to nearest with ties
 to even. Changing precision preserves signed zero. Finite overflow fails
-with `conversion-range`. Symbolic proofs and exports do not support these
-conversions.
+with `conversion-range`. Symbolic proofs, native C, JavaScript and Wasm
+support conversions from `f32` or `f64` to `i8` or `u8` in function bodies.
+Guard `i8` with `x > -129.0 && x < 128.0` and `u8` with
+`x > -1.0 && x < 256.0`. Keep floating-point conversions out of contracts.
 
 ## Check a double-precision reading
 
@@ -845,10 +851,11 @@ and exit 0.
 
 ## Verify an open document
 
-The standalone stage supports `second/gilt lsp` for syntax and type
-diagnostics on single-file pure functions. Send the full text with an
-increasing version on each edit. Use the Cargo compiler for the other
-editor commands below.
+For single-file pure functions, `second/gilt lsp` supports diagnostics,
+document symbols, hover, definitions and references for functions and
+parameters. Send the full text with an increasing version on each edit.
+Formatting uses the same subset as `second/gilt fmt`. Use the Cargo
+compiler for the other editor commands below.
 
 Start `gilt lsp` over stdio for `.gilt` and `.proof`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default

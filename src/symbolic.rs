@@ -222,6 +222,32 @@ impl Encoder<'_> {
                     safe: e.safe,
                 }
             }
+            Kind::Convert(destination @ (Type::I8 | Type::U8), _, inner)
+                if !spec && inner.ty.is_some_and(Type::is_float) =>
+            {
+                let precision = if inner.ty == Some(Type::F32) {
+                    "8 24"
+                } else {
+                    "11 53"
+                };
+                let Term { value: x, safe } = self.term(inner, env, spec)?;
+                let (lower, upper) = if *destination == Type::I8 {
+                    (129, 128)
+                } else {
+                    (1, 256)
+                };
+                let bounds = format!(
+                    "(and (fp.gt {x} ((_ to_fp {precision}) RNE (- {lower}.0))) (fp.lt {x} ((_ to_fp {precision}) RNE {upper}.0)))"
+                );
+                let magnitude = self.bind(
+                    format!("(bv2int ((_ fp.to_ubv 8) RTZ (fp.abs {x})))"),
+                    *destination,
+                );
+                Term {
+                    safe: and([safe, bounds]),
+                    value: format!("(ite (fp.isNegative {x}) (- {magnitude}) {magnitude})"),
+                }
+            }
             Kind::Convert(destination, _, inner) => {
                 if destination.is_float() || inner.ty.is_some_and(Type::is_float) {
                     return Err("unsupported floating-point conversion".into());
@@ -1145,7 +1171,7 @@ fn prove_cached(
             |operation, conversions| program.check_integer_support(operation, widths, conversions);
         let support = match options.target {
             BuildTarget::JavaScript => {
-                program.check_integer_sites("JavaScript code generation", widths, true)
+                program.check_integer_widths("JavaScript code generation", widths, true)
             }
             BuildTarget::NativeC => crate::native::check_integers(&program, "code generation"),
             BuildTarget::NativeCLibrary => {
@@ -1179,10 +1205,10 @@ fn prove_cached(
         run.fail(e);
         return run;
     }
-    if let Some(e) = engine::float_conversion(&program) {
+    if let Some(e) = engine::unsupported_float_conversion(&program) {
         run.fail(Diagnostic::new(
             "unsupported",
-            "symbolic verification does not support floating-point conversions",
+            "symbolic verification supports floating-point conversion only to i8 or u8 in function bodies",
             e.start,
             e.end,
         ));

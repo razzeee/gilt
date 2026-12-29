@@ -259,8 +259,25 @@ test limits { whole(-128.75) == -128 && narrow(16777217.0) == 16777216.0 }
 The first call truncates toward zero before checking the `i8` range.
 The second rounds a halfway value to the even neighbor. Try `-129.0` or
 `1e100` in the respective calls to see `conversion-range`. These examples
-check only the given inputs. `gilt prove` and exports do not support
-floating-point conversions.
+check only the given inputs.
+
+To check every input, save this as `byte.gilt` and run `gilt prove byte.gilt`:
+
+```gilt
+fn whole(x: f64) -> i8 {
+    if x.is_finite && x > -129.0 && x < 128.0 {
+        convert<i8>(x)
+    } else {
+        0
+    }
+}
+```
+
+The proof checks that every input reaching the conversion fits after
+truncation. Change `< 128.0` to `<= 128.0` to see the failing input
+`0x4060000000000000`. Proofs, native C, JavaScript and Wasm support
+conversions from `f32` or `f64` to `i8` or `u8` in function bodies.
+For `u8`, use `x > -1.0 && x < 256.0`.
 
 ## Check double-precision rounding
 
@@ -952,8 +969,25 @@ Set your editor's language server command to `second/gilt lsp` with
 an absolute path to the executable. Open a buffer with
 `fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server
 reports the missing expression and clears the diagnostic on the next
-full-document update. It checks syntax and types for single-file pure
-functions. Use the Cargo compiler for `gilt/verify`.
+full-document update. Add `fn read()->u8{answer()}` on the next line.
+Move `answer` below `read` without saving. Go to definition on `answer()`
+to check that the editor jumps to the new line. Format the document to
+apply the same changes as `second/gilt fmt`. The standalone server supports
+single-file pure functions, document symbols, and hover, definitions and
+references for functions and parameters. Use the Cargo compiler for
+`gilt/verify`.
+
+On GNU/Linux x86-64, rebuild without the shell driver:
+
+```sh
+first/gilt-driver rebuild next --backend direct
+next/gilt-driver samples examples/transfer.proof
+```
+
+The direct route needs Z3. Omit `--backend direct` to use GCC and GNU sed
+with Z3. Both routes compare the generated compiler and scanner tables
+with the installed copies before publishing `next`. The new stage omits
+the shell script. Expect `examples passed: 7` from `next/gilt-driver`.
 
 On Linux x86-64, save this policy as `reviewed.gilt`. It returns zero for
 lengths above 255. The guard keeps the conversion within the byte range.

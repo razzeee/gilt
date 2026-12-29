@@ -95,6 +95,13 @@ for origin in "${origins[@]}"; do
     standalone stage1/gilt rebuild direct1 --backend direct
     standalone direct1/gilt rebuild direct2 --backend direct
     compare direct1 direct2
+    rm stage1/gilt
+    with_cc stage1/gilt-driver rebuild next-c
+    compare stage1 next-c
+    standalone stage1/gilt-driver rebuild next-direct --backend direct
+    mv direct2/gilt saved-driver
+    compare direct2 next-direct
+    mv saved-driver direct2/gilt
     printf '\n' >> direct1/byte_classes.in
     if standalone direct1/gilt rebuild rejected --backend direct 2>error; then
         echo "Rebuild succeeded with a changed scanner table" >&2
@@ -105,6 +112,10 @@ for origin in "${origins[@]}"; do
     mv stage2 "$origin-c"
     mv direct2 "$origin-direct"
     rm -rf stage1 direct1
+    for backend in c direct; do
+        mv "next-$backend" "$origin-driver-$backend"
+        standalone "$origin-driver-$backend/gilt-driver" prove unions.gilt
+    done
 done
 
 rm -rf cc
@@ -112,6 +123,7 @@ standalone archive-c/gilt prove unions.gilt
 if [[ -z $repo ]]; then exit 0; fi
 for backend in c direct; do
     compare "checkout-$backend" "archive-$backend"
+    compare "checkout-driver-$backend" "archive-driver-$backend"
     for origin in checkout archive; do
         echo "Proving transfer with $origin-$backend"
         standalone "$origin-$backend/gilt" prove transfer.proof --baseline transfer.contracts.json |
