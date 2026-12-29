@@ -23,7 +23,11 @@ int __wrap_fprintf(FILE *sink,const char *format,...) {
         unsigned bit=value==51?1:value==74?2:0;
         if(!bit || (atomic_fetch_or(&writers,bit)&bit)) abort();
         pthread_barrier_wait(&gate);
+#ifdef GILT_TEST_INDEX_FAILURE
+        return 2;
+#else
         return -1;
+#endif
     }
     if(writers!=3 || released[17]!=1 || released[93]!=1 ||
        released[51]!=1 || released[74]!=1) abort();

@@ -307,6 +307,61 @@ fn native_workers_release_every_transfer_before_reporting_one_failure() {
 }
 
 #[test]
+fn native_workers_report_only_the_failed_access_and_its_inputs() {
+    let source = "program {
+        budget(4);
+        buffer a[1,1] { buffer b[1,1] { buffer c[1,1] { buffer d[1,1] {
+            a[0]=17; b[0]=93; c[0]=51; d[0]=74;
+            scope {
+                channel q[1]; send first(q,move(a)); send second(q,move(b));
+                spawn left(x=move(c)) { write(x[0]); return x[arg(3)+arg(1)]; }
+                spawn right(y=move(d)) { write(y[0]); return y[arg(2)]; }
+            }
+        } else {} } else {} } else {} } else {}
+    }";
+    let dir = compile(
+        source,
+        &[
+            "-pthread",
+            "-DGILT_TASK_WORKERS=2",
+            "-DGILT_TEST_INDEX_FAILURE",
+            "tests/fixtures/worker_failures.c",
+            "-Wl,--wrap=fprintf,--wrap=free",
+        ],
+    );
+    let output = Command::new("timeout")
+        .arg("3")
+        .arg(dir.path().join("channel"))
+        .args(["2", "7", "3"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let (access, details, left, right) = if stderr.ends_with("task 2: failed\ntask 3: cancelled\n")
+    {
+        (
+            "x[arg(3)+arg(1)]",
+            "5 length=1 arg(1)=2 arg(3)=3",
+            "failed",
+            "cancelled",
+        )
+    } else {
+        ("y[arg(2)]", "7 length=1 arg(2)=7", "cancelled", "failed")
+    };
+    let start = source.find(access).unwrap();
+    let end = start + access.len();
+    let name = &access[..1];
+    assert_eq!(
+        stderr,
+        format!(
+            "gilt: index out of range at bytes {start}..{end}: `{name}` index={details}\n\
+             task 0: succeeded\ntask 1: cancelled\ntask 2: {left}\ntask 3: {right}\n"
+        )
+    );
+}
+
+#[test]
 fn native_workers_expire_both_children_at_the_earliest_nested_deadline() {
     for (outer, inner, outcome) in [(20, 10, "cancelled"), (10, 20, "expired")] {
         let dir = compile(
