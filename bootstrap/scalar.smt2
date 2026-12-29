@@ -10,7 +10,9 @@
 (define-fun invalid () R (mk 0 false false false true))
 (define-fun truth ((x R)) Bool (= 1 (val x)))
 (define-fun holds ((x R)) Bool (and (safe x) (truth x)))
-(define-fun inside ((x R) (m Int)) Bool (and (safe x) (<= 0 (val x)) (<= (val x) m)))
+(define-fun inRange ((v Int) (m Int)) Bool
+  (and (<= (ite (or (= m 127) (= m 32767) (= m 2147483647) (= m 9223372036854775807)) (- (- m) 1) 0) v) (<= v m)))
+(define-fun inside ((x R) (m Int)) Bool (and (safe x) (inRange (val x) m)))
 (define-fun unpack ((x R)) R (num (div (val x) 2)))
 (define-fun first ((x R)) Bool (= (mod (val x) 2) 0))
 (define-fun within ((x R) (a Int) (b Int)) Bool
@@ -79,8 +81,8 @@
 (define-fun b15421 ((x R) (y R)) R (pred (<= (val x) (val y)) (both x y) (facts x y)))
 (define-fun b15933 ((x R) (y R)) R (pred (>= (val x) (val y)) (both x y) (facts x y)))
 (define-fun checked ((m Int) (v Int) (ok Bool) (assumptions Bool)) R
-  (mk v (and ok (or (= m 0) (and (<= 0 v) (<= v m)))) true true assumptions))
-(define-fun narrow ((x R)) R (checked 255 (val x) (safe x) (given x)))
+  (mk v (and ok (or (= m 0) (inRange v m))) true true assumptions))
+(define-fun narrow ((m Int) (x R)) R (checked m (val x) (safe x) (given x)))
 (define-fun b43 ((m Int) (x R) (y R)) R (checked m (+ (val x) (val y)) (both x y) (facts x y)))
 (define-fun b45 ((m Int) (x R) (y R)) R (checked m (- (val x) (val y)) (both x y) (facts x y)))
 (define-fun b42 ((m Int) (x R) (y R)) R (checked m (* (val x) (val y)) (both x y) (facts x y)))

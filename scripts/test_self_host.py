@@ -2757,7 +2757,7 @@ test maximum {echo(65535)==65535}
         """, cwd=self.out, check=True)
 
     def test_driver_web_unsupported_interfaces(self):
-        for ty, expression in (("i32", "i32"), ("u32", "u32"), ("Option<u16>", "u16"),
+        for ty, expression in (("i32", None), ("u32", None), ("Option<u16>", "u16"),
                                ("Result<u8,uint16>", "uint16"), ("string", None)):
             with self.subTest(ty=ty):
                 reviewed = f"fn echo(x:{ty})->{ty} {{x}}"
@@ -2773,6 +2773,7 @@ test maximum {echo(65535)==65535}
                     diagnostic, = report["source_proof"]["diagnostics"]
                     self.assertEqual(diagnostic["expression"], expression)
                 else:
+                    self.assertEqual(report["source_proof"]["status"], "passed")
                     self.assertIn("unsupported web interface", report["error"])
                     self.assertEqual(report["startup"], "not-run")
                 self.assertFalse(self.out.exists())
@@ -3362,10 +3363,10 @@ test maximum {echo(65535)==65535}
                      env={"PATH": "", "GILT_ARITHMETIC_WORDS": "1"})
         self.assertEqual((result.returncode, result.stdout), (2, ""))
         self.assertIn("exhaustive check incomplete", result.stderr)
-        self.source.write_text("fn f(x:i8)->i8 {x}")
+        self.source.write_text("fn f(x:i7)->i7 {x}")
         result = run(driver, "check", self.source, cwd=self.work, env={"PATH": ""})
         self.assertEqual((result.returncode, result.stdout), (2, ""))
-        self.assertIn("invalid parameter type at bytes 7..9: i8", result.stderr)
+        self.assertIn("invalid parameter type at bytes 7..9: i7", result.stderr)
 
     def test_exhaustive_domains(self):
         source = self.work / "domains.proof"
@@ -4438,6 +4439,130 @@ test uint64 {boolean(byte(2)<3)}"""
                                 expected = json.loads(reference.stdout)
                                 for key in ("functions", "status", "solver_queries"):
                                     self.assertEqual(report[key], expected[key])
+
+    adjustment = (ROOT / "tests/fixtures/adjust.gilt").read_text()
+
+    def test_installed_signed_adjustment(self):
+        self.trusted.write_text(self.adjustment)
+        self.source.write_text(self.adjustment)
+        checked = run(self.tool, "check", self.source, "--json", check=True)
+        self.assertEqual(json.loads(checked.stdout)["functions"][0]["admitted_inputs"], 65536)
+        run(self.tool, "prove", self.source, "--baseline", self.trusted, check=True)
+        self.build(("--target", "native"), check=True)
+        pairs = list(itertools.product(range(-128, 128), repeat=2))
+        rows = "".join(f"0 {x} {y}\n" for x, y in pairs)
+        result = run(self.out / "program", input=rows, check=True)
+        self.assertEqual(list(map(int, result.stdout.splitlines())),
+                         [x+y if -128 <= x+y <= 127 else x for x, y in pairs])
+
+    def test_installed_signed_adjustment_replay(self):
+        self.trusted.write_text(self.adjustment)
+        reference = self.reference()
+        snapshot = self.work / "reviewed.json"
+        run(reference, "baseline", self.trusted, "--out", snapshot, check=True)
+        for guard, lower in (("delta < 0 && reading < -128 - delta", True),
+                             ("delta > 0 && reading > 127 - delta", False)):
+            bad = self.adjustment.replace(guard, "false")
+            expression = "reading + delta"
+            start = bad.rindex(expression)
+            for tool, baseline in ((reference, snapshot), (self.tool, self.trusted)):
+                with self.subTest(tool=tool, guard=guard):
+                    self.source.write_text(bad)
+                    failed = run(tool, "prove", self.source, "--baseline", baseline, "--json")
+                    self.assertEqual(failed.returncode, 1, failed.stderr)
+                    report = json.loads(failed.stdout)
+                    proof, = report["functions"]
+                    self.assertEqual(proof["status"], "failed")
+                    self.assertTrue(proof["counterexample_replayed"])
+                    error, = report["diagnostics"]
+                    self.assertEqual((error["code"], error["start"], error["end"]),
+                                     ("arithmetic", start, start + len(expression)))
+                    x, y = (int(error["counterexample"][key]) for key in ("reading", "delta"))
+                    self.assertTrue(-128 <= x <= 127 and -128 <= y <= 127)
+                    self.assertTrue(x + y < -128 if lower else x + y > 127)
+                    call = f"adjust({x}, {y})"
+                    self.source.write_text(bad + f"test replay {{ {call} == {call} }}\n")
+                    replay = run(tool, "samples", self.source)
+                    self.assertNotEqual(replay.returncode, 0)
+                    self.assertIn("replay", replay.stderr + replay.stdout)
+
+    def test_installed_signed_widths(self):
+        declarations = []
+        rows = []
+        expected = []
+        invalid = []
+        for bits in (8, 16, 32, 64):
+            low, high = -(1 << (bits-1)), (1 << (bits-1))-1
+            index = len(declarations)
+            declarations.extend([
+                f"fn widen{bits}(x: int{bits}) -> i64 {{ convert<i64>(x) }}",
+                f"fn narrow{bits}(x: i64) -> i{bits} requires x >= {low} && x <= {high}; "
+                f"{{ convert<int{bits}>(x) }}",
+                f"fn rem{bits}(x: i{bits}) -> i{bits} {{ x % -1 }}",
+                f"fn div{bits}(x: i{bits}) -> i{bits} {{ if x == {low} {{ 0 }} else {{ x / -1 }} }}",
+                f"fn positive{bits}(x: i{bits}) -> u{bits} {{ if x < 0 {{ 0 }} else {{ convert<u{bits}>(x) }} }}",
+                f"fn signed{bits}(x: uint{bits}) -> i{bits} {{ if x > {high} {{ 0 }} else {{ convert<i{bits}>(x) }} }}",
+            ])
+            for x in (low, -1, 0, high):
+                for offset, result in enumerate((x, x, 0, 0 if x == low else -x, max(x, 0))):
+                    rows.append(f"{index+offset} {x}\n")
+                    expected.append(result)
+            for x in (high, high+1, 2**bits-1):
+                rows.append(f"{index+5} {x}\n")
+                expected.append(x if x <= high else 0)
+            invalid.extend([f"{index} {low-1}\n", f"{index} {high+1}\n"])
+        self.trusted.write_text("\n".join(declarations))
+        self.source.write_text(self.trusted.read_text())
+        self.build(("--target", "native"), check=True)
+        result = run(self.out / "program", input="".join(rows), check=True)
+        self.assertEqual(list(map(int, result.stdout.splitlines())), expected)
+        for row in invalid:
+            rejected = run(self.out / "program", input=row)
+            self.assertEqual((rejected.returncode, rejected.stdout), (4, ""))
+
+    def test_installed_signed_traps(self):
+        for bits in (8, 16, 32, 64):
+            low = -(1 << (bits-1))
+            for expression in ("-x", "x / -1", f"convert<u{bits}>(x)"):
+                with self.subTest(bits=bits, expression=expression):
+                    result = "u" if expression.startswith("convert") else "i"
+                    source = (f"fn cold(x: i{bits}) -> {result}{bits} requires x == {low}; "
+                              f"{{ {expression} }}\n")
+                    self.source.write_text(source)
+                    failed = run(self.tool, "prove", self.source, "--json")
+                    self.assertEqual(failed.returncode, 1, failed.stdout)
+                    report = json.loads(failed.stdout)
+                    self.assertTrue(report["functions"][0]["counterexample_replayed"])
+                    error, = report["diagnostics"]
+                    self.assertEqual(error["code"], "conversion-range" if result == "u" else "arithmetic")
+                    self.assertEqual(error["expression"], expression)
+                    self.assertEqual(int(error["counterexample"]["x"]), low)
+                    self.source.write_text(source + f"test endpoint {{ cold({low}) == cold({low}) }}\n")
+                    replay = run(self.tool, "samples", self.source)
+                    self.assertNotEqual(replay.returncode, 0)
+                    self.assertIn("endpoint", replay.stderr)
+
+    def test_installed_signed_literals(self):
+        for bits in (8, 16, 32, 64):
+            low = -(1 << (bits-1))
+            for value in (low-1, -low):
+                self.source.write_text(f"fn bad() -> i{bits} {{ if false {{ {value} }} else {{ 0 }} }}")
+                failed = run(self.tool, "prove", self.source, "--json")
+                self.assertEqual(failed.returncode, 2, failed.stdout)
+        self.source.write_text("""fn same(x: int8) -> i8 { if x == -128 { x } else { - -x } }
+fn quotient(x: i8, y: i8) -> i8 requires y != 0 && (x != -128 || y != -1); { x / y }
+fn remainder(x: i8, y: i8) -> i8 requires y != 0; { x % y }
+test zero { same(-0) == 0 }
+test negative { same(-7) == -7 }
+test minimum { remainder(-128, -1) == 0 }
+""")
+        pairs = ((7, 3, 2, 1), (-7, 3, -2, -1), (7, -3, -2, 1), (-7, -3, 2, -1))
+        with self.source.open("a") as source:
+            for index, (x, y, q, r) in enumerate(pairs):
+                source.write(f"test pair{index} {{ quotient({x}, {y}) == {q} "
+                             f"&& remainder({x}, {y}) == {r} }}\n")
+        run(self.tool, "fmt", self.source, check=True)
+        run(self.tool, "samples", self.source, check=True)
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")

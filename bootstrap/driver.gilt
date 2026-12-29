@@ -421,6 +421,8 @@ program {
                 let detail[];
                 let count = 0;
                 let bounds = 0;
+                let arithmetic = 0;
+                let conversion = 0;
                 if diagnose == 2 || diagnose == 3 {
                     lo = 0; hi = 0;
                     lines(29) {
@@ -430,6 +432,8 @@ program {
                         while i < length && byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
                         while i < length && byte(i) == 32 { i = i+1; }
                         if diagnose == 2 && i < length && byte(i) == 33 { bounds = 1; i = i+2; }
+                        if diagnose == 2 && i < length && byte(i) == 43 { arithmetic = 1; i = i+2; }
+                        if diagnose == 2 && i < length && byte(i) == 62 { conversion = 1; i = i+2; }
                         while i < length { detail[count] = byte(i); count = count+1; i = i+1; }
                     }
                 }
@@ -463,7 +467,9 @@ program {
                 while i < width { emit(fn[i]); i = i+1; }
                 emit(10);
                 if bounds { write("slice-bounds"); }
-                else { if diagnose == 2 { write("counterexample"); } }
+                if arithmetic { write("arithmetic"); }
+                if conversion { write("conversion-range"); }
+                if diagnose == 2 && (bounds || arithmetic || conversion) == 0 { write("counterexample"); }
                 if unresolved { write("proof-inconclusive"); }
                 emit(10);
                 if diagnose == 2 {
