@@ -5,14 +5,26 @@ use std::{fs, process::Command};
 const SOURCE: &str = "fn le(x:u8,y:u8) -> bool ensures result == (x <= y); { false }";
 
 fn preview(source: &str, options: &[&str], stale: bool, missing: bool) -> Value {
+    let original = source.replace("x >= y", "x <= y");
+    reviewed_preview(&snapshot(&original), source, options, stale, missing)
+}
+
+fn snapshot(original: &str) -> String {
+    serde_json::to_string(&baseline::snapshot(&syntax::parse(original).unwrap())).unwrap()
+}
+
+fn reviewed_preview(
+    snapshot: &str,
+    source: &str,
+    options: &[&str],
+    stale: bool,
+    missing: bool,
+) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("input.gilt");
     let protected = dir.path().join("trusted.json");
     fs::write(&path, source).unwrap();
-    let original = source.replace("x >= y", "x <= y");
-    let snapshot =
-        serde_json::to_string(&baseline::snapshot(&syntax::parse(&original).unwrap())).unwrap();
-    fs::write(&protected, &snapshot).unwrap();
+    fs::write(&protected, snapshot).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_gilt"));
     if missing {
         cmd.env("GILT_Z3", dir.path().join("missing"));
@@ -35,6 +47,46 @@ fn preview(source: &str, options: &[&str], stale: bool, missing: bool) -> Value 
     assert_eq!(fs::read_to_string(path).unwrap(), source);
     assert_eq!(fs::read_to_string(protected).unwrap(), snapshot);
     report
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn integer_preview_replays_the_caller_at_current_candidate_offsets() {
+    let original = "fn le()->i16 { 0 } fn caller()->u16 { convert<u16>(le()) }";
+    let source = original.replace("i16", "int16").replace("u16", "uint16");
+    let protected = snapshot(original);
+    let check = |options: &[&str]| reviewed_preview(&protected, &source, options, false, false);
+    let report = check(&[
+        "--prove",
+        "--body",
+        "-1",
+        "--body",
+        "convert<int16>(-1)",
+        "--body",
+        "0",
+    ]);
+    assert_eq!(report["source_sha256"], baseline::hash(&source));
+    assert_eq!(report["baseline_sha256"], baseline::hash(&protected));
+    assert_eq!(report["affected"], json!(["caller", "le"]));
+    assert_eq!(report["status"], "verified");
+    for (i, body, status) in [
+        (0, "-1", "unverified"),
+        (1, "convert<int16>(-1)", "rejected-by-replay"),
+        (2, "0", "verified"),
+    ] {
+        let candidate = source.replace("{ 0 }", &format!("{{ {body} }}"));
+        let attempt = &report["attempts"][i];
+        let clean = check(&["--prove", "--body", body]);
+        assert_eq!(attempt["status"], status);
+        assert_eq!(attempt["candidate_sha256"], baseline::hash(&candidate));
+        assert_eq!(attempt["diagnostics"], clean["attempts"][0]["diagnostics"]);
+        if i < 2 {
+            let d = &attempt["diagnostics"][0];
+            assert_eq!(d["code"], "conversion-range");
+            assert_eq!(d["start"], candidate.find("convert<uint16>").unwrap());
+            assert!(d["message"].as_str().unwrap().contains("-1"));
+        }
+    }
 }
 
 #[test]
