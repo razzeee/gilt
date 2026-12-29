@@ -242,6 +242,12 @@ invalid arguments and interruption during web startup after a native
 build. These checks need GCC and Z3. Set `CC` and `GILT_Z3` to select them.
 Run the comparison separately for each relocated installation.
 
+Add `--builds` to include the build matrix. This runs each reviewed file
+and project build in a fresh directory, checks the published files against
+the requested targets and runs each artifact on all 256 byte inputs. Web
+and Wasm require Node. Wasm also needs Clang and `wasm-ld`. Without
+`--builds`, the matrix stays untested and blocks shell retirement.
+
 To run the workflows for a decision, add `--require shell_retirement`
 or `--require default_promotion` to the comparison command. Exit 1 means
 that a required case failed or remains untested. `blocking` lists those

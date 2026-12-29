@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 import installed_coverage
+import installed_builds
 import installed_workflows
 
 
@@ -365,6 +366,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--require", choices=("shell_retirement", "default_promotion"))
     parser.add_argument("--workflows", action="store_true", help="run reviewed installed workflows")
+    parser.add_argument("--builds", action="store_true", help="also build and execute installed artifacts")
     args = parser.parse_args()
     production = args.production.resolve()
     installed = args.installed.resolve()
@@ -380,10 +382,12 @@ def main():
         cases[command] = {"status": "passing" if passed else "failing",
                           "production": reference, "installed": stage}
     workflows = {}
-    if args.workflows or args.require:
+    if args.workflows or args.require or args.builds:
         binaries = {"production": production, "installed": installed}
         for entry, (group, steps) in installed_workflows.reviewed().items():
             if group == "standalone" and args.require == "default_promotion":
+                continue
+            if isinstance(steps[0], installed_builds.Build) and not args.builds:
                 continue
             workflows[entry] = {tool: installed_workflows.observe(binaries[tool], steps)
                                 for tool in installed_workflows.tools(group)}

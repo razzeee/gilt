@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+import installed_builds
+
 
 @dataclass(frozen=True)
 class Step:
@@ -73,6 +75,7 @@ def project_cases():
 
 def reviewed():
     cases = {entry: ("production", steps) for entry, steps in project_cases()}
+    cases.update({entry: ("standalone", [build]) for entry, build in installed_builds.cases()})
     identity = "fn identity(x:u8)->u8 ensures result==x; {x}\n"
     inputs = {"identity.gilt": identity, "trusted.gilt": identity, "previous/program": "previous"}
     build = "build identity.gilt --baseline trusted.gilt"
@@ -111,8 +114,13 @@ def matches(rows, steps):
     if len(rows) != len(steps):
         return False
     for row, step in zip(rows, steps):
-        if ("error" in row or row.get("argv", [])[1:] != step.command.split()
-                or row.get("exit") != step.code or row.get("stderr") != step.stderr
+        if "error" in row or row.get("argv", [])[1:] != step.command.split():
+            return False
+        if isinstance(step, installed_builds.Build):
+            if not installed_builds.matches(row, step):
+                return False
+            continue
+        if (row.get("exit") != step.code or row.get("stderr") != step.stderr
                 or (step.unchanged and row.get("unchanged") is not True)
                 or (step.code == -signal.SIGTERM and row.get("web_started") is not True)
                 or row.get("retry", False) != step.retry):
@@ -153,8 +161,11 @@ def observe(tool, steps):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
             argv = [str(tool), *step.command.split()]
+            row = {"argv": argv}
+            rows.append(row)
+            build = isinstance(step, installed_builds.Build)
             try:
-                if step.code == -signal.SIGTERM:
+                if not build and step.code == -signal.SIGTERM:
                     node = root / "node"
                     node.write_text(f"""#!{sys.executable}
 import os, signal, sys
@@ -164,12 +175,15 @@ if "identity" in sys.stdin.read():
 """)
                     node.chmod(0o700)
                     env["PATH"] = work + os.pathsep + env["PATH"]
-                if step.unchanged:
+                if not build and step.unchanged:
                     before = snapshot(root)
-                result = subprocess.run(argv, cwd=root, env=env | step.env, stdin=subprocess.DEVNULL,
-                                        capture_output=True, timeout=30)
-                row = {"argv": argv, "exit": result.returncode, "stdout": result.stdout.decode(),
-                       "stderr": result.stderr.decode()}
+                result = subprocess.run(argv, cwd=root, env=env if build else env | step.env,
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=60 if build else 30)
+                row.update(exit=result.returncode, stdout=result.stdout.decode(), stderr=result.stderr.decode())
+                if build:
+                    if not result.returncode:
+                        row.update(installed_builds.observe(root, step, env))
+                    continue
                 if step.code == -signal.SIGTERM:
                     marker = root / "web-started"
                     row["web_started"] = marker.is_file()
@@ -180,7 +194,6 @@ if "identity" in sys.stdin.read():
                     state = root / ".gilt/failed.json"
                     row["retry"] = json.loads(state.read_bytes()) if state.exists() else None
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-                rows.append({"argv": argv, "error": str(error)})
+                row["error"] = str(error)
                 break
-            rows.append(row)
     return rows

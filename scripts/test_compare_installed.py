@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,29 @@ import compare_installed as comparison
 
 
 class Coverage(unittest.TestCase):
+    def test_build_evidence_requires_the_requested_backend_and_every_byte(self):
+        entry = "build SOURCE --baseline JSON --target native --backend direct --json"
+        case = comparison.installed_workflows.reviewed()[entry][1][0]
+        digest = "a" * 64
+        report = {"source_proof": {"status": "passed"}, "executables_validated": False,
+                  "source_sha256": hashlib.sha256(case.files["identity.gilt"].encode()).hexdigest(),
+                  "baseline_sha256": hashlib.sha256(case.files["trusted.json"].encode()).hexdigest(),
+                  "artifacts": [{"target": "native", "backend": "direct", "path": "program",
+                                 "startup": "passed", "sha256": digest, "abi": "x86_64-linux",
+                                 "execution": "not-run", "certificate_replay": "not-run",
+                                 "translation_validation": "not-run"}],
+                  "execution": "not-run", "certificate_replay": "not-run", "translation_validation": "not-run"}
+        output = "".join(f"{i}\n" for i in range(256))
+        row = {"argv": ["gilt", *case.command.split()], "exit": 0, "stdout": json.dumps(report),
+               "stderr": "", "manifest": report, "digests": {"program": digest},
+               "results": {"native": output}, "unchanged": True}
+        for change in ({}, {"results": {"native": output[:-4]}}, {"digests": {}},
+                       {"stdout": "{}"}, {"argv": row["argv"][:-1]}):
+            audit = comparison.audit({}, {entry: {"installed": [row | change]}})
+            inventory = audit["inventory"]["standalone"]
+            self.assertEqual(inventory[entry], "failing" if change else "passing")
+            self.assertEqual(inventory[entry.replace("direct", "c")], "untested")
+
     def test_protected_timeout_rejections_reach_the_pairing_diagnostic(self):
         report = comparison.audit({})
         for timeout, missing, supplied in (
@@ -264,12 +288,10 @@ class Coverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             tool = root / "fixture"
-            tool.write_text(f"""#!{sys.executable}
-import json, sys
-code, result = {comparison.CHECKS!r}[" ".join(sys.argv[1:])]
-print(json.dumps(result))
-sys.exit(code)
-""")
+            commands = "".join(
+                f"{shlex.quote(command)}) printf '%s\\n' {shlex.quote(json.dumps(result))}; exit {code};;\n"
+                for command, (code, result) in comparison.CHECKS.items())
+            tool.write_text('#!/bin/sh\ncase "$*" in\n' + commands + '*) exit 2;;\nesac\n')
             tool.chmod(0o700)
             digest = hashlib.sha256(tool.read_bytes()).hexdigest()
             for gate in ("", "shell_retirement", "default_promotion"):
@@ -283,6 +305,8 @@ sys.exit(code)
                 report = json.loads(output.read_text())
                 self.assertEqual(report["inventory"]["production"]["check FILE --json"], "passing")
                 self.assertEqual(report["inventory"]["production"]["check FILE"], "untested")
+                if gate:
+                    self.assertEqual(report["inventory"]["production"]["test [PATH] --jsonl"], "failing")
 
     def test_claimed_pass_without_observations_is_not_evidence(self):
         report = comparison.audit({"check boundary.gilt --json": {"status": "passing"}})
