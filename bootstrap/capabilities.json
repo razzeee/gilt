@@ -44,6 +44,8 @@
     "check arithmetic budget exhausted": {"status": "incomplete", "exit": 2, "code": "unsupported-limit"},
     "unsupported translation route": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "Boolean translation input": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
+    "valid translation refusal": {"status": "invalid", "exit": 2, "code": "unsupported-proof", "translation_validation": "unsupported"},
+    "malformed translation refusal": {"status": "failed", "exit": 2, "code": null, "translation_validation": "failed"},
     "string content reasoning": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
     "unsupported replay function": {"status": "invalid", "exit": 1, "code": "unsupported-proof", "certificate_replay": "failed"},
     "replay missing sha256sum": {"status": "incomplete", "exit": 1, "code": "missing-dependency", "certificate_replay": "failed"},
@@ -196,7 +198,7 @@
     "--require-translation-validation": {
       "requires": ["GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker"],
       "proof": "simulate all 256 inputs of one total u8 function returning u8 or bool",
-      "limits": "One native direct executable only. This check does not execute the program.",
+      "limits": "One native direct executable only. This check does not execute the program. To refuse validation, the checker must write one UTF-8 JSON object to stdout and exit 1. Use unique keys and at most 128 fields per object, including nested objects. Set the top-level `translation_validation` to `\"unsupported\"`. Omit `inputs_checked` or set it to integer zero at the top level.",
       "timeout": "--translation-timeout-ms"
     }
   },

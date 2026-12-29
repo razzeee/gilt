@@ -92,6 +92,10 @@ target passes its checks. Source proof does not verify generated code.
 Request replay or translation validation explicitly and inspect each
 result separately. Each timeout option requires its corresponding check.
 
+When the translation checker exits 1, the build exits 2. Read `checker_output`
+for the checker's response. If it violates the refusal format in the build
+checks table, the build reports `failed` without a diagnostic code.
+
 Run `python3 scripts/check_trial_capabilities.py` to check this guide.
 Use `--write-guide` to update the guide after reviewing the inventory.
 
@@ -230,8 +234,13 @@ def check_limits(data):
             "One source with one call-free Boolean function. Use the obligation replay limits. "
             "If set, GILT_REPLAY_CHECKER must be an absolute path to identical driver bytes."
         ),
-        "--require-translation-validation":
-            "One native direct executable only. This check does not execute the program.",
+        "--require-translation-validation": (
+            "One native direct executable only. This check does not execute the program. "
+            "To refuse validation, the checker must write one UTF-8 JSON object to stdout and exit 1. "
+            "Use unique keys and at most 128 fields per object, including nested objects. "
+            'Set the top-level `translation_validation` to `"unsupported"`. '
+            "Omit `inputs_checked` or set it to integer zero at the top level."
+        ),
         "native exe c":
             "Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions.",
         "native exe direct": "Up to 256 functions. Check startup with empty input. Run examples separately.",
@@ -430,6 +439,12 @@ def check_outcomes(outcomes):
     ):
         expected[request] = {"status": "incomplete", "exit": exit_status, "code": code}
     expected["replay hash error before deadline"] = {"status": "failed", "exit": 1, "code": None}
+    expected["valid translation refusal"] = {
+        "status": "invalid", "exit": 2, "code": "unsupported-proof", "translation_validation": "unsupported",
+    }
+    expected["malformed translation refusal"] = {
+        "status": "failed", "exit": 2, "code": None, "translation_validation": "failed",
+    }
     for request in ("unsupported replay function", "replay missing sha256sum",
                     "replay hash error before deadline", "replay hash timeout before deadline", "replay timeout"):
         expected[request]["certificate_replay"] = "failed"
@@ -485,9 +500,11 @@ def tables(data):
     yield from table(["Code", "Unsupported requests"], (
         (f"`{code}`", ", ".join(f"`{item}`" for item in items))
         for code, items in data["unsupported"].items()))
-    yield from table(["Request or result", "Status", "Function status", "Exit", "Code", "`certificate_replay`"], (
+    yield from table(["Request or result", "Status", "Function status", "Exit", "Code",
+                      "`certificate_replay`", "`translation_validation`"], (
         (name, row["status"], row.get("function_status", ""), str(row["exit"]),
-         row.get("code", "see above") or "none", row.get("certificate_replay", ""))
+         row.get("code", "see above") or "none", row.get("certificate_replay", ""),
+         row.get("translation_validation", ""))
         for name, row in data["outcomes"].items()))
     for code, detail in data["diagnostics"].items():
         yield f"- `{code}`: {detail}"
