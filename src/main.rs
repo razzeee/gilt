@@ -1,5 +1,5 @@
-use gilt::preview;
 use gilt::{Report, baseline, check, chunks, engine, lsp, symbolic, syntax, workflow};
+use gilt::{preview, read_source};
 mod build;
 mod comment_lint;
 mod contract_alternatives;
@@ -16,28 +16,11 @@ use std::{
     time::Instant,
 };
 
-struct InvalidSource {
-    prefix: String,
-    diagnostic: gilt::Diagnostic,
-    sha256: String,
-}
-
-fn read_source(path: &Path) -> io::Result<Result<String, InvalidSource>> {
-    Ok(String::from_utf8(fs::read(path)?).map_err(|error| {
-        let utf8 = error.utf8_error();
-        let start = utf8.valid_up_to();
-        let end = utf8
-            .error_len()
-            .map_or(error.as_bytes().len(), |len| start + len);
-        let mut bytes = error.into_bytes();
-        let sha256 = baseline::hash(&bytes);
-        bytes.truncate(start);
-        InvalidSource {
-            prefix: String::from_utf8(bytes).unwrap(),
-            diagnostic: gilt::Diagnostic::new("syntax", "invalid UTF-8 in source", start, end),
-            sha256,
-        }
-    }))
+fn review_input(path: &str) -> io::Result<(String, Option<gilt::Diagnostic>)> {
+    Ok(match read_source(Path::new(path))? {
+        Ok(text) => (text, None),
+        Err(error) => (error.prefix, Some(error.diagnostic)),
+    })
 }
 
 fn run_symbolic(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
@@ -358,9 +341,13 @@ fn run_compare(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     if flag != "--function" || !(flags.is_empty() || flags == ["--json"]) {
         return Err(usage.into());
     }
-    let old_source = fs::read_to_string(old)?;
-    let new_source = fs::read_to_string(new)?;
-    let outcome = compare(&old_source, &new_source, name, &symbolic::solver_path());
+    let (old_source, old_error) = review_input(old)?;
+    let (new_source, new_error) = review_input(new)?;
+    let outcome = match (old_error, new_error) {
+        (Some(d), _) => Comparison::invalid("old", d),
+        (_, Some(d)) => Comparison::invalid("new", d),
+        _ => compare(&old_source, &new_source, name, &symbolic::solver_path()),
+    };
     if !flags.is_empty() {
         let mut report = serde_json::to_value(&outcome)?;
         report["old"] = old.as_str().into();
@@ -427,11 +414,12 @@ fn run_quality(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             _ => return Err(usage.into()),
         }
     }
-    let source = fs::read_to_string(file)?;
-    let (functions, diagnostics) = match analyze(&source, &symbolic::solver_path()) {
-        Ok(findings) => (findings, vec![]),
-        Err(error) => (vec![], vec![error]),
-    };
+    let (source, error) = review_input(file)?;
+    let (functions, diagnostics) =
+        match error.map_or_else(|| analyze(&source, &symbolic::solver_path()), Err) {
+            Ok(findings) => (findings, vec![]),
+            Err(error) => (vec![], vec![error]),
+        };
     let complete = diagnostics.is_empty()
         && functions
             .iter()
@@ -603,7 +591,16 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         return contract_alternatives::run(&args[1..]);
     }
     if args[0] == "audit" && args.len() == 2 {
-        let report = gilt::audit::audit(&fs::read_to_string(&args[1])?);
+        let report = match read_source(Path::new(&args[1]))? {
+            Ok(source) => gilt::audit::audit(&source),
+            Err(error) => gilt::audit::Audit {
+                status: "failed",
+                checked: vec![],
+                skipped: vec![],
+                diagnostics: vec![error.diagnostic],
+                hints: vec![],
+            },
+        };
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(report.status == "completed");
     }
@@ -716,7 +713,16 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         if args.len() != 4 || args[2] != "--out" {
             return Err("usage: gilt native-check <source> --out <new-directory>".into());
         }
-        let source = fs::read_to_string(&args[1])?;
+        let source = match read_source(Path::new(&args[1]))? {
+            Ok(source) => source,
+            Err(error) => {
+                println!(
+                    "{}",
+                    serde_json::json!({"status":"failed","diagnostics":[error.diagnostic]})
+                );
+                return Ok(false);
+            }
+        };
         let report = gilt::native::validate(&source, std::path::Path::new(&args[3]), None)
             .map_err(io::Error::other)?;
         println!("{}", serde_json::to_string_pretty(&report)?);

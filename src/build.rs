@@ -537,6 +537,17 @@ pub(crate) fn execute(
     if out.is_symlink() || out.try_exists()? {
         return Err("build output must be a new directory".into());
     }
+    let failed_proof = |mut report: serde_json::Value, status: &str| {
+        if replay.is_some() {
+            report["certificate_replay"] = "not-run".into();
+            eprintln!(
+                "source proof: {status}; certificate replay: not-run; execution: not-run; translation validation: not-run"
+            );
+            report["execution"] = "not-run".into();
+            report["translation_validation"] = "not-run".into();
+        }
+        (false, report)
+    };
     let source = match crate::read_source(Path::new(file))? {
         Ok(source) => source,
         Err(error) => {
@@ -546,13 +557,11 @@ pub(crate) fn execute(
                 error.diagnostic,
             );
             proof_result(&error.prefix, &proof);
-            return Ok((
-                false,
-                serde_json::json!({
-                    "target": selection, "targets": targets, "source_sha256": proof.source_sha256,
-                    "source_proof": proof, "executables_validated": false
-                }),
-            ));
+            let report = serde_json::json!({
+                "target": selection, "targets": targets, "source_sha256": proof.source_sha256,
+                "source_proof": proof, "executables_validated": false
+            });
+            return Ok(failed_proof(report, proof.status));
         }
     };
     if view.is_some() && (file.ends_with(".vts") || !targets.contains(&"web")) {
@@ -608,16 +617,7 @@ pub(crate) fn execute(
         "executables_validated": false
     });
     if proof.report.status != "passed" {
-        if replay.is_some() {
-            report["certificate_replay"] = "not-run".into();
-            eprintln!(
-                "source proof: {}; certificate replay: not-run; execution: not-run; translation validation: not-run",
-                proof.report.status
-            );
-            report["execution"] = "not-run".into();
-            report["translation_validation"] = "not-run".into();
-        }
-        return Ok((false, report));
+        return Ok(failed_proof(report, proof.report.status));
     }
     let mut program = syntax::parse(lowered).map_err(|e| e.message)?;
     engine::validate(&mut program).map_err(|e| e.message)?;

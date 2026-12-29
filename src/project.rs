@@ -317,6 +317,10 @@ impl Output {
 }
 
 fn git_text(root: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8(git_bytes(root, args)?)?)
+}
+
+fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr)
@@ -324,10 +328,14 @@ fn git_text(root: &Path, args: &[&str]) -> Result<String> {
             .to_owned()
             .into());
     }
-    Ok(String::from_utf8(output.stdout)?)
+    Ok(output.stdout)
 }
 
 fn protected_text(root: &Path, path: &Path, tree: Option<&str>) -> Result<String> {
+    Ok(String::from_utf8(protected_bytes(root, path, tree)?)?)
+}
+
+fn protected_bytes(root: &Path, path: &Path, tree: Option<&str>) -> Result<Vec<u8>> {
     let file = root.join(path);
     if let Some(tree) = tree {
         if path.is_absolute()
@@ -340,13 +348,13 @@ fn protected_text(root: &Path, path: &Path, tree: Option<&str>) -> Result<String
             return Err("expected a regular, project-relative trusted input".into());
         }
         let object = format!("{tree}:./{}", path.to_str().ok_or("expected UTF-8 path")?);
-        let reviewed = git_text(root, &["cat-file", "blob", &object])?;
-        if reviewed != fs::read_to_string(file)? {
+        let reviewed = git_bytes(root, &["cat-file", "blob", &object])?;
+        if reviewed != fs::read(file)? {
             return Err(format!("trusted input changed: {}", path.display()).into());
         }
         return Ok(reviewed);
     }
-    Ok(fs::read_to_string(file)?)
+    Ok(fs::read(file)?)
 }
 
 struct Selection<'a> {
@@ -392,23 +400,16 @@ impl Selection<'_> {
 }
 
 fn trusted_examples(
-    root: &Path,
     path: &Path,
-    tree: Option<&str>,
+    text: &str,
     file: &str,
     p: &syntax::Program,
     out: &mut Output,
 ) -> Result<()> {
-    let text = protected_text(root, path, tree)?;
-    let cases = match syntax::parse_examples(&text, p) {
+    let cases = match syntax::parse_examples(text, p) {
         Ok(cases) => cases,
         Err(d) => {
-            out.diagnostic(
-                path.to_str().ok_or("expected UTF-8 path")?,
-                &text,
-                &d,
-                false,
-            );
+            out.diagnostic(path.to_str().ok_or("expected UTF-8 path")?, text, &d, false);
             if d.code == "syntax" {
                 return Err(format!("invalid trusted examples: {}", path.display()).into());
             }
@@ -819,11 +820,22 @@ fn run(cmd: &str, o: &Options, out: &mut Output) -> Result<()> {
             }
             if let Some(path) = examples.as_ref().and_then(|paths| paths.get(name)) {
                 selection.example(file, path, false)?;
+                let text = match gilt::decode_source(protected_bytes(&root, path, tree)?) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        out.diagnostic(
+                            path.to_str().ok_or("expected UTF-8 path")?,
+                            &error.prefix,
+                            &error.diagnostic,
+                            false,
+                        );
+                        return Err(format!("invalid trusted examples: {}", path.display()).into());
+                    }
+                };
                 if protected {
-                    let text = protected_text(&root, path, tree)?;
                     independent.evaluate_file(path, &text, &p, (name, &source), o, out)?;
                 } else {
-                    trusted_examples(&root, path, tree, name, &p, out)?;
+                    trusted_examples(path, &text, name, &p, out)?;
                 }
             } else if protected || examples.is_some() {
                 out.status("missing-trusted-examples", name, "failed")

@@ -34,24 +34,27 @@ pub enum Comparison {
 }
 
 impl Comparison {
+    pub fn invalid(revision: &'static str, d: Diagnostic) -> Self {
+        Self::Incomplete {
+            reason: format!("{revision}: {}", d.message),
+            revision: Some(revision),
+            diagnostic: Some(Box::new(d)),
+        }
+    }
+
     pub fn preserves(&self) -> bool {
         matches!(self, Self::Compatible | Self::Equivalent)
     }
 }
 
 pub fn compare(old: &str, new: &str, name: &str, solver: &str) -> Comparison {
-    let invalid = |revision, d: Diagnostic| Comparison::Incomplete {
-        reason: format!("{revision}: {}", d.message),
-        revision: Some(revision),
-        diagnostic: Some(Box::new(d)),
-    };
     let old = match revision(old) {
         Ok(p) => p,
-        Err(d) => return invalid("old", d),
+        Err(d) => return Comparison::invalid("old", d),
     };
     let new = match revision(new) {
         Ok(p) => p,
-        Err(d) => return invalid("new", d),
+        Err(d) => return Comparison::invalid("new", d),
     };
     check(&old, &new, name, &Solver::new(solver)).unwrap_or_else(|reason| Comparison::Incomplete {
         reason,

@@ -56,6 +56,8 @@ fn string_contracts_reject_wrong_arguments_and_results() {
 
 #[test]
 fn string_names_keep_their_declared_meanings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("names.proof");
     for source in [
         "record string { value: bool }
          fn keep(x: string) -> string { x }
@@ -75,6 +77,13 @@ fn string_names_keep_their_declared_meanings() {
             let report = gilt::examples(&text);
             assert_eq!(report.tests_passed, 1, "{text}: {report:?}");
         }
+        std::fs::write(&path, source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .args(["--cli-version", "2", "test"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{source}: {output:?}");
     }
 }
 
@@ -170,6 +179,70 @@ fn malformed_utf8_stops_proof_build_and_lint_at_the_invalid_sequence() {
         }
     }
     assert!(!dir.path().join("snapshot").exists());
+    assert!(!dir.path().join("app").exists());
+}
+
+#[test]
+fn malformed_review_inputs_keep_the_file_and_byte_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = "fn f() -> string {\n  \"λ";
+    std::fs::write(
+        dir.path().join("bad.proof"),
+        [prefix.as_bytes(), b"\xff"].concat(),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("ok.gilt"), "fn f() -> bool { true }").unwrap();
+    std::fs::write(dir.path().join("review.json"), "{}").unwrap();
+    for args in [
+        "contract-quality bad.proof --json",
+        "native-check bad.proof --out app",
+        "preview bad.proof --function f --baseline review.json --expect stale --body true --json",
+        "contract-alternatives bad.proof --examples ok.gilt --json",
+        "contract-alternatives ok.gilt --examples bad.proof --json",
+        "contract-compare ok.gilt bad.proof --function f --json",
+        "audit bad.proof",
+        "obligation bad.proof --function f --baseline review.json --generate proof --json",
+        "validate-translation bad.proof app",
+        "--cli-version 2 test ok.gilt --examples bad.proof --json",
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}: {output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = if args.starts_with("--cli-version") {
+            let row = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["phase"] == "diagnostic")
+                .unwrap();
+            assert_eq!(row["id"], "bad.proof");
+            &row["diagnostic"]
+        } else if args.starts_with("obligation") {
+            &report["diagnostic"]
+        } else if args.starts_with("contract-compare") {
+            assert_eq!(report["revision"], "new");
+            &report["diagnostic"]
+        } else {
+            &report["diagnostics"][0]
+        };
+        if args.starts_with("contract-alternatives") {
+            assert_eq!(
+                error["source"],
+                if args.contains("--examples bad") {
+                    "examples"
+                } else {
+                    "review"
+                }
+            );
+        }
+        assert_eq!(error["code"], "syntax", "{args}: {report}");
+        assert_eq!(error["start"], prefix.len());
+        assert_eq!(error["end"], prefix.len() + 1);
+    }
     assert!(!dir.path().join("app").exists());
 }
 
