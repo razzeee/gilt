@@ -1,5 +1,6 @@
 use gilt::{syntax, web};
-use std::{fs, process::Command};
+use std::fs;
+mod browser;
 
 #[test]
 #[ignore = "requires Z3 and Node"]
@@ -23,27 +24,10 @@ fn form_views_preflight_every_field_before_writing() {
     )
     .unwrap();
     let output = dir.path().join("app");
-    let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args([
-            "build",
-            "examples/transfer.proof",
-            "--baseline",
-            "examples/transfer.contracts.json",
-            "--target",
-            "web",
-            "--view",
-        ])
-        .arg(bindings)
-        .arg("--out")
-        .arg(&output)
-        .output()
-        .unwrap();
+    let build = browser::build(&bindings, &output).output().unwrap();
     assert!(build.status.success(), "{build:?}");
-    let host = Command::new("node")
-        .current_dir(output)
-        .args([
-            "--input-type=module",
-            "-e",
+    let host = browser::node(&output)
+        .arg(
             r#"
 import {search, progress, pair, toggle, mount, page, other, show, sidebar, lists} from './program.mjs';
 import assert from 'node:assert/strict';
@@ -191,6 +175,7 @@ ordered.children[0].textContent = '';
 assert.deepEqual(show({...targets, results:ordered}).results, ['']);
 for (const children of [
   [new Element('span')],
+  [Object.defineProperty(new Element('span'), 'localName', {value:'li'})],
   [new Element('li', {ns:'http://www.w3.org/2000/svg'})],
   [new Element('li', {textContent:'\uD800'})],
   [new Element('li', {textContent:'x'.repeat(13)})],
@@ -226,7 +211,7 @@ assert.deepEqual(show(targets), {results:[], notice:'Empty'});
 search(nodes, before);
 assert.deepEqual(search(nodes), before);
 "#,
-        ])
+        )
         .output()
         .unwrap();
     assert!(host.status.success(), "{host:?}");
@@ -248,6 +233,7 @@ fn form_views_reject_invalid_declarations() {
         "view search = {query: status",
         "view search = {query: value}; view search = enabled hidden;",
         "view mount = {query: input};",
+        "view mount = {query: input prevent};",
         "view mount = {search: submit default};",
         "view mount = {search: submit prevent, query: value};",
         "view mount = {query: value, stop: cancel allow};",
@@ -284,11 +270,8 @@ fn views_only_write_typed_dom_properties() {
         web::emit(&program).unwrap() + &js,
     )
     .unwrap();
-    let result = Command::new("node")
-        .current_dir(d.path())
-        .args([
-            "--input-type=module",
-            "-e",
+    let result = browser::node(d.path())
+        .arg(
             r#"
         import {message,toggle,select} from './view.mjs';
         import assert from 'node:assert/strict';
@@ -303,7 +286,7 @@ fn views_only_write_typed_dom_properties() {
         assert.equal(node.hidden,false);
         assert.equal(node['aria-pressed'],'true');
     "#,
-        ])
+        )
         .output()
         .unwrap();
     assert!(

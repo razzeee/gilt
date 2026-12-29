@@ -317,152 +317,74 @@ pub struct ViewModule<'a> {
     pub json_schemas: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
-fn json_fields<'a>(
-    tokens: &[syntax::Token<'a>],
-    it: &mut std::iter::Peekable<impl ExactSizeIterator<Item = &'a str>>,
-    depth: usize,
-) -> Result<serde_json::Value, String> {
-    let start = tokens[tokens.len() - it.len()].start;
-    if depth > 4 {
-        return Err(format!("at most four nested lists at byte {start}"));
-    }
-    if it.next() != Some("{") {
-        return Err(format!("expected json record at byte {start}"));
-    }
-    let mut fields = std::collections::BTreeMap::new();
-    loop {
-        let offset = tokens[tokens.len() - it.len()].start;
-        let field = it.next().unwrap();
-        if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || it.next() != Some(":")
-        {
-            return Err(format!("expected json field and `:` at byte {offset}"));
-        }
-        let optional = it.next_if_eq(&"optional").is_some();
-        let nullable = it.next_if_eq(&"nullable").is_some();
-        let Some(ty @ ("string" | "bool" | "u8" | "u64" | "list")) = it.next() else {
-            return Err(format!(
-                "expected json field type for `{field}` at byte {offset}"
-            ));
-        };
-        let mut schema = serde_json::json!({"type":ty, "optional":optional, "nullable":nullable});
-        if ty == "list" || (ty == "string" && it.peek() == Some(&"(")) {
-            if it.next() != Some("(") {
-                return Err(format!("expected list bound at byte {offset}"));
-            }
-            let limit = it
-                .next()
-                .and_then(|n| n.parse::<u32>().ok())
-                .filter(|n| (1..=1_048_576).contains(n))
-                .ok_or_else(|| format!("expected limit in 1..1048576 at byte {offset}"))?;
-            schema["limit"] = limit.into();
-            if ty == "list" {
-                if it.next() != Some(",") {
-                    return Err(format!("expected `,` before list record at byte {offset}"));
-                }
-                schema["fields"] = json_fields(tokens, it, depth + 1)?;
-            }
-            if it.next() != Some(")") {
-                return Err(format!("expected `)` at byte {offset}"));
-            }
-        }
-        if fields.insert(field, schema).is_some() {
-            return Err(format!("duplicate json field `{field}` at byte {offset}"));
-        }
-        match it.next() {
-            Some(",") => continue,
-            Some("}") => break,
-            _ => {
-                return Err(format!(
-                    "expected `,` or `}}` after `{field}` at byte {offset}"
-                ));
-            }
-        }
-    }
-    Ok(serde_json::json!(fields.into_iter().collect::<Vec<_>>()))
+struct ViewTokens<'a> {
+    tokens: std::vec::IntoIter<syntax::Token<'a>>,
+    current: syntax::Token<'a>,
 }
 
-fn json_field<'a>(fields: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
-    fields
-        .as_array()?
-        .iter()
-        .find(|pair| pair[0] == name)?
-        .get(1)
+impl<'a> ViewTokens<'a> {
+    fn next(&mut self) -> Option<&'a str> {
+        self.current = self.tokens.next()?;
+        Some(self.current.text)
+    }
+
+    fn peek(&self) -> Option<&'a str> {
+        self.tokens.as_slice().first().map(|t| t.text)
+    }
+
+    fn next_if_eq(&mut self, text: &str) -> Option<&'a str> {
+        if self.peek() == Some(text) {
+            self.next()
+        } else {
+            None
+        }
+    }
+
+    fn field(
+        &mut self,
+        kind: &str,
+        duplicate: impl FnOnce(&'a str) -> bool,
+    ) -> Result<&'a str, String> {
+        if let Some(field) = self.next()
+            && field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        {
+            if duplicate(field) {
+                return Err(format!("duplicate {kind} field `{field}`"));
+            }
+            if self.next() == Some(":") {
+                return Ok(field);
+            }
+        }
+        Err(format!("expected {kind} field and `:`"))
+    }
+
+    fn end_record(&mut self, field: &str) -> Result<bool, String> {
+        match self.next() {
+            Some(",") => Ok(false),
+            Some("}") => Ok(true),
+            _ => Err(format!("expected `,` or `}}` after `{field}`")),
+        }
+    }
 }
 
-pub fn view_module<'a>(
-    program: &Program,
-    source: &'a str,
-    web_only: bool,
-) -> Result<ViewModule<'a>, String> {
-    let tokens = syntax::tokenize(source, false, true).map_err(|d| d.message)?;
-    let mut it = tokens.iter().map(|t| t.text).peekable();
-    let mut names: std::collections::BTreeSet<_> =
-        program.functions.iter().map(|f| f.name.as_str()).collect();
-    let mut output = String::new();
-    let mut string_exports = Vec::new();
-    let mut json_exports = Vec::new();
-    let mut json_schemas = std::collections::BTreeMap::new();
-    let mut has_form = false;
-    let mut has_events = false;
-    while it.peek() != Some(&"") {
-        let start = tokens[tokens.len() - it.len()].start;
-        let declaration = it.next();
-        if !matches!(declaration, Some("view" | "string" | "json")) {
-            return Err(format!(
-                "expected view, string or json declaration at byte {start}"
-            ));
-        }
-        let name = it.next().ok_or("missing view name")?;
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || !names.insert(name)
-            || it.next() != Some("=")
-        {
-            return Err(format!(
-                "expected a unique view name and `=` at byte {start}"
-            ));
-        }
-        if declaration == Some("json") {
-            if !web_only {
-                return Err(format!("json bindings require web only at byte {start}"));
-            }
-            let schema = json_fields(&tokens, &mut it, 0)?;
-            if it.next() != Some(";") {
-                return Err(format!("expected `;` after json record at byte {start}"));
-            }
-            if json_exports.is_empty() {
-                output.push_str(include_str!("web/json.js"));
-            }
-            json_exports.push(name);
-            output.push_str(&format!(
-                "const json_{name} = jsonDecoder('{name}', {schema});\nexport {{ json_{name} as {name} }};\n"
-            ));
-            json_schemas.insert(name.to_owned(), schema);
-            continue;
-        }
-        if declaration == Some("string") {
-            if !web_only {
-                return Err(format!("string bindings require web only at byte {start}"));
-            }
-            string_exports.push(name);
-            let offset = tokens[tokens.len() - it.len()].start;
-            let operation = it.next().ok_or("expected string operation")?;
-            let (params, arity, strings, body) = match operation {
-                "concat" => ("left, right", 2, "left, right", "return left + right;"),
-                "equal" => ("left, right", 2, "left, right", "return left === right;"),
-                "length" => (
-                    "text",
-                    1,
-                    "text",
-                    r#"let count = 0;
+fn string_binding(it: &mut ViewTokens<'_>, name: &str) -> Result<String, String> {
+    let operation = it.next().ok_or("expected string operation")?;
+    let (params, arity, strings, body) = match operation {
+        "concat" => ("left, right", 2, "left, right", "return left + right;"),
+        "equal" => ("left, right", 2, "left, right", "return left === right;"),
+        "length" => (
+            "text",
+            1,
+            "text",
+            r#"let count = 0;
   for (const scalar of text) count++;
   return BigInt(count);"#,
-                ),
-                "slice" => (
-                    "text, start, end",
-                    3,
-                    "text",
-                    r#"if (typeof start !== 'bigint' || typeof end !== 'bigint')
+        ),
+        "slice" => (
+            "text, start, end",
+            3,
+            "text",
+            r#"if (typeof start !== 'bigint' || typeof end !== 'bigint')
     throw new TypeError('expected bigint scalar indices');
   if (start < 0n || end < start || end > text.length)
     throw new RangeError('invalid scalar range');
@@ -476,201 +398,435 @@ pub fn view_module<'a>(
   }
   if (index !== to) throw new RangeError('invalid scalar range');
   return text.slice(first, offset);"#,
-                ),
-                _ => {
-                    return Err(format!(
-                        "unknown string operation `{operation}` at byte {offset}"
-                    ));
-                }
-            };
-            if it.next() != Some(";") {
-                return Err(format!(
-                    "expected `;` after string declaration at byte {start}"
-                ));
-            }
-            output.push_str(&format!(
-                r#"function string_{name}({params}) {{
+        ),
+        _ => {
+            return Err(format!("unknown string operation `{operation}`"));
+        }
+    };
+    if it.next() != Some(";") {
+        return Err("expected `;` after string declaration".into());
+    }
+    Ok(format!(
+        r#"function string_{name}({params}) {{
   if (arguments.length !== {arity}) throw new TypeError('expected argument count: {arity}');
   for (const value of [{strings}]) {{
-    if (typeof value !== 'string' || /[\uD800-\uDFFF]/u.test(value))
+    if (!isScalarString(value))
       throw new TypeError('expected Unicode scalar string');
   }}
   {body}
 }}
 export {{ string_{name} as {name} }};
 "#
+    ))
+}
+
+#[derive(serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(transparent)]
+struct JsonFields(Vec<(String, JsonField)>);
+
+#[derive(serde::Serialize, serde::Deserialize, PartialEq)]
+struct JsonField {
+    #[serde(rename = "type")]
+    kind: String,
+    optional: bool,
+    nullable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fields: Option<JsonFields>,
+}
+
+impl JsonFields {
+    fn get(&self, name: &str) -> Option<&JsonField> {
+        let index = self
+            .0
+            .binary_search_by(|(key, _)| key.as_str().cmp(name))
+            .ok()?;
+        Some(&self.0[index].1)
+    }
+
+    fn list_label(&self, name: &str, label: &str) -> Option<(u32, Option<u32>)> {
+        let list = self.get(name)?;
+        let text = list.fields.as_ref()?.get(label)?;
+        if text.kind != "string" || text.optional || text.nullable {
+            return None;
+        }
+        Some((list.limit?, text.limit))
+    }
+
+    fn difference(&self, path: &str, actual: &Self) -> Option<String> {
+        for (name, expected) in &self.0 {
+            let path = format!("{path}.{name}");
+            let Some(found) = actual.get(name) else {
+                return Some(format!("{path}: missing field"));
+            };
+            if expected == found {
+                continue;
+            }
+            if expected.kind != found.kind {
+                return Some(format!(
+                    "{path}.type: expected {}, found {}",
+                    expected.kind, found.kind
+                ));
+            }
+            if expected.optional != found.optional {
+                return Some(format!(
+                    "{path}.optional: expected {}, found {}",
+                    expected.optional, found.optional
+                ));
+            }
+            if expected.nullable != found.nullable {
+                return Some(format!(
+                    "{path}.nullable: expected {}, found {}",
+                    expected.nullable, found.nullable
+                ));
+            }
+            if expected.limit != found.limit {
+                let limit =
+                    |n: Option<u32>| n.map_or_else(|| "unbounded".to_owned(), |n| n.to_string());
+                return Some(format!(
+                    "{path}.limit: expected {}, found {}",
+                    limit(expected.limit),
+                    limit(found.limit)
+                ));
+            }
+            return expected
+                .fields
+                .as_ref()?
+                .difference(&format!("{path}[]"), found.fields.as_ref()?);
+        }
+        actual
+            .0
+            .iter()
+            .find(|(key, _)| self.get(key).is_none())
+            .map(|(key, _)| format!("{path}.{key}: added field"))
+    }
+}
+
+impl ViewModule<'_> {
+    pub fn check_json_schemas(
+        &self,
+        reviewed: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), String> {
+        for (name, schema) in reviewed {
+            let Some(actual) = self.json_schemas.get(name) else {
+                return Err(format!("missing JSON decoder `{name}`"));
+            };
+            if actual != schema {
+                use serde::Deserialize;
+                let detail = JsonFields::deserialize(schema)
+                    .ok()
+                    .and_then(|expected| {
+                        expected.difference(name, &JsonFields::deserialize(actual).ok()?)
+                    })
+                    .unwrap_or_else(|| format!("JSON decoder `{name}` changed"));
+                return Err(detail);
+            }
+        }
+        for name in self.json_schemas.keys() {
+            if !reviewed.contains_key(name) {
+                return Err(format!("added JSON decoder `{name}`"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn json_fields(it: &mut ViewTokens<'_>, depth: usize) -> Result<JsonFields, String> {
+    if depth > 4 {
+        return Err("at most four nested lists".to_owned());
+    }
+    if it.next() != Some("{") {
+        return Err("expected json record".to_owned());
+    }
+    let mut fields = std::collections::BTreeMap::new();
+    loop {
+        let field = it.field("json", |name| fields.contains_key(name))?;
+        let optional = it.next_if_eq("optional").is_some();
+        let nullable = it.next_if_eq("nullable").is_some();
+        let Some(ty @ ("string" | "bool" | "u8" | "u64" | "list")) = it.next() else {
+            return Err(format!("expected json field type for `{field}`"));
+        };
+        let mut schema = JsonField {
+            kind: ty.to_owned(),
+            optional,
+            nullable,
+            limit: None,
+            fields: None,
+        };
+        if ty == "list" || (ty == "string" && it.peek() == Some("(")) {
+            if it.next() != Some("(") {
+                return Err("expected list bound".to_owned());
+            }
+            let limit = it
+                .next()
+                .and_then(|n| n.parse::<u32>().ok())
+                .filter(|n| (1..=1_048_576).contains(n))
+                .ok_or_else(|| "expected limit in 1..1048576".to_owned())?;
+            schema.limit = Some(limit);
+            if ty == "list" {
+                if it.next() != Some(",") {
+                    return Err("expected `,` before list record".to_owned());
+                }
+                schema.fields = Some(json_fields(it, depth + 1)?);
+            }
+            if it.next() != Some(")") {
+                return Err("expected `)`".to_owned());
+            }
+        }
+        fields.insert(field.to_owned(), schema);
+        if it.end_record(field)? {
+            break;
+        }
+    }
+    Ok(JsonFields(fields.into_iter().collect()))
+}
+
+pub fn view_module<'a>(
+    program: &Program,
+    source: &'a str,
+    web_only: bool,
+) -> Result<ViewModule<'a>, String> {
+    parse_view_module(program, source, web_only)
+        .map_err(|d| format!("{} at byte {}..{}", d.message, d.start, d.end))
+}
+
+pub fn parse_view_module<'a>(
+    program: &Program,
+    source: &'a str,
+    web_only: bool,
+) -> Result<ViewModule<'a>, Diagnostic> {
+    let tokens = syntax::tokenize(source, false, true)?;
+    let mut it = ViewTokens {
+        tokens: tokens.into_iter(),
+        current: syntax::Token { text: "", start: 0 },
+    };
+    declarations(program, &mut it, web_only).map_err(|message| {
+        let token = it.current;
+        Diagnostic::new(
+            "syntax",
+            message,
+            token.start,
+            token.start + token.text.len(),
+        )
+    })
+}
+
+fn declarations<'a>(
+    program: &Program,
+    it: &mut ViewTokens<'a>,
+    web_only: bool,
+) -> Result<ViewModule<'a>, String> {
+    let mut names: std::collections::BTreeSet<_> =
+        program.functions.iter().map(|f| f.name.as_str()).collect();
+    let mut output = String::new();
+    let mut string_exports = Vec::new();
+    let mut json_exports = Vec::new();
+    let mut json_schemas = std::collections::BTreeMap::new();
+    let mut has_form = false;
+    let mut has_events = false;
+    while it.peek() != Some("") {
+        let declaration = it.next();
+        if !matches!(declaration, Some("view" | "string" | "json")) {
+            return Err("expected view, string or json declaration".into());
+        }
+        let name = it.next().ok_or("missing view name")?;
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || !names.insert(name)
+            || it.next() != Some("=")
+        {
+            return Err("expected a unique view name and `=`".into());
+        }
+        if declaration == Some("json") {
+            if !web_only {
+                return Err("json bindings require web only".to_owned());
+            }
+            let schema = json_fields(it, 0)?;
+            if it.next() != Some(";") {
+                return Err("expected `;` after json record".to_owned());
+            }
+            if json_exports.is_empty() {
+                output.push_str(include_str!("web/json.js"));
+            }
+            json_exports.push(name);
+            let encoded = serde_json::to_value(&schema).unwrap();
+            output.push_str(&format!(
+                "const json_{name} = jsonDecoder('{name}', {encoded});\nexport {{ json_{name} as {name} }};\n"
             ));
+            json_schemas.insert(name.to_owned(), schema);
             continue;
         }
-        if it.next_if_eq(&"{").is_some() {
+        if declaration == Some("string") {
             if !web_only {
-                return Err(format!("form views require web only at byte {start}"));
+                return Err("string bindings require web only".to_owned());
             }
-            let mut fields = Vec::new();
-            let mut events = Vec::new();
-            let mut seen = std::collections::BTreeSet::new();
-            loop {
-                let offset = tokens[tokens.len() - it.len()].start;
-                let field = it.next().unwrap();
-                if !field.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                    || !seen.insert(field)
-                    || it.next() != Some(":")
-                {
-                    return Err(format!(
-                        "expected unique view field and `:` at byte {offset}"
-                    ));
-                }
-                match it.next() {
-                    Some(property @ ("value" | "disabled" | "text" | "status"))
-                        if events.is_empty() =>
-                    {
-                        fields.push(serde_json::json!([field, property]));
-                    }
-                    Some("list") if events.is_empty() => {
-                        let invalid = || {
-                            format!(
-                                "expected list(decoder, label) with a declared `{field}` list and required string label at byte {offset}"
-                            )
-                        };
-                        it.next_if_eq(&"(").ok_or_else(invalid)?;
-                        let decoder = it.next().ok_or_else(invalid)?;
-                        it.next_if_eq(&",").ok_or_else(invalid)?;
-                        let label = it.next().ok_or_else(invalid)?;
-                        it.next_if_eq(&")").ok_or_else(invalid)?;
-                        let schema = json_schemas.get(decoder).ok_or_else(invalid)?;
-                        let list = json_field(schema, field).ok_or_else(invalid)?;
-                        let text = json_field(&list["fields"], label).ok_or_else(invalid)?;
-                        if text["type"] != "string"
-                            || text["optional"] != false
-                            || text["nullable"] != false
-                        {
-                            return Err(invalid());
-                        }
-                        fields.push(serde_json::json!([
-                            field,
-                            "list",
-                            decoder,
-                            label,
-                            list["limit"],
-                            text["limit"]
-                        ]));
-                    }
-                    Some(event @ ("input" | "submit" | "click" | "cancel"))
-                        if fields.is_empty() =>
-                    {
-                        let Some(action @ ("allow" | "prevent")) = it.next() else {
-                            return Err(format!(
-                                "expected `allow` or `prevent` for `{field}` at byte {offset}"
-                            ));
-                        };
-                        events.push((field, event, action));
-                    }
-                    _ => {
-                        return Err(format!(
-                            "invalid view property for `{field}` at byte {offset}"
-                        ));
-                    }
-                }
-                match it.next() {
-                    Some(",") => continue,
-                    Some("}") => break,
-                    _ => {
-                        return Err(format!(
-                            "expected `,` or `}}` after `{field}` at byte {offset}"
-                        ));
-                    }
-                }
+            string_exports.push(name);
+            output.push_str(&string_binding(it, name)?);
+            continue;
+        }
+        if it.next_if_eq("{").is_some() {
+            if !web_only {
+                return Err("form views require web only".to_owned());
             }
-            if it.next() != Some(";") {
-                return Err(format!("expected `;` after form view at byte {start}"));
-            }
+            let (factory, schema) = form_binding(it, &json_schemas)?;
             if !has_form {
                 output.push_str(include_str!("web/form.js"));
                 has_form = true;
             }
-            let (factory, schema) = if events.is_empty() {
-                ("formView", serde_json::to_string(&fields).unwrap())
-            } else {
-                if !has_events {
-                    output.push_str(include_str!("web/events.js"));
-                    has_events = true;
-                }
-                ("formEvents", serde_json::to_string(&events).unwrap())
-            };
+            if factory == "formEvents" && !has_events {
+                output.push_str(include_str!("web/events.js"));
+                has_events = true;
+            }
             output.push_str(&format!(
                 "const render_{name} = {factory}({schema});\nexport {{ render_{name} as {name} }};\n"
             ));
             continue;
         }
-        let policy = it.next().ok_or("expected policy")?;
-        let f = program
-            .functions
-            .iter()
-            .find(|f| f.name == policy)
-            .ok_or_else(|| format!("unknown view policy: {policy}"))?;
-        let property = it.next().ok_or("expected property")?;
-        let action = match (property, f.returns) {
-            ("hidden", Type::Bool) => "node.hidden = result;".to_owned(),
-            ("aria_pressed", Type::Bool) => {
-                "node.setAttribute('aria-pressed', String(result));".to_owned()
-            }
-            ("text" | "aria_sort", Type::U8 | Type::Bool) => {
-                if it.next() != Some("[") {
-                    return Err("expected view labels".into());
-                }
-                let mut labels = Vec::new();
-                loop {
-                    let label = it
-                        .next()
-                        .and_then(|s| s.strip_prefix('"'))
-                        .and_then(|s| s.strip_suffix('"'))
-                        .ok_or("expected a quoted view label")?;
-                    if property == "aria_sort"
-                        && !matches!(label, "" | "ascending" | "descending" | "other" | "none")
-                    {
-                        return Err("invalid aria-sort value".into());
-                    }
-                    labels.push(label);
-                    match it.next() {
-                        Some("]") => break,
-                        Some(",") => (),
-                        _ => return Err("expected `,` or `]`".into()),
-                    }
-                }
-                if (f.returns == Type::Bool && labels.len() != 2) || labels.len() > 256 {
-                    return Err("invalid view label count".into());
-                }
-                let values = serde_json::to_string(&labels)
-                    .unwrap()
-                    .replace('<', "\\u003c");
-                let assign = if property == "text" {
-                    "node.textContent = value;"
-                } else {
-                    "if (value) node.setAttribute('aria-sort', value); else node.removeAttribute('aria-sort');"
-                };
-                format!(
-                    "const value = {values}[Number(result)];\n  if (value === undefined) throw new RangeError('missing view label');\n  {assign}"
-                )
-            }
-            _ => {
-                return Err(format!(
-                    "invalid view property `{property}` for {}",
-                    f.returns
-                ));
-            }
-        };
-        if it.next() != Some(";") {
-            return Err("expected `;` after view".into());
-        }
-        output.push_str(&format!("function render_{name}(node, ...args) {{\n  if (args.length !== {}) throw new TypeError('view argument count');\n  const result = f_{policy}(...args);\n  {action}\n  return result;\n}}\nexport {{ render_{name} as {name} }};\n",f.params.len()));
+        output.push_str(&policy_binding(program, it, name)?);
     }
     if output.is_empty() {
         return Err("expected at least one view".into());
+    }
+    if has_form || !string_exports.is_empty() {
+        output.push_str(include_str!("web/string.js"));
     }
     Ok(ViewModule {
         javascript: output,
         string_exports,
         json_exports,
-        json_schemas,
+        json_schemas: json_schemas
+            .into_iter()
+            .map(|(name, schema)| (name, serde_json::to_value(schema).unwrap()))
+            .collect(),
     })
+}
+
+fn form_binding(
+    it: &mut ViewTokens<'_>,
+    json_schemas: &std::collections::BTreeMap<String, JsonFields>,
+) -> Result<(&'static str, String), String> {
+    let mut fields = Vec::new();
+    let mut events = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        let field = it.field("view", |name| !seen.insert(name))?;
+        match it.next() {
+            Some(property @ ("value" | "disabled" | "text" | "status")) if events.is_empty() => {
+                fields.push(serde_json::json!([field, property]));
+            }
+            Some("list") if events.is_empty() => {
+                let invalid = || {
+                    format!(
+                        "expected list(decoder, label) with a declared `{field}` list and required string label"
+                    )
+                };
+                it.next_if_eq("(").ok_or_else(invalid)?;
+                let decoder = it.next().ok_or_else(invalid)?;
+                it.next_if_eq(",").ok_or_else(invalid)?;
+                let label = it.next().ok_or_else(invalid)?;
+                it.next_if_eq(")").ok_or_else(invalid)?;
+                let schema = json_schemas.get(decoder).ok_or_else(invalid)?;
+                let (limit, label_limit) = schema.list_label(field, label).ok_or_else(invalid)?;
+                fields.push(serde_json::json!([
+                    field,
+                    "list",
+                    {"decoder":decoder, "label":label, "limit":limit, "labelLimit":label_limit}
+                ]));
+            }
+            Some(event @ ("input" | "submit" | "click" | "cancel")) if fields.is_empty() => {
+                let Some(action @ ("allow" | "prevent")) = it.next() else {
+                    return Err(format!("expected `allow` or `prevent` for `{field}`"));
+                };
+                if event == "input" && action == "prevent" {
+                    return Err(format!("input events require `allow` for `{field}`"));
+                }
+                events.push((field, event, action));
+            }
+            _ => {
+                return Err(format!("invalid view property for `{field}`"));
+            }
+        }
+        if it.end_record(field)? {
+            break;
+        }
+    }
+    if it.next() != Some(";") {
+        return Err("expected `;` after form view".to_owned());
+    }
+    if events.is_empty() {
+        Ok(("formView", serde_json::to_string(&fields).unwrap()))
+    } else {
+        Ok(("formEvents", serde_json::to_string(&events).unwrap()))
+    }
+}
+
+fn policy_binding(
+    program: &Program,
+    it: &mut ViewTokens<'_>,
+    name: &str,
+) -> Result<String, String> {
+    let policy = it.next().ok_or("expected policy")?;
+    let f = program
+        .functions
+        .iter()
+        .find(|f| f.name == policy)
+        .ok_or_else(|| format!("unknown view policy: {policy}"))?;
+    let property = it.next().ok_or("expected property")?;
+    let action = match (property, f.returns) {
+        ("hidden", Type::Bool) => "node.hidden = result;".to_owned(),
+        ("aria_pressed", Type::Bool) => {
+            "node.setAttribute('aria-pressed', String(result));".to_owned()
+        }
+        ("text" | "aria_sort", Type::U8 | Type::Bool) => {
+            if it.next() != Some("[") {
+                return Err("expected view labels".into());
+            }
+            let mut labels = Vec::new();
+            loop {
+                let label = it
+                    .next()
+                    .and_then(|s| s.strip_prefix('"'))
+                    .and_then(|s| s.strip_suffix('"'))
+                    .ok_or("expected a quoted view label")?;
+                if property == "aria_sort"
+                    && !matches!(label, "" | "ascending" | "descending" | "other" | "none")
+                {
+                    return Err("invalid aria-sort value".into());
+                }
+                labels.push(label);
+                match it.next() {
+                    Some("]") => break,
+                    Some(",") => (),
+                    _ => return Err("expected `,` or `]`".into()),
+                }
+            }
+            if (f.returns == Type::Bool && labels.len() != 2) || labels.len() > 256 {
+                return Err("invalid view label count".into());
+            }
+            let values = serde_json::to_string(&labels)
+                .unwrap()
+                .replace('<', "\\u003c");
+            let assign = if property == "text" {
+                "node.textContent = value;"
+            } else {
+                "if (value) node.setAttribute('aria-sort', value); else node.removeAttribute('aria-sort');"
+            };
+            format!(
+                "const value = {values}[Number(result)];\n  if (value === undefined) throw new RangeError('missing view label');\n  {assign}"
+            )
+        }
+        _ => {
+            return Err(format!(
+                "invalid view property `{property}` for {}",
+                f.returns
+            ));
+        }
+    };
+    if it.next() != Some(";") {
+        return Err("expected `;` after view".into());
+    }
+    Ok(format!(
+        "function render_{name}(node, ...args) {{\n  if (args.length !== {}) throw new TypeError('view argument count');\n  const result = f_{policy}(...args);\n  {action}\n  return result;\n}}\nexport {{ render_{name} as {name} }};\n",
+        f.params.len()
+    ))
 }

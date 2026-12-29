@@ -1,5 +1,6 @@
 use gilt::{symbolic, web};
 use std::{fs, process::Command};
+mod browser;
 
 const SOURCE: &str = include_str!("../examples/browser-search/transitions.vts");
 const PAIR: &str = include_str!("../examples/browser-search/pair.vts");
@@ -156,19 +157,7 @@ fn only_the_current_search_can_publish_decoded_results() {
         .output()
         .unwrap();
     assert!(policy.status.success(), "{policy:?}");
-    let bindings = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .args([
-            "build",
-            "examples/transfer.proof",
-            "--baseline",
-            "examples/transfer.contracts.json",
-            "--target",
-            "web",
-            "--view",
-            "tests/search-response.gilt",
-            "--out",
-        ])
-        .arg(dir.join("app"))
+    let bindings = browser::build("tests/search-response.gilt".as_ref(), &dir.join("app"))
         .output()
         .unwrap();
     assert!(bindings.status.success(), "{bindings:?}");
@@ -177,13 +166,8 @@ fn only_the_current_search_can_publish_decoded_results() {
         dir.join("lifecycle.mjs"),
     )
     .unwrap();
-    let check = Command::new("node")
-        .current_dir(dir)
-        .args([
-            "--input-type=module",
-            "-e",
-            include_str!("search-lifecycle.mjs"),
-        ])
+    let check = browser::node(dir)
+        .arg(include_str!("search-lifecycle.mjs"))
         .output()
         .unwrap();
     assert!(
