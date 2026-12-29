@@ -15,7 +15,7 @@ spelling preserves the reviewed type. Use `bool` for Booleans. Names such
 as `boolean` and `byte` remain available for functions and parameters.
 
 Pure functions accept and return `i8`, `u8`, `u16`, `u32`, `u64`, `bool`,
-`Option<T>` and `Result<T, E>`. Use `i8` for values from -128 through 127
+`string`, `Option<T>` and `Result<T, E>`. Use `i8` for values from -128 through 127
 in interpreted examples, exhaustive checks and symbolic proofs. Compiled
 targets reject `i8` and unary minus. Use `u16` for
 values from 0 through 65535 in interpreted examples, exhaustive checks and
@@ -229,8 +229,21 @@ test zero {
 ```
 
 Bodies contain one expression. `result` names the return value only in
-postconditions. Identifiers are ASCII; keywords, type names, and `result` cannot
-be declaration names. Line comments start with `//`.
+postconditions. Identifiers are ASCII. Reserved keywords and `result` cannot
+be declaration names. Line comments start with `//` outside quoted text.
+
+In pure function signatures, `string` denotes immutable Unicode text. It
+remains an identifier elsewhere. Write literals on one line in UTF-8 between
+double quotes. Use `\"`, `\\`, `\n`, `\r`, `\t` and `\0` for a quote,
+backslash, line feed, carriage return, tab and zero. `\u{1F600}` denotes 😀.
+Use one to six hexadecimal digits for a Unicode scalar through `10FFFF`,
+excluding surrogates `D800` through `DFFF`. Equality compares the exact
+sequence without normalization. Byte buffers do not convert implicitly.
+
+Use `gilt samples` for string inputs. Exhaustive checking reports an
+incomplete result because their domain is unbounded, even with a
+precondition. Symbolic proof, compiled targets, tagged payloads and
+recursive signatures do not support strings.
 
 Expressions include decimal integer literals, booleans, variables, parentheses,
 `!`, `+`, `-`, `*`, `/`, `%`, comparisons, equality, `&&`, `||`, function calls,

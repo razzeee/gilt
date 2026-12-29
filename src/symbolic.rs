@@ -133,6 +133,7 @@ impl Encoder<'_> {
         }
         let result = match &expr.kind {
             Kind::Record(record) => self.record(record, env, spec)?,
+            Kind::String(_) => return Err("symbolic verification does not support `string`".into()),
             Kind::Field(input, field) => {
                 let mut term = self.term(input, env, spec)?;
                 let Type::Record(id) = input.ty.unwrap() else {
@@ -895,6 +896,7 @@ fn prove_cached(
     };
     if let Err(e) = engine::typecheck(&mut program)
         .and_then(|_| program.require_non_generic_functions("symbolic verification"))
+        .and_then(|_| program.reject_strings("symbolic verification"))
     {
         run.fail(e);
         return run;

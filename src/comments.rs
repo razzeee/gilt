@@ -9,9 +9,17 @@ pub struct Comments {
     pub misplaced: Vec<Diagnostic>,
 }
 
+fn runtime(source: &str) -> bool {
+    source
+        .lines()
+        .map(str::trim_start)
+        .find(|line| !line.is_empty() && !line.starts_with("//"))
+        .is_some_and(|line| line.starts_with("program"))
+}
+
 pub fn collect(source: &str) -> Result<Comments, Diagnostic> {
     let mut ranges = Vec::new();
-    let tokens = syntax::scan(source, false, true, |range| ranges.push(range))?;
+    let tokens = syntax::scan(source, false, runtime(source), |range| ranges.push(range))?;
     let mut result = Comments::default();
     let mut index = 0;
     let mut depth = 0usize;
@@ -121,7 +129,7 @@ pub fn violations(
     fn select(source: &str, all: bool) -> Result<Vec<Diagnostic>, Diagnostic> {
         if all {
             let mut issues = Vec::new();
-            syntax::scan(source, false, true, |r| {
+            syntax::scan(source, false, runtime(source), |r| {
                 issues.push(Diagnostic::new(
                     "comment-forbidden",
                     "this project forbids source comments",

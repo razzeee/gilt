@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 mod generics;
 mod records;
+mod strings;
 pub use records::{Field, Record, RecordExpr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +68,7 @@ pub enum Type {
     U32,
     U64,
     Bool,
+    String,
     Option(Scalar),
     Result(Scalar, Scalar),
     Record(usize),
@@ -84,6 +86,7 @@ impl Display for Type {
             Self::U32 => "u32",
             Self::U64 => "u64",
             Self::Bool => "bool",
+            Self::String => "string",
             Self::Record(id) => return write!(f, "record#{id}"),
             Self::Enum(id) => return write!(f, "enum#{id}"),
             Self::Option(t) => return write!(f, "Option<{}>", Type::from(*t)),
@@ -174,6 +177,7 @@ pub struct Expr {
 pub enum Kind {
     Number(BigInt),
     Bool(bool),
+    String(String),
     Name(String),
     Not(Box<Expr>),
     Neg(Box<Expr>),
@@ -218,6 +222,7 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    pub first_string: Option<std::ops::Range<usize>>,
     pub first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
     pub generic_functions: Vec<std::ops::Range<usize>>,
     pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
@@ -228,7 +233,20 @@ pub struct Program {
 }
 
 impl Program {
+    pub fn reject_strings(&self, operation: &str) -> Result<(), Diagnostic> {
+        if let Some(span) = &self.first_string {
+            return Err(Diagnostic::new(
+                "unsupported",
+                format!("{operation} does not support `string`"),
+                span.start,
+                span.end,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn reject_uncompiled_integers(&self, operation: &str) -> Result<(), Diagnostic> {
+        self.reject_strings(operation)?;
         if let Some((ty, span)) = &self.first_uncompiled_integer {
             return Err(Diagnostic::new(
                 "unsupported",
@@ -290,6 +308,7 @@ fn generated_scanner_matches_tokens_comments_and_diagnostics() {
         "/// λ\r\nx//☃\n\"//\"\r\n",
         "a🦀",
         "a\n\"λ",
+        r#""λ\"//😀" // text"#,
         "\n\n\"bad\nnext",
         "\"\t\"",
         "123nn",
@@ -329,6 +348,7 @@ fn bootstrap_scanner_matches_source_spans() {
     for source in [
         "",
         &boundary,
+        r#""λ\"//😀" // text"#,
         "a.b",
         include_str!("../examples/broken.proof"),
         include_str!("../examples/counter.proof"),
@@ -422,6 +442,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
         generics: Default::default(),
         alias: None,
         first_uncompiled_integer: None,
+        first_string: None,
         scalars: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
@@ -441,6 +462,7 @@ pub fn parse_examples(source: &str, program: &Program) -> Result<Program, Diagno
     while parser.at("test") {
         cases.tests.push(parser.test()?);
     }
+    cases.first_string = cases.first_string.or(parser.first_string.take());
     if cases.tests.is_empty() || !parser.at("") {
         return Err(parser.error("expected one or more named tests and no other declarations"));
     }
@@ -480,7 +502,8 @@ pub(crate) fn scan(
             2..=4 => {
                 let message = match event {
                     2 => "integer literals require BigInt suffix `n`",
-                    3 => "expected a quoted ASCII string",
+                    3 if runtime => "expected a quoted ASCII string",
+                    3 => "unterminated string literal",
                     _ => "unexpected character",
                 };
                 return Err(Diagnostic::new("syntax", message, start, end));
@@ -562,6 +585,23 @@ fn reference_scan(
             operator((bytes[i], next))
         }) {
             i += 2;
+        } else if !runtime && !web && bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() && !matches!(bytes[i], b'"' | b'\n') {
+                if bytes[i] == b'\\' && bytes.get(i + 1).is_some_and(|b| *b != b'\n') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            if bytes.get(i) != Some(&b'"') {
+                return Err(Diagnostic::new(
+                    "syntax",
+                    "unterminated string literal",
+                    start,
+                    i,
+                ));
+            }
+            i += 1;
         } else if runtime && bytes[i] == b'"' {
             i += 1;
             while i < bytes.len() && bytes[i] != b'"' && (32..=126).contains(&bytes[i]) {
@@ -601,6 +641,7 @@ fn reference_scan(
 struct Parser<'a> {
     declared: BTreeSet<String>,
     first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
+    first_string: Option<std::ops::Range<usize>>,
     alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
     generics: generics::Generics,
@@ -649,6 +690,18 @@ impl<'a> Parser<'a> {
             return Err(self.error("expected a non-reserved identifier"));
         }
         Ok(self.take().text.into())
+    }
+    fn signature_type(&mut self) -> Result<Type, Diagnostic> {
+        if !self.web
+            && self.at("string")
+            && !self.declared.contains("string")
+            && !self.generics.bindings.contains_key("string")
+        {
+            let token = self.take();
+            self.first_string.get_or_insert(token.start..token.end());
+            return Ok(Type::String);
+        }
+        self.ty()
     }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
         if let Some(&ty) = self.generics.bindings.get(self.token().text) {
@@ -826,6 +879,7 @@ impl<'a> Parser<'a> {
         }
         program.records = self.records;
         program.first_uncompiled_integer = self.first_uncompiled_integer;
+        program.first_string = self.first_string;
         program.enums = self.enums;
         program.check_layouts()?;
         if let Some(info) = format {
@@ -878,7 +932,7 @@ impl<'a> Parser<'a> {
             while !self.at(")") {
                 let name = self.name()?;
                 self.expect(":")?;
-                params.push((name, self.ty()?));
+                params.push((name, self.signature_type()?));
                 if !self.at(",") {
                     break;
                 }
@@ -886,7 +940,7 @@ impl<'a> Parser<'a> {
             }
             self.expect(")")?;
             self.expect(if self.web { ":" } else { "->" })?;
-            let returns = self.ty()?;
+            let returns = self.signature_type()?;
             if self.web {
                 self.expect("{")?;
             }
@@ -954,6 +1008,10 @@ impl<'a> Parser<'a> {
         let kind = match token.text {
             "true" => Kind::Bool(true),
             "false" => Kind::Bool(false),
+            text if !self.web && text.starts_with('"') => {
+                self.first_string.get_or_insert(token.start..token.end());
+                Kind::String(strings::decode(token)?)
+            }
             "!" => Kind::Not(Box::new(self.expr(7)?)),
             "-" if !self.web => {
                 self.first_uncompiled_integer
@@ -1132,6 +1190,7 @@ impl Display for Expr {
             }
             Kind::Number(n) => write!(f, "{n}"),
             Kind::Bool(b) => write!(f, "{b}"),
+            Kind::String(s) => write!(f, "{s:?}"),
             Kind::Name(n) => f.write_str(n),
             Kind::Construct(case, Some(value)) => write!(f, "{case}({value})"),
             Kind::Construct(case, None) => write!(f, "{case}"),

@@ -51,6 +51,7 @@ impl Emitter<'_> {
                 return Err(format!("unsupported native v2 type `{ty}`"));
             }
             Type::Int => return Err("unsupported native v2 specification integer".into()),
+            Type::String => return Err("unsupported native v2 string".into()),
             Type::Enum(_) | Type::Option(_) | Type::Result(..) => {
                 let mut size = 1;
                 let mut cases = String::new();
@@ -177,6 +178,7 @@ impl Emitter<'_> {
                 ));
             }
             Kind::Neg(_) => return Err("unsupported signed negation".into()),
+            Kind::String(_) => return Err("unsupported string literal".into()),
             Kind::Not(a) => {
                 let a = self.expr(a, names)?;
                 self.code.push_str(&format!("*{v} = !*{a};\n"));
