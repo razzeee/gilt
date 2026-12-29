@@ -46,11 +46,12 @@ fn unsupported_rounding_stops_module_loading() {
         import assert from 'node:assert/strict';
         const round = Math.fround;
         const broken = [undefined, x => x, x => round(x) || 0,
+            x => x === 0 ? 0 : round(x),
             x => Math.abs(x) < 2**-126 ? 0 : round(x),
             x => x === 1/3 ? x : round(x)];
         for (const [i,f] of broken.entries()) {
             Math.fround = f;
-            await assert.rejects(import(`./program.mjs?${i}`), /unsupported/);
+            await assert.rejects(import(`./program.mjs?${i}`), /unsupported binary32 rounding/);
         }
         "#,
     );
@@ -152,6 +153,7 @@ fn javascript_preserves_ieee_results_and_json_bits() {
             ['f32',p.div32(3*2**-149,2),'0x00000002'],
             ['f64',p.div64(3*2**-1074,2),'0x0000000000000002'],
             ['f32',p.div32(-(2**-149),2),'0x80000000'],
+            ['f32',p.div32(0,-1),'0x80000000'],
             ['f64',p.div64(-Number.MIN_VALUE,2),'0x8000000000000000'],
             ['f32',p.neg32(0),'0x80000000'],
             ['f64',p.neg64(0),'0x8000000000000000'],

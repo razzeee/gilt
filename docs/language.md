@@ -434,8 +434,9 @@ passes a `Number`; Wasm rounds it to the parameter precision on entry.
 `gilt build --target web` exports scalar `f32` and `f64` as JavaScript
 `Number` values. An `f32` argument must already be representable in
 binary32. Use `Math.fround` to round a reading before the call. The module
-checks host arithmetic at import and reports unsupported execution if
-rounding or subnormal handling fails.
+checks host arithmetic at import. It reports `unsupported binary32 rounding`
+if `Math.fround` loses the sign of negative zero or fails the rounding or
+subnormal checks.
 
 Each binary32 operation rounds with `Math.fround`, including division.
 For two binary32 significands, the normalized quotient has a denominator
