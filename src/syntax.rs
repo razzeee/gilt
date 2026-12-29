@@ -181,6 +181,7 @@ pub enum Kind {
     Name(String),
     Not(Box<Expr>),
     Neg(Box<Expr>),
+    Convert(Type, String, Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
@@ -224,6 +225,7 @@ pub struct Test {
 pub struct Program {
     pub first_string: Option<std::ops::Range<usize>>,
     pub first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
+    pub first_conversion: Option<std::ops::Range<usize>>,
     pub generic_functions: Vec<std::ops::Range<usize>>,
     pub type_arguments: std::collections::BTreeMap<String, Vec<Type>>,
     pub records: Vec<Record>,
@@ -251,6 +253,14 @@ impl Program {
             return Err(Diagnostic::new(
                 "unsupported",
                 format!("{operation} does not support `{ty}`"),
+                span.start,
+                span.end,
+            ));
+        }
+        if let Some(span) = &self.first_conversion {
+            return Err(Diagnostic::new(
+                "unsupported",
+                format!("{operation} does not support integer conversions"),
                 span.start,
                 span.end,
             ));
@@ -443,6 +453,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
         alias: None,
         first_uncompiled_integer: None,
         first_string: None,
+        first_conversion: None,
         scalars: None,
         records: Vec::new(),
         tokens: tokenize(source, web, false)?,
@@ -642,6 +653,7 @@ struct Parser<'a> {
     declared: BTreeSet<String>,
     first_uncompiled_integer: Option<(Type, std::ops::Range<usize>)>,
     first_string: Option<std::ops::Range<usize>>,
+    first_conversion: Option<std::ops::Range<usize>>,
     alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
     generics: generics::Generics,
@@ -794,6 +806,12 @@ impl<'a> Parser<'a> {
         }
         Ok(ty)
     }
+    fn starts_conversion(&self, token: Token<'_>) -> bool {
+        !self.web
+            && !self.generic_expression(token)
+            && matches!(self.tokens.get(self.index..self.index + 4),
+                Some([lt, _, gt, open]) if (lt.text, gt.text, open.text) == ("<", ">", "("))
+    }
     fn starts_match(&self) -> bool {
         if !self.at("(") {
             return self
@@ -880,6 +898,7 @@ impl<'a> Parser<'a> {
         program.records = self.records;
         program.first_uncompiled_integer = self.first_uncompiled_integer;
         program.first_string = self.first_string;
+        program.first_conversion = self.first_conversion;
         program.enums = self.enums;
         program.check_layouts()?;
         if let Some(info) = format {
@@ -1024,6 +1043,21 @@ impl<'a> Parser<'a> {
                 }
             }
             "match" if !self.web && self.starts_match() => self.match_expr()?,
+            "convert" if self.starts_conversion(token) => {
+                self.take();
+                let destination = self.ty()?;
+                self.expect(">")?;
+                self.expect("(")?;
+                let operand = self.expr(0)?;
+                self.expect(")")?;
+                self.first_conversion
+                    .get_or_insert(token.start..self.tokens[self.index - 1].end());
+                Kind::Convert(
+                    destination,
+                    self.source_name(destination),
+                    Box::new(operand),
+                )
+            }
             "(" => {
                 let expr = self.expr(0)?;
                 self.expect(")")?;
@@ -1214,6 +1248,7 @@ impl Display for Expr {
             }
             Kind::Not(e) => write!(f, "!({e})"),
             Kind::Neg(e) => write!(f, "-({e})"),
+            Kind::Convert(_, name, e) => write!(f, "convert<{name}>({e})"),
             Kind::Binary(op, a, b) => write!(f, "({a} {op} {b})"),
             Kind::If(c, a, b) => write!(f, "if {c} {{ {a} }} else {{ {b} }}"),
             Kind::Call(n, args) => write!(

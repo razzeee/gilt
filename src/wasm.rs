@@ -192,6 +192,7 @@ impl Code<'_> {
             }
             Kind::Neg(_) => unreachable!("signed expressions cannot be exported"),
             Kind::String(_) => unreachable!("strings cannot be exported"),
+            Kind::Convert(..) => unreachable!("integer conversions cannot be exported"),
             Kind::Not(a) => {
                 self.emit(out, a);
                 out.push(0x45);

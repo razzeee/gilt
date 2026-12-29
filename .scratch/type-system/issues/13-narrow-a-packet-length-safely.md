@@ -6,7 +6,7 @@
 
 **Blocked by:** 07: Prove unsigned arithmetic
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Every length through 255 returns Some with the original byte. All other u16 values return None.
-- [ ] An unguarded narrowing fails at the conversion. Preserve ordinary calls and comparisons involving convert and evaluate the operand once.
+- [x] Every length through 255 returns Some with the original byte. All other u16 values return None.
+- [x] An unguarded narrowing fails at the conversion. Preserve ordinary calls and comparisons involving convert and evaluate the operand once.

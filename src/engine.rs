@@ -199,6 +199,17 @@ fn infer(
             result.ok_or_else(mismatch)?
         }
         Kind::Number(_) => Type::Int,
+        Kind::Convert(destination, _, inner) => {
+            let source = infer(inner, env, program, spec, None)?;
+            if !destination.is_integer() || !(source.is_integer() || source == Type::Int) {
+                return Err(error(
+                    expr,
+                    "type",
+                    "conversion requires an integer operand and destination",
+                ));
+            }
+            if spec { Type::Int } else { *destination }
+        }
         Kind::Neg(inner) => {
             let ty = infer(inner, env, program, spec, None)?;
             if !matches!(ty, Type::I8 | Type::Int) {
@@ -361,6 +372,7 @@ fn resolve(
         }
         Kind::Not(inner) => resolve(inner, Type::Bool, program, spec)?,
         Kind::Neg(inner) => resolve(inner, ty, program, spec)?,
+        Kind::Convert(destination, _, inner) => resolve(inner, *destination, program, spec)?,
         Kind::Construct(case, Some(value)) => {
             resolve(value, case.payload(ty).unwrap(), program, spec)?
         }
@@ -451,7 +463,9 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
             visit_expr(a, visit);
             visit_expr(b, visit);
         }
-        Kind::Not(e) | Kind::Neg(e) | Kind::Construct(_, Some(e)) => visit_expr(e, visit),
+        Kind::Not(e) | Kind::Neg(e) | Kind::Convert(_, _, e) | Kind::Construct(_, Some(e)) => {
+            visit_expr(e, visit)
+        }
         Kind::Match(input, arms) => {
             visit_expr(input, visit);
             for arm in arms.iter() {
@@ -786,6 +800,21 @@ impl Budget {
                     .ok_or_else(|| field.error("unknown field"))
             }
             Kind::Number(n) => Ok(Value::Number(n.clone())),
+            Kind::Convert(destination, _, inner) => {
+                let Value::Number(n) = self.eval(inner, env, program, spec)? else {
+                    return Err(error(inner, "type", "expected an integer"));
+                };
+                let min = destination.minimum();
+                let max = destination.maximum().unwrap();
+                if n < min || n > max {
+                    return Err(error(
+                        expr,
+                        "conversion-range",
+                        format!("cannot convert {n} to `{destination}`: expected {min}..={max}"),
+                    ));
+                }
+                Ok(Value::Number(n))
+            }
             Kind::Neg(inner) => {
                 let Value::Number(n) = self.eval(inner, env, program, spec)? else {
                     return Err(error(inner, "type", "expected a signed integer"));

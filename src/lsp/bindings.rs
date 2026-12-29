@@ -167,9 +167,10 @@ impl Lookup<'_> {
                     self.visit(&arm.body, scope);
                 }
             }
-            Kind::Not(child) | Kind::Neg(child) | Kind::Construct(_, Some(child)) => {
-                self.visit(child, local)
-            }
+            Kind::Not(child)
+            | Kind::Neg(child)
+            | Kind::Convert(_, _, child)
+            | Kind::Construct(_, Some(child)) => self.visit(child, local),
             Kind::Name(_)
             | Kind::Bool(_)
             | Kind::Number(_)

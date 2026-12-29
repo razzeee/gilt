@@ -165,6 +165,13 @@ impl Encoder<'_> {
                     safe: e.safe,
                 }
             }
+            Kind::Convert(destination, _, inner) => {
+                let inner = self.term(inner, env, spec)?;
+                Term {
+                    safe: and([inner.safe, range(&inner.value, *destination)]),
+                    value: inner.value,
+                }
+            }
             Kind::Neg(inner) => {
                 let inner = self.term(inner, env, spec)?;
                 let value = format!("(- {})", inner.value);
