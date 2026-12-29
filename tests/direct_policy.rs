@@ -51,6 +51,73 @@ fn run_unverified(dir: &Path, source: &str, input: &str) -> Output {
 }
 
 #[test]
+fn direct_calls_check_signed_inputs_before_converting() {
+    let source = "fn read(x: i16, limit: u64) -> u64
+        requires x >= 0 && x <= limit; { convert<u64>(x) }
+        fn adjusted(x: i8, limit: u64) -> u64 {
+            if x < 0 { limit } else { read(convert<i16>(x), limit) }
+        }";
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let output = run_unverified(
+        dir,
+        source,
+        "1 -128 18446744073709551615\n1 127 18446744073709551615\n0 +0 0",
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"18446744073709551615\n127\n0\n");
+    for bad in ["0 -1 18446744073709551615", "1 127 126", "0 32768 65535"] {
+        let output = run(dir, bad);
+        assert_eq!(output.status.code(), Some(4), "{bad}: {output:?}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn checked_integers_stop_before_printing_the_faulting_result() {
+    let source = "fn negate(x: i8) -> i8 { -x }
+        fn quotient(x: i64, y: i64) -> i64 { x / y }
+        fn remainder(x: i64, y: i64) -> i64 { x % y }
+        fn multiply(x: u32, y: u32) -> u32 { x * y }
+        fn add(x: i16, y: i16) -> i16 { x + y }
+        fn subtract(x: i32, y: i32) -> i32 { x - y }
+        fn narrow(x: i64) -> u16 { convert<u16>(x) }
+        fn signed(x: u64) -> i64 { convert<i64>(x) }
+        fn small(x: i8) -> i8 { x / -1 }
+        fn opposite(x: i64) -> i64 { -x }
+        fn product(x: i64, y: i64) -> i64 { x * y }
+        fn guard(x: i64) -> bool { x == 0 || (x != -1 && -9223372036854775808 / x < 0) }";
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let output = run_unverified(
+        dir,
+        source,
+        "0 -127\n1 -7 3\n2 -7 3\n2 -9223372036854775808 -1\n3 65535 65537\n4 -32768 0\n5 -2147483648 0\n6 65535\n7 9223372036854775807\n8 127\n9 0\n10 -2 3\n11 0\n11 -1\n11 1",
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"127\n-2\n-1\n0\n4294967295\n-32768\n-2147483648\n65535\n9223372036854775807\n-127\n0\n-6\n1\n0\n1\n");
+    for bad in [
+        "0 -128",
+        "1 -9223372036854775808 -1",
+        "1 1 0",
+        "2 1 0",
+        "3 4294967295 4294967295",
+        "4 32767 1",
+        "5 -2147483648 1",
+        "6 -1",
+        "6 65536",
+        "7 18446744073709551615",
+        "8 -128",
+        "9 -9223372036854775808",
+        "10 -9223372036854775808 -1",
+    ] {
+        let output = run(dir, &format!("0 2\n{bad}"));
+        assert_eq!(output.status.code(), Some(3), "{bad}: {output:?}");
+        assert_eq!(output.stdout, b"-2\n", "{bad}");
+    }
+}
+
+#[test]
 #[ignore = "requires Z3"]
 fn nested_calls_preserve_guards_and_checked_arithmetic() {
     let temp = tempfile::tempdir().unwrap();

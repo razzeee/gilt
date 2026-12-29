@@ -608,6 +608,7 @@ pub(crate) fn execute(
     let target = match (targets.as_slice(), backend, library) {
         (["native"], "c", _) => symbolic::BuildTarget::NativeC,
         (["native"], "llvm", None) => symbolic::BuildTarget::NativeLlvm,
+        (["native"], "direct", None) => symbolic::BuildTarget::NativeDirect,
         _ => symbolic::BuildTarget::Other,
     };
     let proof = symbolic::prove_build_for(
