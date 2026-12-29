@@ -1190,6 +1190,13 @@ process.on('beforeExit', () => {
         self.assertEqual(subprocess.check_output([self.out / "program"]), b"\0\xff35\n")
         run(self.tool, "prove", ROOT / "examples/recovery.proof", check=True)
 
+    def test_nested_runtime_arguments(self):
+        self.source.write_text("program {print(arg(arg(1) + 1));}")
+        run(self.tool, "runtime", self.source, "--backend", "c", "--out", self.out, check=True)
+        program = self.out / "program"
+        self.assertEqual(run(program, "2", "7", "41", check=True).stdout, "41\n")
+        self.assertEqual(run(program, "2", "7", "bad").returncode, 2)
+
     def test_scalar_semantics(self):
         for example in ("native", "counter"):
             run(self.tool, "prove", ROOT / f"examples/{example}.proof", check=True)
