@@ -43,6 +43,14 @@ Publish reproducible comparisons in Split. Require independent correctness check
 
 ## Testing Decisions
 
+Keep the [self-hosted smoke check](../standalone-release/spec.md) independent
+of competitors. In new Split cross-language comparisons, run self-hosted
+gilt alongside Blood, Rust and C for three rounds with current tools. Verify
+the identity of the installed gilt executable. The Rust competitor remains distinct from
+the release reference check. Preserve locked workloads, budgets, historical
+measurements and frozen protocols. Map recorded legacy filenames to renamed
+`.gilt` sources and verify the original hashes before replay.
+
 Drive public compiler and solver commands. Rebuild the Split report offline from saved receipts. Compare expected values with independent fixtures before collecting samples.
 
 1. Change a quantified bound, swap arguments, truncate a payload and supply a model for the wrong obligation. Confirm that each control fails at the expected check.

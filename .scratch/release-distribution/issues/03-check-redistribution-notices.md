@@ -1,6 +1,6 @@
 # 03: Check redistribution notices
 
-**What to build:** Reconcile project grants and notices for shipped code and linked dependencies. Identify external tools separately and require resolution and human review before distribution.
+**What to build:** Record human review of the machine-readable redistribution inventory in the repository. Check each candidate against that inventory before public distribution, including temporary verification uploads.
 
 **Requirements:** REQ-licenses
 
@@ -9,7 +9,7 @@
 **Status:** blocked
 
 - [x] Account for project grants, shipped source, linked dependencies and runtime notices separately from external prerequisites.
-- [ ] Removing a required notice or leaving a grant unresolved blocks distribution. Record the human review decision.
+- [ ] Block distribution on missing notices, unresolved grants, unmet source obligations or an inventory mismatch. Require fresh human review when a covered component, dependency, grant, notice or obligation changes.
 
 At `00c98953`, the project adopted GPL-3.0-only for gilt and its embedded
 runtime without a runtime exception. Third-party grants remain in force.
@@ -30,5 +30,9 @@ all 51 locked crate archives. ELF inspection matched selected `std`,
 `panic_unwind` and `compiler_builtins` functions to installed Rust libraries.
 Exact link inputs, build settings, generated sources, grants, notices and
 Corresponding Source completeness and delivery remain open.
-A trusted human reviewer must resolve these gaps and approve both the exact
-archive and manifest SHA-256 digests. No one has authorized distribution.
+Resolve these gaps for the components the candidate ships. A human reviews
+the inventory and redistribution terms once while they remain unchanged.
+Ordinary edits within reviewed components need no new human approval of
+archive or manifest digests. Verify the exact bytes separately under the
+[standalone release requirements](../../standalone-release/spec.md).
+The local Rust package review does not qualify the Rust-free trial package.

@@ -8,6 +8,9 @@
 
 **Status:** done
 
-- [x] Check and format equivalent .gilt and .proof inputs. Match production output and status on the second check.
+- [x] Check and format `.gilt` inputs. Match production output and status on the second check.
 - [x] Verify precise diagnostics on invalid input and preserve the original bytes after a write failure.
 - [x] Exercise long input and a path containing spaces on both bootstrap routes.
+
+The original comparison included equivalent `.proof` inputs. The [trial](../../standalone-release/spec.md)
+must reject legacy paths without rewriting the files.

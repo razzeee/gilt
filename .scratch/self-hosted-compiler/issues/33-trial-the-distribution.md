@@ -32,4 +32,12 @@ agreed on both digests, but the package check failed before transfer.
 The exact trial revision still needs a clean GNU/Linux x86-64 installation
 and separate passing hosted jobs for the Rust-free workflow and the
 [independent comparison](../../../docs/trial-comparison.md) of both installed
-stages. Publication still requires [approval](../../release-distribution/issues/03-check-redistribution-notices.md).
+stages.
+
+At `0d55085a`, [Toolchain](https://github.com/razzeee/gilt/actions/runs/52552188184)
+passed. The [package checks](../../release-distribution/issues/04-compare-independent-clean-builds.md)
+passed both hash reports and the same-host comparison but skipped the
+cross-host byte comparison. Neither run qualifies the Rust-free package.
+Apply the [inventory review](../../release-distribution/issues/03-check-redistribution-notices.md)
+before public verification uploads. Release publication also requires the
+protected tag and all [standalone release checks](../../standalone-release/spec.md).

@@ -14,7 +14,10 @@
 
 [NO SWITCH](../../../docs/linux-default.md). The production compiler remains
 the default on GNU/Linux x86-64. The standalone compiler remains opt-in.
-Other host defaults are unchanged.
+Other host defaults are unchanged. This decision covers installed releases.
+The [development workflow](../../standalone-release/spec.md) starts with
+the C seed and uses the self-hosted compiler by default. Keep the full
+promotion inventory fixed even when an alpha advertises fewer capabilities.
 
 At `91050a30`, the relocated C and direct stages each passed 640/640 shell
 retirement checks. For default promotion, each route had 125 passing checks,

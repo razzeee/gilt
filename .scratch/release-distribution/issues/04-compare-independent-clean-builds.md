@@ -4,7 +4,7 @@
 
 **Requirements:** REQ-reproduce
 
-**Blocked by:** 01: Inspect a GNU/Linux release candidate
+**Blocked by:** 01: Inspect a GNU/Linux release candidate; 03: Check redistribution notices
 
 **Status:** blocked
 
@@ -27,3 +27,16 @@ The package check failed because the missing-linker diagnostic differed
 from the expected message. No files transferred. Reproducibility still
 requires [redistribution review](03-check-redistribution-notices.md) before
 transfer and a byte comparison of both hosts' unsigned archives and manifests.
+
+At `0d55085a`, the [package run](https://github.com/razzeee/gilt/actions/runs/52552225053)
+passed both builders' hash reports and the same-host comparison. It skipped
+the cross-host byte comparison. The [Toolchain run](https://github.com/razzeee/gilt/actions/runs/52552188184)
+also passed. Neither run qualifies the Rust-free trial package.
+
+After ticket 03, builders may share unsigned verification artifacts publicly
+with the required matching source and notices. Check the reviewed inventory
+before upload, even for expiring artifacts. Compare the actual unsigned
+archives and manifests byte for byte across independent clean hosts.
+Matching hashes alone leave this check open. The
+[release tag](../../standalone-release/spec.md) authorizes release publication
+only after all required checks pass.
