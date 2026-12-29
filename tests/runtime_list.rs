@@ -1,8 +1,12 @@
 use std::{fmt::Write, fs, process::Command};
 
 fn exchange(app: &tempfile::TempDir, input: &[u8]) -> Vec<u8> {
+    exchange_program(app.path().join("list"), input)
+}
+
+fn exchange_program(program: std::path::PathBuf, input: &[u8]) -> Vec<u8> {
     use std::{io::Write, process::Stdio};
-    let mut child = Command::new(app.path().join("list"))
+    let mut child = Command::new(program)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -26,6 +30,38 @@ fn frame(rows: &[&[(u64, u8)]]) -> Vec<u8> {
         }
     }
     data
+}
+
+#[test]
+fn rebuilding_after_a_layout_edit_matches_a_clean_host_frame() {
+    let original = "program {
+        record Item { sku: u64, count: u8 }
+        budget(9); list<Item> rows[1] {
+            append(rows,Item { sku: 500, count: 7 }) { write_lists(rows); } else { return; }
+        }
+    }";
+    let edited = original.replace("sku: u64, count: u8", "count: u8, sku: u64");
+    let build_frame = |dir: &tempfile::TempDir, source: &str, out: &str| {
+        fs::write(dir.path().join("app.gilt"), source).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .args(["runtime", "app.gilt", "--backend", "c", "--out", out])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        exchange_program(dir.path().join(out).join("program"), &[])
+    };
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(build_frame(&dir, original, "before"), frame(&[&[(500, 7)]]));
+    let rebuilt = build_frame(&dir, &edited, "after");
+    let clean = build_frame(&tempfile::tempdir().unwrap(), &edited, "after");
+    let mut expected = b"GL1:Item{count:1,sku:8}\n".to_vec();
+    expected.extend(1u64.to_le_bytes());
+    expected.extend(1u64.to_le_bytes());
+    expected.push(7);
+    expected.extend(500u64.to_le_bytes());
+    assert_eq!(clean, expected);
+    assert_eq!(rebuilt, clean);
 }
 
 #[test]
@@ -120,13 +156,27 @@ fn second_row_allocation_failure_frees_the_first_before_else() {
         #include <stdlib.h>
         void *__real_calloc(size_t,size_t);
         void __real_free(void *);
-        static int calls;
+        enum { FIRST_ROW=3, SECOND_ROW, RETRY };
+        static int calls, retried;
         static void *pending;
+        static void check_retry(void) {
+            if (!retried) abort();
+        }
         void *__wrap_calloc(size_t n,size_t width) {
-            if (++calls==4) return NULL;
-            if (calls==5 && pending) abort();
+            if (++calls==1 && atexit(check_retry)) abort();
+            if (calls==SECOND_ROW) {
+                if (!pending || n!=1 || width!=9) abort();
+                return NULL;
+            }
+            if (calls==RETRY) {
+                if (pending || n!=18 || width!=1) abort();
+                retried=1;
+            }
             void *p=__real_calloc(n,width);
-            if (calls==3) pending=p;
+            if (calls==FIRST_ROW) {
+                if (!p || n!=1 || width!=9) abort();
+                pending=p;
+            }
             return p;
         }
         void __wrap_free(void *p) {
@@ -530,23 +580,80 @@ fn selected_list_slice_reads_the_chosen_range_and_releases_both_lists() {
 }
 
 #[test]
-fn list_slices_require_the_same_element_type_on_every_path() {
-    for body in [
-        "slice s = if arg(1) { a[0,1] } else { b[0,1] } {}",
-        "slice s = if arg(1) { raw[0,1] } else { a[0,1] } {}",
-        "slice s = a[0,1] { if arg(1) { s = b[0,1]; } }",
-        "slice s = raw[0,1] { s = if arg(1) { a[0,1] } else { a[1,1] }; }",
-        "slice s = a[0,1] { slice t = if arg(1) { s[0,1] } else { raw[0,1] } {} }",
+fn invalid_collection_operations_point_to_the_owner_or_declaration() {
+    for (body, token, message) in [
+        (
+            "list<Item> a[1] {}",
+            "list",
+            "list creation requires a program budget",
+        ),
+        (
+            "map<Item> a[1] by n {}",
+            "map",
+            "map creation requires a program budget",
+        ),
+        (
+            "budget(8); files(1,2) { map<Item> a[1] by n {} }",
+            "map",
+            "map creation requires serial execution",
+        ),
+        (
+            "budget(8); list<Label> a[1] {}",
+            "Label",
+            "must be the map key",
+        ),
+        (
+            "budget(8); buffer raw[1,1] { lookup(raw,1) } else {}",
+            "raw",
+            "typed list or map",
+        ),
+        (
+            "budget(8); list<Item> a[1] { lookup(a,1) }",
+            "a",
+            "typed list",
+        ),
+        (
+            "budget(8); map<Item> a[1] by n { append(a,Item { n: 1 }) }",
+            "a",
+            "for a map",
+        ),
     ] {
-        let error = gilt::runtime::emit(&format!(
+        let source = format!(
+            "program {{ record Item {{ n: u8 }} record Label {{ label: string }} {body} }}"
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert!(error.message.contains(message), "{error:?}");
+        assert_eq!(&source[error.start..error.end], token);
+        assert_eq!(error.start, source.rfind(token).unwrap());
+    }
+}
+
+#[test]
+fn list_slices_require_the_same_element_type_on_every_path() {
+    for (body, owner) in [
+        ("slice s = if arg(1) { a[0,1] } else { b[0,1] } {}", "b"),
+        ("slice s = if arg(1) { raw[0,1] } else { a[0,1] } {}", "a"),
+        ("slice s = a[0,1] { if arg(1) { s = b[0,1]; } }", "b"),
+        (
+            "slice s = raw[0,1] { s = if arg(1) { a[0,1] } else { a[1,1] }; }",
+            "a",
+        ),
+        (
+            "slice s = a[0,1] { slice t = if arg(1) { s[0,1] } else { raw[0,1] } {} }",
+            "raw",
+        ),
+    ] {
+        let source = format!(
             "program {{
                 record Item {{ count: u8 }} record Other {{ count: u8 }}
                 budget(8); bytes raw[1]; list<Item> a[2] {{ list<Other> b[1] {{
                     {body}
                 }} }}
             }}"
-        ))
-        .unwrap_err();
+        );
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(&source[error.start..error.end], owner);
+        assert_eq!(error.start, source.rfind(&format!("{owner}[0,1]")).unwrap());
         assert!(
             error.message.contains("same element type"),
             "{body}: {error:?}"

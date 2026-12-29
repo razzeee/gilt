@@ -73,6 +73,105 @@ fn rename_only_changes_the_selected_borrow_in_nested_blocks() {
 }
 
 #[test]
+fn local_rename_preserves_collection_fields() {
+    let source = "program {
+let count = 1;
+record Item { count: u8 }
+budget(2);
+list<Item> stock[1] {
+append(stock, Item { count: count }) {} else { return; }
+write_lists(stock);
+map<Item> index[1] by count { print(stock[0].count); }
+}
+}";
+    let edits = rename(source, 1, 4, "quantity");
+    assert_eq!(
+        edits[2]["documentChanges"][0]["edits"],
+        json!([
+            {"range":location(1,4,5)["range"],"newText":"quantity"},
+            {"range":location(5,28,5)["range"],"newText":"quantity"}
+        ])
+    );
+    assert!(rename(source, 2, 14, "quantity")[1].is_null());
+}
+
+#[test]
+fn local_rename_preserves_record_field_types() {
+    let source = "program {
+let u8 = 1;
+record Item { count: u8 }
+budget(8);
+list<Item> rows[1] {
+append(rows, Item { count: u8 }) {} else { return; }
+write_lists(rows);
+}
+}";
+    let edits = rename(source, 1, 4, "u64");
+    assert_eq!(
+        edits[2]["documentChanges"][0]["edits"],
+        json!([
+            {"range":location(1,4,2)["range"],"newText":"u64"},
+            {"range":location(5,27,2)["range"],"newText":"u64"}
+        ])
+    );
+    assert!(rename(source, 2, 21, "u64")[1].is_null());
+}
+
+#[test]
+fn local_rename_preserves_type_names_in_declarations_and_constructors() {
+    let source = "program {
+let Item = 1;
+record Item { count: u64 }
+enum Choice { One(Item) }
+let value = Item { count: Item };
+if Item { print(Item); }
+}";
+    let edits = rename(source, 1, 4, "amount");
+    assert_eq!(
+        edits[2]["documentChanges"][0]["edits"],
+        json!([
+            {"range":location(1,4,4)["range"],"newText":"amount"},
+            {"range":location(4,26,4)["range"],"newText":"amount"},
+            {"range":location(5,3,4)["range"],"newText":"amount"},
+            {"range":location(5,16,4)["range"],"newText":"amount"}
+        ])
+    );
+}
+
+#[test]
+fn collection_owners_and_snapshot_receivers_resolve_in_their_blocks() {
+    let source = "program {
+record Item { count: u8 }
+budget(2);
+list<Item> rows[1] { write_lists(rows); }
+map<Item> stock[1] by count {
+lookup(stock,1) as item { print(item.count); } else {}
+lookup(stock,2) as item { print(item.count); } else {}
+}
+}";
+    let results = navigate(
+        source,
+        &[
+            ("definition", 3, 33),
+            ("definition", 5, 7),
+            ("definition", 5, 32),
+            ("references", 6, 19),
+        ],
+    );
+    assert_eq!(results[1], location(3, 11, 4));
+    assert_eq!(results[2], location(4, 10, 5));
+    assert_eq!(results[3], location(5, 19, 4));
+    assert_eq!(results[4], json!([location(6, 32, 4)]));
+    assert_eq!(
+        rename(source, 5, 32, "old")[2]["documentChanges"][0]["edits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn runtime_rename_preserves_helper_calls() {
     let source = "program { fn a() { assert(1); } fn b() { assert(0); } let a = 1; a(); }";
     let local = source.find("a =").unwrap();

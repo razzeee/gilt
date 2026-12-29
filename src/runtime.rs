@@ -148,6 +148,7 @@ struct View {
 #[derive(Clone)]
 struct Origin {
     owner: String,
+    owner_at: usize,
     roots: BTreeSet<String>,
     bounds: Option<(u64, u64)>,
     borrow: usize,
@@ -978,7 +979,7 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         Ok((code, Step::Buffer))
     }
 
-    fn resize_buffer(&mut self, op: &str, at: usize) -> Parsed<(String, Step)> {
+    fn resize_buffer(&mut self, op: lists::Operation, at: usize) -> Parsed<(String, Step)> {
         if self.captured.is_some() {
             return Err(self.error("parallel files cannot resize buffers"));
         }
@@ -986,18 +987,18 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         let name = self.peek().to_owned();
         let site = self.tokens[self.i].start;
         self.check_buffer(&name)?;
+        let collection = self.lists.get(&name);
+        op.check_owner(collection).map_err(|msg| self.error(msg))?;
+        let typed = collection.is_some();
         self.i += 1;
         self.expect(",")?;
-        if self.lists.contains_key(&name) {
+        if typed {
             return self.edit_list(op, at, name, site);
-        }
-        if matches!(op, "replace" | "remove" | "insert" | "lookup") {
-            return Err(self.error("expected a typed list or map"));
         }
         let value = self.expr(1)?;
         self.expect(")")?;
         self.access(&name, site, Access::Resize)?;
-        if op == "truncate" {
+        if op == lists::Operation::Truncate {
             self.expect(";")?;
             return Ok((
                 format!("{{U limit={value}; if(limit<len_{name}) len_{name}=limit;}}"),
@@ -1006,7 +1007,7 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         }
         let (yes, no) = self.branches(at, None)?;
         let no = no.ok_or_else(|| self.error("expected `else` for buffer growth failure"))?;
-        let (prepare, extra, append) = if op == "append" {
+        let (prepare, extra, append) = if op == lists::Operation::Append {
             (
                 format!("U item=checked({value},256);"),
                 "1".to_owned(),
@@ -1098,12 +1099,10 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "cancel" && self.tokens[self.i + 1].text == "(" {
             return self.cancel_task();
         }
-        if matches!(
-            op.as_str(),
-            "append" | "reserve" | "truncate" | "replace" | "remove" | "insert" | "lookup"
-        ) && self.tokens[self.i + 1].text == "("
+        if let Some(operation) = lists::Operation::parse(&op)
+            && self.tokens[self.i + 1].text == "("
         {
-            return self.resize_buffer(&op, at);
+            return self.resize_buffer(operation, at);
         }
         if op == "budget" && self.tokens[self.i + 1].text == "(" {
             if self.depth != 1 || self.budget {
@@ -1364,12 +1363,26 @@ Walk tree=walk({i}ULL);
             view.capacity = usize::MAX;
             return Ok((code, Step::Select));
         }
+        if matches!(op.as_str(), "list" | "map") && self.tokens[self.i + 1].text == "<" {
+            if !self.budget {
+                return Err(self.error(&format!("{op} creation requires a program budget")));
+            }
+            if self.captured.is_some() {
+                return Err(self.error(&format!("{op} creation requires serial execution")));
+            }
+            self.i += 2;
+            let element = self.tokens[self.i];
+            if !self.records.contains_key(element.text) {
+                return Err(self.error("expected a declared list record"));
+            }
+            self.i += 1;
+            self.expect(">")?;
+            let name = self.fresh_name()?;
+            return self.list(name, element, op == "map");
+        }
         let code = if self.eat("let")
             || self.eat("bytes")
             || self.eat("slice")
-            || (matches!(op.as_str(), "list" | "map")
-                && self.tokens[self.i + 1].text == "<"
-                && self.eat(&op))
             || (op == "buffer" && !self.vars.contains_key(&op) && self.eat("buffer"))
         {
             let shared =
@@ -1377,22 +1390,7 @@ Walk tree=walk({i}ULL);
             if shared {
                 self.i += 1;
             }
-            let element = if matches!(op.as_str(), "list" | "map") {
-                self.expect("<")?;
-                let element = self.peek().to_owned();
-                if !self.records.contains_key(&element) {
-                    return Err(self.error("expected a declared list record"));
-                }
-                self.i += 1;
-                self.expect(">")?;
-                Some(element)
-            } else {
-                None
-            };
             let name = self.fresh_name()?;
-            if let Some(element) = element {
-                return self.list(name, element, op == "map");
-            }
             if op == "let" && self.payload_constructor() {
                 return self.task_payload(name);
             }
@@ -1688,10 +1686,15 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         );
         for origin in &origins {
             if self.list_element(&origin.owner) != element {
-                return Err(self.error(&format!(
-                    "slice `{name}` and owner `{}` must have the same element type",
-                    origin.owner
-                )));
+                return Err(Diagnostic::new(
+                    "runtime",
+                    format!(
+                        "slice `{name}` and owner `{}` must have the same element type",
+                        origin.owner
+                    ),
+                    origin.owner_at,
+                    origin.owner_at + origin.owner.len(),
+                ));
             }
         }
         Ok((code, origins, slice))
@@ -1815,6 +1818,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             code,
             Origin {
                 owner,
+                owner_at,
                 roots,
                 bounds,
                 borrow: at,

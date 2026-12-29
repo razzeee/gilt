@@ -59,7 +59,7 @@ impl Generics {
             "type",
             format!(
                 "generic expansion exceeds {limit} instances: {}",
-                chain.join(" -> ")
+                source_identifier(&chain.join(" -> "))
             ),
             token.start,
             token.end(),
