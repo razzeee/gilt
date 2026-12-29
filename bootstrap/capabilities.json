@@ -1,0 +1,238 @@
+{
+  "schema_version": 1,
+  "host": "GNU/Linux x86-64, glibc 2.36 or later, /proc/self/exe and /proc/self/fd. Solver and hash timeouts need pidfd_open.",
+  "exhaustive": {
+    "types": ["bool", "u8", "i8", "u16", "i16"],
+    "inputs_before_preconditions": 65536
+  },
+  "budgets": {
+    "GILT_TOKEN_BYTES": "Positive byte limit for token text.",
+    "GILT_ARITHMETIC_WORDS": "Positive word limit for mathematical integers during example execution."
+  },
+  "build_options": {
+    "--target": ["native", "web", "wasm", "all"],
+    "--backend": ["c", "direct"],
+    "--emit": ["exe", "object", "module"]
+  },
+  "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},
+  "outcomes": {
+    "unsupported request by default": {"status": "invalid", "exit": 2},
+    "exhaustive domain above 65536": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "verification-limit"},
+    "unsupported exhaustive domain": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"},
+    "prove Z3 version timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
+    "prove inline timeout or unknown": {"status": "incomplete", "exit": 2, "code": "proof-inconclusive"},
+    "prove modular timeout or unknown": {"status": "incomplete", "exit": 2, "code": "incomplete"},
+    "prove missing Z3": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "prove inline missing sha256sum": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "prove inline hash error": {"status": "incomplete", "exit": 2, "code": "incomplete"},
+    "prove inline hash timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
+    "verify missing Z3": {"status": "incomplete", "exit": 3, "code": "missing-dependency"},
+    "build missing C compiler or Node.js": {"status": "incomplete", "exit": 2, "code": "missing-dependency"},
+    "multi-file replay": {"status": "invalid", "exit": 2, "code": "unsupported-limit"},
+    "check arithmetic budget exhausted": {"status": "incomplete", "exit": 2, "code": "unsupported-limit"},
+    "unsupported translation route": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
+    "Boolean translation input": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
+    "string content reasoning": {"status": "invalid", "exit": 2, "code": "unsupported-proof"},
+    "unsupported replay function": {"status": "invalid", "exit": 1, "code": "unsupported-proof", "certificate_replay": "failed"},
+    "replay missing sha256sum": {"status": "incomplete", "exit": 1, "code": "missing-dependency", "certificate_replay": "failed"},
+    "replay hash timeout before deadline": {"status": "incomplete", "exit": 1, "code": "proof-incomplete", "certificate_replay": "failed"},
+    "replay hash error before deadline": {"status": "failed", "exit": 1, "code": null, "certificate_replay": "failed"},
+    "replay timeout": {"status": "incomplete", "exit": 1, "code": "proof-incomplete", "certificate_replay": "failed"},
+    "translation timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"}
+  },
+  "operations": {
+    "--help": {
+      "formats": ["human"],
+      "requires": [],
+      "proof": "none",
+      "limits": "Also -h. Use --help after init, check, test, verify, workspace or build for the same synopsis."
+    },
+    "init [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": [],
+      "proof": "none",
+      "limits": "Create an edition 1 project with sample contracts and trusted examples."
+    },
+    "check FILE": {
+      "formats": ["human", "json"],
+      "requires": [],
+      "proof": "exhaustive",
+      "limits": "Put the file first. Skip named examples."
+    },
+    "test FILE": {
+      "formats": ["human", "json"],
+      "requires": [],
+      "proof": "exhaustive and examples",
+      "limits": "Put the file first. Passing examples cannot complete an inconclusive check."
+    },
+    "check [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": [],
+      "proof": "types only",
+      "limits": "Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE."
+    },
+    "test [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": [],
+      "proof": "examples only",
+      "limits": "Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. Trusted examples still run for selected files. --list skips execution. --show-output adds details."
+    },
+    "verify [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": ["Z3", "Git for --trusted-ref REF"],
+      "proof": "format, types, lint, examples and inline proof against the contract map",
+      "limits": "Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification."
+    },
+    "samples SOURCE": {
+      "formats": ["human"],
+      "requires": [],
+      "proof": "examples only",
+      "limits": "Check contracts only on calls the examples make."
+    },
+    "fmt SOURCE": {
+      "formats": ["human"],
+      "requires": [],
+      "proof": "none",
+      "limits": "Refuse comments. Use --check to avoid rewriting the file."
+    },
+    "baseline SOURCE --out FILE": {
+      "formats": ["human"],
+      "requires": ["Z3"],
+      "proof": "inline",
+      "limits": "Write new JSON contracts after proof. Review independently before use."
+    },
+    "prove SOURCE": {
+      "formats": ["human", "json"],
+      "requires": ["Z3", "sha256sum for inline JSON and witness hashes"],
+      "proof": "inline or --modular against callee contracts",
+      "limits": "Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. --recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in preconditions. Use string lengths or bounds. Only examples can compare content."
+    },
+    "obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json": {
+      "formats": ["human", "json"],
+      "requires": ["sha256sum on PATH", "GILT_REPLAY_PRODUCER_SHA256"],
+      "proof": "certificate replay only",
+      "limits": "Replay boolean-split-v1 for call-free Boolean expressions. At most 12 parameters, 4194304 certificate bytes and 8388608 violation bytes times cases. No generation or executable check."
+    },
+    "preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR": {
+      "formats": ["json"],
+      "requires": ["sha256sum"],
+      "proof": "static checks only",
+      "limits": "Use a JSON baseline. Repeat --body for more attempts. Add --workspace MODULES.json for imports. --no-replay is optional. No --prove."
+    },
+    "workspace MODULES.json": {
+      "formats": ["jsonl"],
+      "requires": [],
+      "proof": "incremental type checks",
+      "limits": "One response per notification. No project summary."
+    },
+    "lsp": {
+      "formats": ["json-rpc"],
+      "requires": [],
+      "proof": "editor diagnostics",
+      "limits": "Open documents only. Run prove separately."
+    },
+    "build --list-targets": {
+      "formats": ["human"],
+      "requires": [],
+      "proof": "none",
+      "limits": "Reports tool availability. Does not build a program."
+    },
+    "build SOURCE --baseline FILE --out DIR": {
+      "formats": ["human", "json"],
+      "requires": ["Z3", "sha256sum", "selected build tools"],
+      "proof": "inline against reviewed source or JSON",
+      "limits": "Use a fresh directory. Source baselines also pin examples. No --trusted-ref."
+    },
+    "build --source FILE --out DIR": {
+      "formats": ["human", "json"],
+      "requires": ["Z3", "sha256sum", "selected build tools", "Git for --trusted-ref REF"],
+      "proof": "whole project verification before building one source",
+      "limits": "Run at the project root with an exact project-relative source ID and a fresh directory. The project supplies the baseline."
+    },
+    "runtime SOURCE --out OUTPUT": {
+      "formats": ["human"],
+      "requires": ["sha256sum", "CC or GCC with assembler and linker for C"],
+      "proof": "runtime checks only",
+      "limits": "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output."
+    },
+    "runtime SOURCE --verify": {
+      "formats": ["json"],
+      "requires": ["Z3", "sha256sum"],
+      "proof": "runtime source obligations",
+      "limits": "Optional --baseline FILE must be a separate source. Supply at least one obligation. Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. Add --out OUTPUT for a checked runtime build with the usual backend requirements and human output."
+    },
+    "bootstrap [STAGE] OUTPUT": {
+      "formats": ["human"],
+      "requires": ["CC or GCC", "binutils", "libc headers", "GNU sed", "Z3"],
+      "proof": "scanner rules",
+      "limits": "Use a fresh directory and the bundled C seed or a previous compiler executable."
+    },
+    "rebuild OUTPUT": {
+      "formats": ["human"],
+      "requires": ["Z3", "CC or GCC, binutils, libc headers and GNU sed for C"],
+      "proof": "scanner rules",
+      "limits": "Use a fresh directory. --backend c compiles the launcher. --backend direct copies the installed launcher."
+    }
+  },
+  "build_checks": {
+    "--require-replay FILE": {
+      "requires": ["GILT_REPLAY_PRODUCER_SHA256", "sha256sum"],
+      "proof": "fresh certificate replay after source proof",
+      "limits": "One source with one call-free Boolean function. Use the obligation replay limits. If set, GILT_REPLAY_CHECKER must be an absolute path to identical driver bytes.",
+      "timeout": "--replay-timeout-ms"
+    },
+    "--require-translation-validation": {
+      "requires": ["GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker"],
+      "proof": "simulate all 256 inputs of one total u8 function returning u8 or bool",
+      "limits": "One native direct executable only. This check does not execute the program.",
+      "timeout": "--translation-timeout-ms"
+    }
+  },
+  "routes": {
+    "native exe c": {
+      "requires": ["CC or GCC", "assembler", "linker"],
+      "limits": "Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions."
+    },
+    "native exe direct": {
+      "requires": [],
+      "limits": "Up to 256 functions. Check startup with empty input. Run examples separately."
+    },
+    "native object direct": {
+      "requires": [],
+      "limits": "One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. Only u8 accepts requires x > N with N below 255. No execution."
+    },
+    "web module javascript": {
+      "requires": ["Node.js"],
+      "limits": "Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64."
+    },
+    "wasm module c": {
+      "requires": ["Clang with Wasm multivalue", "wasm-ld", "Node.js"],
+      "limits": "No preconditions or string signatures. Validate the module without running it."
+    }
+  },
+  "groups": {
+    "all": ["native exe c", "web module javascript", "wasm module c"],
+    "all --emit exe": ["native exe c"],
+    "all --emit module": ["web module javascript", "wasm module c"],
+    "all --emit object": ["native object direct"]
+  },
+  "unsupported": {
+    "unsupported-command": ["help", "--version", "-V", "skills", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history", "--cli-version 2 check", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify"],
+    "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
+    "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
+    "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c"],
+    "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit"],
+    "unsupported-proof": ["preview --prove", "verify --modular", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
+    "unsupported-limit": ["multi-file replay", "arithmetic budget exhausted"]
+  },
+  "diagnostics": {
+    "missing-dependency": "Install the required tool or configure its path before retrying.",
+    "proof-incomplete": "The Z3 version check, hashing, replay or translation validation timed out.",
+    "proof-inconclusive": "An inline timeout or unknown answer leaves the proof incomplete. Project proofs also use this code for undecided obligations.",
+    "incomplete": "The modular solver timed out or answered unknown, or hashing failed during inline proof.",
+    "contract-insufficient": "The caller needs a stronger callee guarantee.",
+    "verification-limit": "The input count exceeds the exhaustive limit.",
+    "unsupported-domain": "The exhaustive checker cannot enumerate this type.",
+    "legacy-source": "Rename the file to use the .gilt extension."
+  }
+}
