@@ -65,8 +65,14 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         return Err("expected at least one source file".into());
     }
     let mut diagnostics = Vec::new();
+    let invalid = files
+        .iter()
+        .any(|file| gilt::validate_source_path(Path::new(file)).is_err());
     for file in &files {
         let path = Path::new(file);
+        if invalid && gilt::validate_source_path(path).is_ok() {
+            continue;
+        }
         let (source, issues) = match super::read_source(path)? {
             Ok(source) => {
                 let old = revision.map(|rev| original(path, rev)).transpose()?;

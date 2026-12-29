@@ -1,5 +1,5 @@
 mod feedback;
-use super::{send, snapshot::Snapshot};
+use super::{documents::file_path, send, snapshot::Snapshot};
 use crate::symbolic::{self, ProofReport, Verifier};
 use serde_json::{Value, json};
 use std::{
@@ -84,7 +84,11 @@ impl<'s> Proofs<'s> {
         if let Some(job) = &self.0 {
             if job.uri == uri {
                 self.stop(output, -32801, "document changed")?;
-            } else if job.snapshot.includes(uri) {
+            } else if job.snapshot.includes(uri)
+                || file_path(uri)
+                    .zip(file_path(&job.uri))
+                    .is_some_and(|(changed, verified)| changed == verified)
+            {
                 self.inputs_changed(output)?;
             }
         }

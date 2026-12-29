@@ -108,8 +108,12 @@ impl Snapshot {
         let Some(file) = file_path(uri) else {
             return Ok(Self::default());
         };
+        crate::validate_source_path(&file)?;
         let mut snapshot = Self::default();
-        let open = by_path(documents).ok_or("duplicate document paths")?;
+        let open = by_path(documents);
+        if open.has_duplicates() {
+            return Err("duplicate document paths".into());
+        }
         let trusted = |path: &Path, snapshot: &mut Self| -> Result<String> {
             let text = read(path)?;
             if open.get(path).is_some_and(|s| s.document.text != text) {

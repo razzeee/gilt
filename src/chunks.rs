@@ -39,12 +39,12 @@ pub struct ChangeReport {
 }
 
 impl ChangeReport {
-    fn new(base_sha256: String, protected: &str) -> Self {
+    fn new(base_sha256: String, baseline_sha256: String) -> Self {
         Self {
             schema_version: 1,
             status: "passed",
             base_sha256,
-            baseline_sha256: baseline::hash(protected),
+            baseline_sha256,
             applied_functions: Vec::new(),
             impacted_functions: Vec::new(),
             diagnostics: Vec::new(),
@@ -53,7 +53,12 @@ impl ChangeReport {
         }
     }
     pub fn source_error(base_sha256: String, protected: &str, diagnostic: Diagnostic) -> Self {
-        let mut report = Self::new(base_sha256, protected);
+        let mut report = Self::new(base_sha256, baseline::hash(protected));
+        report.fail(diagnostic);
+        report
+    }
+    pub fn path_error(diagnostic: Diagnostic) -> Self {
+        let mut report = Self::new(String::new(), String::new());
         report.fail(diagnostic);
         report
     }
@@ -155,7 +160,7 @@ pub fn create(
     protected: &str,
     verifier: &mut Verifier,
 ) -> (ChangeReport, Option<Chunk>) {
-    let mut report = ChangeReport::new(baseline::hash(base), protected);
+    let mut report = ChangeReport::new(baseline::hash(base), baseline::hash(protected));
     let chunk = match draft(base, candidate, protected) {
         Ok(c) => c,
         Err(e) => {
@@ -177,7 +182,7 @@ pub fn merge(
     protected: &str,
     verifier: &mut Verifier,
 ) -> (ChangeReport, Option<String>) {
-    let mut report = ChangeReport::new(baseline::hash(base), protected);
+    let mut report = ChangeReport::new(baseline::hash(base), baseline::hash(protected));
     let original = match parse(base, protected) {
         Ok(p) => p,
         Err(e) => {
