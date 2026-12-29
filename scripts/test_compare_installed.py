@@ -619,6 +619,21 @@ for edit in sys.stdin:
                 self.assertEqual(entry in gaps["production"], installed != [row])
                 self.assertEqual(gaps["production"][entry.removesuffix(" --jsonl")], "untested")
 
+    def test_listing_rejects_a_null_retry_file(self):
+        workflows = comparison.installed_workflows
+        step, = workflows.reviewed()["test [PATH] --list"][1]
+        with tempfile.TemporaryDirectory() as work:
+            tool = Path(work) / "list"
+            tool.write_text(f"""#!{sys.executable}
+from pathlib import Path
+Path(".gilt").mkdir()
+Path(".gilt/failed.json").write_text("null")
+print({step.stdout!r}, end="")
+""")
+            tool.chmod(0o700)
+            rows = workflows.observe(tool, [step])
+        self.assertFalse(workflows.matches(rows, [step]))
+
     def test_driver_workflows_require_separate_evidence(self):
         report = comparison.audit({})
         shell = report["blocking"]["shell_retirement"]

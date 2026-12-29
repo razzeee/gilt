@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 import hashlib
 from itertools import product
 import json
@@ -27,18 +29,25 @@ test typical { identity(7) == 7 }
 """
 
 
+class Retry(Enum):
+    UNCHECKED = "unchecked"
+
+
+Output = str | dict | list | Callable[[str], bool]
+
+
 @dataclass(frozen=True)
 class Step:
     command: str
     files: dict
     code: int = 0
-    stdout: object = ""
+    stdout: Output = ""
     stderr: str = ""
     env: dict = field(default_factory=dict)
-    retry: object = False
+    retry: Retry | list[str] | None = Retry.UNCHECKED
     unchanged: bool = False
     written: dict = field(default_factory=dict)
-    reference: tuple = None
+    reference: tuple[int, Output, str] | None = None
     edits: tuple = ()
     reference_command: str = ""
     reference_env: dict = field(default_factory=dict)
@@ -597,7 +606,7 @@ def matches(rows, steps, tool="installed"):
                 or row.get("written", {}) != step.written
                 or (step.unchanged and row.get("unchanged") is not True)
                 or (step.code == -signal.SIGTERM and row.get("web_started") is not True)
-                or row.get("retry", False) != step.retry):
+                or row.get("retry", Retry.UNCHECKED) != step.retry):
             return False
         stdout = row.get("stdout")
         if not isinstance(stdout, str):
@@ -865,9 +874,14 @@ if "identity" in sys.stdin.read():
                     row["written"] = {name: (root / name).read_bytes().decode() if isinstance(expected, str)
                                       else json.loads((root / name).read_bytes())
                                       for name, expected in step.written.items()}
-                if step.retry is not False:
+                if step.retry is not Retry.UNCHECKED:
                     state = root / ".gilt/failed.json"
-                    row["retry"] = json.loads(state.read_bytes()) if state.exists() else None
+                    if state.exists():
+                        row["retry"] = json.loads(state.read_bytes())
+                        if not isinstance(row["retry"], list):
+                            raise ValueError("expected a list of failed test IDs")
+                    else:
+                        row["retry"] = None
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 record_error(row, error)
                 break
