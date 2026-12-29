@@ -1,29 +1,63 @@
+import os
+import sys
+
+if __name__ == "__main__" and not (sys.flags.isolated and sys.flags.no_site):
+    os.execv(sys.executable, [sys.executable, "-I", "-S", *sys.argv])
+
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
-import sys
-
-from installed_builds import stage_digest
-from linux_default import DRIVERS, parse_json
-from linux_manifest import digest
 
 HOST = "x86_64-unknown-linux-gnu"
 SCRIPTS = Path(__file__).resolve().parent
 
 
 def check_revision(revision):
-    head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"],
-                                   cwd=SCRIPTS, text=True).strip()
+    def git(*args):
+        return subprocess.check_output(["git", "--no-replace-objects", *args],
+                                       cwd=SCRIPTS.parent, text=True)
+
+    head = git("rev-parse", "--verify", "HEAD").strip()
     if revision != head:
         raise ValueError("candidate revision differs from checkout")
+    if git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"):
+        raise ValueError("candidate requires a clean tracked tree")
+    tracked = set()
+    for entry in git("ls-tree", "-rz", head, "--", "scripts", "bootstrap").split("\0"):
+        if not entry:
+            continue
+        metadata, name = entry.split("\t", 1)
+        mode, kind, expected = metadata.split()
+        path = SCRIPTS.parent / name
+        actual_mode = path.lstat().st_mode
+        if kind != "blob" or not stat.S_ISREG(actual_mode):
+            raise ValueError(f"expected regular tracked input: {name}")
+        data = path.read_bytes()
+        actual = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+        if actual != expected or (int(mode, 8) ^ actual_mode) & stat.S_IXUSR:
+            raise ValueError(f"candidate input differs from revision: {name}")
+        tracked.add(name)
+    required = {"scripts/trial_stages.py", "scripts/trial_comparison.py", "scripts/compare_installed.py",
+                "scripts/verify_linux.py", "scripts/linux_manifest.py", "scripts/linux_default.py",
+                "scripts/installed_coverage.py", "scripts/installed_builds.py", "scripts/installed_gates.py",
+                "scripts/installed_proofs.py", "scripts/installed_workflows.py",
+                "bootstrap/compiler.in", "bootstrap/scan.in",
+                "bootstrap/byte_classes.in", "bootstrap/operator_pairs.in", "bootstrap/precedence.in"}
+    if not required <= tracked:
+        raise ValueError(f"missing tracked trial inputs: {sorted(required - tracked)}")
+    for path in SCRIPTS.iterdir():
+        if path.name != "__pycache__" and f"scripts/{path.name}" not in tracked:
+            raise ValueError(f"untracked script input: {path.name}")
 
 
 def construction(root, archive, revision):
+    from linux_default import DRIVERS
+    from linux_manifest import digest
+
     package = root / "inputs" / archive.name
     signers = root / "allowed-signers"
     seed = root / "prefix" / ("trial-" + archive.name.removesuffix(".tar.gz")) / "stage/gilt-driver"
@@ -36,12 +70,16 @@ def construction(root, archive, revision):
 
 
 def inputs(root, archive, revision):
+    from linux_manifest import digest
+
     return dict(host=HOST, revision=revision, archive_sha256=digest(archive),
                 manifest_sha256=digest(Path(f"{archive}.json")),
                 construction=construction(root, archive, revision))
 
 
 def installation_digest(stage):
+    from linux_manifest import digest
+
     mode = stage.lstat().st_mode
     if not stat.S_ISDIR(mode):
         raise ValueError(f"expected a stage directory: {stage}")
@@ -55,6 +93,8 @@ def installation_digest(stage):
 
 
 def route(name, stage):
+    from installed_builds import stage_digest
+
     driver = stage / "gilt-driver"
     if os.path.lexists(stage / "gilt"):
         raise ValueError(f"unexpected shell in {name} stage")
@@ -67,6 +107,8 @@ def route(name, stage):
 
 def build(args):
     check_revision(args.revision)
+    from linux_default import DRIVERS, parse_json
+
     root = args.out.resolve()
     root.mkdir(mode=0o700)
     (root / "prefix").mkdir(mode=0o700)
@@ -77,7 +119,8 @@ def build(args):
     shutil.copyfile(args.allowed_signers, root / "allowed-signers")
     record = inputs(root, archive, args.revision)
     commands = record["construction"]
-    env = dict(PATH=os.environ["PATH"], HOME=str(root), TMPDIR=str(root), LC_ALL="C")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), TMPDIR=str(root), LC_ALL="C",
+               PYTHONPYCACHEPREFIX=os.devnull)
     subprocess.run(commands["verify"], cwd=root, env=env, check=True)
     parse_json(Path(f"{archive}.json").read_bytes())
     stages = {}
@@ -89,6 +132,7 @@ def build(args):
         raise ValueError("reused stage")
     if inputs(root, archive, args.revision) != record:
         raise ValueError("verified inputs changed during stage construction")
+    check_revision(args.revision)
     with (root / "stages.json").open("x") as output:
         json.dump(dict(record, stages=stages), output, indent=2)
         output.write("\n")
@@ -107,4 +151,6 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.pycache_prefix = os.devnull
+    sys.path.append(str(SCRIPTS))
     main()

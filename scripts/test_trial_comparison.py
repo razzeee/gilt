@@ -1,10 +1,13 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import compare_installed
 from installed_builds import stage_digest
@@ -14,6 +17,96 @@ import trial_stages
 
 
 class TrialComparison(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.checkout = Path(work.name)
+        source = Path(__file__).resolve().parents[1]
+        paths = subprocess.check_output(["git", "ls-files", "scripts", "bootstrap"], cwd=source, text=True)
+        for path in paths.splitlines():
+            target = self.checkout / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source / path, target)
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                 "commit", "--no-gpg-sign", "-qm", "Fixture")
+        self.revision = self.git("rev-parse", "HEAD")
+        scripts = patch.object(trial_stages, "SCRIPTS", self.checkout / "scripts")
+        scripts.start()
+        self.addCleanup(scripts.stop)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.checkout, text=True).strip()
+
+    def test_revision_requires_clean_tracked_inputs(self):
+        trial_stages.check_revision(self.revision)
+        path = self.checkout / "bootstrap/compiler.in"
+        path.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "tracked"):
+            trial_stages.check_revision(self.revision)
+        self.git("add", "bootstrap/compiler.in")
+        with self.assertRaisesRegex(ValueError, "tracked"):
+            trial_stages.check_revision(self.revision)
+
+    def test_revision_checks_runner_bytes_even_if_git_ignores_edits(self):
+        self.git("update-index", "--assume-unchanged", "scripts/compare_installed.py")
+        (trial_stages.SCRIPTS / "compare_installed.py").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "compare_installed.py"):
+            trial_stages.check_revision(self.revision)
+
+    def test_revision_must_include_comparison_dependencies(self):
+        self.git("rm", "-q", "scripts/installed_workflows.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                 "commit", "--no-gpg-sign", "-qm", "Remove workflow definitions")
+        with self.assertRaisesRegex(ValueError, "missing tracked"):
+            trial_stages.check_revision(self.git("rev-parse", "HEAD"))
+
+    def test_ignored_package_cannot_shadow_runner_imports(self):
+        for module in ("installed_builds", "trial_stages"):
+            shadow = trial_stages.SCRIPTS / module
+            shadow.mkdir()
+            (shadow / "__init__.py").write_text("raise RuntimeError('shadow imported')")
+        (self.checkout / ".git/info/exclude").write_text("scripts/*/\n")
+        for script in ("trial_stages.py", "trial_comparison.py"):
+            flags = (["--allowed-signers", "allowed"] if script == "trial_stages.py" else
+                     ["--reference", "ref", "--sha256", "0", "--previous-build", "build",
+                      "--previous-build-sha256", "0", "--receipt", "receipt", "--receipt-sha256", "0"])
+            result = subprocess.run([sys.executable, "-I", "-S", trial_stages.SCRIPTS / script,
+                                     "archive", "--revision", self.revision, "--out", "out", *flags],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("untracked script input", result.stderr)
+            self.assertNotIn("shadow imported", result.stderr)
+
+    def test_script_directory_cannot_shadow_standard_library(self):
+        (trial_stages.SCRIPTS / "json.py").write_text("raise RuntimeError('shadow imported')")
+        for script in ("trial_stages.py", "trial_comparison.py"):
+            result = subprocess.run([sys.executable, trial_stages.SCRIPTS / script, "--help"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_substituted_previous_compiler_or_build_record_stops_collection(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            compiler = root / "previous"
+            compiler.write_bytes(b"approved")
+            compiler.chmod(0o700)
+            record = root / "build.json"
+            build = dict(revision="1" * 40, compiler_sha256=digest(compiler))
+            record.write_text(json.dumps(build))
+            args = SimpleNamespace(previous_build=record, previous_build_sha256=digest(record),
+                                   reference=Path("/bin/false"), sha256=compare_installed.PRODUCTION_SHA256,
+                                   revision=self.revision, out=root / "reports")
+            with patch.dict(os.environ, GILT_PREVIOUS_COMPILER=str(compiler)):
+                compiler.write_bytes(b"substitute")
+                with self.assertRaisesRegex(ValueError, "previous compiler SHA-256"):
+                    trial_comparison.collect(args)
+                record.write_text(json.dumps(dict(build, compiler_sha256=digest(compiler))))
+                with self.assertRaisesRegex(ValueError, "previous build SHA-256"):
+                    trial_comparison.collect(args)
+            self.assertFalse(args.out.exists())
+
     def test_unsigned_input_cannot_produce_a_receipt(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -22,10 +115,9 @@ class TrialComparison(unittest.TestCase):
                 Path(f"{archive}{suffix}").write_text("invalid")
             signers = root / "allowed"
             signers.touch()
-            revision = subprocess.check_output(["git", "rev-parse", "HEAD"],
-                                               cwd=Path(__file__).parent, text=True).strip()
+            revision = self.revision
             result = subprocess.run([
-                sys.executable, trial_stages.__file__, archive, "--revision", revision,
+                sys.executable, trial_stages.SCRIPTS / "trial_stages.py", archive, "--revision", revision,
                 "--allowed-signers", signers, "--out", root / "job",
             ], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
@@ -38,9 +130,10 @@ class TrialComparison(unittest.TestCase):
             (root / "compiler").touch()
             for value in ("", str(root), str(root / "missing"), str(root / "compiler")):
                 result = subprocess.run([
-                    sys.executable, trial_comparison.__file__, root / "archive",
+                    sys.executable, trial_stages.SCRIPTS / "trial_comparison.py", root / "archive",
                     "--reference", "/bin/false", "--sha256", compare_installed.PRODUCTION_SHA256,
-                    "--revision", "0" * 40, "--receipt", root / "missing",
+                    "--previous-build", root / "missing", "--previous-build-sha256", "0" * 64,
+                    "--revision", self.revision, "--receipt", root / "missing",
                     "--receipt-sha256", "0" * 64, "--out", root / "reports",
                 ], env=dict(os.environ, GILT_PREVIOUS_COMPILER=value), capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
@@ -52,12 +145,15 @@ class TrialComparison(unittest.TestCase):
             root = Path(work)
             output = root / "reports"
             binary = Path("/bin/false")
+            record = root / "build.json"
+            record.write_text(json.dumps(dict(revision="1" * 40, compiler_sha256=digest(binary))))
             pinned = "638931288c89ede46b7f767a7728421ce7565f605b08a93ea67085fbf04b2a52"
             self.assertEqual(compare_installed.PRODUCTION_SHA256, pinned)
             for expected in (digest(binary), pinned):
                 result = subprocess.run([
-                    sys.executable, Path(trial_comparison.__file__), root / "archive",
-                    "--reference", binary, "--sha256", expected, "--revision", "0" * 40,
+                    sys.executable, trial_stages.SCRIPTS / "trial_comparison.py", root / "archive",
+                    "--reference", binary, "--sha256", expected, "--revision", self.revision,
+                    "--previous-build", record, "--previous-build-sha256", digest(record),
                     "--receipt", root / "missing", "--receipt-sha256", "0" * 64, "--out", output,
                 ], env=dict(os.environ, GILT_PREVIOUS_COMPILER=str(binary)), capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
@@ -90,8 +186,7 @@ class TrialComparison(unittest.TestCase):
             root = Path(work).resolve()
             archive = root / "trial.tar.gz"
             archive.write_bytes(b"candidate")
-            revision = subprocess.check_output(["git", "rev-parse", "HEAD"],
-                                               cwd=Path(__file__).parent, text=True).strip()
+            revision = self.revision
             identity = dict(host="x86_64-unknown-linux-gnu", revision=revision,
                             archive_sha256=digest(archive))
             manifest = Path(f"{archive}.json")

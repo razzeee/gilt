@@ -1,6 +1,11 @@
 # Compare both installed trial stages
 
 Use a trusted checkout at the full candidate commit on GNU/Linux x86-64.
+Keep the tracked tree clean and put all job outputs outside the checkout.
+Both commands check the contents and executable bits of the tracked scripts
+and bootstrap files. Remove untracked files and packages under `scripts/`,
+including ignored ones. The runners bypass `__pycache__`. Use Python's
+`-I -S` flags to keep local modules off the import path during startup.
 Keep the reference, previous compiler and candidate in separate private
 directories. See the [comparison prerequisites](development.md#compare-an-installed-stage).
 
@@ -42,17 +47,28 @@ printf '%s  %s\n' "$PRODUCTION_SHA256" "$GILT_REFERENCE" | sha256sum -c -
 
 ## Obtain the previous compiler
 
-Use the `compiler` executable from a trusted earlier standalone installation.
-If you need to recreate one, bootstrap the [earlier launcher](profiling.md)
-in a separate directory with GCC, GNU sed and Z3:
+Get the `compiler` executable and `previous-build.json` from a trusted
+earlier standalone build. The record must contain the full source commit
+in `revision` and the executable's SHA-256 in `compiler_sha256`. Retrieve
+`PREVIOUS_BUILD_SHA256` separately from the trusted build log. Never
+generate a record or its expected digest from files supplied for comparison.
+
+To produce a new record in the trusted build job, bootstrap the
+[earlier launcher](profiling.md) with GCC, GNU sed and Z3:
 
 ```sh
 old=$(realpath "$(mktemp -d)")
-git archive --output="$old/source.tar" 303637f9461ef58a5c6e517e680450760c2fa7e4
+previous_revision=303637f9461ef58a5c6e517e680450760c2fa7e4
+git --no-replace-objects archive --output="$old/source.tar" "$previous_revision"
 tar -xf "$old/source.tar" -C "$old"
 (cd "$old" && bootstrap/gilt bootstrap stage)
 export GILT_PREVIOUS_COMPILER="$old/stage/compiler"
 test -x "$GILT_PREVIOUS_COMPILER"
+PREVIOUS_BUILD="$old/previous-build.json"
+printf '{"revision":"%s","compiler_sha256":"%s"}\n' \
+  "$previous_revision" "$(sha256sum < "$GILT_PREVIOUS_COMPILER" | cut -d' ' -f1)" \
+  > "$PREVIOUS_BUILD"
+sha256sum "$PREVIOUS_BUILD"
 ```
 
 ## Construct and attest the stages
@@ -62,7 +78,7 @@ adjacent `.json` and `.json.sig` files. Obtain `ALLOWED_SIGNERS` and the
 full `REVISION` independently from the publisher. Use a new `JOB` directory.
 
 ```sh
-python3 scripts/trial_stages.py "$ARCHIVE" --revision "$REVISION" \
+python3 -I -S scripts/trial_stages.py "$ARCHIVE" --revision "$REVISION" \
   --allowed-signers "$ALLOWED_SIGNERS" --out "$JOB"
 sha256sum "$JOB/stages.json"
 ```
@@ -87,11 +103,14 @@ only regular files. Links and a sibling `gilt` fail the check.
 Keep the job directory private and in place. Use the same checkout and
 Python interpreter. Retrieve `RECEIPT_SHA256` from the trusted job log
 through an independent channel. Never derive it from a supplied receipt
-or the installations under test. Choose a new `REPORTS` directory.
+or the installations under test. Set `PREVIOUS_BUILD` to the earlier build
+record and export `GILT_PREVIOUS_COMPILER` with the executable's absolute
+path. Choose a new `REPORTS` directory.
 
 ```sh
-python3 scripts/trial_comparison.py "$ARCHIVE" --revision "$REVISION" \
+python3 -I -S scripts/trial_comparison.py "$ARCHIVE" --revision "$REVISION" \
   --reference "$GILT_REFERENCE" --sha256 "$PRODUCTION_SHA256" \
+  --previous-build "$PREVIOUS_BUILD" --previous-build-sha256 "$PREVIOUS_BUILD_SHA256" \
   --receipt "$JOB/stages.json" --receipt-sha256 "$RECEIPT_SHA256" --out "$REPORTS"
 ```
 
@@ -100,7 +119,8 @@ candidate and stages before creating the output directory. It repeats the
 digest checks after each comparison. It runs `--require shell_retirement
 --builds` on both routes. Keep `c.json`, `direct.json` and `comparisons.json`
 together. The last file binds the two report digests to the candidate,
-reference and receipt. It lists `shell_retirement` and `default_promotion`
+reference, previous build record, previous executable and receipt.
+It lists `shell_retirement` and `default_promotion`
 blockers separately.
 
 Exit 0 means both shell retirement checks passed. Exit 1 means at least
