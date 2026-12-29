@@ -1,6 +1,5 @@
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -126,7 +125,7 @@ def verify_vendor(root):
             raise ValueError(f"{key}: expected directory")
         paths = dict(files(directory))
         checksum = paths.pop(".cargo-checksum.json")
-        record = json.loads(checksum.read_bytes())
+        record = linux_notices.strict_json(checksum.read_bytes())
         if record["package"] != dep["checksum"] or paths.keys() != record["files"].keys():
             raise ValueError(f"{key}: crate checksum or file list mismatch")
         for name, path in paths.items():
@@ -151,7 +150,7 @@ def vendor(root):
     subprocess.run(["cargo", "vendor", "--locked", "--offline", "--versioned-dirs", "crates"],
                    cwd=root, stdout=subprocess.DEVNULL, check=True)
     dependencies = verify_vendor(root)
-    notices = json.loads((root / "licenses.txt").read_bytes())
+    notices = linux_notices.strict_json((root / "licenses.txt").read_bytes())
     for dep in notices["linked"] + notices["build_only"]:
         key = f"{dep['name']}-{dep['version']}"
         if dependencies[key]["license"] != dep["license"] or not dependencies[key]["grants"]:
@@ -201,7 +200,7 @@ def main():
         if not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError(f"{path}: expected regular file")
     raw = sidecar.read_bytes()
-    manifest = json.loads(raw)
+    manifest = linux_notices.strict_json(raw)
     revision = manifest["revision"]
     clean(revision)
     if not args.check and os.path.lexists(args.destination):

@@ -133,6 +133,8 @@ class StageSource(unittest.TestCase):
             self.assertIn(field, result.stderr)
         self.manifest.write_text("{")
         self.assertNotEqual(self.stage().returncode, 0)
+        self.manifest.write_bytes(b'{"revision":"other",' + original[1:])
+        self.assertIn("Duplicate JSON field", self.stage().stderr)
         self.manifest.unlink()
         self.assertNotEqual(self.stage().returncode, 0)
         self.manifest.write_bytes(original)
