@@ -595,15 +595,24 @@ test exhausted { remaining(5,6)==0 }
             words.write_text("\n".join(map(str, fields)) + "\n.\n")
             return subprocess.run([elf, "0", words], capture_output=True, timeout=10)
 
-        for mode, opcode in itertools.product((200, 221), (18, 37, 108, 200, 221, 230)):
+        for mode, opcode in itertools.product((200, 221), (18, 37, 108, 200, 221, 231, MAX)):
             with self.subTest(mode=mode, opcode=opcode):
                 result = emit(mode, 12, 42, opcode, 0, 205, 0)
                 self.assertGreater(result.returncode, 0)
                 self.assertEqual(result.stdout, b"")
 
+        program = self.work / "program"
+        for mode in (200, 221):
+            with self.subTest(mode=mode, opcode=230):
+                result = emit(mode, 230, 0, 205, 0)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                program.write_bytes(result.stdout)
+                program.chmod(0o700)
+                self.assertEqual(run(program, check=True).stdout, "1\n")
+                self.assertEqual(run(program, "7", "8", check=True).stdout, "3\n")
+
         result = emit(221, 12, 0, 33, 1, 12, 99, 34, 2, 35, 1, 12, 42, 35, 2, 205, 0)
         self.assertEqual(result.returncode, 0, result.stderr)
-        program = self.work / "program"
         program.write_bytes(result.stdout)
         program.chmod(0o700)
         self.assertEqual(run(program, check=True).stdout, "42\n")
