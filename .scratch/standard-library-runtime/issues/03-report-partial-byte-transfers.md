@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Force short reads and writes, flush, interruption and zero progress on standard streams. Report byte counts and stable error categories.
-- [ ] Distinguish empty input, clean EOF and a failed read without exposing payloads. Retain existing line and raw byte behavior.
+- [x] Force short reads and writes, flush, interruption and zero progress on standard streams. Report byte counts and stable error categories.
+- [x] Distinguish empty input, clean EOF and a failed read without exposing payloads. Retain existing line and raw byte behavior.
