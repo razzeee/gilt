@@ -1,6 +1,6 @@
 use super::{Diagnostic, Token};
 
-pub(super) fn decode(token: Token<'_>) -> Result<String, Diagnostic> {
+pub(crate) fn decode(token: Token<'_>) -> Result<String, Diagnostic> {
     let text = &token.text[1..token.text.len() - 1];
     let mut chars = text.char_indices();
     let mut value = String::new();
