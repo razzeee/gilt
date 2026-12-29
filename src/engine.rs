@@ -14,6 +14,7 @@ pub const MAX_CASES: usize = 65_536;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     Number(BigInt),
+    F32(u32),
     Bool(bool),
     String(String),
     Tagged(Case, Option<Box<Value>>),
@@ -24,6 +25,8 @@ impl Serialize for Value {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Bool(b) => serializer.serialize_bool(*b),
+            Self::F32(bits) => serde_json::json!({"type":"f32","bits":format!("0x{bits:08x}")})
+                .serialize(serializer),
             Self::String(s) => serializer.serialize_str(s),
             Self::Record(name, fields) => {
                 serde_json::json!({"record":name,"fields":fields}).serialize(serializer)
@@ -54,9 +57,22 @@ fn error(expr: &Expr, code: &str, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(code, message, expr.start, expr.end)
 }
 
+fn missing_precision(expr: &Expr) -> Diagnostic {
+    error(
+        expr,
+        "type",
+        "decimal literal needs a precision from context, such as `f32`",
+    )
+}
+
 fn merge(a: Type, b: Type) -> Option<Type> {
     if a == b {
         Some(a)
+    } else if matches!(
+        (a, b),
+        (Type::Decimal, Type::F32) | (Type::F32, Type::Decimal)
+    ) {
+        Some(Type::F32)
     } else if a == Type::Int && b.is_integer() {
         Some(b)
     } else if b == Type::Int && a.is_integer() {
@@ -141,7 +157,13 @@ fn infer(
         })
     };
     let combine = |lhs, rhs, value: &Expr| {
-        merge(lhs, rhs).ok_or_else(|| width_error(lhs, rhs, value).unwrap_or_else(mismatch))
+        merge(lhs, rhs).ok_or_else(|| {
+            if [lhs, rhs].contains(&Type::Decimal) {
+                missing_precision(value)
+            } else {
+                width_error(lhs, rhs, value).unwrap_or_else(mismatch)
+            }
+        })
     };
     if let Some(ty) = expected.filter(|t| t.tagged()) {
         match &mut expr.kind {
@@ -242,6 +264,7 @@ fn infer(
             result.ok_or_else(mismatch)?
         }
         Kind::Number(_) => Type::Int,
+        Kind::Decimal(..) => Type::Decimal,
         Kind::Convert(destination, name, inner) => {
             let source = infer(inner, env, program, spec, None)?;
             if !destination.is_integer() || !(source.is_integer() || source == Type::Int) {
@@ -257,6 +280,13 @@ fn infer(
         }
         Kind::Neg(inner) => {
             let ty = infer(inner, env, program, spec, None)?;
+            if matches!(ty, Type::Decimal | Type::F32) {
+                return Err(error(
+                    expr,
+                    "unsupported",
+                    "floating-point negation is supported only on literals",
+                ));
+            }
             if !ty.is_signed() && ty != Type::Int {
                 return Err(error(expr, "type", "unary minus requires a signed integer"));
             }
@@ -311,6 +341,14 @@ fn infer(
             }
             match op.as_str() {
                 "==" | "!=" => Type::Bool,
+                _ if matches!(ty, Type::Decimal | Type::F32) => {
+                    return Err(Diagnostic::new(
+                        "unsupported",
+                        format!("unsupported floating-point operator `{op}`"),
+                        start,
+                        end,
+                    ));
+                }
                 "+" if ty == Type::String => Type::String,
                 _ if ty == Type::String => {
                     return Err(error(expr, "type", "strings support only +, == and !="));
@@ -348,14 +386,17 @@ fn infer(
             }
         }
     };
+    if ty == Type::Decimal && expected.is_some_and(|t| t != Type::F32) {
+        return Err(missing_precision(expr));
+    }
     if let Some(d) = expected.and_then(|t| width_error(t, ty, expr)) {
         return Err(d);
     }
     if let Some(expected) = expected
-        && expected != ty
+        && merge(expected, ty).is_none()
         && [expected, ty]
             .iter()
-            .any(|t| matches!(t, Type::Record(_) | Type::Enum(_)))
+            .any(|t| matches!(t, Type::Record(_) | Type::Enum(_) | Type::F32))
     {
         let name = |t: Type| match t {
             Type::Record(id) => program.records[id].name.clone(),
@@ -378,7 +419,12 @@ fn resolve(
     spec: bool,
 ) -> Result<(), Diagnostic> {
     let inferred = expr.ty.unwrap();
-    let ty = if inferred == Type::Int && !spec {
+    let ty = if inferred == Type::Decimal {
+        if expected != Type::F32 {
+            return Err(missing_precision(expr));
+        }
+        expected
+    } else if inferred == Type::Int && !spec {
         if expected == Type::Int {
             Type::U8
         } else {
@@ -407,6 +453,9 @@ fn resolve(
             resolve(count, Type::U64, program, spec)?;
         }
         Kind::Record(_) => (),
+        Kind::Decimal(_, bits) if !f32::from_bits(*bits).is_finite() => {
+            return Err(error(expr, "type", "finite literal overflows `f32`"));
+        }
         Kind::Number(n) => {
             if !spec
                 && let Some(max) = ty.maximum()
@@ -595,7 +644,7 @@ fn validate_tail(f: &Function) -> Result<(), Diagnostic> {
             "decreases needs a direct self call in one branch of the outer if",
         ));
     };
-    let restricted = |ty: Type| ty.tagged() || ty == Type::String;
+    let restricted = |ty: Type| ty.tagged() || matches!(ty, Type::String | Type::F32);
     if f.params.iter().any(|(_, ty)| restricted(*ty)) || restricted(f.returns) {
         return Err(error(
             t.call,
@@ -964,6 +1013,7 @@ impl Budget {
                 _ => Err(error(input, "type", "expected a record or string")),
             },
             Kind::Number(n) => Ok(Value::Number(n.clone())),
+            Kind::Decimal(_, bits) => Ok(Value::F32(*bits)),
             Kind::Convert(destination, name, inner) => {
                 let Value::Number(n) = self.eval(inner, env, program, spec)? else {
                     return Err(error(inner, "type", "expected an integer"));
@@ -1047,11 +1097,12 @@ impl Budget {
                     return Ok(Value::Bool(true));
                 }
                 let rhs = self.eval(b, env, program, spec)?;
-                if op == "==" {
-                    return Ok(Value::Bool(lhs == rhs));
-                }
-                if op == "!=" {
-                    return Ok(Value::Bool(lhs != rhs));
+                if matches!(op.as_str(), "==" | "!=") {
+                    let equal = match (&lhs, &rhs) {
+                        (Value::F32(x), Value::F32(y)) => f32::from_bits(*x) == f32::from_bits(*y),
+                        _ => lhs == rhs,
+                    };
+                    return Ok(Value::Bool(if op == "==" { equal } else { !equal }));
                 }
                 match (lhs, rhs) {
                     (Value::String(a), Value::String(b)) if op == "+" => {
@@ -1257,6 +1308,7 @@ pub(crate) fn cardinality(program: &Program, ty: Type) -> Option<usize> {
     match ty {
         Type::Bool => Some(2),
         Type::U8 => Some(256),
+        Type::F32 => 1usize.checked_shl(32),
         _ => domain::size(program, ty)?.to_usize(),
     }
 }
@@ -1288,6 +1340,8 @@ pub fn verify(program: &Program, report: &mut Report) {
                 "verification-limit",
                 if function.params.iter().any(|(_, ty)| *ty == Type::String) {
                     format!("`{}` has an unbounded string input; use `gilt samples` to run concrete examples", function.name)
+                } else if function.params.iter().any(|(_, ty)| *ty == Type::F32) {
+                    format!("`{}` has an `f32` input that exceeds the {MAX_CASES}-input exhaustive verification limit; use `gilt samples` to run concrete examples", function.name)
                 } else {
                     format!(
                         "`{}` exceeds the {MAX_CASES}-input exhaustive verification limit; use `gilt prove` for symbolic verification",

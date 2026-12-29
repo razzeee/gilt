@@ -79,6 +79,8 @@ pub enum Type {
     U64,
     Bool,
     String,
+    F32,
+    Decimal,
     Option(Scalar),
     Result(Scalar, Scalar),
     Record(usize),
@@ -100,6 +102,8 @@ impl Display for Type {
             Self::U64 => "u64",
             Self::Bool => "bool",
             Self::String => "string",
+            Self::F32 => "f32",
+            Self::Decimal => "decimal",
             Self::Record(id) => return write!(f, "record#{id}"),
             Self::Enum(id) => return write!(f, "enum#{id}"),
             Self::Option(t) => return write!(f, "Option<{}>", Type::from(*t)),
@@ -121,6 +125,7 @@ impl Type {
         let name = |t: Scalar| Self::from(t).name_with(records, enums, shadowed);
         match self {
             Self::Record(id) => records[id].name.clone(),
+            Self::F32 if shadowed("f32") => "float32".into(),
             Self::I8 if shadowed("i8") => "int8".into(),
             Self::I16 if shadowed("i16") => "int16".into(),
             Self::I32 if shadowed("i32") => "int32".into(),
@@ -204,6 +209,7 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum Kind {
     Number(BigInt),
+    Decimal(String, u32),
     Bool(bool),
     String(String),
     Slice(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -252,6 +258,7 @@ pub struct Test {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    pub first_f32: Option<std::ops::Range<usize>>,
     pub first_string: Option<std::ops::Range<usize>>,
     pub integer_sites: Vec<(Type, std::ops::Range<usize>)>,
     pub first_conversion: Option<std::ops::Range<usize>>,
@@ -264,6 +271,18 @@ pub struct Program {
 }
 
 impl Program {
+    pub fn reject_f32(&self, operation: &str) -> Result<(), Diagnostic> {
+        if let Some(span) = &self.first_f32 {
+            return Err(Diagnostic::new(
+                "unsupported",
+                format!("{operation} does not support `f32`"),
+                span.start,
+                span.end,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn reject_strings(&self, operation: &str) -> Result<(), Diagnostic> {
         if let Some(span) = &self.first_string {
             return Err(Diagnostic::new(
@@ -296,6 +315,7 @@ impl Program {
         supported: &[Type],
         conversions: bool,
     ) -> Result<(), Diagnostic> {
+        self.reject_f32(operation)?;
         if let Some((ty, span)) = self
             .integer_sites
             .iter()
@@ -336,7 +356,7 @@ pub fn parse(source: &str) -> Result<Program, Diagnostic> {
     parse_mode(source, false, None)
 }
 
-pub(crate) type ScalarSites = BTreeMap<usize, (Scalar, usize)>;
+pub(crate) type ScalarSites = BTreeMap<usize, (Type, usize)>;
 
 pub(crate) fn parse_with_scalars(source: &str) -> Result<(Program, ScalarSites), Diagnostic> {
     let mut scalars = ScalarSites::new();
@@ -504,6 +524,7 @@ fn parser(source: &str, web: bool) -> Result<Parser<'_>, Diagnostic> {
         alias: None,
         integer_sites: Vec::new(),
         first_string: None,
+        first_f32: None,
         first_conversion: None,
         scalars: None,
         records: Vec::new(),
@@ -704,6 +725,7 @@ struct Parser<'a> {
     declared: BTreeSet<String>,
     integer_sites: Vec<(Type, std::ops::Range<usize>)>,
     first_string: Option<std::ops::Range<usize>>,
+    first_f32: Option<std::ops::Range<usize>>,
     first_conversion: Option<std::ops::Range<usize>>,
     alias: Option<std::ops::Range<usize>>,
     scalars: Option<&'a mut ScalarSites>,
@@ -755,6 +777,17 @@ impl<'a> Parser<'a> {
         Ok(self.take().text.into())
     }
     fn signature_type(&mut self) -> Result<Type, Diagnostic> {
+        if self.float_type() {
+            let token = self.take();
+            self.first_f32.get_or_insert(token.start..token.end());
+            if let Some(scalars) = &mut self.scalars {
+                scalars.insert(token.start, (Type::F32, token.text.len()));
+            }
+            if self.source_name(Type::F32) != token.text {
+                self.alias.get_or_insert(token.start..token.end());
+            }
+            return Ok(Type::F32);
+        }
         if !self.web
             && self.at("string")
             && !self.declared.contains("string")
@@ -766,7 +799,23 @@ impl<'a> Parser<'a> {
         }
         self.ty()
     }
+    fn float_type(&self) -> bool {
+        let name = self.token().text;
+        !self.web
+            && matches!(name, "f32" | "float32")
+            && !self.declared.contains(name)
+            && !self.generics.bindings.contains_key(name)
+    }
     fn ty(&mut self) -> Result<Type, Diagnostic> {
+        if self.float_type() {
+            let token = self.token();
+            return Err(Diagnostic::new(
+                "unsupported",
+                "`f32` is supported only in pure function signatures",
+                token.start,
+                token.end(),
+            ));
+        }
         if let Some(&ty) = self.generics.bindings.get(self.token().text) {
             self.take();
             return Ok(ty);
@@ -865,7 +914,7 @@ impl<'a> Parser<'a> {
             self.note_integer(ty.into(), token);
         }
         if let Some(scalars) = &mut self.scalars {
-            scalars.insert(token.start, (ty, token.text.len()));
+            scalars.insert(token.start, (ty.into(), token.text.len()));
         }
         Ok(ty)
     }
@@ -966,6 +1015,7 @@ impl<'a> Parser<'a> {
         program.records = self.records;
         program.integer_sites = self.integer_sites;
         program.first_string = self.first_string;
+        program.first_f32 = self.first_f32;
         program.first_conversion = self.first_conversion;
         program.enums = self.enums;
         program.check_layouts()?;
@@ -1090,6 +1140,60 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         result
     }
+    fn number(&mut self, token: Token<'_>) -> Result<Kind, Diagnostic> {
+        let digits = |part: &Token<'_>| part.text.starts_with(|c: char| c.is_ascii_digit());
+        let fraction = self.at(".")
+            && self
+                .tokens
+                .get(self.index + 1)
+                .is_some_and(|part| part.start == self.token().end() && digits(part));
+        if self.web
+            || self.token().start != token.end()
+            || !(fraction || self.token().text.starts_with(['e', 'E']))
+        {
+            return token
+                .text
+                .strip_suffix('n')
+                .unwrap_or(token.text)
+                .parse()
+                .map(Kind::Number)
+                .map_err(|_| {
+                    Diagnostic::new(
+                        "syntax",
+                        "invalid integer literal",
+                        token.start,
+                        token.end(),
+                    )
+                });
+        }
+        let mut text = token.text.to_owned();
+        let adjacent = |part: &Token<'_>, len| token.start + len == part.start;
+        if fraction {
+            text.push_str(self.take().text);
+            text.push_str(self.take().text);
+        }
+        if adjacent(self.token(), text.len()) && self.token().text.starts_with(['e', 'E']) {
+            let exponent = self.take();
+            text.push_str(exponent.text);
+            if exponent.text.len() == 1 {
+                if adjacent(self.token(), text.len()) && matches!(self.token().text, "+" | "-") {
+                    text.push_str(self.take().text);
+                }
+                if adjacent(self.token(), text.len()) && digits(self.token()) {
+                    text.push_str(self.take().text);
+                }
+            }
+        }
+        let value = text.parse::<f32>().map_err(|_| {
+            Diagnostic::new(
+                "syntax",
+                "invalid decimal literal",
+                token.start,
+                token.start + text.len(),
+            )
+        })?;
+        Ok(Kind::Decimal(text, value.to_bits()))
+    }
     fn expr_inner(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         let token = self.take();
         let kind = match token.text {
@@ -1101,10 +1205,15 @@ impl<'a> Parser<'a> {
             }
             "!" => Kind::Not(Box::new(self.expr(7)?)),
             "-" if !self.web => {
-                self.note_integer(Type::I8, token);
                 let decimal = self.token().text.starts_with(|c: char| c.is_ascii_digit());
                 let inner = self.expr(7)?;
+                if !matches!(inner.kind, Kind::Decimal(..)) || !decimal {
+                    self.note_integer(Type::I8, token);
+                }
                 match inner.kind {
+                    Kind::Decimal(text, bits) if decimal => {
+                        Kind::Decimal(format!("-{text}"), bits ^ (1 << 31))
+                    }
                     Kind::Number(n) if decimal && n != BigInt::ZERO => Kind::Number(-n),
                     _ => Kind::Neg(Box::new(inner)),
                 }
@@ -1141,22 +1250,9 @@ impl<'a> Parser<'a> {
                 self.expect("}")?;
                 Kind::If(Box::new(condition), Box::new(yes), Box::new(no))
             }
-            text if text.bytes().next().is_some_and(|b| b.is_ascii_digit()) => Kind::Number(
-                (if self.web {
-                    text.strip_suffix('n').unwrap_or(text)
-                } else {
-                    text
-                })
-                .parse()
-                .map_err(|_| {
-                    Diagnostic::new(
-                        "syntax",
-                        "invalid integer literal",
-                        token.start,
-                        token.end(),
-                    )
-                })?,
-            ),
+            text if text.bytes().next().is_some_and(|b| b.is_ascii_digit()) => {
+                self.number(token)?
+            }
             text if text
                 .bytes()
                 .next()
@@ -1311,6 +1407,7 @@ impl Display for Expr {
                 }
             }
             Kind::Number(n) => write!(f, "{n}"),
+            Kind::Decimal(text, _) => f.write_str(text),
             Kind::Bool(b) => write!(f, "{b}"),
             Kind::String(s) => write!(f, "{s:?}"),
             Kind::Name(n) => f.write_str(n),
@@ -1461,9 +1558,13 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
     let hint = info.alias.map(|span| {
         Diagnostic::new(
             "format-type",
-            "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, \
+            if &source[span.clone()] == "float32" {
+                "formatted types use `f32` for `float32`"
+            } else {
+                "formatted types use `u8` for `byte` and `uint8`, `u16` for `uint16`, \
              `u32` for `uint32`, `u64` for `uint64`, `i8` for `int8`, \
-             `i16` for `int16`, `i32` for `int32`, and `i64` for `int64`",
+             `i16` for `int16`, `i32` for `int32`, and `i64` for `int64`"
+            },
             span.start,
             span.end,
         )

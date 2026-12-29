@@ -246,6 +246,21 @@ fn flip(x: int64) -> i64
 negates every other input safely. Replace the body with `{ -x }` and run
 the proof again to see the overflow at -9223372036854775808.
 
+## Check single-precision rounding
+
+Save this as `reading.gilt` and run `gilt samples reading.gilt`:
+
+```gilt
+fn read(x: f32) -> f32 { x }
+test halfway { read(16777217.0) == 16777216.0 }
+test next { read(1.6777218e7) == 16777218.0 }
+```
+
+The first input lies halfway between two binary32 values and rounds to
+the even neighbor. The second input is exactly representable. `read`
+supplies the precision for both comparisons. `gilt fmt` shortens `float32`
+to `f32`. `gilt check` cannot enumerate every `f32` input.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:

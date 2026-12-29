@@ -253,6 +253,22 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Check a single-precision reading
+
+Use `f32` in pure signatures. `float32` is an alias. Run this with
+`gilt samples reading.gilt`:
+
+```gilt
+fn read(x: f32) -> f32 { x }
+test halfway { read(16777217.0) == 16777216.0 }
+```
+
+The call supplies the precision. The decimal rounds directly to the even
+binary32 neighbor. Use a decimal point or exponent for `f32` literals.
+The example checks one input. Full-domain enumeration, symbolic proofs,
+floating-point arithmetic, exports and the standalone compiler do not
+support `f32`.
+
 ## Run a named record example
 
 With the production compiler, run `gilt samples examples/inventory_item.gilt`.

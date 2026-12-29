@@ -174,6 +174,7 @@ impl Lookup<'_> {
             Kind::Name(_)
             | Kind::Bool(_)
             | Kind::Number(_)
+            | Kind::Decimal(..)
             | Kind::String(_)
             | Kind::Construct(_, None) => {}
         }

@@ -202,6 +202,7 @@ divide{id}:"
 }
 
 pub fn emit(program: &Program) -> Result<String, String> {
+    program.reject_f32("LLVM export").map_err(|d| d.message)?;
     let mut ir = String::from(include_str!("build/runner.ll"));
     if program
         .functions

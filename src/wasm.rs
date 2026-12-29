@@ -42,7 +42,7 @@ fn ty(t: Type) -> u8 {
     match t {
         Type::I64 | Type::U64 => 0x7e,
         Type::I8 | Type::I16 | Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool => 0x7f,
-        Type::Int | Type::String => unreachable!(),
+        Type::Int | Type::String | Type::F32 | Type::Decimal => unreachable!(),
         _ => {
             if t.cases()
                 .unwrap()
@@ -216,6 +216,7 @@ impl Code<'_> {
                 out.push(if ty(t) == 0x7e { 0x7d } else { 0x6b });
             }
             Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
+            Kind::Decimal(..) => unreachable!("f32 cannot be exported"),
             Kind::Convert(_, _, a) => {
                 self.emit(out, a);
                 extend(out, a.ty.unwrap());
@@ -383,6 +384,15 @@ for (const run of [() => p.product(4294967295,4294967295), () => p.small(-128),
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn wasm_exports_reject_f32() {
+    let mut program = gilt::syntax::parse("fn read(x: f32) -> f32 { x }").unwrap();
+    gilt::engine::typecheck(&mut program).unwrap();
+    for export in [emit, emit_runtime] {
+        assert!(export(&program).unwrap_err().contains("`f32`"));
+    }
 }
 
 #[test]

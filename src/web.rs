@@ -163,6 +163,7 @@ fn expression(e: &Expr, checked: bool) -> String {
             }
         }
         Kind::String(_) | Kind::Slice(..) => unreachable!("strings cannot be exported"),
+        Kind::Decimal(..) => unreachable!("f32 cannot be exported"),
         Kind::Convert(ty, _, a) => bounded(js(a), *ty),
         Kind::Binary(op, a, b) if matches!(a.ty, Some(Type::Record(_) | Type::Enum(_))) => {
             format!(
@@ -221,6 +222,7 @@ pub fn emit(program: &Program) -> Result<String, Diagnostic> {
 }
 
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
+    program.reject_f32("JavaScript export")?;
     program.reject_strings("JavaScript export")?;
     let js = |e: &Expr| expression(e, true);
     let _emit = crate::profile::span("web.emit");
