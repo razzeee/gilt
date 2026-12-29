@@ -13,6 +13,23 @@ separate contract review.
 
 ## Standalone compiler
 
+On GNU/Linux x86-64, keep the previous compiler at its original path.
+With a trusted verifier and `linux_manifest.py`, run
+`python3 scripts/verify_linux.py "$ARCHIVE" --allowed-signers ./allowed_signers
+--revision "$EXPECTED_REVISION" --host x86_64-unknown-linux-gnu --prefix
+"$prefix" --trial` for a signed archive. Use an existing private prefix
+outside projects. Verification needs Python 3.11+, OpenSSH `ssh-keygen`
+and the manifest's glibc version or newer. Building needs `/bin/sh`, GCC,
+binutils, libc headers, GNU coreutils, sed, `cmp` and Z3 on the host.
+
+Set `trial="$prefix/trial-$(basename "$ARCHIVE" .tar.gz)"`. Run
+`"$trial/stage/gilt-driver" samples "$trial/unions.gilt"` for one example.
+Use that driver in place of `second/gilt-driver` below. Run
+`"$trial/gilt" skills` for this guide. The stage lacks `skills` and static
+and shared library builds. Check `build --list-targets` before building.
+To return, run `"$previous" samples "$trial/unions.gilt"` with the saved
+compiler path. Leave `PATH`, project files and the active launcher alone.
+
 For transfer checks, run
 `python3 -m unittest scripts.test_self_host.SelfHost.test_transfer_policy_on_both_compilers`
 after building the debug compiler. It checks standalone record rejection

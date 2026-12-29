@@ -217,6 +217,11 @@ An existing version directory stops the install. Run the compiler at the
 printed path, such as `"$prefix/gilt-0.1.0-x86_64-unknown-linux-gnu/gilt"`.
 The installer leaves `PATH` and shell configuration unchanged.
 
+To try the standalone compiler alongside that version, see
+[Try the standalone Linux compiler](docs/development.md#try-the-standalone-linux-compiler).
+The `--trial` install builds a separate `stage/gilt-driver`. Keep using
+the previous compiler's path for ordinary work.
+
 Keep each archive, signed manifest and trusted revision. Install each version
 in the same prefix with the command above. To select one, repeat its command
 with `--activate`:

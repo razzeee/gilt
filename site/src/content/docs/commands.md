@@ -987,6 +987,13 @@ The checkout and Linux archive include `bootstrap/gilt` only to build
 the first stage. Every stage uses `gilt-driver` and omits the shell script.
 The archive's top-level `gilt` remains the production compiler.
 
+On GNU/Linux x86-64, you can also
+[install a signed archive with `--trial`](https://github.com/razzeee/gilt/blob/main/docs/development.md#try-the-standalone-linux-compiler).
+Use the printed `stage/gilt-driver` path in place of `second/gilt-driver`.
+Run the archive's top-level `gilt skills` for bundled guidance. Return to
+the previous compiler by calling its original path. The trial leaves the
+default launcher and projects unchanged.
+
 The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.

@@ -116,6 +116,22 @@ def manage(args, manifest, destination):
         os.close(fd)
 
 
+def build_trial(root):
+    env = {"HOME": root.parent, "TMPDIR": root.parent, "PATH": os.environ.get("PATH", os.defpath),
+           "LC_ALL": "C"}
+    result = subprocess.run(["./bootstrap/gilt", "bootstrap", "stage"], cwd=root, env=env)
+    if result.returncode:
+        raise ValueError("trial bootstrap failed")
+    if os.path.lexists(root / "stage/gilt"):
+        raise ValueError("unexpected installed shell in trial stage")
+    driver = Path("stage/gilt-driver")
+    result = subprocess.run([driver, "samples", "unions.gilt"], cwd=root, env=env,
+                            capture_output=True, text=True)
+    if result.returncode or result.stdout.strip() != "examples passed: 1":
+        raise ValueError(f"trial sample failed: {result.stderr or result.stdout}")
+    return driver
+
+
 def install(args, manifest):
     from linux_manifest import PACKAGE_FILES, check_archive, digest
 
@@ -131,7 +147,7 @@ def install(args, manifest):
         raise ValueError("invalid version")
     if args.archive.name != name + ".tar.gz":
         raise ValueError(f"expected archive {name}.tar.gz")
-    destination = args.prefix / name
+    destination = args.prefix / ("trial-" + name if args.trial else name)
     info = args.prefix.stat()
     if (args.prefix.absolute() != args.prefix.resolve() or not args.prefix.is_dir()
             or info.st_uid != os.geteuid() or info.st_mode & 0o022):
@@ -160,7 +176,7 @@ def install(args, manifest):
         shutil.copyfile(args.archive, archive)
         if digest(archive) != manifest["archive_sha256"]:
             raise ValueError(f"{archive.name}: archive_sha256 mismatch")
-        root = Path(work) / name
+        root = Path(work).resolve() / name
         check_archive(archive, root, entries)
         (root / "bootstrap").mkdir(parents=True)
         (root / "bootstrap").chmod(0o755)
@@ -174,8 +190,9 @@ def install(args, manifest):
                     shutil.copyfileobj(source, output)
                 target.chmod(entries[path]["mode"])
         check_version(root / "gilt", manifest["version"])
+        executable = build_trial(root) if args.trial else "gilt"
         rename_new(root, destination)
-    print(destination / "gilt")
+    print(destination / executable)
 
 
 def main():
@@ -186,11 +203,12 @@ def main():
     parser.add_argument("--host", required=True)
     parser.add_argument("--prefix", type=Path, help="install under this existing user-owned directory")
     actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--trial", action="store_true", help="build a separate standalone compiler")
     actions.add_argument("--activate", action="store_true", help="select an installed version")
     actions.add_argument("--remove", action="store_true", help="remove an inactive version")
     args = parser.parse_args()
-    if (args.activate or args.remove) and args.prefix is None:
-        parser.error("--activate and --remove require --prefix")
+    if (args.trial or args.activate or args.remove) and args.prefix is None:
+        parser.error("--trial, --activate and --remove require --prefix")
     path = Path(f"{args.archive}.json")
     data = path.read_bytes()
     result = subprocess.run(
