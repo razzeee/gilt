@@ -27,3 +27,16 @@ failures. After merging the CI changes, 30 package and capability tests
 passed without Rust. The reference manifest test needed Cargo. All 16
 manifest, workflow and policy tests passed with Cargo available.
 This local check does not qualify another host or authorize distribution.
+
+At `fab4ae6c`, the private C build and its independent rebuild matched.
+The binary archive retained the SHA-256 above. Both `capabilities.host`
+and `runtime.glibc_min` now report glibc 2.38. The new SHA-256 values are:
+
+- Manifest: `5411dbd4bc81e1406f4fd28b42199c4c3ec8487a39e5174d895d9bfd8e93e533`
+- Source: `dd4bf95f8c8878c5958b27ad042d86db693be3115488734994a3a3a743219598`
+
+The offline rebuild passed from both the checkout and extracted source.
+Both routes reproduced their stages, passed the transfer checks and
+rejected the faulty debit. The redistribution tests used a fixture key.
+The new files still need independent host evidence, review and a clean
+native run on glibc 2.38. Earlier results apply only to the earlier files.
