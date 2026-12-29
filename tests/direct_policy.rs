@@ -8,7 +8,6 @@ use std::{
 };
 
 fn build(dir: &Path, reviewed: &str, source: &str) -> Output {
-    let input = dir.join("policy.gilt");
     let baseline = dir.join("contracts.json");
     let program = gilt::syntax::parse(reviewed).unwrap();
     fs::write(
@@ -16,16 +15,44 @@ fn build(dir: &Path, reviewed: &str, source: &str) -> Output {
         serde_json::to_vec(&gilt::baseline::snapshot(&program)).unwrap(),
     )
     .unwrap();
+    build_candidate(dir, source, "app")
+}
+
+fn build_candidate(dir: &Path, source: &str, out: &str) -> Output {
+    let input = dir.join("policy.gilt");
     fs::write(&input, source).unwrap();
     Command::new(env!("CARGO_BIN_EXE_gilt"))
         .arg("build")
         .arg(input)
         .arg("--baseline")
-        .arg(baseline)
+        .arg(dir.join("contracts.json"))
         .args(["--backend", "direct", "--out"])
-        .arg(dir.join("app"))
+        .arg(dir.join(out))
         .output()
         .unwrap()
+}
+
+fn check_direct_builds(
+    dir: &Path,
+    reviewed: &str,
+    source: &str,
+    faulty: &str,
+) -> serde_json::Value {
+    let built = build(dir, reviewed, source);
+    assert!(built.status.success(), "{built:?}");
+    let success: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
+    assert_eq!(success["source_proof"]["status"], "passed");
+    let binary = dir.join("app/program");
+    let original = fs::read(&binary).unwrap();
+    let rejected = build_candidate(dir, faulty, "rejected");
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let report: serde_json::Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert_eq!(report["baseline_sha256"], success["baseline_sha256"]);
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "postcondition", "{report}");
+    assert!(!dir.join("rejected").exists());
+    assert_eq!(fs::read(binary).unwrap(), original);
+    error.clone()
 }
 
 fn run(dir: &Path, input: &str) -> Output {
@@ -51,6 +78,26 @@ fn run_unverified(dir: &Path, source: &str, input: &str) -> Output {
 }
 
 #[test]
+#[ignore = "requires Z3"]
+fn verified_direct_packet_length_preserves_the_reviewed_boundary() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let reviewed = "fn packet_length(length: u16) -> Option<u8>
+        ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+        { if length > 255 { None } else { Some(convert<u8>(length)) } }";
+    let source = include_str!("../examples/packet_length.gilt");
+    let faulty = source.replace("length <= 255", "length < 255");
+    let error = check_direct_builds(dir, reviewed, source, &faulty);
+    assert_eq!(error["counterexample"]["length"], 255);
+    let output = run(dir, "0 255\n0 256");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"1 255\n0 0\n");
+    let output = run(dir, "0 255\n0 65536");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert_eq!(output.stdout, b"1 255\n");
+}
+
+#[test]
 fn direct_packet_length_returns_a_byte_only_through_255() {
     let temp = tempfile::tempdir().unwrap();
     let output = run_unverified(
@@ -64,6 +111,40 @@ fn direct_packet_length_returns_a_byte_only_through_255() {
         let output = run(temp.path(), bad);
         assert_eq!(output.status.code(), Some(4), "{bad}: {output:?}");
         assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn verified_direct_flip_preserves_signed_and_unsigned_payloads() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let reviewed = "fn flip(x: Result<i8, u8>) -> Result<u8, i8>
+        ensures match result {
+            Ok(b) => match x { Ok(n) => false, Err(y) => b == y },
+            Err(n) => match x { Ok(y) => n == y, Err(b) => false }
+        };
+        { match x { Ok(n) => Err(n), Err(b) => Ok(b) } }";
+    let source = reviewed.replace(
+        "Ok(n) => Err(n), Err(b) => Ok(b)",
+        "Err(b) => Ok(b), Ok(n) => Err(n)",
+    );
+    let faulty = source.replace(
+        "Ok(n) => Err(n)",
+        "Ok(n) => Err(if n == -128 { 0 } else { n })",
+    );
+    let error = check_direct_builds(dir, reviewed, &source, &faulty);
+    assert_eq!(
+        error["counterexample"]["x"],
+        serde_json::json!({"case": "Ok", "payload": -128})
+    );
+    let output = run(dir, "0 0 -128\n0 1 255");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"1 -128\n0 255\n");
+    for bad in ["0 2 0", "0 0 -129", "0 0 128", "0 1 -1", "0 1 256"] {
+        let output = run(dir, &format!("0 0 -128\n0 1 255\n{bad}"));
+        assert_eq!(output.status.code(), Some(4), "{bad}: {output:?}");
+        assert_eq!(output.stdout, b"1 -128\n0 255\n", "{bad}");
     }
 }
 
