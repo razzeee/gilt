@@ -31,6 +31,14 @@ release callers returned the expected result for all 256 byte values.
 The pinned JavaScript `BigInt` failures remain incompatible for promotion.
 Neither the inventory check nor the byte results change any promotion status.
 
+After the earlier `i8` failure, both relocated stages, C and direct, passed
+all eight integer parameter returns at `179c49ab`. Each stage ran the
+unchanged full caller against both the default and explicit-module web
+builds with fixed contracts. General signed arithmetic remains unsupported.
+The production and installed manifest formats still differ. These results
+leave the promotion counts unchanged at 71 incompatible and 400 untested
+cases per route.
+
 [The distribution trial](33-trial-the-distribution.md) remains open. It needs
 a clean host, separate Rust-free and independent comparison jobs, and a
 published package with guidance. Both stages still need independent passing

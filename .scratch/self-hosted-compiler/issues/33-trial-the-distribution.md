@@ -22,7 +22,14 @@ for published revision `6f6d379d` failed. Z3 4.8.12 timed out, and the
 multicall test reported a false diagnostic.
 
 At `f4f48931`, all 28 Rust-free tests passed locally with Z3 4.15.4,
-the exact version pinned in CI. There has been no hosted rerun. The clean
-GNU/Linux x86-64 trial remains blocked. Qualification still requires that
-trial and separate passing hosted runs for the Rust-free contributor
-workflow and the independent comparison.
+the exact version pinned in CI.
+
+In the [hosted run](https://github.com/razzeee/gilt/actions/runs/52522037250)
+at `450dded7`, all 28 bootstrap tests passed. The `check` job failed
+because the runner lacked libcurl headers.
+
+The local CI configuration now installs the headers. At `179c49ab`, all
+35 Rust-free tests passed locally with Z3 4.15.4. No hosted run has tested
+the fix. Qualification still requires separate passing hosted runs for the
+Rust-free workflow and the independent comparison, a clean GNU/Linux x86-64
+trial and authorization to publish the package.
