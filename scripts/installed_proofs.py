@@ -99,10 +99,15 @@ def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
         stdout = lambda text: report(text, source, baseline, False)
         stderr = ""
     elif passed:
-        hits = 5 if cached else 0
-        stdout = ({"status": "passed", "proof_mode": "modular", "solver_checks": 6,
-                   "cache_hits": hits, "diagnostics": []} if stream else
-                  f"passed: 6 modular checks, {hits} cache hits\n" if modular else "passed: 6 solver checks\n")
+        if stream:
+            stdout = {"status": "passed", "proof_mode": "modular", "solver_checks": 6,
+                      "cache_hits": 5 if cached else 0, "diagnostics": []}
+        elif modular:
+            stdout = "passed: 6 modular checks, 0 cache hits\n"
+            if cached:
+                stdout += "passed: 6 modular checks, 5 cache hits\n"
+        else:
+            stdout = "passed: 6 solver checks\n"
         stderr = ""
     elif source == WEAK and baseline:
         message = "contract changed" if baseline.endswith("json") else "contract or test changed"

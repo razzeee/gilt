@@ -189,6 +189,21 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
                    "stdout": "\n".join(map(json.dumps, [good, middle, good]))}
             self.assertEqual(comparison.installed_workflows.matches([row], steps), middle == bad)
 
+    def test_human_recheck_reports_both_revisions_only_on_success(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        cold = "passed: 6 modular checks, 0 cache hits\n"
+        repaired = "passed: 6 modular checks, 5 cache hits\n"
+        for baseline in ("", " --baseline SOURCE", " --baseline JSON"):
+            with self.subTest(baseline=baseline):
+                steps = cases["prove SOURCE --modular --recheck SOURCE" + baseline][1]
+                rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": s.stderr,
+                         "stdout": output} for s, output in zip(steps, ("", "", "", "", cold, cold + repaired))]
+                self.assertTrue(workflows.matches(rows, steps))
+                for output in ("", cold, repaired, repaired + cold, cold + cold, repaired + repaired,
+                               cold + cold + repaired, cold + repaired.replace("5", "6")):
+                    self.assertFalse(workflows.matches(rows[:-1] + [rows[-1] | {"stdout": output}], steps), output)
+
     def test_modular_recheck_needs_clean_and_cached_results(self):
         entry = "prove SOURCE --modular --recheck SOURCE --baseline JSON --json"
         steps = comparison.installed_workflows.reviewed()[entry][1]
