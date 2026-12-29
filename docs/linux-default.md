@@ -1,0 +1,68 @@
+# GNU/Linux x86-64 default decision
+
+NO SWITCH. Keep the production compiler as the default. The
+[standalone trial](development.md#try-the-standalone-linux-compiler)
+requires `--trial` and an explicit `stage/gilt-driver` path. Keep the
+previous signed archive, manifest, signature and trusted verifier. To
+reinstall that compiler, use its revision and a separate prefix without
+`--trial`. No other host changes its default.
+
+## What blocks a switch
+
+The [pinned inventory](development.md#compare-an-installed-stage) covers
+`3ba8704bca6c9e6160d8b2c20406d68f8b2422aa`. By `3f42fd5e`, production
+had added `baseline --view FILE` and `runtime --review FILE`. The pinned
+`build --view FILE` case covers neither change. Review the new commands,
+their option combinations and rejections against release help, target
+listings and the language reference. Repeat the review for later changes.
+Keep the old results with their original revision. A new pin needs its own
+reviewed expectations and fresh runs.
+
+Production commands, targets and rejections still lack passing comparisons.
+For each gap, use the report's `follow_up` entry to find the required
+observation in `checks`. Add an independent test and run it on both
+relocated stages. A passing shell retirement check leaves the production
+gaps open.
+
+We also lack a qualifying clean trial, separate release results for the
+Rust-free `bootstrap` job and the reference `check` job, and maintainer
+review. Record the revision, archive digest, reviewer, date, findings and
+decision with the evidence. Review cold build and repeated edit time and
+memory separately. Check the external tools and libraries needed for each
+advertised workflow. Rehearse restoring the previous compiler on the clean
+host and verify that the project and default launcher stay unchanged.
+
+## Inspect local evidence
+
+Run this in a trusted checkout at the proposed release commit. Put the
+two comparison reports in one directory as `c.json` and `direct.json`.
+Use `--require default_promotion --builds` for each comparison. Retain
+reports even when the comparison exits 1. Use the production binary digest
+from the pinned build record.
+
+```sh
+python3 scripts/linux_default.py "$REPORTS" --sha256 "$PRODUCTION_SHA256"
+```
+
+The command prints JSON and exits 1. It rechecks recorded observations
+against the reviewed fixtures and compares the inventory, test links,
+follow-ups, checks and blockers with the recomputed report. A stale report
+needs a fresh run. The command cannot approve a release or change a launcher.
+
+To check artifact provenance too, add `--archive-sha256 "$ARCHIVE_SHA256"`
+and `--record-sha256 "$RECORD_SHA256"`. Obtain these digests separately
+from the verified release manifest and a trusted runner record. Without
+both, the comparisons only diagnose gaps.
+
+The runner's `results.json` must identify `host` as
+`x86_64-unknown-linux-gnu`, `revision` as the full checkout commit and
+`archive_sha256` as the verified archive digest. Its `results` object
+must contain `bootstrap`, `check`, `clean_trial`, `c` and `direct`.
+Each result needs `status` and the `sha256` of its own artifact. Keep
+`bootstrap.log`, `check.log` and `clean_trial.log` beside the two reports.
+Only `passed` qualifies. Any failure, skip, missing result, reused artifact
+or digest mismatch blocks a switch.
+
+The runner must verify job completion, the clean environment and the
+origin of each stage. The local check verifies log digests and relies on
+the runner for job outcomes. It accepts no maintainer approval flags.
