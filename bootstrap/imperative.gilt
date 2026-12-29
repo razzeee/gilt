@@ -4,15 +4,15 @@ program {
     let destination = 0;
     let verify = 0;
     let baseline = 0;
+    let missing = 0;
     let valid = 1;
     let at = 2;
     lines(11) {
         let option = at+39;
-        if length == 0 || at >= arg(3) { valid = 0; }
-        else {
+        if valid && at < arg(3) {
             if at == 2 || at == destination || at == baseline || at == backend {
-                if byte(0) == 45 { valid = 0; }
-                if at == backend {
+                if length == 0 || byte(0) == 45 { missing = at; valid = 0; }
+                if valid && at == backend {
                     direct = arg_is(option,"direct");
                     if direct == 0 && arg_is(option,"c") == 0 { valid = 0; }
                 }
@@ -30,11 +30,20 @@ program {
     let empty = arg_is(1,"empty");
     let ok = (empty && arg_is(2,"1")) || (empty == 0 && arg_is(2,"0"));
     if arg_is(1,"start") {
-        if valid && at == arg(3) && at > 2 && destination < at && backend < at && baseline < at &&
+        if valid && (at == destination || at == backend || at == baseline) { missing = at; }
+        if valid && at == arg(3) && at > 2 && missing == 0 &&
            (destination || (verify && backend == 0)) && (baseline == 0 || verify) { print("regular input"); }
         else {
             print("exit 2");
-            print("gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]");
+            if missing {
+                write("gilt: expected a value for ");
+                if missing == 2 { print("SOURCE"); }
+                if missing == destination { print("--out"); }
+                if missing == backend { print("--backend"); }
+                if missing == baseline { print("--baseline"); }
+            } else {
+                print("gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]");
+            }
         }
     }
     let passed = 0;

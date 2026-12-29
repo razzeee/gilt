@@ -1521,6 +1521,37 @@ process.on('beforeExit', () => {
             for check in ("startup", "execution", "translation_validation"):
                 self.assertEqual(artifact[check], "not-run")
 
+    def test_runtime_option_values(self):
+        self.source.write_text("program { assert(1); }")
+        for source in ("", "--verify"):
+            with self.subTest(source=source):
+                result = run(self.tool, "runtime", source, "--out", self.out, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(result.stderr, "gilt: expected a value for SOURCE\n")
+                self.assertFalse(self.out.exists())
+        for flag in ("--out", "--backend", "--baseline"):
+            for value in ((), ("",), ("--verify",)):
+                with self.subTest(flag=flag, value=value):
+                    result = run(self.tool, "runtime", self.source, flag, *value, cwd=self.work)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertEqual(result.stderr, f"gilt: expected a value for {flag}\n")
+                    self.assertEqual(set(self.work.iterdir()), {self.source})
+
+    def test_malformed_runtime_options(self):
+        self.source.write_text("program { assert(1); }")
+        for options in [
+            ("--verify", "--verify"),
+            ("--out", self.out, "--out"),
+            ("--backend", "unknown", "--out", self.out),
+            ("--baseline", self.trusted, "--out", self.out),
+            ("--verify", "--unknown"),
+        ]:
+            with self.subTest(options=options):
+                result = run(self.tool, "runtime", self.source, *options, cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn("expected runtime SOURCE", result.stderr)
+                self.assertEqual(set(self.work.iterdir()), {self.source})
+
     def test_reviewed_assignments(self):
         driver = self.tool.with_name("gilt-driver")
         reviewed = """program {
