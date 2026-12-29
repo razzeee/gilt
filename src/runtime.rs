@@ -69,6 +69,7 @@ struct Block {
     helpers: Vec<Block>,
     output_call: Option<usize>,
     clock_call: Option<usize>,
+    list_io: Option<(usize, usize)>,
     code: String,
     steps: Vec<(usize, Step)>,
 }
@@ -231,6 +232,7 @@ struct Parser<'a> {
     in_helper: bool,
     output_call: Option<usize>,
     clock_call: Option<usize>,
+    list_io: Option<(usize, usize)>,
     wall_clock: bool,
     monotonic_clock: bool,
     emitter: bool,
@@ -286,6 +288,14 @@ impl Block {
         }
     }
     fn check_service_target(&self, target: &str) -> Parsed<()> {
+        if let Some((start, end)) = self.list_io {
+            return Err(Diagnostic::new(
+                "runtime-target",
+                format!("`{target}` cannot exchange nested lists; use the native C backend"),
+                start,
+                end,
+            ));
+        }
         if let Some(at) = self.clock_call {
             return Err(Diagnostic::new(
                 "runtime-target",
@@ -321,7 +331,9 @@ impl Block {
 }
 
 pub fn unsupported_output(source: &str, target: &str) -> Option<Diagnostic> {
-    if target == "c" || !(source.contains("output") || source.contains("clock")) {
+    if target == "c"
+        || !(source.contains("output") || source.contains("clock") || source.contains("_lists"))
+    {
         return None;
     }
     parse(source).ok()?.check_service_target(target).err()
@@ -456,6 +468,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         in_helper: false,
         output_call: None,
         clock_call: None,
+        list_io: None,
         wall_clock: false,
         monotonic_clock: false,
         emitter,
@@ -492,9 +505,14 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
 fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
-    if p.uses_json || !p.helpers.is_empty() || p.tasks.used {
+    if p.uses_json || !p.helpers.is_empty() || p.tasks.used || p.list_io.is_some() {
         let mut definitions = String::new();
+        if p.list_io.is_some() {
+            runtime.insert_str(0, "#define GILT_LIST_IO\n");
+            definitions.push_str(include_str!("runtime/lists.c"));
+        }
         if p.uses_json {
+            runtime.insert_str(0, "#define GILT_DOCUMENT\n");
             definitions.push_str(include_str!("json.c"));
         }
         for (id, helper) in p.helpers.iter_mut().enumerate() {
@@ -515,7 +533,7 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
         runtime.insert_str(0, "#define GILT_STDOUT\n");
     }
     body.code = format!(
-        "{regex}{}{}{}{}\n{}\nreturn fflush(stdout)!=0;\n}}\n",
+        "{regex}{}{}{}{}\n{}\nreturn flush_output();\n}}\n",
         if p.parallel {
             "#define GILT_PARALLEL\n"
         } else {
@@ -708,6 +726,7 @@ impl Parser<'_> {
             helpers: Vec::new(),
             output_call: self.output_call,
             clock_call: self.clock_call,
+            list_io: self.list_io,
             code: code + "}",
             steps,
         })
@@ -954,6 +973,12 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
         if op == "record" && !self.vars.contains_key(&op) {
             return self.record();
         }
+        if matches!(op.as_str(), "read_lists" | "write_lists")
+            && self.tokens[self.i + 1].text == "("
+        {
+            self.list_io.get_or_insert((at, at + op.len()));
+            return self.exchange_lists(&op, at);
+        }
         if op == "scope" && matches!(self.tokens[self.i + 1].text, "{" | "(") {
             return self.task_scope();
         }
@@ -1000,7 +1025,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             for name in self.buffers.iter().rev() {
                 code += &format!("free(v_{name});");
             }
-            code += "return fflush(stdout)!=0;";
+            code += "return flush_output();";
             return Ok((code, Step::Return));
         }
         if self.eat("while") || self.eat("if") {
@@ -1413,9 +1438,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let e = self.expr(1)?;
             self.expect(")")?;
             (
-                format!(
-                    "if(fprintf(sink,\"%016llx\",(unsigned long long)({e}))<0) fail(\"write failed\");"
-                ),
+                format!("output_number(sink,{e},1);"),
                 Step::Output(e, Output::Hex),
             )
         } else if self.eat("path") {
@@ -1431,7 +1454,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let e = self.expr(1)?;
             self.expect(")")?;
             (
-                format!("if(fputc(checked({e},256),sink)==EOF) fail(\"write failed\");"),
+                format!("output_byte(sink,checked({e},256));"),
                 Step::EmitByte(e),
             )
         } else if self.eat("emit") {
@@ -1458,24 +1481,19 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             } else if self.peek().starts_with('"') {
                 let text = self.string()?;
                 (
-                    format!(
-                        "if(fputs({},sink)<0) fail(\"write failed\");",
-                        c_string(&text)
-                    ),
+                    format!("output_text(sink,{});", c_string(&text)),
                     Step::Text(text, output),
                 )
             } else {
                 let e = self.expr(1)?;
                 (
-                    format!(
-                        "if(fprintf(sink,\"%llu\",(unsigned long long)({e}))<0) fail(\"write failed\");"
-                    ),
+                    format!("output_number(sink,{e},0);"),
                     Step::Output(e, output),
                 )
             };
             self.expect(")")?;
             if op == "print" {
-                s += "if(fputc('\\n',sink)==EOF) fail(\"write failed\");"
+                s += "output_byte(sink,'\\n');"
             }
             (s, step)
         } else {

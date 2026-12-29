@@ -6,7 +6,7 @@
 
 **Blocked by:** 10: Use a bounded list of items
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent host consumes a nested list within the declared item, byte and ownership limits.
-- [ ] Reject invalid lengths and fail construction partway through. No partial values escape and all temporary storage is released.
+- [x] An independent host consumes a nested list within the declared item, byte and ownership limits.
+- [x] Reject invalid lengths and fail construction partway through. No partial values escape and all temporary storage is released.

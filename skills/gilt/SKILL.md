@@ -272,6 +272,13 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Compiled targets
 reject `u16` and `u32`.
 
+Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
+`length <= 255` for a `u16` input. A negative signed input also needs a
+lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
+`gilt prove examples/packet_length.gilt` to check the optional byte.
+Conversions check the destination range in contracts too. Compiled targets
+do not support them.
+
 For signed bytes, use `i8` or `int8` with the production compiler.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
@@ -658,6 +665,17 @@ and suspended work. Expired children report `expired` on stderr. On failure
 in a timed scope, diagnostics and buffered output share a 100 ms limit.
 Blocked output can be lost. The program exits with status 2.
 
+For cooperative task tests, compile the generated C with
+`gcc -DGILT_TASK_TRACE=256 out/program.c -o traced`. Run
+`GILT_TASK_RECORD=run.trace ./traced` with a new file, then
+`GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
+recorded clock readings and stdout outcomes without repeating writes.
+Diagnostics use the trace's task IDs across scopes and still go to stderr.
+Replay checks runtime failure reasons. Recording and replay reject file
+and document input, `read_lists` and `write_lists` before execution.
+Task values and output bytes stay out of the trace. Replay reports the
+first divergent event or rejects a trace that filled its buffer with status 3.
+
 `files(1, 8)` requests eight OpenMP workers for independent files.
 The second argument accepts 1 through 64. Each file has its own variables.
 Workers can read outer variables. Writes to outer variables are errors.
@@ -837,6 +855,14 @@ growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
 `else` blocks. A refused edit preserves the list. Select or reassign a
 list slice only between lists of the same record type. Finish using the
 slice before editing or moving either list. Lists require an unverified C build.
+
+For native C host exchange, see `examples/inventory-lists.gilt`.
+`read_lists(a, b) { ... } else { ... }` replaces distinct lists of the
+same record type from one GL1 frame on stdin through EOF. Allow budget
+for old and new rows together. Failure keeps all original lists.
+`write_lists(b, a);` writes a frame to stdout in argument order.
+See `docs/language.md` for the binary layout. Modules and shared
+libraries reject these operations.
 
 For integer keys, run `gilt runtime examples/inventory-map.gilt --backend c
 --out inventory`. Use `map<Item> stock[item_limit] by sku` with the same

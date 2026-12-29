@@ -121,6 +121,21 @@ doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
 Compiled targets reject `u16` and `u32`.
 
+To return a byte when the length fits, try this version with both
+`gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> Option<u8>
+    ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+{
+    if (length <= 255) { Some(convert<u8>(length)) } else { None }
+}
+```
+
+Both checks cover all 65,536 inputs. Replace the body with
+`{ Some(convert<u8>(length)) }` and run the checks again. Each reports
+`conversion-range` at the conversion for a length above 255.
+
 Replace the function with this one and run `gilt prove packet.gilt`:
 
 ```gilt
@@ -1578,6 +1593,25 @@ the first item and the new two-item allocation during growth. With
 `budget(26)` the second append takes `else` and the program returns
 before printing. Lists require a C build without `--verify`.
 
+To exchange two lists with a native program, run:
+
+```sh
+gilt runtime examples/inventory-lists.gilt --backend c --out exchange
+python3 - <<'PY'
+import struct, subprocess
+header = b"GL1:Item{sku:8,count:1}\n"
+item = struct.pack("<QB", 500, 7)
+data = header + struct.pack("<QQQ", 2, 1, 0) + item
+out = subprocess.check_output(["./exchange/program"], input=data)
+assert out == header + struct.pack("<QQQ", 2, 0, 1) + item
+PY
+```
+
+The host sends one item and an empty row. The program writes the rows
+in reverse order. `read_lists` checks the field layout, both lengths and
+the shared budget before replacing either list. Close stdin after the
+frame so the program can check for trailing bytes.
+
 To report inventory in numeric key order, run:
 
 ```sh
@@ -1693,6 +1727,39 @@ helpers. On failure in a timed scope, the runtime settles all child outcomes
 before reporting them. It allows 100 ms for diagnostics and buffered output
 to finish. If a pipe stays full, the program exits with status 2 and can
 lose diagnostics or output still in its buffer.
+
+### Replay a cooperative task schedule
+
+Build a separate test executable from the C file in the `timed` example:
+
+```sh
+gcc -DGILT_TASK_TRACE=256 timed/program.c -o timed-trace
+GILT_TASK_RECORD=run.trace ./timed-trace
+GILT_TASK_REPLAY=run.trace ./timed-trace
+```
+
+Use a new recording file and keep stdout and stderr open.
+The trace stores clock readings and errors,
+effective deadlines, task creation and execution order, yields, wakeups and
+terminal outcomes and runtime failure reasons. Task IDs in the trace and
+diagnostics start at zero and follow spawn order across scopes. Task
+arguments and results stay out of the file.
+
+Recording writes to stdout and saves the success or failure of each
+stdout check, write and flush. Replay uses those outcomes and the recorded
+clock without writing to stdout. Diagnostics still go to stderr. Supply
+the same arguments. The trace omits output bytes, so it cannot detect a
+change in the value printed by the same operation.
+
+Tracing requires a task scope. Before running any statements, recording and
+replay reject programs that read files or documents or use `read_lists`
+or `write_lists`, even outside a task scope.
+Replay checks each scheduling decision and reports the first
+mismatch by event number, starting at one. Trace errors exit with status 3.
+On a timed failure, the runtime saves the trace before printing diagnostics.
+Both share the 100 ms limit. A slow recording can leave an incomplete file.
+Reaching the 256-event limit marks this trace incomplete. Replay rejects
+incomplete files, including files missing the final `complete` line.
 
 ### Run a numeric loop without GCC
 
