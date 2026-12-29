@@ -267,14 +267,16 @@ The guide lists prerequisites for each operation.
 
 The [manual workflow](.github/workflows/package.yml) compares two clean
 builds on one runner. A different user builds a third archive on a fresh
-runner. Leave `review` blank to run both builds on the first runner and
-the independent build without transferring files or comparing across hosts.
-With `review` set, each runner checks its archive against the reviewed digest
-and notices before upload. If the independent digest differs, supply its
-separate human decision in `rebuild_review` as well. This permits comparison
-of both reviewed archives. A mismatch reports the first differing entry
-when possible and blocks `gilt-linux`. After a match the comparison job
-checks the first archive again before uploading `gilt-linux`.
+runner. Leave both inputs blank to compare archive and manifest SHA-256
+digests across runners without uploading files. Each runner reports both
+digests in its job summary.
+
+With `review` set, each runner checks both digests and the archived notices
+before upload. If either digest differs on the independent runner, supply a
+separate human decision in `rebuild_review` to compare the reviewed files.
+A mismatch blocks `gilt-linux`. The comparison job reports the first differing
+entry when possible. After a match it checks the first build against `review`
+again before uploading `gilt-linux`.
 
 Only a successful comparison qualifies the `gilt-linux` workflow
 artifact for that revision, toolchain and archive digest. The intermediate
@@ -342,19 +344,22 @@ A human reviewer must verify source availability for the exact build,
 license compatibility, copyright and attribution notices, and any required
 change notices. Resolve all outstanding obligations before approval.
 Keep their decision in a separate JSON file with `reviewer`, `decision`,
-`archive_sha256`, `project_license` and an `unresolved` list. Run this in
-the original checkout with the same toolchain:
+`archive_sha256`, `manifest_sha256`, `project_license` and an `unresolved`
+list. Keep the `.tar.gz.json` manifest beside the archive. Run this in the
+original checkout with the same toolchain:
 
 ```sh
 python3 scripts/linux_notices.py check dist/*.tar.gz review.json
 ```
 
-The check requires `approved`, the exact archive digest, the declared
-license expression and an empty list of unresolved obligations. It compares
-the archived notices with local sources. It cannot authenticate the reviewer
-or decide whether the grants suffice. Supply the trusted record as the
-workflow's `review` input to upload the matching candidate, checksum and
-manifest. Public release requires separate authorization.
+The check requires `approved`, the exact SHA-256 digests of the archive and
+manifest, the declared license expression and an empty list of unresolved
+obligations. The manifest must record the same archive digest. The check
+rejects duplicate JSON keys and nonstandard numbers in either document.
+It compares the archived notices with local sources. It cannot authenticate
+the reviewer or decide whether the grants suffice. Supply the trusted record
+as the workflow's `review` input to upload the matching candidate, checksum
+and manifest. Public release requires separate authorization.
 
 Run the example with the packaged compiler, then bootstrap a compiler
 and use it to prove the example:

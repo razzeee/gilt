@@ -4,8 +4,23 @@ use std::{
     fmt::Write,
     fs,
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    sync::Mutex,
 };
+
+static EXECUTABLE_WRITE_OR_SPAWN: Mutex<()> = Mutex::new(());
+
+fn output(command: &mut Command) -> Output {
+    let child = {
+        let _guard = EXECUTABLE_WRITE_OR_SPAWN.lock().unwrap();
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    child.wait_with_output().unwrap()
+}
 
 fn build(dir: &Path, reviewed: &str, source: &str) -> Output {
     let baseline = dir.join("contracts.json");
@@ -21,15 +36,16 @@ fn build(dir: &Path, reviewed: &str, source: &str) -> Output {
 fn build_candidate(dir: &Path, source: &str, out: &str) -> Output {
     let input = dir.join("policy.gilt");
     fs::write(&input, source).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .arg("build")
-        .arg(input)
-        .arg("--baseline")
-        .arg(dir.join("contracts.json"))
-        .args(["--backend", "direct", "--out"])
-        .arg(dir.join(out))
-        .output()
-        .unwrap()
+    output(
+        Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .stdin(Stdio::null())
+            .arg("build")
+            .arg(input)
+            .arg("--baseline")
+            .arg(dir.join("contracts.json"))
+            .args(["--backend", "direct", "--out"])
+            .arg(dir.join(out)),
+    )
 }
 
 fn check_direct_builds(
@@ -58,10 +74,7 @@ fn check_direct_builds(
 fn run(dir: &Path, input: &str) -> Output {
     let path = dir.join("input");
     fs::write(&path, input).unwrap();
-    Command::new(dir.join("app/program"))
-        .stdin(fs::File::open(path).unwrap())
-        .output()
-        .unwrap()
+    output(Command::new(dir.join("app/program")).stdin(fs::File::open(path).unwrap()))
 }
 
 fn run_unverified(dir: &Path, source: &str, input: &str) -> Output {
@@ -72,7 +85,11 @@ fn run_unverified(dir: &Path, source: &str, input: &str) -> Output {
     let bytes = gilt::runtime::direct(&program).unwrap();
     fs::create_dir(dir.join("app")).unwrap();
     let binary = dir.join("app/program");
-    fs::write(&binary, bytes).unwrap();
+    {
+        let _guard = EXECUTABLE_WRITE_OR_SPAWN.lock().unwrap();
+        fs::write(&binary, &bytes).unwrap();
+    }
+    assert_eq!(fs::read(&binary).unwrap(), bytes);
     fs::set_permissions(binary, fs::Permissions::from_mode(0o755)).unwrap();
     run(dir, input)
 }
