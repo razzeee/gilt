@@ -21,6 +21,7 @@ gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] 
 gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]
 gilt fmt SOURCE [--check]
 gilt baseline SOURCE --out FILE
+gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]
 gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|module] [--backend c|direct] --out OUTPUT [--json]
@@ -28,6 +29,8 @@ gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|w
 gilt runtime SOURCE [--backend c|direct] --out OUTPUT
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
+For offline replay, set GILT_REPLAY_PRODUCER_SHA256 to the reviewed compiler digest.
+Replay uses sha256sum and checks the canonical boolean-split-v1 certificate.
 Prove inlines calls by default. --modular checks callers against proved contracts.
 It replays concrete failures. contract-insufficient means the callee guarantees
 are too weak. An incomplete proof blocks callers and reports no confirmed input.
@@ -1173,6 +1176,7 @@ exec 3>&1
 trap 'if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi' EXIT
 trap 'exit 1' INT TERM HUP
 case ${1:-} in
+    obligation) exec "$root/gilt-driver" "$@" ;;
     bootstrap)
         backend=c
         case "$#" in

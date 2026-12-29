@@ -153,6 +153,7 @@ enum Access {
     Write,
     Move,
     Resize,
+    Suspend(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -199,11 +200,13 @@ impl View {
             branch: access_branch,
         } = access;
         let kind = if self.shared { "shared" } else { "exclusive" };
-        let action = match action {
-            Access::Read => "read from",
-            Access::Write => "write to",
-            Access::Move => "move",
-            Access::Resize => "resize",
+        let owner_end = at + origin.owner.len();
+        let (action, end) = match action {
+            Access::Read => ("read from", owner_end),
+            Access::Write => ("write to", owner_end),
+            Access::Move => ("move", owner_end),
+            Access::Resize => ("resize", owner_end),
+            Access::Suspend(end) => ("suspend while borrowing", end),
         };
         let mut context = String::new();
         if repeated {
@@ -224,7 +227,7 @@ impl View {
                 origin.owner, origin.borrow, self.last_use
             ),
             at,
-            at + origin.owner.len(),
+            end,
         ))
     }
 }
@@ -1635,6 +1638,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if !shared && self.views.get(&owner).is_some_and(|view| view.shared) {
             return Err(self.error("cannot borrow a shared slice exclusively"));
         }
+        if !shared {
+            self.check_task_write(&owner, owner_at)?;
+        }
         self.i += 1;
         self.expect("[")?;
         let start = self.expr(1)?;
@@ -1683,7 +1689,25 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             for origin in active.origins.iter().filter(|o| o.owner == owner) {
                 if let (Some((a, b)), Some((c, d))) = (bounds, origin.bounds) {
                     if a < d && c < b {
-                        return Err(self.error(&format!("slice overlaps active slice `{view}`")));
+                        let mut message = format!(
+                            "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {}",
+                            origin.borrow
+                        );
+                        if parent.is_some() {
+                            let roots = origin
+                                .roots
+                                .iter()
+                                .map(|root| format!("`{root}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            message += &format!("; `{owner}` borrows from {roots}");
+                        }
+                        return Err(Diagnostic::new(
+                            "runtime",
+                            message,
+                            owner_at,
+                            owner_at + owner.len(),
+                        ));
                     }
                 } else {
                     guard = true;
@@ -1751,6 +1775,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(());
         }
         self.use_view(name, at)?;
+        if !matches!(action, Access::Read) {
+            self.check_task_write(name, at)?;
+        }
         for view in self.views.values_mut() {
             if matches!(action, Access::Read) && view.shared {
                 continue;

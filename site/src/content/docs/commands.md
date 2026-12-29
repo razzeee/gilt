@@ -583,6 +583,31 @@ input satisfies the translated violation query. It trusts the compiler's
 source translation. Look for `certificate_replay: "passed"`. The command
 accepts up to 12 Boolean parameters and reports its size limits in JSON.
 
+The standalone compiler can replay the original `boolean-split-v1`
+certificate offline. Record the SHA-256 digest of the reviewed production
+compiler when you generate the certificate. Obtain this digest independently
+of the certificate. For example, with the reviewed binary at `./gilt`:
+
+```sh
+sha256sum ./gilt > producer.sha256
+```
+
+On the review machine, put `sha256sum` and the standalone compiler on
+`PATH`. Use the trusted digest file and the original source and baseline:
+
+```sh
+read -r GILT_REPLAY_PRODUCER_SHA256 file < producer.sha256
+export GILT_REPLAY_PRODUCER_SHA256
+gilt obligation flag.gilt --function flag --baseline review.json --replay flag.cert --json
+```
+
+Standalone replay checks that both recorded queries match the source translation.
+The witness must satisfy the source preconditions and the admission query.
+The checker verifies every split and evaluates the violation query at each
+leaf. JSON field order does not matter.
+`certificate_replay: "passed"` covers the named function. Solver proof,
+executable execution and translation validation remain `not_run`.
+
 To require the same check before publishing a web module, run:
 
 ```sh
@@ -1769,6 +1794,45 @@ spawn and join directly inside the same scope. You cannot store a handle
 in a variable or join it twice. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes require
 runtime checks and do not support `--verify`.
+
+### Pass a buffer to a child
+
+```sh
+cat > transfer.gilt <<'EOF'
+program {
+    budget(2);
+    buffer packet[1,2] {
+        packet[0] = 40;
+        scope {
+            spawn reader(x = share(packet)) { return x[0]; }
+            let before = join(reader);
+            spawn writer(y = move(packet)) {
+                y[0] = y[0] + 2;
+                return y[0];
+            }
+            let after = join(writer);
+            print(before);
+            print(after);
+        }
+    } else { assert(0); }
+}
+EOF
+gilt runtime transfer.gilt --out transfer
+./transfer/program
+```
+
+The program prints `40` and `42`. `share` lets children read the same
+bytes. It accepts a byte buffer, a `bytes` array or a shared byte slice.
+Join or cancel all readers before writing, resizing or moving the owner.
+Scope exit also ends sharing. For a selected slice, this rule covers
+every possible owner. Finish using exclusive slices before a join or
+scope exit that can run a child.
+
+`move` gives the child the byte buffer without copying it. The child
+can read and write initialized bytes. The parent needs a new value for
+`packet` before using it again, even after joining the writer. Completion,
+cancellation and failure release the transferred allocation and restore
+its budget.
 
 ### Set a deadline for child tasks
 

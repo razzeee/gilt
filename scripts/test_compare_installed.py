@@ -1,0 +1,293 @@
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import compare_installed as comparison
+
+
+class Coverage(unittest.TestCase):
+    def test_protected_timeout_rejections_reach_the_pairing_diagnostic(self):
+        report = comparison.audit({})
+        for timeout, missing, supplied in (
+            ("--translation-timeout-ms", "--require-translation-validation", "--require-replay FILE"),
+            ("--replay-timeout-ms", "--require-replay", "--require-translation-validation"),
+        ):
+            for stream in ("", " --json", " --jsonl"):
+                entry = f"--cli-version 2 verify [PATH] {timeout} N{stream}"
+                check = report["checks"][report["follow_up"]["rejections"][entry]]
+                for term in ("--trusted-ref REF", "--out DIR", "--target native", "--backend direct",
+                             supplied, f"{timeout} 1 without {missing}", f"{timeout} requires {missing}",
+                             "exit 2", "no new or overwritten output"):
+                    self.assertIn(term, check)
+
+    def test_project_build_rejections_preserve_output(self):
+        report = comparison.audit({})
+        shell = report["blocking"]["shell_retirement"]["standalone"]
+        for args in ("without --source", "--source DIRECTORY", "--source UNLISTED",
+                     "--source ../src/main.gilt", "--source FILE --source FILE",
+                     "--source FILE --baseline FILE", "--source FILE --trusted-ref MISSING",
+                     "SOURCE --source FILE", "SOURCE --trusted-ref REF"):
+            entry = "reject build " + args
+            self.assertEqual(shell[entry], "untested")
+            check = report["checks"][report["follow_up"]["standalone"][entry]]
+            self.assertIn("exit 2", check)
+            self.assertIn("no new or overwritten output", check)
+        entry = "build --source FILE --json (missing solver)"
+        self.assertEqual(shell[entry], "untested")
+        check = report["checks"][report["follow_up"]["standalone"][entry]]
+        for term in ("GILT_Z3", "exit 3", "incomplete", "no output directory"):
+            self.assertIn(term, check)
+
+    def test_build_deadlines_require_the_matching_check(self):
+        report = comparison.audit({})
+        promotion = report["blocking"]["default_promotion"]
+        shell = report["blocking"]["shell_retirement"]
+        replay = "--require-replay FILE --replay-timeout-ms N"
+        translation = "--require-translation-validation --translation-timeout-ms N"
+        for prefix in ("build FILE", "build FILE --target TARGET ...",
+                       "--cli-version 2 build [PATH]", "--cli-version 2 verify [PATH]"):
+            streams = ("", " --json", " --jsonl") if "[PATH]" in prefix else ("",)
+            for stream in streams:
+                for flags in (replay, translation, f"{replay} {translation}",
+                              f"--require-replay FILE {translation}", f"{replay} --require-translation-validation"):
+                    entry = f"{prefix} {flags}{stream}"
+                    self.assertEqual(promotion["production"][entry], "untested")
+                    self.assertEqual(entry in shell["production"], prefix.startswith("build FILE"))
+                for timeout in ("--translation-timeout-ms N", "--replay-timeout-ms N"):
+                    self.assertNotIn(f"{prefix} {timeout}{stream}", promotion["production"])
+                    if "--target" not in prefix:
+                        invalid = f"{prefix} {timeout}{stream}"
+                        self.assertEqual(promotion["rejections"][invalid], "untested")
+                        self.assertEqual(invalid in shell["rejections"], prefix == "build FILE")
+        for gate in (promotion, shell):
+            self.assertEqual(gate["rejections"]["timeout without required check"], "untested")
+            self.assertEqual(gate["rejections"]["baseline FILE without --out"], "untested")
+            self.assertNotIn("baseline FILE", gate["production"])
+        for option in ("", " --pin-dependencies", " --modular", " --pin-dependencies --modular"):
+            for stream in ("", " --json"):
+                self.assertEqual(promotion["production"][f"baseline FILE --out FILE{option}{stream}"], "untested")
+
+    def test_standalone_build_selections_need_separate_evidence(self):
+        shell = comparison.audit({})["blocking"]["shell_retirement"]["standalone"]
+        for source in ("SOURCE", "SOURCE --baseline SOURCE", "SOURCE --baseline JSON",
+                       "--source FILE", "--source FILE --trusted-ref REF"):
+            for route in ("", " --target native", " --target all --emit exe",
+                          " --target native --emit exe", " --emit exe"):
+                for backend in ("", " --backend c", " --backend direct"):
+                    for stream in ("", " --json"):
+                        self.assertEqual(shell[f"build {source}{route}{backend}{stream}"], "untested")
+            for route in ("web", "wasm", "web --target wasm", "all"):
+                for emit in ("", " --emit module"):
+                    for stream in ("", " --json"):
+                        self.assertEqual(shell[f"build {source} --target {route}{emit}{stream}"], "untested")
+            for route in ("native --target web", "native --target wasm", "native --target web --target wasm"):
+                self.assertEqual(shell[f"build {source} --target {route} --json"], "untested")
+        for invalid in ("SOURCE --target web --backend direct", "--source FILE --emit module",
+                        "SOURCE --target all --backend c", "SOURCE --trusted-ref REF"):
+            self.assertNotIn(f"build {invalid} --json", shell)
+
+    def test_selected_project_test_matrix_is_independent_of_command_generation(self):
+        shell = comparison.audit({})["blocking"]["shell_retirement"]["production"]
+        for edition in ("", " --edition 1"):
+            for selector in ("", " --exact ID", " --filter TEXT", " --failed"):
+                for mode in ("", " --list", " --show-output", " --list --show-output"):
+                    for stream in ("", " --json", " --jsonl"):
+                        entry = f"test [PATH]{edition}{selector}{mode}{stream}"
+                        self.assertEqual(shell[entry], "untested")
+
+    def test_unobserved_inventory_pass_is_invalid(self):
+        scope = comparison.inventory()
+        scope["production"]["test FILE"] = "passing"
+        with patch.object(comparison, "inventory", return_value=scope):
+            with self.assertRaisesRegex(ValueError, "untested"):
+                comparison.audit({})
+
+    def test_follow_ups_identify_the_fixture_and_expected_observation(self):
+        report = comparison.audit({})
+        for group, entry, terms in (
+            ("production", "test [PATH] --exact ID --show-output --jsonl",
+             ("::", "true", "summary")),
+            ("production", "test FILE --json", ("255", "example", "span")),
+            ("production", "prove FILE --modular --json", ("contract-insufficient", "caller")),
+            ("standalone", "prove SOURCE --modular --recheck SOURCE --json", ("clean", "cache")),
+            ("standalone", "build --source FILE --trusted-ref REF --json",
+             ("src/main.gilt", "parent commit", "build.json")),
+            ("standalone", "build SOURCE --target all --emit exe --backend direct --json",
+             ("native only", "build.json", "256")),
+            ("production", "build FILE --require-replay FILE --replay-timeout-ms N",
+             ("certificate", "deadline", "no publication")),
+            ("production", "build FILE --target TARGET ... --require-translation-validation",
+             ("second", "publish")),
+            ("targets", "native staticlib direct", ("link", "256")),
+            ("rejections", "web exe", ("--target web", "--emit exe")),
+            ("rejections", "exhaustive domain above 65536", ("131072", "verification-limit")),
+            ("rejections", "conflicting test selectors", ("--exact", "--failed")),
+            ("production", "bench [PATH] --exact ID --json", ("identity", "negation")),
+            ("production", "store DIR read (JSON)", ("balance", "unchanged")),
+        ):
+            task = report["follow_up"][group][entry]
+            for term in terms:
+                self.assertIn(term, report["checks"][task])
+
+    def test_retirement_classification_cannot_silently_drop_or_add_a_case(self):
+        for entry in ("test FILE", "test [PATH] --exact ID --show-output --jsonl",
+                      "native exe direct", "web exe", "verify [PATH] --modular"):
+            with patch.object(comparison, "SHARED", comparison.SHARED ^ {entry}):
+                with self.assertRaisesRegex(ValueError, "retirement"):
+                    comparison.audit({})
+
+    def test_one_outstanding_result_blocks_only_its_decisions(self):
+        scope = comparison.inventory()
+        for rows in scope.values():
+            rows.update(dict.fromkeys(rows, "passing"))
+        empty = {"shell_retirement": {}, "default_promotion": {}}
+        self.assertEqual(comparison.blockers(scope), empty)
+        for group, entry, gates in (
+            ("standalone", "prove SOURCE --modular --recheck SOURCE --json", ["shell_retirement"]),
+            ("production", "verify [PATH] --modular --json", ["default_promotion"]),
+            ("production", "test [PATH] --exact ID --show-output --jsonl", list(empty)),
+            ("targets", "native exe direct", list(empty)),
+            ("rejections", "web exe", list(empty)),
+        ):
+            for status in ("untested", "failing"):
+                scope[group][entry] = status
+                expected = empty | {gate: {group: {entry: status}} for gate in gates}
+                self.assertEqual(comparison.blockers(scope), expected)
+                for gate in empty:
+                    self.assertEqual(comparison.exit_status({"blocking": expected}, gate), int(gate in gates))
+            scope[group][entry] = "passing"
+
+    def test_boundary_comparison_does_not_cover_other_file_checks(self):
+        command = "check boundary.gilt --json"
+        code, result = comparison.CHECKS[command]
+        observation = {"argv": ["gilt", *command.split()], "exit": code,
+                       "stdout": json.dumps(result), "stderr": ""}
+        report = comparison.audit({command: dict.fromkeys(("production", "installed"), observation)})
+        for gate in report["blocking"].values():
+            self.assertNotIn("check FILE --json", gate["production"])
+            for entry in ("check --json FILE", "check FILE (repaired identity)",
+                          "check FILE --json (arithmetic)", "check FILE --json (byte witnesses)",
+                          "check FILE --json (domains)", "check FILE --json (project)"):
+                self.assertEqual(gate["production"][entry], "untested")
+            self.assertEqual(gate["rejections"]["unsupported exhaustive domain"], "untested")
+        for entry in ("check FILE (arithmetic budget exhausted)", "check FILE (unsupported i8)"):
+            self.assertEqual(report["blocking"]["shell_retirement"]["standalone"][entry], "untested")
+
+    def test_driver_workflows_require_separate_evidence(self):
+        report = comparison.audit({})
+        shell = report["blocking"]["shell_retirement"]
+        promotion = report["blocking"]["default_promotion"]
+        for entry in ("test FILE", "test FILE --json", "test [PATH] --exact ID --show-output --jsonl",
+                      "test [PATH] --failed --show-output", "prove FILE --modular --json",
+                      "build FILE --require-translation-validation",
+                      "build FILE --target TARGET ... --require-translation-validation"):
+            self.assertEqual(shell["production"][entry], "untested")
+            self.assertEqual(promotion["production"][entry], "untested")
+        self.assertEqual(shell["standalone"]["prove SOURCE --modular --recheck SOURCE --json"],
+                         "untested")
+        for mode in ("", " --modular", " --modular --recheck SOURCE"):
+            for baseline in ("SOURCE", "JSON"):
+                for stream in ("", " --json"):
+                    entry = f"prove SOURCE{mode} --baseline {baseline}{stream}"
+                    self.assertEqual(shell["standalone"][entry], "untested")
+                    check = report["checks"][report["follow_up"]["standalone"][entry]]
+                    self.assertIn("mismatch", check)
+                    if "--recheck" in mode:
+                        self.assertIn("clean proof", check)
+        self.assertEqual(shell["production"]["verify [PATH] --edition 1 --trusted-ref REF --jsonl"],
+                         "untested")
+        for obsolete in ("reject exhaustive test FILE", "reject --require-translation-validation",
+                         "reject --require-replay"):
+            self.assertNotIn(obsolete, report["inventory"]["standalone"])
+
+    def test_selected_streams_and_build_routes_need_their_own_results(self):
+        audit = comparison.audit({})
+        shell = audit["blocking"]["shell_retirement"]
+        promotion = audit["blocking"]["default_promotion"]
+        self.assertEqual(shell["production"]["test [PATH] --exact ID --jsonl"], "untested")
+        self.assertEqual(shell["standalone"]["build --source FILE --backend direct --json"],
+                         "untested")
+        self.assertEqual(promotion["production"]["verify [PATH] --modular --json"], "untested")
+        self.assertNotIn("verify [PATH] --modular --json", shell["production"])
+        self.assertNotIn("standalone", promotion)
+
+    def test_comparison_exit_covers_only_requested_scope(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            tool = root / "fixture"
+            tool.write_text(f"""#!{sys.executable}
+import json, sys
+code, result = {comparison.CHECKS!r}[" ".join(sys.argv[1:])]
+print(json.dumps(result))
+sys.exit(code)
+""")
+            tool.chmod(0o700)
+            digest = hashlib.sha256(tool.read_bytes()).hexdigest()
+            for gate in ("", "shell_retirement", "default_promotion"):
+                output = root / (gate or "comparison")
+                args = [sys.executable, comparison.__file__, tool, tool, "--sha256", digest,
+                        "--out", output]
+                if gate:
+                    args.extend(["--require", gate])
+                result = subprocess.run(args, cwd=root, capture_output=True)
+                self.assertEqual(result.returncode, int(bool(gate)), result.stderr)
+                report = json.loads(output.read_text())
+                self.assertEqual(report["inventory"]["production"]["check FILE --json"], "passing")
+                self.assertEqual(report["inventory"]["production"]["check FILE"], "untested")
+
+    def test_claimed_pass_without_observations_is_not_evidence(self):
+        report = comparison.audit({"check boundary.gilt --json": {"status": "passing"}})
+        self.assertIn("check FILE --json", report["blocking"]["default_promotion"]["production"])
+
+    def test_review_covers_each_inventory_entry_in_both_directions(self):
+        report = comparison.audit({})
+        for group, rows in report["inventory"].items():
+            self.assertEqual(set(rows), set(report["follow_up"][group]))
+            for task in report["follow_up"][group].values():
+                self.assertTrue(report["checks"][task])
+            for added in (True, False):
+                scope = comparison.inventory()
+                if added:
+                    scope[group]["unreviewed"] = "untested"
+                else:
+                    scope[group].pop(next(iter(rows)))
+                with patch.object(comparison, "inventory", return_value=scope):
+                    with self.assertRaisesRegex(ValueError, group):
+                        comparison.audit({})
+
+    def test_passing_json_checks_leave_other_formats_and_workflows_open(self):
+        cases = {}
+        for command, (code, expected) in comparison.CHECKS.items():
+            result = {"exit": code, "stdout": json.dumps(expected), "stderr": "",
+                      "argv": ["gilt", *command.split()]}
+            cases[command] = {"production": result, "installed": result}
+        audit = comparison.audit(cases)
+        self.assertEqual(audit["blocking"]["default_promotion"]["production"]
+                         ["check FILE"], "untested")
+        self.assertNotIn("check FILE --json", audit["blocking"]["default_promotion"]["production"])
+        self.assertIn("check [PATH] --jsonl", audit["blocking"]["shell_retirement"]["production"])
+        self.assertIn("rebuild OUTPUT", audit["blocking"]["shell_retirement"]["standalone"])
+        self.assertIn("web exe", audit["blocking"]["default_promotion"]["rejections"])
+        self.assertIn("native sharedlib direct", audit["blocking"]["default_promotion"]["targets"])
+        self.assertEqual(audit["reviewed_tests"]["check FILE --json"],
+                         {"case": "check boundary.gilt --json", "ticket": "09"})
+        self.assertEqual(audit["reviewed_tests"]["test FILE --json"],
+                         {"case": "test boundary.gilt --json", "ticket": "10"})
+        for gate in audit["blocking"].values():
+            self.assertNotIn("test FILE --json", gate["production"])
+            for entry in ("test FILE --json (passing example)", "test FILE --json (repaired identity)"):
+                self.assertEqual(gate["production"][entry], "untested")
+        command = "check boundary.gilt --json"
+        cases[command]["installed"] = cases[command]["installed"] | {"stdout": "{}", "matches": True}
+        failed = comparison.audit(cases)
+        self.assertEqual(failed["blocking"]["shell_retirement"]["production"]["check FILE --json"],
+                         "failing")
+        self.assertEqual(failed["blocking"]["default_promotion"]["production"]["check FILE --json"],
+                         "failing")
+        self.assertEqual(failed["inventory"]["production"]["check FILE --edition 1 --json"],
+                         "passing")

@@ -18,13 +18,18 @@ static void fail(const char *operation) {
     exit(2);
 }
 
-static int copy(int input, int output) {
+static int copy_limit(int input, int output, size_t remaining) {
     char buffer[16384];
     ssize_t n;
-    while ((n = read(input, buffer, sizeof buffer)) > 0) {
+    while ((n = read(input, buffer, remaining < sizeof buffer ? remaining : sizeof buffer)) > 0) {
         if (write(output, buffer, n) != n) return -1;
+        remaining -= n;
     }
     return n;
+}
+
+static int copy(int input, int output) {
+    return copy_limit(input, output, (size_t)-1);
 }
 
 static int create_tree(const char *root, int request, int detail) {
@@ -94,14 +99,19 @@ static int create_tree(const char *root, int request, int detail) {
     return status;
 }
 
-static int load(const char *path, int output) {
+static int load_limit(const char *path, int output, size_t limit) {
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
     if (fd < 0) return 3;
     struct stat st;
     int failed = fstat(fd, &st) || !S_ISREG(st.st_mode) ||
-                 ftruncate(output, 0) || lseek(output, 0, SEEK_SET) < 0 || copy(fd, output);
+                 ftruncate(output, 0) || lseek(output, 0, SEEK_SET) < 0 ||
+                 copy_limit(fd, output, limit);
     close(fd);
     return failed ? 3 : 0;
+}
+
+static int load(const char *path, int output) {
+    return load_limit(path, output, (size_t)-1);
 }
 
 static int ancestors(const char *path, const char *manifest, const char *boundary,
@@ -305,8 +315,13 @@ static int run(const char *root, char **args, int output, unsigned seconds) {
     if (!pid) {
         if (dup2(output, STDOUT_FILENO) < 0) _exit(126);
         alarm(seconds);
-        execv(path, args);
-        perror(path);
+        if (!strcmp(args[0], "sha256sum")) {
+            execvp(args[0], args);
+            perror(args[0]);
+        } else {
+            execv(path, args);
+            perror(path);
+        }
         _exit(126);
     }
     int status;
@@ -384,6 +399,8 @@ int main(int argc, char **argv) {
             return code;
         }
         int index, other;
+        size_t limit;
+        char variable[64];
         int regular = sscanf(line, "regular %31s", state) == 1;
         if (sscanf(line, "ancestors %31s %d %31s %31s", state, &index, manifest, boundary) == 4) {
             if (index < 0 || index >= argc) fail("invalid path argument");
@@ -448,6 +465,19 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "create %31s %d", state, &index) == 2) {
             if (index < 0 || index >= argc) fail("invalid path argument");
             code = create_tree(index ? argv[index] : ".", request, files[9]);
+        } else if (sscanf(line, "environment %31s %d %63s", state, &index, variable) == 3) {
+            if (index < 0 || index >= buffers) fail("invalid environment request");
+            const char *value = getenv(variable);
+            if (value && !strchr(value, '\n') && dprintf(files[index], "%s\n", value) < 0)
+                fail("cannot store environment");
+            code = 0;
+        } else if (sscanf(line, "load %31s %d %d %zu", state, &index, &other, &limit) == 4) {
+            if (index < 2 || index >= argc || other < 0 || other >= buffers)
+                fail("invalid input request");
+            code = load_limit(argv[index], files[other], limit ? limit : (size_t)-1);
+            struct stat st;
+            if (!code && fstat(files[other], &st)) code = 3;
+            if (!code) snprintf(bytes, sizeof bytes, "%lld", (long long)st.st_size);
         } else if (sscanf(line, "store %31s %d", state, &index) == 2) {
             if (index < 0 || index >= buffers || ftruncate(files[index], 0) ||
                 lseek(files[index], 0, SEEK_SET) < 0 || copy(request, files[index]))

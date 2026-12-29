@@ -1,22 +1,33 @@
 import argparse
 import hashlib
+from itertools import combinations, product
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
+import installed_coverage
+
 
 REVISION = "3ba8704bca6c9e6160d8b2c20406d68f8b2422aa"
-BUILD = ("--target TARGET", "--out DIR", "--backend BACKEND", "--emit KIND",
-         "--require-translation-validation", "--translation-timeout-ms N",
-         "--require-replay FILE", "--replay-timeout-ms N")
+REQUIRED = tuple(" ".join(filter(None, (replay, validation)))
+                 for replay in ("", "--require-replay FILE", "--require-replay FILE --replay-timeout-ms N")
+                 for validation in ("", "--require-translation-validation",
+                                    "--require-translation-validation --translation-timeout-ms N")
+                 if replay or validation)
+BUILD = ("--target TARGET", "--out DIR", "--backend BACKEND", "--emit KIND", *REQUIRED)
 PROJECT = {
     "init [PATH]": (),
     "explain CODE": (),
     "check [PATH]": (),
     "exhaustive [PATH]": (),
-    "test [PATH]": ("--list", "--filter TEXT", "--exact ID", "--failed", "--show-output"),
+    "test [PATH]": tuple(" ".join(filter(None, (edition, selector, listing, output)))
+                         for edition in ("", "--edition 1")
+                         for selector in ("", "--filter TEXT", "--exact ID", "--failed")
+                         for listing in ("", "--list")
+                         for output in ("", "--show-output")
+                         if selector or listing or output),
     "bench [PATH]": ("--list", "--filter TEXT", "--exact ID", "--target interpreter",
                      "--target native", "--target wasm", "--samples N", "--save FILE",
                      "--compare FILE"),
@@ -24,7 +35,7 @@ PROJECT = {
     "lint [PATH]": ("--deny-warnings", "--deny-comments", "--deny-implementation-comments",
                     "--changed-since REF", "--reviewed-comments REF"),
     "verify [PATH]": ("--changed-since REF", "--reviewed-comments REF",
-                      "--trusted-ref REF", "--modular"),
+                      "--trusted-ref REF", "--edition 1 --trusted-ref REF", "--modular"),
     "doc [PATH]": (),
     "induction FILE": (),
 }
@@ -35,15 +46,23 @@ VERSIONED = {
     "verify": ("--trusted-ref REF", "--allow-compatible", *BUILD),
 }
 COMMANDS = {
+    "(no arguments)": (),
     "--help": (), "--version": (), "-V": (), "help": ("COMMAND", "--json", "COMMAND --json"),
     "skills": (), "lsp (JSON-RPC)": (), "workspace MANIFEST (JSONL)": (),
     "check FILE": ("--json", "--edition 1 --json"),
+    "check --json FILE": (), "check FILE (repaired identity)": (),
+    "check FILE --json (arithmetic)": (), "check FILE --json (byte witnesses)": (),
+    "check FILE --json (domains)": (), "check FILE --json (project)": (),
     "test FILE": ("--json",), "samples FILE": ("--json",), "bench FILE": ("--json",),
+    "test FILE --json (passing example)": (), "test FILE --json (repaired identity)": (),
     "fmt FILE": ("--check",),
     "lint FILE": ("--json", "--deny-comments", "--deny-implementation-comments",
                   "--changed-since REF", "--"),
-    "prove FILE": ("--baseline FILE", "--emit DIR", "--modular", "--json"),
-    "baseline FILE": ("--out FILE", "--pin-dependencies", "--modular", "--json"),
+    "prove FILE": ("--baseline FILE", "--emit DIR", "--modular", "--json", "--modular --json",
+                   "--baseline FILE --json", "--modular --baseline FILE", "--modular --baseline FILE --json"),
+    "baseline FILE --out FILE": ("--pin-dependencies", "--modular", "--pin-dependencies --modular",
+                                 "--json", "--pin-dependencies --json", "--modular --json",
+                                 "--pin-dependencies --modular --json"),
     "preview FILE (JSON)": ("--function NAME", "--baseline FILE", "--expect SHA256",
                             "--body EXPR", "--prove", "--no-replay", "--json"),
     "contract-alternatives FILE": ("--examples FILE", "--json"),
@@ -60,7 +79,8 @@ COMMANDS = {
     "obligation FILE": ("--function NAME", "--baseline FILE", "--out FILE",
                         "--check FILE", "--generate FILE", "--replay FILE", "--json"),
     "build --list-targets": (),
-    "build FILE": ("--baseline FILE", "--view FILE", "--target TARGET ...", *BUILD),
+    "build FILE": ("--baseline FILE", "--view FILE", "--target TARGET ...",
+                   *(f"--target TARGET ... {flags}" for flags in REQUIRED), *BUILD),
     "runtime FILE": ("--verify (JSON)", "--baseline FILE", "--backend c", "--backend direct",
                      "--out DIR", "--emit sharedlib", "--emit module"),
 }
@@ -79,7 +99,10 @@ REJECTIONS = (
     "wasm exe", "web or wasm with explicit backend", "unsupported target/emit/backend tuple",
     "--target both", "--view without scalar web", "file build without baseline",
     "existing output", "repeated option except repeatable targets and preview bodies",
-    "timeout without required check", "unsupported or incomplete required translation",
+    "baseline FILE without --out", "timeout without required check", "unsupported or incomplete required translation",
+    "build FILE --translation-timeout-ms N", "build FILE --replay-timeout-ms N",
+    *(f"--cli-version 2 {cmd} [PATH] --{check}-timeout-ms N{stream}"
+      for cmd, check, stream in product(("build", "verify"), ("translation", "replay"), ("", " --json", " --jsonl"))),
     "stale or invalid replay", "multi-file replay", "changed protected input",
     "protected verify without trusted ref", "protected build without output or required check",
     "protected build with compatible review", "runtime baseline without verify",
@@ -92,7 +115,8 @@ REJECTIONS = (
     "Windows executable outside unary byte or u64 identity or constant without preconditions",
     "LLVM cross-library outside Boolean or byte identity or constant",
     "generic symbolic proof or export", "workspace import of named enum",
-    "exhaustive domain above 65536", "unsupported symbolic domain", "vacuous precondition",
+    "exhaustive domain above 65536", "unsupported exhaustive domain", "unsupported symbolic domain",
+    "vacuous precondition",
     "unsupported certificate fragment", "examples with multiple files",
     "empty test selection", "unknown edition or CLI version", "--json with --jsonl",
     "conflicting test selectors", "--check with --diff", "conflicting comment policies",
@@ -102,10 +126,35 @@ STANDALONE = {
     "-h": (), "workspace --help": (), "build --help": (),
     "bootstrap OUTPUT": (), "bootstrap STAGE OUTPUT": (),
     "rebuild OUTPUT": ("--backend c", "--backend direct"),
-    "prove SOURCE --modular --recheck SOURCE": (),
+    "prove SOURCE --modular --recheck SOURCE": ("--json", "--baseline SOURCE", "--baseline SOURCE --json",
+                                               "--baseline JSON", "--baseline JSON --json"),
     "build --source FILE": ("--trusted-ref REF", "--json", "--target TARGET",
                             "--emit KIND", "--backend BACKEND", "--out DIR"),
     "build SOURCE --json": (),
+    "build SOURCE": ("--baseline SOURCE", "--baseline JSON", "--target TARGET ..."),
+    "prove SOURCE --baseline SOURCE": ("--json",),
+    "prove SOURCE --baseline JSON": ("--json",),
+    "prove SOURCE --modular --baseline SOURCE": ("--json",),
+    "prove SOURCE --modular --baseline JSON": ("--json",),
+    "build --source FILE --target TARGET ...": (),
+    "wasm module c": (), "all (native web wasm)": (), "all --emit exe (native)": (),
+    "all --emit module (web wasm)": (),
+    "reject --recheck without --modular": (),
+    "check FILE (arithmetic budget exhausted)": (), "check FILE (unsupported i8)": (),
+    "missing tool": (), "interrupted publication": (),
+    "reject invalid arguments": (), "reject repeated option": (),
+    "reject unknown command": (), "reject runtime without output": (),
+    "reject unsupported target or backend": (),
+    "reject build without --source": (),
+    "reject build SOURCE --source FILE": (),
+    "reject build SOURCE --trusted-ref REF": (),
+    "reject build --source DIRECTORY": (),
+    "reject build --source UNLISTED": (),
+    "reject build --source ../src/main.gilt": (),
+    "reject build --source FILE --source FILE": (),
+    "reject build --source FILE --baseline FILE": (),
+    "reject build --source FILE --trusted-ref MISSING": (),
+    "build --source FILE --json (missing solver)": (),
 }
 
 
@@ -116,12 +165,32 @@ def entries(commands):
 
 def inventory():
     commands = dict(COMMANDS)
-    for name, options in PROJECT.items():
-        commands[name] = (*options, "--edition 1", "--json", "--jsonl", "--help")
-    for name, options in VERSIONED.items():
-        commands[f"--cli-version 2 {name} [PATH]"] = (*options, "--edition 1", "--json", "--jsonl")
+    versioned = {f"--cli-version 2 {cmd} [PATH]": flags for cmd, flags in VERSIONED.items()}
+    for name, options in (PROJECT | versioned).items():
+        flags = (*options, "--edition 1")
+        streams = [f"{flag} {fmt}" for flag in flags for fmt in ("--json", "--jsonl")]
+        help_flags = ("--help", "--help --json") if name in PROJECT else ()
+        commands[name] = (*flags, "--json", "--jsonl", *help_flags, *streams)
+    standalone = entries(STANDALONE)
+    sources = ("SOURCE", "SOURCE --baseline SOURCE", "SOURCE --baseline JSON",
+               "--source FILE", "--source FILE --trusted-ref REF")
+    targets = ("native", "web", "wasm", "all")
+    for count in range(len(targets) + 1):
+        for selected in combinations(targets, count):
+            route = "".join(f" --target {target}" for target in selected)
+            for emit in ("", "exe", "module"):
+                actual = set(selected or ("native",))
+                if "all" in actual:
+                    actual.remove("all")
+                    actual.update({"": targets[:3], "exe": ("native",), "module": ("web", "wasm")}[emit])
+                if (emit == "exe" and actual != {"native"}) or (emit == "module" and "native" in actual):
+                    continue
+                backends = ("", " --backend c", " --backend direct") if actual == {"native"} else ("",)
+                kind = f" --emit {emit}" if emit else ""
+                for source, backend, stream in product(sources, backends, ("", " --json")):
+                    standalone[f"build {source}{route}{kind}{backend}{stream}"] = "untested"
     return {"production": entries(commands), "targets": dict.fromkeys(TARGETS, "untested"),
-            "rejections": dict.fromkeys(REJECTIONS, "untested"), "standalone": entries(STANDALONE)}
+            "rejections": dict.fromkeys(REJECTIONS, "untested"), "standalone": standalone}
 
 
 SOURCE = """fn identity(x: u8) -> u8
@@ -156,6 +225,101 @@ CHECKS = {
 CHECKS["test boundary.gilt --json"] = (1, dict(CHECKS["check boundary.gilt --json"][1], tests_passed=1))
 
 
+REVIEWED = {
+    "check boundary.gilt --edition 1 --json": ("check FILE --edition 1 --json", "07"),
+    "check boundary.gilt --json": ("check FILE --json", "09"),
+    "test boundary.gilt --json": ("test FILE --json", "10"),
+}
+SHARED = {
+    "check --json FILE", "check FILE (repaired identity)", "check FILE --json (arithmetic)",
+    "check FILE --json (byte witnesses)", "check FILE --json (domains)", "check FILE --json (project)",
+    "unsupported exhaustive domain",
+    "test FILE", "test FILE --json", "unsupported or incomplete required translation",
+    "test FILE --json (passing example)", "test FILE --json (repaired identity)",
+    "build FILE --translation-timeout-ms N", "build FILE --replay-timeout-ms N",
+    "timeout without required check", "stale or invalid replay", "multi-file replay",
+    "prove FILE --modular --json", "prove FILE --baseline FILE --json",
+    "prove FILE --modular --baseline FILE", "prove FILE --modular --baseline FILE --json",
+    "check FILE", "check FILE --json", "exhaustive domain above 65536", "vacuous precondition",
+    "--help", "samples FILE", "workspace MANIFEST (JSONL)", "fmt FILE", "fmt FILE --check",
+    "baseline FILE without --out", "baseline FILE --out FILE", "prove FILE", "prove FILE --baseline FILE",
+    "prove FILE --modular", "prove FILE --json", "build --list-targets",
+    "build FILE", "build FILE --baseline FILE", "build FILE --target TARGET ...",
+    "build FILE --target TARGET", "build FILE --emit KIND", "build FILE --backend BACKEND",
+    "build FILE --out DIR", "runtime FILE", "runtime FILE --backend c",
+    "runtime FILE --backend direct", "runtime FILE --out DIR",
+    "check [PATH]", "test [PATH]", "verify [PATH]", "check FILE --edition 1 --json",
+    "verify [PATH] --trusted-ref REF", "verify [PATH] --edition 1 --trusted-ref REF",
+    "native exe c", "native exe direct", "web module javascript", "native module", "web exe",
+    "wasm exe", "existing output", "file build without baseline", "changed protected input",
+    "conflicting test selectors", "--json with --jsonl", "empty test selection",
+    "web or wasm with explicit backend", "--target both",
+} | {f"{cmd} [PATH] {flag}" for cmd in ("check", "test", "verify")
+     for flag in ("--edition 1", "--json", "--jsonl", "--help")}
+SHARED.update(f"test [PATH] {option}" for option in PROJECT["test [PATH]"])
+SHARED.update(f"{prefix} {flags}" for prefix in ("build FILE", "build FILE --target TARGET ...")
+              for flags in REQUIRED)
+SHARED |= {f"{name} {fmt}" for name in SHARED if "[PATH] --" in name
+           and not name.endswith(("--help", "--json", "--jsonl")) for fmt in ("--json", "--jsonl")}
+
+
+def matches(result, command, expected_exit, expected_json):
+    if (result.get("argv", [])[1:] != command.split() or result.get("exit") != expected_exit
+            or result.get("stderr") != "" or "error" in result):
+        return False
+    try:
+        return json.dumps(json.loads(result.get("stdout", "")), sort_keys=True) == json.dumps(
+            expected_json, sort_keys=True)
+    except ValueError:
+        return False
+
+
+def audit(cases):
+    scope = inventory()
+    tasks = installed_coverage.follow_up()
+    for group in scope.keys() | tasks.keys():
+        changed = scope.get(group, {}).keys() ^ tasks.get(group, {}).keys()
+        if changed:
+            raise ValueError(f"review {group} coverage: {sorted(changed)}")
+        if any(status != "untested" for status in scope[group].values()):
+            raise ValueError(f"{group} coverage must start untested")
+    tests = {}
+    if CHECKS.keys() != REVIEWED.keys() or cases.keys() - REVIEWED.keys():
+        raise ValueError("review comparison commands")
+    retirement = installed_coverage.retirement_cases(tasks)
+    if SHARED != retirement:
+        raise ValueError(f"review retirement coverage: {sorted(SHARED ^ retirement)}")
+    for command, (entry, ticket) in REVIEWED.items():
+        if entry != command.replace("boundary.gilt", "FILE") or entry not in scope["production"]:
+            raise ValueError(f"review comparison entry: {entry}")
+        if command in cases:
+            passed = all(matches(cases[command].get(tool, {}), command, *CHECKS[command])
+                         for tool in ("production", "installed"))
+            scope["production"][entry] = "passing" if passed else "failing"
+            tests[entry] = {"case": command, "ticket": ticket}
+    checks = {}
+    for group, rows in tasks.items():
+        for entry, task in rows.items():
+            name = f"{group}: {entry}"
+            checks[name] = installed_coverage.check_for(group, entry, task)
+            rows[entry] = name
+    return {"inventory": scope, "reviewed_tests": tests, "blocking": blockers(scope),
+            "follow_up": tasks, "checks": checks}
+
+
+def blockers(scope):
+    blocking = {"shell_retirement": {}, "default_promotion": {}}
+    for group, rows in scope.items():
+        gaps = {name: status for name, status in rows.items() if status != "passing"}
+        if gaps and group != "standalone":
+            blocking["default_promotion"][group] = gaps
+        shared = {name: status for name, status in gaps.items()
+                  if group == "standalone" or name in SHARED}
+        if shared:
+            blocking["shell_retirement"][group] = shared
+    return blocking
+
+
 def observe(tool, command, expected_exit, expected_json):
     argv = [str(tool), *command.split()]
     with tempfile.TemporaryDirectory() as work:
@@ -171,15 +335,16 @@ def observe(tool, command, expected_exit, expected_json):
         except OSError as error:
             return {"argv": argv, "exit": None, "error": str(error), "matches": False,
                     "stdout": "", "stderr": ""}
-    stdout = result.stdout.decode()
-    stderr = result.stderr.decode()
-    try:
-        matches = json.dumps(json.loads(stdout), sort_keys=True) == json.dumps(
-            expected_json, sort_keys=True)
-    except ValueError:
-        matches = False
-    return {"argv": argv, "exit": result.returncode, "stdout": stdout, "stderr": stderr,
-            "matches": matches and result.returncode == expected_exit and not stderr}
+    row = {"argv": argv, "exit": result.returncode, "stdout": result.stdout.decode(),
+           "stderr": result.stderr.decode()}
+    row["matches"] = matches(row, command, expected_exit, expected_json)
+    return row
+
+
+def exit_status(report, required):
+    if required:
+        return int(bool(report["blocking"][required]))
+    return int(any(case["status"] == "failing" for case in report["cases"].values()))
 
 
 def main():
@@ -188,6 +353,7 @@ def main():
     parser.add_argument("installed", type=Path)
     parser.add_argument("--sha256", required=True, help="trusted production binary digest")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--require", choices=("shell_retirement", "default_promotion"))
     args = parser.parse_args()
     production = args.production.resolve()
     installed = args.installed.resolve()
@@ -196,20 +362,18 @@ def main():
     if digest != args.sha256:
         parser.error("production SHA-256 mismatch")
     cases = {}
-    scope = inventory()
     for command, expected in CHECKS.items():
         reference = observe(production, command, *expected)
         stage = observe(installed, command, *expected)
         passed = reference["matches"] and stage["matches"]
         cases[command] = {"status": "passing" if passed else "failing",
                           "production": reference, "installed": stage}
-        scope["production"][command.replace("boundary.gilt", "FILE")] = cases[command]["status"]
-    report = {"production_revision": REVISION, "production_sha256": digest, "inventory": scope,
-              "input": SOURCE, "cases": cases}
+    report = {"production_revision": REVISION, "production_sha256": digest,
+              "input": SOURCE, "cases": cases, **audit(cases)}
     with args.out.open("x") as output:
         json.dump(report, output, indent=2)
         output.write("\n")
-    return int(any(case["status"] == "failing" for case in cases.values()))
+    return exit_status(report, args.require)
 
 
 if __name__ == "__main__":

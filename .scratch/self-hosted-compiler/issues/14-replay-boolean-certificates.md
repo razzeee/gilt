@@ -6,8 +6,8 @@
 
 **Blocked by:** 05: Run samples from gilt
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Replay a reviewed certificate without a solver or network and report the exact obligation covered.
-- [ ] Reject a stale source binding, altered step and truncated certificate. Distinguish unsupported input from success.
-- [ ] Report replay separately from source proof, execution and translation checks.
+- [x] Replay a reviewed certificate without a solver or network and report the exact obligation covered.
+- [x] Reject a stale source binding, altered step and truncated certificate. Distinguish unsupported input from success.
+- [x] Report replay separately from source proof, execution and translation checks.

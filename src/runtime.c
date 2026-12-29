@@ -98,17 +98,16 @@ static U nargs;
 #include <sys/time.h>
 static void bound_failure_output(int status);
 #endif
-#ifdef GILT_TASK_TRACE
-static _Noreturn void trace_error(const char *message) {
-    bound_failure_output(3);
-    fprintf(stderr,"gilt: %s\n",message);
-    _Exit(3);
-}
-#endif
 #ifdef GILT_TASKS
 #include <inttypes.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
-typedef struct { U (*run)(U); U input, result; TaskState state; } Task;
+typedef struct Task {
+    U (*run)(struct Task *);
+    U input, result;
+    TaskState state;
+    uint8_t *data;
+    U len, cap, *budget;
+} Task;
 typedef struct TaskScope {
     struct TaskScope *parent;
     size_t base;
@@ -119,6 +118,26 @@ static _Thread_local TaskScope *task_scope;
 static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
 static _Thread_local Task *active_task;
+static void release_input(Task *task) {
+    if(task->budget) {
+        free(task->data);
+        *task->budget+=task->cap;
+        task->budget=NULL;
+        task->data=NULL;
+    }
+}
+#endif
+#ifdef GILT_TASK_TRACE
+static _Noreturn void trace_error(const char *message) {
+#ifdef GILT_TASKS
+    for(size_t i=0;i<task_count;i++) release_input(&tasks[i]);
+#endif
+    bound_failure_output(3);
+    fprintf(stderr,"gilt: %s\n",message);
+    _Exit(3);
+}
+#endif
+#ifdef GILT_TASKS
 #ifdef GILT_TASK_TRACE
 _Static_assert(GILT_TASK_TRACE>0,"task trace capacity must be positive");
 static char events[GILT_TASK_TRACE][64];
@@ -240,8 +259,8 @@ static void begin_scope(TaskScope *scope,int timed,U deadline) {
     if(timed) trace_event("deadline",deadline);
     check_deadline();
 }
-static void spawn_task(U (*run)(U), U input) {
-    tasks[task_count++]=(Task){.run=run,.input=input,.state=PENDING};
+static void spawn_task(Task task) {
+    tasks[task_count++]=task;
 #ifdef GILT_TASK_TRACE
     task_ids[task_count-1]=recording || replaying ? next_task_id++ : task_count-1;
     trace_event("spawn",task_ids[task_count-1]);
@@ -253,6 +272,7 @@ static void cancel_task(size_t slot) {
         task->state=CANCELLED;
         trace_event("cancelled",task_ids[slot]);
     }
+    release_input(task);
 }
 static void run_task(size_t slot) {
     Task *task=&tasks[slot];
@@ -262,8 +282,9 @@ static void run_task(size_t slot) {
         active_task=task;
         task->state=RUNNING;
         trace_event("run",task_ids[slot]);
-        task->result=task->run(task->input);
+        task->result=task->run(task);
         check_deadline();
+        release_input(task);
         task->state=SUCCEEDED;
         trace_event("succeeded",task_ids[slot]);
         active_task=parent;
