@@ -1,0 +1,25 @@
+fn increment32(x: f32) -> f32 { x + 1.0 }
+fn increment64(x: f64) -> f64 { x + 1.0 }
+
+fn crosses32(x: f32) -> bool
+    ensures result == (x.is_finite && x > 16777216.0);
+{
+    x.is_finite && increment32(x) > 16777216.0
+}
+
+fn crosses64(x: f64) -> bool
+    ensures result == (x.is_finite && x > 9007199254740992.0);
+{
+    x.is_finite && increment64(x) > 9007199254740992.0
+}
+
+fn ratio32(x: f32, y: f32) -> f32 { x / y }
+fn ratio64(x: f64, y: f64) -> f64 { x / y }
+fn negate32(x: f32) -> f32 { -x }
+fn negate64(x: f64) -> f64 { -x }
+fn residual32(x: f32, y: f32) -> f32 { x * y - 1.0 }
+fn residual64(x: f64, y: f64) -> f64 { x * y - 1.0 }
+fn infinite32(x: f32) -> bool { x.is_infinite }
+fn infinite64(x: f64) -> bool { x.is_infinite }
+fn missing32(x: f32) -> bool { x.is_nan }
+fn missing64(x: f64) -> bool { x.is_nan }

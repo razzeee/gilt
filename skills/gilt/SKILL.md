@@ -312,7 +312,7 @@ test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
 Each operation rounds to binary64 with ties to even. Keep both operands
 at the same precision. Use `gilt prove` to check a contract over all
 binary64 inputs. A failure reports the input bits as 16 hexadecimal
-digits. Exports do not support `f64`.
+digits.
 
 ## Check a single-precision reading
 
@@ -332,8 +332,7 @@ Division by zero can produce infinity or NaN. Guard comparisons with
 Use `gilt prove` for the full input domain. It checks binary32 rounding in
 bodies and contracts. Read the `type` and `bits` fields of a counterexample
 to distinguish the two signs of zero. Compare NaNs by classification.
-Full-domain enumeration, exports and the standalone compiler do not
-support `f32`.
+Full-domain enumeration and the standalone compiler do not support `f32`.
 
 ## Run a named record example
 
@@ -1583,6 +1582,9 @@ Runtime checks remain.
   Before calling, check arity, `Number.isInteger` or `typeof x === "bigint"`
   respectively, and the declared range. Read signed results directly.
   Use `result >>> 0` for `u32` and `BigInt.asUintN(64, result)` for `u64`.
+  For `f32` and `f64`, pass a JavaScript `Number`. Wasm rounds each
+  operation at the declared precision. Compare signed zeros with `Object.is`
+  and test NaNs with `Number.isNaN`.
 - `gilt build FILE --baseline TRUSTED.json --target native --target web --out NEW_DIRECTORY`
   produces a native runner and a JavaScript module from the same source.
   Supply inputs that meet the native entry contract. The runner reads a

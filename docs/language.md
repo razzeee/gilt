@@ -424,8 +424,16 @@ Use `gilt samples` for concrete calls. The full input domain exceeds the
 exhaustive limit. `gilt prove` checks binary32 and binary64 operations in bodies and
 contracts, including each rounding step. A counterexample reports the
 input precision and hexadecimal bits. Replay preserves the sign of zero.
-For NaNs, only the classification is guaranteed. Tagged payloads, recursive
-signatures and exports remain unsupported for both precisions.
+For NaNs, only the classification is guaranteed. Tagged payloads and
+recursive signatures remain unsupported for both precisions.
+
+Wasm exports use `f32` and `f64` parameters and results. A JavaScript host
+passes a `Number`; Wasm rounds it to the parameter precision on entry.
+For JSON, use the same hexadecimal bits as counterexamples. Negative zero,
+positive infinity and negative infinity are `0x80000000`, `0x7f800000`
+and `0xff800000` for `f32`, or `0x8000000000000000`, `0x7ff0000000000000`
+and `0xfff0000000000000` for `f64`. A NaN has all exponent bits set and a
+nonzero fraction.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between

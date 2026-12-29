@@ -326,6 +326,24 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
+With the original contract and body, review the baseline and build the
+Wasm module. The Node host checks the threshold and its next binary32
+neighbor. Positive infinity fails the finite guard.
+
+```sh
+gilt baseline threshold.gilt --out threshold.json
+gilt build threshold.gilt --baseline threshold.json --target wasm --out out
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+const { instance } = await WebAssembly.instantiate(readFileSync('out/program.wasm'));
+const { crosses } = instance.exports;
+console.log(crosses(16777216), crosses(16777218), crosses(Infinity));
+JS
+```
+
+The host prints `0 1 0`. Wasm uses `f32` and `f64` for readings and
+returns an `i32` for a boolean decision.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:

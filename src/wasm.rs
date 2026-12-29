@@ -44,7 +44,9 @@ fn ty(t: Type) -> u8 {
     match t {
         Type::I64 | Type::U64 => 0x7e,
         Type::I8 | Type::I16 | Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool => 0x7f,
-        Type::Int | Type::String | Type::F32 | Type::F64 | Type::Decimal => unreachable!(),
+        Type::F32 => 0x7d,
+        Type::F64 => 0x7c,
+        Type::Int | Type::String | Type::Decimal => unreachable!(),
         _ => {
             if t.cases()
                 .unwrap()
@@ -96,6 +98,30 @@ impl Code<'_> {
         let t = e.ty.unwrap();
         match &e.kind {
             Kind::Record(record) => self.record(out, record),
+            Kind::Field(input, field) if input.ty.is_some_and(Type::is_float) => {
+                let double = input.ty == Some(Type::F64);
+                if field.name == "is_nan" {
+                    let slot = self.save(out, input);
+                    local(out, slot);
+                    local(out, slot);
+                    out.push(if double { 0x62 } else { 0x5c });
+                } else {
+                    self.emit(out, input);
+                    if double {
+                        out.extend([0x99, 0x44]);
+                        out.extend(f64::INFINITY.to_le_bytes());
+                    } else {
+                        out.extend([0x8b, 0x43]);
+                        out.extend(f32::INFINITY.to_le_bytes());
+                    }
+                    let ops = match field.name.as_str() {
+                        "is_finite" => [0x5d, 0x63],
+                        "is_infinite" => [0x5b, 0x61],
+                        _ => unreachable!(),
+                    };
+                    out.push(ops[usize::from(double)]);
+                }
+            }
             Kind::Field(input, field) if input.ty == Some(Type::String) => {
                 let slot = self.save(out, input);
                 if field.name == "scalar_count" {
@@ -220,6 +246,10 @@ impl Code<'_> {
                 self.emit(out, b);
                 out.push(0x0b);
             }
+            Kind::Neg(a) if t.is_float() => {
+                self.emit(out, a);
+                out.push(if t == Type::F32 { 0x8c } else { 0x9a });
+            }
             Kind::Neg(a) => {
                 constant(out, ty(t) == 0x7e, 0);
                 if self.checked {
@@ -234,7 +264,15 @@ impl Code<'_> {
                 }
                 out.push(if ty(t) == 0x7e { 0x7d } else { 0x6b });
             }
-            Kind::Decimal(..) => unreachable!("floats cannot be exported"),
+            Kind::Decimal(_, bits) => {
+                if t == Type::F32 {
+                    out.push(0x43);
+                    out.extend((*bits as u32).to_le_bytes());
+                } else {
+                    out.push(0x44);
+                    out.extend(bits.to_le_bytes());
+                }
+            }
             Kind::String(s) => {
                 constant(out, false, (strings::LITERALS + self.literals.len()) as u64);
                 constant(out, false, s.len() as u64);
@@ -287,6 +325,24 @@ impl Code<'_> {
                 if op == "!=" {
                     out.push(0x45);
                 }
+            }
+            Kind::Binary(op, a, b) if a.ty.is_some_and(Type::is_float) => {
+                self.emit(out, a);
+                self.emit(out, b);
+                let ops = match op.as_str() {
+                    "==" => [0x5b, 0x61],
+                    "!=" => [0x5c, 0x62],
+                    "<" => [0x5d, 0x63],
+                    ">" => [0x5e, 0x64],
+                    "<=" => [0x5f, 0x65],
+                    ">=" => [0x60, 0x66],
+                    "+" => [0x92, 0xa0],
+                    "-" => [0x93, 0xa1],
+                    "*" => [0x94, 0xa2],
+                    "/" => [0x95, 0xa3],
+                    _ => unreachable!(),
+                };
+                out.push(ops[usize::from(a.ty == Some(Type::F64))]);
             }
             Kind::Binary(op, a, b)
                 if self.checked
@@ -351,7 +407,7 @@ fn check(out: &mut Vec<u8>, index: usize, wide: bool, t: Option<Type>) {
     let (min, max) = match t {
         None => (0, 0),
         Some(Type::Bool) => (0, 1),
-        Some(Type::I64 | Type::U64) => return,
+        Some(Type::I64 | Type::U64 | Type::F32 | Type::F64) => return,
         Some(Type::I32 | Type::U32) if !wide => return,
         Some(t) => (
             t.minimum().to_i64().unwrap(),
@@ -456,11 +512,12 @@ for (const run of [() => p.product(4294967295,4294967295), () => p.small(-128),
 }
 
 #[test]
-fn wasm_exports_reject_f32() {
-    let mut program = gilt::syntax::parse("fn read(x: f32) -> f32 { x }").unwrap();
+fn wasm_exports_reject_readings_with_preconditions() {
+    let mut program =
+        gilt::syntax::parse("fn read(x: f32) -> f32 requires x.is_finite; { x }").unwrap();
     gilt::engine::typecheck(&mut program).unwrap();
     for export in [emit, emit_runtime] {
-        assert!(export(&program).unwrap_err().contains("`f32`"));
+        assert!(export(&program).unwrap_err().contains("preconditions"));
     }
 }
 
