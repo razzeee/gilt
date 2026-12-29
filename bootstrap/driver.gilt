@@ -586,6 +586,7 @@ program {
                 emit(34); write(":"); emit(34); write("not-run"); emit(34); write(",");
                 k = k+1;
             }
+            if wasm { emit(34); write("startup"); emit(34); emit(58); emit(34); write("not-run"); emit(34); emit(44); }
             emit(34); write("source_proof"); emit(34); write(":");
         }
         if proof_report == 1 {
@@ -670,7 +671,8 @@ program {
             if arg_is(1,"wasmSource") { print("extend wasmCompile 3 4"); }
             if arg_is(1,"wasmCompile") { print("produce wasmObject 3 9 30 - clang --target=wasm32 -mmultivalue -Xclang -target-abi -Xclang experimental-mv -std=c11 -x c -c - -o -"); }
             if arg_is(1,"wasmObject") { print("produce wasmLinked 9 18 30 - wasm-ld --no-entry /proc/self/fd/0 -o -"); }
-            if arg_is(1,"wasmLinked") { print("digests artifacts 11 0 8 18"); }
+            if arg_is(1,"wasmLinked") { print("external wasmValidated 18 9 10 - node -e process.exitCode=Number(!WebAssembly.validate(require('node:fs').readFileSync(0)))"); }
+            if arg_is(1,"wasmValidated") { print("digests artifacts 11 0 8 18"); }
         }
         if arg_is(1,"native") && direct == 0 && web == 0 && wasm == 0 {
             print("store prelude 3");
@@ -842,6 +844,10 @@ program {
                     else { if spawn_failed { write("cannot start "); } }
                     if arg_is(1,"wasmObject") { write("clang"); } else { write("wasm-ld"); }
                     if spawn_failed == 0 { write(" failed"); }
+                } else { if arg_is(1,"wasmValidated") {
+                    if arg_is(2,"127") { write("missing Node.js executable on PATH"); }
+                    else { if spawn_failed { write("cannot start Node.js"); }
+                        else { write("invalid Wasm module or validation failed"); } }
                 } else { if arg_is(1,"wasmSource") {
                     let reason = 0;
                     lines(7) {
@@ -852,7 +858,7 @@ program {
                         }
                     }
                     if reason == 0 { write("unsupported wasm interface or body"); }
-                } else { write("wasm build failed"); } }
+                } else { write("wasm build failed"); } } }
             } else { if web {
                 if arg_is(1,"startup") {
                     if arg_is(2,"127") { write("missing Node.js executable on PATH"); }

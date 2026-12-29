@@ -532,6 +532,7 @@ program {
         }
         if labels {
             if diagnose { print("0 0 unsupported string operation"); }
+            if wasm { print("!installed Wasm driver does not support string"); }
             assert((js || wasm || direct || object || arg_is(3,"c") || single || format || contracts || proof) == 0);
         }
         let param_count = 0;

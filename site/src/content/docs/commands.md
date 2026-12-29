@@ -1584,10 +1584,13 @@ before publishing `program.mjs` and `build.json` together. The report
 records startup separately. The caller above runs after publication, so
 `execution` and `translation_validation` remain `not-run`.
 
-For Wasm, put `clang` with Wasm multivalue support and `wasm-ld` on
-`PATH`. The installed driver rejects functions with `requires`. It proves
-the source and publishes `program.wasm` and `build.json` without running
-the module. Check the exports in a separate host:
+For Wasm, put `clang` with Wasm multivalue support, `wasm-ld` and Node.js
+on `PATH`. Both compilers reject functions with `requires` and exports
+with more than 1000 parameter slots. The installed driver also rejects
+`string` signatures that `gilt build --target wasm` accepts. It proves
+the source and uses Node's `WebAssembly.validate` to check the linked
+module before publishing `program.wasm` and `build.json`. Validation
+does not run the module. Check the exports in a separate host:
 
 ```sh
 second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --target wasm --out wasm-app --json
