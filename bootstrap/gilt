@@ -34,7 +34,8 @@ gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOU
 gilt build --list-targets
 gilt build SOURCE --baseline REVIEWED_SOURCE_OR_JSON [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
 gilt build --source PROJECT_RELATIVE_FILE [--trusted-ref REF] [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] --out OUTPUT [--json]
-gilt runtime SOURCE [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE --verify [--baseline FILE]
 
 samples runs named examples without Node or Z3. Use prove for symbolic proof.
 For offline replay, set GILT_REPLAY_PRODUCER_SHA256 to the reviewed compiler digest.

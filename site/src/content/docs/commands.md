@@ -326,6 +326,21 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
+Restore the finite guard and review the contract before building:
+
+```sh
+gilt baseline threshold.gilt --out threshold.json
+gilt build threshold.gilt --baseline threshold.json --backend c --out app
+printf '%s\n' '0 {"type":"f32","bits":"0x4b800000"}' \
+  '0 {"type":"f32","bits":"0x4b800001"}' | app/program
+```
+
+Function `0` returns `0` at the threshold and `1` at the next larger
+binary32 value. The native runner uses compact JSON for floating-point
+arguments and results. Write eight lowercase hex digits for `f32` and
+sixteen for `f64`. This preserves negative zero and both infinities.
+Compare NaNs by classification.
+
 ## Run Unicode examples
 
 Save this as `label.gilt` and run `gilt samples label.gilt`:
@@ -3197,7 +3212,7 @@ cmp bootstrap/compiler.in compiler.c
 
 `cmp` exits with status 0 when the new compiler translates its own source
 to the exact bytes of the reviewed C seed. This checks one translation.
-The standalone command retains runtime checks and skips source proofs.
+This build retains runtime checks and skips source proofs.
 To use the installed driver without the shell, try the same program with
 both backends:
 
@@ -3213,7 +3228,25 @@ Both print `42`. Passing `2` instead exits with status 2 because the array
 has only two elements. Each output directory contains a `build.json` file.
 The artifact records `runtime_checks` as `enabled`. The driver neither runs
 the program nor proves its source, so `execution` and `source_proof.status`
-are `not-run`. The installed driver rejects `--verify`.
+are `not-run`.
+
+With Z3 installed, check a repair against a separate reviewed source:
+
+```sh
+printf '%s\n' 'program { let x = arg(1); if x < 10 { x = x; assert(x > 0); } print(x); }' > reviewed.gilt
+printf '%s\n' 'program { let x = arg(1); if x < 10 { x = x + 1; assert(x > 0); } print(x); }' > repaired.gilt
+stage/gilt-driver runtime repaired.gilt --verify --baseline reviewed.gilt --out checked
+checked/program 0
+```
+
+The program prints `1`. For every valid u64 argument, the guard makes
+the addition safe and the assertion holds whenever the branch runs.
+The driver pins the guard, declarations, assertions and output expressions.
+Only assignment values without `arg` calls may change. The proof does
+not require the output to stay the same. Omit `--out checked` to print
+the proof report without building. Both backends retain runtime checks,
+so `checked/program bad` exits with status 2. The installed stage rejects
+verification of loops, arrays, file input and string arguments.
 
 The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
 The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,
