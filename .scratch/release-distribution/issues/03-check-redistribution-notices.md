@@ -11,7 +11,11 @@
 - [x] Account for project grants, shipped source, linked dependencies and runtime notices separately from external prerequisites.
 - [ ] Removing a required notice or leaving a grant unresolved blocks distribution. Record the human review decision.
 
-At `3f42fd5e`, the check requires the project to commit `LICENSE-MIT`
-and `LICENSE-APACHE`. The local inventory found neither grant. A trusted
-human reviewer must resolve any remaining obligations and approve each
-archive digest separately. No reviewer has authorized distribution.
+At `00c98953`, the project adopted GPL-3.0-only for gilt and its embedded
+runtime without a runtime exception. Third-party grants remain in force.
+
+The [source stage](../../../docs/linux-source.md) leaves grants and
+Corresponding Source obligations open. Identify linked Rust standard library
+and compiler builtins code and obtain matching source for covered components.
+A trusted human reviewer must resolve these gaps and approve both the exact
+archive and manifest SHA-256 digests. No one has authorized distribution.

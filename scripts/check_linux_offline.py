@@ -36,7 +36,9 @@ BUILDS = {
     }),
     "llvm": ("native", "native", ("--backend", "llvm"), None, {
         "clang": ("missing clang",),
-        "ld": ("unable to execute command", "No such file or directory", "linker command failed"),
+        "ld": ("unable to execute command",
+               ("No such file or directory", 'Executable "ld" doesn\'t exist!'),
+               "linker command failed"),
         LIBC: ("crti.o", "-lc", "linker command failed"),
     }),
     "direct": ("linux-x86_64", "native", ("--backend", "direct"), None, {}),
@@ -83,9 +85,12 @@ def check(root, work, missing):
         output = result.stdout + result.stderr
         if operation and not re.search(rf"^gilt: {operation}\b", result.stderr, re.M):
             raise SystemExit(f"{case}: missing {operation} diagnostic:\n{output}")
-        if result.returncode != status or any(
-            not re.search(rf"(?<!\w){re.escape(text)}(?!\w)", output) for text in contains
-        ):
+
+        def matches(required):
+            choices = (required,) if isinstance(required, str) else required
+            return any(re.search(rf"(?<!\w){re.escape(text)}(?!\w)", output) for text in choices)
+
+        if result.returncode != status or not all(map(matches, contains)):
             raise SystemExit(f"{case}: {args} expected exit {status} and {contains}, "
                              f"got {result.returncode}:\n{output}")
         return result.stdout
