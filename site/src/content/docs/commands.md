@@ -1864,8 +1864,15 @@ gilt runtime fetch.gilt --backend c --out fetch
 ```
 
 The program prints `200` and `2` on separate lines. Stop the server with
-Ctrl+C. Argument 1 must specify `http://127.0.0.1:PORT/` and an optional
-path. The client bypasses proxies and never follows redirects or retries.
+Ctrl+C. For cleartext HTTP, argument 1 must start with
+`http://127.0.0.1:PORT/`.
+
+For HTTPS, pass an explicit `https://` URL without embedded credentials.
+Choose the URL from trusted configuration. The caller can select any HTTPS
+host. The native client uses libcurl's default trust store and checks the
+certificate and hostname before sending the GET. A failed check returns
+`transport_error` with status zero. The client bypasses proxies, returns
+redirects as `status_error` and never retries.
 
 The call accepts up to 64 decoded bytes and 4096 header bytes, including
 status lines and line endings. Connecting gets at most 250 milliseconds
@@ -2201,7 +2208,7 @@ or withdraws the send. Later operations cannot change that decision.
 | `1` | Accepted | The channel owns the buffer. Join leaves `out` unchanged. |
 | `2` | Closed | Join replaces `out` with the rejected buffer. |
 | `3` | Cancelled by `cancel(second);` | Join replaces `out` with the cancelled buffer. |
-| `4` | Failed because the channel was still full at join | Join returns the buffer in `out`. |
+| `4` | The scheduler refused the send or the channel was still full at join. | Join returns the buffer in `out`. |
 
 Use a live byte buffer as `out`. Replacing it releases its previous
 storage. Scope exit releases any unclaimed buffers and ends pending sends.
@@ -2210,6 +2217,42 @@ Task traces record the first `close` on each channel, even when no sender
 is waiting. The number in `close 0` identifies the first channel created.
 Replay reports a mismatch if the program skips that close or closes a
 different channel. Record a new trace if an older recording omitted a close.
+
+### Limit cooperative work
+
+Recompile the channel example with a queue that holds one waiting sender:
+
+```sh
+gcc -DGILT_TASK_QUEUE=1 -DGILT_TASK_LIMIT=1 channel/program.c -o limited
+./limited
+```
+
+The program still prints `17` then `93`. The first send has finished by
+the time the second starts. The second fills the queue. A receive can
+wake it even when the worker cannot admit another child.
+
+The limits apply across active scopes. Set them when compiling the generated C.
+
+| Option | Default | What counts |
+| --- | --- | --- |
+| `GILT_TASK_LIMIT` | 64 | Pending and running children, including waiting sends |
+| `GILT_TASK_DEPTH` | 64 | Nested scopes, starting at 1 |
+| `GILT_TASK_QUEUE` | 64 | Children awaiting execution and sends waiting for space |
+| `GILT_TASK_BYTES` | Program budget | Buffer capacity moved to live children, waiting sends and unread channel items |
+| `GILT_TASK_BATCH` | 64 | Child statements between automatic yields |
+
+Use 1 through 64 for the first three limits. The byte limit can be zero.
+Shared inputs and rejected buffers stay under the program budget alone.
+An excess spawn or scope exits with status 2 and names the limit. A refused
+send reports `4` immediately through `poll`. Join it to recover the buffer.
+Receive, cancellation and cleanup need no queue space.
+
+Use a positive batch size. The worker counts statements before `return`.
+Before the next batch, the child yields to the oldest pending sibling in
+its scope. An explicit `yield;` starts a fresh batch. The sibling can yield
+to another pending child. Each caller waits for the sibling it started to
+finish, so there is no bound on how soon the caller resumes. The worker
+cannot interrupt a statement or a blocking host call.
 
 ### Set a deadline for child tasks
 
@@ -2272,7 +2315,9 @@ Recording writes to stdout and saves the success or failure of each
 stdout check, write and flush. Replay uses those outcomes and the recorded
 clock without writing to stdout. Diagnostics still go to stderr. Supply
 the same arguments. The trace omits output bytes, so it cannot detect a
-change in the value printed by the same operation.
+change in the value printed by the same operation. Replay detects a changed
+limit or batch size only if it changes a recorded event, such as a send
+decision or a yield.
 
 Tracing requires a task scope. Recording and replay reject programs that
 read files or documents, call `std.v1.stream` operations, or use `read_lists`

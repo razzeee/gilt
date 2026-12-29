@@ -263,6 +263,26 @@ static void bound_failure_output(int status);
 #endif
 #ifdef GILT_TASKS
 #include <inttypes.h>
+#ifndef GILT_TASK_LIMIT
+#define GILT_TASK_LIMIT 64
+#endif
+_Static_assert((GILT_TASK_LIMIT)>=1 && (GILT_TASK_LIMIT)<=64,"invalid live task limit");
+#ifndef GILT_TASK_DEPTH
+#define GILT_TASK_DEPTH 64
+#endif
+_Static_assert((GILT_TASK_DEPTH)>=1 && (GILT_TASK_DEPTH)<=64,"invalid task depth limit");
+#ifndef GILT_TASK_QUEUE
+#define GILT_TASK_QUEUE 64
+#endif
+_Static_assert((GILT_TASK_QUEUE)>=1 && (GILT_TASK_QUEUE)<=64,"invalid task queue limit");
+#ifndef GILT_TASK_BYTES
+#define GILT_TASK_BYTES UINT64_MAX
+#endif
+_Static_assert((GILT_TASK_BYTES)>=0,"invalid task byte limit");
+#ifndef GILT_TASK_BATCH
+#define GILT_TASK_BATCH 64
+#endif
+_Static_assert((GILT_TASK_BATCH)>0,"invalid task batch size");
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
 typedef struct {
     uint8_t *data;
@@ -288,7 +308,7 @@ typedef struct Task {
 } Task;
 typedef struct TaskScope {
     struct TaskScope *parent;
-    size_t base;
+    size_t base, depth;
     int timed;
     U deadline;
 } TaskScope;
@@ -430,20 +450,57 @@ static int record_completion(const char *kind,int failed) {
 #define finish_trace() ((void)0)
 #endif
 static void check_deadline(void);
+static _Noreturn void fail(const char *msg);
 static void begin_scope(TaskScope *scope,int timed,U deadline) {
     if(task_scope && task_scope->timed && task_scope->deadline<deadline)
         deadline=task_scope->deadline;
-    *scope=(TaskScope){task_scope,task_count,timed,deadline};
+    size_t depth=task_scope?task_scope->depth+1:1;
+    if(depth>(GILT_TASK_DEPTH)) fail("task depth limit exceeded");
+    *scope=(TaskScope){task_scope,task_count,depth,timed,deadline};
     task_scope=scope;
     if(timed) trace_event("deadline",deadline);
     check_deadline();
 }
-static void spawn_task(Task task) {
+static int charge_inputs(const Task *task,U *remaining) {
+    for(size_t i=0;i<task->count;i++) {
+        const TaskInput *input=&task->inputs[i];
+        if(!input->budget) continue;
+        if(input->cap>*remaining) return 0;
+        *remaining-=input->cap;
+    }
+    return 1;
+}
+static const char *admission_error(const Task *candidate,int queued) {
+    size_t live=0, waiting=0;
+    U remaining=GILT_TASK_BYTES;
+    for(size_t i=0;i<task_count;i++) {
+        Task *task=&tasks[i];
+        if(task->state==PENDING || task->state==RUNNING) {
+            live++;
+            if(task->state==PENDING || task->channel) waiting++;
+        }
+        if(task->channel && task->result!=SENT && task->result!=SEND_PENDING) continue;
+        if(!charge_inputs(task,&remaining)) return "task byte limit exceeded";
+    }
+    if(live>=(GILT_TASK_LIMIT)) return "live task limit exceeded";
+    if(queued && waiting>=(GILT_TASK_QUEUE)) return "task queue limit exceeded";
+    if(!charge_inputs(candidate,&remaining)) return "task byte limit exceeded";
+    return NULL;
+}
+static void register_task(Task task) {
     tasks[task_count++]=task;
 #ifdef GILT_TASK_TRACE
     task_ids[task_count-1]=recording || replaying ? next_task_id++ : task_count-1;
     trace_event("spawn",task_ids[task_count-1]);
 #endif
+}
+static void spawn_task(Task task) {
+    const char *error=admission_error(&task,1);
+    if(error) {
+        release_input(&task);
+        fail(error);
+    }
+    register_task(task);
 }
 static void decide_send(Task *task,SendResult result) {
     task->result=result;
@@ -460,11 +517,15 @@ static void decide_send(Task *task,SendResult result) {
 }
 static void send_buffer(Channel *channel,TaskInput *input) {
     check_deadline();
-    spawn_task((Task){.channel=channel,.inputs=input,.count=1});
+    int full=channel->count==channel->capacity;
+    Task sender={.channel=channel,.inputs=input,.count=1};
+    const char *error=admission_error(&sender,full);
+    register_task(sender);
     Task *task=&tasks[task_count-1];
     trace_event("run",task_ids[task_count-1]);
     if(channel->closed) decide_send(task,CHANNEL_CLOSED);
-    else if(channel->count<channel->capacity) decide_send(task,SENT);
+    else if(error) decide_send(task,SEND_FAILED);
+    else if(!full) decide_send(task,SENT);
     else {
         task->state=RUNNING;
         trace_event("wait",task_ids[task_count-1]);
