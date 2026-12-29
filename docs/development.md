@@ -127,6 +127,46 @@ The script checks for partial builds and compares earlier output bytes.
 It does not disable networking or hide system libraries. A run on a build
 machine cannot qualify a clean host.
 
+### Qualify a release host
+
+Copy `release_hosts.py`, `verify_linux.py`, `linux_manifest.py` and both
+check scripts in this section from a trusted checkout. Bring the archive,
+signed manifest and independently trusted allowed signers file. Set
+`ARCHIVE` to the archive path and `REVISION` to the expected full commit ID.
+On a clean, disconnected GNU/Linux x86-64 machine with the prerequisites
+for both checks, run:
+
+```sh
+hosts() {
+    python3 release_hosts.py "$ARCHIVE" --allowed-signers ./allowed_signers \
+        --revision "$REVISION" --host x86_64-unknown-linux-gnu "$@"
+}
+hosts --run native --clean > run.json
+hosts run.json > matrix.json
+```
+
+The first command verifies the archive, installs it under a temporary
+prefix and runs the offline and bootstrap checks. The operator confirms
+the execution mode and clean environment. Omit `--clean` on a build
+machine. Use `--run emulated` or `--run translated` where applicable.
+
+The second command reads a trusted JSON array of dated results. Combine
+arrays from trusted runners to retain earlier CI results. For a cross-build
+or a missing runner, include a record with `host`, `date` in `YYYY-MM-DD`
+format and `mode` set to `cross-built` or `unavailable`. Omit `clean` and
+the execution results for these two modes.
+
+Execution records require `host`, `date`, `mode`, `revision`, `archive_sha256`,
+`manifest_sha256`, a boolean `clean` and results for `install`, `offline` and
+`bootstrap`. Each check records `passed` or `failed`. After a failure, later
+checks record `skipped`. A malformed record invalidates the entire matrix.
+Keep older runs without a manifest digest separately.
+
+Only a clean native pass for the verified host, revision, archive digest
+and signed manifest digest qualifies. Both commands exit with status 1
+when the host does not qualify. The publisher signature covers the manifest.
+Review the origin of each result separately.
+
 ### Compare compiler generations
 
 To check a verified GNU/Linux x86-64 archive without a checkout, copy
