@@ -127,6 +127,8 @@ fn function_request(
         };
         if scalar == syntax::Type::F32 {
             value.push_str(" (IEEE 754 binary32)");
+        } else if scalar == syntax::Type::F64 {
+            value.push_str(" (IEEE 754 binary64)");
         } else if let Some(scalar) = scalar.scalar() {
             match scalar {
                 syntax::Scalar::U8 => value.push_str(" (0 through 255)"),

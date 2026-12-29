@@ -246,6 +246,21 @@ fn flip(x: int64) -> i64
 negates every other input safely. Replace the body with `{ -x }` and run
 the proof again to see the overflow at -9223372036854775808.
 
+## Check double-precision rounding
+
+Save this as `double.gilt` and run `gilt samples double.gilt`:
+
+```gilt
+fn increment(x: float64) -> f64 { x + 1.0 }
+test exact { increment(16777216.0) == 16777217.0 }
+test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
+```
+
+Binary64 represents the first sum exactly. The second sum lies halfway
+between two representable values and rounds down to the even neighbor.
+`gilt fmt` shortens `float64` to `f64`. Mixing `f32` and `f64` in a sum
+is a type error. `gilt prove` does not support `f64`.
+
 ## Check single-precision rounding
 
 Save this as `reading.gilt` and run `gilt samples reading.gilt`:

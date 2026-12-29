@@ -52,7 +52,9 @@ impl Emitter<'_> {
             }
             Type::Int => return Err("unsupported native v2 specification integer".into()),
             Type::String => return Err("unsupported native v2 string".into()),
-            Type::F32 | Type::Decimal => return Err("unsupported native v2 f32".into()),
+            Type::F32 | Type::F64 | Type::Decimal => {
+                return Err(format!("unsupported native v2 {ty}"));
+            }
             Type::Enum(_) | Type::Option(_) | Type::Result(..) => {
                 let mut size = 1;
                 let mut cases = String::new();
@@ -179,7 +181,7 @@ impl Emitter<'_> {
                 ));
             }
             Kind::Neg(_) => return Err("unsupported signed negation".into()),
-            Kind::Decimal(..) => return Err("unsupported f32 literal".into()),
+            Kind::Decimal(..) => return Err("unsupported floating-point literal".into()),
             Kind::String(_) | Kind::Slice(..) => return Err("unsupported string expression".into()),
             Kind::Convert(..) => return Err("unsupported integer conversion".into()),
             Kind::Not(a) => {

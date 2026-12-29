@@ -259,6 +259,19 @@ to require independent review of new documentation too. This rejects changes
 to module or per-function documentation and new implementation notes.
 Use a reviewed base commit. Never change it to approve your own additions.
 
+## Check a double-precision reading
+
+Use `f64` or `float64` in pure signatures. Run `gilt samples reading.gilt`:
+
+```gilt
+fn increment(x: f64) -> f64 { x + 1.0 }
+test exact { increment(16777216.0) == 16777217.0 }
+test halfway { increment(9007199254740992.0) == 9007199254740992.0 }
+```
+
+Each operation rounds to binary64 with ties to even. Keep both operands
+at the same precision. `gilt prove` and exports do not support `f64`.
+
 ## Check a single-precision reading
 
 Use `f32` in pure signatures. `float32` is an alias. Run this with
