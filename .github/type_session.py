@@ -1,3 +1,4 @@
+import ctypes
 import hashlib
 import itertools
 import json
@@ -25,22 +26,28 @@ def contention(stats, before):
     return reasons
 
 
-def snapshot(scope=None):
+def tree_cpu(scope):
+    counters = dict(map(str.split, (scope / "cpu.stat").read_text().splitlines()))
+    return dict(tree_usec=int(counters["usage_usec"]), tree_user_usec=int(counters["user_usec"]),
+                tree_system_usec=int(counters["system_usec"]))
+
+
+def snapshot(scope=None, launcher=None):
     proc = Path("/proc")
     tasks = {}
+    child_ticks = {}
     for path in proc.glob("[0-9]*/stat"):
         try:
             name, fields = path.read_text(errors="replace").rsplit(")", 1)
         except (ProcessLookupError, FileNotFoundError):
             continue
         fields = fields.split()
+        if launcher is not None and int(fields[1]) == launcher:
+            child_ticks[path.parent.name] = list(map(int, fields[11:15]))
         tasks[(path.parent.name, fields[19])] = (
             int(fields[2]), name.split("(", 1)[1], int(fields[11]) + int(fields[12]))
     cpu = list(map(int, (proc / "stat").read_text().splitlines()[0].split()[1:9]))
-    tree_usec = 0
-    if scope is not None:
-        counters = dict(map(str.split, (scope / "cpu.stat").read_text().splitlines()))
-        tree_usec = int(counters["usage_usec"])
+    tree = tree_cpu(scope) if scope is not None else dict(tree_usec=0)
     memory = {k.rstrip(":"): int(v) for k, v, *_ in
               map(str.split, (proc / "meminfo").read_text().splitlines())}
     swap = {k: int(v) for k, v in map(str.split, (proc / "vmstat").read_text().splitlines())
@@ -50,7 +57,7 @@ def snapshot(scope=None):
         for line in (proc / "pressure" / kind).read_text().splitlines():
             pressure[kind + "_" + line.split()[0]] = int(line.split("total=")[1])
     return dict(time=time.monotonic(), cpu=cpu, memory=memory, tasks=tasks,
-                swap=swap, pressure=pressure, times=os.times(), tree_usec=tree_usec)
+                swap=swap, pressure=pressure, child_ticks=child_ticks, **tree)
 
 
 def interval(start, end, group):
@@ -84,6 +91,11 @@ def interval(start, end, group):
                  tree_usec=tree_usec, other_core_percent=external,
                  competing=max(abs(external), 100 * sum(t for t, _ in others) / hz / seconds),
                  top_other_ticks=sorted(others, reverse=True)[:5])
+    for key in ("tree_user_usec", "tree_system_usec"):
+        if key in start or key in end:
+            stats[key] = end[key] - start[key]
+            if stats[key] < 0:
+                raise ValueError("cgroup CPU counter reset")
     for k in ("pswpin", "pswpout"):
         stats[k] = end["swap"][k] - start["swap"][k]
     stats["swap_pages"] = stats["pswpin"] + stats["pswpout"]
@@ -121,35 +133,92 @@ def monitor(command, output):
         subprocess.run(["sudo", "-n", "rmdir", scope], check=True)
 
 
+def reap(output, command):
+    pr_set_child_subreaper = 36
+    if ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0):
+        raise OSError(ctypes.get_errno(), "cannot become child subreaper")
+    with output.open("xb") as stream:
+        print("ready", flush=True)
+        if sys.stdin.readline() != "go\n":
+            raise ValueError("missing start signal")
+        start = time.process_time_ns()
+        root = os.posix_spawnp(command[0], command, os.environ, file_actions=[
+            (os.POSIX_SPAWN_DUP2, stream.fileno(), 1),
+            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0),
+        ])
+        status = None
+        user = system = adopted = adopted_usec = 0
+        while True:
+            try:
+                pid, code, usage = os.wait4(-1, 0)
+            except ChildProcessError:
+                break
+            u = round(usage.ru_utime * 1_000_000)
+            s = round(usage.ru_stime * 1_000_000)
+            user += u
+            system += s
+            if pid == root:
+                status = os.waitstatus_to_exitcode(code)
+            else:
+                adopted += 1
+                adopted_usec += u + s
+        if status is None:
+            raise ValueError("missing Split wait status")
+        print(encode(dict(exit=status, waited_usec=user + system, waited_user_usec=user,
+                          waited_system_usec=system, adopted=adopted, adopted_usec=adopted_usec,
+                          launcher_ns=time.process_time_ns() - start)), flush=True)
+    os._exit(0)
+
+
 def collect(command, output, scope):
     windows = []
     launch = ["bash", "-ec", 'sudo -n tee "$1/cgroup.procs" <<< "$$" >/dev/null; shift; exec "$@"',
-              "type-session", scope, *command]
-    first = start = snapshot(scope)
-    if first["tree_usec"]:
+              "type-session", scope, sys.executable, __file__, "--reap", output, *command]
+    if any(tree_cpu(scope).values()):
         raise ValueError("benchmark cgroup already used")
-    with output.open("xb") as stream, subprocess.Popen(
-            launch, stdout=stream, stderr=subprocess.DEVNULL, start_new_session=True) as child:
+    with subprocess.Popen(launch, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          start_new_session=True) as child:
+        if child.stdout.readline() != b"ready\n":
+            raise ValueError("subreaper failed to start")
+        if (scope / "cgroup.procs").read_text().split() != [str(child.pid)]:
+            raise ValueError("expected only the subreaper in the benchmark cgroup")
+        first = start = snapshot(scope)
+        child.stdin.write(b"go\n")
+        child.stdin.close()
         while True:
             try:
-                status = child.wait(timeout=10)
+                launcher_status = child.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                status = None
-            end = snapshot(scope)
-            windows.append(interval(start, end, child.pid))
-            if status is not None:
+                launcher_status = None
+            end = snapshot(scope, child.pid)
+            window = interval(start, end, child.pid)
+            windows.append(window)
+            if launcher_status is not None:
                 break
+            window["launcher_children_ticks"] = end["child_ticks"]
             start = end
+        if launcher_status:
+            raise ValueError(f"subreaper failed: {launcher_status}")
+        report = json.loads(child.stdout.read())
     if "populated 0" not in (scope / "cgroup.events").read_text().splitlines():
         raise ValueError("benchmark descendants still running")
     for i, window in enumerate(windows):
         print("during", i, encode(window))
-    tree_seconds = end["tree_usec"] / 1_000_000
-    waited = sum(end["times"][2:4]) - sum(first["times"][2:4])
+    status = report["exit"]
+    tree_usec = end["tree_usec"] - first["tree_usec"]
+    tree_seconds = tree_usec / 1_000_000
+    waited = report.get("waited_usec")
+    valid = type(waited) is int and waited > 0
+    residual = tree_usec - waited if valid else None
     busy_seconds = sum(w["busy_ticks"] for w in windows) / os.sysconf("SC_CLK_TCK")
     external = 100 * (busy_seconds - tree_seconds) / (end["time"] - first["time"])
-    print("accounting", encode(dict(tree_seconds=tree_seconds, busy_seconds=busy_seconds,
-                                    waited_seconds=waited, other_core_percent=external, exit=status)),
+    print("accounting", encode(dict(report, tree_seconds=tree_seconds, busy_seconds=busy_seconds,
+                                    tree_start_usec=first["tree_usec"], tree_end_usec=end["tree_usec"],
+                                    tree_user_usec=end["tree_user_usec"] - first["tree_user_usec"],
+                                    tree_system_usec=end["tree_system_usec"] - first["tree_system_usec"],
+                                    waited_seconds=waited / 1_000_000 if valid else None,
+                                    residual_usec=residual, other_core_percent=external)),
           flush=True)
     if status:
         if output.stat().st_size:
@@ -157,7 +226,7 @@ def collect(command, output, scope):
                 print("failure", encode({k: failure[k] for k in ("workload", "phase", "round", "pass")
                                          if k in failure}))
         raise SystemExit("Split failed")
-    return (tree_seconds > 0 and abs(waited - tree_seconds) <= 0.1
+    return (tree_seconds > 0 and valid and abs(residual) <= 100_000
             and abs(external) <= LIMITS["competing"] and not any(w["reasons"] for w in windows))
 
 
@@ -244,6 +313,7 @@ def main():
     print("Percent units: PSI wall time, busy/iowait/steal host capacity, competing one core.")
     print("ticks_per_second", os.sysconf("SC_CLK_TCK"), "logical_cpus", os.cpu_count(),
           "tree_cpu", "cgroup_v2_usage_usec", "max_waited_difference_seconds", 0.1)
+    print("waited_cpu wait4; launcher_children_ticks by PID: user, system, waited user, waited system")
     print("Unavailable: compiler-only CPU and RSS, hardware counters. Missing and null fields are unavailable.")
     print("All samples: production C, gilt identity from controls, source and answer hashes from workload by phase.")
     for label, rounds in (("warmup", 1), ("first", 5), ("second", 5)):
@@ -267,4 +337,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--reap"]:
+        reap(Path(sys.argv[2]), sys.argv[3:])
+    else:
+        main()

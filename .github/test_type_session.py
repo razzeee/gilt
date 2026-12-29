@@ -1,6 +1,9 @@
 import io
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -11,7 +14,67 @@ import type_session
 from type_session import contention, interval, receipt, validate
 
 
+class Launcher(unittest.TestCase):
+    def test_waits_for_orphan_even_after_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            command = [sys.executable, "-c", """
+import os
+if os.fork():
+    os._exit(7)
+os.setsid()
+print("orphan")
+"""]
+            result = subprocess.run(
+                [sys.executable, type_session.__file__, "--reap", output, *command],
+                input=b"go\n", capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            ready, report = result.stdout.splitlines()
+            self.assertEqual(ready, b"ready")
+            data = json.loads(report)
+            self.assertEqual(data["exit"], 7)
+            self.assertEqual(data["adopted"], 1)
+            self.assertGreater(data["waited_usec"], 0)
+            self.assertEqual(output.read_text(), "orphan\n")
+
+
 class Preflight(unittest.TestCase):
+    def test_window_reports_cpu_split_and_rejects_component_resets(self):
+        first, last = list(self.snapshots(set()))[:2]
+        first.update(tree_user_usec=10, tree_system_usec=10, tree_usec=20)
+        last.update(tree_user_usec=30, tree_system_usec=15, tree_usec=45)
+        stats = interval(first, last, 42)
+        self.assertEqual(stats["tree_user_usec"], 20)
+        self.assertEqual(stats["tree_system_usec"], 5)
+        for key in ("tree_user_usec", "tree_system_usec"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                interval(first, last | {key: 9}, 42)
+
+    def test_cumulative_difference_uses_only_cpu_after_ready(self):
+        hz = os.sysconf("SC_CLK_TCK")
+        for waited, accepted in ((900000, True), (899999, False), (1100001, False),
+                                 (0, False), (None, False)):
+            with self.subTest(waited=waited), tempfile.TemporaryDirectory() as directory:
+                scope = Path(directory)
+                (scope / "cgroup.events").write_text("populated 0\n")
+                (scope / "cpu.stat").write_text("usage_usec 0\nuser_usec 0\nsystem_usec 0\n")
+                (scope / "cgroup.procs").write_text("42\n")
+                first, last = list(self.snapshots(set()))[:2]
+                first.update(tree_usec=200000, tree_user_usec=200000, tree_system_usec=0)
+                last.update(tree_usec=1200000, tree_user_usec=1200000, tree_system_usec=0)
+                last["cpu"][0] = hz
+                report = dict(exit=0, waited_usec=waited, waited_user_usec=waited,
+                              waited_system_usec=0, adopted=0, adopted_usec=0, launcher_ns=1000)
+                with patch("type_session.snapshot", side_effect=[first, last]), \
+                        patch("subprocess.Popen") as launch, redirect_stdout(io.StringIO()):
+                    child = launch.return_value.__enter__.return_value
+                    child.pid = 42
+                    child.stdout.readline.return_value = b"ready\n"
+                    child.stdout.read.return_value = json.dumps(report).encode()
+                    child.wait.return_value = 0
+                    self.assertEqual(type_session.collect(["unused"], scope / "out", scope),
+                                     accepted)
+
     def snapshots(self, noisy):
         pressure = 0
         for i in range(19):
