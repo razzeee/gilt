@@ -65,6 +65,8 @@ class TrialCapabilities(unittest.TestCase):
     def test_regeneration_cannot_hide_a_stronger_claim_in_limits(self):
         for section, request, claim in (
             ("operations", "verify [PATH]", "Includes modular verification."),
+            ("operations", "runtime SOURCE --verify", "Use --json for proof failures."),
+            ("operations", "runtime SOURCE --out OUTPUT", "Prints the proof to stdout."),
             ("routes", "wasm module c", "Proves the generated module correct."),
             ("build_checks", "--require-replay FILE", "Verifies the executable."),
         ):
@@ -95,6 +97,46 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "modular"):
             trial.check(self.inventory)
 
+    def test_runtime_output_depends_on_destination_and_success(self):
+        operations = self.inventory["operations"]
+        verify = operations["runtime SOURCE --verify"]
+        build = operations["runtime SOURCE --out OUTPUT"]
+        self.assertCountEqual(verify["formats"], ["human", "json"])
+        self.assertEqual(build["formats"], ["human"])
+        self.assertIn("JSON to stdout", verify["limits"])
+        self.assertIn("silent", build["limits"])
+        self.assertIn("program and build.json", build["limits"])
+        self.assertIn("source_proof", build["limits"])
+        for row in (verify, build):
+            self.assertIn("human diagnostics to stderr and exit 2", row["limits"])
+        self.assertIn("runtime --json", self.inventory["unsupported"]["unsupported-option"])
+        self.assertEqual(self.inventory["outcomes"]["runtime --json"],
+                         {"status": "invalid", "exit": 2, "code": "unsupported-option"})
+        verify["formats"].remove("human")
+        trial.check_guide(self.inventory, trial.render_guide(self.inventory))
+        with self.assertRaisesRegex(ValueError, "formats"):
+            trial.check(self.inventory)
+
+    def test_runtime_and_project_proof_diagnostics(self):
+        for request, status, code in (
+            ("runtime solver timeout or unknown", "incomplete", "proof-incomplete"),
+            ("runtime malformed solver response", "incomplete", "proof-incomplete"),
+            ("runtime model extraction failure", "incomplete", "proof-incomplete"),
+            ("runtime missing or unexecutable Z3", "incomplete", "missing-dependency"),
+            ("runtime missing or unexecutable C compiler", "incomplete", "missing-dependency"),
+            ("unsupported runtime verification", "invalid", "unsupported-proof"),
+            ("runtime verification without obligations", "invalid", "unsupported-proof"),
+            ("verify.proof other than required", "invalid", "unsupported-proof"),
+        ):
+            with self.subTest(request=request):
+                data = json.loads(trial.INVENTORY.read_text())
+                row = data["outcomes"].get(request)
+                self.assertEqual(row, {"status": status, "exit": 2, "code": code})
+                row["code"] = "proof-inconclusive"
+                trial.check_guide(data, trial.render_guide(data))
+                with self.assertRaisesRegex(ValueError, request):
+                    trial.check(data)
+
     def test_timeout_is_not_an_unsupported_proof(self):
         self.inventory["outcomes"]["replay timeout"]["code"] = "unsupported-proof"
         with self.assertRaisesRegex(ValueError, "replay timeout"):
@@ -115,6 +157,9 @@ class TrialCapabilities(unittest.TestCase):
 
     def test_hash_failures_depend_on_the_phase_and_cause(self):
         for request, status, exit_status, code in (
+            ("runtime missing or unexecutable sha256sum", "incomplete", 2, "missing-dependency"),
+            ("runtime hash timeout", "incomplete", 2, "proof-incomplete"),
+            ("runtime other hash error", "incomplete", 2, "proof-incomplete"),
             ("prove inline missing sha256sum", "incomplete", 2, "missing-dependency"),
             ("prove inline hash error", "incomplete", 2, "incomplete"),
             ("prove inline hash timeout", "incomplete", 2, "proof-incomplete"),
@@ -162,6 +207,9 @@ class TrialCapabilities(unittest.TestCase):
             ("string content reasoning", "status", "incomplete"),
             ("prove modular timeout or unknown", "code", "proof-inconclusive"),
             ("prove missing Z3", "status", "invalid"),
+            ("runtime --json", "status", "incomplete"),
+            ("runtime hash timeout", "exit", 1),
+            ("runtime model extraction failure", "status", "failed"),
         ):
             with self.subTest(request=request, field=field):
                 data = json.loads(trial.INVENTORY.read_text())
@@ -176,6 +224,8 @@ class TrialCapabilities(unittest.TestCase):
             ("unsupported-proof", "obligation --check"),
             ("unsupported-emit", "prove --emit"),
             ("unsupported-proof", "verify --modular"),
+            ("unsupported-proof", "verify.proof other than required"),
+            ("unsupported-proof", "runtime verification without obligations"),
             ("unsupported-proof", "Boolean translation input"),
             ("unsupported-backend", "native object c"),
             ("unsupported-target", "both"),

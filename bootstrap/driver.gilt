@@ -814,7 +814,7 @@ program {
                 lines(30) { if length >= 2 && byte(0) == 33 && byte(1) == 32 { invalid_body = 1; } }
             }
             write("{"); emit(34); write("status"); emit(34); write(":"); emit(34);
-            if partial || no_hash || hash_timeout { write("incomplete"); }
+            if partial || problem == 9 { write("incomplete"); }
             else { if invalid_body { write("invalid"); } else { write("failed"); } }
             emit(34); write(",");
             emit(34); write("executables_validated"); emit(34); write(":false,");
