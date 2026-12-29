@@ -83,6 +83,9 @@ JavaScript and Wasm alone. Omit `--backend` for groups. The driver publishes
 one directory after every target passes its checks. Read each artifact's
 hash and startup status in `build.json`. Required translation validation
 accepts only a single native direct executable.
+If a target fails after proof, `--json` lists the targets attempted so
+far and their startup results in `attempts`. The driver publishes no
+artifacts for that group.
 For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate

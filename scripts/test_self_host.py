@@ -1497,7 +1497,7 @@ fn check(x:u64)->u64
         self.assertIn("wasm module", rows)
         self.assertIn("missing-z3", rows)
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
-        self.trusted.write_bytes(self.source.read_bytes())
+        self.trusted.write_text("fn identity(x:u8)->u8 ensures result==x; {x}")
         env = dict(os.environ, CC="missing-cc")
         for target, diagnostic in [
             ("native", "missing C compiler: set CC or install gcc"),
@@ -1536,7 +1536,7 @@ fn check(x:u64)->u64
         previous.mkdir()
         (previous / "program").write_bytes(b"previous")
         self.source.write_text("fn identity(x:u8)->u8 ensures result==x; {x}\n")
-        self.trusted.write_bytes(self.source.read_bytes())
+        self.trusted.write_text("fn identity(x:u8)->u8 ensures result==x; {x}\n")
         node = self.work / "node"
         node.write_text(f"""#!{sys.executable}
 import os, signal, sys
@@ -2118,13 +2118,15 @@ process.on('beforeExit', () => {
                     start = source.encode().index(ty.encode())
                     human = self.build(flags)
                     self.assertEqual(human.returncode, 2, human)
-                    self.assertIn(f"at bytes {start}..{start + len(ty)}", human.stderr)
+                    self.assertIn(f"{self.source}: ", human.stderr)
+                    self.assertIn(f"at bytes {start}..{start + len(ty)}: {ty}", human.stderr)
                     self.assertFalse(self.out.exists())
                     result = self.build((*flags, "--json"))
                     self.assertEqual(result.returncode, 2, result)
                     report = json.loads(result.stdout)
                     self.assertIn("diagnostics", report, result)
                     error, = report["diagnostics"]
+                    self.assertEqual(error["source"], str(self.source))
                     self.assertEqual((error["start"], error["end"], error["expression"]),
                                      (start, start + len(ty), ty))
                     self.assertFalse(self.out.exists())
@@ -4756,6 +4758,9 @@ test one {previous(1)==0}
             report = json.loads(failed.stdout)
             self.assertEqual(report["source_proof"]["status"], "passed")
             self.assertEqual(report["error"], "web startup failed")
+            self.assertEqual(report["attempts"], [
+                {"target": "native", "startup": "passed"},
+                {"target": "web", "startup": "failed"}])
             self.assertEqual(report["startup"], "failed")
             self.assertNotIn("artifacts", report)
             blocked = run(*args, "--require-translation-validation", cwd=self.work, env=env)
@@ -4787,6 +4792,13 @@ test one {previous(1)==0}
         self.assertEqual(failed.returncode, 2, failed)
         self.assertIn("clang failed", failed.stderr)
         self.assertTrue(loaded.exists())
+        failed = run(*args, "--json", cwd=entry.parent, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["attempts"], [
+            {"target": "web", "startup": "passed"},
+            {"target": "wasm", "startup": "not-run"}])
+        self.assertNotIn("artifacts", report)
         self.assertFalse(self.out.exists())
         self.assertFalse(list(self.work.glob(".gilt.*")))
         if not MISSING:

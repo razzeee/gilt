@@ -127,6 +127,7 @@ program {
     let validation_ms = 10000;
     let proof_report = 0;
     if prove && invalid == 0 {
+        let positional = size && path[0] != 45;
         let reviewed = 0;
         let modular = 0;
         let recheck = 0;
@@ -144,7 +145,7 @@ program {
                 if (index == 2 && (build == 0 || byte(0) != 45)) || reviewed == index || destination == index || recheck == index ||
                    required == index || timeout_arg == index || validation_arg == index || entry == index || revision == index {
                     if byte(0) == 45 { problem = 1; }
-                    if edited && index == recheck {
+                    if (edited && index == recheck) || index == entry {
                         size = 0;
                         while size < length { path[size] = byte(size); size = size+1; }
                     }
@@ -220,7 +221,6 @@ program {
                 if backend_arg && direct == 0 { problem = 10; }
                 direct = 1;
             }
-            let positional = size && path[0] != 45;
             if entry {
                 if positional || reviewed { problem = 1; }
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
@@ -1124,8 +1124,48 @@ program {
                 }
             }
             let located = hi > lo && detail < length_saved && failure[detail] == 32;
+            let excerpt[];
+            let used = 0;
+            if located {
+                let pos = 0;
+                lines(6) {
+                    let i = 0;
+                    if pos < lo { i = lo-pos; }
+                    while i <= length && pos+i < hi {
+                        if i == length { excerpt[used] = 10; } else { excerpt[used] = byte(i); }
+                        used = used+1; i = i+1;
+                    }
+                    pos = pos+length+1;
+                }
+            }
             if mode {
                 emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34); write(",");
+                let finished = arg_is(1,"components") || arg_is(1,"artifacts") || arg_is(1,"published") || rejected;
+                let in_wasm = arg_is(1,"wasmHeader") || arg_is(1,"wasmSource") || arg_is(1,"wasmObject") ||
+                    arg_is(1,"wasmLinked") || arg_is(1,"wasmValidated");
+                let in_web = arg_is(1,"script") || arg_is(1,"exports") || arg_is(1,"webStartup");
+                emit(34); write("attempts"); emit(34); write(":[");
+                let target = 0;
+                let comma = 0;
+                while target < 3 {
+                    if (target == 0 && native) || (target == 1 && web && (in_web || in_wasm || finished)) ||
+                        (target == 2 && wasm && (in_wasm || finished)) {
+                        if comma { emit(44); }
+                        comma = 1;
+                        emit(123); emit(34); write("target"); emit(34); emit(58); emit(34);
+                        if target == 0 { write("native"); }
+                        if target == 1 { write("web"); }
+                        if target == 2 { write("wasm"); }
+                        emit(34); emit(44); emit(34); write("startup"); emit(34); emit(58); emit(34);
+                        if target < 2 && object == 0 && (finished || in_wasm || (target == 0 && in_web)) { write("passed"); }
+                        else { if (target == 0 && arg_is(1,"startup")) ||
+                            (target == 1 && arg_is(1,"webStartup") && unavailable == 0) { write("failed"); }
+                            else { write("not-run"); } }
+                        emit(34); write("}");
+                    }
+                    target = target+1;
+                }
+                write("],");
                 if located {
                     emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
                     emit(58); emit(34); write("unsupported"); emit(34); emit(44);
@@ -1134,19 +1174,24 @@ program {
                     emit(34); write("message"); emit(34); emit(58); emit(34);
                     let j = detail+1;
                     while j < length_saved { emit(failure[j]); j = j+1; }
-                    emit(34); emit(44); emit(34); write("expression"); emit(34); emit(58); emit(34);
-                    let pos = 0;
-                    lines(6) {
+                    let part = 0;
+                    while part < 2 {
+                        emit(34); emit(44); emit(34);
+                        if part { write("expression"); } else { write("source"); }
+                        emit(34); emit(58); emit(34);
                         let i = 0;
-                        if pos < lo { i = lo-pos; }
-                        while i < length && pos+i < hi {
-                            if byte(i) == 34 || byte(i) == 92 { emit(92); }
-                            if byte(i) == 9 { emit(92); write("t"); }
-                            if byte(i) >= 32 { emit(byte(i)); }
+                        while (part == 0 && i < size) || (part && i < used) {
+                            let c = 0;
+                            if part { c = excerpt[i]; } else { c = path[i]; }
+                            if c == 34 || c == 92 { emit(92); }
+                            if c < 32 {
+                                emit(92); write("u00"); write(c/16); c = c%16;
+                                if c < 10 { c = c+48; } else { c = c+87; }
+                            }
+                            emit(c);
                             i = i+1;
                         }
-                        if pos+length >= lo && pos+length < hi { emit(92); write("n"); }
-                        pos = pos+length+1;
+                        part = part+1;
                     }
                     emit(34); write("}],");
                 }
@@ -1167,12 +1212,19 @@ program {
                 if web || wasm {
                     emit(34); write("startup"); emit(34); emit(58); emit(34);
                     if (arg_is(1,"webStartup") || arg_is(1,"startup")) && unavailable == 0 { write("failed"); }
-                    else { if web && (arg_is(1,"published") || arg_is(1,"artifacts")) { write("passed"); }
+                    else { if web && (finished || in_wasm) { write("passed"); }
                         else { write("not-run"); } }
                     emit(34); emit(44);
                 }
                 emit(34); write("error"); emit(34); write(":"); emit(34);
-            } else { print("exit 2"); write("gilt: "); }
+            } else {
+                print("exit 2"); write("gilt: ");
+                if located {
+                    let i = 0;
+                    while i < size { emit(path[i]); i = i+1; }
+                    write(": ");
+                }
+            }
             if rejected {
                 write("translation validation ");
                 if unavailable { write("unavailable: set GILT_TRANSLATION_CHECKER to an absolute executable path"); }
@@ -1244,7 +1296,11 @@ program {
                 write(": ");
                 let i = detail+1;
                 while i < length_saved { emit(failure[i]); i = i+1; }
-                if mode == 0 { write(" at bytes "); write(lo); write(".."); write(hi); }
+                if mode == 0 {
+                    write(" at bytes "); write(lo); write(".."); write(hi); write(": ");
+                    i = 0;
+                    while i < used { emit(excerpt[i]); i = i+1; }
+                }
             }
             if mode { emit(34); write("}"); }
             emit(10);
