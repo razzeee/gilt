@@ -76,7 +76,7 @@ to find `path::name` IDs. Select candidate tests with `--exact ID` or
 `--filter TEXT`. The installed stage also runs separate `verify.examples`
 cases. `gilt test --failed` retries failures from the last completed
 selection. Read the selection counts before reporting scope.
-Run `gilt verify --jsonl` with Z3 to check formatting, types, lint,
+Run `second/gilt-driver verify demo --jsonl` with Z3 to check formatting, types, lint,
 examples and function proofs against the project's reviewed contract map.
 Require project scope and a final summary with exit 0. A file or
 subdirectory covers only a selection. With Git installed, add `--trusted-ref REF`
