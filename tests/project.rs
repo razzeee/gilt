@@ -60,8 +60,31 @@ fn project() -> tempfile::TempDir {
 }
 
 fn assert_rename(text: &str) {
-    for expected in ["bad.proof", "rename", ".gilt"] {
+    for expected in ["bad.proof", "rename", "bad.gilt"] {
         assert!(text.contains(expected), "{text}");
+    }
+}
+
+fn assert_source_path(diagnostic: &Value) {
+    assert_eq!(diagnostic["code"], "source-path", "{diagnostic}");
+    assert_rename(diagnostic["message"].as_str().unwrap());
+}
+
+#[test]
+fn legacy_build_inputs_fail_source_proof_before_replay_or_publication() {
+    let d = tempfile::tempdir().unwrap();
+    for input in ["bad.proof", "missing.gilt --view bad.proof"] {
+        let cmd = format!("build {input} --target web --baseline missing.json --out result");
+        let proof: Value = serde_json::from_str(&run(d.path(), &cmd, 1)).unwrap();
+        assert_eq!(proof["status"], "failed");
+        assert_source_path(&proof["diagnostics"][0]);
+        let replay = format!("{cmd} --require-replay proof");
+        let report: Value = serde_json::from_str(&run(d.path(), &replay, 1)).unwrap();
+        assert_eq!(report["source_proof"], proof);
+        for field in ["certificate_replay", "execution", "translation_validation"] {
+            assert_eq!(report[field], "not-run");
+        }
+        assert!(!d.path().join("result").exists());
     }
 }
 
@@ -80,7 +103,7 @@ fn legacy_sources_are_rejected_before_reading_or_formatting() {
                 let report: Value =
                     serde_json::from_str(&run(dir, &format!("{cmd} bad.proof --json"), 1)).unwrap();
                 assert_eq!(report["status"], "failed");
-                assert_rename(report["diagnostics"][0]["message"].as_str().unwrap());
+                assert_source_path(&report["diagnostics"][0]);
             }
         }
         assert_eq!(fs::read_to_string(&path).ok().as_deref(), contents);
@@ -156,13 +179,56 @@ fn legacy_suffix_is_allowed_for_contract_json_and_test_names() {
     let dir = d.path();
     let path = dir.join("gilt.json");
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    m["verify"]["contracts"] = "review.proof".into();
-    fs::rename(dir.join("contracts.json"), dir.join("review.proof")).unwrap();
+    m["verify"]["contracts"] = "src/review.proof".into();
+    fs::rename(dir.join("contracts.json"), dir.join("src/review.proof")).unwrap();
     fs::write(&path, m.to_string()).unwrap();
+    json(dir, "check", 0);
     let report = json(dir, "verify", 0);
     assert_eq!(report["status"], "passed");
     let text = run(dir, "test --filter bad.proof --json", 1);
     assert!(!text.contains("rename"), "{text}");
+    fs::copy(dir.join("src/main.gilt"), dir.join("src/bad.proof")).unwrap();
+    assert_rename(&run(dir, "check", 2));
+    m["verify"]["contracts"] = "src/bad.proof".into();
+    fs::remove_file(dir.join("src/review.proof")).unwrap();
+    fs::write(&path, m.to_string()).unwrap();
+    assert_rename(&run(dir, "check", 2));
+}
+
+#[test]
+fn contract_json_cannot_also_be_an_explicit_legacy_source() {
+    let d = project();
+    let dir = d.path();
+    let path = dir.join("gilt.json");
+    let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    fs::rename(dir.join("contracts.json"), dir.join("src/bad.proof")).unwrap();
+    m["verify"]["contracts"] = "src/bad.proof".into();
+    m["sources"] = serde_json::json!(["src", "src/bad.proof"]);
+    fs::write(path, m.to_string()).unwrap();
+    assert_rename(&run(dir, "check", 2));
+}
+
+#[test]
+fn history_and_runtime_report_legacy_source_diagnostics() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    for cmd in [
+        "history bad.proof",
+        "runtime missing.gilt --verify --baseline bad.proof",
+        "runtime bad.proof --out result",
+    ] {
+        let text = run(dir, cmd, 1);
+        assert!(text.contains("error[source-path]"), "{text}");
+        assert_rename(&text);
+        assert!(!dir.join("result").exists());
+    }
+    let summary: Value = serde_json::from_str(&run(dir, "history bad.proof --json", 1)).unwrap();
+    let stream = run(dir, "history bad.proof --jsonl", 1);
+    assert_eq!(stream.lines().count(), 1);
+    assert_eq!(serde_json::from_str::<Value>(&stream).unwrap(), summary);
+    assert_eq!(summary["event"], "summary");
+    assert_eq!(summary["exit"], 1);
+    assert_source_path(&summary["diagnostic"]);
 }
 
 #[test]
@@ -184,32 +250,26 @@ fn secondary_sources_are_checked_before_other_inputs_and_outputs() {
     ] {
         assert_rename(&run(dir, cmd, 1));
         let report: Value = serde_json::from_str(&run(dir, &format!("{cmd} --json"), 1)).unwrap();
-        assert_rename(&report.to_string());
+        if cmd.starts_with("contract-compare ") {
+            assert_source_path(&report["diagnostic"]);
+        } else {
+            assert_source_path(&report["diagnostics"][0]);
+        }
         assert!(!dir.join("result").exists());
         assert!(!dir.join("bad.proof").exists());
     }
     let report: Value =
         serde_json::from_str(&run(dir, "bench-workflow work.json --out result --json", 1)).unwrap();
     assert_rename(report["error"].as_str().unwrap());
-    for cmd in [
-        "bench-workflow work.json --out result",
-        "runtime missing.gilt --verify --baseline bad.proof",
-        "runtime bad.proof --out result",
-        "build missing.gilt --target web --view bad.proof --baseline missing.json --out result",
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir)
-            .args(cmd.split_whitespace())
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert_rename(&format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-        assert!(!dir.join("result").exists());
-    }
+    let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+        .current_dir(dir)
+        .args(["bench-workflow", "work.json", "--out", "result"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_rename(&String::from_utf8_lossy(&output.stderr));
+    assert!(!dir.join("result").exists());
 }
 
 #[test]

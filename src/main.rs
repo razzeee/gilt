@@ -730,8 +730,11 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         if out.is_none() && (!verify || backend.is_some()) {
             return Err("expected runtime --out DIRECTORY".into());
         }
-        if let Some(path) = baseline {
-            gilt::validate_source_path(Path::new(path))?;
+        if let Some(path) = baseline
+            && let Some(error) = gilt::InvalidSource::path_error(Path::new(path))
+        {
+            show_diagnostic(path, &error.prefix, &error.diagnostic, "error");
+            return Ok(false);
         }
         let runtime_source = |path: &str| -> io::Result<Option<String>> {
             let (source, error) = review_input(path)?;

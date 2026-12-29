@@ -331,10 +331,6 @@ fn parse_host<'a>(args: &'a [String], host: &str) -> Result<Build<'a>, String> {
             return Err(format!("invalid or repeated {flag}"));
         }
     }
-    gilt::validate_source_path(Path::new(file))?;
-    if let Some(path) = view {
-        gilt::validate_source_path(Path::new(path))?;
-    }
     let plan = plan(
         host,
         requested,
@@ -535,29 +531,15 @@ pub fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     Ok(passed)
 }
 
-pub(crate) fn execute(
-    build: Build<'_>,
+fn preflight(
+    build: &Build<'_>,
+    selection: &str,
+    solver: &str,
     versioned: bool,
-    proof_result: impl FnOnce(&str, &symbolic::ProofReport),
-) -> Result<(bool, serde_json::Value), Box<dyn std::error::Error>> {
-    let Build {
-        file,
-        trusted,
-        plan:
-            Plan {
-                targets,
-                backend,
-                library,
-                validation,
-                replay,
-            },
-        out,
-        view,
-    } = build;
-    let selection = targets.join(",");
-    if !versioned {
-        eprintln!("targets: {selection}");
-    }
+) -> Result<(), Box<dyn std::error::Error>> {
+    let targets = build.plan.targets.as_slice();
+    let backend = build.plan.backend;
+    let library = build.plan.library;
     if library == Some("sharedlib") {
         for (target, tools) in sharedlib::TOOLS {
             if targets.contains(&target) {
@@ -575,17 +557,53 @@ pub(crate) fn execute(
     if backend == "c" && targets.contains(&"native") && !available("gcc") {
         return Err("native: missing gcc".into());
     }
-    let solver = symbolic::solver_path();
-    if !available(&solver) {
+    if !available(solver) {
         let error = format!("{selection}: verification missing {solver}");
-        if !versioned && replay.is_some() {
+        if !versioned && build.plan.replay.is_some() {
             replay::preflight_error(&error);
         }
         return Err(error.into());
     }
-    if out.is_symlink() || out.try_exists()? {
+    if build.out.is_symlink() || build.out.try_exists()? {
         return Err("build output must be a new directory".into());
     }
+    Ok(())
+}
+
+pub(crate) fn execute(
+    build: Build<'_>,
+    versioned: bool,
+    proof_result: impl FnOnce(&str, &symbolic::ProofReport),
+) -> Result<(bool, serde_json::Value), Box<dyn std::error::Error>> {
+    let selection = build.plan.targets.join(",");
+    if !versioned {
+        eprintln!("targets: {selection}");
+    }
+    let solver = symbolic::solver_path();
+    let input = match std::iter::once(build.file)
+        .chain(build.view)
+        .find_map(|path| gilt::InvalidSource::path_error(Path::new(path)))
+    {
+        Some(error) => Err(error),
+        None => {
+            preflight(&build, &selection, &solver, versioned)?;
+            crate::read_source(Path::new(build.file))?
+        }
+    };
+    let Build {
+        file,
+        trusted,
+        plan:
+            Plan {
+                targets,
+                backend,
+                library,
+                validation,
+                replay,
+            },
+        out,
+        view,
+    } = build;
     let failed_proof = |mut report: serde_json::Value, status: &str| {
         if replay.is_some() {
             report["certificate_replay"] = "not-run".into();
@@ -597,7 +615,7 @@ pub(crate) fn execute(
         }
         (false, report)
     };
-    let source = crate::read_source(Path::new(file))?.and_then(|source| {
+    let source = input.and_then(|source| {
         if targets.contains(&"web")
             && source.contains("program")
             && let Some(diagnostic) = gilt::runtime::unsupported_services(&source, "web")

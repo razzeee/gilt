@@ -110,21 +110,29 @@ fn init(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collect(root: &Path, path: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
-    let directory = path.is_dir();
-    if !directory {
-        gilt::validate_source_path(path)?;
-    }
+fn collect(
+    root: &Path,
+    path: &Path,
+    contracts: Option<&Path>,
+    files: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
     if path.is_symlink() || !path.canonicalize()?.starts_with(root) {
         return Err(format!("unsafe project path: {}", path.display()).into());
     }
-    if directory {
+    if path.is_dir() {
         for item in path.read_dir()? {
             let entry = item?;
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            collect(root, &entry.path(), files)?;
+            collect(root, &entry.path(), contracts, files)?;
+        }
+    } else if let Err(message) = gilt::validate_source_path(path) {
+        if Some(path) != contracts
+            || !path.is_file()
+            || serde_json::from_slice::<BTreeMap<String, Value>>(&fs::read(path)?).is_err()
+        {
+            return Err(message.into());
         }
     } else if path.extension().is_some_and(|ext| ext == "gilt") && path.is_file() {
         files.insert(path.canonicalize()?);
@@ -565,6 +573,7 @@ fn run_project(
     let tree = tree.as_deref().map(str::trim);
     if manifest.is_file() {
         let m = Manifest::parse(&protected_text(&root, Path::new("gilt.json"), tree)?)?;
+        let trusted = root.join(&m.verify.contracts);
         lint = m.lint;
         if verify || test {
             examples = m.verify.examples;
@@ -586,12 +595,11 @@ fn run_project(
                 if !root.join(&dir).exists() {
                     return Err(format!("missing source path: {}", dir.display()).into());
                 }
-                collect(&root, &root.join(dir), &mut files)?
+                collect(&root, &root.join(dir), Some(&trusted), &mut files)?
             }
         }
         if verify || (cmd == "build" && (directory.is_some() || path.is_none())) {
             deny = m.verify.deny_warnings;
-            let trusted = root.join(&m.verify.contracts);
             if !trusted.is_file() {
                 return Err("missing trusted project contracts".into());
             }
@@ -613,7 +621,7 @@ fn run_project(
     }
     if !verify && let Some(file) = explicit.as_ref().filter(|p| p.is_file()) {
         files.clear();
-        collect(&root, file, &mut files)?;
+        collect(&root, file, None, &mut files)?;
     }
     if files.is_empty() {
         return Err("no matching scalar source files".into());
